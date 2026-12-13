@@ -14,7 +14,7 @@ namespace Layered.Check
 private def KeepsBase {α : Type} (a b : verified_arena.Arena α) : Prop :=
   b.base = a.base ∧ b.private = a.private
 
-private theorem truncate_keeps_base {α : Type} {a b : verified_arena.Arena α} {n : Usize}
+theorem truncate_keeps_base {α : Type} {a b : verified_arena.Arena α} {n : Usize}
     (bound : a.base.len.val ≤ n.val) (call : verified_arena.Arena.truncate a n = Result.ok (true, b)) :
     KeepsBase a b := by
   unfold verified_arena.Arena.truncate at call
@@ -24,7 +24,7 @@ private theorem truncate_keeps_base {α : Type} {a b : verified_arena.Arena α} 
   cases Result.ok_injective call
   exact ⟨rfl, rfl⟩
 
-private theorem drain_keeps_base {α : Type} {a b : verified_arena.Arena α} {n : Usize} {rem}
+theorem drain_keeps_base {α : Type} {a b : verified_arena.Arena α} {n : Usize} {rem}
     (bound : a.base.len.val ≤ n.val) (call : verified_arena.Arena.drain_from a n = Result.ok (some rem, b)) :
     KeepsBase a b := by
   unfold verified_arena.Arena.drain_from at call
@@ -34,7 +34,7 @@ private theorem drain_keeps_base {α : Type} {a b : verified_arena.Arena α} {n 
   cases Result.ok_injective call
   exact ⟨rfl, rfl⟩
 
-private theorem verifier_checkpoint_coords {t : term.Terms} {cp : term.TermsCheckpoint}
+theorem verifier_checkpoint_coords {t : term.Terms} {cp : term.TermsCheckpoint}
     (store : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
     (call : term.Terms.checkpoint t = .ok cp) :
     cp.storage.packed.val = termLen t.scope ∧ cp.storage.extra.val = arenaLen t.scope.extra ∧

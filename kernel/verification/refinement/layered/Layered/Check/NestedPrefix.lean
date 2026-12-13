@@ -3259,7 +3259,8 @@ private theorem auxTermsApplied {rows self inp pqs} {arg : small_args.Arguments}
       grow.2.1 (fun _ x => x)) h
   exact ⟨(grow.trans grow3).termsGrow, hraw⟩
 
-private theorem nestedLevelsBound {t : term.Terms} {head n : U32} {empty : Bool}
+/-- The universe arguments of a container head are handles in the term store. -/
+theorem nestedLevelsBound {t : term.Terms} {head n : U32} {empty : Bool}
     {us : smallvec.SmallVec (Array U32 4#usize) U32}
     (hok : StoreOK t.u.levels t.scope)
     (hv : scope_backend.Storage.view_node t.scope head = .ok (.Const n empty))

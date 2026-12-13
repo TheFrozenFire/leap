@@ -1092,38 +1092,40 @@ private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
     · obtain ⟨b, hb, hr⟩ := forall₂_mem_left hrest h
       exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
 
-/-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
-are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
-theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
-    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+/-- Close a keep predicate whose kept declarations come from the cone and which keeps every
+cone handle. Undeclared handles may also be kept. -/
+theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row} {keep : U32 → Bool}
     (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
+    (hkeep : ∀ n, keepOfCone C decodeName n = true → keep n = true)
+    (hrows : ∀ n d, keep n = true → W.decl n = some d → keepOfCone C decodeName n = true)
     (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
       (TermHasStr W.node d.ty ∨
        (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
        (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
          rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
-      StringKnownKept W (keepOfCone C decodeName)) :
-    KeepClosed W (keepOfCone C decodeName) := by
+      StringKnownKept W keep) :
+    KeepClosed W keep := by
   have hnodes : (fun x : U32 => nodesOfWorld W x.val) = W.node := funext (nodesOfWorld_u32 W)
   have names : ∀ {e c : U32} {t : Model.Term},
       PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t → CTermNames W.node e c →
       ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions :=
     fun ht hc' => ctermNames_in_mentions (fun x => by scalar_tac)
       ht (hnodes ▸ hc')
-  have row : ∀ n d, keepOfCone C decodeName n = true → W.decl n = some d →
+  have row : ∀ n d, keep n = true → W.decl n = some d →
       ∃ r ∈ C, decodeName n = some r.name ∧
         PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r := by
     intro n d hk hd
-    obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+    obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp (hrows n d hk hd)
     obtain ⟨d', hd', hcp⟩ := hc.coneRow n r hrC hdec
     rw [hd] at hd'
     cases hd'
     exact ⟨r, hrC, hdec, hcp⟩
   have keepOf : ∀ r ∈ C, ∀ m nm, decodeName m = some nm → nm ∈ r.refs →
-      keepOfCone C decodeName m = true := by
+      keep m = true := by
     intro r hrC m nm hm hnm
     obtain ⟨r', hr'C, hr'n⟩ := hclosed r hrC nm hnm
-    exact keepOfCone_eq_true_iff.mpr ⟨r', hr'C, hr'n ▸ hm⟩
+    exact hkeep m (keepOfCone_eq_true_iff.mpr ⟨r', hr'C, hr'n ▸ hm⟩)
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro n d m hk hd he
     obtain ⟨r, hrC, -, hcp⟩ := row n d hk hd
@@ -1201,6 +1203,20 @@ theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
     exact ⟨fun h => hs (.inl h), fun val hints hk' h => hs (.inr (.inl ⟨val, hints, hk', h⟩)),
       fun np ni nm nmin rules k ind rl hk' hr h =>
         hs (.inr (.inr ⟨np, ni, nm, nmin, rules, k, ind, rl, hk', hr, h⟩))⟩
+
+/-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
+are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
+theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
+    (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
+      (TermHasStr W.node d.ty ∨
+       (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
+       (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
+         rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
+      StringKnownKept W (keepOfCone C decodeName)) :
+    KeepClosed W (keepOfCone C decodeName) :=
+  keepClosed_of_coneRefsClosed_of_keep hc hclosed (fun _ h => h) (fun _ _ h _ => h) hstrC
 
 /-! ### 3. `predBindingTable` and `predLogicalWorld` (0-sorry constructions!) -/
 

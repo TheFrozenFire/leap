@@ -1,4 +1,5 @@
 import Layered.Stateful.ErrorImportP
+import Layered.Stateful.PackedPhys
 import Layered.Stateful.WorkerTypedP
 import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.NativeBackingP
@@ -138,15 +139,6 @@ are what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a che
 def TermsForkEq (t₁ t₂ : term.Terms) : Prop :=
   TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope ∧
     t₁.u.map.base.flat = t₂.u.map.base.flat
-
-/-- Packed `TermHints` well-formedness (`hint_index.rs`): when `packed = some hi`, its node and
-name bounds fit inside `sc` and `names`, and its backing image has all 20 format-v10 sections. -/
-def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
-  ∀ hi, h.packed = some hi →
-    hi.nodes.val ≤ termLen sc ∧
-    hi.names.val ≤ arenaLen names ∧
-    hi.image.sections.val.length = 20
 
 /-- Single-base-image coherence (`snapshot/encode.rs:40-59`, `storage.rs:106-127`): every
 image-backed page cache and packed hint index in `s` comes from the unique backing `flat.Image`

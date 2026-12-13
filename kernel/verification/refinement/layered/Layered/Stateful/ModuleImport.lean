@@ -603,76 +603,9 @@ private theorem levelArenaStep {s : parse.Input} {u : term.Universes}
     TermArenasExtend.refl _, grow, ArenaExtends.refl _, ArenaExtends.refl _⟩
   all_goals first | exact List.prefix_rfl | exact ⟨List.prefix_rfl, List.prefix_rfl⟩
 
-private theorem formatStrDisplay_utf8 {ev : env.Environment} {pre : U32}
-    {part : alloc.sync.Arc Str} {out : alloc.sync.Arc Str} {buf buf' : String}
-    (utf : (strToUTF8? part).isSome)
-    (call : env.format_str_display ev.names pre part buf = .ok (out, buf')) :
-    (strToUTF8? out).isSome := by
-  unfold env.format_str_display at call
-  simp only [lift, bind_ok, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
-    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
-  split at call
-  · peel call as ⟨escaped, escapedCall⟩
-    split at call
-    · iterate 4 obtain ⟨_, -, call⟩ := bind_eq_ok call
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-    · cases Result.ok_injective call
-      exact utf
-  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    split at call
-    · iterate 3 obtain ⟨_, -, call⟩ := bind_eq_ok call
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-    · peel call as ⟨suffix, suffixCall⟩
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-
-private theorem formatNumDisplay_utf8 {ev : env.Environment} {pre : U32}
-    {part : num_bigint.biguint.BigUint} {out : alloc.sync.Arc Str} {buf buf' : String}
-    (call : env.format_num_display ev.names pre part buf = .ok (out, buf')) :
-    (strToUTF8? out).isSome := by
-  unfold env.format_num_display at call
-  simp only [lift, bind_ok, alloc.sync.Arc.deref,
-    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
-  peel call as ⟨scratch, scratchCall⟩
-  split at call
-  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    peel call as ⟨display, converted⟩
-    cases Result.ok_injective call
-    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-  · iterate 2 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    peel call as ⟨display, converted⟩
-    cases Result.ok_injective call
-    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-
 private theorem packedNameKeys_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
-    PackedNameKeysOK ev := by
-  refine ⟨keys, ?_⟩
-  intro i display cell
-  by_cases root : i = 0
-  · subst i
-    rw [keys.tables.2.2.2.2.1] at cell
-    cases Option.some.inj cell
-    exact Option.isSome_iff_exists.mpr ⟨"", strToUTF8_of_bytes (by rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp), sbv_empty]; rfl)⟩
-  · have inside := keys.tables.1.some_lt cell
-    obtain ⟨key, atKey⟩ := keys.tables.2.1.cells i (keys.tables.2.2.1 ▸ inside)
-    obtain ⟨expect, built, eq⟩ := keys.tables.2.2.2.2.2.2.2.2 i key (Nat.pos_of_ne_zero root) atKey
-    rw [cell] at eq
-    cases Option.some.inj eq
-    cases key with
-    | Root => cases Result.ok_injective built
-    | Str pre part =>
-      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
-      cases Option.some.inj (Result.ok_injective rest)
-      exact formatStrDisplay_utf8 (Option.isSome_iff_exists.mpr (keys.utf8 _ _ _ atKey)) formatted
-    | Num pre part =>
-      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
-      cases Option.some.inj (Result.ok_injective rest)
-      exact formatNumDisplay_utf8 formatted
+    PackedNameKeysOK ev :=
+  ⟨keys, displaysUtf8_of_keys keys⟩
 
 private theorem tableBaseCoherence {s s' : parse.Input} {img : Option (alloc.sync.Arc flat.Image)}
     (prior : SingleBaseImage s img) (witness : ∀ i, img = some i → ExtendingBaseOK s i)
@@ -994,6 +927,12 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       rcases hnr' with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, h1, h2⟩
       · exact Or.inl h1
       · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono grow, h1, h2⟩
+    fixedSupportCopyOwner := fun disp actual nm hco hne hden hmem => by
+      rw [views] at hco
+      obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hco
+      have hdenOld : DenotesName s disp nm := (hdn.mono grow).functional hden ▸ hdn
+      obtain ⟨v, cn, hkv, hcn, hown⟩ := h.fixedSupportCopyOwner disp actual nm hco hne hdenOld hmem
+      exact ⟨v, cn, hkv, hcn.mono grow, hown⟩
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx

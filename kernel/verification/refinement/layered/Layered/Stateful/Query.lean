@@ -354,7 +354,7 @@ theorem string_literal_support_admitted {s out : parse.Input}
       · exact finish `Nat.zero "Nat.zero" o1 13 (by rw [spellings_val]; rfl) (by simp) ho1 (by decide) (lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide))
       · exact finish `Nat.succ "Nat.succ" o2 12 (by rw [spellings_val]; rfl) (by simp) ho2 (by decide) (lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide))
 
-private theorem string_support_receipt {s s' : parse.Input}
+theorem string_support_receipt {s s' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (tables : NameTablesOK s.env)
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
@@ -384,7 +384,32 @@ private theorem string_support_receipt {s s' : parse.Input}
       exact string_literal_support_admitted tables hs h
     · exact admitted hs
 
-private theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
+/-- `string_literal_support` receipt without the `StringPackageAdmitted` component: the frame in the flag and the
+spelled-ness of the fixed literal names. `LiteralAdmission` needs only these, so a caller that holds
+`LiteralAdmission` but not `Rep`'s string-package content can use this form. -/
+theorem string_support_receipt_lit {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (h : parse.Input.string_literal_support s = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) := by
+  have ⟨same, status, _⟩ : s' = { s with string_package := s'.string_package } ∧
+      (r = .Ok () ↔ s'.string_package = true) ∧
+      (s.string_package = true → s'.string_package = true) := by
+    have hr := h
+    unfold parse.Input.string_literal_support at hr
+    unwind hr
+    all_goals
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr)
+      refine ⟨rfl, ?_, ?_⟩
+      · constructor <;> intro hx <;> first | assumption | rfl | contradiction
+      · intro hx; first | exact hx | rfl
+  refine ⟨same, fun hflag => ?_⟩
+  cases status.mpr hflag
+  exact string_support_spelled tables cached h
+
+theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
     (admitted : s.string_package = true → StringPackageAdmitted s) :
     ∀ (todo : alloc.vec.Vec U32)
@@ -3684,7 +3709,7 @@ private theorem CheckerTermFrame.of_eq {keeps : term.Terms → term.Terms → Pr
   subst b
   exact laws.refl a
 
-private theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
+theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
   sameStores := backing_of_store_eq
   trans := TermsBackingKept.trans
   node := fun run => (terms_node_backing run).2
@@ -4030,8 +4055,10 @@ private theorem queryPushLocalTerms {en en' : nbe.Engine} {ty i : U32} {value : 
   cases Result.ok_injective call
   rfl
 
-theorem queryCheckerLocalBacking {ck ck' : check.Checker} {ty e : U32} {value binder : Option U32}
-    (run : check.Checker.local ck ty value binder = .ok (e, ck')) : TermsBackingKept ck.en.t ck'.en.t := by
+private theorem checkerLocalFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {ty : U32}
+    {value binder : Option U32} {out : U32 × check.Checker}
+    (run : check.Checker.local ck ty value binder = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold check.Checker.local at run
   peel run as ⟨step, pushed⟩
   obtain ⟨i, en⟩ := step
@@ -4040,12 +4067,16 @@ theorem queryCheckerLocalBacking {ck ck' : check.Checker} {ty e : U32} {value bi
   · peel run as ⟨built, node⟩
     obtain ⟨e, t⟩ := built
     cases Result.ok_injective run
-    exact eq ▸ (terms_node_backing node).2
+    exact eq ▸ laws.node node
   · peel run as ⟨locals, _ignored⟩
     peel run as ⟨built, node⟩
     obtain ⟨e, t⟩ := built
     cases Result.ok_injective run
-    exact eq ▸ (terms_node_backing node).2
+    exact eq ▸ laws.node node
+
+theorem queryCheckerLocalBacking {ck ck' : check.Checker} {ty e : U32} {value binder : Option U32}
+    (run : check.Checker.local ck ty value binder = .ok (e, ck')) : TermsBackingKept ck.en.t ck'.en.t :=
+  checkerLocalFrame checkerBackingFrame run
 
 private theorem queryOpenInnerBacking (n q : Usize) :
     ∀ (ck : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) (out),
@@ -4532,6 +4563,412 @@ theorem checkerInferSortFrame {ck checked : check.Checker} {e : U32} {checkFlag 
 
 end DiagnosticFrame
 
+local macro "rec_terms_return " call:ident frame:ident law:ident : tactic =>
+  `(tactic| (subst_pairs; cases Result.ok_injective $call:ident; chain_checker_term_frame $frame:ident $law:ident))
+
+private theorem recTermsOfEq {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {a b : term.Terms} (eq : b = a) : keeps a b :=
+  eq ▸ laws.sameStores rfl rfl
+
+section
+variable {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+
+include laws in
+private theorem recursorEvalFrame {en : nbe.Engine} {e : U32}
+    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.eval_term en e = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.eval_term at call
+  obtain ⟨step, evaluated, call⟩ := bind_eq_ok call
+  exact laws.trans (recTermsOfEq laws (engine_eval_terms_frame (r := step.1) evaluated))
+    (checkerVerdictFrame laws call)
+
+include laws in
+private theorem recursorWeakHeadFrame {en : nbe.Engine} {v : nbe.V}
+    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.weak_head en v = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.weak_head at call
+  obtain ⟨step, normalized, call⟩ := bind_eq_ok call
+  exact laws.trans (recTermsOfEq laws (Layered.Check.engine_whnf_terms_frame (result := step.1) normalized))
+    (checkerVerdictFrame laws call)
+
+include laws in
+private theorem recursorReadBackFrame {en : nbe.Engine} {v : nbe.V}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.read_back en v = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.read_back at call
+  obtain ⟨step, quoted, call⟩ := bind_eq_ok call
+  exact laws.trans
+    (checkerQuoteFrame laws quoted)
+    (checkerVerdictFrame laws call)
+
+include laws in
+private theorem recursorTypesAgreeFrame {en : nbe.Engine} {x y : nbe.V}
+    {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.types_agree en x y = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.types_agree at call
+  obtain ⟨step, compared, call⟩ := bind_eq_ok call
+  exact laws.trans (recTermsOfEq laws (engine_conv_types_terms_frame (r := step.1) compared))
+    (checkerVerdictFrame laws call)
+
+include laws in
+private theorem recursorCheckerReduceFrame {ck : check.Checker} {e : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : check.Checker.reduce ck e = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.reduce at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call; exact laws.sameStores rfl rfl
+  · obtain ⟨⟨value, mid⟩, eval, call⟩ := bind_eq_ok call
+    have first := recursorEvalFrame laws eval
+    cases value with
+    | Err err => cases Result.ok_injective call; exact first
+    | Ok value =>
+      obtain ⟨⟨answer, next⟩, whnf, call⟩ := bind_eq_ok call
+      have second := laws.trans first (recursorWeakHeadFrame laws whnf)
+      cases answer with
+      | Err err => cases Result.ok_injective call; exact second
+      | Ok answer =>
+        obtain ⟨⟨_, _⟩, quote, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact laws.trans second (recursorReadBackFrame laws quote)
+
+include laws in
+private theorem recursorCheckerInferFrame {ck : check.Checker} {e : U32} {checked : Bool}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : check.Checker.infer ck e checked = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.infer nbe.Engine.infer_term at call
+  simp only [Aeneas.Std.bind_assoc] at call
+  obtain ⟨step, inferred, call⟩ := bind_eq_ok call
+  obtain ⟨⟨verdict, mid⟩, accepted, call⟩ := bind_eq_ok call
+  have first := laws.trans (recTermsOfEq laws (Layered.Check.engine_infer_terms_frame (result := step.1) inferred))
+    (checkerVerdictFrame laws accepted)
+  cases verdict with
+  | Err err => cases Result.ok_injective call; exact first
+  | Ok value =>
+    obtain ⟨⟨_, _⟩, quote, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact laws.trans first (recursorReadBackFrame laws quote)
+
+include laws in
+private theorem recursorCheckerDefeqFrame {ck : check.Checker} {a b : U32}
+    {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : check.Checker.defeq ck a b = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.defeq at call
+  obtain ⟨⟨left, mid⟩, evaluated, call⟩ := bind_eq_ok call
+  have first := recursorEvalFrame laws evaluated
+  cases left with
+  | Err err => cases Result.ok_injective call; exact first
+  | Ok left =>
+    obtain ⟨⟨right, next⟩, evaluated, call⟩ := bind_eq_ok call
+    have second := laws.trans first (recursorEvalFrame laws evaluated)
+    cases right with
+    | Err err => cases Result.ok_injective call; exact second
+    | Ok right =>
+      obtain ⟨⟨_, _⟩, compared, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact laws.trans second (recursorTypesAgreeFrame laws compared)
+
+include laws in
+private theorem recursorAppTermFrame {t : term.Terms} {f a : U32} {out : U32 × term.Terms}
+    (call : term.Terms.app t f a = .ok out) : keeps t out.2 := laws.node call
+
+include laws in
+private theorem recursorConstantFrame {t : term.Terms} {n : U32} {ls : Slice U32} {out : U32 × term.Terms}
+    (call : term.Terms.constant t n ls = .ok out) : keeps t out.2 := by
+  unfold term.Terms.constant at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  exact laws.node call
+
+include laws in
+private theorem recursorAppsFrame {t : term.Terms} {f : U32} {args : Slice U32} {out : U32 × term.Terms}
+    (call : term.Terms.apps t f args = .ok out) : keeps t out.2 := by
+  have work : ∀ it a f (out : U32 × term.Terms),
+      term.Terms.apps_loop it a f = .ok out → keeps a out.2 := by
+    partial_induct term.Terms.apps_loop
+    intro loop ih it a f out call
+    obtain ⟨⟨arg, tail⟩, _, call⟩ := bind_eq_ok call
+    cases arg with
+    | none => cases Result.ok_injective call; exact laws.sameStores rfl rfl
+    | some arg =>
+      obtain ⟨⟨next, mid⟩, build, call⟩ := bind_eq_ok call
+      exact laws.trans (recursorAppTermFrame laws build) (ih tail mid next out call)
+  unfold term.Terms.apps at call
+  obtain ⟨it, _, call⟩ := bind_eq_ok call
+  exact work it t f out call
+
+include laws in
+private theorem ruleInferSortFrame {ck : check.Checker} {e : U32} {checkType : Bool}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : check.Checker.infer_sort ck e checkType = .ok out) : keeps ck.en.t out.2.en.t :=
+  checkerInferSortFrame laws (r := out.1) call
+
+include laws in
+private theorem ruleCertifyFrame {ck : check.Checker} {e w : U32}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.certify ck e w = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.certify at h
+  let ruleInferSort := @ruleInferSortFrame keeps laws
+  let queryCheckerDefeq := @recursorCheckerDefeqFrame keeps laws
+  unwind h using [ruleInferSort, queryCheckerDefeq]
+  all_goals rec_terms_return h keeps laws
+
+include laws in
+private theorem ruleWhnfFrame {ck : check.Checker} {e : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.whnf ck e = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.whnf at h
+  let queryCheckerReduce := @recursorCheckerReduceFrame keeps laws
+  let ruleCertify := @ruleCertifyFrame keeps laws
+  unwind h using [queryCheckerReduce, ruleCertify]
+  all_goals rec_terms_return h keeps laws
+
+include laws in
+private theorem rulePiFrame {ck : check.Checker} {e : U32}
+    {out : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.pi ck e = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold check.Checker.pi at h
+  let ruleWhnf := @ruleWhnfFrame keeps laws
+  unwind h using [ruleWhnf]
+  all_goals rec_terms_return h keeps laws
+
+private def RuleTelescopeFrameCallback (keeps : term.Terms → term.Terms → Prop) {T : Type}
+    (inst : core.ops.function.FnMut T (check.Checker × Usize × U32 × U32)
+      (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × check.Checker)) : Prop :=
+  ∀ c ck i a b out, inst.call_mut c (ck, i, a, b) = .ok out → keeps ck.en.t out.1.2.en.t
+
+include laws in
+private theorem ruleTelescopeLoopFrame {T : Type}
+    (inst : core.ops.function.FnMut T (check.Checker × Usize × U32 × U32)
+      (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × check.Checker))
+    (callback : RuleTelescopeFrameCallback keeps inst) :
+    ∀ ck c values body out, check.Checker.telescope_loop inst ck c values body = .ok out →
+      keeps ck.en.t out.2.en.t := by
+  partial_induct check.Checker.telescope_loop
+  intro loop ih ck c values body out h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨view, _, h⟩ := bind_eq_ok h
+  cases view
+  case Pi dom body' viewCall =>
+    obtain ⟨⟨a, t⟩, substitute, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨r, mid⟩, c'⟩, call, h⟩ := bind_eq_ok h
+    have first := laws.trans (laws.substMany substitute) (callback _ _ _ _ _ _ call)
+    cases r with
+    | Err error => cases Result.ok_injective h; exact first
+    | Ok value =>
+      cases value with
+      | none =>
+        obtain ⟨⟨_, _⟩, subst, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact laws.trans first (laws.substMany subst)
+      | some x =>
+        obtain ⟨values', _, h⟩ := bind_eq_ok h
+        exact laws.trans first (ih mid c' values' body' out h)
+  all_goals
+    obtain ⟨⟨_, _⟩, subst, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact laws.substMany subst
+
+include laws in
+private theorem ruleFieldCallbackFrame : RuleTelescopeFrameCallback keeps
+    inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro c ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, finish, c'⟩, callback, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
+  obtain ⟨⟨ty, mid⟩, strip, callback⟩ := bind_eq_ok callback
+  obtain ⟨⟨e, last⟩, make, callback⟩ := bind_eq_ok callback
+  cases Result.ok_injective callback
+  unfold inductive.unannotated at strip
+  obtain ⟨_, _, strip⟩ := bind_eq_ok strip
+  obtain ⟨_, _, strip⟩ := bind_eq_ok strip
+  cases Result.ok_injective strip
+  have kept := checkerLocalFrame laws make
+  exact kept
+
+include laws in
+private theorem ruleFieldTelescopeFrame {ck : check.Checker} {e : U32}
+    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.telescope
+      inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+      ck e () = .ok out) : keeps ck.en.t out.2.en.t :=
+  ruleTelescopeLoopFrame laws _ (ruleFieldCallbackFrame laws) _ _ _ _ _ h
+
+include laws in
+private theorem ruleWhnfFieldsLoopFrame :
+    ∀ ck e fields ev ctx out, inductive.whnf_fields_loop ck e fields ev ctx = .ok out →
+      keeps ck.en.t out.2.en.t := by
+  partial_induct inductive.whnf_fields_loop
+  intro loop ih ck e fields ev ctx out h
+  let ruleFieldTelescope := @ruleFieldTelescopeFrame keeps laws
+  let ruleWhnf := @ruleWhnfFrame keeps laws
+  unwind h using [ruleFieldTelescope, ruleWhnf]
+  all_goals first
+    | (have := ih _ _ _ _ _ _ h; chain_checker_term_frame keeps laws)
+    | rec_terms_return h keeps laws
+
+include laws in
+private theorem ruleWhnfFieldsFrame {ck : check.Checker} {e : U32}
+    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : inductive.whnf_fields ck e = .ok out) : keeps ck.en.t out.2.en.t :=
+  ruleWhnfFieldsLoopFrame laws _ _ _ _ _ _ h
+
+include laws in
+private theorem ruleParamCallbackFrame : RuleTelescopeFrameCallback keeps
+    inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro c ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, c', finish⟩, callback, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
+  obtain ⟨ps, n⟩ := c
+  iterate 3 obtain ⟨_, _, callback⟩ := bind_eq_ok callback
+  cases Result.ok_injective callback
+  exact laws.sameStores rfl rfl
+
+include laws in
+private theorem ruleParamTelescopeFrame {ck : check.Checker} {e : U32}
+    {c : inductive.RecursorApp.check_rule.closure}
+    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.telescope
+      inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+      ck e c = .ok out) : keeps ck.en.t out.2.en.t :=
+  ruleTelescopeLoopFrame laws _ (ruleParamCallbackFrame laws) _ _ _ _ _ h
+
+include laws in
+private theorem ruleInstantiateFrame {t : term.Terms} {e : U32} {ps us : Slice U32}
+    {out : U32 × term.Terms} (h : term.Terms.instantiate_levels t e ps us = .ok out) :
+    keeps t out.2 := laws.instantiate h
+
+include laws in
+private theorem ruleAppFrame {ck : check.Checker} {app : inductive.RecursorApp} {rule : env.Rule}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : inductive.RecursorApp.check_rule app ck rule = .ok out) : keeps ck.en.t out.2.en.t := by
+  unfold inductive.RecursorApp.check_rule at h
+  let ruleInstantiate := @ruleInstantiateFrame keeps laws
+  let ruleParamTelescope := @ruleParamTelescopeFrame keeps laws
+  let ruleWhnfFields := @ruleWhnfFieldsFrame keeps laws
+  let verifierConst := @recursorConstantFrame keeps laws
+  let verifierApps := @recursorAppsFrame keeps laws
+  let queryApp := @recursorAppTermFrame keeps laws
+  let queryCheckerInfer := @recursorCheckerInferFrame keeps laws
+  let queryCheckerDefeq := @recursorCheckerDefeqFrame keeps laws
+  unwind h using [ruleInstantiate, ruleParamTelescope, ruleWhnfFields, verifierConst, verifierApps, queryApp, queryCheckerInfer, queryCheckerDefeq]
+  all_goals rec_terms_return h keeps laws
+
+include laws in
+private theorem rulePreserveTypesCallbackFrame : RuleTelescopeFrameCallback keeps
+    inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro c ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, finish, c'⟩, callback, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
+  let validation_local_backing := @checkerLocalFrame keeps laws
+  unwind callback using [validation_local_backing]
+  all_goals rec_terms_return callback keeps laws
+
+include laws in
+private theorem rulePreserveTypesTelescopeFrame {ck : check.Checker} {e : U32}
+    {c : inductive.recursor_rules_preserve_types.closure}
+    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.telescope
+      inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+      ck e c = .ok out) : keeps ck.en.t out.2.en.t :=
+  ruleTelescopeLoopFrame laws _ (rulePreserveTypesCallbackFrame laws) _ _ _ _ _ h
+
+private abbrev RuleTypesOut :=
+  check.Checker ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker)
+
+private def ruleTypesOutTerms (out : RuleTypesOut) : term.Terms :=
+  match out with
+  | .inl ck | .inr (_, ck) => ck.en.t
+
+include laws in
+private theorem rulePreserveTypesLoopFrame (app : inductive.RecursorApp) :
+    ∀ it ck out, inductive.recursor_rules_preserve_types_loop it ck app = .ok out →
+      keeps ck.en.t (ruleTypesOutTerms out) := by
+  partial_induct inductive.recursor_rules_preserve_types_loop
+  intro loop ih it ck out h
+  obtain ⟨⟨o, it'⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact laws.sameStores rfl rfl
+  | some rule =>
+    obtain ⟨⟨r, mid⟩, call, h⟩ := bind_eq_ok h
+    have step := ruleAppFrame laws call
+    cases r with
+    | Err error => cases Result.ok_injective h; exact step
+    | Ok value => exact laws.trans step (ih it' mid out h)
+
+include laws in
+private theorem rulePreserveTypesLoopFrame' {it : core.slice.iter.Iter env.Rule}
+    {ck : check.Checker} {app : inductive.RecursorApp} {out : RuleTypesOut}
+    (h : inductive.recursor_rules_preserve_types_loop it ck app = .ok out) :
+    keeps ck.en.t (ruleTypesOutTerms out) :=
+  rulePreserveTypesLoopFrame laws app it ck out h
+
+include laws in
+theorem termsParamLevelsFrame {t : term.Terms} {ps : Slice U32}
+    {out : alloc.vec.Vec U32 × term.Terms}
+    (call : term.Terms.param_levels t ps = .ok out) : keeps t out.2 := by
+  have work (base : term.Terms) : ∀ it u acc out,
+      term.Universes.param_levels_loop it u acc = .ok out →
+        keeps { base with u } { base with u := out.2 } := by
+    partial_induct term.Universes.param_levels_loop
+    intro loop ih it u acc out call
+    obtain ⟨⟨item, it'⟩, _, call⟩ := bind_eq_ok call
+    cases item with
+    | none => cases Result.ok_injective call; exact laws.sameStores rfl rfl
+    | some p =>
+      obtain ⟨⟨idx, after⟩, made, call⟩ := bind_eq_ok call
+      obtain ⟨acc', _, call⟩ := bind_eq_ok call
+      have write : term.Terms.level { base with u } (.Param p) = .ok (idx, { base with u := after }) := by
+        unfold term.Terms.level
+        rw [made, bind_ok]
+        rfl
+      exact laws.trans (laws.level write) (ih it' after acc' out call)
+  unfold term.Terms.param_levels at call
+  obtain ⟨⟨_, u⟩, made, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  unfold term.Universes.param_levels at made
+  obtain ⟨_, _, made⟩ := bind_eq_ok made
+  exact work t _ _ _ _ made
+
+include laws in
+theorem recursorRulesPreserveTypesFrame {ck : check.Checker} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : inductive.recursor_rules_preserve_types ck d = .ok out) : keeps ck.en.t out.2.en.t := by
+  let levels := @termsParamLevelsFrame keeps laws
+  let infer := @ruleInferSortFrame keeps laws
+  let telescope := @rulePreserveTypesTelescopeFrame keeps laws
+  let piStep := @rulePiFrame keeps laws
+  let rules := @rulePreserveTypesLoopFrame' keeps laws
+  unfold inductive.recursor_rules_preserve_types at call
+  unwind call using [levels, infer, telescope, piStep, rules]
+  all_goals try simp only [ruleTypesOutTerms] at *
+  all_goals first | exact (fail_not_ok call).elim | rec_terms_return call keeps laws
+
+end
+
+private abbrev RuleTelescopeCallback := @RuleTelescopeFrameCallback TermsBackingKept
+
+private abbrev rulePiBacking := @rulePiFrame TermsBackingKept checkerBackingFrame
+
+private abbrev ruleWhnfBacking := @ruleWhnfFrame TermsBackingKept checkerBackingFrame
+
+private abbrev ruleTelescopeLoopBacking := @ruleTelescopeLoopFrame TermsBackingKept checkerBackingFrame
+
+/-- Allocating parameter levels preserves the backing of the term store. -/
+theorem termsParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
+    (call : term.Terms.param_levels t ps = .ok out) : TermsBackingKept t out.2 :=
+  termsParamLevelsFrame checkerBackingFrame call
+
+/-- Checking recursor rules preserves the leases and backing of the checker term store. -/
+theorem recursorRulesPreserveTypesBacking {ck : check.Checker} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : inductive.recursor_rules_preserve_types ck d = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  recursorRulesPreserveTypesFrame checkerBackingFrame call
+
 theorem queryVerdictBacking {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
     {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.diagnostic.verdict en r = .ok out) : TermsBackingKept en.t out.2.t :=
@@ -4560,74 +4997,35 @@ local macro "query_backing_return " h:ident : tactic => `(tactic| (
   | exact queryBackingRefl _
   | chain_term_backing))
 
-private theorem queryEvalTermsBacking {en : nbe.Engine} {id : nbe.EnvId} {e : U32}
-    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
-    (h : nbe.Engine.eval en id e = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (engine_eval_terms_frame (r := out.1) h)
-
-private theorem queryWhnfTermsBacking {en : nbe.Engine} {v : nbe.V}
-    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
-    (h : nbe.Engine.whnf en v = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (Layered.Check.engine_whnf_terms_frame (result := out.1) h)
-
-private theorem queryConvTypesBacking {en : nbe.Engine} {x y : nbe.V}
-    {out : core.result.Result Bool nbe.Fail × nbe.Engine}
-    (h : nbe.Engine.conv_types en x y = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (engine_conv_types_terms_frame (r := out.1) h)
-
 private theorem queryEvalTermBacking {en : nbe.Engine} {e : U32}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.eval_term en e = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.eval_term at h
-  obtain ⟨step, call, h⟩ := bind_eq_ok h
-  exact (queryEvalTermsBacking call).trans (queryVerdictBacking h)
+    (h : nbe.Engine.eval_term en e = .ok out) : TermsBackingKept en.t out.2.t :=
+  recursorEvalFrame checkerBackingFrame h
 
 theorem queryInferTermBacking {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.Engine.infer_term en checked e = .ok out) : TermsBackingKept en.t out.2.t :=
   checkerInferTermFrame checkerBackingFrame h
 
-private theorem queryWeakHeadBacking {en : nbe.Engine} {v : nbe.V}
-    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.weak_head en v = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.weak_head at h
-  obtain ⟨step, call, h⟩ := bind_eq_ok h
-  exact (queryWhnfTermsBacking call).trans (queryVerdictBacking h)
-
 private theorem queryTypesAgreeBacking {en : nbe.Engine} {x y : nbe.V}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.types_agree en x y = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.types_agree at h
-  obtain ⟨step, call, h⟩ := bind_eq_ok h
-  exact (queryConvTypesBacking call).trans (queryVerdictBacking h)
-
-private theorem queryReadBackBacking {en : nbe.Engine} {v : nbe.V}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.read_back en v = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.read_back at h
-  obtain ⟨step, call, h⟩ := bind_eq_ok h
-  exact (queryQuoteBacking' call).trans (queryVerdictBacking h)
+    (h : nbe.Engine.types_agree en x y = .ok out) : TermsBackingKept en.t out.2.t :=
+  recursorTypesAgreeFrame checkerBackingFrame h
 
 private theorem queryCheckerReduceBacking {ck : check.Checker} {e : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.reduce ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.reduce at h
-  unwind h using [queryEvalTermBacking, queryWeakHeadBacking, queryReadBackBacking]
-  all_goals query_backing_return h
+    (h : check.Checker.reduce ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  recursorCheckerReduceFrame checkerBackingFrame h
 
 private theorem queryCheckerInferBacking {ck : check.Checker} {e : U32} {checked : Bool}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.infer ck e checked = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.infer at h
-  unwind h using [queryInferTermBacking, queryReadBackBacking]
-  all_goals query_backing_return h
+    (h : check.Checker.infer ck e checked = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  recursorCheckerInferFrame checkerBackingFrame h
 
 private theorem queryCheckerDefeqBacking {ck : check.Checker} {a b : U32}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.defeq ck a b = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.defeq at h
-  unwind h using [queryEvalTermBacking, queryTypesAgreeBacking]
-  all_goals query_backing_return h
+    (h : check.Checker.defeq ck a b = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  recursorCheckerDefeqFrame checkerBackingFrame h
 
 private theorem queryOpenBacking' {ck : check.Checker} {args : Slice U32} {n : Usize}
     {out : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec U32)
@@ -5044,234 +5442,6 @@ theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx :
   all_goals query_backing_return h
 
 
-private theorem ruleLevelOfSortBacking {en : nbe.Engine} {v : nbe.V}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.level_of_sort en v = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.level_of_sort at h
-  obtain ⟨⟨_, mid⟩, sort, h⟩ := bind_eq_ok h
-  have keep : TermsBackingKept mid.t out.2.t := queryVerdictBacking h
-  exact engine_sort_level_terms_frame sort ▸ keep
-
-private theorem ruleExportLevelBacking {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
-    (h : nbe.Engine.export_level en l = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryExportLevelBacking _ _ _ h
-
-private theorem ruleInferSortBacking {ck : check.Checker} {e : U32} {checkType : Bool}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.infer_sort ck e checkType = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.infer_sort at h
-  unwind h using [queryInferTermBacking, ruleLevelOfSortBacking, ruleExportLevelBacking]
-  all_goals query_backing_return h
-
-private theorem ruleCertifyBacking {ck : check.Checker} {e w : U32}
-    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.certify ck e w = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.certify at h
-  unwind h using [ruleInferSortBacking, queryCheckerDefeqBacking]
-  all_goals query_backing_return h
-
-private theorem ruleWhnfBacking {ck : check.Checker} {e : U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.whnf ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.whnf at h
-  unwind h using [queryCheckerReduceBacking, ruleCertifyBacking]
-  all_goals query_backing_return h
-
-private theorem rulePiBacking {ck : check.Checker} {e : U32}
-    {out : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.pi ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold check.Checker.pi at h
-  unwind h using [ruleWhnfBacking]
-  all_goals query_backing_return h
-
-private def RuleTelescopeCallback {T : Type}
-    (inst : core.ops.function.FnMut T (check.Checker × Usize × U32 × U32)
-      (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × check.Checker)) : Prop :=
-  ∀ c ck i a b out, inst.call_mut c (ck, i, a, b) = .ok out → TermsBackingKept ck.en.t out.1.2.en.t
-
-private theorem ruleTelescopeLoopBacking {T : Type}
-    (inst : core.ops.function.FnMut T (check.Checker × Usize × U32 × U32)
-      (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × check.Checker))
-    (callback : RuleTelescopeCallback inst) :
-    ∀ ck c values body out, check.Checker.telescope_loop inst ck c values body = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
-  partial_induct check.Checker.telescope_loop
-  intro loop ih ck c values body out h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨view, _, h⟩ := bind_eq_ok h
-  cases view
-  case Pi dom body' viewCall =>
-    obtain ⟨⟨a, t⟩, substitute, h⟩ := bind_eq_ok h
-    obtain ⟨⟨⟨r, mid⟩, c'⟩, call, h⟩ := bind_eq_ok h
-    have first := (terms_subst_many_backing substitute).trans (callback _ _ _ _ _ _ call)
-    cases r with
-    | Err error => cases Result.ok_injective h; exact first
-    | Ok value =>
-      cases value with
-      | none =>
-        obtain ⟨⟨_, _⟩, subst, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact first.trans (terms_subst_many_backing subst)
-      | some x =>
-        obtain ⟨values', _, h⟩ := bind_eq_ok h
-        exact first.trans (ih mid c' values' body' out h)
-  all_goals
-    obtain ⟨⟨_, _⟩, subst, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact terms_subst_many_backing subst
-
-private theorem ruleFieldCallbackBacking : RuleTelescopeCallback
-    inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
-  intro c ck i a b out h
-  change (_ >>= _) = _ at h
-  obtain ⟨⟨r, finish, c'⟩, callback, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
-  obtain ⟨⟨ty, mid⟩, strip, callback⟩ := bind_eq_ok callback
-  obtain ⟨⟨e, last⟩, make, callback⟩ := bind_eq_ok callback
-  cases Result.ok_injective callback
-  unfold inductive.unannotated at strip
-  obtain ⟨_, _, strip⟩ := bind_eq_ok strip
-  obtain ⟨_, _, strip⟩ := bind_eq_ok strip
-  cases Result.ok_injective strip
-  have kept := queryCheckerLocalBacking make
-  exact kept
-
-private theorem ruleFieldTelescopeBacking {ck : check.Checker} {e : U32}
-    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.telescope
-      inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
-      ck e () = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  ruleTelescopeLoopBacking _ ruleFieldCallbackBacking _ _ _ _ _ h
-
-private theorem ruleWhnfFieldsLoopBacking :
-    ∀ ck e fields ev ctx out, inductive.whnf_fields_loop ck e fields ev ctx = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
-  partial_induct inductive.whnf_fields_loop
-  intro loop ih ck e fields ev ctx out h
-  unwind h using [ruleFieldTelescopeBacking, ruleWhnfBacking]
-  all_goals first
-    | (have := ih _ _ _ _ _ _ h; chain_term_backing)
-    | query_backing_return h
-
-private theorem ruleWhnfFieldsBacking {ck : check.Checker} {e : U32}
-    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : inductive.whnf_fields ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  ruleWhnfFieldsLoopBacking _ _ _ _ _ _ h
-
-private theorem ruleParamCallbackBacking : RuleTelescopeCallback
-    inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
-  intro c ck i a b out h
-  change (_ >>= _) = _ at h
-  obtain ⟨⟨r, c', finish⟩, callback, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
-  obtain ⟨ps, n⟩ := c
-  iterate 3 obtain ⟨_, _, callback⟩ := bind_eq_ok callback
-  cases Result.ok_injective callback
-  exact queryBackingRefl _
-
-private theorem ruleParamTelescopeBacking {ck : check.Checker} {e : U32}
-    {c : inductive.RecursorApp.check_rule.closure}
-    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.telescope
-      inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
-      ck e c = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  ruleTelescopeLoopBacking _ ruleParamCallbackBacking _ _ _ _ _ h
-
-private theorem ruleInstantiateBacking {t : term.Terms} {e : U32} {ps us : Slice U32}
-    {out : U32 × term.Terms} (h : term.Terms.instantiate_levels t e ps us = .ok out) :
-    TermsBackingKept t out.2 := terms_instantiate_levels_backing h
-
-private theorem ruleAppBacking {ck : check.Checker} {app : inductive.RecursorApp} {rule : env.Rule}
-    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : inductive.RecursorApp.check_rule app ck rule = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold inductive.RecursorApp.check_rule at h
-  unwind h using [ruleInstantiateBacking, ruleParamTelescopeBacking, ruleWhnfFieldsBacking,
-    verifierConstBacking, verifierAppsBacking, queryAppBacking, queryCheckerInferBacking, queryCheckerDefeqBacking]
-  all_goals query_backing_return h
-
-private theorem rulePreserveTypesCallbackBacking : RuleTelescopeCallback
-    inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
-  intro c ck i a b out h
-  change (_ >>= _) = _ at h
-  obtain ⟨⟨r, finish, c'⟩, callback, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
-  unwind callback using [validation_local_backing]
-  all_goals query_backing_return callback
-
-private theorem rulePreserveTypesTelescopeBacking {ck : check.Checker} {e : U32}
-    {c : inductive.recursor_rules_preserve_types.closure}
-    {out : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : check.Checker.telescope
-      inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
-      ck e c = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
-  ruleTelescopeLoopBacking _ rulePreserveTypesCallbackBacking _ _ _ _ _ h
-
-private abbrev RuleTypesOut :=
-  check.Checker ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker)
-
-private def ruleTypesOutTerms (out : RuleTypesOut) : term.Terms :=
-  match out with
-  | .inl ck | .inr (_, ck) => ck.en.t
-
-private theorem rulePreserveTypesLoopBacking (app : inductive.RecursorApp) :
-    ∀ it ck out, inductive.recursor_rules_preserve_types_loop it ck app = .ok out →
-      TermsBackingKept ck.en.t (ruleTypesOutTerms out) := by
-  partial_induct inductive.recursor_rules_preserve_types_loop
-  intro loop ih it ck out h
-  obtain ⟨⟨o, it'⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact queryBackingRefl _
-  | some rule =>
-    obtain ⟨⟨r, mid⟩, call, h⟩ := bind_eq_ok h
-    have step := ruleAppBacking call
-    cases r with
-    | Err error => cases Result.ok_injective h; exact step
-    | Ok value => exact step.trans (ih it' mid out h)
-
-private theorem rulePreserveTypesLoopBacking' {it : core.slice.iter.Iter env.Rule}
-    {ck : check.Checker} {app : inductive.RecursorApp} {out : RuleTypesOut}
-    (h : inductive.recursor_rules_preserve_types_loop it ck app = .ok out) :
-    TermsBackingKept ck.en.t (ruleTypesOutTerms out) :=
-  rulePreserveTypesLoopBacking app it ck out h
-
-/-- Allocating parameter levels preserves the backing of the term store. -/
-theorem termsParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
-    (h : term.Terms.param_levels t ps = .ok out) : TermsBackingKept t out.2 := by
-  have go : ∀ it u acc out, term.Universes.param_levels_loop it u acc = .ok out →
-      UniverseBacking u.levels u.map out.2.levels out.2.map := by
-    partial_induct term.Universes.param_levels_loop
-    intro loop ih it u acc out run
-    obtain ⟨⟨next, it'⟩, _, run⟩ := bind_eq_ok run
-    cases next with
-    | none => cases Result.ok_injective run; exact UniverseBacking.refl _ _
-    | some p =>
-      obtain ⟨⟨l, u'⟩, intern, run⟩ := bind_eq_ok run
-      obtain ⟨acc', _, run⟩ := bind_eq_ok run
-      unfold term.Universes.level at intern
-      obtain ⟨⟨_, _, _⟩, insert, intern⟩ := bind_eq_ok intern
-      obtain ⟨_, _, intern⟩ := bind_eq_ok intern
-      cases Result.ok_injective intern
-      exact UniverseBacking.trans (level_intern_backing insert) (ih it' _ acc' out run)
-  unfold term.Terms.param_levels at h
-  obtain ⟨⟨us, u⟩, make, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold term.Universes.param_levels at make
-  obtain ⟨_, _, make⟩ := bind_eq_ok make
-  exact terms_backing_of_universes (go _ _ _ _ make) rfl
-
-/-- Checking recursor rules preserves the leases and backing of the checker term store. -/
-theorem recursorRulesPreserveTypesBacking {ck : check.Checker} {d : env.Decl}
-    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
-    (h : inductive.recursor_rules_preserve_types ck d = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
-  unfold inductive.recursor_rules_preserve_types at h
-  unwind h using [termsParamLevelsBacking, ruleInferSortBacking, rulePreserveTypesTelescopeBacking,
-    rulePiBacking, rulePreserveTypesLoopBacking']
-  all_goals try simp only [ruleTypesOutTerms] at *
-  all_goals first | exact (fail_not_ok h).elim | query_backing_return h
-
 private theorem recursorRuleLoopBacking (self : inductive.Recursors) :
     ∀ iter ck ihs out, inductive.Recursors.rule_loop self iter ck ihs = .ok out →
       TermsBackingKept ck.en.t out.1.en.t := by
@@ -5342,11 +5512,12 @@ private theorem recursorDeclsBacking {self : inductive.Recursors} {ck : check.Ch
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact recursorDeclsLoopBacking _ _ _ _ _ _ _ _ _ _ _ h
 
-private theorem termsSubstBacking {t t' : term.Terms} {body value result : U32}
+private theorem termsSubstFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {t t' : term.Terms} {body value result : U32}
     (call : term.Terms.subst t body value = .ok (result, t')) :
-    TermsBackingKept t t' := by
+    keeps t t' := by
   let single := Slice.from [value] (by scalar_tac)
-  apply terms_subst_many_backing (vs := single)
+  apply laws.substMany (vs := single)
   change term.scope_adapter.many t body single = _
   unfold term.scope_adapter.many
   have step : Slice.index_usize single 0#usize = .ok value := rfl
@@ -5354,21 +5525,30 @@ private theorem termsSubstBacking {t t' : term.Terms} {body value result : U32}
   simp only [↓reduceIte, step, bind_ok]
   exact call
 
-private theorem unannotatedBacking {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
-    (h : inductive.unannotated ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+private theorem termsSubstBacking {t t' : term.Terms} {body value result : U32}
+    (call : term.Terms.subst t body value = .ok (result, t')) : TermsBackingKept t t' :=
+  termsSubstFrame checkerBackingFrame call
+
+private theorem unannotatedTerms {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
+    (h : inductive.unannotated ck e = .ok out) : out.2.en.t = ck.en.t := by
   unfold inductive.unannotated at h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact queryBackingRefl _
+  rfl
 
-private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Option U32}
+private theorem unannotatedBacking {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
+    (call : inductive.unannotated ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  checkerBackingFrame.of_eq (unannotatedTerms call)
+
+private theorem checkedLocalFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {e : U32} {binder : Option U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
     (h : check.Checker.checked_local ck e binder = .ok out) :
-    TermsBackingKept ck.en.t out.2.en.t := by
+    keeps ck.en.t out.2.en.t := by
   unfold check.Checker.checked_local at h
   obtain ⟨⟨r, en⟩, infer, h⟩ := bind_eq_ok h
-  have first := queryInferTermBacking infer
+  have first := checkerInferTermFrame laws infer
   cases r
   case Err =>
     cases Result.ok_injective h
@@ -5376,16 +5556,24 @@ private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Opt
   case Ok =>
     obtain ⟨⟨_, _⟩, add, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact first.trans (queryCheckerLocalBacking add)
+    exact laws.trans first (checkerLocalFrame laws add)
 
-private theorem paramLocalsLoopBacking :
+private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Option U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : check.Checker.checked_local ck e binder = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  checkedLocalFrame checkerBackingFrame call
+
+private theorem paramLocalsLoopFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) :
     ∀ iter ck ty params out, inductive.param_locals_loop iter ck ty params = .ok out →
-      TermsBackingKept ck.en.t out.2.en.t := by
+      keeps ck.en.t out.2.en.t := by
   partial_induct inductive.param_locals_loop
   intro loop ih iter ck ty params out run
   obtain ⟨⟨next, _⟩, _, run⟩ := bind_eq_ok run
   cases next with
-  | none => cases Result.ok_injective run; simp [TermsBackingKept]
+  | none =>
+    cases Result.ok_injective run
+    exact laws.refl _
   | some _ =>
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨view, _, run⟩ := bind_eq_ok run
@@ -5393,7 +5581,7 @@ private theorem paramLocalsLoopBacking :
     | Pi _ _ =>
       obtain ⟨⟨_, mid⟩, strip, run⟩ := bind_eq_ok run
       obtain ⟨⟨verdict, checked⟩, localRun, run⟩ := bind_eq_ok run
-      have kept := (unannotatedBacking strip).trans (checkedLocalBacking localRun)
+      have kept := laws.trans (laws.of_eq (unannotatedTerms strip)) (checkedLocalFrame laws localRun)
       cases verdict with
       | Err _ =>
         cases Result.ok_injective run
@@ -5401,17 +5589,23 @@ private theorem paramLocalsLoopBacking :
       | Ok _ =>
         obtain ⟨_, _, run⟩ := bind_eq_ok run
         obtain ⟨⟨_, _⟩, sub, run⟩ := bind_eq_ok run
-        exact (kept.trans (termsSubstBacking sub)).trans (ih _ _ _ _ _ run)
+        exact laws.trans (laws.trans kept (termsSubstFrame laws sub)) (ih _ _ _ _ _ run)
     | _ =>
       obtain ⟨_, _, run⟩ := bind_eq_ok run
       cases Result.ok_injective run
-      simp [TermsBackingKept]
+      exact laws.refl _
+
+/-- Opening parameter locals preserves any checker term frame on both verdicts. -/
+theorem paramLocalsFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {ck : check.Checker} {ty : U32} {count : Usize} {out}
+    (h : inductive.param_locals ck ty count = .ok out) : keeps ck.en.t out.2.en.t :=
+  paramLocalsLoopFrame laws _ _ _ _ _ h
 
 /-- Opening parameter locals preserves the backing of the term store on both verdicts. -/
 theorem paramLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
     (h : inductive.param_locals ck ty count = .ok out) :
     TermsBackingKept ck.en.t out.2.en.t :=
-  paramLocalsLoopBacking _ _ _ _ _ h
+  paramLocalsFrame checkerBackingFrame h
 
 private theorem binderLocalsLoopBacking :
     ∀ iter ck ty locals out, inductive.binder_locals_loop iter ck ty locals = .ok out →

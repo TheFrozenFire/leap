@@ -401,7 +401,7 @@ private theorem intern_name_in_keep {ev ev' : env.Environment} {key : env.NameKe
       exact record_new_name_keep hrec q m hq
 
 /-- `str_name` without a compact interning table is `intern_name_in` at the structural key. -/
-private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
+theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
   have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
@@ -423,7 +423,7 @@ private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part :
   exact ⟨buf, buf', hin⟩
 
 /-- `num_name` without a compact interning table is `intern_name_in` at the structural key. -/
-private theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
     ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
   have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
@@ -1057,7 +1057,8 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
   obtain ⟨hcur, hloc, hmin, hcop, hcopu, hcof, hcofu, hob, hoe, hol, hou⟩ := views_default_idle hmv
   refine ⟨ht, he, rfl, rfl, rfl, ⟨rfl, hcur, ⟨hloc.len, hloc.get⟩, ⟨hmin.len, hmin.get⟩,
     ⟨hcop.len, hcop.get, (journaled_none hcopu).mpr rfl⟩, ⟨hcof.len, hcof.get, (journaled_none hcofu).mpr rfl⟩,
-    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou], ⟨hmin.1, hcof.1⟩⟩,
+    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou], ⟨hmin.1, hcof.1⟩,
+    hloc.1, hcop.1, views_default_closures hmv⟩,
     indexMap_single_idle him, indexMap_single_idle him1, indexMap_default_idle him2,
     ⟨knownResolutions_of_context_new hc, hcf.1, by simp [hcf.2.1], fun text htext o hsp => ?_⟩,
     fun _ _ m hmem => ?_, fun _ _ m hmem => ?_, rfl, rfl, ⟨fun hs => (by cases hs), fun root nm' hdep _ => ?_⟩,
@@ -2001,6 +2002,11 @@ private theorem terms_node_scope_key {t : term.Terms} {nd : expr_ast.Node} {out 
   peel run as ⟨e, _ignored⟩
   cases Result.ok_injective run
   exact construct_key construct
+
+/-- Constructing a term node keeps the scope's page-reading bases. -/
+theorem terms_node_page_bases {t : term.Terms} {nd : expr_ast.Node} {out : U32 × term.Terms}
+    (run : term.Terms.node t nd = .ok out) : ScopePageBasesKept t.scope out.2.scope :=
+  scope_page_bases_of_key (terms_node_scope_key run)
 
 private theorem apps_loop_page_key :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
