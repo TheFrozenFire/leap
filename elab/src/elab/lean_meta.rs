@@ -804,7 +804,9 @@ impl LiveEnvironment {
         let mut view = self.view.clone();
         env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         let records = RECORDS.with(|r| r.replace(self.records.clone()));
+        let live_reads = std::mem::replace(&mut rt.host.exts.live_reads, true);
         let out = f(rt);
+        rt.host.exts.live_reads = live_reads;
         RECORDS.with(|r| r.replace(records));
         env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         out
@@ -4947,6 +4949,14 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// At the end of a command, before its records are the module's: the record layers its frames selected
+    /// (`layers::restore_frame_selection`).
+    pub(super) fn restore_frame_selection(&mut self) {
+        if !Meta::<C>::loaded() { return; }
+        let Some(mut meta) = Meta::enter(self) else { return };
+        layers::restore_frame_selection(&mut meta.rt).expect("the frames' record layers are selected again");
+    }
+
     /// A native realization completed for Lean code adds its constants to the caller's environment together.
     pub(super) fn bind_native_realization(&mut self, made: &[Name]) {
         if made.is_empty() { return; }

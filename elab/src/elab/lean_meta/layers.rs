@@ -67,14 +67,28 @@ pub(super) enum Selection {
 
 /// Select the record layers in the scope of `env` (borrowed) using its constants epoch.
 pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: Selection) -> Result<(), String> {
+    // On the selection of the frames: a read of another environment changed only what reads see.
+    restore_frame_selection(rt)?;
+    select(rt, seen, scope)
+}
+
+fn select<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: Selection) -> Result<(), String> {
+    // A selection of some of the layers leaves the others as they were.
+    rt.host.exts.record_layers.selected = matches!(scope, Selection::After(0)).then_some(seen);
     let layers = env::select_record_layers(rt, seen, scope);
+    apply_selection(rt, &layers)
+}
+
+/// Make the record layers `layers` (with their epochs) visible or not, in the module's records, the extension states
+/// and the native registrations.
+fn apply_selection<C: Core>(rt: &mut Rt<H<C>>, layers: &[(RecordLayer, usize, bool)]) -> Result<(), String> {
     if layers.is_empty() {
         return Ok(());
     }
     let visibility = |l| layers.iter().find_map(|&(layer, _, visible)| (l == layer).then_some(visible));
     let dropped = |l| visibility(l) == Some(false);
     let e = rt.elab();
-    for &(layer, _, visible) in &layers {
+    for &(layer, _, visible) in layers {
         e.effects.entries.set_layer_visibility(layer, visible);
         e.new_entries.set_layer_visibility(layer, visible);
     }
@@ -87,9 +101,44 @@ pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope:
     if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
         env::rewind_versions(&mut rt.host.exts, first);
     }
-    let restored = env::resume_retired_layers(rt, &layers);
+    let restored = env::resume_retired_layers(rt, layers);
     super::resume_logged(&module, &restored);
     env::restore_layered_states(rt, &removed, &restored);
-    env::retire_dropped(rt, removed, &layers);
+    env::retire_dropped(rt, removed, layers);
     rt.elab().select_syntax_layers(&visibility)
+}
+
+/// Whether a read of the extension states of environment `env` selects record layers first ([`select_for_read`]):
+/// those of another constants epoch of the module are selected, unless a logged message's live environment is
+/// current. Only Lean code's reads select (a command elaborator's, a Core run's): native work outside Lean code (the
+/// compiler's, the export's) reads environments the module's state makes.
+pub(super) fn selects_for_read<C: Core>(rt: &Rt<H<C>>, env: env::Env<'_>) -> bool {
+    let exts = &rt.host.exts;
+    !exts.record_layers_empty() && !exts.live_reads && (rt.host.command || rt.host.core_state.borrow().is_some())
+        && env.engine() && exts.record_layers.selected != Some(env.epoch())
+}
+
+/// Before Lean code reads the extension states of environment `env`: the record layers its constants epoch sees, as a
+/// frame that enters that environment selects them. Lean code switches environments without entering native work
+/// (`withoutModifyingEnv'` restoring one, `withEnv`, reading a saved one), and each sees only the records of the
+/// layers its epoch sees, as Lean's environments are values.
+pub(super) fn select_for_read<C: Core>(rt: &mut Rt<H<C>>, env: env::Env<'_>) -> Result<(), String> {
+    if !selects_for_read(rt, env) { return Ok(()); }
+    if rt.host.exts.record_layers.frame_selection.is_none() {
+        let frames = (rt.host.exts.record_layers.selected, env::record_layer_visibility(rt));
+        rt.host.exts.record_layers.frame_selection = Some(frames);
+    }
+    select(rt, env.epoch(), Selection::After(0))
+}
+
+/// The selection of the frames, which reads of other environments' states ([`select_for_read`]) changed: before a
+/// frame selects, and at the end of a command, before its records are the module's. A read of a saved environment (a
+/// snapshot Lean code kept) does not bring back the records of what Lean code went back from.
+pub(super) fn restore_frame_selection<C: Core>(rt: &mut Rt<H<C>>) -> Result<(), String> {
+    let Some((selected, visibility)) = rt.host.exts.record_layers.frame_selection.take() else { return Ok(()) };
+    let layers = env::reselect_record_layers(rt, &visibility);
+    // A layer bound since keeps its visibility, which the frames' epoch need not have.
+    let bound_since = env::record_layer_visibility(rt).len() != visibility.len();
+    rt.host.exts.record_layers.selected = selected.filter(|_| !bound_since);
+    apply_selection(rt, &layers)
 }

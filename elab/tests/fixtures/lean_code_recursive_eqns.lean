@@ -39,12 +39,6 @@ derive_size
 theorem T.size_node (f : Fin 2 → T) : (T.node f).size = (f 0).size + (f 1).size := by
   simp [T.size]
 
--- The decreasing proof's tactics are the module's already (`extraModUses`): Lean code's uses of them are not this test's.
-def logNative : Nat → Nat
-  | 0 => 0
-  | 1 => 0
-  | k + 2 => logNative ((k + 2) / 2) + 1
-
 elab "derive_log" : command => liftTermElabM do
   let type ← Term.elabType (← `(Nat → Nat))
   withDeclName `log2' <| withAuxDecl `log2' type `log2' fun recur => do
