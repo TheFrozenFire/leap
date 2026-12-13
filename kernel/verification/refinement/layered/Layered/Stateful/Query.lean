@@ -67,50 +67,352 @@ private theorem exprFp_string_flag {s : parse.Input} {flag : Bool} {e : U32} {h 
   | nat cell hash => exact .nat cell hash
   | str cell hash => exact .str cell hash
 
+private theorem strSchema_all_mem {α T : Type} {n : Usize}
+    (inst : core.ops.function.FnMut T α Bool) :
+    ∀ (xs : List α) (p : T) (r : core.array.iter.IntoIter α n),
+      core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all inst ⟨xs⟩ p = Result.ok (true, r) →
+      ∀ x ∈ xs, ∃ p1 p2, inst.call_mut p1 x = Result.ok (true, p2) := by
+  intro xs
+  induction xs with
+  | nil => intro _ _ _ x hx; cases hx
+  | cons y ys ih =>
+    intro p r h
+    unfold core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all at h
+    rw [StdModel.all] at h
+    simp only [StdModel.arrayIterator, StdModel.arrayNext, bind_ok] at h
+    obtain ⟨⟨b, p1⟩, hb, h⟩ := bind_eq_ok h
+    cases b
+    · simp at h
+    · intro x hx
+      cases hx with
+      | head => exact ⟨p, p1, hb⟩
+      | tail _ hx =>
+        unfold core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.all at ih
+        exact ih p1 r h x hx
+
+private theorem strSchema_arr_idx {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+    (h : Array.index_usize a i = Result.ok x) : a.val[i.val]? = some x := by
+  unfold Array.index_usize at h
+  split at h <;> simp_all
+
+private theorem strSchema_c_safe {d : env.Decl} {c c' : nbe.string_schema.matches_schema.closure}
+    (h : nbe.string_schema.matches_schema.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool.call_mut c d =
+      Result.ok (true, c')) : d.unsafe_ = false ∧ d.«partial» = false := by
+  unfold nbe.string_schema.matches_schema.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool.call_mut at h
+  cases hu : d.unsafe_ <;> cases hp : d.«partial» <;> simp [hu, hp] at h
+  exact ⟨rfl, rfl⟩
+
+private theorem strSchema_matches_safe {t : term.Terms} {bs : Array (Option env.Decl) 10#usize}
+    (h : nbe.string_schema.matches_schema t bs = Result.ok true) :
+    ∀ i < 10, ∃ d, bs.val[i]? = some (some d) ∧ d.unsafe_ = false ∧ d.«partial» = false := by
+  unfold nbe.string_schema.matches_schema at h
+  obtain ⟨s0, h0, h⟩ := bind_eq_ok h
+  obtain ⟨s1, h1, h⟩ := bind_eq_ok h
+  obtain ⟨s2, h2, h⟩ := bind_eq_ok h
+  obtain ⟨s3, h3, h⟩ := bind_eq_ok h
+  obtain ⟨s4, h4, h⟩ := bind_eq_ok h
+  obtain ⟨s5, h5, h⟩ := bind_eq_ok h
+  obtain ⟨s6, h6, h⟩ := bind_eq_ok h
+  obtain ⟨s7, h7, h⟩ := bind_eq_ok h
+  obtain ⟨s8, h8, h⟩ := bind_eq_ok h
+  obtain ⟨s9, h9, h⟩ := bind_eq_ok h
+  rcases s0 with _ | d0 <;> [cases Result.ok_injective h; skip]
+  rcases s1 with _ | d1 <;> [cases Result.ok_injective h; skip]
+  rcases s2 with _ | d2 <;> [cases Result.ok_injective h; skip]
+  rcases s3 with _ | d3 <;> [cases Result.ok_injective h; skip]
+  rcases s4 with _ | d4 <;> [cases Result.ok_injective h; skip]
+  rcases s5 with _ | d5 <;> [cases Result.ok_injective h; skip]
+  rcases s6 with _ | d6 <;> [cases Result.ok_injective h; skip]
+  rcases s7 with _ | d7 <;> [cases Result.ok_injective h; skip]
+  rcases s8 with _ | d8 <;> [cases Result.ok_injective h; skip]
+  rcases s9 with _ | d9 <;> [cases Result.ok_injective h; skip]
+  dsimp only at h
+  simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter, bind_ok] at h
+  obtain ⟨⟨safe, r0⟩, hsafe, h⟩ := bind_eq_ok h
+  cases safe
+  · cases Result.ok_injective h
+  have hSafe : ∀ d ∈ [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9], d.unsafe_ = false ∧ d.«partial» = false := by
+    intro d hd
+    obtain ⟨p', p'', hc⟩ := strSchema_all_mem
+      nbe.string_schema.matches_schema.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclBool
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9]) () r0 (by simpa [Array.make] using hsafe) d hd
+    exact @strSchema_c_safe d p' p'' hc
+  intro i hi
+  match i with
+  | 0 => exact ⟨d0, strSchema_arr_idx h0, hSafe d0 (by simp)⟩
+  | 1 => exact ⟨d1, strSchema_arr_idx h1, hSafe d1 (by simp)⟩
+  | 2 => exact ⟨d2, strSchema_arr_idx h2, hSafe d2 (by simp)⟩
+  | 3 => exact ⟨d3, strSchema_arr_idx h3, hSafe d3 (by simp)⟩
+  | 4 => exact ⟨d4, strSchema_arr_idx h4, hSafe d4 (by simp)⟩
+  | 5 => exact ⟨d5, strSchema_arr_idx h5, hSafe d5 (by simp)⟩
+  | 6 => exact ⟨d6, strSchema_arr_idx h6, hSafe d6 (by simp)⟩
+  | 7 => exact ⟨d7, strSchema_arr_idx h7, hSafe d7 (by simp)⟩
+  | 8 => exact ⟨d8, strSchema_arr_idx h8, hSafe d8 (by simp)⟩
+  | 9 => exact ⟨d9, strSchema_arr_idx h9, hSafe d9 (by simp)⟩
+  | k + 10 => omega
+
+private theorem strSchema_bindings_map (ev : env.Environment) :
+    ∀ (xs : List (Option U32))
+      (ys : {ys : List (Option (alloc.sync.Arc env.Decl)) // ys.length = xs.length}),
+      StdModel.mapList
+        nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl
+        xs ev = Result.ok ys →
+      ∀ (i : Nat) (d : env.Decl), ys.val[i]? = some (some d) →
+        ∃ h, xs[i]? = some (some h) ∧ lookupDeclInMap ev.decls h = Result.ok (some d) := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro ys hy i d hi
+    unfold StdModel.mapList at hy
+    cases Result.ok_injective hy
+    simp at hi
+  | cons x xs ih =>
+    intro ys hy
+    unfold StdModel.mapList at hy
+    obtain ⟨⟨y, e1⟩, hy1, hy⟩ := bind_eq_ok hy
+    obtain ⟨ys', hys', hy⟩ := bind_eq_ok hy
+    cases Result.ok_injective hy
+    have he1 : e1 = ev ∧
+        (∀ d, y = some d → ∃ h, x = some h ∧ lookupDeclInMap ev.decls h = Result.ok (some d)) := by
+      change nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut ev x = Result.ok (y, e1) at hy1
+      unfold nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut at hy1
+      cases x with
+      | none =>
+        simp only [core.option.Option.and_then, bind_ok] at hy1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hy1)
+        exact ⟨rfl, fun _ hd => by cases hd⟩
+      | some h =>
+        simp only [core.option.Option.and_then,
+          nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
+          env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at hy1
+        obtain ⟨o, ho, hy1⟩ := bind_eq_ok hy1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hy1)
+        exact ⟨rfl, fun d hd => ⟨h, rfl, by simpa [lookupDeclInMap, alloc.sync.Arc.deref, hd] using ho⟩⟩
+    obtain ⟨rfl, hy'⟩ := he1
+    intro i d hi
+    cases i with
+    | zero => simpa using hy' d (by simpa using hi)
+    | succ j => exact ih ys' hys' j d (by simpa using hi)
+
+private theorem strSchema_decls_map :
+    ∀ (xs : List (Option (alloc.sync.Arc env.Decl)))
+      (ys : {ys : List (Option env.Decl) // ys.length = xs.length}),
+      StdModel.mapList
+        nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl
+        xs () = Result.ok ys → ys.val = xs := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro ys hy
+    unfold StdModel.mapList at hy
+    cases Result.ok_injective hy
+    rfl
+  | cons x xs ih =>
+    intro ys hy
+    unfold StdModel.mapList at hy
+    obtain ⟨⟨y, f1⟩, hy1, hy⟩ := bind_eq_ok hy
+    obtain ⟨ys', hys', hy⟩ := bind_eq_ok hy
+    cases Result.ok_injective hy
+    have hc :
+        nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl.call_mut
+          () x = Result.ok (x, ()) := by
+      unfold nbe.string_schema.supported.closure_1.Insts.CoreOpsFunctionFnMutTupleOptionShared0ArcDeclOptionShared1Decl.call_mut
+      cases x <;> simp [core.option.Option.map,
+        alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy1.symm.trans hc))
+    simp only [ih ys' hys']
+
+private theorem strSchema_supported_safe {t : term.Terms} {ev : env.Environment} {kn : nbe.Known}
+    (hs : nbe.string_schema.supported t ev kn = Result.ok true) :
+    ∀ slot ∈ [kn.string, kn.string_of_list, kn.char_, kn.char_of_nat, kn.list,
+              kn.list_nil, kn.list_cons, kn.nat, kn.nat_zero, kn.nat_succ],
+      ∃ h d, slot = some h ∧ lookupDeclInMap ev.decls h = Result.ok (some d) ∧
+        d.unsafe_ = false ∧ d.«partial» = false := by
+  unfold nbe.string_schema.supported at hs
+  obtain ⟨bs, hbs, hs⟩ := bind_eq_ok hs
+  obtain ⟨ds, hds, hs⟩ := bind_eq_ok hs
+  unfold core.array.Array.map at hbs hds
+  obtain ⟨ys, hys, hbs⟩ := bind_eq_ok hbs
+  cases Result.ok_injective hbs
+  obtain ⟨zs, hzs, hds⟩ := bind_eq_ok hds
+  cases Result.ok_injective hds
+  obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+  cases b
+  · cases Result.ok_injective hs
+  have hsafe := strSchema_matches_safe hb
+  have hzsEq : zs.val = ys.val := by
+    simpa [Array.from_val] using strSchema_decls_map _ zs hzs
+  have hys' := strSchema_bindings_map ev _ ys hys
+  intro slot hslot
+  obtain ⟨i, hget⟩ := List.mem_iff_getElem?.mp hslot
+  have hi10 : i < 10 := by
+    by_contra hge
+    rw [List.getElem?_eq_none (by simp; omega)] at hget
+    cases hget
+  obtain ⟨d, hdZ, hu, hp⟩ := hsafe i hi10
+  rw [Array.from_val, hzsEq] at hdZ
+  obtain ⟨h, hslotAt, hdecl⟩ := hys' i d hdZ
+  have hsame : slot = some h := Option.some.inj (hget.symm.trans (by simpa [Array.make] using hslotAt))
+  exact ⟨h, d, hsame, hdecl, hu, hp⟩
+
+private theorem lit_bv_eq (str : String) (nm : Model.Name)
+    (hlen : str.length ≤ 1000) (hascii : ∀ c ∈ str.toList, c.toNat < 128)
+    (hbytes : str.toList.map Char.toNat = joinBytes nm) :
+    bv (toStr str) = joinBytes nm := by
+  unfold bv
+  rw [toStr_ascii (lit_fits str hlen) hascii, hbytes]
+
+theorem string_literal_support_admitted {s out : parse.Input}
+    (hnt : NameTablesOK s.env)
+    (hfalse : s.string_package = false)
+    (hcall : parse.Input.string_literal_support s = .ok (.Ok (), out)) :
+    StringPackageAdmitted s := by
+  unfold parse.Input.string_literal_support at hcall
+  rw [hfalse] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at hcall
+  obtain ⟨r, hr, hcall⟩ := bind_eq_ok hcall
+  cases r with
+  | Err _ => cases Result.ok_injective hcall
+  | Ok u =>
+    cases u
+    obtain ⟨kn, hkn, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨b, hb, hcall⟩ := bind_eq_ok hcall
+    cases b with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+      cases Result.ok_injective hcall
+    | true =>
+      have hsup := strSchema_supported_safe (by simpa [nbe.canonical_string_package] using hb)
+      unfold nbe.Known.resolved at hkn
+      simp only [parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call] at hkn
+      obtain ⟨o0, ho0, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o1, ho1, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o2, ho2, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o3, ho3, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o4, ho4, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o5, ho5, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o6, ho6, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o7, ho7, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o8, ho8, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o9, ho9, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o10, _, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o11, _, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o12, _, hkn⟩ := bind_eq_ok hkn
+      obtain ⟨o13, _, hkn⟩ := bind_eq_ok hkn
+      have hknEq := Result.ok_injective hkn
+      subst hknEq
+      have finish : ∀ (nm : Model.Name) (str : String) (slot : Option U32) (idx : Nat),
+          synthetic.SPELLINGS.val[idx]? = some (toStr str) →
+          slot ∈ [o3, o4, o5, o6, o7, o8, o9, o0, o1, o2] →
+          parse.views.Input.spelling s (toStr str) = Result.ok slot →
+          nm ∈ fixedSpellings → bv (toStr str) = joinBytes nm →
+          ∃ text h d, SpellingText text ∧ arenaCell s.env.names h.val = some text ∧
+            parse.views.Input.spelling s text = Result.ok (some h) ∧
+            lookupDeclInMap s.env.decls h = Result.ok (some d) ∧
+            d.unsafe_ = false ∧ d.«partial» = false ∧ DenotesName s h nm := by
+        intro nm str slot idx hspIdx hslot hsp hfix hbv
+        obtain ⟨hplain, hne⟩ := Layered.Session.fixed_plain nm hfix
+        obtain ⟨h, d, rfl, hdecl, hu, hp⟩ := hsup slot hslot
+        have hlookup : nameGet s.env (toStr str) = Result.ok (some h) := by
+          unfold parse.views.Input.spelling at hsp
+          simp only [env.Environment.impl.name_map, bind_ok] at hsp
+          obtain ⟨o, ho, hsp'⟩ := bind_eq_ok hsp
+          cases o with
+          | none => cases Result.ok_injective hsp'
+          | some n =>
+            obtain ⟨vis, _, hsp'⟩ := bind_eq_ok hsp'
+            by_cases heq : vis = n
+            · simp only [heq, ↓reduceIte, env.Environment.impl.decls, bind_ok] at hsp'
+              obtain ⟨b1, _, hsp'⟩ := bind_eq_ok hsp'
+              by_cases hb1 : b1 = true
+              · simp only [hb1, ↓reduceIte] at hsp'
+                obtain ⟨b2, _, hsp'⟩ := bind_eq_ok hsp'
+                cases b2
+                · simp [core.bool.Bool.then_some] at hsp'
+                · simp only [core.bool.Bool.then_some, ↓reduceIte] at hsp'
+                  have := Option.some.inj (Result.ok_injective hsp')
+                  subst this
+                  exact ho
+              · simp [hb1, core.bool.Bool.then_some] at hsp'
+            · simp [heq, core.bool.Bool.then_some] at hsp'
+        have hcell : arenaCell s.env.names h.val = some (toStr str) :=
+          hnt.2.2.2.2.2.1 (toStr str) h hlookup
+        exact ⟨toStr str, h, d, ⟨idx, hspIdx⟩, hcell, hsp, hdecl, hu, hp,
+          display_denotes hnt hplain hne hcell hbv⟩
+      intro nm hnm
+      simp only [Model.strLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
+      rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+      · exact finish `String "String" o3 17 (by rw [spellings_val]; rfl) (by simp) ho3 (by decide) (lit_bv_eq "String" `String (by decide) (by simp) (by decide))
+      · exact finish `String.ofList "String.ofList" o4 18 (by rw [spellings_val]; rfl) (by simp) ho4 (by decide) (lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide))
+      · exact finish `Char "Char" o5 4 (by rw [spellings_val]; rfl) (by simp) ho5 (by decide) (lit_bv_eq "Char" `Char (by decide) (by simp) (by decide))
+      · exact finish `Char.ofNat "Char.ofNat" o6 5 (by rw [spellings_val]; rfl) (by simp) ho6 (by decide) (lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide))
+      · exact finish `List "List" o7 8 (by rw [spellings_val]; rfl) (by simp) ho7 (by decide) (lit_bv_eq "List" `List (by decide) (by simp) (by decide))
+      · exact finish `List.nil "List.nil" o8 10 (by rw [spellings_val]; rfl) (by simp) ho8 (by decide) (lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide))
+      · exact finish `List.cons "List.cons" o9 9 (by rw [spellings_val]; rfl) (by simp) ho9 (by decide) (lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide))
+      · exact finish `Nat "Nat" o0 11 (by rw [spellings_val]; rfl) (by simp) ho0 (by decide) (lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide))
+      · exact finish `Nat.zero "Nat.zero" o1 13 (by rw [spellings_val]; rfl) (by simp) ho1 (by decide) (lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide))
+      · exact finish `Nat.succ "Nat.succ" o2 12 (by rw [spellings_val]; rfl) (by simp) ho2 (by decide) (lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide))
+
 private theorem string_support_receipt {s s' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (tables : NameTablesOK s.env)
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : s.string_package = true → StringPackageAdmitted s)
     (h : parse.Input.string_literal_support s = .ok (r, s')) :
     s' = { s with string_package := s'.string_package } ∧
       (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+      (s'.string_package = true → StringPackageAdmitted s) ∧
+      (s.string_package = true → s'.string_package = true) ∧
       (r = .Ok () → s'.string_package = true) := by
-  have ⟨same, status⟩ : s' = { s with string_package := s'.string_package } ∧
-      (r = .Ok () ↔ s'.string_package = true) := by
+  have ⟨same, status, mono⟩ : s' = { s with string_package := s'.string_package } ∧
+      (r = .Ok () ↔ s'.string_package = true) ∧
+      (s.string_package = true → s'.string_package = true) := by
     have hr := h
     unfold parse.Input.string_literal_support at hr
     unwind hr
     all_goals
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr)
-      refine ⟨rfl, ?_⟩
-      constructor <;> intro hx <;> first | assumption | rfl | contradiction
-  refine ⟨same, fun hflag => ?_, status.mp⟩
-  cases status.mpr hflag
-  exact string_support_spelled tables cached h
+      refine ⟨rfl, ?_, ?_⟩
+      · constructor <;> intro hx <;> first | assumption | rfl | contradiction
+      · intro hx; first | exact hx | rfl
+  refine ⟨same, fun hflag => ?_, fun hflag => ?_, mono, status.mp⟩
+  · cases status.mpr hflag
+    exact string_support_spelled tables cached h
+  · cases hs : s.string_package
+    · cases status.mpr hflag
+      exact string_literal_support_admitted tables hs h
+    · exact admitted hs
 
 private theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
-    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) :
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : s.string_package = true → StringPackageAdmitted s) :
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (out : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_string_literals_loop todo s seen = .ok out →
         litOut out = { s with string_package := (litOut out).string_package } ∧
           ((litOut out).string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+          ((litOut out).string_package = true → StringPackageAdmitted s) ∧
+          (s.string_package = true → (litOut out).string_package = true) ∧
           (match out with
           | .inl _ => True
           | .inr (r, out) => r = .Ok () → out.string_package = true) := by
   partial_induct parse.Input.check_string_literals_loop
   intro loop ih todo seen out h
   have receipt {r out} (hr : parse.Input.string_literal_support s = .ok (r, out)) :=
-    string_support_receipt tables cached hr
+    string_support_receipt tables cached admitted hr
   unwind h using [receipt]
   all_goals first
     | exact ih _ _ _ h
-    | (cases Result.ok_injective h; exact ⟨rfl, cached, trivial⟩)
+    | (cases Result.ok_injective h; exact ⟨rfl, cached, admitted, id, trivial⟩)
     | (cases Result.ok_injective h; assumption)
 
 private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (flag : Bool) (hrep : Rep s k g ctr) (cached : flag = true → ∀ nm ∈ strLitNames, Spelled s.env nm) :
+    (flag : Bool) (hrep : Rep s k g ctr)
+    (cached : flag = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : flag = true → StringPackageAdmitted s)
+    (mono : s.string_package = true → flag = true) :
     Rep { s with string_package := flag } k g ctr := by
   let out := { s with string_package := flag }
   have hx : ArenasExtend s out := ArenasExtend.refl s
@@ -122,10 +424,16 @@ private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {
   · reframe_rep rows with [hx, fp]
   · reframe_rep marks with [hx, fp]
   · have lit : LiteralAdmission out := ⟨cached, caches.literals.memo⟩
+    have spOK : StringPackageOK out :=
+      ⟨fun hf => by
+        intro nm hnm
+        obtain ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩ := admitted hf nm hnm
+        exact ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩,
+       fun e x hdep hcell => mono (caches.stringPackageSafe.2 e x hdep hcell)⟩
     have fp' : FingerprintsValidFor out out.fingerprints :=
       ⟨caches.fingerprints.1, caches.fingerprints.2.1, caches.fingerprints.2.2.1,
         fun e h hit => exprFp_string_flag (caches.fingerprints.2.2.2 e h hit)⟩
-    reframe_rep caches with [hx, lit, fp']
+    reframe_rep caches with [hx, lit, spOK, fp']
   · reframe_rep jobs with [hx, fp]
 
 private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
@@ -264,14 +572,15 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
   · simp only [ite_eq_right hs, lift, bind_ok] at hcall
     obtain ⟨seen, hseen, hcall⟩ := bind_eq_ok hcall
     obtain ⟨out, hout, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨same, ready, accepted⟩ := check_string_walk s phys.core.keys.tables caches.literals.cached _ _ _ hout
+    obtain ⟨same, ready, admitted, mono, accepted⟩ :=
+      check_string_walk s phys.core.keys.tables caches.literals.cached caches.stringPackageSafe.1 _ _ _ hout
     cases out with
     | inl input =>
-      simp only [litOut] at same ready
+      simp only [litOut] at same ready admitted mono
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have ht := congrArg parse.Input.t same
       have henv := congrArg parse.Input.env same
-      refine ⟨same.symm ▸ rep_string_flag _ hrep ready, ht, henv, fun _ hasStr => ?_⟩
+      refine ⟨same.symm ▸ rep_string_flag _ hrep ready admitted mono, ht, henv, fun _ hasStr => ?_⟩
       have empty : ∀ x, ¬ SetMem seen x := by
         simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
           std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
@@ -282,11 +591,11 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
       exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
     | inr result =>
       obtain ⟨verdict, input⟩ := result
-      simp only [litOut] at same ready
+      simp only [litOut] at same ready admitted mono
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have ht := congrArg parse.Input.t same
       have henv := congrArg parse.Input.env same
-      refine ⟨same.symm ▸ rep_string_flag _ hrep ready, ht, henv, fun hr _ => ?_⟩
+      refine ⟨same.symm ▸ rep_string_flag _ hrep ready admitted mono, ht, henv, fun hr _ => ?_⟩
       exact accepted hr
 
 end
@@ -1211,7 +1520,7 @@ private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
       coneNoFree := fun _ _ _ _ _ hit => queryRowsNoFree envOK hit
       knownMatch := knownEq
       spellingsDecode := fun _ _ _ hr => spells hr
-      spellingsInCone := fun _ _ _ _ hr hd safe => coneName hr hd safe
+      spellingsInCone := fun _ _ _ _ _ hr hd safe => coneName hr hd safe
       levelsAgree := fun _ _ => queryLevelsAgree
       knownReservedSafe := ?_
       natCtorsResolved := ?_
@@ -1997,7 +2306,7 @@ private theorem queryHeadAt {P : Model.Pred} {W : Layered.Nbe.World} {gen : GenC
     (decl : W.decl h = some d) (safe : d.Safe) {x : Expr P.ζ 0 0}
     (head : P.ρ.head sp List.nil = some x) :
     DenotesHead (predLogicalWorld P .id W gen decodeName C hc.decodeInj List.nil List.nodup_nil false false) h 0 x := by
-  obtain ⟨r, mem, named⟩ := hc.spellingsInCone sp fixed h d resolve decl safe
+  obtain ⟨r, mem, named⟩ := hc.spellingsInCone sp fixed fixedModel h d resolve decl safe
   have dec : decodeName h = some r.name := named ▸ hc.spellingsDecode sp fixed h resolve
   have keep := keepOfCone_eq_true_iff.mpr ⟨r, mem, dec⟩
   have hLit := (predBindingTable_litC_eq (P := P) (ν := .id) hc fixed fixedModel resolve decl safe List.nil).trans head
@@ -2237,7 +2546,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     Result.ok_injective ((kres 1 (toStr "Nat.zero") en.known.nat_zero rfl rfl).symm.trans resolve)
   have natSafe := authorizedNatReserved en g.rows (ctx ▸ envOK) ctx liveKnown witness auth
   obtain ⟨_, d, read, safe⟩ := natSafe.1 z zKnown
-  have zeroMem := hc.spellingsInCone `Nat.zero (by decide) z d (hc.knownMatch.nat_zero.symm.trans zKnown) read safe
+  have zeroMem := hc.spellingsInCone `Nat.zero (by decide) (by decide) z d (hc.knownMatch.nat_zero.symm.trans zKnown) read safe
   obtain ⟨r, hr, hname⟩ := zeroMem
   have natMem := queryNatOfZero inv pred (List.mem_map.mpr ⟨r, pred.symm ▸ hr, hname⟩)
   obtain ⟨Pe, literals, natHead, zeroHead, succHead⟩ := queryPeano keys rows envEq hc pred natMem
@@ -4898,7 +5207,8 @@ private theorem rulePreserveTypesLoopBacking' {it : core.slice.iter.Iter env.Rul
     TermsBackingKept ck.en.t (ruleTypesOutTerms out) :=
   rulePreserveTypesLoopBacking app it ck out h
 
-private theorem ruleParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
+/-- Allocating parameter levels preserves the backing of the term store. -/
+theorem termsParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
     (h : term.Terms.param_levels t ps = .ok out) : TermsBackingKept t out.2 := by
   have go : ∀ it u acc out, term.Universes.param_levels_loop it u acc = .ok out →
       UniverseBacking u.levels u.map out.2.levels out.2.map := by
@@ -4927,7 +5237,7 @@ theorem recursorRulesPreserveTypesBacking {ck : check.Checker} {d : env.Decl}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (h : inductive.recursor_rules_preserve_types ck d = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
   unfold inductive.recursor_rules_preserve_types at h
-  unwind h using [ruleParamLevelsBacking, ruleInferSortBacking, rulePreserveTypesTelescopeBacking,
+  unwind h using [termsParamLevelsBacking, ruleInferSortBacking, rulePreserveTypesTelescopeBacking,
     rulePiBacking, rulePreserveTypesLoopBacking']
   all_goals try simp only [ruleTypesOutTerms] at *
   all_goals first | exact (fail_not_ok h).elim | query_backing_return h
@@ -5037,6 +5347,41 @@ private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Opt
     obtain ⟨⟨_, _⟩, add, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact first.trans (queryCheckerLocalBacking add)
+
+private theorem paramLocalsLoopBacking :
+    ∀ iter ck ty params out, inductive.param_locals_loop iter ck ty params = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.param_locals_loop
+  intro loop ih iter ck ty params out run
+  obtain ⟨⟨next, _⟩, _, run⟩ := bind_eq_ok run
+  cases next with
+  | none => cases Result.ok_injective run; simp [TermsBackingKept]
+  | some _ =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨view, _, run⟩ := bind_eq_ok run
+    cases view with
+    | Pi _ _ =>
+      obtain ⟨⟨_, mid⟩, strip, run⟩ := bind_eq_ok run
+      obtain ⟨⟨verdict, checked⟩, localRun, run⟩ := bind_eq_ok run
+      have kept := (unannotatedBacking strip).trans (checkedLocalBacking localRun)
+      cases verdict with
+      | Err _ =>
+        cases Result.ok_injective run
+        exact kept
+      | Ok _ =>
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, sub, run⟩ := bind_eq_ok run
+        exact (kept.trans (termsSubstBacking sub)).trans (ih _ _ _ _ _ run)
+    | _ =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      simp [TermsBackingKept]
+
+/-- Opening parameter locals preserves the backing of the term store on both verdicts. -/
+theorem paramLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
+    (h : inductive.param_locals ck ty count = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t :=
+  paramLocalsLoopBacking _ _ _ _ _ h
 
 private theorem binderLocalsLoopBacking :
     ∀ iter ck ty locals out, inductive.binder_locals_loop iter ck ty locals = .ok out →
@@ -5245,7 +5590,7 @@ theorem recursorDeclarationsBacking {ck : check.Checker} {inds : Slice inductive
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
     TermsBackingKept ck.en.t out.2.en.t := by
   rw [inductive.recursor_declarations.eq_def] at h
-  unwind h using [ruleParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
+  unwind h using [termsParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
     minorPremisesBacking, recursorDeclsBacking]
   all_goals query_backing_return h
 

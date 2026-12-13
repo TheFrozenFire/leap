@@ -90,6 +90,18 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
   refine { h with
     ownersMatch := ?_
     viewMatch := ?_
+    quotientCopyOwners := ⟨
+      fun key cs hget => by
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
+        exact ⟨hb, dn, hdn, fun hr qk hq heq => by
+          simpa only [Model.KM.ownerOf_flushed] using hnr hr qk hq heq⟩,
+      fun hr disp actual qk hrt hne hden => by
+        simpa only [Model.KM.ownerOf_flushed] using h.quotientCopyOwners.2 hr disp actual qk hrt hne hden⟩
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
+      have hlog0 : ∃ r ∈ Model.logical k.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName := by
+        simpa only [Model.KM.toK_flushed, Model.logical, Model.K.flushed, List.flatMap_map] using hlog
+      rw [Model.KM.ownerOf_flushed] at hown
+      exact h.rootQuotEqTether hr fam eqName hlog0 hown
     effectiveForward := ?_
     effectiveBackward := ?_
     maskOwners := ?_
@@ -131,7 +143,7 @@ theorem FlushFrame.moduleMarks {s out : parse.Input} {k k' : Model.KM} {g : RepG
       RepViews m.inpC
         { k' with
           entries := k'.entries.take mk.len
-          artifacts := k'.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+          artifacts := k'.artifactsAt mk.artLen
           view := mk.view
           masked := mk.masked } m.rowsC) : RepMarksM out k' g ctr := by
   refine {
@@ -203,7 +215,7 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
   have mkModel : RepMarksModelM k.flushed g := old.marks.model.of_flushed
   have mkOut := h.moduleMarks (k' := k.flushed) old.marks hrootView rfl mkModel
   refine ⟨ready.notFailed, h.modulePhysical old.packed, ready.partialShape, ready.live,
-    moduleViews_flushed (h.moduleViews old hrootView), mkOut ?_, ready.caches, ?_, ?_⟩
+    moduleViews_flushed (h.moduleViews old hrootView), mkOut ?_, ready.caches, ?_, ?_, ?_⟩
   · intro i m mk hm hmk
     have oldMk : k.marks[i]? = some mk := hmk
     obtain ⟨cur, saved⟩ := old.marks.markViews i m mk hm oldMk
@@ -211,7 +223,7 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
     have cut := alreadyCheckedModulePrefix old.marks hm oldMk
     change RepViews m.inpC { k with
       entries := k.flushed.entries.take mk.len
-      artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+      artifacts := k.artifactsAt mk.artLen
       view := mk.view
       masked := mk.masked } m.rowsC
     rwa [cut]
@@ -236,13 +248,17 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
         exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, hd, hsig⟩
       | Inductive _ _ _ _ _ _ _ _ => exact h0
       | Constructor _ _ _ _ => exact h0
+  · exact PrefixSafeRowRefs.of_all_checked fun e he => by
+      simp only [Model.KM.toK_flushed, Model.K.flushed, List.mem_map] at he
+      obtain ⟨e0, _, rfl⟩ := he
+      rfl
 
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
     (hrootView : out.root_view = s.root_view)
     (poison : out.transaction_failed = true) : RepMFailed out { k with failed := true } g ctr := by
   have mkModel : RepMarksModelM { k with failed := true } g :=
-    old.marks.model.of_same_entries_marks rfl rfl
+    old.marks.model.of_same_entries_marks rfl rfl rfl
   have view := h.moduleViews old hrootView
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
     h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩

@@ -2483,7 +2483,7 @@ private theorem identical_mutual_occupancy {input : parse.Input} {defs : Slice d
           exact (identical_mutual_check_err input safety _ _ checked ans
             (congrArg Sum.inr (Result.ok_injective finish))).elim
 
-private theorem mutual_names_list :
+theorem mutual_names_list :
     ∀ it names out,
       declaration.Declaration.names_loop1 it names = Result.ok out →
       out.val = names.val ++ (sliceRest it).map (·.signature.name) := by

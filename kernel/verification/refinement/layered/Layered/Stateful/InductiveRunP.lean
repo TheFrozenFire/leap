@@ -1,4 +1,5 @@
 import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.NativeBackingP
 
 /-!
 # The inductive arm on the generated run (m3-inductive §1.4, §1.7)
@@ -33,7 +34,73 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
+open Leap.Refinement.Terms
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
+
+private theorem stage_store_loop_generation :
+    ∀ iter store out, parse.Input.stage_store_loop iter store = .ok out → out.generation = store.generation := by
+  partial_induct parse.Input.stage_store_loop
+  intro loop ih iter store out run
+  obtain ⟨⟨o, iter1⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none => cases Result.ok_injective run; rfl
+  | some p =>
+    obtain ⟨n, verdict⟩ := p
+    simp only [nbe.Store.verdicts, bind_ok] at run
+    obtain ⟨⟨e, eb⟩, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨b, ob⟩, _, run⟩ := bind_eq_ok run
+    dsimp only at run
+    have h := ih _ _ _ run
+    exact h
+
+private theorem for_context_run_generation {st out : nbe.Store} {c : synthetic.Context}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.nbe.Store.for_context st c).eval
+      (Twin.Body.Kernel.nbe.Store.for_context st c).entry q = .ok (out, rest)) :
+    out.generation = some c.generation := by
+  rw [Twin.Body.Kernel.nbe.Store.for_context.eq_body] at run
+  obtain ⟨b, _, run⟩ := body_bind_lift_ok run
+  cases b with
+  | true =>
+    rw [body_dite_pos rfl] at run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨hv, -⟩ := body_lift_ok run
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv; rfl
+  | false =>
+    rw [body_dite_neg Bool.false_ne_true] at run
+    obtain ⟨hv, -⟩ := body_lift_ok run
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv; rfl
+
+private theorem stage_store_run_generation {self : parse.Input} {st : nbe.Store} {c : synthetic.Context}
+    {q rest : Cursor pureSignature} {out : nbe.Store × nbe.Store}
+    (run : (Twin.Body.Kernel.parse.Input.stage_store self st c).eval
+      (Twin.Body.Kernel.parse.Input.stage_store self st c).entry q = .ok (out, rest)) :
+    out.1.generation = some c.generation := by
+  rw [Twin.Body.Kernel.parse.Input.stage_store.eq_body] at run
+  obtain ⟨a, mid, _, run⟩ := body_bind_ok run
+  obtain ⟨a1, mid1, fc, run⟩ := body_bind_ok run
+  have g := for_context_run_generation fc
+  obtain ⟨hv, -⟩ := body_lift_ok run
+  obtain ⟨k, _, hv⟩ := bind_eq_ok hv
+  rcases hbv : self.base_verdicts with ⟨k1, hm⟩
+  rw [hbv] at hv
+  obtain ⟨b, _, hv⟩ := bind_eq_ok hv
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at hv
+    obtain ⟨iter, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨st1, hloop, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv
+    exact (stage_store_loop_generation _ _ _ hloop).trans g
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hv
+    cases Result.ok_injective hv
+    exact g
 
 /-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
 (`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
@@ -44,7 +111,28 @@ theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store} {o : Opti
     (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
       body.eval body.entry q = .ok ((checks, s), rest)) :
     checks.generation = some s.context.generation := by
-  sorry
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.Input.take_package_store.eq_body] at run
+  obtain ⟨ctx, hctx, run⟩ := body_bind_lift_ok run
+  obtain ⟨hm, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨st0, mid0, _, run⟩ := body_bind_ok run
+  obtain ⟨c, hc, run⟩ := body_bind_lift_ok run
+  obtain ⟨st1, mid1, stageRun, run⟩ := body_bind_ok run
+  obtain ⟨ops, mid2, _, run⟩ := body_bind_ok run
+  obtain ⟨c1, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨pr, hv, run⟩ := body_bind_lift_ok run
+  obtain ⟨tr, mid3, _, run⟩ := body_bind_ok run
+  obtain ⟨hv2, -⟩ := body_lift_ok run
+  have hgen := stage_store_run_generation stageRun
+  unfold nbe.Store.verdicts at hv
+  cases Result.ok_injective hv
+  unfold parse.views.Input.context at hctx
+  cases Result.ok_injective hctx
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc
+  cases Result.ok_injective hc
+  obtain ⟨t', hm2⟩ := tr
+  cases Result.ok_injective hv2
+  exact hgen
 
 /-- §1.4 S0 on the generated run, the physical backing of the recorded prefix: the recording rewinds the terms
 around every operation it replays, so the arenas extend both ways, the recorded store is physically backed, carries
@@ -68,7 +156,69 @@ theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : Re
         ∀ kn, nbe.Known.new s.env s.context = .ok kn →
           Layered.Nbe.WorldExtends W (staticWorld s.t s.env s.context kn))) ∧
     IndFailCore s₀ k g ctr s := by
-  sorry
+  obtain ⟨ctx, empty, seeded, staged, _, _, _, _, _, _, capture, ⟨_, seedRun⟩,
+    selectRun, selectLegal, recordLegal, recorded, storeEq, shape⟩ := take_package_store_fieldsP legal run
+  obtain ⟨sameEnv, sameCtx, _, _, post, _⟩ :=
+    take_package_store_frameP hs hl hi envOK cached closed package base legal run
+  have captureEq : ctx = s₁.context := by
+    unfold parse.views.Input.context at capture
+    exact (Result.ok_injective capture).symm
+  subst ctx
+  have selected := stage_store_replayP selectLegal selectRun
+  obtain ⟨fresh, freshDefault, stagedShape⟩ := stage_store_fresh_fieldsP legal seedRun selected
+  have storeShape : checks = { fresh with
+      native := checks.native
+      verdict_known := checks.verdict_known
+      generation := checks.generation } := by
+    rw [storeEq, stagedShape]
+  let world := staticWorld s.t s.env s.context s.context.known
+  have native : Layered.Nbe.Physical.NativeOK world ⟨checks, s.env⟩ :=
+    VerdictsOK.nativeOK_static (sameEnv.symm ▸ sameCtx.symm ▸ post.verdicts)
+  have storeInv : Layered.Nbe.Physical.StoreInv world Layered.Nbe.Physical.Ghost.init checks s.env := by
+    rw [storeShape] at native ⊢
+    have inv := (Layered.Nbe.Physical.store_default_inv (W := world) (env := s.env) freshDefault).1
+    exact inv.transport (hnat := native) (by cases inv.clearable; constructor <;> assumption)
+      (fun _ _ h => h) rfl rfl (fun _ _ h => h) inv.cache.scopes inv.scopesValid inv.scopesBound inv.lastScopeValid
+  have physStore : StorePhysOK checks s.t.scope s.env.names := by
+    obtain ⟨⟨t1, t2⟩, ⟨n1, n2⟩⟩ := storePhysOK_default (sc := s.t.scope) (names := s.env.names) freshDefault
+    rw [storeShape]
+    exact ⟨⟨t1, t2⟩, ⟨n1, n2⟩⟩
+  have postKnown : nbe.Known.new s.env s.context = .ok s.context.known := by
+    rw [sameEnv, sameCtx]
+    simp [nbe.Known.new, synthetic.known, cached.2.1]
+  have nextLevels := arenaVals_eq_of_cells hl.mem post.levels.mem (congrFun post.levelCells)
+  let changed := { s₁ with t := s.t }
+  have grow : ArenasExtend s₁ changed := by
+    exact ⟨Layered.Stateful.TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) post.arenas nextLevels,
+      NamesPrefix.refl _, post.arenas.symm.extends hs.terms.store post.store.terms.store,
+      fun i u h => congrFun post.levelCells i ▸ h, ArenaExtends.refl _, ArenaExtends.refl _⟩
+  have rewind : ArenasExtend changed s₁ := by
+    exact ⟨Layered.Stateful.TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) post.arenas.symm nextLevels.symm,
+      NamesPrefix.refl _, post.arenas.extends post.store.terms.store hs.terms.store,
+      fun i u h => congrFun post.levelCells.symm i ▸ h, ArenaExtends.refl _, ArenaExtends.refl _⟩
+  have kept : Layered.Stateful.TermsBackingKept s₁.t s.t := by
+    refine nativeRecord_frameP (P := fun next _ => Layered.Stateful.TermsBackingKept s₁.t next)
+      (fun first legal call => first.trans (native_authorized_backingP legal call).1)
+      (by simp [Layered.Stateful.TermsBackingKept]) recordLegal recorded
+  have oldPhys := hrep.2.2.1.core
+  have names : TermNamesIn s.t s₁.env.names := by
+    exact ⟨fun i u read => oldPhys.termNames.levels i u (post.levelCells ▸ read),
+      fun i node read => oldPhys.termNames.nodes i node (post.nodes ▸ read)⟩
+  have phys : RepPhysFailed changed g.rows :=
+    oldPhys.of_terms_backing ⟨post.store, post.levels, post.inst⟩ names grow.1 kept
+  have framed := (IndFailCore.of_rep_extend hext₀ hrep).of_terms_growth phys rfl rfl grow
+  refine ⟨?_, ?_, physStore, ⟨world, Layered.Nbe.Physical.Ghost.init, storeInv, ?_⟩, ?_⟩
+  · rw [shape]
+    exact grow.trans (arenasExtend_of_packageVerdicts (s := changed))
+  · rw [shape]
+    exact (show ArenasExtend { changed with package_verdicts := (nbe.Known.NONE, empty) } changed from
+      ArenasExtend.refl changed).trans rewind
+  · intro _ kn known
+    have same := Result.ok_injective (known.symm.trans postKnown)
+    subst kn
+    exact Layered.Nbe.WorldExtends.refl _
+  · rw [shape]
+    exact framed.of_packageVerdicts
 
 /-- §1.4 S0 on the generated run, the supplier of `PackageStoreSplit`: the `take_package_store` prefix of a
 `check_block` run on a legal cursor, at a represented input reached from the entry `s₀`, gives the split of the

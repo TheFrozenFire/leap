@@ -256,6 +256,71 @@ theorem take_package_store_fieldsP {inp out : parse.Input} {store : nbe.Store}
   exact ⟨ctx, empty, withV, staged, vacant, ops.deref, selectStart, selectRest, recordStart, recordRest,
     context, ⟨selectStart, seeded⟩, selected, selectLegal, recordLegal, recorded, rfl, rfl⟩
 
+/-- The selected store and the fresh replacement are the source outputs on legal replies. -/
+theorem stage_store_replayP {inp : parse.Input} {ctx : synthetic.Context}
+    {seeded staged vacant : nbe.Store} {owner : Option InputId}
+    {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let select := Twin.Body.Kernel.parse.Input.stage_store inp seeded ctx
+      select.eval select.entry q = .ok ((staged, vacant), rest)) :
+    parse.Input.stage_store inp seeded ctx = .ok (staged, vacant) := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.Input.stage_store.eq_body] at run
+  obtain ⟨⟨old, default⟩, _, defaultRun, run⟩ := body_bind_ok run
+  obtain ⟨fresh, _, freshRun, shape⟩ := body_bind_ok defaultRun
+  obtain ⟨pair, _⟩ := body_lift_ok shape
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective pair)
+  have freshSrc := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src legal freshRun
+  obtain ⟨_, cut⟩ := body_prefix _ _ defaultRun
+  obtain ⟨selected, _, select, done⟩ := body_bind_ok run
+  have selectSrc := Leap.Host.Transfer.nbe.Store.for_context_src (allReplies_suffix (cut ▸ legal)) select
+  unfold parse.Input.stage_store core.mem.take
+  simp only [freshSrc, bind_ok]
+  change Aeneas.Std.bind (nbe.Store.for_context seeded ctx) _ = _
+  rw [selectSrc, bind_ok]
+  exact (body_lift_ok done).1
+
+/-- Selection and base seeding edit only the verdict fields and tag of a fresh store. -/
+theorem stage_store_fresh_fieldsP {inp : parse.Input} {ctx : synthetic.Context}
+    {known : nbe.Known} {native : NativeVerdicts} {seeded staged vacant : nbe.Store}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (seedRun : let seed := Twin.Body.Kernel.nbe.Store.with_verdicts known native
+      seed.eval seed.entry q = .ok (seeded, rest))
+    (select : parse.Input.stage_store inp seeded ctx = .ok (staged, vacant)) :
+    ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = .ok fresh ∧
+      staged = { fresh with
+        native := staged.native
+        verdict_known := staged.verdict_known
+        generation := staged.generation } := by
+  dsimp only at seedRun
+  rw [Twin.Body.Kernel.nbe.Store.with_verdicts.eq_body] at seedRun
+  obtain ⟨fresh, _, freshRun, tail⟩ := body_bind_ok seedRun
+  have freshSrc := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src legal freshRun
+  have seededShape := (Result.ok_injective (body_lift_ok tail).1).symm
+  obtain ⟨selected, _, select, stagedShape⟩ := stage_store_fields select
+  have generation := (Layered.Nbe.store_default_spec freshSrc).2.2.2
+  rw [seededShape] at select
+  unfold nbe.Store.for_context at select
+  simp only [generation, core.option.Option.is_some_and, bind_ok, Bool.false_eq_true, ↓reduceIte] at select
+  obtain ⟨current, _, select⟩ := bind_eq_ok select
+  obtain ⟨kept, keep, select⟩ := bind_eq_ok select
+  have selectedShape := (Result.ok_injective select).symm
+  have keepShape : kept = { fresh with
+      native := kept.native
+      verdict_known := kept.verdict_known
+      generation := none } := by
+    unfold nbe.Store.keep_verdicts_for at keep
+    obtain ⟨different, _, keep⟩ := bind_eq_ok keep
+    split at keep
+    · obtain ⟨_, _, keep⟩ := bind_eq_ok keep
+      cases Result.ok_injective keep
+      rfl
+    · cases Result.ok_injective keep
+      rfl
+  refine ⟨fresh, freshSrc, ?_⟩
+  rw [stagedShape, selectedShape, keepShape]
+
 /-- The selected package store retains only receipts keyed to the captured context. -/
 private theorem package_store_selected_holderP {inp : parse.Input} {ctx : alloc.sync.Arc synthetic.Context}
     {empty : NativeVerdicts} {seeded staged vacant : nbe.Store}
@@ -276,25 +341,7 @@ private theorem package_store_selected_holderP {inp : parse.Input} {ctx : alloc.
   have holder : HolderOK inp.t inp.env seeded.verdict_known seeded.native := by
     rw [shape]
     exact package
-  rw [Twin.Body.Kernel.parse.Input.stage_store.eq_body] at selectRun
-  obtain ⟨⟨old, default⟩, afterDefault, defaultRun, selectRun⟩ := body_bind_ok selectRun
-  obtain ⟨_, afterFresh, fresh, shape⟩ := body_bind_ok defaultRun
-  obtain ⟨pair, consumed⟩ := body_lift_ok shape
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective pair)
-  have freshSrc := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src selectLegal fresh
-  obtain ⟨_, cut⟩ := body_prefix _ _ defaultRun
-  have legal := allReplies_suffix (cut ▸ selectLegal)
-  obtain ⟨selected, _, select, done⟩ := body_bind_ok selectRun
-  have selectSrc := Leap.Host.Transfer.nbe.Store.for_context_src legal select
-  have doneSrc := (body_lift_ok done).1
-  have source : parse.Input.stage_store
-      ({ inp with package_verdicts := (nbe.Known.NONE, empty) }) seeded ctx.deref =
-        .ok (staged, vacant) := by
-    unfold parse.Input.stage_store core.mem.take
-    simp only [freshSrc, bind_ok]
-    change Aeneas.Std.bind (nbe.Store.for_context seeded ctx.deref) _ = _
-    rw [selectSrc, bind_ok]
-    exact doneSrc
+  have source := stage_store_replayP selectLegal selectRun
   obtain ⟨key, provenance⟩ := stage_store_from source
   refine ⟨key, fun current resolved n positive => ?_⟩
   rcases provenance n positive with ⟨member, same⟩ | ⟨member, same⟩

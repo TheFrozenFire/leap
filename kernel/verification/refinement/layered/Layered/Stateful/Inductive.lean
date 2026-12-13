@@ -779,7 +779,7 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
   · exact ⟨RepPhysFailed.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) phys.core,
       phys.partialShape, phys.live⟩
   · refine ⟨caches.cached, hhold, caches.baseHolder, ?_, caches.poolPhys, caches.entry,
-      ⟨caches.literals.cached, caches.literals.memo⟩, caches.declsClosed, ?_, caches.constant⟩
+      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.declsClosed, ?_, caches.constant⟩
     swap
     · exact caches.fingerprints.mono
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
@@ -6142,6 +6142,76 @@ theorem nested_discovery_mapping_distinct {s mid out : parse.Input}
 
 end
 
+section
+
+open Leap.Refinement.Fixpoint
+
+private theorem param_locals_loop_phys {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.ops.range.Range Usize) (ck : check.Checker) (ty : U32)
+      (params : alloc.vec.Vec U32)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker),
+      inductive.param_locals_loop iter ck ty params = .ok out →
+      EnginePhysOK rows ck.en → ty.val < termLen ck.en.t.scope →
+      (∀ p ∈ params.val, p.val < termLen ck.en.t.scope) →
+      CkStep rows ck out.2 ∧ ∀ ps, out.1 = .Ok ps →
+        ∀ p ∈ ps.val, p.val < termLen out.2.en.t.scope := by
+  partial_induct inductive.param_locals_loop
+  intro loop ih iter ck ty params out run phys tyBound paramBounds
+  obtain ⟨⟨next, iter⟩, _, run⟩ := bind_eq_ok run
+  have same : CkStep rows ck ck := ⟨phys, Layered.Check.TermsPrefix.refl _, rfl⟩
+  cases next with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨same, fun _ eq => by cases eq; exact paramBounds⟩
+  | some _ =>
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+    obtain ⟨view, read, run⟩ := bind_eq_ok run
+    have spec := view_node_spec read
+    cases view with
+    | Pi a b =>
+      obtain ⟨domainBound, bodyBound⟩ := pi_children_lt phys.terms.terms tyBound spec
+      obtain ⟨⟨a', ck1⟩, stripped, run⟩ := bind_eq_ok run
+      obtain ⟨phys1, pre1, env1, bound1⟩ := unannotated_phys_frame phys domainBound stripped
+      have step1 : CkStep rows ck ck1 := ⟨phys1, pre1, env1⟩
+      obtain ⟨⟨localResult, ck2⟩, localRun, run⟩ := bind_eq_ok run
+      obtain ⟨step2, resultBound⟩ := checker_checked_local_step phys1 bound1 localRun
+      have step := step1.trans step2
+      cases localResult with
+      | Err e =>
+        cases Result.ok_injective run
+        exact ⟨step, fun _ impossible => by cases impossible⟩
+      | Ok param =>
+        have localBound := resultBound param rfl
+        obtain ⟨params', pushed, run⟩ := bind_eq_ok run
+        obtain ⟨⟨ty', terms⟩, sub, run⟩ := bind_eq_ok run
+        have bodyBound := Nat.lt_of_lt_of_le bodyBound (step.termLen_le phys)
+        obtain ⟨termsPhys, names, subj, tyBound'⟩ :=
+          terms_subst_phys_frame step2.1.terms.terms step2.1.names.tNames bodyBound localBound sub
+        have phys' : EnginePhysOK rows { ck2.en with t := terms } :=
+          ⟨step2.1.terms.withTerms termsPhys subj, step2.1.names.withTerms names⟩
+        have nextStep : CkStep rows ck2 { ck2 with en := { ck2.en with t := terms } } := ⟨phys', subj, rfl⟩
+        have through := step.trans nextStep
+        have bounds : ∀ p ∈ params'.val, p.val < termLen terms.scope := by
+          intro p mem
+          rw [vec_push_val_phys pushed, List.mem_append, List.mem_singleton] at mem
+          rcases mem with mem | rfl
+          · exact Nat.lt_of_lt_of_le (paramBounds p mem) (through.termLen_le phys)
+          · exact Nat.lt_of_lt_of_le localBound (nextStep.termLen_le step2.1)
+        obtain ⟨final, bound⟩ := ih _ _ _ _ _ run phys' tyBound' bounds
+        exact ⟨through.trans final, bound⟩
+    | _ =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact ⟨same, fun _ impossible => by cases impossible⟩
+
+/-- Open a former's parameter locals, retaining the physical frame on every verdict. -/
+theorem param_locals_phys {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {ty : U32} {np : Usize}
+    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
+    (phys : EnginePhysOK rows ck.en) (bound : ty.val < termLen ck.en.t.scope)
+    (run : inductive.param_locals ck ty np = .ok (r, ck')) :
+    CkStep rows ck ck' ∧ ∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < termLen ck'.en.t.scope :=
+  param_locals_loop_phys _ _ _ _ _ run phys bound (by simp [alloc.vec.Vec.new])
+
 /-- N1.1 `Nested.new`: opens the block's global parameter locals, preserving `RepPhysFailed`,
 `ArenasExtend`, `s'.env = s.env`, and establishing `NestedWF` on `.Ok`. -/
 theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
@@ -6149,6 +6219,7 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
+    (hctx : ContextNamesIn s.context s.env.names)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.new s checks inds ctors = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
@@ -6157,7 +6228,127 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
       HolderOK s'.t s'.env checks'.verdict_known checks'.native) ∧
     ∀ nst, r = .Ok nst → NestedWF nst s' := by
-  sorry
+  unfold inductive.Nested.new inductive.Nested.new_inner at hcall
+  obtain ⟨i, first, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨forParams, readParams, hcall⟩ := bind_eq_ok hcall
+  have eq := Result.ok_injective (readParams.symm.trans first)
+  subst forParams
+  obtain ⟨ps, clone, hcall⟩ := bind_eq_ok hcall
+  rw [vec_clone_ok (fun _ => rfl)] at clone
+  cases Result.ok_injective clone
+  obtain ⟨⟨levels, t⟩, parameterLevels, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨forSafety, readSafety, hcall⟩ := bind_eq_ok hcall
+  have eq := Result.ok_injective (readSafety.symm.trans first)
+  subst forSafety
+  obtain ⟨ctx, captured, hcall⟩ := bind_eq_ok hcall
+  have contextEq := input_context_eq captured
+  subst ctx
+  simp only [lift, bind_ok] at hcall
+  obtain ⟨⟨store, _⟩, staged, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨_, _⟩, take, hcall⟩ := bind_eq_ok hcall
+  cases Layered.Session.mem_take_terms take
+  obtain ⟨ps, clone, hcall⟩ := bind_eq_ok hcall
+  rw [vec_clone_ok (fun _ => rfl)] at clone
+  cases Result.ok_injective clone
+  obtain ⟨ck, started, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨forType, readType, hcall⟩ := bind_eq_ok hcall
+  have eq := Result.ok_injective (readType.symm.trans first)
+  subst forType
+  obtain ⟨⟨answer, finish⟩, opened, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨localSlice, localRead, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨locals, localClone, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at hcall
+  have inputWF := hwf.1 i (List.mem_of_getElem? (slice_index_usize_val first))
+  have namesIn := inputWF.2.1.2.1
+  obtain ⟨termPhys, termNames, levelPrefix, levelBounds⟩ :=
+    terms_param_levels_frame hp.terms hp.termNames
+      (by simpa only [vec_deref_val] using namesIn) parameterLevels
+  obtain ⟨scopeEq, _, _, _, _⟩ := (terms_param_levels_steps parameterLevels).ok
+    hp.terms.store hp.terms.levels hp.terms.inst
+  obtain ⟨selected, _, pick, storeShape⟩ := stage_store_fields staged
+  have picked := storePhysOK_for_context hstore pick
+  have selectedPhys : StorePhysOK store t.scope s.env.names := by
+    rw [scopeEq, storeShape]
+    exact ⟨⟨picked.termsIn.1, picked.termsIn.2⟩, ⟨picked.names.lvlNames, picked.names.valNames⟩⟩
+  have initial := checker_with_safety_phys termPhys termNames hp.envRows hp.envNames hp.keys
+    hctx selectedPhys namesIn started
+  obtain ⟨initialTerms, initialEnv, _⟩ := checker_with_safety_fields started
+  have tyIn : i.d.ty.val < termLen ck.en.t.scope := by
+    rw [initialTerms, scopeEq]
+    exact inputWF.1.1
+  obtain ⟨step, parameterBounds⟩ := param_locals_phys initial tyIn opened
+  have envEq := step.2.2.trans initialEnv
+  have termPrefix : TermsPrefix s.t finish.en.t := levelPrefix.trans (initialTerms ▸ step.2.1)
+  have backing : TermsBackingKept s.t finish.en.t :=
+    (termsParamLevelsBacking parameterLevels).trans (initialTerms ▸ paramLocalsBacking opened)
+  let out : parse.Input := { s with t := finish.en.t }
+  have phys : RepPhysFailed out rows :=
+    hp.of_terms_backing step.1.terms.terms (envEq ▸ step.1.names.tNames) termPrefix backing
+  have grow := arenasExtend_of_prefix_wf hp phys termPrefix (NamesPrefix.refl _)
+  have storeOut : StorePhysOK finish.en.s out.t.scope out.env.names :=
+    ⟨step.1.terms.storeTerms, envEq ▸ step.1.names.storeNames⟩
+  have holderOut (hold : HolderOK s.t s.env checks.verdict_known checks.native)
+      (base : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2) :
+      HolderOK out.t out.env finish.en.s.verdict_known finish.en.s.native := by
+    obtain ⟨verdicts, key⟩ := param_locals_verdict_fields opened
+    have provenance := (VerdictsFrom.of_eq _ verdicts key).trans
+      ((generation_checker_with_safety_verdicts s.base_verdicts started).trans (stage_store_from staged).2)
+    exact HolderOK.of_provenance hold base provenance grow.2.2.1 grow.2.2.2.1
+      (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
+  cases answer with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨grow, rfl, phys, storeOut, holderOut, fun _ impossible => by cases impossible⟩
+  | Ok args =>
+    obtain ⟨families, familyClone, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨iter, iterRead, hcall⟩ := bind_eq_ok hcall
+    unfold core.slice.Slice.iter at iterRead
+    cases Result.ok_injective iterRead
+    obtain ⟨mapped, mapRun, hcall⟩ := bind_eq_ok hcall
+    simp only [core.iter.traits.iterator.Iterator.map.default] at mapRun
+    cases Result.ok_injective mapRun
+    obtain ⟨formerNames, collected, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨constructors, ctorClone, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨memo, memoRun, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    refine ⟨grow, rfl, phys, storeOut, holderOut, ?_⟩
+    intro nested same
+    cases same
+    have locs := sliceCloneFromEq (fun _ _ h => (Result.ok_injective h).symm) localClone
+    unfold nbe.Engine.impl.locals at localRead
+    cases Result.ok_injective localRead
+    have locEq : locals.val = finish.en.locals.val := by simpa only [vec_deref_val] using locs
+    have familyEq := sliceCloneFromEq (fun _ _ => cloneIndEq) familyClone
+    have ctorEq := sliceCloneFromEq (fun _ _ => cloneCtorEq) ctorClone
+    have nameEq : formerNames.val = inds.val.map (fun ind : inductive.Ind => ind.d.name) := by
+      have names := collect_map_slice (g := fun ind : inductive.Ind => ind.d.name)
+        (fun _ _ => ⟨(), rfl⟩) collected
+      simpa [sliceRest] using names
+    have memoEq : memo.contents.entries = [] := by
+      unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at memoRun
+      obtain ⟨_, _, memoRun⟩ := bind_eq_ok memoRun
+      cases Result.ok_injective memoRun
+      rfl
+    have levelLe := (terms_prefix_lens initial.terms.terms step.1.terms.terms step.2.1).2
+    rw [initialTerms] at levelLe
+    refine ⟨⟨?_, parameterBounds args rfl, fun l h => (levelBounds l h).trans_le levelLe,
+      ?_, ?_, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new], ?_⟩,
+      rfl, namesIn, ?_, ?_, ?_, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new],
+      by simp [alloc.vec.Vec.new]⟩
+    · simpa only [LocalsIn, locEq] using step.1.terms.locals
+    · exact fun ind h => declHandlesIn_of_prefix (hwf.1 ind (familyEq ▸ h)).1 hp.terms phys.terms termPrefix
+    · exact fun ctor h => declHandlesIn_of_prefix (hwf.2 ctor (ctorEq ▸ h)).1 hp.terms phys.terms termPrefix
+    · simp [memoEq]
+    · exact fun ind h => (hwf.1 ind (familyEq ▸ h)).2
+    · intro n hn
+      change n ∈ formerNames.val at hn
+      rw [nameEq, List.mem_map] at hn
+      obtain ⟨ind, h, rfl⟩ := hn
+      exact (hwf.1 ind h).2.1.1
+    · exact fun ctor h => (hwf.2 ctor (ctorEq ▸ h)).2
+
+end
 
 /-- N1.2a `Nested.add_auxiliary_ctor` (non-template `local_names = none`): instantiates one
 container constructor's parameters/levels and pushes the specialized auxiliary constructor,
@@ -7022,6 +7213,57 @@ private theorem BlockStagePhys.of_terms_growth {s₀ s s' : parse.Input}
       (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _), h.caches.constant⟩
   · exact h.context
 
+/-- m3-inductive §1.5: the cached context used by a checker refers only to interned names. -/
+private theorem cached_context_names_in {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hc : CachedContextOK s) (hrows : EnvRows s.env rows) (hnt : NameTablesOK s.env)
+    (hmap : NameMapTotal s.env) (hroute : SpellingRouteTotal s) :
+    ContextNamesIn s.context s.env.names := by
+  have bounded : ∀ {text n}, SpellingText text →
+      synthetic.resolve s.env s.context text = .ok (some n) →
+      n.val < arenaLen s.env.names := by
+    intro text n htext hresolve
+    obtain ⟨o, ho⟩ := spelling_returns hrows hmap hroute htext
+    cases Result.ok_injective ((hc.2.2.2 _ htext _ ho).symm.trans hresolve)
+    exact hnt.1.some_lt (hnt.2.2.2.2.2.1 _ _ (spelling_positive hrows ho).1)
+  have known : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text →
+      (knownOptions s.context.known)[i]? = some o →
+      ∀ (n : U32), o = some n → n.val < arenaLen s.env.names := by
+    intro i text o ht ho n hn
+    subst o
+    exact bounded (known_spelling (List.mem_of_getElem? ht)) (hc.1 i text (some n) ht ho)
+  refine ⟨?_, ?_⟩
+  · intro o ho n hn
+    subst o
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
+    have hlen : i < 25 := by
+      simpa only [s.context.names.property, show (25#usize).val = 25 from rfl] using (List.getElem?_eq_some_iff.mp hi).1
+    have htlen : i < synthetic.SPELLINGS.val.length := by simpa [synthetic.SPELLINGS.property] using hlen
+    let text := synthetic.SPELLINGS.val[i]
+    have ht : synthetic.SPELLINGS.val[i]? = some text := List.getElem?_eq_getElem htlen
+    apply bounded (text := text) ⟨i, ht⟩
+    have small : i < 2 ^ UScalarTy.Usize.numBits :=
+      hlen.trans (25#usize).hBounds
+    let j : Usize := UScalar.ofNatCore i small
+    have hpos : synthetic.position text = .ok (some j) := by
+      unfold synthetic.position core.slice.Slice.binary_search
+      simp only [lift, bind_ok, Array.to_slice, Slice.from_val, synthetic.SPELLINGS.property]
+      have hsearch := spelling_search_indexed ⟨i, hlen⟩
+      dsimp only [Fin.val, Shared0A.Insts.CoreCmpOrd] at hsearch
+      simp only [show (25#usize).val = 25 from rfl, text, hsearch, bind_ok]
+      have fits : i < 2 ^ System.Platform.numBits := small
+      simp [fits, core.result.Result.ok]
+      exact UScalar.eq_of_val_eq rfl
+    unfold synthetic.resolve
+    rw [hpos, bind_ok, hc.2.1]
+    simp [core.option.Option.and_then,
+      synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
+      Array.index_usize, j, hi]
+  · unfold KnownNamesIn
+    refine ⟨known 0 _ _ rfl rfl, known 1 _ _ rfl rfl, known 2 _ _ rfl rfl,
+      known 3 _ _ rfl rfl, known 4 _ _ rfl rfl, known 5 _ _ rfl rfl, known 6 _ _ rfl rfl,
+      known 7 _ _ rfl rfl, known 8 _ _ rfl rfl, known 9 _ _ rfl rfl, known 10 _ _ rfl rfl,
+      known 11 _ _ rfl rfl, known 12 _ _ rfl rfl, known 13 _ _ rfl rfl⟩
+
 section
 
 open Leap.Refinement.Fixpoint
@@ -7060,7 +7302,10 @@ theorem nested_new_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGh
     (hcall : inductive.Nested.new s checks inds ctors = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks' ∧
     ∀ nst, r = .Ok nst → NestedWF nst s' := by
-  obtain ⟨grow, _, phys, store, _, nested⟩ := nested_new_sim hstage.phys hwf hstage.store hcall
+  have route := SpellingRouteTotal.idle hstage.marks.views.current hstage.marks.views.localMap.1
+  have total := NameMapTotal.of_unpacked hstage.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have ctx := cached_context_names_in hstage.context hstage.phys.envRows hstage.phys.keys.tables total route
+  obtain ⟨grow, _, phys, store, _, nested⟩ := nested_new_sim hstage.phys hwf ctx hstage.store hcall
   exact ⟨grow, hstage.of_terms_growth phys (nested_new_terms_only hcall) grow store, nested⟩
 
 end
@@ -7118,57 +7363,6 @@ theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved 
     (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks) :
     IndFailCoreDuringSave s₀ s saved k g ctr s₁ cur :=
   ⟨h.arenas₀, h.arenas₁, h.outer, rowsAfter g.rows ds, h.phys, h.rowsForward, h.journal, h.caches⟩
-
-/-- m3-inductive §1.5: the cached context used by a checker refers only to interned names. -/
-private theorem cached_context_names_in {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hc : CachedContextOK s) (hrows : EnvRows s.env rows) (hnt : NameTablesOK s.env)
-    (hmap : NameMapTotal s.env) (hroute : SpellingRouteTotal s) :
-    ContextNamesIn s.context s.env.names := by
-  have bounded : ∀ {text n}, SpellingText text →
-      synthetic.resolve s.env s.context text = .ok (some n) →
-      n.val < arenaLen s.env.names := by
-    intro text n htext hresolve
-    obtain ⟨o, ho⟩ := spelling_returns hrows hmap hroute htext
-    cases Result.ok_injective ((hc.2.2.2 _ htext _ ho).symm.trans hresolve)
-    exact hnt.1.some_lt (hnt.2.2.2.2.2.1 _ _ (spelling_positive hrows ho).1)
-  have known : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text →
-      (knownOptions s.context.known)[i]? = some o →
-      ∀ (n : U32), o = some n → n.val < arenaLen s.env.names := by
-    intro i text o ht ho n hn
-    subst o
-    exact bounded (known_spelling (List.mem_of_getElem? ht)) (hc.1 i text (some n) ht ho)
-  refine ⟨?_, ?_⟩
-  · intro o ho n hn
-    subst o
-    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
-    have hlen : i < 25 := by
-      simpa only [s.context.names.property, show (25#usize).val = 25 from rfl] using (List.getElem?_eq_some_iff.mp hi).1
-    have htlen : i < synthetic.SPELLINGS.val.length := by simpa [synthetic.SPELLINGS.property] using hlen
-    let text := synthetic.SPELLINGS.val[i]
-    have ht : synthetic.SPELLINGS.val[i]? = some text := List.getElem?_eq_getElem htlen
-    apply bounded (text := text) ⟨i, ht⟩
-    have small : i < 2 ^ UScalarTy.Usize.numBits :=
-      hlen.trans (25#usize).hBounds
-    let j : Usize := UScalar.ofNatCore i small
-    have hpos : synthetic.position text = .ok (some j) := by
-      unfold synthetic.position core.slice.Slice.binary_search
-      simp only [lift, bind_ok, Array.to_slice, Slice.from_val, synthetic.SPELLINGS.property]
-      have hsearch := spelling_search_indexed ⟨i, hlen⟩
-      dsimp only [Fin.val, Shared0A.Insts.CoreCmpOrd] at hsearch
-      simp only [show (25#usize).val = 25 from rfl, text, hsearch, bind_ok]
-      have fits : i < 2 ^ System.Platform.numBits := small
-      simp [fits, core.result.Result.ok]
-      exact UScalar.eq_of_val_eq rfl
-    unfold synthetic.resolve
-    rw [hpos, bind_ok, hc.2.1]
-    simp [core.option.Option.and_then,
-      synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
-      Array.index_usize, j, hi]
-  · unfold KnownNamesIn
-    refine ⟨known 0 _ _ rfl rfl, known 1 _ _ rfl rfl, known 2 _ _ rfl rfl,
-      known 3 _ _ rfl rfl, known 4 _ _ rfl rfl, known 5 _ _ rfl rfl, known 6 _ _ rfl rfl,
-      known 7 _ _ rfl rfl, known 8 _ _ rfl rfl, known 9 _ _ rfl rfl, known 10 _ _ rfl rfl,
-      known 11 _ _ rfl rfl, known 12 _ _ rfl rfl, known 13 _ _ rfl rfl⟩
 
 /-- Saving only changes the declaration-map journal and its lease bookkeeping. -/
 private theorem save_decls_reply_environment {ev ev' : env.Environment} {reply : DeclMapReply}
@@ -9865,7 +10059,7 @@ section
 open Leap.Refinement.Fixpoint
 
 /-- Term-only growth preserves the forward rows and extends the saved mark chain. -/
-private theorem IndFailCore.of_terms_growth {s₀ s s' : parse.Input}
+theorem IndFailCore.of_terms_growth {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {rows : U32 → Option env.Decl}
     (hcore : IndFailCore s₀ k g ctr s)
     (phys : RepPhysFailed s' rows) (sameEnv : s'.env = s.env)
@@ -14247,7 +14441,7 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
     exact ⟨names.symm ▸ tables.1.mono (fun _ hn => hn.mono hext.2.2.2.2.2),
       levels.symm ▸ tables.2.1.mono (fun l ⟨u, hu⟩ => ⟨u, hext.2.2.2.1 _ _ hu⟩),
       exprs.symm ▸ tables.2.2.mono (fun _ ⟨raw, hraw, closed⟩ => ⟨raw, hraw.mono termGrow.cells, closed⟩)⟩
-  have spelled : ∀ nm ∈ strLitNames, Spelled cur.env nm → Spelled out.env nm := by
+  have spelled : ∀ nm ∈ Layered.Check.strLitNames, Spelled cur.env nm → Spelled out.env nm := by
     intro nm mem sp
     obtain ⟨n, d, hget, hkey, hrow⟩ := sp
     have hden : DenotesName cur n nm := hkey

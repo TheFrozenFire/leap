@@ -70,7 +70,33 @@ private partial def reproject (base old replacement : Expr) : MetaM (Option Expr
     return (← reproject parent old replacement).map (mkProj type field)
   return none
 
-private def invariantFor (memberType input : Expr) (indexType : Expr) : MetaM Expr := do
+/-- The selected map is read through the flat branch of its optional backing. -/
+private def guardedFlatBacking? (type : Expr) : Option Expr := do
+  let .forallE _ _ (.forallE _ branch result _) _ := type | none
+  guard (result.isAppOf ``FlatBaseOK)
+  let (_, backing, _) ← branch.eq?
+  return backing
+
+/-- Once a map's flat branch is selected, carry the entries invariant into its lookup loop. -/
+private def exposeSelectedFlatBases : TacticM (Array Expr) := withMainContext do
+  let locals := (← getLCtx).getFVarIds
+  let mut selected := #[]
+  for candidate in locals do
+    let some backing := guardedFlatBacking? (← candidate.getDecl).type | continue
+    for branch in locals do
+      let some (_, lhs, rhs) := (← branch.getDecl).type.eq? | continue
+      let rhs := rhs.consumeMData.headBeta
+      unless rhs.isAppOf ``Option.some do continue
+      unless ← withoutModifyingState (withTransparency .default (isDefEq lhs backing)) do continue
+      let proof := mkApp2 (.fvar candidate) rhs.appArg! (.fvar branch)
+      let goal ← (← getMainGoal).assert `flatEntriesOK (← inferType proof) proof
+      let (_, next) ← goal.intro1P
+      setGoals [next]
+      selected := selected.push backing
+      break
+  return selected
+
+private def invariantFor (memberType input : Expr) (indexType : Expr) (selected : Array Expr) : MetaM Expr := do
   let inputs := (← getLCtx).getFVarIds
   withLocalDeclD `memberIndex indexType fun i =>
   withLocalDeclD `memberState (mkApp memberType i) fun x => do
@@ -83,6 +109,12 @@ private def invariantFor (memberType input : Expr) (indexType : Expr) : MetaM Ex
         for (old, replacement) in packed do
           if let some base ← reproject prop.appArg! old replacement then
             facts := facts.push (← mkAppM ``FlatBaseOK #[prop.getAppArgs[1]!, base])
+            break
+      else if let some backing := guardedFlatBacking? prop then
+        if selected.contains backing then continue
+        for (old, replacement) in packed do
+          if let some projected ← reproject backing old replacement then
+            facts := facts.push (prop.replace fun e => if e == backing then some projected else none)
             break
     let invariant ← if facts.isEmpty then pure (mkConst ``True)
       else (facts.extract 0 (facts.size - 1)).foldrM (fun first rest => mkAppM ``And #[first, rest]) facts.back!
@@ -102,7 +134,7 @@ private partial def exposeFacts (proof : Expr) : TacticM Unit := withMainContext
     let right ← mkAppM ``And.right #[proof]
     exposeFacts left
     exposeFacts right
-  else if type.isAppOf ``FlatBaseOK then
+  else if type.isAppOf ``FlatBaseOK || (guardedFlatBacking? type).isSome then
     let goal ← (← getMainGoal).assert `baseOK type proof
     let (_, next) ← goal.intro1P
     setGoals [next]
@@ -129,10 +161,32 @@ private def solveFlatBaseAssumption : TacticM Bool := withMainContext do
     state.restore
   return false
 
+private def solveBackingAssumption : TacticM Bool := withMainContext do
+  if ← solveFlatBaseAssumption then return true
+  let goal ← getMainGoal
+  let target ← whnfR (← goal.getType)
+  for candidate in ← getLCtx do
+    if candidate.isImplementationDetail || (guardedFlatBacking? candidate.type).isNone then continue
+    if target.isAppOfArity ``FlatBaseOK 3 then
+      if ← attempt do
+        setGoals (← goal.apply candidate.toExpr)
+        evalTactic (← `(tactic| first | assumption | rfl | (symm; assumption)))
+        then return true
+    else if (guardedFlatBacking? target).isSome then
+      let state ← saveState
+      if ← withTransparency .default (isDefEq candidate.type target) then
+        goal.assign candidate.toExpr
+        replaceMainGoal []
+        return true
+      state.restore
+  return false
+
+mutual
+
 /-- Follow the returning branch and unfold its result until the original base
 premise applies to the returned projection. -/
 private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := withMainContext do
-  if ← solveFlatBaseAssumption then return
+  if ← solveBackingAssumption then return
   if fuel == 0 then throwError "returned projection recursion limit"
   let decl ← getLocalDeclFromUserName run.getId
   let some (_, lhs, _) := decl.type.eq? | throwError "expected a run equation"
@@ -163,7 +217,7 @@ private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := wit
     evalTactic (← `(tactic| unwind returned; all_goals cases Result.ok_injective returned))
     for goal in ← getGoals do
       setGoals [goal]
-      unless ← solveFlatBaseAssumption do throwError "returned base is changed"
+      solveInputBase (fuel - 1)
     return
   if head == ``dite || head == ``ite then
     let condition ← Term.exprToSyntax code.getAppArgs[1]!
@@ -204,17 +258,20 @@ private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := wit
     setGoals [goal]
     baseFromRun run (fuel - 1)
 
-elab "transfer_input_base" : tactic => withMainContext do
-  if ← solveFlatBaseAssumption then return
+/-- Find a preceding run that returned the projected value. After opening a constructor,
+its field can be the result of an earlier bind, so follow that run as well. -/
+private partial def solveInputBase (fuel : Nat) : TacticM Unit := withMainContext do
+  if ← solveBackingAssumption then return
+  if fuel == 0 then throwError "returned projection recursion limit"
   for decl in ← getLCtx do
     if decl.userName.eraseMacroScopes != `captureEq then continue
     let eq := ← Term.exprToSyntax decl.toExpr
     if ← attempt do
       evalTactic (← `(tactic| rw [$eq:term]))
-      unless ← solveFlatBaseAssumption do throwError "expected a capture premise"
+      unless ← solveBackingAssumption do throwError "expected a capture premise"
       then return
   let target ← whnfR (← getMainTarget)
-  unless target.isAppOfArity ``FlatBaseOK 3 do
+  unless target.isAppOfArity ``FlatBaseOK 3 || (guardedFlatBacking? target).isSome do
     throwError "expected a flat-base goal"
   for decl in ← getLCtx do
     if decl.userName.eraseMacroScopes != `firstRun then continue
@@ -226,8 +283,12 @@ elab "transfer_input_base" : tactic => withMainContext do
       | .fvar fid => target.containsFVar fid
       | _ => false
     if relevant.isNone then continue
-    if ← attempt (baseFromRun (mkIdent decl.userName) 22) then return
+    if ← attempt (baseFromRun (mkIdent decl.userName) fuel) then return
   throwError "expected the input flat-base premise for {target}"
+
+end
+
+elab "transfer_input_base" : tactic => solveInputBase 22
 
 private partial def solveInvariant : TacticM Unit := withMainContext do
   let goal ← whnfR (← getMainTarget)
@@ -236,7 +297,7 @@ private partial def solveInvariant : TacticM Unit := withMainContext do
     for goal in ← getGoals do
       setGoals [goal]
       solveInvariant
-  else if goal.isAppOf ``FlatBaseOK then
+  else if goal.isAppOf ``FlatBaseOK || (guardedFlatBacking? goal).isSome then
     evalTactic (← `(tactic| transfer_input_base))
   else
     evalTactic (← `(tactic| first | assumption | exact True.intro | rfl))
@@ -262,7 +323,7 @@ private def reuseAgreement (body : Name) : TacticM Bool := do
   return false
 
 /-- Expose the returned capture of a call once its prefix agreement has been proved. -/
-private def exposeCaptureEq (firstCode firstAgreement : Expr) : TacticM Unit := withMainContext do
+private def exposeCaptureEq (firstRun : Ident) (firstCode firstAgreement : Expr) : TacticM Unit := withMainContext do
   let firstCode := firstCode.consumeMData.headBeta
   unless firstCode.isAppOf ``MBody.ofBody do return
   let body := firstCode.appArg!.consumeMData.headBeta
@@ -275,7 +336,7 @@ private def exposeCaptureEq (firstCode firstAgreement : Expr) : TacticM Unit := 
   unless source.getRoot == `Kernel do return
   let frameName := (`Leap.Host.Transfer ++ source.replacePrefix `Kernel .anonymous).appendAfter "_capture_eq"
   unless (← getEnv).contains frameName do return
-  let run ← namedLocal `firstRun
+  let run := (← getLocalDeclFromUserName firstRun.getId).toExpr
   let legal ← namedLocal `firstLegal
   let sourceRun ← mkAppM ``PrefixAgreement.msource_eq #[recovery, firstAgreement, run, legal]
   let frame ← mkAppM frameName #[sourceRun]
@@ -315,16 +376,25 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     setGoals [first]
     action
     setGoals [next]
-    evalTactic (← `(tactic| intro value cursor rest firstRun))
+    let firstRun := mkIdent (← mkFreshUserName `firstRun)
+    evalTactic (← `(tactic| intro value cursor rest $firstRun:ident))
+    let arguments := code.getAppArgs
+    let firstCode := arguments[arguments.size - 2]!
     if localBody then
       evalTactic (← `(tactic| intro firstLegal))
-      exposeCaptureEq code.getAppArgs[6]! (← instantiateMVars (.mvar first))
-      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok firstRun).1
+      exposeCaptureEq firstRun code.getAppArgs[6]! (← instantiateMVars (.mvar first))
+      if firstCode.getAppFn.constName? == some ``MBody.lift &&
+          firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
+        evalTactic (← `(tactic| have hval := as_ref_ok (MBody.evalWith_lift_ok $firstRun:ident).1; subst value))
+      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok $firstRun:ident).1
                                    simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
                                      Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
                                    cases Result.ok_injective hval)))
     else
-      evalTactic (← `(tactic| try (have hval := (body_lift_ok firstRun).1
+      if firstCode.getAppFn.constName? == some ``Body.lift &&
+          firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
+        evalTactic (← `(tactic| have hval := as_ref_ok (body_lift_ok $firstRun:ident).1; subst value))
+      evalTactic (← `(tactic| try (have hval := (body_lift_ok $firstRun:ident).1
                                    simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
                                      Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
                                    cases Result.ok_injective hval)))
@@ -383,9 +453,10 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     solveInvariant
     return
   if head == ``Body.mutual then
+    let selected ← exposeSelectedFlatBases
     let args := code.getAppArgs
     unless ← isDefEq args[1]! (mkConst ``Unit) do throwError "non-Unit loop family"
-    let invariant ← invariantFor args[2]! args[6]! args[1]!
+    let invariant ← withMainContext <| invariantFor args[2]! args[6]! args[1]! selected
     let own := goal.getAppArgs[3]!.appArg!
     let rule := mkAppN (mkConst ``PrefixAgreement.mutual)
       #[args[1]!, args[2]!, args[3]!, own, args[4]!, args[5]!, args[6]!, invariant]
@@ -408,11 +479,7 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     then return
   throwError "agreement for {head}: {code}"
 
-private def flatPremise (root : Expr) (path : Array Nat) : MetaM Expr := do
-  let base ← path.foldlM (fun current index => do
-    let type ← whnf (← inferType current)
-    let some record := type.getAppFn.constName? | throwError "unknown projection source"
-    pure (mkProj record index current)) root
+private def basePremise (base : Expr) : MetaM Expr := do
   let type ← whnf (← inferType base)
   unless type.isAppOf `Kernel.storage.Base do throwError "input projection does not select a storage base"
   let .inductInfo kind ← getConstInfo `Leap.Host.Generated.PageRecordKind
@@ -423,6 +490,21 @@ private def flatPremise (root : Expr) (path : Array Nat) : MetaM Expr := do
     if ← isDefEq element type.appArg! then
       return ← mkAppM ``FlatBaseOK #[← mkAppM `Leap.Host.Generated.PageRecordKind.record #[tag], base]
   throwError "page record for {type}"
+
+private def flatPremise (root : Expr) (path : Array Nat) : MetaM Expr := do
+  let selected ← path.foldlM (fun current index => do
+    let type ← whnf (← inferType current)
+    let some record := type.getAppFn.constName? | throwError "unknown projection source"
+    pure (mkProj record index current)) root
+  if (← whnf (← inferType selected)).isAppOf ``Kernel.storage.Map then
+    let backing := mkProj ``Kernel.storage.Map 0 selected
+    let option ← whnf (← inferType backing)
+    withLocalDeclD `flatMap option.appArg! fun flatMap => do
+      let branch ← mkEq backing (← mkAppM ``Option.some #[flatMap])
+      let valid ← basePremise (mkProj ``Kernel.storage.FlatMap 0 flatMap)
+      mkForallFVars #[flatMap] (Expr.forallE `found branch valid .default)
+  else
+    basePremise selected
 
 private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat)) : TermElabM Unit := do
   let recovery ← mkConstWithFreshMVarLevels (bodyName ++ `recovers)
@@ -467,7 +549,8 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
 
 
 /-- Derive a source equation from the generated recovery and checked page-reply agreement.
-Each field path starts with the zero-based source argument number. -/
+Each field path starts with the zero-based source argument number and selects a base or a map.
+A map requires the flat base invariant on its entries when the flat branch is present. -/
 elab "derive_transfer_source " output:ident " from " body:ident " with " paths:str* : command => do
   let bodyName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload body)
   let fields ← paths.mapM fun path => do

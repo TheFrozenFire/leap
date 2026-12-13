@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Transfer.Twin.FixedInputReplay
 public import LeapRefinement.Transfer.Twin.NbeStringSchemaClosures
 public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Terms.Store
@@ -860,150 +861,6 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_clos
     exact nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
       bsPacked bsExtra bsArgs legal run
 
-set_option hygiene false in
-local macro "schema_check " source:term : tactic => `(tactic| (
-  obtain ⟨_, mid, check, run⟩ := body_bind_ok run
-  have sourceEq := $source legal check
-  rw [sourceEq, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ check
-  replace legal := allReplies_suffix (pre ▸ legal)
-))
-
-set_option hygiene false in
-local macro "schema_poly " source:term:max instanceName:ident args:term : tactic => `(tactic| (
-  obtain ⟨p, poly, run⟩ := body_bind_lift_ok run
-  rw [poly, bind_ok]
-  obtain ⟨matched, mid, check, run⟩ := body_bind_ok run
-  have sourceEq : core.option.Option.is_some_and $instanceName p $args = ok matched := by
-    cases p with
-    | none => exact (body_lift_ok check).1
-    | some u => exact $source legal check
-  rw [sourceEq, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ check
-  replace legal := allReplies_suffix (pre ▸ legal)
-))
-
-/-- Replay all declaration, universe and term-shape checks for the canonical string schema. -/
-theorem nbe.string_schema.matches_schema_src {t : term.Terms}
-    {bindings : Array (Option env.Decl) 10#usize} {o : Option InputId}
-    {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema t bindings).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema t bindings).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema t bindings = ok out := by
-  rw [Twin.Body.Kernel.nbe.string_schema.matches_schema.eq_body] at run
-  rw [nbe.string_schema.matches_schema.eq_def]
-  obtain ⟨stringDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨ofList, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨charDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨ofNat, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨listDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨nilDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨consDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨natDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨zeroDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  obtain ⟨succDecl, h, run⟩ := body_bind_lift_ok run
-  rw [h, bind_ok]
-  rcases stringDecl with _ | stringDecl
-  · exact (body_lift_ok run).1
-  rcases ofList with _ | ofList
-  · exact (body_lift_ok run).1
-  rcases charDecl with _ | charDecl
-  · exact (body_lift_ok run).1
-  rcases ofNat with _ | ofNat
-  · exact (body_lift_ok run).1
-  rcases listDecl with _ | listDecl
-  · exact (body_lift_ok run).1
-  rcases nilDecl with _ | nilDecl
-  · exact (body_lift_ok run).1
-  rcases consDecl with _ | consDecl
-  · exact (body_lift_ok run).1
-  rcases natDecl with _ | natDecl
-  · exact (body_lift_ok run).1
-  rcases zeroDecl with _ | zeroDecl
-  · exact (body_lift_ok run).1
-  rcases succDecl with _ | succDecl
-  · exact (body_lift_ok run).1
-  change (Aeneas.Std.bind (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-    (Array.make 10#usize [stringDecl, ofList, charDecl, ofNat, listDecl,
-      nilDecl, consDecl, natDecl, zeroDecl, succDecl] (by rfl))) _) = ok out
-  obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
-  rw [iter, bind_ok]
-  obtain ⟨⟨safe, _⟩, safety, run⟩ := body_bind_lift_ok run
-  rw [safety, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  by_cases allSafe : safe = true
-  · rw [ite_eq_left allSafe]
-    replace run := (body_dite_pos allSafe).symm.trans run
-    schema_check (nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call_src
-      terms.packed terms.extra levels)
-    obtain ⟨monoList, mono, run⟩ := body_bind_lift_ok run
-    rw [mono, bind_ok]
-    let listTest := if monoList = true then
-      Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0
-        t ofList.ty (t, listDecl, charDecl) (t, stringDecl)
-      else Body.lift (ok false)
-    have listCheck : ∀ {q rest : Cursor pureSignature} {result : Bool},
-        AllReplies (LegalReply pureSessionProgram.closures o) q →
-        listTest.eval listTest.entry q = ok (result, rest) →
-        (if monoList = true then
-          nbe.string_schema.Syntax.pi
-            nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-            nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-            t ofList.ty (t, listDecl, charDecl) (t, stringDecl)
-          else ok false) = ok result := by
-      intro q rest result legal run
-      unfold listTest at run
-      by_cases yes : monoList = true
-      · rw [ite_eq_left yes]
-        exact nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_closure_7_src
-          terms.packed terms.extra terms.packed terms.extra terms.level_args levels
-          terms.packed terms.extra terms.level_args legal ((body_dite_pos yes).symm.trans run)
-      · rw [ite_eq_right yes]
-        exact (body_lift_ok ((body_dite_neg yes).symm.trans run)).1
-    schema_check listCheck
-    schema_check (nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call_src
-      terms.packed terms.extra levels)
-    obtain ⟨monoNat, mono, run⟩ := body_bind_lift_ok run
-    rw [mono, bind_ok]
-    by_cases mono : monoNat = true
-    all_goals
-      first
-      | rw [ite_eq_left mono]
-        replace run := (body_dite_pos mono).symm.trans run
-        schema_check (nbe.string_schema.Syntax.pi.matches_schema_closure_8_matches_schema_closure_9_src
-          terms.packed terms.extra terms.packed terms.extra terms.level_args
-          terms.packed terms.extra terms.level_args)
-      | rw [ite_eq_right mono]
-        replace run := (body_dite_neg mono).symm.trans run
-      schema_poly (nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
-        terms.packed terms.extra terms.packed terms.extra levels levels)
-        nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-        (t, listDecl, t, t)
-      schema_poly (nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
-        terms.packed terms.extra terms.packed terms.extra levels levels
-        terms.packed terms.extra terms.level_args levels)
-        nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-        (t, nilDecl, (t, t), t, listDecl, t)
-      schema_poly (nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
-        terms.packed terms.extra terms.packed terms.extra levels levels
-        terms.packed terms.extra terms.level_args levels)
-        nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-        (t, consDecl, (t, t), t, listDecl, t)
-      exact (body_lift_ok run).1
-  · rw [ite_eq_right allSafe]
-    exact (body_lift_ok ((body_dite_neg allSafe).symm.trans run)).1
-
 private noncomputable abbrev stringBinding :=
   nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
 
@@ -1012,7 +869,8 @@ private noncomputable abbrev twinStringBinding :=
 
 private theorem string_binding_src {ev ev' : env.Environment} {key : Option U32}
     {out : Option (alloc.sync.Arc env.Decl)} {q rest : Cursor pureSignature} {o : Option InputId}
-    (unpacked : ev.decls.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (twinStringBinding ev key).eval (twinStringBinding ev key).entry q = ok ((out, ev'), rest)) :
     stringBinding ev key = ok (out, ev') ∧ ev' = ev := by
   dsimp only [twinStringBinding] at run
@@ -1030,7 +888,7 @@ private theorem string_binding_src {ev ev' : env.Environment} {key : Option U32}
     | some n =>
       dsimp only at first
       exact nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
-        (fun fm flat => by rw [unpacked] at flat; cases flat) legal first
+        declMap legal first
   rw [firstSource, bind_ok]
   have result := (body_lift_ok run).1
   exact ⟨result, (Prod.mk.inj (Result.ok_injective result)).2.symm⟩
@@ -1052,7 +910,8 @@ private noncomputable def stringBindingList : (keys : List (Option U32)) → env
 
 private theorem string_binding_list_src {keys : List (Option U32)} {ev : env.Environment}
     {out : SlotBindings keys} {q rest : Cursor pureSignature} {o : Option InputId}
-    (unpacked : ev.decls.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (stringBindingList keys ev).eval (stringBindingList keys ev).entry q = ok (out, rest)) :
     StdModel.mapList
       nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl
@@ -1067,7 +926,7 @@ private theorem string_binding_list_src {keys : List (Option U32)} {ev : env.Env
     | nil =>
       rw [stringBindingList] at run
       obtain ⟨⟨row, ev'⟩, mid, lookup, run⟩ := body_bind_ok run
-      obtain ⟨source, _⟩ := string_binding_src unpacked legal lookup
+      obtain ⟨source, _⟩ := string_binding_src declMap legal lookup
       dsimp only [stringBinding] at source
       dsimp only [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl]
       rw [source, bind_ok]
@@ -1077,15 +936,15 @@ private theorem string_binding_list_src {keys : List (Option U32)} {ev : env.Env
     | cons next keys =>
       rw [stringBindingList] at run
       obtain ⟨⟨row, ev'⟩, mid, lookup, afterLookup⟩ := body_bind_ok run
-      obtain ⟨source, kept⟩ := string_binding_src unpacked legal lookup
-      have unpackedNext : ev'.decls.flat = none := kept.symm ▸ unpacked
+      obtain ⟨source, kept⟩ := string_binding_src declMap legal lookup
+      subst ev'
       dsimp only [stringBinding] at source
       dsimp only [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl]
       rw [source, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨_, pre⟩ := body_prefix _ _ lookup
       obtain ⟨_, _, tailRun, finish⟩ := body_bind_ok afterLookup
-      rw [ih unpackedNext (allReplies_suffix (pre ▸ legal)) tailRun, bind_ok]
+      rw [ih declMap (allReplies_suffix (pre ▸ legal)) tailRun, bind_ok]
       exact (body_lift_ok finish).1
 
 
@@ -1097,7 +956,8 @@ private def stringKnownSlots (known : nbe.Known) : List (Option U32) :=
 private theorem string_binding_array_src {ev : env.Environment} {known : nbe.Known}
     {out : Array (Option (alloc.sync.Arc env.Decl)) 10#usize}
     {q rest : Cursor pureSignature} {o : Option InputId}
-    (unpacked : ev.decls.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : ((stringBindingList (stringKnownSlots known) ev).bind fun rows =>
           Body.lift (ok (Array.from rows.val (by simpa [stringKnownSlots] using rows.property)))).eval
       ((stringBindingList (stringKnownSlots known) ev).bind fun rows =>
@@ -1113,14 +973,17 @@ private theorem string_binding_array_src {ev : env.Environment} {known : nbe.Kno
       nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl
       (stringKnownSlots known) ev
     ok (Array.from rows.val (by simpa [stringKnownSlots] using rows.property))) = ok out
-  rw [string_binding_list_src unpacked legal mapRun, bind_ok]
+  rw [string_binding_list_src declMap legal mapRun, bind_ok]
   exact (body_lift_ok run).1
 
 
-/-- Replay the canonical string check using the environment's unpacked declaration map. -/
+/-- Replay the canonical string check using the environment's declaration map. -/
 theorem nbe.string_schema.supported_src {ev : env.Environment} {t : term.Terms}
     {known : nbe.Known} {out : Bool} {q rest : Cursor pureSignature} {o : Option InputId}
-    (wf : TermStoreWF t.scope) (levels : ArenaWF t.u.levels) (unpacked : ev.decls.flat = none)
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (levelArgs : ArenaWF t.scope.level_args) (levels : ArenaWF t.u.levels)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.nbe.string_schema.supported t ev known).eval
       (Twin.Body.Kernel.nbe.string_schema.supported t ev known).entry q = ok (out, rest)) :
@@ -1128,7 +991,7 @@ theorem nbe.string_schema.supported_src {ev : env.Environment} {t : term.Terms}
   rw [Twin.Body.Kernel.nbe.string_schema.supported.eq_body] at run
   rw [nbe.string_schema.supported.eq_def]
   obtain ⟨bindings, midBindings, scan, run⟩ := body_bind_ok run
-  have source := string_binding_array_src (known := known) unpacked legal scan
+  have source := string_binding_array_src (known := known) declMap legal scan
   dsimp only [stringKnownSlots] at source
   rw [source, bind_ok]
   obtain ⟨_, preScan⟩ := body_prefix _ _ scan
@@ -1136,7 +999,7 @@ theorem nbe.string_schema.supported_src {ev : env.Environment} {t : term.Terms}
   obtain ⟨rows, project, run⟩ := body_bind_lift_ok run
   rw [project, bind_ok]
   obtain ⟨matched, midSchema, schema, run⟩ := body_bind_ok run
-  rw [nbe.string_schema.matches_schema_src wf levels legalScan schema, bind_ok]
+  rw [nbe.string_schema.matches_schema_flat_src packed.base extra.base levelArgs.base levels.base legalScan schema, bind_ok]
   by_cases yes : matched = true
   · rw [ite_eq_left yes]
     replace run := (body_dite_pos yes).symm.trans run
@@ -1147,21 +1010,37 @@ theorem nbe.string_schema.supported_src {ev : env.Environment} {t : term.Terms}
     cases listRow with
     | none => exact (body_lift_ok run).1
     | some _ =>
-      exact nbe.string_schema.of_list_shape_src wf.packed wf.extra wf.level_args levels
-        (fun _ flat => by
-          change ev.decls.flat = _ at flat
-          rw [unpacked] at flat
-          cases flat) legalSchema run
+      exact nbe.string_schema.of_list_shape_src packed extra levelArgs levels declMap legalSchema run
   · rw [ite_eq_right yes]
     exact (body_lift_ok ((body_dite_neg yes).symm.trans run)).1
 
-private noncomputable abbrev mapLen {V : Type} (m : storage.Map U32 V) :=
-  storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m
+/-- A legal run of the canonical string-package check gives the source's schema decision. -/
+theorem nbe.canonical_string_package_src {ev : env.Environment} {t : term.Terms}
+    {known : nbe.Known} {out : Bool} {q rest : Cursor pureSignature} {o : Option InputId}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (levelArgs : ArenaWF t.scope.level_args) (levels : ArenaWF t.u.levels)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.nbe.canonical_string_package t ev known).eval
+      (Twin.Body.Kernel.nbe.canonical_string_package t ev known).entry q = ok (out, rest)) :
+    nbe.canonical_string_package t ev known = ok out := by
+  rw [Twin.Body.Kernel.nbe.canonical_string_package.eq_body] at run
+  rw [nbe.canonical_string_package.eq_def]
+  exact nbe.string_schema.supported_src packed extra levelArgs levels declMap legal run
 
-private theorem string_support_known_src {s : parse.Input}
+theorem nbe.Known.resolved_string_literal_support_src {s : parse.Input}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : nbe.Known}
-    (idle : s.views.current = none) (empty : mapLen s.views.«local» = ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L013_0 s).eval
       (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L013_0 s).entry q =
@@ -1175,20 +1054,31 @@ private theorem string_support_known_src {s : parse.Input}
   iterate 14
     obtain ⟨nm, mid, lookup, run⟩ := body_bind_ok run
     rw [Twin.Body.Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call.eq_body] at lookup
-    rw [parse.views.Input.spelling_idle_src idle empty unpackedNames unpackedDecls legal lookup, bind_ok]
+    rw [parse.views.Input.spelling_src
+      (fun _ hm => by cases Result.ok_injective hm; exact nameMap) localMap
+      (fun _ hm => by cases Result.ok_injective hm; exact declMap) closures legal lookup, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ lookup
     replace legal := allReplies_suffix (pre ▸ legal)
   exact (body_lift_ok run).1
 
 
 /-- Resume a declaration's literal support check with the same result and input state. -/
-theorem parse.Input.string_literal_support_idle_src {s out : parse.Input}
+theorem parse.Input.string_literal_support_src {s out : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (idle : s.views.current = none) (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok 0#usize)
-    (wf : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (packed : ArenaWF s.t.scope.packed) (extra : ArenaWF s.t.scope.extra)
+    (levelArgs : ArenaWF s.t.scope.level_args) (levels : ArenaWF s.t.u.levels)
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.string_literal_support s).eval
       (Twin.Body.Kernel.parse.Input.string_literal_support s).entry q = ok ((r, out), rest)) :
@@ -1203,22 +1093,157 @@ theorem parse.Input.string_literal_support_idle_src {s out : parse.Input}
   obtain ⟨_, spellings, run⟩ := body_bind_lift_ok run
   rw [spellings, bind_ok]
   obtain ⟨deps, mid, scan, run⟩ := body_bind_ok run
-  rw [parse.Input.literal_dependencies_idle_src idle empty unpackedNames unpackedDecls names legal scan, bind_ok]
+  rw [parse.Input.literal_dependencies_src nameMap declMap localMap closures names legal scan, bind_ok]
   cases deps with
   | Err err => exact (body_lift_ok run).1
   | Ok _ =>
     obtain ⟨_, pre⟩ := body_prefix _ _ scan
     have legalScan := allReplies_suffix (pre ▸ legal)
     obtain ⟨known, midKey, lookups, run⟩ := body_bind_ok run
-    have knownEq := string_support_known_src idle empty unpackedNames unpackedDecls legalScan lookups
+    have knownEq := nbe.Known.resolved_string_literal_support_src nameMap declMap localMap closures legalScan lookups
     dsimp only
     rw [knownEq, bind_ok]
     obtain ⟨_, preKey⟩ := body_prefix _ _ lookups
     have legalKey := allReplies_suffix (preKey ▸ legalScan)
     obtain ⟨_, _, validate, run⟩ := body_bind_ok run
-    rw [Twin.Body.Kernel.nbe.canonical_string_package.eq_body] at validate
-    rw [nbe.canonical_string_package.eq_def,
-      nbe.string_schema.supported_src wf levels unpackedDecls legalKey validate, bind_ok]
+    rw [nbe.canonical_string_package_src packed extra levelArgs levels declMap legalKey validate, bind_ok]
     exact (body_lift_ok run).1
+
+private abbrev StringLiteralSeen :=
+  std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private abbrev StringLiteralVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
+
+set_option maxHeartbeats 1000000 in
+-- The loop keeps its input until it either finds a string or exhausts the worklist.
+theorem parse.Input.check_string_literals_loop_src {s : parse.Input}
+    {todo : alloc.vec.Vec U32}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (packed : ArenaWF s.t.scope.packed) (extra : ArenaWF s.t.scope.extra)
+    (levelArgs : ArenaWF s.t.scope.level_args) (levels : ArenaWF s.t.u.levels)
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_string_literals_loop todo s seen).eval
+      (Twin.Body.Kernel.parse.Input.check_string_literals_loop todo s seen).entry q = ok (r, rest)) :
+    parse.Input.check_string_literals_loop todo s seen = ok r := by
+  rw [Twin.Body.Kernel.parse.Input.check_string_literals_loop.eq_body] at run
+  let spec (_ : Unit) (p : alloc.vec.Vec U32 × parse.Input × StringLiteralSeen)
+      (cursor : Cursor pureSignature) (out : Sum parse.Input (StringLiteralVerdict × parse.Input))
+      (tail : Cursor pureSignature) :=
+    (∃ pre, cursor = pre ++ tail) ∧ (p.2.1 = s →
+      AllReplies (LegalReply pureClosures o) cursor →
+        parse.Input.check_string_literals_loop p.1 p.2.1 p.2.2 = ok out)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (todo, s, seen) q r rest run).2 rfl legal
+  intro _ ⟨todo, input, seen⟩ calls ih cursor out tail run
+  refine ⟨member_prefix (fun i a b c d run => (ih i a b c d run).1) _ _ run, ?_⟩
+  intro same legal
+  dsimp only at same run ⊢
+  subst input
+  rw [parse.Input.check_string_literals_loop.eq_def]
+  obtain ⟨⟨next, todo⟩, pop, run⟩ := bind_lift_ok run
+  rw [pop, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some e =>
+    dsimp only
+    obtain ⟨⟨fresh, seen⟩, insert, run⟩ := bind_lift_ok run
+    rw [insert, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    by_cases new : fresh = true
+    · rw [ite_eq_left new]
+      replace run := (evalWith_dite_pos new).symm.trans run
+      obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
+      have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
+      subst store
+      rw [derefRun, bind_ok]
+      obtain ⟨node, mid, inspect, run⟩ := bind_body_ok run
+      rw [scope_backend.Storage.view_node_src packed extra legal inspect, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
+      replace legal := allReplies_suffix (pre ▸ legal)
+      cases node
+      all_goals dsimp only at run ⊢
+      all_goals obtain ⟨step, midStep, stepRun, run⟩ := MBody.evalWith_bind_ok run
+      case Str =>
+        obtain ⟨⟨verdict, next⟩, _, check, stepRun⟩ := bind_body_ok stepRun
+        rw [parse.Input.string_literal_support_src packed extra levelArgs levels names
+          nameMap declMap localMap closures legal check, bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
+        obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok stepRun
+        have firstEq : Result.ok (.inr (.inr (verdict, next))) = Result.ok step := stepEq
+        have sameStep := Result.ok_injective firstEq
+        subst step
+        obtain ⟨action, finish, run⟩ := bind_lift_ok run
+        have actionEq : Result.ok (.inr (verdict, next)) = Result.ok action := finish
+        have sameAction := Result.ok_injective actionEq
+        subst action
+        simp only [bind_ok]
+        exact (MBody.evalWith_lift_ok run).1
+      all_goals
+        obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok stepRun
+        rw [stepEq, bind_ok]
+        cases step
+        case' inl args => obtain ⟨seen, todo, f, a⟩ := args
+      all_goals
+        dsimp only at run ⊢
+        obtain ⟨action, finish, run⟩ := bind_lift_ok run
+        erw [finish, bind_ok]
+        cases action with
+        | inl pair =>
+          obtain ⟨seen, todo⟩ := pair
+          exact (ih () (todo, s, seen) _ _ _ (MBody.evalWith_call_ok run)).2 rfl legal
+        | inr result => exact (MBody.evalWith_lift_ok run).1
+    · rw [ite_eq_right new]
+      exact (ih () (todo, s, seen) _ _ _
+        (MBody.evalWith_call_ok ((evalWith_dite_neg new).symm.trans run))).2 rfl legal
+
+/-- On legal replies the term traversal and its string-package check return the source result. -/
+theorem parse.Input.check_string_literals_src {s out : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (packed : ArenaWF s.t.scope.packed) (extra : ArenaWF s.t.scope.extra)
+    (levelArgs : ArenaWF s.t.scope.level_args) (levels : ArenaWF s.t.u.levels)
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_string_literals s root).eval
+      (Twin.Body.Kernel.parse.Input.check_string_literals s root).entry q = ok ((r, out), rest)) :
+    s.check_string_literals root = ok (r, out) := by
+  rw [Twin.Body.Kernel.parse.Input.check_string_literals.eq_body] at run
+  rw [parse.Input.check_string_literals.eq_def]
+  by_cases cached : s.string_package = true
+  · rw [ite_eq_left cached]
+    exact (body_lift_ok ((body_dite_pos cached).symm.trans run)).1
+  rw [ite_eq_right cached]
+  replace run := (body_dite_neg cached).symm.trans run
+  iterate 2
+    obtain ⟨_, liftRun, run⟩ := body_bind_lift_ok run
+    rw [liftRun, bind_ok]
+  obtain ⟨result, _, loop, run⟩ := body_bind_ok run
+  dsimp only
+  rw [parse.Input.check_string_literals_loop_src packed extra levelArgs levels names
+    nameMap declMap localMap closures legal loop, bind_ok]
+  exact (body_lift_ok run).1
 
 end Leap.Host.Transfer

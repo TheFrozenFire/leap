@@ -1,4 +1,5 @@
 import LeapRefinement.Transfer.Twin.EnvInstallM4
+import LeapRefinement.Transfer.Twin.InputDependencies
 import LeapRefinement.Transfer.Twin.ParseInstallM4
 import Layered.Check.ModuleDeclareFacts
 import Layered.Nbe.AllocationBE
@@ -238,9 +239,48 @@ private theorem InstallPrefix.root {s a : parse.Input} {k : Model.K} {g : RepGho
   · exact .inl ((declared_congr (inp := s) (inp' := a) h.views h.environment).mp declared)
   · exact .inr selfName
 
+private theorem nodeBelow_consP {cells : Nat → Option expr_ast.Node}
+    {a b c : U32} {nd : expr_ast.Node}
+    (ha : cells a.val = some nd) (hb : b ∈ nodeChildren nd) (hbc : NodeBelow cells b c) :
+    NodeBelow cells a c := by
+  induction hbc with
+  | root => exact .child .root ha hb
+  | child _ hc hd ih => exact .child ih hc hd
+
+private theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+    (hden : DenotesTerm s e tm) (hstr : Model.TermHasStrTree tm) :
+    ∃ u x, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Str x) := by
+  induction hden with
+  | strLit hc => exact ⟨_, _, .root, hc⟩
+  | app hc hf ha ihf iha =>
+    rcases hstr with h1 | h2
+    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := iha h2
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+  | lam hc hf ha ihf iha | pi hc hf ha ihf iha =>
+    rcases hstr with h1 | h2
+    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := iha h2
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+  | letE hc ht hv hb iht ihv ihb =>
+    rcases hstr with h1 | h2 | h3
+    · obtain ⟨u, x, hnb, hu⟩ := iht h1
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := ihv h2
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := ihb h3
+      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+  | proj hc _ hs ihs =>
+    obtain ⟨u, x, hnb, hu⟩ := ihs hstr
+    exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
+  | bound _ | free _ | sort _ _ | const _ _ _ | natLit _ => cases hstr
+
 private def MentionsInstalled (s : parse.Input) (e : U32) (k : Model.K) : Prop :=
-  ∀ tm, DenotesTerm s e tm → ∀ nm ∈ tm.mentions,
-    ∃ row ∈ Model.allRows k.entries, row.name = nm
+  ∀ tm, DenotesTerm s e tm →
+    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+    (Model.TermHasStrTree tm → StringPackageAdmitted s)
 
 private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e self : U32} {r : Verdict} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -254,9 +294,23 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  have call := parse.Input.check_dependencies_idle_src hrep.2.2.2.2.2.1.constant.1
-    phys.terms.store.terms.store phys.terms.levels.mem phys.keys.tables.1
-    views.current views.localMap.1 names decls legal run
+  have store := phys.terms.store.terms.store
+  have call : s.check_dependencies e = Result.ok (r, s') := by
+    refine parse.Input.check_dependencies_src store.packed store.extra store.level_args
+      phys.terms.levels.mem phys.keys.tables.1 ?_ ?_ ?_ ?_ legal run
+    · intro fm flat
+      change s.env.name_map.flat = some fm at flat
+      rw [names] at flat
+      cases flat
+    · intro fm flat
+      change s.env.decls.flat = some fm at flat
+      rw [decls] at flat
+      cases flat
+    · intro len lenEq nonzero
+      exact False.elim (nonzero (Result.ok_injective (lenEq.symm.trans views.localMap.1)))
+    · intro current active
+      rw [views.current] at active
+      cases active
   obtain ⟨tm, den⟩ := hden
   obtain ⟨terms, environment, good, refused⟩ := check_dependencies_rep_frame hrep den call
   refine ⟨sameInstallArenas terms environment, ?_, refused⟩
@@ -264,12 +318,18 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have success := accepted ▸ call
   have caches := hrep.2.2.2.2.2.1
   have dep := dep_ok phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 success
+  have hsp := (check_dependencies_stringPackageOK caches.constant.1 phys.keys.tables
+    phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2
+    caches.stringPackageSafe success).2
   have literals := (plain_dependencies_literals caches.constant.1 phys.keys.tables
     phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 caches.literals success).2.2
   refine ⟨?_, ⟨fun n reach => .inl (dep.2.2.2.2.2.1 n reach), literals⟩,
     ⟨(good accepted).2, terms, environment, dep.2.2.1⟩⟩
-  intro other otherDen nm mem
-  exact (good accepted).1 nm ((DenotesTerm.functional den otherDen).symm ▸ mem)
+  intro other otherDen
+  refine ⟨fun nm mem => (good accepted).1 nm ((DenotesTerm.functional den otherDen).symm ▸ mem),
+    fun hstr => by
+      obtain ⟨eStr, xStr, hnb, hcell⟩ := denotesTerm_hasStr_nodeBelow otherDen hstr
+      exact StringPackageAdmitted.congr environment.symm dep.2.2.1.symm (hsp eStr xStr hnb hcell)⟩
 
 private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects : Bool}
@@ -586,7 +646,9 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                       refine ⟨deps, ?_⟩
                       intro i same tm den
                       cases Option.some.inj same
-                      exact vDeps tm (den.mono afterTyScope.growth)
+                      have hv := vDeps tm (den.mono afterTyScope.growth)
+                      exact ⟨hv.1, fun hstr => StringPackageAdmitted.congr afterTyScope.environment.symm
+                        afterTyScope.views.symm (hv.2 hstr)⟩
                     obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
                     replace hq := allReplies_suffix (preValue ▸ hq)
                     obtain ⟨kind, classified, checked⟩ := body_bind_lift_ok checked
@@ -968,7 +1030,11 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
   obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
   rw [getRow, bind_ok]
   obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
-  have source := env.Environment.insert_arc_unpacked_src unpackedDecls names legal insert
+  have source := env.Environment.insert_arc_src
+    (by
+      intro fm flat
+      have impossible : none = some fm := unpackedDecls.symm.trans flat
+      cases impossible) names legal insert
   simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
   cases verdict with
   | Err err => exact (body_lift_ok run).1

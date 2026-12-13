@@ -1,6 +1,5 @@
-import Layered.Check.EngineWorld
-import Layered.Check.VerifierCalls
-import Layered.Nbe.Physical.InvBatchC1
+import Layered.Check.TermArenasEq
+import Layered.Check.VerifierOpFrameP
 
 /-! # Provenance of the native verifier's positive cache entries -/
 
@@ -11,47 +10,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe.Phys
 open Leap.Host Leap.Host.PureRun Leap.Statement
 
 namespace Layered.Check
-
-private theorem cells_of_values {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
-    (ha : ArenaWF a) (hb : ArenaWF b) (h : arenaVals a = arenaVals b) :
-    arenaCell a = arenaCell b := by
-  funext i
-  rw [arenaCell_eq_vals ha, arenaCell_eq_vals hb, h]
-
-theorem TermArenasEq.refl (a : scope_backend.Storage) : TermArenasEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem TermArenasEq.symm {a b : scope_backend.Storage} (h : TermArenasEq a b) : TermArenasEq b a :=
-  ⟨h.packed.symm, h.extra.symm, h.level_args.symm, h.wide_masks.symm, h.nats.symm, h.strs.symm⟩
-
-theorem TermArenasEq.trans {a b c : scope_backend.Storage} (h : TermArenasEq a b) (k : TermArenasEq b c) :
-    TermArenasEq a c :=
-  ⟨h.packed.trans k.packed, h.extra.trans k.extra, h.level_args.trans k.level_args,
-    h.wide_masks.trans k.wide_masks, h.nats.trans k.nats, h.strs.trans k.strs⟩
-
-/-- Stores whose term arenas hold the same values extend each other cell for cell. -/
-theorem TermArenasEq.extends {a b : scope_backend.Storage} (h : TermArenasEq a b) (wa : TermStoreWF a)
-    (wb : TermStoreWF b) : TermArenasExtend a b := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro i x hx
-  · rwa [← cells_of_values wa.packed wb.packed h.packed]
-  · rwa [← cells_of_values wa.extra wb.extra h.extra]
-  · rwa [← cells_of_values wa.level_args wb.level_args h.level_args]
-  · rwa [← cells_of_values wa.wide_masks wb.wide_masks h.wide_masks]
-  · rwa [← cells_of_values wa.nats wb.nats h.nats]
-  · rwa [← cells_of_values wa.strs wb.strs h.strs]
-
-/-- Stores whose term arenas hold the same values read the same terms. -/
-theorem TermArenasEq.cells_eq {a b : scope_backend.Storage} (h : TermArenasEq a b) (wa : TermStoreWF a)
-    (wb : TermStoreWF b) : termCell a = termCell b := by
-  have x := h.extends wa wb
-  have y := h.symm.extends wb wa
-  funext i
-  cases ha : termCell a i with
-  | none =>
-    cases hb : termCell b i with
-    | none => rfl
-    | some v => rw [y.cells i v hb] at ha; cases ha
-  | some v => exact (x.cells i v ha).symm
 
 theorem NativeMatch.of_equal_cells {t t' : term.Terms} {ev ctx n}
     (hx : TermArenasEq t'.scope t.scope) (hw : TermStoreWF t.scope) (hw' : TermStoreWF t'.scope)
@@ -99,7 +57,39 @@ theorem native_verify_frameP {t out : term.Terms} {ev : env.Environment} {ctx : 
     (run : let body := Twin.Body.Kernel.native.verify t ev ctx vs n
       body.eval body.entry q = .ok ((accepted, out, after), rest)) :
     NativeRecordPost t out ev ctx rows after := by
-  sorry
+  let Pre (u : term.Terms) (v : NativeVerdicts) : Prop :=
+    StoreOK u.u.levels u.scope ∧ LevelArenaWF u.u.levels ∧ InstOK u ∧
+      EnvOK u ev ctx rows ∧ DeclsClosed u ev ∧ VerdictsOK u ev ctx v
+  refine native_verify_indP
+    (Pre := Pre)
+    (P := fun u _ u' v' => NativeRecordPost u u' ev ctx rows v')
+    (refl := fun ⟨hs, hl, hi, he, hc, hv⟩ => .refl hs hl hi he hc hv)
+    (preOf := fun _ post => ⟨post.store, post.levels, post.inst, post.env, post.closed, post.verdicts⟩)
+    (trans := fun _ first last => first.trans last)
+    (insert := fun ⟨hs, hl, hi, he, hc, hv⟩ legalStep verRun post hIns => by
+      refine { post with verdicts := ?_ }
+      intro m member
+      rcases hashmap_insert_mem_u32 hIns m true member with ⟨rfl, yes⟩ | old
+      · obtain ⟨used, _, receipt⟩ := NativeVerifierRun.of_run legalStep (yes.symm ▸ verRun)
+        exact NativeMatch.of_equal_cells post.arenas hs.terms.store post.store.terms.store post.levelCells
+          (.run hs hl hi he known resolved hc hv receipt)
+      · exact post.verdicts _ old)
+    (tail := fun {u v _ _ _ _ out' _ _} ⟨hs, hl, hi, he, hc, hv⟩ legalTail hTail => by
+      obtain ⟨hs', hl', hi', heq, hvals, hpack, hfb⟩ :=
+        verifier_op_step_frameP hs hl hi he known resolved legalTail hTail
+      have hnodes : termCell out'.scope = termCell u.scope := heq.cells_eq hs'.terms.store hs.terms.store
+      have hlc : arenaCell out'.u.levels = arenaCell u.u.levels := by
+        funext i
+        rw [arenaCell_eq_vals hl'.mem, arenaCell_eq_vals hl.mem, hvals]
+      have hll : arenaLen out'.u.levels = arenaLen u.u.levels := by
+        rw [← arenaVals_length hl'.mem, ← arenaVals_length hl.mem, hvals]
+      have he' : EnvOK _ ev ctx rows := EnvOK.agree he hnodes hll (EnvAgrees.refl _) (.inr rfl) he.namesWF
+      have hc' : DeclsClosed out' ev :=
+        ⟨hc.partialShape, hnodes ▸ hc.consts, hc.blockMeta, hnodes ▸ hc.nat, hnodes ▸ hc.str⟩
+      have hv' : VerdictsOK _ ev ctx _ := fun m hm =>
+        NativeMatch.of_equal_cells heq hs.terms.store hs'.terms.store hlc (hv m hm)
+      exact ⟨hs', hl', hi', he', hc', hnodes, hlc, heq, hpack, hfb, hv'⟩)
+    ⟨store, levels, inst, env, closed, prior⟩ legal run
 
 /-- A cached authorization reuses its receipt, and a successful miss records its generated verifier subrun. -/
 theorem authorized_verdictsP {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
