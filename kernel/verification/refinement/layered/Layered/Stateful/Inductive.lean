@@ -1220,7 +1220,7 @@ theorem repStoreCoreDuringSave_iff_in {s x : parse.Input} {saved : env.SavedDecl
 /-- Failed core preserved by the callback inside `with_saved_decls` on `Err`, ready for
 `env.Environment.discard_decls`. -/
 def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
-    (k : Model.K) (g : RepGhost) (ctr : Nat) (s₁ s₂ : parse.Input) : Prop :=
+    (k : Model.K) (g : RepGhost) (s₁ s₂ : parse.Input) : Prop :=
   ArenasExtend s₀ s₂ ∧
   ArenasExtend s₁ s₂ ∧
   OuterMarksUntouched s₁ s₂ ∧
@@ -1267,12 +1267,10 @@ private theorem savedDeclsUndo_pred {before after out : Usize}
 (`MapLedger.release` + swap back), restoring `EnvRows e' g.rows`, `EnvJournaled` (using the
 original `hjour0` on the shared-`Arc` swap-back branch), and empty `decls_ledger.holders` /
 `saved_decls_undo`. -/
-theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
+theorem restore_decls_ok {s s₂ : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rows₂ : U32 → Option env.Decl} {e' : env.Environment}
-    (hhold : s.env.decls_ledger.holders.val = [])
     (hrows0 : EnvRows s.env g.rows)
     (hjour0 : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
-    (hact : SavedDeclsActive s saved s₁)
     (hp₂ : RepPhysFailedDuringSave s saved s₂ rows₂)
     (hjour₂ : EnvJournaledDuringSave s saved g s₂.env)
     (hcall : env.Environment.restore_decls s₂.env saved = .ok e') :
@@ -1363,10 +1361,9 @@ private theorem discardSavedEnv {s : parse.Input} {saved : env.SavedDecls} {g : 
 `saved_decls_undo` while keeping `rows₂` (including `RepRowsForward`). -/
 theorem discard_decls_err {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {e' : env.Environment}
-    (hhold : s.env.decls_ledger.holders.val = [])
     (hcore0 : IndFailCore s₀ k g ctr s)
     (hact : SavedDeclsActive s saved s₁)
-    (hcore₂ : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂)
+    (hcore₂ : IndFailCoreDuringSave s₀ s saved k g s₁ s₂)
     (hcall : env.Environment.discard_decls s₂.env saved = .ok e') :
     IndFailCore s₀ k g ctr { s₂ with env := e', transaction_failed := s.transaction_failed } := by
   obtain ⟨unfailed, _, _, initialPhys, _, initialMarks, _⟩ := hcore0
@@ -1571,7 +1568,7 @@ theorem with_saved_decls_reply_err {α : Type} {reply : DeclMapReply}
     (hreply : ArcReplyOK s.env.decls reply)
     (hf : ∀ saved s₁, SavedDeclsActive s saved s₁ →
       ∀ s₂, f s₁ = .ok (.Err err, s₂) →
-        IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂)
+        IndFailCoreDuringSave s₀ s saved k g s₁ s₂)
     (hcall : withSavedDeclsReply reply f s = .ok (.Err err, s')) :
     IndFailCore s₀ k g ctr s' := by
   have initial := hcore
@@ -1591,7 +1588,7 @@ theorem with_saved_decls_reply_err {α : Type} {reply : DeclMapReply}
     obtain ⟨sameError, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
     cases sameError
     have active := activateSavedDecls empty depth hreply save
-    exact discard_decls_err (s := s) (s₂ := middle) empty hcore active (hf _ _ active _ run) discard
+    exact discard_decls_err (s := s) (s₂ := middle) hcore active (hf _ _ active _ run) discard
 
 
 /-- Body-level monadic unfolding of the monomorphized
@@ -1672,7 +1669,7 @@ theorem with_saved_decls_gen_aux_reply_frame {s₀ s s' : parse.Input} {reply : 
 closedness of all submitted former and constructor types. -/
 theorem check_block_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
+    (hp : RepPhysFailed s rows)
     (hcall : inductive.check_block_closed s inds ctors .Generated = .ok (.Ok ())) :
     (∀ ind ∈ inds.val, TermClosed s.t ind.d.ty) ∧
     (∀ ct ∈ ctors.val, TermClosed s.t ct.d.ty) := by
@@ -1798,7 +1795,7 @@ theorem RepPhysFailed.of_stringPackage {s : parse.Input} {rows : U32 → Option 
 theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
+    (hp : RepPhysFailed s rows)
     (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
     s' = { s with string_package := s'.string_package } ∧ RepPhysFailed s' rows := by
   obtain ⟨sp, rfl⟩ := check_block_literals_spk hcall
@@ -1807,7 +1804,7 @@ theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option e
 private theorem annotationBound {rows : U32 → Option env.Decl} {ck : check.Checker} {p pt : U32}
     (phys : EnginePhysOK rows ck.en) (call : check.Checker.annotation ck p = .ok pt) :
     pt.val < termLen ck.en.t.scope := by
-  obtain ⟨_, value, _, localAt⟩ := annotation_ok phys.terms.terms.store.terms.store call
+  obtain ⟨_, value, _, localAt⟩ := annotation_ok call
   exact (phys.terms.locals (pt, value) (List.mem_of_getElem? localAt)).1
 
 private def ctorParamBounds (cap : inductive.check_ctor_param_domains.closure) (ck : check.Checker) :=
@@ -2229,7 +2226,7 @@ private theorem typeFormerTelescopeLoopFrame (ty : U32) (np : Usize) (first : Bo
             have pBound : p.val < termLen ck.en.t.scope := by
               unfold alloc.vec.Vec.index at readParam
               exact paramsBound p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val readParam))
-            obtain ⟨_, value, _, localAt⟩ := annotation_ok hp.terms.terms.store.terms.store ann
+            obtain ⟨_, value, _, localAt⟩ := annotation_ok ann
             have ptBound := (hp.terms.locals (pt, value) (List.mem_of_getElem? localAt)).1
             obtain ⟨caseType, typeCall, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
             have typeStep : match caseType with
@@ -2428,7 +2425,7 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
   partial_induct inductive.check_type_formers_loop
   intro loop ih it ck params res indices out call hp formers paramsBound resBound indexBound
   obtain ⟨⟨next, nextIt⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases enumerate_next_cases' iter with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, nextCount⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases iter with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, nextCount⟩
   · cases Result.ok_injective call
     refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, paramsBound, ?_⟩
     intro result levels accepted
@@ -2923,9 +2920,6 @@ theorem positive_phys_frame {ck ck' : check.Checker} {e : U32}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
     (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows) (he : e.val < termLen ck.en.t.scope)
-    (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
-    (hear : ∀ x ∈ earlier.val, x.val < termLen ck.en.t.scope)
     (hxs : ∀ x ∈ xs.val, x.val < termLen ck.en.t.scope)
     (hcall : inductive.positive ck e inds params levels earlier xs arg = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
@@ -3006,7 +3000,7 @@ private theorem ctorCallbackPhys {rows : U32 → Option env.Decl} {ck : check.Ch
   · obtain ⟨p, read, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨pt, ann, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     have pb := bounds.1 p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val read))
-    obtain ⟨_, value, _, loc⟩ := annotation_ok hp.terms.terms.store.terms.store ann
+    obtain ⟨_, value, _, loc⟩ := annotation_ok ann
     have ptb := (hp.terms.locals (pt, value) (List.mem_of_getElem? loc)).1
     obtain ⟨branch, chose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     have route : match branch with
@@ -3351,10 +3345,7 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     {r : core.result.Result (Bool × alloc.vec.Vec (Option (U32 × Usize)))
       (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows) (hc : CtorHandlesIn ck.en.t c)
-    (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
-    (hres : result.val < arenaLen ck.en.t.u.levels)
     (hcall : inductive.check_ctor ck c inds params levels result names fields = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ refl shapes, r = .Ok (refl, shapes) →
@@ -3458,7 +3449,7 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
   | some ctor =>
     have mem : ctor ∈ sliceRest it := List.mem_of_mem_head? head.symm
     obtain ⟨⟨r, mid⟩, check, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨phys, pre, env, bounds⟩ := check_ctor_phys_frame hp hh (hctors _ mem) hinds hps hls hres check
+    obtain ⟨phys, pre, env, bounds⟩ := check_ctor_phys_frame hp hh (hctors _ mem) hps check
     have step : CkStep rows ck mid := ⟨phys, pre, env⟩
     cases r with
     | Err error =>
@@ -3755,8 +3746,6 @@ theorem motive_info_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
     (hp : EnginePhysOK rows ck.en)
     (hind : IndHandlesIn ck.en.t ind ∧ ind.d.«name».val < arenaLen ck.en.env.names)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
-    (helim : elim.val < arenaLen ck.en.t.u.levels)
     (hcall : inductive.motive_info ck ind params levels elim = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ info, r = .Ok info → InfoHandlesIn ck'.en.t info := by
@@ -3863,7 +3852,7 @@ private theorem motive_infos_loop_frame {rows : U32 → Option env.Decl} (params
     have hind := hinds ind (by rw [hcons]; exact List.mem_cons_self ..)
     reduce_lets h
     obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
-    obtain ⟨hp1, hpre1, henv1, hr1⟩ := motive_info_phys_frame hp hind hps hls helim h1
+    obtain ⟨hp1, hpre1, henv1, hr1⟩ := motive_info_phys_frame hp hind hps h1
     have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
     have hle1 := hs1.termLen_le hp
     have hlel := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).2
@@ -4082,10 +4071,8 @@ theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
     (hp : EnginePhysOK rows ck.en)
-    (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hres : result.val < arenaLen ck.en.t.u.levels)
     (hcall : inductive.eliminates_only_into_prop ck inds ctors params result = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   unfold inductive.eliminates_only_into_prop at hcall
@@ -4392,9 +4379,7 @@ theorem minor_premise_phys_frame {rows : U32 → Option env.Decl} {ck ck' : chec
     (hp : EnginePhysOK rows ck.en)
     (hc : CtorHandlesIn ck.en.t c ∧ c.d.«name».val < arenaLen ck.en.env.names)
     (hsh : ∀ o ∈ shapes.val, ∀ e n, o = some (e, n) → e.val < termLen ck.en.t.scope)
-    (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
     (hmot : ∀ m ∈ motives.val, m.val < termLen ck.en.t.scope)
     (hcall : inductive.minor_premise ck c shapes inds params levels motives = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
@@ -4539,7 +4524,7 @@ private theorem minor_premises_loop_frame {rows : U32 → Option env.Decl}
     reduce_lets h
     obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
     obtain ⟨hp1, hpre1, henv1, hr1⟩ := minor_premise_phys_frame hp hc
-      (fun o ho => hsh o (by simpa [alloc.vec.Vec.deref] using ho)) hinds hps hls hmot h1
+      (fun o ho => hsh o (by simpa [alloc.vec.Vec.deref] using ho)) hps hmot h1
     have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
     have hle1 := hs1.termLen_le hp
     have hlel1 := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).2
@@ -4915,7 +4900,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
   partial_induct inductive.Recursors.declarations_loop
   intro loop ih iter ck generated minorIdx out h hp hrecs hN hsl hlen hile hinfos hcas hgen
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl1, hi1, -⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl1, hi1, -⟩
   · cases Result.ok_injective h
     refine ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, ?_, hgen⟩
     rw [hlen]
@@ -7536,7 +7521,7 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
   partial_induct inductive.Nested.recursor_names_loop
   intro loop ih it s names map out call phys base entries known mapped
   obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases enumerate_next_cases' step with ⟨_, rfl⟩ | ⟨fit, rfl, sliceEq, _, _⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases step with ⟨_, rfl⟩ | ⟨fit, rfl, sliceEq, _, _⟩
   · cases Result.ok_injective call
     refine ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, ?_⟩
     intro names' map' accepted
@@ -8809,13 +8794,13 @@ via `HasTransfer`): executes S2–S6 on the expanded block, checks container lev
 recursors while preserving `IndFailCoreDuringSave`, `ContextWellFormed`, and `StorePhysOK` on both
 `save_decls` paths. -/
 theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
-    {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {auxrecnames : Slice U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
       (error_ast.Error error.Diagnostic)}
     (hact : SavedDeclsActive s saved s₁)
-    (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
+    (hcore : IndFailCoreDuringSave s₀ s saved k g s₁ s₁)
     (hctx : ContextWellFormed s₁)
     (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (hnst : NestedWF nst s₁) (hwf : BlockInputsWF s₁ inds.val ctors.val)
@@ -8826,7 +8811,7 @@ theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.Sav
       (∀ n ∈ auxrecnames.val, FreshOfAccepted k s₁ n))
     (hcall : inductive.generate_auxiliary s₁ checks nst inds ctors auxrecnames recmap =
       .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
+    IndFailCoreDuringSave s₀ s saved k g s₁ s₂ ∧
     ContextWellFormed s₂ ∧
     StorePhysOK checks' s₂.t.scope s₂.env.names ∧
     ∀ rec refl res idx rest, r = .Ok (rec, refl, res, idx, rest) →
@@ -9481,7 +9466,7 @@ structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls
 theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls} {k : Model.K}
     {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
     (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ cur :=
+    IndFailCoreDuringSave s₀ s saved k g s₁ cur :=
   ⟨h.arenas₀, h.arenas₁, h.outer, rowsAfter g.rows ds, h.phys, h.rowsForward, h.journal, h.caches⟩
 
 /-- m3-inductive §1.5, §2.4: the physical stage inside `with_saved_decls`, in either storage representation. The
@@ -9800,7 +9785,7 @@ private theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
       (by simpa only [BlockInputsWF, names] using hwf)
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val, names] using haux)
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val, names] using hrm) (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using fresh') hauxRun
-    have old := discard_decls_err hstage.phys.unleased.1 hstage.failCore act core hdiscard
+    have old := discard_decls_err hstage.failCore act core hdiscard
     obtain ⟨outNames, outKeys⟩ := discard_decls_name_arenas hdiscard
     have grow : ArenasExtend s mid := by
       have fromEntry := core.2.1
@@ -10146,12 +10131,12 @@ theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' 
 /-- During-save variant of `inductive_generate_phys_frame` under `SavedDeclsActive` (reused by
 `generate_auxiliary_sim` inside `with_saved_decls`). -/
 theorem inductive_generate_during_save_phys_frame {s₀ s s₁ s₂ : parse.Input}
-    {saved : env.SavedDecls} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {saved : env.SavedDecls} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
     (hact : SavedDeclsActive s saved s₁)
-    (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
+    (hcore : IndFailCoreDuringSave s₀ s saved k g s₁ s₁)
     (hctx : ContextWellFormed s₁)
     (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (hwf : BlockInputsWF s₁ inds.val ctors.val)
@@ -10160,7 +10145,7 @@ theorem inductive_generate_during_save_phys_frame {s₀ s s₁ s₂ : parse.Inpu
       (∀ c ∈ ctors.val, FreshOfAccepted k s₁ c.d.«name») ∧
       (∀ n ∈ recnames.val, FreshOfAccepted k s₁ n))
     (hcall : inductive.generate s₁ checks inds ctors recnames = .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
+    IndFailCoreDuringSave s₀ s saved k g s₁ s₂ ∧
     ContextWellFormed s₂ ∧
     StorePhysOK checks' s₂.t.scope s₂.env.names ∧
     (∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
@@ -10617,14 +10602,14 @@ private theorem generate_existing_lookup {inp out : parse.Input} {checks checks'
 /-- Auxiliary generation inserts without overwriting entry rows. Its rule installation
 only replaces recursor rows inserted by its own successful declaration pass. -/
 private theorem generate_auxiliary_existing_lookup {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
-    {checks checks' : nbe.Store} {g : RepGhost} {ctr : Nat}
+    {checks checks' : nbe.Store} {g : RepGhost}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {aux : Slice U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
       (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
     (hact : SavedDeclsActive s saved s₁)
-    (hcore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr s₁ s₁)
+    (hcore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g s₁ s₁)
     (hctx : ContextWellFormed s₁) (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (phys : RepPhysFailedDuringSave s saved s₁ rows) (hnst : NestedWF nst s₁)
     (haux : ∀ n ∈ aux.val, n.val < arenaLen s₁.env.names)
@@ -10739,8 +10724,8 @@ private theorem BlockStagePhys.restore_saved {s₀ s entry mid out : parse.Input
       { mid with env := restored, transaction_failed := s.transaction_failed } false = .ok out) :
     ArenasExtend s out ∧ BlockStagePhys s₀ k g ctr ds out checks' := by
   obtain ⟨table, journal, noSaves, noHolders, names, keys, written, namesLedger, compact⟩ :=
-    restore_decls_ok (g := { g with rows := rowsAfter g.rows ds }) hstage.phys.unleased.1
-      hstage.phys.envRows hstage.marks.journaled hact hphys hjournal hrestore
+    restore_decls_ok (g := { g with rows := rowsAfter g.rows ds })
+      hstage.phys.envRows hstage.marks.journaled hphys hjournal hrestore
   obtain ⟨envShape, flatOr⟩ := restore_decls_environment hphys.saveMode hrestore
   have nameMap : restored.name_map = mid.env.name_map := by rw [envShape]
   have nameIntern : restored.name_intern = mid.env.name_intern := by rw [envShape]
@@ -10882,7 +10867,7 @@ private theorem recursor_declarations_names_ordered {ck ck' : check.Checker} {in
     partial_induct inductive.Recursors.declarations_loop
     intro loop ih it ck generated idx out run hslice hle hcount known
     obtain ⟨⟨entry, it'⟩, next, run⟩ := bind_eq_ok run
-    rcases enumerate_next_cases' next with ⟨finished, rfl⟩ | ⟨more, rfl, nextSlice, nextIndex, nextCount⟩
+    rcases Layered.Nbe.Physical.enumerate_next_cases next with ⟨finished, rfl⟩ | ⟨more, rfl, nextSlice, nextIndex, nextCount⟩
     · cases Result.ok_injective run
       rw [hslice] at finished
       simpa only [Nat.le_antisymm hle finished] using known
@@ -11105,7 +11090,7 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
     partial_induct inductive.check_type_formers_loop
     intro loop ih it ck ps result indices out run r xs accepted
     obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
-    rcases enumerate_next_cases' next with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, _⟩
+    rcases Layered.Nbe.Physical.enumerate_next_cases next with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, _⟩
     · cases Result.ok_injective run
       cases core.result.Result.Ok.inj accepted
       omega
@@ -11655,13 +11640,13 @@ theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks
 
 
 private theorem generate_auxiliary_success_effects {s₀ s entry mid : parse.Input}
-    {saved : env.SavedDecls} {checks checks' : nbe.Store} {g : RepGhost} {ctr : Nat}
+    {saved : env.SavedDecls} {checks checks' : nbe.Store} {g : RepGhost}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {aux : Slice U32} {recmap : Slice (U32 × U32)} {recnames : List U32}
     {recursive reflexive : Bool} {res : U32}
     {idx : alloc.vec.Vec U32} {rest : alloc.vec.Vec env.Decl} {rows : U32 → Option env.Decl}
     (hact : SavedDeclsActive s saved entry)
-    (hcore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr entry entry)
+    (hcore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g entry entry)
     (hctx : ContextWellFormed entry) (hstore : StorePhysOK checks entry.t.scope entry.env.names)
     (phys : RepPhysFailedDuringSave s saved entry rows) (hnst : NestedWF nst entry)
     (haux : ∀ n ∈ aux.val, n.val < arenaLen entry.env.names)
@@ -11817,7 +11802,7 @@ theorem with_saved_decls_gen_aux_reply_success_frame {s₀ s s' : parse.Input}
       ⟨hstage.caches.baseHolder.grow entryGrow.2.2.1 entryGrow.2.2.2.1
         (by rw [keys]; exact .refl _) (by rw [names]; exact .refl _) kept,
         by dsimp only [entry]; rw [savedShape]; exact hstage.caches.constant⟩
-    have emptyCore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr entry entry :=
+    have emptyCore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g entry entry :=
       ⟨hstage.arenas.trans entryGrow, ArenasExtend.refl _,
         ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
         rowsAfter g.rows ds, entryPhys, by intro row member; simp [Model.allRows] at member,
@@ -11935,7 +11920,7 @@ theorem with_saved_decls_gen_aux_reply_refusal_frame {s₀ s s' : parse.Input}
       ⟨hstage.caches.baseHolder.grow entryGrowFromOuter.2.2.1 entryGrowFromOuter.2.2.2.1
         (by rw [keys]; exact .refl _) (by rw [names]; exact .refl _) kept,
         by dsimp only [entry]; rw [henv]; exact hstage.caches.constant⟩
-    have emptyCore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr entry entry :=
+    have emptyCore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g entry entry :=
       ⟨hstage.arenas.trans entryGrowFromOuter, ArenasExtend.refl _,
         ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
         rowsAfter g.rows ds, entryPhys, by intro row member; simp [Model.allRows] at member,
@@ -11953,13 +11938,13 @@ theorem with_saved_decls_gen_aux_reply_refusal_frame {s₀ s s' : parse.Input}
     have keeps := generate_auxiliary_existing_lookup act emptyCore context entryStore
       entryPhys nest auxBounds mapBounds hauxRun
     obtain ⟨overallGrow, entryGrow, outer, rows, midPhys, _, journal, caches⟩ := physicalCore
-    have core : IndFailCoreDuringSave s₀ s saved k g ctr { s with env := ev, transaction_failed := true } mid := by
+    have core : IndFailCoreDuringSave s₀ s saved k g { s with env := ev, transaction_failed := true } mid := by
       refine ⟨overallGrow, entryGrow, outer, rows, midPhys, ?_, journal, caches⟩
       intro row member
       obtain ⟨n, raw, present, denotes⟩ := hstage.rowsForward row member
       exact ⟨n, raw, Result.ok_injective ((midPhys.envRows.map n).symm.trans (keeps n raw present)),
         denotes.mono (entryGrowFromOuter.trans entryGrow)⟩
-    have old := discard_decls_err hstage.phys.unleased.1 hstage.failCore act core hdiscard
+    have old := discard_decls_err hstage.failCore act core hdiscard
     obtain ⟨outNames, outKeys⟩ := discard_decls_name_arenas hdiscard
     have grow : ArenasExtend s mid := by
       have fromEntry := core.2.1
@@ -15668,7 +15653,6 @@ private theorem block_flat_input_frame {s cur out : parse.Input} {checks outStor
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32}
     {idx : alloc.vec.Vec U32}
     (hfront : BlockInputFrame s cur)
-    (hmay : inductive.may_have_nested cur inds ctors .Generated = .ok false)
     (hgen : inductive.generate cur checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
     BlockInputFrame s out := by
@@ -16394,7 +16378,6 @@ private theorem block_flat_elim_arenas {s₁ cur : parse.Input} {k : Model.K} {g
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hlocals : LocalsIn prev.en.locals cur.t.scope)
     (hparamBounds : ∀ p ∈ params.val, p.val < termLen cur.t.scope)
-    (hresultBounds : res.val < arenaLen cur.t.u.levels)
     (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
     (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
       prev.en.locals prev.en.local_binders = .ok ck)
@@ -16409,10 +16392,9 @@ private theorem block_flat_elim_arenas {s₁ cur : parse.Input} {k : Model.K} {g
   have hp := block_flat_continuing_phys hstage hinputs hlocals hstore hstart
   obtain ⟨same, _, _⟩ := checker_continuing_fields hstart
   obtain ⟨finish, pre, _⟩ := eliminates_only_into_prop_phys_frame hp
-    (by simpa only [same] using fun i hi => (hinputs.1.1 i hi).1)
     (by simpa only [same] using fun c hc => (hinputs.1.2 c hc).1)
     (by simpa only [vec_deref_val, same] using hparamBounds)
-    (same.symm ▸ hresultBounds) hrun
+    hrun
   have extend := arenasExtend_terms_of_prefix (s := cur) hstage.phys.terms finish.terms.terms (same ▸ pre)
   exact extend.trans (elim_universe_arenas finish.terms.terms hstage.phys.keys.tables hstage.phys.compactNone huniv)
 
@@ -16610,7 +16592,7 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
       have same := Layered.Session.spelling_of_mapped target (Layered.Session.strLit_fixed nm mem)
         hden' htext hm
       exact same ▸ hm
-  have deps' := deps.grow initial.terms.store termGrow declared
+  have deps' := deps.grow termGrow declared
     (by rw [shape]) (by rw [shape]) (by rw [shape])
   refine ⟨⟨⟨tables', by rw [shape]; exact recording, deps'⟩, by rw [shape]; exact clique⟩, ?_⟩
   apply Layered.Check.LiteralAdmission.grow_cells initial.terms.store deps hlit termGrow
@@ -17682,7 +17664,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
       hfront.universes hRes4 hSel3 hStart3 hRun3 hk hUniv
   have hExt5 := block_flat_elim_arenas hS4 hInputs4 hLocals4
     (block_param_bounds hS4.phys.terms.store.terms.store hParams4)
-    (block_level_bound hS4.phys.terms.levels.mem hRes4) hSel3 hStart3 hRun3 hUniv
+    hSel3 hStart3 hRun3 hUniv
   have hExt2345 := hExt234.trans hExt5
   have hInputs5 := block_flat_inputs_mono hfront.stage.phys hS5.phys hExt2345 hfront.inputs
   have hRoots5 := block_flat_roots_mono hExt2345 hRoots
@@ -17835,7 +17817,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     · exact List.mem_append_right _ (hGeneratedNames ▸ List.mem_map_of_mem hd)
   have hLevelGrow := arenaLen_le_of_extends hS2.phys.terms.levels.mem hS6.phys.terms.levels.mem
     hExtFromS2.2.2.2.1
-  refine ⟨recursive, syn, rs, hS6, block_flat_input_frame hfront.frame hmay hgen, hLit, hEntry,
+  refine ⟨recursive, syn, rs, hS6, block_flat_input_frame hfront.frame hgen, hLit, hEntry,
     (by simpa only [vec_deref_val] using hIdxLen), hResBound.trans_le hLevelGrow,
     (fun lv hlv => (hIdxBound lv hlv).trans_le hLevelGrow), hRow.denotes,
     rfl, rfl, rfl, hLayout, hFresh, hNamesIn, hRef.1, hRecRefs, ?_, hRef.2⟩
