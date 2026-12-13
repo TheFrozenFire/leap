@@ -8983,22 +8983,6 @@ private theorem enginePhysOK_of_eqModToken {rows : U32 → Option env.Decl}
     ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
      hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
 
-private theorem query_inv_of_eqModToken {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx}
-    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
-    (hinv : Inv W G Δ en₂) : Inv W G Δ en₁ := by
-  unfold EvalPollSim.EngineEqModToken at heq
-  exact (hinv.of_control (en' := en₁) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-    (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-    (by rw [heq]) (by rw [heq]) (by rw [heq]; exact hinv.trialEvals)
-    (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])).inv
-
-private theorem query_outerOK_of_eqModToken {rows : U32 → Option env.Decl}
-    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
-    (ho : OuterOK rows en₂) : OuterOK rows en₁ := by
-  unfold EvalPollSim.EngineEqModToken at heq
-  rw [heq]
-  exact ⟨ho.store, ho.levels, ho.inst, ho.nodes, ho.declMeta, ho.env, ho.known, ho.nat⟩
-
 /-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
@@ -9029,12 +9013,6 @@ theorem query_loop_simP
       | .DefEq a b =>
           scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
           scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : match (generalizing := false) q with
-      | .Whnf e | .Infer e =>
-          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
-      | .DefEq a b =>
-          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st) qc = .ok (r, s')) :
     QueryLoopPost s s' k g q n ps r := by
@@ -9117,8 +9095,8 @@ theorem query_loop_simP
   have hinv1 : Inv (engineWorld ck1.en) G' Δ ck1.en := by
     have hwEq : engineWorld ck1.en = engineWorld ck1₀.en := by
       have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; rfl
-    rw [hwEq]; exact query_inv_of_eqModToken hMod1.1 hinv₀
-  have ho1 : OuterOK g.rows ck1.en := query_outerOK_of_eqModToken hMod1.1 ho₀
+    rw [hwEq]; exact inv_of_eqModToken hMod1.1 hinv₀
+  have ho1 : OuterOK g.rows ck1.en := outerOK_of_eqModToken hMod1.1 ho₀
   have hck1T : ck1.en.t = s.t := hckT
   have hck1Env : ck1.en.env = s.env := hckEnv
   have hck1Ctx : ck1.en.context = synthetic.Context.LIVE := by
@@ -9296,7 +9274,7 @@ theorem query_loop_simP
       all_goals
         exact query_answer_soundP hrep.phys.keys hrep.phys.terms.store hqRows hinv hpsMq hndMq hkn
           hstate ⟨.refl _, fun _ _ h => h⟩ hqc hMod1 hck1WF hck1Phys hck1Flat
-          hqMatch hnoFree hlegAns hAnsTrunc hW haDen
+          hqMatch hnoFree hlegAns hAnsTrunc haDen
   | some op =>
     intro run
     dsimp only at run
@@ -9561,22 +9539,19 @@ private theorem query_checkStringLiterals_step {o : Option InputId} {q rest : Cu
     (run : (Twin.Body.Kernel.parse.Input.check_string_literals s e).eval
       (Twin.Body.Kernel.parse.Input.check_string_literals s e).entry q = .ok ((r, s'), rest)) :
     s' = { s with string_package := s'.string_package } ∧
-    FlushInput s' k g ∧ FlushFrame s s' g ∧
-    (s.string_package = true → s'.string_package = true) ∧
-    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
-      s'.string_package = true) := by
+    FlushInput s' k g ∧ FlushFrame s s' g := by
   have wf := hrep.phys.terms.store.terms.store
   have hsrc : s.check_string_literals e = .ok (r, s') :=
     Leap.Host.Transfer.parse.Input.check_string_literals_src wf.packed wf.extra wf.level_args
       hrep.phys.terms.levels.mem hrep.phys.keys.tables.1 hrep.phys.nameMapFlat hrep.phys.declsFlat
       (fun _ _ _ _ hf => by rw [hrep.phys.localFlatNone] at hf; cases hf)
       hrep.phys.closuresFlat legal run
-  obtain ⟨same, ready, admitted, mono, okStr⟩ :=
+  obtain ⟨same, ready, admitted, mono, _⟩ :=
     check_string_literals_flag hrep.phys.keys.tables hrep.phys.terms.store.terms
       hrep.caches.literals.cached hrep.caches.stringPackageSafe.1 hsrc
   obtain ⟨hrep', hframe⟩ := flushInput_stringFlag s'.string_package hrep ready admitted mono
   rw [← same] at hrep' hframe
-  exact ⟨same, hrep', hframe, mono, okStr⟩
+  exact ⟨same, hrep', hframe⟩
 
 private theorem safeRows_flushed_mono {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     (hsafe : SafeRowsFor s k g) (hext : ArenasExtend s s') :
@@ -9977,13 +9952,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                   | .Whnf e | .Infer e => scope_backend.Storage.has_free_at self3.t.scope e = .ok false
                   | .DefEq a b =>
                       scope_backend.Storage.has_free_at self3.t.scope a = .ok false ∧
-                      scope_backend.Storage.has_free_at self3.t.scope b = .ok false) ∧
-                (match (generalizing := false) qry with
-                  | .Whnf e | .Infer e =>
-                      HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) e → self3.string_package = true
-                  | .DefEq a b =>
-                      (HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) a ∨
-                       HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) b) → self3.string_package = true)) ∧
+                      scope_backend.Storage.has_free_at self3.t.scope b = .ok false)) ∧
               (∀ res out4, s4 = .inr (res, out4) →
                 FlushInput out4 k.flushed g ∧ FlushFrame self1 out4 g ∧ ∃ err, res = .Err err) := by
             have hSingle {e : U32} (hs3 : s3 = .inl (qry, e))
@@ -9996,13 +9965,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                     | .Whnf e | .Infer e => scope_backend.Storage.has_free_at self3.t.scope e = .ok false
                     | .DefEq a b =>
                         scope_backend.Storage.has_free_at self3.t.scope a = .ok false ∧
-                        scope_backend.Storage.has_free_at self3.t.scope b = .ok false) ∧
-                  (match (generalizing := false) qry with
-                    | .Whnf e | .Infer e =>
-                        HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) e → self3.string_package = true
-                    | .DefEq a b =>
-                        (HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) a ∨
-                         HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) b) → self3.string_package = true)) ∧
+                        scope_backend.Storage.has_free_at self3.t.scope b = .ok false)) ∧
                 (∀ res out4, s4 = .inr (res, out4) →
                   FlushInput out4 k.flushed g ∧ FlushFrame self1 out4 g ∧ ∃ err, res = .Err err) := by
               subst hs3
@@ -10040,7 +10003,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                 subst huFreeRest
                 have hlegLit : AllReplies (LegalReply pureSessionProgram.closures o) uLit :=
                   fun x hx => hlegFreeRest x (List.mem_append_left _ hx)
-                obtain ⟨same3, hrep3, hframe3, _, okStr⟩ :=
+                obtain ⟨same3, hrep3, hframe3⟩ :=
                   query_checkStringLiterals_step hrep1 hlegLit (body_truncate _ (hqLit ▸ litRun))
                 obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s4Run
                 cases r1 with
@@ -10053,18 +10016,12 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                   refine ⟨fun _ _ h => ?_, (fun _ _ h => by cases h)⟩
                   cases h
                   have ht3 : s3'.t = self1.t := by have := congrArg parse.Input.t same3; exact this
-                  refine ⟨rfl, same3, hrep3, hframe3, ?_, ?_⟩
-                  · cases qry with
-                    | Whnf _ | Infer _ =>
-                      dsimp only at hqryE; subst hqryE
-                      rwa [ht3]
-                    | DefEq _ _ => cases hqryE
-                  · cases qry with
-                    | Whnf _ | Infer _ =>
-                      dsimp only at hqryE; subst hqryE
-                      intro hstr
-                      exact okStr rfl (ht3 ▸ hstr)
-                    | DefEq _ _ => cases hqryE
+                  refine ⟨rfl, same3, hrep3, hframe3, ?_⟩
+                  cases qry with
+                  | Whnf _ | Infer _ =>
+                    dsimp only at hqryE; subst hqryE
+                    rwa [ht3]
+                  | DefEq _ _ => cases hqryE
             cases qry with
             | Whnf e =>
               obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
@@ -10140,7 +10097,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                     fun x hx => hlegF2Rest x (List.mem_append_left _ hx)
                   have hlegL1Rest : AllReplies (LegalReply pureSessionProgram.closures o) uL1Rest :=
                     fun x hx => hlegF2Rest x (List.mem_append_right _ hx)
-                  obtain ⟨same3, hrep3, hframe3, _, okStr1⟩ :=
+                  obtain ⟨same3, hrep3, hframe3⟩ :=
                     query_checkStringLiterals_step hrep1 hlegL1 (body_truncate _ (hqL1 ▸ litRun1))
                   cases r1 with
                   | Err e1 =>
@@ -10162,7 +10119,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                     subst huL1Rest
                     have hlegL2 : AllReplies (LegalReply pureSessionProgram.closures o) uL2 :=
                       fun x hx => hlegL1Rest x (List.mem_append_left _ hx)
-                    obtain ⟨same4, hrep4, hframe4, mono4, okStr2⟩ :=
+                    obtain ⟨same4, hrep4, hframe4⟩ :=
                       query_checkStringLiterals_step hrep3 hlegL2 (body_truncate _ (hqL2 ▸ litRun2))
                     have same14 : s4' = { self1 with string_package := s4'.string_package } := by
                       rw [same4, same3]
@@ -10183,13 +10140,8 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                       refine ⟨fun _ _ h => ?_, (fun _ _ h => by cases h)⟩
                       cases h
                       have ht14 : s4'.t = self1.t := by have := congrArg parse.Input.t same14; exact this
-                      have ht34 : s4'.t = s3'.t := by have := congrArg parse.Input.t same4; exact this
-                      refine ⟨rfl, same14, hrep4, hframe3.trans hframe4,
-                        ⟨ht14.symm ▸ hfree1, ht14.symm ▸ hfree2⟩, ?_⟩
-                      intro hstr
-                      rcases hstr with ha | hb
-                      · exact mono4 (okStr1 rfl (ht14 ▸ ha))
-                      · exact okStr2 rfl (ht34 ▸ hb)
+                      exact ⟨rfl, same14, hrep4, hframe3.trans hframe4,
+                        ⟨ht14.symm ▸ hfree1, ht14.symm ▸ hfree2⟩⟩
           cases s4 with
           | inr p =>
             rcases p with ⟨res4, out4⟩
@@ -10203,7 +10155,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
           | inl p =>
             rcases p with ⟨self3, query2⟩
             dsimp only at run6
-            obtain ⟨hq2eq, same3, hrep3, hframe3, hnoFree3, hlit3⟩ := hS4.1 self3 query2 rfl
+            obtain ⟨hq2eq, same3, hrep3, hframe3, hnoFree3⟩ := hS4.1 self3 query2 rfl
             subst query2
             have hfr13 : FlushFrame s self3 g := fpost.frame.trans hframe3
             obtain ⟨known, qKn, knRun, run7⟩ := bind_body_ok run6
@@ -10249,7 +10201,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
               rw [htSelf3]; exact hqBound1
             have hloopBody := MBody.evalWith_ofBody_ok run9
             have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
-              hqBound3 hnoFree3 hlit3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
+              hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
             have hfrAll : FlushFrame s outS g := hfr13.trans qlp.toFlushFrame
             refine ⟨hfrAll.growth, ?_, ?_⟩
             · intro a ha

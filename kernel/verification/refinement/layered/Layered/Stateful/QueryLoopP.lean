@@ -18,11 +18,9 @@ import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 # Query Loop Simulation and Twin-Body Soundness (`QueryLoopP`)
 
 Twin-to-source transfers for the non-polling query helpers (`parse.query.open`,
-`parse.query.check_levels`), false-poll simulation for `parse.query.answer` composing
-`EvalPollSimChecker.{checker_reduce_false_poll_sim_gen, checker_infer_false_poll_sim,
-checker_defeq_false_poll_sim}` and `EvalPollSimBind.checker_bind_transfer`, and Twin-body
-soundness and frames for `parse.query.Input.query_loop0_loop0` (`stateful-layer-frame.md` §4,
-`stateful-layer-plan.md` §4 row 5).
+`parse.query.check_levels`), unconditional physical/backing/packing/readback frames for
+`parse.query.answer`, and general Twin-body soundness for `parse.query.answer` and
+`parse.query.Input.query_loop0_loop0` (`stateful-layer-frame.md` §4, `stateful-layer-plan.md` §4 row 5).
 -/
 
 set_option autoImplicit false
@@ -882,291 +880,7 @@ theorem parse_query_check_levels_src
   have h := parse_query_check_levels_sim_gen ck.en.budget.cancel hwf hleg hrun
   simpa only [withTokenChecker_self] using h
 
-/-! ### 2. False-poll simulation for `parse.query.answer` -/
-
-/-- False-poll simulation for `parse.query.answer`: composes `parse_query_open_sim_gen`,
-`EvalPollSimChecker.{checker_reduce_false_poll_sim_gen, checker_infer_false_poll_sim,
-checker_defeq_false_poll_sim}`, `parse_query_check_levels_sim_gen`, and
-`EvalPollSimIndHelpers.checker_bind_flat_sim_gen`. -/
-theorem query_answer_false_poll_sim
-    {own : Option InputId} {used : Cursor pureSignature}
-    {ck ck₀ ck' : check.Checker} {qry : parse.query.Query} {n : Usize}
-    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
-    (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hfalse : AllFalsePolls used)
-    (hrun : (Twin.Body.Kernel.parse.query.answer ck qry n).eval
-      (Twin.Body.Kernel.parse.query.answer ck qry n).entry used = .ok ((r, ck'), [])) :
-    (∃ ck₀', parse.query.answer ck₀ qry n = .ok (r, ck₀') ∧ CheckerEqModToken ck' ck₀') ∧
-      EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en := by
-  have hck₀ := checkerEqModToken_eq_withToken heq
-  clear heq
-  let tok₀ := ck₀.en.budget.cancel
-  have hck₀' : ck₀ = withTokenChecker tok₀ ck := hck₀
-  rw [hck₀']
-  rw [Twin.Body.Kernel.parse.query.answer.eq_body] at hrun
-  unfold parse.query.answer
-  have hfalseAll : ∀ u, used = u ++ [] → AllFalsePolls u := fun u hu => by
-    have : u = used := by simpa using hu.symm
-    subst this; exact hfalse
-  cases qry with
-  | Whnf e =>
-    dsimp only at hrun ⊢
-    obtain ⟨s, hs, hrun⟩ := body_bind_lift_ok hrun
-    rw [hs, bind_ok]
-    obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-    obtain ⟨hopenSrc, hwf1, hfr1, _⟩ := parse_query_open_sim_gen tok₀ hwf hleg hopen
-    rw [hopenSrc, bind_ok]
-    obtain ⟨_, pre0⟩ := body_prefix _ _ hopen
-    have hsp0 := allFalsePolls_split hfalseAll ⟨_, pre0⟩ (body_prefix _ _ hrun)
-    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
-    dsimp only at hrun ⊢
-    cases ro with
-    | Err e1 =>
-      have hret := (body_lift_ok hrun).1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-      exact ⟨⟨withTokenChecker tok₀ ck1, rfl, checkerEqModToken_withToken_right ck1 tok₀⟩, hwf1, hfr1⟩
-    | Ok val =>
-      obtain ⟨locals, bodies⟩ := val
-      dsimp only at hrun ⊢
-      change (∃ ck₀',
-        (do
-          let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) bodies 0#usize
-          let (r1, ck2) ← check.Checker.reduce (withTokenChecker tok₀ ck1) i
-          match r1 with
-          | core.result.Result.Ok val1 =>
-            let r2 ← parse.query.check_levels ck2 val1
-            match r2 with
-            | core.result.Result.Ok _ =>
-              let b ← alloc.vec.Vec.is_empty alloc.alloc.Global locals
-              if b = true then Result.ok (core.result.Result.Ok (parse.query.Answer.Term val1), ck2)
-              else
-                let s1 := alloc.vec.Vec.deref locals
-                let (val2, ck3) ← check.Checker.bind ck2 s1 val1 true
-                Result.ok (core.result.Result.Ok (parse.query.Answer.Term val2), ck3)
-            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2)
-          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2)) = Result.ok (r, ck₀') ∧
-        CheckerEqModToken ck' ck₀') ∧ _
-      obtain ⟨i, hi, hrun⟩ := body_bind_lift_ok hrun
-      rw [hi, bind_ok]
-      obtain ⟨⟨r1, ck2⟩, mid1, hred, hrun⟩ := body_bind_ok hrun
-      obtain ⟨_, pre1⟩ := body_prefix _ _ hred
-      have hsp1 := allFalsePolls_split hsp0.2 ⟨_, pre1⟩ (body_prefix _ _ hrun)
-      obtain ⟨hredSrc, hwf2, hfr2, _⟩ :=
-        checker_reduce_false_poll_sim_gen tok₀ hwf1 hleg0 hsp1.1 hred
-      rw [hredSrc, bind_ok]
-      have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
-      dsimp only at hrun ⊢
-      cases r1 with
-      | Err e1 =>
-        have hret := (body_lift_ok hrun).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-        exact ⟨⟨withTokenChecker tok₀ ck2, rfl, checkerEqModToken_withToken_right ck2 tok₀⟩,
-          hwf2, hfr1.trans hfr2⟩
-      | Ok val1 =>
-        dsimp only at hrun ⊢
-        change (∃ ck₀',
-          (do
-            let r2 ← parse.query.check_levels (withTokenChecker tok₀ ck2) val1
-            match r2 with
-            | core.result.Result.Ok _ =>
-              let b ← alloc.vec.Vec.is_empty alloc.alloc.Global locals
-              if b = true then Result.ok (core.result.Result.Ok (parse.query.Answer.Term val1), withTokenChecker tok₀ ck2)
-              else
-                let s1 := alloc.vec.Vec.deref locals
-                let (val2, ck3) ← check.Checker.bind (withTokenChecker tok₀ ck2) s1 val1 true
-                Result.ok (core.result.Result.Ok (parse.query.Answer.Term val2), ck3)
-            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, withTokenChecker tok₀ ck2)) = Result.ok (r, ck₀') ∧
-          CheckerEqModToken ck' ck₀') ∧ _
-        obtain ⟨r2, mid2, hcl, hrun⟩ := body_bind_ok hrun
-        have hclSrc := parse_query_check_levels_sim_gen tok₀ hwf2 hleg1 hcl
-        rw [hclSrc, bind_ok]
-        obtain ⟨_, pre2⟩ := body_prefix _ _ hcl
-        have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
-        cases r2 with
-        | Err e1 =>
-          have hret := (body_lift_ok hrun).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-          exact ⟨⟨withTokenChecker tok₀ ck2, rfl, checkerEqModToken_withToken_right ck2 tok₀⟩,
-            hwf2, hfr1.trans hfr2⟩
-        | Ok u =>
-          cases u
-          obtain ⟨b, hb, hrun⟩ := body_bind_lift_ok hrun
-          rw [hb, bind_ok]
-          by_cases hbt : b = true
-          · rw [ite_eq_left hbt]
-            replace hrun := (body_dite_pos hbt).symm.trans hrun
-            have hret := (body_lift_ok hrun).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-            exact ⟨⟨withTokenChecker tok₀ ck2, rfl, checkerEqModToken_withToken_right ck2 tok₀⟩,
-              hwf2, hfr1.trans hfr2⟩
-          · rw [ite_eq_right hbt]
-            replace hrun := (body_dite_neg hbt).symm.trans hrun
-            obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun⟩ := body_bind_ok hrun
-            obtain ⟨hbindSrc, hwf3, hfr3, _⟩ := checker_bind_flat_sim_gen tok₀ hwf2 hleg2 hbind
-            dsimp only
-            rw [hbindSrc, bind_ok]
-            dsimp only at hrun ⊢
-            have hret := (body_lift_ok hrun).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-            exact ⟨⟨withTokenChecker tok₀ ck3, rfl, checkerEqModToken_withToken_right ck3 tok₀⟩,
-              hwf3, (hfr1.trans hfr2).trans hfr3⟩
-  | Infer e =>
-    dsimp only at hrun ⊢
-    obtain ⟨s, hs, hrun⟩ := body_bind_lift_ok hrun
-    rw [hs, bind_ok]
-    obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-    obtain ⟨hopenSrc, hwf1, hfr1, _⟩ := parse_query_open_sim_gen tok₀ hwf hleg hopen
-    rw [hopenSrc, bind_ok]
-    obtain ⟨_, pre0⟩ := body_prefix _ _ hopen
-    have hsp0 := allFalsePolls_split hfalseAll ⟨_, pre0⟩ (body_prefix _ _ hrun)
-    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
-    dsimp only at hrun ⊢
-    cases ro with
-    | Err e1 =>
-      have hret := (body_lift_ok hrun).1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-      exact ⟨⟨withTokenChecker tok₀ ck1, rfl, checkerEqModToken_withToken_right ck1 tok₀⟩, hwf1, hfr1⟩
-    | Ok val =>
-      obtain ⟨locals, bodies⟩ := val
-      dsimp only at hrun ⊢
-      change (∃ ck₀',
-        (do
-          let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) bodies 0#usize
-          let (r1, ck2) ← check.Checker.infer (withTokenChecker tok₀ ck1) i true
-          match r1 with
-          | core.result.Result.Ok val1 =>
-            let r2 ← parse.query.check_levels ck2 val1
-            match r2 with
-            | core.result.Result.Ok _ =>
-              let b ← alloc.vec.Vec.is_empty alloc.alloc.Global locals
-              if b = true then Result.ok (core.result.Result.Ok (parse.query.Answer.Term val1), ck2)
-              else
-                let s1 := alloc.vec.Vec.deref locals
-                let (val2, ck3) ← check.Checker.bind ck2 s1 val1 false
-                Result.ok (core.result.Result.Ok (parse.query.Answer.Term val2), ck3)
-            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2)
-          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2)) = Result.ok (r, ck₀') ∧
-        CheckerEqModToken ck' ck₀') ∧ _
-      obtain ⟨i, hi, hrun⟩ := body_bind_lift_ok hrun
-      rw [hi, bind_ok]
-      obtain ⟨⟨r1, ck2⟩, mid1, hinf, hrun⟩ := body_bind_ok hrun
-      obtain ⟨used1, cut1, trunc1⟩ := Body.eval_truncate _ hinf
-      have hsp1 := allFalsePolls_split hsp0.2 ⟨used1, cut1⟩ (body_prefix _ _ hrun)
-      have hleg1U : AllReplies (LegalReply pureClosures own) used1 :=
-        fun x hx => hleg0 x (cut1 ▸ List.mem_append_left _ hx)
-      obtain ⟨⟨ck2₀, hinfSrc, hmod2⟩, hwf2, hfr2, _⟩ :=
-        checker_infer_false_poll_sim hwf1 (checkerEqModToken_withToken_right ck1 tok₀)
-          hleg1U trunc1 (hsp1.1 used1 cut1)
-      rw [hinfSrc, bind_ok]
-      have hleg1 := allReplies_suffix (cut1 ▸ hleg0)
-      dsimp only at hrun ⊢
-      cases r1 with
-      | Err e1 =>
-        have hret := (body_lift_ok hrun).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-        exact ⟨⟨ck2₀, rfl, hmod2⟩, hwf2, hfr1.trans hfr2⟩
-      | Ok val1 =>
-        dsimp only at hrun ⊢
-        change (∃ ck₀',
-          (do
-            let r2 ← parse.query.check_levels ck2₀ val1
-            match r2 with
-            | core.result.Result.Ok _ =>
-              let b ← alloc.vec.Vec.is_empty alloc.alloc.Global locals
-              if b = true then Result.ok (core.result.Result.Ok (parse.query.Answer.Term val1), ck2₀)
-              else
-                let s1 := alloc.vec.Vec.deref locals
-                let (val2, ck3) ← check.Checker.bind ck2₀ s1 val1 false
-                Result.ok (core.result.Result.Ok (parse.query.Answer.Term val2), ck3)
-            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2₀)) = Result.ok (r, ck₀') ∧
-          CheckerEqModToken ck' ck₀') ∧ _
-        obtain ⟨r2, mid2, hcl, hrun⟩ := body_bind_ok hrun
-        have hck2Eq := checkerEqModToken_eq_withToken hmod2
-        have hclSrc := parse_query_check_levels_sim_gen ck2₀.en.budget.cancel hwf2 hleg1 hcl
-        rw [hck2Eq, hclSrc, bind_ok]
-        obtain ⟨_, pre2⟩ := body_prefix _ _ hcl
-        have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
-        cases r2 with
-        | Err e1 =>
-          have hret := (body_lift_ok hrun).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-          exact ⟨⟨withTokenChecker ck2₀.en.budget.cancel ck2, rfl,
-            checkerEqModToken_withToken_right ck2 _⟩, hwf2, hfr1.trans hfr2⟩
-        | Ok u =>
-          cases u
-          obtain ⟨b, hb, hrun⟩ := body_bind_lift_ok hrun
-          rw [hb, bind_ok]
-          by_cases hbt : b = true
-          · rw [ite_eq_left hbt]
-            replace hrun := (body_dite_pos hbt).symm.trans hrun
-            have hret := (body_lift_ok hrun).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-            exact ⟨⟨withTokenChecker ck2₀.en.budget.cancel ck2, rfl,
-              checkerEqModToken_withToken_right ck2 _⟩, hwf2, hfr1.trans hfr2⟩
-          · rw [ite_eq_right hbt]
-            replace hrun := (body_dite_neg hbt).symm.trans hrun
-            obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun⟩ := body_bind_ok hrun
-            obtain ⟨hbindSrc, hwf3, hfr3, _⟩ := checker_bind_flat_sim_gen ck2₀.en.budget.cancel hwf2 hleg2 hbind
-            dsimp only
-            rw [hbindSrc, bind_ok]
-            dsimp only at hrun ⊢
-            have hret := (body_lift_ok hrun).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-            exact ⟨⟨withTokenChecker ck2₀.en.budget.cancel ck3, rfl,
-              checkerEqModToken_withToken_right ck3 _⟩, hwf3, (hfr1.trans hfr2).trans hfr3⟩
-  | DefEq a b =>
-    dsimp only at hrun ⊢
-    obtain ⟨s, hs, hrun⟩ := body_bind_lift_ok hrun
-    rw [hs, bind_ok]
-    obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-    obtain ⟨hopenSrc, hwf1, hfr1, _⟩ := parse_query_open_sim_gen tok₀ hwf hleg hopen
-    rw [hopenSrc, bind_ok]
-    obtain ⟨_, pre0⟩ := body_prefix _ _ hopen
-    have hsp0 := allFalsePolls_split hfalseAll ⟨_, pre0⟩ (body_prefix _ _ hrun)
-    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
-    dsimp only at hrun ⊢
-    cases ro with
-    | Err e1 =>
-      have hret := (body_lift_ok hrun).1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-      exact ⟨⟨withTokenChecker tok₀ ck1, rfl, checkerEqModToken_withToken_right ck1 tok₀⟩, hwf1, hfr1⟩
-    | Ok val =>
-      obtain ⟨locals, bodies⟩ := val
-      dsimp only at hrun ⊢
-      change (∃ ck₀',
-        (do
-          let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) bodies 0#usize
-          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) bodies 1#usize
-          let (r1, ck2) ← check.Checker.defeq (withTokenChecker tok₀ ck1) i i1
-          match r1 with
-          | core.result.Result.Ok val1 => Result.ok (core.result.Result.Ok (parse.query.Answer.DefEq val1), ck2)
-          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, ck2)) = Result.ok (r, ck₀') ∧
-        CheckerEqModToken ck' ck₀') ∧ _
-      obtain ⟨i, hi, hrun⟩ := body_bind_lift_ok hrun
-      obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
-      rw [hi, bind_ok, hi1, bind_ok]
-      obtain ⟨⟨r1, ck2⟩, mid1, hdeq, hrun⟩ := body_bind_ok hrun
-      obtain ⟨used1, cut1, trunc1⟩ := Body.eval_truncate _ hdeq
-      have hsp1 := allFalsePolls_split hsp0.2 ⟨used1, cut1⟩ (body_prefix _ _ hrun)
-      have hleg1U : AllReplies (LegalReply pureClosures own) used1 :=
-        fun x hx => hleg0 x (cut1 ▸ List.mem_append_left _ hx)
-      obtain ⟨⟨ck2₀, hdeqSrc, hmod2⟩, hwf2, hfr2, _⟩ :=
-        checker_defeq_false_poll_sim hwf1 (checkerEqModToken_withToken_right ck1 tok₀)
-          hleg1U trunc1 (hsp1.1 used1 cut1)
-      rw [hdeqSrc, bind_ok]
-      dsimp only at hrun ⊢
-      cases r1 with
-      | Err e1 =>
-        have hret := (body_lift_ok hrun).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-        exact ⟨⟨ck2₀, rfl, hmod2⟩, hwf2, hfr1.trans hfr2⟩
-      | Ok val1 =>
-        have hret := (body_lift_ok hrun).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
-        exact ⟨⟨ck2₀, rfl, hmod2⟩, hwf2, hfr1.trans hfr2⟩
-
-/-! ### 3. Unconditional physical, backing, packing, and readback frames for `parse.query.answer` -/
+/-! ### 2. Unconditional physical, backing, packing, and readback frames for `parse.query.answer` -/
 
 private theorem packingKeep_of_readbackPost {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} (h : ReadbackPostIn true rows G Δ en en' G') :
@@ -1195,26 +909,10 @@ private theorem packingKeep_of_storageGrowth {t t' : term.Terms}
    by rw [hu],
    fun _ => by rw [hu]⟩
 
-private theorem packingKeep_of_pageBases {t t' : term.Terms}
-    (hb : ScopePageBasesKept t.scope t'.scope) (hu : t'.u = t.u) : PackingKeep t t' :=
-  ⟨congrArg storage.Base.flat hb.packed,
-   congrArg storage.Base.flat hb.extra,
-   congrArg storage.Base.flat hb.levelArgs,
-   congrArg storage.Base.flat hb.wideMasks,
-   congrArg storage.Base.flat hb.nats,
-   congrArg storage.Base.flat hb.strs,
-   congrArg storage.Base.flat hb.freeBounds,
-   by rw [hu],
-   fun _ => by rw [hu]⟩
-
 local macro "strs_return " h:ident : tactic => `(tactic| (
   subst_pairs
   cases Result.ok_injective $h:ident
   simp_all only))
-
-private theorem terms_node_nonStr_strs {t : term.Terms} {node : expr_ast.Node} {out : U32 × term.Terms}
-    (hne : ∀ str, node ≠ .Str str) (call : t.node node = .ok out) : out.2.scope.strs = t.scope.strs :=
-  terms_node_strs_eq hne call
 
 set_option maxHeartbeats 4000000 in
 -- Unfolds all AST node constructors in `abstract_range.go`.
@@ -1670,7 +1368,7 @@ private theorem workerReduce_stepP {o : Option InputId} {rows : U32 → Option e
     | Ok v0 =>
       obtain ⟨⟨r1, en2⟩, mid2, hwh, run⟩ := body_bind_ok run
       obtain ⟨hp2, legal2⟩ := workerWeakHead_physP (rows := rows) hWf1 hPhys1.terms legal1 hwh
-      obtain ⟨G2, rb2, val2⟩ := workerWeakHead_readbackP hExc rb1.inv rb1.outer.toOuter hFlat1
+      obtain ⟨G2, rb2, val2⟩ := workerWeakHead_readbackP rb1.inv rb1.outer.toOuter hFlat1
         (val1 v0 rfl) legal1 hwh
       have hbk2 := weak_head_backingP legal1 hwh
       have hPhys2 : EnginePhysOK rows en2 := ⟨hp2.1.1.1.1, hp2.1.1.1.2.2.2.2 hPhys1.names⟩
@@ -2016,7 +1714,7 @@ theorem query_answer_frameP {o : Option InputId} {rows : U32 → Option env.Decl
               fun _ _ => ⟨G2, (hqp1.trans rb2.toQuotePost).trans hqp3⟩,
               fun x hx => by cases hx; exact hbd3⟩
 
-/-! ### 4. Twin-body soundness for `parse.query.answer` on `.Ok a` when `wanted = none` -/
+/-! ### 3. Twin-body soundness for `parse.query.answer` on `.Ok a` when `wanted = none` -/
 
 private theorem checkerEqModToken_en_t {ck₁ ck₂ : check.Checker} (h : CheckerEqModToken ck₁ ck₂) :
     ck₁.en.t = ck₂.en.t := by have h1 := h.1; unfold EngineEqModToken at h1; rw [h1]
@@ -2036,10 +1734,7 @@ private theorem checkerEqModToken_en_d {ck₁ ck₂ : check.Checker} (h : Checke
 private theorem checkerEqModToken_en_locals {ck₁ ck₂ : check.Checker} (h : CheckerEqModToken ck₁ ck₂) :
     ck₁.en.locals = ck₂.en.locals := by have h1 := h.1; unfold EngineEqModToken at h1; rw [h1]
 
-private theorem checkerEqModToken_en_wanted {ck₁ ck₂ : check.Checker} (h : CheckerEqModToken ck₁ ck₂) :
-    ck₁.en.wanted = ck₂.en.wanted := by have h1 := h.1; unfold EngineEqModToken at h1; rw [h1]
-
-private theorem inv_of_eqModToken {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx}
+theorem inv_of_eqModToken {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx}
     {en₁ en₂ : nbe.Engine} (heq : EngineEqModToken en₁ en₂) (hinv : Inv W G Δ en₂) :
     Inv W G Δ en₁ := by
   unfold EngineEqModToken at heq
@@ -2048,7 +1743,7 @@ private theorem inv_of_eqModToken {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx}
     (by rw [heq]) (by rw [heq]) (by rw [heq]; exact hinv.trialEvals)
     (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])).inv
 
-private theorem outerOK_of_eqModToken {rows : U32 → Option env.Decl}
+theorem outerOK_of_eqModToken {rows : U32 → Option env.Decl}
     {en₁ en₂ : nbe.Engine} (heq : EngineEqModToken en₁ en₂) (ho : OuterOK rows en₂) :
     OuterOK rows en₁ := by
   unfold EngineEqModToken at heq
@@ -2061,13 +1756,9 @@ private theorem engineWorld_of_eqModToken {en₁ en₂ : nbe.Engine} (heq : Engi
   rw [heq]
   rfl
 
-/-- Twin-body answer soundness for `parse.query.answer` when `wanted = none` and `r = .Ok a`.
-Splits on `allFalsePolls_or_hasTruePoll`:
-- On `AllFalsePolls`, delegates via `query_answer_false_poll_sim` (calling
-  `EvalPollSimChecker.{checker_reduce_false_poll_sim_gen, checker_infer_false_poll_sim,
-  checker_defeq_false_poll_sim}`) to `Query.query_answer_sound_of_rows`.
-- On `HasTruePoll`, uses `QueryQuoteSoundP.{reduce_soundP, infer_soundP, checker_defeq_trueP}`
-  composed with `QueryRead`/`QueryReclose` and `Query.query_answer_*_of_sem`. -/
+/-- General Twin-body answer soundness for `parse.query.answer` on `.Ok ans`:
+composes `QueryQuoteSoundP.{reduce_soundP, infer_soundP, checker_defeq_trueP}` with
+`QueryRead`/`QueryReclose` and `Query.query_answer_*_of_sem` for every returning answer. -/
 theorem query_answer_soundP
     {o : Option InputId} {used : Cursor pureSignature}
     {s : parse.Input} {k : Model.K} {g : RepGhost}
@@ -2095,354 +1786,344 @@ theorem query_answer_soundP
     (hleg : AllReplies (LegalReply pureClosures o) used)
     (hrun : (Twin.Body.Kernel.parse.query.answer ck qry n).eval
       (Twin.Body.Kernel.parse.query.answer ck qry n).entry used = .ok ((.Ok ans, ck'), []))
-    (hw : ck'.en.wanted = none)
     (hdenAns : match ans, mans with
       | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
       | .DefEq b, .flag b' => b = b'
       | _, _ => False) :
     Model.Answers k.entries mq mans := by
-  rcases allFalsePolls_or_hasTruePoll used with hfalse | _
-  · obtain ⟨⟨ck₀', hsrc, hmod'⟩, _, _⟩ := query_answer_false_poll_sim hwf heq hleg hfalse hrun
-    have hw₀' : ck₀'.en.wanted = none := (checkerEqModToken_en_wanted hmod').symm.trans hw
-    have ht' : ck₀'.en.t = ck'.en.t := (checkerEqModToken_en_t hmod').symm
-    cases ans <;> cases mans <;> try contradiction
-    · exact query_answer_sound_of_rows keys store0 rows hinvM hps hnd hkn hstate hext hq hnoFree
-        ⟨hqc, hsrc, hw₀'⟩ (by rw [ht']; exact hdenAns)
-    · exact query_answer_sound_of_rows keys store0 rows hinvM hps hnd hkn hstate hext hq hnoFree
-        ⟨hqc, hsrc, hw₀'⟩ hdenAns
-  · obtain ⟨G0, storeInv⟩ := hstate.inv
-    have hnat := hstate.nat authorizedNatReserved ck₀.en hkn
-    obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, hpar₀, hus₀, -, -⟩ :=
-      query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat storeInv
-    have hinv : Inv (engineWorld ck.en) G' Δ ck.en := by
-      rw [engineWorld_of_eqModToken heq.1]; exact inv_of_eqModToken heq.1 hinv₀
-    have ho : OuterOK g.rows ck.en := outerOK_of_eqModToken heq.1 ho₀
-    have ht : ck.en.t = t := (checkerEqModToken_en_t heq).trans ht₀
-    have henv : ck.en.env = s.env := (checkerEqModToken_en_env heq).trans henv₀
-    have hctx : ck.en.context = synthetic.Context.LIVE := (checkerEqModToken_en_context heq).trans hctx₀
-    have hknEq : ck.en.known = kn := (checkerEqModToken_en_known heq).trans hkn₀
-    have hloc : ck.en.locals.val = [] := by rw [checkerEqModToken_en_locals heq]; exact hloc₀
-    have hd0 : ck.en.d = 0#u32 := (checkerEqModToken_en_d heq).trans hqc.d
-    rw [Twin.Body.Kernel.parse.query.answer.eq_body] at hrun
-    cases qry with
-    | Whnf e =>
-      cases mq with
-      | infer _ _ _ | defEq _ _ _ _ => exact False.elim hq
-      | whnf ps' tm m =>
-        obtain ⟨hdenE, rfl⟩ := hq
-        dsimp only at hrun hps hnd ⊢
-        obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
-        obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-        obtain ⟨hopenSrc, hwf1, _⟩ := parse_query_open_src hwf hleg hopen
-        obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
-        have hleg0 := allReplies_suffix (cut0 ▸ hleg)
-        have hslv : sl.val = [e] := by rw [← Result.ok_injective hsl]; rfl
-        cases ro with
+  obtain ⟨G0, storeInv⟩ := hstate.inv
+  have hnat := hstate.nat authorizedNatReserved ck₀.en hkn
+  obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, hpar₀, hus₀, -, -⟩ :=
+    query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat storeInv
+  have hinv : Inv (engineWorld ck.en) G' Δ ck.en := by
+    rw [engineWorld_of_eqModToken heq.1]; exact inv_of_eqModToken heq.1 hinv₀
+  have ho : OuterOK g.rows ck.en := outerOK_of_eqModToken heq.1 ho₀
+  have ht : ck.en.t = t := (checkerEqModToken_en_t heq).trans ht₀
+  have henv : ck.en.env = s.env := (checkerEqModToken_en_env heq).trans henv₀
+  have hctx : ck.en.context = synthetic.Context.LIVE := (checkerEqModToken_en_context heq).trans hctx₀
+  have hknEq : ck.en.known = kn := (checkerEqModToken_en_known heq).trans hkn₀
+  have hloc : ck.en.locals.val = [] := by rw [checkerEqModToken_en_locals heq]; exact hloc₀
+  have hd0 : ck.en.d = 0#u32 := (checkerEqModToken_en_d heq).trans hqc.d
+  rw [Twin.Body.Kernel.parse.query.answer.eq_body] at hrun
+  cases qry with
+  | Whnf e =>
+    cases mq with
+    | infer _ _ _ | defEq _ _ _ _ => exact False.elim hq
+    | whnf ps' tm m =>
+      obtain ⟨hdenE, rfl⟩ := hq
+      dsimp only at hrun hps hnd ⊢
+      obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
+      obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
+      obtain ⟨hopenSrc, hwf1, _⟩ := parse_query_open_src hwf hleg hopen
+      obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
+      have hleg0 := allReplies_suffix (cut0 ▸ hleg)
+      have hslv : sl.val = [e] := by rw [← Result.ok_injective hsl]; rfl
+      cases ro with
+      | Err _ =>
+        obtain ⟨fin, _⟩ := body_lift_ok hrun
+        cases (Prod.mk.inj (Result.ok_injective fin)).1
+      | Ok p =>
+        obtain ⟨ls, bs⟩ := p
+        obtain ⟨_, hmap1, _, _, _, _, _, _, _⟩ := parse_query_open_extra hopenSrc
+        have hflat1 : LevelMapBaseOK ck1.en.t := hflat.of_mapKeep hmap1
+        have hboundE : e.val < termLen t.scope := by
+          have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope e.val = some nd := by
+            cases hdenE <;> exact ⟨_, ‹_›⟩
+          exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
+        obtain ⟨i, hi, hrun2⟩ := body_bind_lift_ok hrun
+        obtain ⟨⟨r1, ck2⟩, mid1, hred, hrun3⟩ := body_bind_ok hrun2
+        obtain ⟨_, cut1⟩ := body_prefix _ _ hred
+        have hleg1 := allReplies_suffix (cut1 ▸ hleg0)
+        cases r1 with
+        | Err _ =>
+          obtain ⟨fin, _⟩ := body_lift_ok hrun3
+          cases (Prod.mk.inj (Result.ok_injective fin)).1
+        | Ok w0 =>
+          obtain ⟨rLv, mid2, hcl, hrun4⟩ := body_bind_ok hrun3
+          obtain ⟨_, cut2⟩ := body_prefix _ _ hcl
+          have hleg2 := allReplies_suffix (cut2 ▸ hleg1)
+          cases rLv with
+          | Err _ =>
+            obtain ⟨fin, _⟩ := body_lift_ok hrun4
+            cases (Prod.mk.inj (Result.ok_injective fin)).1
+          | Ok u =>
+            cases u
+            obtain ⟨b, hb, hrun5⟩ := body_bind_lift_ok hrun4
+            have hbv : b = ls.val.isEmpty := by
+              simp only [alloc.vec.Vec.is_empty] at hb; exact (Result.ok_injective hb).symm
+            by_cases hn : n.val = 0
+            · have ⟨hopenEq, hls0, hbs0⟩ : ck1 = ck ∧ ls.val = [] ∧ bs.val = [e] := by
+                obtain ⟨bodies, heqRes, hbv0, hck1Eq⟩ := open_zero hn hopenSrc
+                rw [hslv] at hbv0
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj heqRes)
+                exact ⟨hck1Eq, rfl, hbv0⟩
+              subst ck1
+              have hiEq : i = e := by
+                have := vec_index_usize_val hi; rw [hbs0] at this; exact (Option.some.inj (by simpa using this)).symm
+              subst i
+              have hbt : b = true := by rw [hbv, hls0]; rfl
+              have hrun6 := (body_dite_pos hbt).symm.trans hrun5
+              obtain ⟨fin, _⟩ := body_lift_ok hrun6
+              obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+              cases ans with
+              | DefEq _ => cases hr
+              | Term ansE =>
+                cases hr
+                cases mans with
+                | flag _ => exact False.elim hdenAns
+                | term ansTm =>
+                  have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
+                  obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
+                    workerReduce_stepP hwf hp hinv ho hflat heCk hleg0 hred
+                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_soundP hflat hinv ho heCk hleg0 hred
+                  exact query_answer_whnf_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
+                    (whnf_zero_of_reduce hd0 hclSrc ht henv hctx hknEq hpar₀ hqp hmot) hdenAns
+            · have hnpos : 0 < n.val := Nat.pos_of_ne_zero hn
+              have hrun0 := open_ok hopenSrc
+              rw [hslv] at hrun0
+              have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
+                rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
+                · rw [ht]; exact hboundE
+                · cases hx
+              obtain ⟨hp1, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
+              obtain ⟨hlsLen, _, _, _⟩ := hopenBds ls bs rfl
+              have hlsNe : ls.val ≠ [] := by
+                intro hnil
+                rw [hnil, List.length_nil, hslv] at hlsLen
+                simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hlsLen
+                omega
+              have hbf : b ≠ true := by
+                rw [hbv]; intro ht'
+                cases hls : ls.val with
+                | nil => exact hlsNe hls
+                | cons _ _ => rw [hls] at ht'; cases ht'
+              have hrun6 := (body_dite_neg hbf).symm.trans hrun5
+              obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun7⟩ := body_bind_ok hrun6
+              obtain ⟨fin, _⟩ := body_lift_ok hrun7
+              obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+              cases ans with
+              | DefEq _ => cases hr
+              | Term ansE =>
+                cases hr
+                cases mans with
+                | flag _ => exact False.elim hdenAns
+                | term ansTm =>
+                  obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
+                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
+                  have hiEq : i = r1 := by
+                    have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
+                  subst hiEq
+                  obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
+                    workerReduce_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hred
+                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
+                  have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
+                    fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
+                  obtain ⟨hbindSrc', _, _⟩ := checker_bind_transfer hwf2 hlegBind htruncBind
+                  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_soundP hflat1 hqp1.inv hqp1.outer hr1 hleg0 hred
+                  exact query_answer_whnf_pos_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE
+                    (whnf_pos_of_reduce hnpos hd0 hrun0 hbs1 hclSrc hbindSrc'
+                      hinv ho ht henv hctx hknEq hloc hpar₀ hboundE hqp2 hlocs2 hwl hmot) hdenAns
+  | Infer e =>
+    cases mq with
+    | whnf _ _ _ | defEq _ _ _ _ => exact False.elim hq
+    | infer ps' tm m =>
+      obtain ⟨hdenE, rfl⟩ := hq
+      dsimp only at hrun hps hnd ⊢
+      obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
+      obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
+      obtain ⟨hopenSrc, hwf1, _⟩ := parse_query_open_src hwf hleg hopen
+      obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
+      have hleg0 := allReplies_suffix (cut0 ▸ hleg)
+      have hslv : sl.val = [e] := by rw [← Result.ok_injective hsl]; rfl
+      cases ro with
+      | Err _ =>
+        obtain ⟨fin, _⟩ := body_lift_ok hrun
+        cases (Prod.mk.inj (Result.ok_injective fin)).1
+      | Ok p =>
+        obtain ⟨ls, bs⟩ := p
+        obtain ⟨_, hmap1, _, _, _, _, _, _, _⟩ := parse_query_open_extra hopenSrc
+        have hflat1 : LevelMapBaseOK ck1.en.t := hflat.of_mapKeep hmap1
+        have hboundE : e.val < termLen t.scope := by
+          have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope e.val = some nd := by
+            cases hdenE <;> exact ⟨_, ‹_›⟩
+          exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
+        obtain ⟨i, hi, hrun2⟩ := body_bind_lift_ok hrun
+        obtain ⟨⟨r1, ck2⟩, mid1, hinf, hrun3⟩ := body_bind_ok hrun2
+        obtain ⟨_, cut1⟩ := body_prefix _ _ hinf
+        have hleg1 := allReplies_suffix (cut1 ▸ hleg0)
+        cases r1 with
+        | Err _ =>
+          obtain ⟨fin, _⟩ := body_lift_ok hrun3
+          cases (Prod.mk.inj (Result.ok_injective fin)).1
+        | Ok w0 =>
+          obtain ⟨rLv, mid2, hcl, hrun4⟩ := body_bind_ok hrun3
+          obtain ⟨_, cut2⟩ := body_prefix _ _ hcl
+          have hleg2 := allReplies_suffix (cut2 ▸ hleg1)
+          cases rLv with
+          | Err _ =>
+            obtain ⟨fin, _⟩ := body_lift_ok hrun4
+            cases (Prod.mk.inj (Result.ok_injective fin)).1
+          | Ok u =>
+            cases u
+            obtain ⟨b, hb, hrun5⟩ := body_bind_lift_ok hrun4
+            have hbv : b = ls.val.isEmpty := by
+              simp only [alloc.vec.Vec.is_empty] at hb; exact (Result.ok_injective hb).symm
+            by_cases hn : n.val = 0
+            · have ⟨hopenEq, hls0, hbs0⟩ : ck1 = ck ∧ ls.val = [] ∧ bs.val = [e] := by
+                obtain ⟨bodies, heqRes, hbv0, hck1Eq⟩ := open_zero hn hopenSrc
+                rw [hslv] at hbv0
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj heqRes)
+                exact ⟨hck1Eq, rfl, hbv0⟩
+              subst ck1
+              have hiEq : i = e := by
+                have := vec_index_usize_val hi; rw [hbs0] at this; exact (Option.some.inj (by simpa using this)).symm
+              subst i
+              have hbt : b = true := by rw [hbv, hls0]; rfl
+              have hrun6 := (body_dite_pos hbt).symm.trans hrun5
+              obtain ⟨fin, _⟩ := body_lift_ok hrun6
+              obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+              cases ans with
+              | DefEq _ => cases hr
+              | Term ansE =>
+                cases hr
+                cases mans with
+                | flag _ => exact False.elim hdenAns
+                | term ansTm =>
+                  have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
+                  obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
+                    workerInfer_stepP hwf hp hinv ho hflat heCk hleg0 hinf
+                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  obtain ⟨G'', hqp, hlocs, -, -, -, hmot⟩ := infer_soundP hflat hinv ho hus₀ hleg0 hinf
+                  exact query_answer_infer_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
+                    (infer_zero_of_infer hd0 hclSrc ht henv hctx hknEq hloc hpar₀ hqp hlocs hmot) hdenAns
+            · have hnpos : 0 < n.val := Nat.pos_of_ne_zero hn
+              have hrun0 := open_ok hopenSrc
+              rw [hslv] at hrun0
+              have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
+                rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
+                · rw [ht]; exact hboundE
+                · cases hx
+              obtain ⟨hp1, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
+              obtain ⟨hlsLen, _, _, _⟩ := hopenBds ls bs rfl
+              have hlsNe : ls.val ≠ [] := by
+                intro hnil
+                rw [hnil, List.length_nil, hslv] at hlsLen
+                simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hlsLen
+                omega
+              have hbf : b ≠ true := by
+                rw [hbv]; intro ht'
+                cases hls : ls.val with
+                | nil => exact hlsNe hls
+                | cons _ _ => rw [hls] at ht'; cases ht'
+              have hrun6 := (body_dite_neg hbf).symm.trans hrun5
+              obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun7⟩ := body_bind_ok hrun6
+              obtain ⟨fin, _⟩ := body_lift_ok hrun7
+              obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+              cases ans with
+              | DefEq _ => cases hr
+              | Term ansE =>
+                cases hr
+                cases mans with
+                | flag _ => exact False.elim hdenAns
+                | term ansTm =>
+                  obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
+                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
+                  have hiEq : i = r1 := by
+                    have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
+                  subst hiEq
+                  obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
+                    workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hinf
+                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
+                  have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
+                    fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
+                  obtain ⟨hbindSrc', _, _⟩ := checker_bind_transfer hwf2 hlegBind htruncBind
+                  obtain ⟨G'', hqp2, hlocs2, -, hwl, havoids, hmot⟩ := infer_soundP hflat1 hqp1.inv hqp1.outer hus₀ hleg0 hinf
+                  exact query_answer_infer_pos_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hnoFree
+                    (infer_pos_of_infer hnpos hd0 hrun0 hbs1 hclSrc hbindSrc'
+                      hinv ho ht henv hctx hknEq hloc hpar₀ hboundE hqp2 hlocs2 hwl hmot havoids) hdenAns
+  | DefEq a b =>
+    cases mq with
+    | whnf _ _ _ | infer _ _ _ => exact False.elim hq
+    | defEq ps' ta tb m =>
+      obtain ⟨hdenA, hdenB, rfl⟩ := hq
+      dsimp only at hrun hps hnd ⊢
+      obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
+      obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
+      obtain ⟨hopenSrc, _, _⟩ := parse_query_open_src hwf hleg hopen
+      obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
+      have hleg0 := allReplies_suffix (cut0 ▸ hleg)
+      have hslv : sl.val = [a, b] := by rw [← Result.ok_injective hsl]; rfl
+      cases ro with
+      | Err _ =>
+        obtain ⟨fin, _⟩ := body_lift_ok hrun
+        cases (Prod.mk.inj (Result.ok_injective fin)).1
+      | Ok p =>
+        obtain ⟨ls, bs⟩ := p
+        have hrun0 := open_ok hopenSrc
+        rw [hslv] at hrun0
+        have hboundA : a.val < termLen t.scope := by
+          have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope a.val = some nd := by
+            cases hdenA <;> exact ⟨_, ‹_›⟩
+          exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
+        have hboundB : b.val < termLen t.scope := by
+          have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope b.val = some nd := by
+            cases hdenB <;> exact ⟨_, ‹_›⟩
+          exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
+        have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
+          rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
+          · rw [ht]; exact hboundA
+          · rcases List.mem_cons.mp hx with rfl | hx
+            · rw [ht]; exact hboundB
+            · cases hx
+        obtain ⟨_, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
+        obtain ⟨_, hbsLen0, _, _⟩ := hopenBds ls bs rfl
+        have hbsLen : bs.val.length = 2 := by rw [hbsLen0, hslv]; rfl
+        obtain ⟨rta, hrta⟩ := ho.decodes (by rw [ht]; exact hboundA)
+        obtain ⟨rtb, hrtb⟩ := ho.decodes (by rw [ht]; exact hboundB)
+        obtain ⟨hqp1, -, _, _, _, _⟩ := openRun_post nativeAuthorizedFrame hrun0 hinv ho
+          (tes := [rta, rtb]) (.cons hrta (.cons hrtb .nil)) .nil .nil (fun h => absurd rfl h)
+        obtain ⟨ra, rb, hbs⟩ : ∃ ra rb, bs.val = [ra, rb] := by
+          rcases h1 : bs.val with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> simp [h1] at hbsLen
+          exact ⟨x, y, rfl⟩
+        obtain ⟨i0, hi0, hrun⟩ := body_bind_lift_ok hrun
+        obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
+        have hi0Eq : i0 = ra := by
+          have := vec_index_usize_val hi0; rw [hbs] at this; exact (Option.some.inj (by simpa using this)).symm
+        have hi1Eq : i1 = rb := by
+          have := vec_index_usize_val hi1; rw [hbs] at this; exact (Option.some.inj (by simpa using this)).symm
+        subst hi0Eq hi1Eq
+        obtain ⟨⟨r1, ck2⟩, mid1, hdeq, hrun⟩ := body_bind_ok hrun
+        cases r1 with
         | Err _ =>
           obtain ⟨fin, _⟩ := body_lift_ok hrun
           cases (Prod.mk.inj (Result.ok_injective fin)).1
-        | Ok p =>
-          obtain ⟨ls, bs⟩ := p
-          obtain ⟨_, hmap1, _, _, _, _, _, _, _⟩ := parse_query_open_extra hopenSrc
-          have hflat1 : LevelMapBaseOK ck1.en.t := hflat.of_mapKeep hmap1
-          have hboundE : e.val < termLen t.scope := by
-            have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope e.val = some nd := by
-              cases hdenE <;> exact ⟨_, ‹_›⟩
-            exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
-          obtain ⟨i, hi, hrun2⟩ := body_bind_lift_ok hrun
-          obtain ⟨⟨r1, ck2⟩, mid1, hred, hrun3⟩ := body_bind_ok hrun2
-          obtain ⟨_, cut1⟩ := body_prefix _ _ hred
-          have hleg1 := allReplies_suffix (cut1 ▸ hleg0)
-          cases r1 with
-          | Err _ =>
-            obtain ⟨fin, _⟩ := body_lift_ok hrun3
-            cases (Prod.mk.inj (Result.ok_injective fin)).1
-          | Ok w0 =>
-            obtain ⟨rLv, mid2, hcl, hrun4⟩ := body_bind_ok hrun3
-            obtain ⟨_, cut2⟩ := body_prefix _ _ hcl
-            have hleg2 := allReplies_suffix (cut2 ▸ hleg1)
-            cases rLv with
-            | Err _ =>
-              obtain ⟨fin, _⟩ := body_lift_ok hrun4
-              cases (Prod.mk.inj (Result.ok_injective fin)).1
-            | Ok u =>
-              cases u
-              obtain ⟨b, hb, hrun5⟩ := body_bind_lift_ok hrun4
-              have hbv : b = ls.val.isEmpty := by
-                simp only [alloc.vec.Vec.is_empty] at hb; exact (Result.ok_injective hb).symm
-              by_cases hn : n.val = 0
-              · have ⟨hopenEq, hls0, hbs0⟩ : ck1 = ck ∧ ls.val = [] ∧ bs.val = [e] := by
-                  obtain ⟨bodies, heqRes, hbv0, hck1Eq⟩ := open_zero hn hopenSrc
-                  rw [hslv] at hbv0
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj heqRes)
-                  exact ⟨hck1Eq, rfl, hbv0⟩
-                subst ck1
-                have hiEq : i = e := by
-                  have := vec_index_usize_val hi; rw [hbs0] at this; exact (Option.some.inj (by simpa using this)).symm
-                subst i
-                have hbt : b = true := by rw [hbv, hls0]; rfl
-                have hrun6 := (body_dite_pos hbt).symm.trans hrun5
-                obtain ⟨fin, _⟩ := body_lift_ok hrun6
-                obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-                cases ans with
-                | DefEq _ => cases hr
-                | Term ansE =>
-                  cases hr
-                  cases mans with
-                  | flag _ => exact False.elim hdenAns
-                  | term ansTm =>
-                    have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
-                    obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                      workerReduce_stepP hwf hp hinv ho hflat heCk hleg0 hred
-                    have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
-                    obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_soundP hflat hinv ho heCk hleg0 hred
-                    exact query_answer_whnf_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
-                      (whnf_zero_of_reduce hd0 hclSrc ht henv hctx hknEq hpar₀ hqp hmot) hdenAns
-              · have hnpos : 0 < n.val := Nat.pos_of_ne_zero hn
-                have hrun0 := open_ok hopenSrc
-                rw [hslv] at hrun0
-                have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
-                  rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
-                  · rw [ht]; exact hboundE
-                  · cases hx
-                obtain ⟨hp1, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
-                obtain ⟨hlsLen, _, _, _⟩ := hopenBds ls bs rfl
-                have hlsNe : ls.val ≠ [] := by
-                  intro hnil
-                  rw [hnil, List.length_nil, hslv] at hlsLen
-                  simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hlsLen
-                  omega
-                have hbf : b ≠ true := by
-                  rw [hbv]; intro ht'
-                  cases hls : ls.val with
-                  | nil => exact hlsNe hls
-                  | cons _ _ => rw [hls] at ht'; cases ht'
-                have hrun6 := (body_dite_neg hbf).symm.trans hrun5
-                obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun7⟩ := body_bind_ok hrun6
-                obtain ⟨fin, _⟩ := body_lift_ok hrun7
-                obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-                cases ans with
-                | DefEq _ => cases hr
-                | Term ansE =>
-                  cases hr
-                  cases mans with
-                  | flag _ => exact False.elim hdenAns
-                  | term ansTm =>
-                    obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
-                    obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
-                    have hiEq : i = r1 := by
-                      have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
-                    subst hiEq
-                    obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                      workerReduce_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hred
-                    have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
-                    obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
-                    have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
-                      fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
-                    obtain ⟨hbindSrc', _, _⟩ := checker_bind_transfer hwf2 hlegBind htruncBind
-                    obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_soundP hflat1 hqp1.inv hqp1.outer hr1 hleg0 hred
-                    exact query_answer_whnf_pos_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE
-                      (whnf_pos_of_reduce nativeAuthorizedFrame hnpos hd0 hrun0 hbs1 hclSrc hbindSrc'
-                        hinv ho ht henv hctx hknEq hloc hpar₀ hboundE hqp2 hlocs2 hwl hmot) hdenAns
-    | Infer e =>
-      cases mq with
-      | whnf _ _ _ | defEq _ _ _ _ => exact False.elim hq
-      | infer ps' tm m =>
-        obtain ⟨hdenE, rfl⟩ := hq
-        dsimp only at hrun hps hnd ⊢
-        obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
-        obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-        obtain ⟨hopenSrc, hwf1, _⟩ := parse_query_open_src hwf hleg hopen
-        obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
-        have hleg0 := allReplies_suffix (cut0 ▸ hleg)
-        have hslv : sl.val = [e] := by rw [← Result.ok_injective hsl]; rfl
-        cases ro with
-        | Err _ =>
+        | Ok bres =>
           obtain ⟨fin, _⟩ := body_lift_ok hrun
-          cases (Prod.mk.inj (Result.ok_injective fin)).1
-        | Ok p =>
-          obtain ⟨ls, bs⟩ := p
-          obtain ⟨_, hmap1, _, _, _, _, _, _, _⟩ := parse_query_open_extra hopenSrc
-          have hflat1 : LevelMapBaseOK ck1.en.t := hflat.of_mapKeep hmap1
-          have hboundE : e.val < termLen t.scope := by
-            have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope e.val = some nd := by
-              cases hdenE <;> exact ⟨_, ‹_›⟩
-            exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
-          obtain ⟨i, hi, hrun2⟩ := body_bind_lift_ok hrun
-          obtain ⟨⟨r1, ck2⟩, mid1, hinf, hrun3⟩ := body_bind_ok hrun2
-          obtain ⟨_, cut1⟩ := body_prefix _ _ hinf
-          have hleg1 := allReplies_suffix (cut1 ▸ hleg0)
-          cases r1 with
-          | Err _ =>
-            obtain ⟨fin, _⟩ := body_lift_ok hrun3
-            cases (Prod.mk.inj (Result.ok_injective fin)).1
-          | Ok w0 =>
-            obtain ⟨rLv, mid2, hcl, hrun4⟩ := body_bind_ok hrun3
-            obtain ⟨_, cut2⟩ := body_prefix _ _ hcl
-            have hleg2 := allReplies_suffix (cut2 ▸ hleg1)
-            cases rLv with
-            | Err _ =>
-              obtain ⟨fin, _⟩ := body_lift_ok hrun4
-              cases (Prod.mk.inj (Result.ok_injective fin)).1
-            | Ok u =>
-              cases u
-              obtain ⟨b, hb, hrun5⟩ := body_bind_lift_ok hrun4
-              have hbv : b = ls.val.isEmpty := by
-                simp only [alloc.vec.Vec.is_empty] at hb; exact (Result.ok_injective hb).symm
-              by_cases hn : n.val = 0
-              · have ⟨hopenEq, hls0, hbs0⟩ : ck1 = ck ∧ ls.val = [] ∧ bs.val = [e] := by
-                  obtain ⟨bodies, heqRes, hbv0, hck1Eq⟩ := open_zero hn hopenSrc
-                  rw [hslv] at hbv0
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj heqRes)
-                  exact ⟨hck1Eq, rfl, hbv0⟩
-                subst ck1
-                have hiEq : i = e := by
-                  have := vec_index_usize_val hi; rw [hbs0] at this; exact (Option.some.inj (by simpa using this)).symm
-                subst i
-                have hbt : b = true := by rw [hbv, hls0]; rfl
-                have hrun6 := (body_dite_pos hbt).symm.trans hrun5
-                obtain ⟨fin, _⟩ := body_lift_ok hrun6
-                obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-                cases ans with
-                | DefEq _ => cases hr
-                | Term ansE =>
-                  cases hr
-                  cases mans with
-                  | flag _ => exact False.elim hdenAns
-                  | term ansTm =>
-                    have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
-                    obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                      workerInfer_stepP hwf hp hinv ho hflat heCk hleg0 hinf
-                    have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
-                    obtain ⟨G'', hqp, hlocs, -, -, -, hmot⟩ := infer_soundP hflat hinv ho hus₀ hleg0 hinf
-                    exact query_answer_infer_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
-                      (infer_zero_of_infer hd0 hclSrc ht henv hctx hknEq hloc hpar₀ hqp hlocs hmot) hdenAns
-              · have hnpos : 0 < n.val := Nat.pos_of_ne_zero hn
-                have hrun0 := open_ok hopenSrc
-                rw [hslv] at hrun0
-                have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
-                  rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
-                  · rw [ht]; exact hboundE
-                  · cases hx
-                obtain ⟨hp1, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
-                obtain ⟨hlsLen, _, _, _⟩ := hopenBds ls bs rfl
-                have hlsNe : ls.val ≠ [] := by
-                  intro hnil
-                  rw [hnil, List.length_nil, hslv] at hlsLen
-                  simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hlsLen
-                  omega
-                have hbf : b ≠ true := by
-                  rw [hbv]; intro ht'
-                  cases hls : ls.val with
-                  | nil => exact hlsNe hls
-                  | cons _ _ => rw [hls] at ht'; cases ht'
-                have hrun6 := (body_dite_neg hbf).symm.trans hrun5
-                obtain ⟨⟨val2, ck3⟩, mid3, hbind, hrun7⟩ := body_bind_ok hrun6
-                obtain ⟨fin, _⟩ := body_lift_ok hrun7
-                obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-                cases ans with
-                | DefEq _ => cases hr
-                | Term ansE =>
-                  cases hr
-                  cases mans with
-                  | flag _ => exact False.elim hdenAns
-                  | term ansTm =>
-                    obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
-                    obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
-                    have hiEq : i = r1 := by
-                      have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
-                    subst hiEq
-                    obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                      workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hinf
-                    have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
-                    obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
-                    have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
-                      fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
-                    obtain ⟨hbindSrc', _, _⟩ := checker_bind_transfer hwf2 hlegBind htruncBind
-                    obtain ⟨G'', hqp2, hlocs2, -, hwl, havoids, hmot⟩ := infer_soundP hflat1 hqp1.inv hqp1.outer hus₀ hleg0 hinf
-                    exact query_answer_infer_pos_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hnoFree
-                      (infer_pos_of_infer nativeAuthorizedFrame hnpos hd0 hrun0 hbs1 hclSrc hbindSrc'
-                        hinv ho ht henv hctx hknEq hloc hpar₀ hboundE hqp2 hlocs2 hwl hmot havoids) hdenAns
-    | DefEq a b =>
-      cases mq with
-      | whnf _ _ _ | infer _ _ _ => exact False.elim hq
-      | defEq ps' ta tb m =>
-        obtain ⟨hdenA, hdenB, rfl⟩ := hq
-        dsimp only at hrun hps hnd ⊢
-        obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
-        obtain ⟨⟨ro, ck1⟩, mid0, hopen, hrun⟩ := body_bind_ok hrun
-        obtain ⟨hopenSrc, _, _⟩ := parse_query_open_src hwf hleg hopen
-        obtain ⟨_, cut0⟩ := body_prefix _ _ hopen
-        have hleg0 := allReplies_suffix (cut0 ▸ hleg)
-        have hslv : sl.val = [a, b] := by rw [← Result.ok_injective hsl]; rfl
-        cases ro with
-        | Err _ =>
-          obtain ⟨fin, _⟩ := body_lift_ok hrun
-          cases (Prod.mk.inj (Result.ok_injective fin)).1
-        | Ok p =>
-          obtain ⟨ls, bs⟩ := p
-          have hrun0 := open_ok hopenSrc
-          rw [hslv] at hrun0
-          have hboundA : a.val < termLen t.scope := by
-            have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope a.val = some nd := by
-              cases hdenA <;> exact ⟨_, ‹_›⟩
-            exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
-          have hboundB : b.val < termLen t.scope := by
-            have ⟨nd, hndCell⟩ : ∃ nd, termCell s.t.scope b.val = some nd := by
-              cases hdenB <;> exact ⟨_, ‹_›⟩
-            exact termCell_some_lt hstate.store.terms.store.packed (hext.1.cells _ _ hndCell)
-          have hhes : ∀ x ∈ sl.val, x.val < termLen ck.en.t.scope := by
-            rw [hslv]; intro x hx; rcases List.mem_cons.mp hx with rfl | hx
-            · rw [ht]; exact hboundA
-            · rcases List.mem_cons.mp hx with rfl | hx
-              · rw [ht]; exact hboundB
-              · cases hx
-          obtain ⟨_, _, hopenBds⟩ := query_open_phys_frame hp hhes hopenSrc
-          obtain ⟨_, hbsLen0, _, _⟩ := hopenBds ls bs rfl
-          have hbsLen : bs.val.length = 2 := by rw [hbsLen0, hslv]; rfl
-          obtain ⟨rta, hrta⟩ := ho.decodes (by rw [ht]; exact hboundA)
-          obtain ⟨rtb, hrtb⟩ := ho.decodes (by rw [ht]; exact hboundB)
-          obtain ⟨hqp1, -, _, _, _, _⟩ := openRun_post nativeAuthorizedFrame hrun0 hinv ho
-            (tes := [rta, rtb]) (.cons hrta (.cons hrtb .nil)) .nil .nil (fun h => absurd rfl h)
-          obtain ⟨ra, rb, hbs⟩ : ∃ ra rb, bs.val = [ra, rb] := by
-            rcases h1 : bs.val with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> simp [h1] at hbsLen
-            exact ⟨x, y, rfl⟩
-          obtain ⟨i0, hi0, hrun⟩ := body_bind_lift_ok hrun
-          obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
-          have hi0Eq : i0 = ra := by
-            have := vec_index_usize_val hi0; rw [hbs] at this; exact (Option.some.inj (by simpa using this)).symm
-          have hi1Eq : i1 = rb := by
-            have := vec_index_usize_val hi1; rw [hbs] at this; exact (Option.some.inj (by simpa using this)).symm
-          subst hi0Eq hi1Eq
-          obtain ⟨⟨r1, ck2⟩, mid1, hdeq, hrun⟩ := body_bind_ok hrun
-          cases r1 with
-          | Err _ =>
-            obtain ⟨fin, _⟩ := body_lift_ok hrun
-            cases (Prod.mk.inj (Result.ok_injective fin)).1
-          | Ok bres =>
-            obtain ⟨fin, _⟩ := body_lift_ok hrun
-            obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-            cases ans with
-            | Term _ => cases hr
-            | DefEq bv =>
-              have hbv : bres = bv := by cases hr; rfl
-              subst hbv
-              cases mans with
-              | term _ => exact False.elim hdenAns
-              | flag bv' =>
-                cases hdenAns
-                cases bres with
-                | false =>
-                  intro P _
-                  exact ⟨hnd, fun _ _ _ _ _ _ _ => trivial⟩
-                | true =>
-                  obtain ⟨G'', va, vb, hpost2, _, hevA, hevB, hconv⟩ :=
-                    checker_defeq_trueP (engineWorld ck1.en) hqp1.inv hleg0 hdeq
-                  exact query_answer_defeq_true_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenA hdenB
-                    (defeq_of_true nativeAuthorizedFrame hrun0 hbs hinv ho ht henv hctx hknEq hloc hrta hrtb
-                      hqp1 hpost2 hevA hevB hconv)
+          obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+          cases ans with
+          | Term _ => cases hr
+          | DefEq bv =>
+            have hbv : bres = bv := by cases hr; rfl
+            subst hbv
+            cases mans with
+            | term _ => exact False.elim hdenAns
+            | flag bv' =>
+              cases hdenAns
+              cases bres with
+              | false =>
+                intro P _
+                exact ⟨hnd, fun _ _ _ _ _ _ _ => trivial⟩
+              | true =>
+                obtain ⟨G'', va, vb, hpost2, _, hevA, hevB, hconv⟩ :=
+                  checker_defeq_trueP (engineWorld ck1.en) hqp1.inv hleg0 hdeq
+                exact query_answer_defeq_true_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenA hdenB
+                  (defeq_of_true hrun0 hbs hinv ho ht henv hctx hknEq hloc hrta hrtb
+                    hqp1 hpost2 hevA hevB hconv)
 
-/-! ### 5. Live-context `native.authorized` frame for `query_loop0_loop0` -/
+/-! ### 4. Live-context `native.authorized` frame for `query_loop0_loop0` -/
 
 /-- Live-context counterpart of `workerAuthorized_stepP`: `Twin.Body.Kernel.native.authorized`
 at `synthetic.Context.LIVE` preserves term-store physics, prefix, backing, map-flat, packing,

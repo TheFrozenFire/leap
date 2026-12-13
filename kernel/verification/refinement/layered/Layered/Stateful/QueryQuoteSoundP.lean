@@ -8,8 +8,7 @@ Lifts `Layered.Check.QuoteSound.{quote_sound, reduce_sound, infer_sound}` and
 `Layered.Check.QuoteInv.checker_defeq_true` from pure source calls to legal `Twin.Body`
 executions (`stateful-layer-frame.md §4, stateful-layer-plan.md §4 row 5`).
 
-Used on the `HasTruePoll` branch of `parse.query.answer` inside `Layered.Stateful.QueryLoopP`
-so `query_loop_simP` closes without needing `AllFalsePolls`.
+Used by `Layered.Stateful.QueryLoopP` on the general Twin route for `parse.query.answer`.
 -/
 
 set_option autoImplicit false
@@ -22,90 +21,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 
 namespace Layered.Stateful
 
-/-! ### 1. Constant-level export loop source transfer -/
-
-private theorem workerTerms_app_src' {o : Option InputId} {q rest : Cursor pureSignature}
-    {t out : term.Terms} {f a i : U32}
-    (terms : TermsPhysOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let body := Twin.Body.Kernel.term.Terms.app t f a
-      body.eval body.entry q = .ok ((i, out), rest)) :
-    t.app f a = .ok (i, out) := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  unfold term.Terms.app
-  exact Leap.Host.Transfer.term.Terms.node_src terms.store.terms.store terms.levels.mem
-    terms.store.hints.hintBasesUnpacked legal run
-
-private theorem workerQuoteLevels_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {iter : core.ops.range.Range Usize} {v : nbe.V} {en : nbe.Engine} {hd : nbe.Head}
-    {sp n : U32} {levels : nbe.List} {kind : nbe.Class} {sp₁ n₁ : U32} {levels₁ : nbe.List}
-    {acc : alloc.vec.Vec U32} {env : env.Environment} {ctx : synthetic.Context}
-    {out : nbe.Engine × alloc.vec.Vec U32}
-    (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
-    (base : LevelMapBaseOK en.t)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let body := (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-        iter v en hd sp n levels kind sp₁ n₁ levels₁ acc env ctx)
-      body.eval body.entry q = .ok (out, rest)) :
-    ∃ t, out.1 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧
-      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-        iter v en hd sp n levels kind sp₁ n₁ levels₁ acc env ctx = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0.eq_body] at run
-  have result := Body.mutual_spec
-    (spec := fun (_ : Unit) p qc (out : nbe.Engine × alloc.vec.Vec U32) tail =>
-      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
-      (ArenaWF p.2.2.1.s.u.levels → ArenaWF p.2.2.1.t.u.levels → LevelMapBaseOK p.2.2.1.t →
-        AllReplies (LegalReply pureSessionProgram.closures o) qc →
-        ∃ t, out.1 = {p.2.2.1 with t := t} ∧ LevelSteps p.2.2.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧
-          nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-            p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1
-            p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1
-            p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2 = .ok out))
-    _ ?_ () _ q out rest run
-  · exact result.2 source target base legal
-  · intro _ ⟨iter, v, en, hd, sp, n, levels, kind, sp₁, n₁, levels₁, acc, env, ctx⟩ calls ih q out rest run
-    refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-    intro source target base legal
-    dsimp only at run ⊢
-    rw [nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0.eq_def]
-    obtain ⟨⟨next, iter'⟩, hnext, run⟩ := bind_lift_ok run
-    rw [hnext, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases next with
-    | none =>
-      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
-      cases Result.ok_injective finish
-      exact ⟨en.t, by cases en; rfl, .refl, target, base, rfl⟩
-    | some index =>
-      obtain ⟨lvl, hlvl, run⟩ := bind_lift_ok run
-      dsimp only
-      rw [hlvl, bind_ok]
-      obtain ⟨⟨lvl', en'⟩, after, exportRun, run⟩ := bind_body_ok run
-      obtain ⟨t₁, shape, step, wf, flat, expEq⟩ := workerExportLevel_src source target base legal exportRun
-      rw [expEq, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
-      have legal := allReplies_suffix (cut ▸ legal)
-      have eq : en' = {en with t := t₁} := shape
-      subst en'
-      obtain ⟨⟨_, restore⟩, hrest, run⟩ := bind_lift_ok run
-      rw [hrest, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨t, shape, step', wf, flat, recEq⟩ :=
-        (ih () (iter', v, _, hd, sp, n, levels, kind, sp₁, n₁, levels₁, restore lvl', env, ctx)
-          after out rest (MBody.evalWith_call_ok run)).2 source wf flat legal
-      exact ⟨t, shape, step.trans step', wf, flat, recEq⟩
-
-/-! ### 2. Twin `nbe.Engine.quote` read-back soundness mutual induction -/
-
-private def quoteSoundInputTerms (i : Fin 4) (x : QuoteIn i) : term.Terms :=
-  match i, x with
-  | ⟨0, _⟩, x => x.1.t
-  | ⟨1, _⟩, x => x.2.t
-  | ⟨2, _⟩, x => x.1.t
-  | ⟨3, _⟩, x => x.2.1.t
-  | ⟨n + 4, h⟩, _ => absurd h (by omega)
+/-! ### 1. Twin `nbe.Engine.quote` read-back soundness mutual induction -/
 
 private def QuoteSoundSpecP (rows : U32 → Option env.Decl)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Fail) × nbe.Engine)) : Prop :=
@@ -160,7 +76,7 @@ private def QuoteLoopSoundSpecP (rows : U32 → Option env.Decl)
 private def quoteSoundMemberSpec (o : Option InputId) (rows : U32 → Option env.Decl) (i : Fin 4)
     (x : QuoteIn i) (q : Cursor pureSignature) (out : QuoteResult i) (rest : Cursor pureSignature) : Prop :=
   (∃ pre : Cursor pureSignature, q = pre ++ rest) ∧
-  (AllReplies (LegalReply pureSessionProgram.closures o) q → LevelMapBaseOK (quoteSoundInputTerms i x) →
+  (AllReplies (LegalReply pureSessionProgram.closures o) q → LevelMapBaseOK (quoteInputTerms i x) →
     match i, x, out with
     | ⟨0, _⟩, x, out => QuoteSoundSpecP rows (fun e v => Knot.point x out (e, v))
     | ⟨1, _⟩, x, out => QuoteCallSoundSpecP rows (fun v e => Knot.point x out (v, e))
@@ -378,7 +294,7 @@ private theorem workerQuoteSound_member3 {o : Option InputId} {rows : U32 → Op
       exact ⟨G1, hp1, hout1, fun _ h => by cases h⟩
     | Ok val =>
       obtain ⟨⟨e2, t⟩, after, happ, run⟩ := bind_body_ok run
-      have happSource := workerTerms_app_src' ⟨hp1.outer.store, hp1.outer.levels, hp1.outer.inst⟩ legalMid happ
+      have happSource := workerTerms_app_src ⟨hp1.outer.store, hp1.outer.levels, hp1.outer.inst⟩ legalMid happ
       unfold term.Terms.app at happSource
       have he1' := hp1.lt ho he
       have hval := hout1 val rfl

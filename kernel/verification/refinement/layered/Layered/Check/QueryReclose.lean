@@ -1,4 +1,5 @@
 import Layered.Check.Query
+import Layered.Check.NativeMatches
 
 /-!
 # Reclosing Opened Queries (`check.rs:266-302`)
@@ -577,7 +578,7 @@ open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Soun
   Leap.Refinement.Levels in
 /-- Soundness of an opened defeq pass given a verified `EnginePost` and replay witnesses for `defeq`
 returning `true`. Used by both `defeq_pass_sound` (source body) and Twin-body query soundness. -/
-theorem defeq_of_true (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {t : term.Terms} {ck ck1 ck' : check.Checker}
     {ls bs : alloc.vec.Vec U32} {a b ra rb : U32} {n : Usize}
     {G' G'' : Ghost} {Δ : Ctx} {ta tb : RawTerm} {va vb : CVal}
@@ -628,21 +629,21 @@ theorem defeq_of_true (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32
   obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
   -- first operand: opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hF hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
+    openSteps_first nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hta .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
     (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
   -- second operand: no new binders, same locals
   have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
   obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
   obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
-    openSteps_post hF hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
+    openSteps_post nativeAuthorizedFrame hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
       (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
-  obtain ⟨hqB, hrawB⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
+  obtain ⟨hqB, hrawB⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
     (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
   -- the final store and the logical world's nodes
   have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
@@ -740,7 +741,7 @@ theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
   obtain ⟨hpost, -⟩ := openRun_post hF hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
   obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
-  exact defeq_of_true hF hrun hbs hinv ho ht henv hctx hkn hloc hta htb hpost hep hEvA hEvB hConv
+  exact defeq_of_true hrun hbs hinv ho ht henv hctx hkn hloc hta htb hpost hep hEvA hEvB hConv
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in

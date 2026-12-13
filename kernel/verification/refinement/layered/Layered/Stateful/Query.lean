@@ -1261,22 +1261,12 @@ private theorem queryGen_known {s : parse.Input} (keys : NameKeysOK s.env)
 
 /-- Minimal safe-row view of an environment table needed by query soundness:
 `envRows` plus completeness and soundness on `Model.logical k.entries`.
-Satisfied by both `RepRows` and `FlushInput` + `SafeRowsFor`. -/
+Constructed from `FlushInput` + `SafeRowsFor` along the query loop route. -/
 structure QuerySafeRows (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
   envRows : EnvRows s.env g.rows
   complete : ∀ r ∈ Model.logical k.entries, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
   sound : ∀ h raw, g.rows h = some raw → raw.unsafe_ = false → raw.«partial» = false →
     ∃ r ∈ Model.logical k.entries, DenotesRow s raw r
-
-theorem QuerySafeRows.ofRepRows {s : parse.Input} {k : Model.K} {g : RepGhost}
-    (rows : RepRows s k g) : QuerySafeRows s k g where
-  envRows := rows.envRows
-  complete r hr := rows.complete r (List.mem_filter.mp hr).1
-  sound h raw hit hu hp := by
-    obtain ⟨r, mem, den⟩ := rows.sound h raw hit
-    have hs : r.unsafeFlag = false ∧ r.partialFlag = false :=
-      ⟨den.unsafeEq.symm.trans hu, den.partialEq.symm.trans hp⟩
-    exact ⟨r, List.mem_filter.mpr ⟨mem, by simp only [hs.1, hs.2, Bool.not_false, Bool.and_self]⟩, den⟩
 
 private theorem QuerySafeRows.of_arenasExtend {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     (grow : ArenasExtend s s') (envRows' : EnvRows s'.env g.rows)
@@ -3124,54 +3114,6 @@ theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGho
   rw [queryTeleCastCancel eq, expr_cast_cancel eq x, expr_cast_cancel eq T] at converted
   exact ⟨domainsTm, wTm, eq ▸ wH, peelModel, modelDomains, readW, converted⟩
 
-/-- Row-factored per-arm soundness of `parse.query.answer` on `.Whnf e`. -/
-theorem query_answer_whnf_sound_of_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
-    {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
-    (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
-    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
-    Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
-  obtain ⟨G, storeInv⟩ := hstate.inv
-  have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
-  by_cases hn : n.val = 0
-  · obtain ⟨_, sem⟩ := whnf_zero_pass_sound nativeAuthorizedFrame hn hpass
-      (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    exact query_answer_whnf_zero_of_sem keys store0 rows hinv hps hnd hkn hstate hext hdenE hn
-      (sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound) hdenAns
-  · obtain ⟨_, _, _, _, r, _, _, _, _, _, sem⟩ :=
-      whnf_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
-        (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    exact query_answer_whnf_pos_of_sem keys store0 rows hinv hps hnd hkn hstate hext hdenE
-      (sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound) hdenAns
-
-/-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
-establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
-(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
-    {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
-    (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
-    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
-    Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) :=
-  query_answer_whnf_sound_of_rows hrep.2.2.1.core.keys hrep.2.2.1.core.terms.store
-    (QuerySafeRows.ofRepRows hrep.2.2.2.1) hinv hps hnd hkn hstate hext hdenE hpass hdenAns
-
 /-- Zero-binder `infer` model soundness from `Check.infer_zero_of_infer` semantics. -/
 theorem query_answer_infer_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
@@ -3325,56 +3267,6 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
   rw [querySubstCast, queryTeleCastCancel eq] at readX
   exact ⟨domainsTm, wTm, eq ▸ x, eq ▸ T, eq ▸ u, peelModel, modelDomains, readT, readX, readT.2.1, readX.2.1⟩
 
-/-- Row-factored per-arm soundness of `parse.query.answer` on `.Infer e`. -/
-theorem query_answer_infer_sound_of_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
-    {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
-    (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
-    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
-    Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
-  obtain ⟨G, storeInv⟩ := hstate.inv
-  have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
-  by_cases hn : n.val = 0
-  · obtain ⟨_, sem⟩ := infer_zero_pass_sound nativeAuthorizedFrame hn hpass
-      (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    exact query_answer_infer_zero_of_sem keys store0 rows hinv hps hnd hkn hstate hext hdenE hn
-      (sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound) hdenAns
-  · obtain ⟨_, _, _, _, r, _, _, _, _, _, sem⟩ :=
-      infer_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
-        (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    exact query_answer_infer_pos_of_sem keys store0 rows hinv hps hnd hkn hstate hext hdenE hnoFree
-      (sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound) hdenAns
-
-/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: given the public query's original-operand
-no-free check and string-literal admission guard, `open` + `Checker.infer` + `bind` establishes
-`Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
-(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
-    {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
-    (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
-    (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
-    Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) :=
-  query_answer_infer_sound_of_rows hrep.2.2.1.core.keys hrep.2.2.1.core.terms.store
-    (QuerySafeRows.ofRepRows hrep.2.2.2.1) hinv hps hnd hkn hstate hext hdenE hnoFree hpass hdenAns
-
 /-- `defeq = true` model soundness from `Check.defeq_of_true` semantics. -/
 theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
@@ -3443,143 +3335,7 @@ theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepG
   dsimp only [ΞH, L, predLogicalWorld] at castBack
   rwa [queryTeleCastCancel eq, expr_cast_cancel eq, expr_cast_cancel eq, expr_cast_cancel eq] at castBack
 
-/-- Row-factored per-arm soundness of `parse.query.answer` on `.DefEq a b`. -/
-theorem query_answer_defeq_sound_of_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
-    {ps : List Model.Name} {aTm bTm : Model.Term}
-    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
-    (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
-    Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
-  cases res with
-  | false =>
-    intro P _
-    exact ⟨hnd, fun _ _ _ _ _ _ _ => trivial⟩
-  | true =>
-    obtain ⟨opened, _, _, ra, rb, _, _, _, sem⟩ :=
-      defeq_pass_sound nativeAuthorizedFrame hpass (g := queryGen s keys) (rows := g.rows) (kn := kn)
-    obtain ⟨G, storeInv⟩ := hstate.inv
-    exact query_answer_defeq_true_of_sem keys store0 rows hinv hps hnd hkn hstate hext hdenA hdenB
-      (sem G hstate.store hstate.levels hstate.inst hstate.env hkn
-        (hstate.nat authorizedNatReserved ck.en hkn) storeInv
-        (queryOperandBound hstate.store hext.1 hdenA) (queryOperandBound hstate.store hext.1 hdenB))
-
-/-- Per-arm soundness of `parse.query.answer` on `.DefEq a b`: `open` + `Checker.defeq`
-establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. Proof route: `Check.is_def_eq_under_sound`
-(`Check/Query`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
-theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
-    {ps : List Model.Name} {aTm bTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hnoFreeA : scope_backend.Storage.has_free_at s.t.scope a = .ok false)
-    (hnoFreeB : scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-      HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
-    (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
-    Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) :=
-  query_answer_defeq_sound_of_rows hrep.2.2.1.core.keys hrep.2.2.1.core.terms.store
-    (QuerySafeRows.ofRepRows hrep.2.2.2.1) hinv hps hnd hkn hstate hext hdenA hdenB hpass
-
 end AnswerSoundness
-
-private theorem queryAnswerKind {ck ck' : check.Checker} {q : parse.query.Query}
-    {n : Usize} {ans : parse.query.Answer}
-    (run : parse.query.answer ck q n = .ok (.Ok ans, ck')) :
-    match q, ans with
-    | .Whnf _, .Term _ | .Infer _, .Term _ | .DefEq _ _, .DefEq _ => True
-    | _, _ => False := by
-  cases q <;> simp only [parse.query.answer, lift, bind_ok] at run <;> unwind run
-  all_goals
-    obtain ⟨eq, _⟩ := Prod.mk.inj (Result.ok_injective run)
-    cases eq <;> trivial
-
-/-- Row-factored soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`. -/
-theorem query_answer_sound_of_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
-    {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
-    (keys : NameKeysOK s.env) (store0 : StoreOK s.t.u.levels s.t.scope) (rows : QuerySafeRows s k g)
-    (hinv : Model.Inv k)
-    (hps : List.Forall₂ (DenotesName s) params.val mq.params) (hnd : mq.params.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hq : match q, mq with
-      | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
-      | _, _ => False)
-    (hnoFree : match q with
-      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
-      | .DefEq a b =>
-          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
-          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
-    (hdenAns : match ans, mans with
-      | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
-      | .DefEq b, .flag b' => b = b'
-      | _, _ => False) :
-    Model.Answers k.entries mq mans := by
-  have kind := queryAnswerKind hpass.2.1
-  cases q <;> cases mq <;> cases ans <;> cases mans <;> try contradiction
-  case Whnf.whnf.Term.term =>
-    obtain ⟨den, rfl⟩ := hq
-    exact query_answer_whnf_sound_of_rows keys store0 rows hinv hps hnd hkn hstate hext den hpass hdenAns
-  case Infer.infer.Term.term =>
-    obtain ⟨den, rfl⟩ := hq
-    exact query_answer_infer_sound_of_rows keys store0 rows hinv hps hnd hkn hstate hext den hnoFree hpass hdenAns
-  case DefEq.defEq.DefEq.flag =>
-    obtain ⟨da, db, rfl⟩ := hq
-    cases hdenAns
-    exact query_answer_defeq_sound_of_rows keys store0 rows hinv hps hnd hkn hstate hext da db hpass
-
-/-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`: 3-arm dispatch to
-`query_answer_{whnf,infer,defeq}_sound`. -/
-theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
-    {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
-    {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val mq.params) (hnd : mq.params.Nodup)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hstate : QueryState g.rows s.env kn t st)
-    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hq : match q, mq with
-      | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
-      | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
-      | _, _ => False)
-    (hnoFree : match q with
-      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
-      | .DefEq a b =>
-          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
-          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : match q with
-      | .Whnf e | .Infer e =>
-          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
-      | .DefEq a b =>
-          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
-    (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
-    (hdenAns : match ans, mans with
-      | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
-      | .DefEq b, .flag b' => b = b'
-      | _, _ => False) :
-    Model.Answers k.entries mq mans :=
-  query_answer_sound_of_rows hrep.2.2.1.core.keys hrep.2.2.1.core.terms.store
-    (QuerySafeRows.ofRepRows hrep.2.2.2.1) hinv hps hnd hkn hstate hext hq hnoFree hpass hdenAns
 
 section QueryBacking
 
