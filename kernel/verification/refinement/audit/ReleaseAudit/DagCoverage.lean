@@ -105,8 +105,6 @@ private partial def extractKernelDecl (e : Expr) : MetaM Name := do
   let fn := e'.getAppFn
   if let .const n _ := fn then
     let mod := modNameOf env n
-    if mod == `Kernel.Funs || mod == `Kernel.FunsExternal then
-      return n
     if n == ``Layered.Host.m6SourceCall || n == ``Leap.Statement.sessionSourceCall then
       let unfolded ← unfoldDefinition e'
       return ← extractKernelDecl unfolded
@@ -215,8 +213,9 @@ elab "#audit_abi_mapping " path:str : command => do
     throwError "ABI mapping changed; compare {expected} and {output}"
   logInfo m!"Checked elaborated ABI mapping for {rows.size} AbiEntry constructors."
 
--- Negative control: verify at compile time that parameter-dependent dispatch between two
--- extracted `Kernel.*` functions triggers the ambiguity error under free variables.
+-- Negative controls: verify at compile time that both (1) top-level parameter-dependent dispatch
+-- (`if flag then Kernel.g else Kernel.h`) and (2) a Kernel head taking another Kernel call in an
+-- argument (`Kernel.f (if flag then Kernel.g else Kernel.h)`) trigger the ambiguity error.
 open Lean Elab Command Meta in
 run_cmd liftTermElabM do
   withLocalDeclD `flag (mkConst ``Bool) fun flagFVar =>
@@ -224,15 +223,17 @@ run_cmd liftTermElabM do
       let call1 := mkApp (mkConst ``Kernel.parse.Input.name_count) inpFVar
       let call2 := mkApp (mkConst ``Kernel.parse.Input.impl.count) inpFVar
       let branch ← mkAppM ``ite #[← mkAppM ``Eq #[flagFVar, mkConst ``Bool.true], call1, call2]
-      let failed ← try
-        let _ ← extractKernelDecl branch
-        pure false
-      catch e =>
-        let msg ← e.toMessageData.toString
-        if (msg.splitOn "ambiguous Kernel declarations").length > 1 then pure true
-        else throwError "unexpected error in parameter-dependent ambiguity negative control: {msg}"
-      unless failed do
-        throwError "parameter-dependent ambiguous Kernel dispatch was NOT rejected!"
+      let nestedHead := mkApp2 (mkConst ``Kernel.parse.Input.name_key) inpFVar branch
+      for (label, expr) in [("top-level ite", branch), ("kernel head with nested kernel arg", nestedHead)] do
+        let failed ← try
+          let _ ← extractKernelDecl expr
+          pure false
+        catch e =>
+          let msg ← e.toMessageData.toString
+          if (msg.splitOn "ambiguous Kernel declarations").length > 1 then pure true
+          else throwError "unexpected error in {label} ambiguity negative control: {msg}"
+        unless failed do
+          throwError "ambiguous Kernel dispatch ({label}) was NOT rejected!"
 
 #audit_abi_mapping "audit/contracts/abi-m6-mapping.tsv"
 
