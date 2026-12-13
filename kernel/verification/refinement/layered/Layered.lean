@@ -277,6 +277,8 @@ import Layered.Stateful.TermsBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.WorkerSoundP
+import Layered.Stateful.WorkerVerdictPhysP
+import Layered.Stateful.WorkerPhysWiringP
 
 /-!
 # Layered Verification Root Target
