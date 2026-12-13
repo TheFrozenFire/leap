@@ -8645,7 +8645,7 @@ private theorem nestedRestoreRecursorLoop {entry : parse.Input} {saved : env.Sav
 
 /-- N3.4 `Nested.restore_recursor`: restores one generated recursor (`nm`, `ty`, each `Rule.ctor`
 via `ctor_mapping`, each `Rule.rhs` via `restore_binders`, and `induct` head), leaving all non-`t`
-fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
+fields unchanged and preserving the during-save store core, `ArenasExtend` and `BlockPackedFrame`. -/
 theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl}
     {d : env.Decl} {recmap : Slice (U32 × U32)}

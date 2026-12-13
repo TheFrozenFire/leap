@@ -387,6 +387,7 @@ theorem check_block_literals_litAdmission {s s' : parse.Input} {rows : U32 → O
     exact hadm.memo root nm hdep hlt
 
 set_option maxHeartbeats 1000000 in
+-- The mutual iterator proof reduces both generated adapter arms and their writebacks.
 open Leap.Host.Occurrence Leap.Host.Accessors in
 theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Option env.Decl}
     {iter : core.iter.adapters.chain.Chain
@@ -462,6 +463,7 @@ theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Optio
       exact (MBody.evalWith_lift_ok run).1
 
 set_option maxHeartbeats 1000000 in
+-- Inverting the generated setup binds reduces the chained iterator types.
 open Leap.Host.Occurrence Leap.Host.Accessors in
 theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
