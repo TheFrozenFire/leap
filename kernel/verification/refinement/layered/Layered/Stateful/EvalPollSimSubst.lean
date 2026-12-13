@@ -1129,6 +1129,23 @@ theorem terms_subst_many_flat_src
     exact ⟨⟨wf'.1, ht.levelsWF, wf'.2.1⟩, rfl,
       termsPrefix_of_extend ht.storeWF wf'.1 wf'.2.2 rfl⟩
 
+/-- Flat-base replay of `term.Terms.subst` with `TermsFlatWF`, unchanged `.u`, and `TermsPrefix`. -/
+theorem terms_subst_flat_src
+    {t : term.Terms} {e value : U32} {r : U32 × term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (ht : TermsFlatWF t)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.subst t e value).eval
+      (Twin.Body.Kernel.term.Terms.subst t e value).entry q = Result.ok (r, rest)) :
+    t.subst e value = Result.ok r ∧
+      TermsFlatWF r.2 ∧ r.2.u = t.u ∧ TermsPrefix t r.2 := by
+  have wf : ScopeReplayOK t.scope t.scope := ⟨ht.storeWF, ht.hints, TermArenasExtend.refl _⟩
+  rw [Twin.Body.Kernel.term.Terms.subst.eq_body, Twin.Body.Kernel.term.Terms.subst_at.eq_body] at run
+  unfold term.Terms.subst term.Terms.subst_at
+  obtain ⟨src, wf', hu⟩ := term.scope_adapter.single_flat_src wf legal run
+  exact ⟨src, ⟨wf'.1, hu ▸ ht.levelsWF, wf'.2.1⟩, hu,
+    termsPrefix_of_extend ht.storeWF wf'.1 wf'.2.2 hu⟩
+
 end ScopeSubstitution
 
 /-! ### 3. Flat-base replay of `error.ErrorDiagnostic.attach` -/

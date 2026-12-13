@@ -94,7 +94,7 @@ private theorem infer_sort_map_err_tok (tok₀ : limits.CancelToken) (en : nbe.E
     rw [bind_ok]
     exact h
 
-private theorem checker_local_flat_sim_gen
+theorem checker_local_flat_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
     {ck ck' : check.Checker} {ty : U32} {val binder : Option U32} {out : U32}
     (tok₀ : limits.CancelToken)
@@ -146,8 +146,16 @@ private theorem checker_local_flat_sim_gen
 
 /-! ### 2. Three core engine false-poll simulations (frozen Step 2 names) -/
 
-theorem engine_eval_false_poll_sim : EngineEvalFalsePollSimSpec := by
-  intro own used en en₀ en' env1 e res hwf heq hleg run hfalse
+theorem engine_eval_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {en en₀ en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (hwf : EvalTransferWF en) (heq : EngineEqModToken en en₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).entry used = .ok ((res, en'), []))
+    (hfalse : AllFalsePolls used) :
+    EngineFalsePollPost en en' res (nbe.Engine.eval en₀ env1 e) := by
   have htok := engineEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     l014_eval_false_poll_gen en₀.budget.cancel hwf hleg (fun u hu => by
@@ -157,8 +165,16 @@ theorem engine_eval_false_poll_sim : EngineEvalFalsePollSimSpec := by
     engineEqModToken_withToken_right en' _⟩, hwf', hfr',
     fun hrm => HasRecMode.toRecordedModeOK (hrec' true (HasRecMode.ofRecordedModeOK hrm))⟩
 
-theorem engine_whnf_false_poll_sim : EngineWhnfFalsePollSimSpec := by
-  intro own used en en₀ en' v res hwf heq hleg run hfalse
+theorem engine_whnf_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {en en₀ en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (hwf : EvalTransferWF en) (heq : EngineEqModToken en en₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).entry used = .ok ((res, en'), []))
+    (hfalse : AllFalsePolls used) :
+    EngineFalsePollPost en en' res (nbe.Engine.whnf en₀ v) := by
   have htok := engineEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     l014_whnf_false_poll_gen en₀.budget.cancel hwf hleg (fun u hu => by
@@ -168,8 +184,16 @@ theorem engine_whnf_false_poll_sim : EngineWhnfFalsePollSimSpec := by
     engineEqModToken_withToken_right en' _⟩, hwf', hfr',
     fun hrm => HasRecMode.toRecordedModeOK (hrec' true (HasRecMode.ofRecordedModeOK hrm))⟩
 
-theorem engine_quote_false_poll_sim : EngineQuoteFalsePollSimSpec := by
-  intro own used en en₀ en' v res hwf heq hleg run hfalse
+theorem engine_quote_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {en en₀ en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result U32 nbe.Fail}
+    (hwf : EvalTransferWF en) (heq : EngineEqModToken en en₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).entry used = .ok ((res, en'), []))
+    (hfalse : AllFalsePolls used) :
+    EngineFalsePollPost en en' res (nbe.Engine.quote en₀ v) := by
   have htok := engineEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     engine_quote_false_poll_sim_gen en₀.budget.cancel hwf hleg (fun u hu => by
@@ -506,8 +530,16 @@ theorem checker_checked_local_false_poll_sim_gen
 
 /-! ### 4. Frozen Step 2 `check.Checker.*` theorems -/
 
-theorem checker_whnf_false_poll_sim : CheckerWhnfFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e res hwf heq hleg run hfalse
+theorem checker_whnf_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.whnf ck₀ e) := by
   have htok := checkerEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     checker_whnf_false_poll_sim_gen ck₀.en.budget.cancel hwf hleg (fun u hu => by
@@ -516,8 +548,16 @@ theorem checker_whnf_false_poll_sim : CheckerWhnfFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsrc,
     checkerEqModToken_withToken_right ck' _⟩, hwf', hfr', hrec'⟩
 
-theorem checker_infer_false_poll_sim : CheckerInferFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e check1 res hwf heq hleg run hfalse
+theorem checker_infer_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32} {check1 : Bool}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.infer ck₀ e check1) := by
   have htok := checkerEqModToken_eq_withToken heq
   have hfalse' : ∀ u, used = u ++ [] → AllFalsePolls u := fun u hu => by
     have : u = used := by simpa using hu.symm
@@ -554,8 +594,16 @@ theorem checker_infer_false_poll_sim : CheckerInferFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsim.1,
     checkerEqModToken_withToken_right ck' _⟩, hsim.2⟩
 
-theorem checker_defeq_false_poll_sim : CheckerDefeqFalsePollSimSpec := by
-  intro own used ck ck₀ ck' a b res hwf heq hleg run hfalse
+theorem checker_defeq_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {a b : U32}
+    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.defeq ck₀ a b) := by
   have htok := checkerEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     checker_defeq_false_poll_sim_gen ck₀.en.budget.cancel hwf hleg (fun u hu => by
@@ -564,8 +612,16 @@ theorem checker_defeq_false_poll_sim : CheckerDefeqFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsrc,
     checkerEqModToken_withToken_right ck' _⟩, hwf', hfr', hrec'⟩
 
-theorem checker_is_prop_false_poll_sim : CheckerIsPropFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e res hwf heq hleg run hfalse
+theorem checker_is_prop_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32}
+    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.is_prop ck₀ e) := by
   have htok := checkerEqModToken_eq_withToken heq
   have hfalse' : ∀ u, used = u ++ [] → AllFalsePolls u := fun u hu => by
     have : u = used := by simpa using hu.symm
@@ -602,8 +658,16 @@ theorem checker_is_prop_false_poll_sim : CheckerIsPropFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsim.1,
     checkerEqModToken_withToken_right ck' _⟩, hsim.2⟩
 
-theorem checker_infer_sort_false_poll_sim : CheckerInferSortFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e check1 res hwf heq hleg run hfalse
+theorem checker_infer_sort_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32} {check1 : Bool}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.infer_sort ck₀ e check1) := by
   have htok := checkerEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     checker_infer_sort_false_poll_sim_gen ck₀.en.budget.cancel hwf hleg (fun u hu => by
@@ -612,8 +676,16 @@ theorem checker_infer_sort_false_poll_sim : CheckerInferSortFalsePollSimSpec := 
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsrc,
     checkerEqModToken_withToken_right ck' _⟩, hwf', hfr', hrec'⟩
 
-theorem checker_ensure_sort_false_poll_sim : CheckerEnsureSortFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e res hwf heq hleg run hfalse
+theorem checker_ensure_sort_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.ensure_sort ck₀ e) := by
   have htok := checkerEqModToken_eq_withToken heq
   have hfalse' : ∀ u, used = u ++ [] → AllFalsePolls u := fun u hu => by
     have : u = used := by simpa using hu.symm
@@ -663,8 +735,16 @@ theorem checker_ensure_sort_false_poll_sim : CheckerEnsureSortFalsePollSimSpec :
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsim.1,
     checkerEqModToken_withToken_right ck' _⟩, hsim.2⟩
 
-theorem checker_pi_false_poll_sim : CheckerPiFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e res hwf heq hleg run hfalse
+theorem checker_pi_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32}
+    {res : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.pi ck₀ e) := by
   have htok := checkerEqModToken_eq_withToken heq
   have hfalse' : ∀ u, used = u ++ [] → AllFalsePolls u := fun u hu => by
     have : u = used := by simpa using hu.symm
@@ -714,8 +794,16 @@ theorem checker_pi_false_poll_sim : CheckerPiFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsim.1,
     checkerEqModToken_withToken_right ck' _⟩, hsim.2⟩
 
-theorem checker_certify_false_poll_sim : CheckerCertifyFalsePollSimSpec := by
-  intro own used ck ck₀ ck' e w res hwf heq hleg run hfalse
+theorem checker_certify_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e w : U32}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.certify ck₀ e w) := by
   have htok := checkerEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     checker_certify_false_poll_sim_gen ck₀.en.budget.cancel hwf hleg (fun u hu => by
@@ -724,8 +812,16 @@ theorem checker_certify_false_poll_sim : CheckerCertifyFalsePollSimSpec := by
   exact ⟨⟨withTokenChecker ck₀.en.budget.cancel ck', by rw [htok]; exact hsrc,
     checkerEqModToken_withToken_right ck' _⟩, hwf', hfr', hrec'⟩
 
-theorem checker_checked_local_false_poll_sim : CheckerCheckedLocalFalsePollSimSpec := by
-  intro own used ck ck₀ ck' ty binder res hwf heq hleg run hfalse
+theorem checker_checked_local_false_poll_sim
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {ty : U32} {binder : Option U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []))
+    (hfalse : AllFalsePolls used) :
+    CheckerFalsePollPost ck ck' res (check.Checker.checked_local ck₀ ty binder) := by
   have htok := checkerEqModToken_eq_withToken heq
   obtain ⟨hsrc, hwf', hfr', hrec'⟩ :=
     checker_checked_local_false_poll_sim_gen ck₀.en.budget.cancel hwf hleg (fun u hu => by
