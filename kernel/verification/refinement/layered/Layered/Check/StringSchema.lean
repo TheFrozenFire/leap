@@ -214,7 +214,7 @@ theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
   | _ => cases Result.ok_injective h
 
 theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
-    (hwf : ArenaWF t.u.levels) {l : U32} {f : T1}
+    {l : U32} {f : T1}
     (h : nbe.string_schema.Syntax.succ I t l f = Result.ok true) :
     ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = Result.ok true := by
   unfold nbe.string_schema.Syntax.succ at h
@@ -229,7 +229,7 @@ theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     · exact ⟨a, hc, hb⟩
   | _ => cases Result.ok_injective h
 
-theorem syn_zero (hwf : ArenaWF t.u.levels) {l : U32}
+theorem syn_zero {l : U32}
     (h : nbe.string_schema.Syntax.zero t l = Result.ok true) :
     arenaCell t.u.levels l.val = some .Zero := by
   unfold nbe.string_schema.Syntax.zero at h
@@ -281,7 +281,7 @@ theorem c5_ok {e u : U32}
   delta closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
   obtain ⟨l, hle, h⟩ := syn_sort h
   simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
-  obtain ⟨a, hla, h⟩ := syn_succ hl h
+  obtain ⟨a, hla, h⟩ := syn_succ h
   simp only [closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
     bind_ok] at h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -393,9 +393,9 @@ theorem c_typeOne {d : env.Decl}
   · simp only [↓reduceIte] at h
     obtain ⟨l, hle, h⟩ := syn_sort h
     simp only [closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
-    obtain ⟨a, hla, h⟩ := syn_succ hl h
+    obtain ⟨a, hla, h⟩ := syn_succ h
     simp only [closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
-    exact ⟨c_mono hb, l, a, hle, hla, syn_zero hl h⟩
+    exact ⟨c_mono hb, l, a, hle, hla, syn_zero h⟩
 
 theorem c_ofListDom {d d1 : env.Decl} {e : U32}
     (h : closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, d1) e = Result.ok true) :
@@ -413,7 +413,7 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
   split at hf
   · rename_i h1
     obtain ⟨x, hx, hf⟩ := bind_eq_ok hf
-    exact ⟨f, ch, ls, x, he, hfc, slice_one hsl h1 hx, syn_zero hl hf, ls2, hcc, c_empty hsl2 hc⟩
+    exact ⟨f, ch, ls, x, he, hfc, slice_one hsl h1 hx, syn_zero hf, ls2, hcc, c_empty hsl2 hc⟩
   · cases Result.ok_injective hf
 
 omit hl in
