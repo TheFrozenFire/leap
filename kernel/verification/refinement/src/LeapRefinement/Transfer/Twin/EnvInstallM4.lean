@@ -32,7 +32,8 @@ private noncomputable abbrev twinInsertIfAbsent :=
 
 private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool}
     {key : U32} {d : alloc.sync.Arc env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : m.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (twinInsertIfAbsent m key d).eval (twinInsertIfAbsent m key d).entry q =
       ok ((inserted, out), rest)) :
     declMapInsertIfAbsent m key d = ok (inserted, out) := by
@@ -49,7 +50,7 @@ private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool
     cases token
     obtain ⟨present, mid, lookup, run⟩ := body_bind_ok run
     rw [mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-      (fun _ flat => by rw [unpacked] at flat; cases flat) legal lookup, bind_ok]
+      declMap legal lookup, bind_ok]
     by_cases has : present = true
     · rw [ite_eq_left has]
       exact (body_lift_ok ((body_dite_pos has).symm.trans run)).1
@@ -58,7 +59,7 @@ private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool
     obtain ⟨_, _, insert, run⟩ := body_bind_ok run
     obtain ⟨_, pre⟩ := body_prefix _ _ lookup
     have inserted := mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl
-      (fun _ flat => by rw [unpacked] at flat; cases flat) (allReplies_suffix (pre ▸ legal)) insert
+      declMap (allReplies_suffix (pre ▸ legal)) insert
     dsimp only [declMapInsert]
     rw [inserted, bind_ok]
     exact (body_lift_ok run).1
@@ -185,6 +186,20 @@ private theorem unpacked_insert_if_absent {m : DeclMap} {key : U32}
   | some log =>
     simp only [unpacked, core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte, bind_ok]
 
+private theorem insert_if_absent_by_lookup {m : DeclMap} {key : U32}
+    {d : alloc.sync.Arc env.Decl} :
+    declMapInsertIfAbsent m key d = (do
+      let present ← declMapContains m key
+      if present then ok (false, m) else
+        let changed ← declMapInsert m key d
+        ok (true, changed)) := by
+  cases flat : m.flat with
+  | none => exact unpacked_insert_if_absent flat
+  | some _ =>
+    simp only [declMapInsertIfAbsent, storage.Map.insert_if_absent.eq_def, flat,
+      core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte, bind_ok,
+      declMapContains, declMapInsert]
+
 private theorem decls_mut_map {s : env.Environment} {m : DeclMap}
     {back : DeclMap → env.Environment}
     (call : s.decls_mut = ok (m, back)) :
@@ -256,7 +271,7 @@ private noncomputable def duplicateDeclError (s : env.Environment) (nm : U32) :
 
 private abbrev InsertResult := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
-private noncomputable def insertUnpacked (s : env.Environment) (d : alloc.sync.Arc env.Decl) :
+private noncomputable def insertWithLookup (s : env.Environment) (d : alloc.sync.Arc env.Decl) :
     Result (InsertResult × env.Environment) := do
   let r ← lift d.deref
   let present ← declMapContains s.decls r.name
@@ -270,28 +285,28 @@ private noncomputable def insertUnpacked (s : env.Environment) (d : alloc.sync.A
 
 private theorem insert_arc_source {s : env.Environment} {d : alloc.sync.Arc env.Decl} {held : Bool}
     {out : InsertResult × env.Environment}
-    (unpacked : s.decls.flat = none) (named : d.deref.name ≠ 0#u32)
+    (named : d.deref.name ≠ 0#u32)
     (holders : s.decls_held = ok held)
-    (fallback : insertUnpacked s d = ok out) :
+    (fallback : insertWithLookup s d = ok out) :
     s.insert_arc d = ok out := by
   rw [env.Environment.insert_arc.eq_def, lift, bind_ok, ite_eq_right named, holders, bind_ok]
   by_cases occupied : held = true
   · rw [ite_eq_left occupied, bind_ok]
-    simpa only [insertUnpacked, declMapContains, lift, bind_ok, Aeneas.Std.bind_assoc,
+    simpa only [insertWithLookup, declMapContains, lift, bind_ok, Aeneas.Std.bind_assoc,
       duplicateDeclError, alloc.sync.Arc.deref] using fallback
   · rw [ite_eq_right occupied]
     cases journal : s.written with
     | some log =>
       simp only [core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte, bind_ok]
-      simpa only [insertUnpacked, declMapContains, lift, bind_ok, Aeneas.Std.bind_assoc,
+      simpa only [insertWithLookup, declMapContains, lift, bind_ok, Aeneas.Std.bind_assoc,
         duplicateDeclError, alloc.sync.Arc.deref, ← journal] using fallback
     | none =>
       simp only [core.option.Option.is_none, Option.isNone, ↓reduceIte, bind_ok,
         alloc.sync.Arc.get_mut.eq_source, alloc.sync.Arc.get_mut.source, lift, Aeneas.Std.uncurry_apply_pair]
-      have absent := unpacked_insert_if_absent (key := d.deref.name) (d := d) unpacked
+      have absent := insert_if_absent_by_lookup (key := d.deref.name) (d := d) (m := s.decls)
       dsimp only [declMapInsertIfAbsent, declMapContains] at absent
       rw [absent]
-      unfold insertUnpacked at fallback
+      unfold insertWithLookup at fallback
       simp only [lift, bind_ok] at fallback
       obtain ⟨present, lookup, fallback⟩ := bind_eq_ok fallback
       dsimp only [declMapContains] at lookup
@@ -319,11 +334,14 @@ private theorem insert_arc_source {s : env.Environment} {d : alloc.sync.Arc env.
 
 
 set_option maxHeartbeats 1500000 in
-/-- Both legal borrow replies in insertion give the source result on an unpacked declaration map. -/
-theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}
+-- Replay the source result through the exclusive edit and the lookup fallback.
+/-- Both legal borrow replies in insertion give the source result. -/
+theorem env.Environment.insert_arc_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : s.decls.flat = none) (names : ArenaWF s.names)
+    (declMap : ∀ fm, s.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (names : ArenaWF s.names)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.env.Environment.insert_arc s d).eval
       (Twin.Body.Kernel.env.Environment.insert_arc s d).entry q = ok ((r, out), rest)) :
@@ -363,7 +381,7 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
         have legalInsert : AllReplies (LegalReply pureSessionProgram.closures o) midInsert := by
           obtain ⟨_, pre⟩ := body_prefix _ _ insert
           exact allReplies_suffix (pre ▸ legalBorrow)
-        have ins := decl_map_insert_if_absent_src unpacked legalBorrow insert
+        have ins := decl_map_insert_if_absent_src (m := s.decls) declMap legalBorrow insert
         dsimp only [declMapInsertIfAbsent] at ins
         have writtenEmpty : s.written = none := by
           cases caseWritten : s.written with
@@ -438,8 +456,8 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
       exact .inl (Result.ok_injective (body_lift_ok step).1).symm
   rcases handoff with h | ⟨pair, h, source⟩
   · subst phase
-    apply insert_arc_source unpacked anon holders
-    unfold insertUnpacked
+    apply insert_arc_source anon holders
+    unfold insertWithLookup
     rw [lift, bind_ok]
     obtain ⟨m, mapRun, run⟩ := body_bind_lift_ok run
     have mapEq : m = s.decls := (Result.ok_injective mapRun).symm
@@ -450,7 +468,7 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
     obtain ⟨present, midPresent, contains, run⟩ := body_bind_ok run
     have lookup : declMapContains s.decls d.deref.name = ok present :=
       mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-        (fun _ flat => by rw [unpacked] at flat; cases flat) legalMid contains
+        declMap legalMid contains
     rw [lookup, bind_ok]
     have legalPresent : AllReplies (LegalReply pureSessionProgram.closures o) midPresent := by
       obtain ⟨_, pre⟩ := body_prefix _ _ contains
@@ -474,8 +492,7 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
       replace run := (body_dite_neg existsAlready).symm.trans run
       obtain ⟨_, _, put, run⟩ := body_bind_ok run
       rw [env.Environment.put_src (s := { s with checking_cache := none })
-        (fun _ flat => by change s.decls.flat = _ at flat; rw [unpacked] at flat; cases flat)
-        legalPresent put, bind_ok]
+        declMap legalPresent put, bind_ok]
       exact (body_lift_ok run).1
   · subst phase
     rw [source]
