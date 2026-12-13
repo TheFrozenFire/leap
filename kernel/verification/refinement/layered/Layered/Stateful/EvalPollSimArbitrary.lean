@@ -40,12 +40,14 @@ elab "l014_teuc_steps" own:ident terms:ident env:ident ctx:ident static:ident : 
     return []
 
 set_option maxHeartbeats 6000000 in
+-- Assemble the dependent dispatch over the 147 generated member types.
 private theorem l014_teuc_knot_step (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀) :
     ∀ i x, MBodySpec (L014TEUCSpec own t₀ env₀ ctx₀) (L014TEUCSpec own t₀ env₀ ctx₀ i x) (members i x) := by
   l014_teuc_steps own t₀ env₀ ctx₀ hst
 
 set_option maxHeartbeats 6000000 in
+-- Elaborate the returning-run induction against the full member table.
 /-- M6 step 4(a): every member of `L014_0` keeps its `TEUCFrame` on any legal cursor in every native mode, through
 on-demand workers, the `Whnf`, `Infer` and `DefEq` queries and pending verdict requests. -/
 theorem l014_teuc_uncond (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
