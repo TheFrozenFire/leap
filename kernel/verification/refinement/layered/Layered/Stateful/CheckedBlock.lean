@@ -7,8 +7,8 @@ import Layered.Stateful.PackedPhys
 
 `inductive::add_typed` writes none of `views`, `root`, `root_view` and `transaction`. The checker proof is stated once,
 over the generated run of `add_typed`, from an input that admits both storage representations and takes the reads of
-the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`;
-the module declaration consumes it under `RepM`.
+the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`.
+The module declaration's generated run is to consume it under `RepM`; that connection is still owed.
 -/
 
 set_option autoImplicit false
@@ -119,9 +119,115 @@ theorem BlockInputNeutral.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} 
           copyMapsUnpacked := idle.copyMapsUnpacked },
       nameMapTotal := total, spellingRoute := route }
 
+/-- The lowered input differs from the entry only in its terms, so the block frame from the lowered input is one from
+the entry. -/
+private theorem BlockFrame.of_lowered {s s₁ s' : parse.Input} (shape : s₁ = { s with t := s₁.t })
+    (h : BlockFrame s₁ s') : BlockFrame s s' := by
+  rw [shape] at h
+  exact h
+
+private theorem BlockMarksKept.of_lowered {s s₁ s' : parse.Input} (shape : s₁ = { s with t := s₁.t })
+    (h : BlockMarksKept s₁ s') : BlockMarksKept s s' := by
+  rw [shape] at h
+  exact h
+
+private theorem NeutralFailCore.of_lowered {s s₁ s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    (shape : s₁ = { s with t := s₁.t }) (grow : ArenasExtend s s₁) (h : NeutralFailCore s₁ s' g rows) :
+    NeutralFailCore s s' g rows :=
+  ⟨h.unpoisoned, grow.trans h.grow, h.table, h.caches, h.marks, BlockMarksKept.of_lowered shape h.kept,
+    BlockFrame.of_lowered shape h.frame⟩
+
+private theorem BlockResolutionWitness.of_lowered {s s₁ out : parse.Input} {rows : U32 → Option env.Decl}
+    {b : Model.BlockDecl} {sp : List Model.Name} {rs : List Model.Row} (shape : s₁ = { s with t := s₁.t })
+    (declared : ∀ h, Declared s₁ h ↔ Declared s h) (w : BlockResolutionWitness s₁ out rows b sp rs) :
+    BlockResolutionWitness s out rows b sp rs := by
+  have views : s₁.views = s.views := by rw [shape]
+  refine ⟨fun n hn => ?_, fun n hn => ?_, fun hn nm hnm => ?_, fun hn nm hnm => ?_⟩
+  · obtain ⟨fixed, spelled, h, den, dec⟩ := w.spelled n hn
+    exact ⟨fixed, spelled, h, den, (declared h).mp dec⟩
+  · rcases w.deps n hn with mem | ⟨h, den, dec⟩
+    · exact .inl mem
+    · exact .inr ⟨h, den, (declared h).mp dec⟩
+  · obtain ⟨h, d0, den, row, u, p, vis⟩ := w.natLit hn nm hnm
+    exact ⟨h, d0, den, row, u, p, views ▸ vis⟩
+  · obtain ⟨h, d0, den, row, u, p, vis⟩ := w.strLit hn nm hnm
+    exact ⟨h, d0, den, row, u, p, views ▸ vis⟩
+
+/-- m3-inductive §1.7, §1.8: the lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
+`check_block`, with the failed core, or it reaches `check_block` on a legal suffix of the cursor at the lowered input
+`s₁`, which differs from `s` only in its terms (the header's universe levels), with the lowered block's
+well-formedness and a denotation of the lowered block giving one of the submitted block. -/
+theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hin : BlockInputNeutral s k g rows)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.add_typed s block) q = .ok (result, s')) :
+    (∃ err, result = .Err err ∧ NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' ∧
+      (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
+        ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) ∨
+    ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
+      (header : inductive.BlockHeader) (s₁ : parse.Input) (q₁ : Cursor pureSignature),
+      AllReplies (LegalReply pureClosures o) q₁ ∧
+      bodyAt (Twin.Body.Kernel.inductive.check_block s₁ inds ctors header .Generated) q₁ = .ok (result, s') ∧
+      s₁ = { s with t := s₁.t } ∧ (∀ h, Declared s₁ h ↔ Declared s h) ∧
+      BlockInputNeutral s₁ k g rows ∧ ArenasExtend s s₁ ∧ BlockPackedFrame s s₁ ∧
+      (RepPhys s g.rows → RepPhys s₁ g.rows) ∧
+      BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
+      (∀ c ∈ ctors.val, c.d.identity = none) ∧ CtorsFamilyMajor inds.val ctors.val ∧
+      (∀ b, DenotesBlockInputs s₁ inds.val ctors.val header b → DenotesInductiveBlock s block b) := by
+  sorry
+
+/-- m3-inductive §1.4, §1.7, §1.8: a generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
+input at the lowered block, accepts with the checked block or refuses with the failed core without the views,
+cancellation included. On acceptance the lowered block denotes a model block. Validation (S7) is part of this run. -/
+theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {o : Option InputId} {q : Cursor pureSignature}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none) (hord : CtorsFamilyMajor inds.val ctors.val)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (result, s')) :
+    (result = .Ok () →
+      ∃ (b : Model.BlockDecl) (sp : List Model.Name) (rs : List Model.Row) (raws : List env.Decl)
+        (rows' : U32 → Option env.Decl),
+        DenotesBlockInputs s inds.val ctors.val header b ∧
+        sp ⊆ Model.spelledNames ∧
+        s'.transaction_failed = false ∧
+        List.Forall₂ (DenotesRow s') raws rs ∧
+        (∀ d ∈ raws, g.rows d.«name» = none) ∧
+        (∀ h d, rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.«name» = h)) ∧
+        (raws.map (·.«name»)).Nodup ∧
+        Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
+        Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
+        ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+          Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
+        SafeRowRefs (Model.logical (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩])) ∧
+        (∀ d ∈ raws, d.unsafe_ = false → (isInductiveKind d.kind ∨ isConstructorKind d.kind) →
+          ∀ m, MentionsName s'.t d.ty m → ∃ d', rows' m = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+        BlockResolutionWitness s s' g.rows b sp rs ∧
+        RepStoreCore s' rows' ∧ PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE rows' ∧
+        RepCaches s' { g with rows := rows' } ∧
+        RepJobs s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] }
+          { g with rows := rows' } ∧
+        DeclIdentityOK s' (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) rows' ∧
+        StringPackageOK s' ∧ CachedContextOK s' ∧
+        ArenasExtend s s' ∧ BlockFrame s s' ∧ BlockMarksReads s' g ∧ BlockMarksKept s s' ∧
+        BlockPackedFrame s s' ∧
+        (∀ n, Layered.Session.mapLen s.env.decls = .ok n → n.val + raws.length ≤ Usize.max →
+          ∃ n', Layered.Session.mapLen s'.env.decls = .ok n' ∧ n'.val = n.val + raws.length) ∧
+        (RepPhys s g.rows → RepPhys s' rows')) ∧
+    (∀ err, result = .Err err →
+      NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' ∧
+      (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
+        ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r))  := by
+  sorry
+
 /-- m3-inductive §1.8: a generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
-block or refuses with the failed core without the views, cancellation included. On a session input (`RepPhys`) the
-output keeps `RepPhys` on acceptance and `RepPhysFailed` on refusal. On both exits `BlockPackedFrame` gives what
+block or refuses with the failed core without the views, cancellation included, from the lowering (`add_typed_lowering_runP`) and the check-block run
+(`check_block_neutral_runP`). On a session input (`RepPhys`) the output keeps `RepPhys` on acceptance and `RepPhysFailed` on refusal. On both exits `BlockPackedFrame` gives what
 the module caller needs to keep `RepPacked`. -/
 theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
@@ -155,11 +261,32 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
         StringPackageOK s' ∧ CachedContextOK s' ∧
         ArenasExtend s s' ∧ BlockFrame s s' ∧ BlockMarksReads s' g ∧ BlockMarksKept s s' ∧
         BlockPackedFrame s s' ∧
+        (∀ n, Layered.Session.mapLen s.env.decls = .ok n → n.val + raws.length ≤ Usize.max →
+          ∃ n', Layered.Session.mapLen s'.env.decls = .ok n' ∧ n'.val = n.val + raws.length) ∧
         (RepPhys s g.rows → RepPhys s' rows')) ∧
     (∀ err, result = .Err err →
       NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' ∧
       (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
         ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) := by
-  sorry
+  rcases add_typed_lowering_runP hin hq hrun with ⟨err, rfl, fail, packed, phys⟩ |
+    ⟨inds, ctors, header, s₁, q₁, hq₁, hrun₁, shape, declared, hin₁, grow₁, packed₁, phys₁, hwf, hhdr, hidC, hord,
+      lift⟩
+  · refine ⟨(fun bad => by cases bad), fun e he => ?_⟩
+    cases he
+    exact ⟨fail, packed, phys⟩
+  have post := check_block_neutral_runP hin₁ hinv hwf hhdr hidC hord hq₁ hrun₁
+  have env : s₁.env = s.env := by rw [shape]
+  refine ⟨fun accepted => ?_, fun err refused => ?_⟩
+  · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks, cone,
+      safeRefs, mentions, witness, store, partialShape, live, caches, jobs, identity, spk, cached, grow, frame,
+      reads, kept, packed, count, physKeep⟩ := post.1 accepted
+    refine ⟨b, sp, rs, raws, rows', lift b den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks,
+      cone, safeRefs, mentions, BlockResolutionWitness.of_lowered shape declared witness, store, partialShape, live,
+      caches, jobs, identity, spk, cached, grow₁.trans grow, BlockFrame.of_lowered shape frame, reads,
+      BlockMarksKept.of_lowered shape kept, packed₁.trans packed, fun n hn room => count n (by rw [env]; exact hn) room,
+      fun p => physKeep (phys₁ p)⟩
+  · obtain ⟨fail, packed, phys⟩ := post.2 err refused
+    exact ⟨NeutralFailCore.of_lowered shape grow₁ fail, packed₁.trans packed, fun p => phys (phys₁ p)⟩
+
 
 end Layered.Stateful
