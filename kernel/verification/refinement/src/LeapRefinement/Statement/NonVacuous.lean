@@ -7,6 +7,7 @@ public import Model.Host
 public import LeapRefinement.Host.WorkerProgram
 import all Aeneas.Std.Core.Core
 import all Aeneas.Std.Scalar.EqOrd
+import all Aeneas.Std.Alloc.Vec.IntoIter
 
 /-!
 # Concrete non-vacuity witness decomposition (`NonVacuous (Runs b)`, `kernel-end-statement-leap.md` §1.4 item 0)
@@ -10759,6 +10760,951 @@ theorem quietEval_error_import_bad {p : Nat} {h : WorkerHeap p} {tls : ThreadLoc
         rw [dite_eq_right (by simp [alloc.vec.Vec.len, vec_new_val])]
         exact MQuietEval.lift rfl
       · exact QuietEval.lift rfl
+
+/-! ### Block D2: `CursorEval` combinators, worker `serve_loop`, and caller `flush` cursor evaluation -/
+
+private theorem cursorEvents_filterMap_reply (q : Cursor Generated.signature) :
+    (cursorEvents q).filterMap BindEvent.reply = q := by
+  induction q with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append,
+      List.filterMap_cons, BindEvent.reply]
+    exact congrArg (r :: ·) ih
+
+private theorem quietCursorOK_append {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {q₁ q₂ : Cursor Generated.signature}
+    (h₁ : QuietCursorOK h tls q₁) (h₂ : QuietCursorOK h tls q₂) :
+    QuietCursorOK h tls (q₁ ++ q₂) := by
+  intro r hr
+  rcases List.mem_append.mp hr with h1 | h2
+  · exact h₁ r h1
+  · exact h₂ r h2
+
+/-- Explicit-cursor evaluation: `b` consumes exactly `q` from any `q ++ rest` and returns `a`. -/
+def CursorEval {α : Type} (b : Body Generated.signature α) (q : Cursor Generated.signature) (a : α) : Prop :=
+  ∀ rest, b.eval b.entry (q ++ rest) = Result.ok (a, rest)
+
+private theorem CursorEval.lift {α : Type} {r : Result α} {v : α} (h : r = Result.ok v) :
+    CursorEval (Body.lift r) List.nil v := by
+  intro rest
+  rw [List.nil_append, Body.lift_eval]
+  simp [liftCore, h, bind_ok]
+
+private theorem CursorEval.read {k : Generated.Site} (arg : Generated.Arg k) (v : Generated.Reply k) :
+    CursorEval (Body.read (σ := Generated.signature) k arg) (List.cons ⟨k, arg, v, 0⟩ List.nil) v := by
+  intro rest
+  have := congrFun (Body.read_eval (σ := Generated.signature) k arg)
+    (List.cons ⟨k, arg, v, 0⟩ List.nil ++ rest)
+  rw [this]; simp [takeReply]
+
+private theorem CursorEval.bind {α β : Type} {b₁ : Body Generated.signature α}
+    {b₂ : α → Body Generated.signature β} {q₁ q₂ : Cursor Generated.signature} {a : α} {c : β}
+    (h₁ : CursorEval b₁ q₁ a) (h₂ : CursorEval (b₂ a) q₂ c) :
+    CursorEval (b₁.bind b₂) (q₁ ++ q₂) c := by
+  intro rest
+  rw [List.append_assoc, Body.bind_eval_ok_iff, bindCore, h₁ (q₂ ++ rest), bind_ok]
+  exact h₂ rest
+
+private theorem CursorEval.bind_lift {α β : Type} {r : Result α}
+    {b₂ : α → Body Generated.signature β} {q : Cursor Generated.signature} {v : α} {c : β}
+    (h₁ : r = Result.ok v) (h₂ : CursorEval (b₂ v) q c) :
+    CursorEval ((Body.lift r).bind b₂) q c := by
+  simpa only [List.nil_append] using CursorEval.bind (CursorEval.lift h₁) h₂
+
+private theorem CursorEval.bind_read {k : Generated.Site} {β : Type}
+    (arg : Generated.Arg k) (v : Generated.Reply k)
+    {b₂ : Generated.Reply k → Body Generated.signature β} {q : Cursor Generated.signature} {c : β}
+    (h₂ : CursorEval (b₂ v) q c) :
+    CursorEval ((Body.read (σ := Generated.signature) k arg).bind b₂) (⟨k, arg, v, 0⟩ :: q) c := by
+  simpa only [List.cons_append, List.nil_append] using CursorEval.bind (CursorEval.read (k := k) arg v) h₂
+
+private theorem CursorEval.of_eval_nil {α : Type} {b : Body Generated.signature α}
+    {q : Cursor Generated.signature} {a : α} (h : b.eval b.entry q = Result.ok (a, List.nil)) :
+    CursorEval b q a := by
+  intro rest
+  have hfin := Body.finished_of_eval h
+  have hfe := Body.finished_eval hfin rest
+  rwa [cursorEvents_filterMap_reply] at hfe
+
+private theorem QuietEval.toCursorEval {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {α : Type} {b : Body Generated.signature α} {a : α} (hq : QuietEval h tls b a) :
+    ∃ q, QuietCursorOK h tls q ∧ CursorEval b q a := by
+  obtain ⟨q, hok, hev⟩ := hq List.nil
+  rw [List.append_nil] at hev
+  exact ⟨q, hok, CursorEval.of_eval_nil hev⟩
+
+private theorem CursorEval.eval_nil {α : Type} {b : Body Generated.signature α}
+    {q : Cursor Generated.signature} {a : α} (h : CursorEval b q a) :
+    b.eval b.entry q = Result.ok (a, List.nil) := by
+  simpa using h List.nil
+
+/-- Explicit-cursor evaluation for `MBody` inside `Body.mutual`. -/
+def MCursorEval {I : Type} {In Out : I → Type}
+    (bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i))
+    {α : Type} (m : MBody Generated.signature I In Out α) (q : Cursor Generated.signature) (a : α) : Prop :=
+  ∀ rest,
+    m.evalWith (fun j x => (Body.mutual bodies j x).eval (Body.mutual bodies j x).entry) m.entry (q ++ rest) =
+      Result.ok (a, rest)
+
+private theorem CursorEval.ofMutual {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)} {i₀ : I} {x₀ : In i₀}
+    {q : Cursor Generated.signature} {a : Out i₀}
+    (hm : MCursorEval bodies (bodies i₀ x₀) q a) :
+    CursorEval (Body.mutual bodies i₀ x₀) q a := by
+  intro rest
+  exact evalWith_to_mutual bodies (hm rest)
+
+private theorem MCursorEval.ofBody {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {α : Type} {b : Body Generated.signature α} {q : Cursor Generated.signature} {a : α}
+    (hb : CursorEval b q a) :
+    MCursorEval bodies (MBody.ofBody b) q a := by
+  intro rest
+  exact (congrFun (mbody_evalWith_ofBody _ b) (q ++ rest)).trans (hb rest)
+
+private theorem MCursorEval.lift {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {α : Type} {r : Result α} {v : α} (h : r = Result.ok v) :
+    MCursorEval bodies (MBody.lift r) List.nil v :=
+  MCursorEval.ofBody (CursorEval.lift h)
+
+private theorem MCursorEval.call {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {j : I} {x : In j} {q : Cursor Generated.signature} {a : Out j}
+    (hc : CursorEval (Body.mutual bodies j x) q a) :
+    MCursorEval bodies (MBody.call j x) q a := by
+  intro rest
+  have he := hc rest
+  have h1 : (MBody.call j x).stepWith (fun j a => (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry) none (q ++ rest) =
+      Result.ok (.inr (some a), rest) := by
+    unfold MBody.stepWith MBody.call
+    simp only [bindCore, he, bind_ok, pureCore]; rfl
+  have h2 : (MBody.call j x).stepWith (fun j a => (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry) (some a) rest =
+      Result.ok (.inl a, rest) := by
+    unfold MBody.stepWith MBody.call; rfl
+  exact (repeatCore_more h1).trans (repeatCore_done h2)
+
+private theorem MCursorEval.bind {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {α β : Type} {b : MBody Generated.signature I In Out α} {g : α → MBody Generated.signature I In Out β}
+    {q₁ q₂ : Cursor Generated.signature} {a : α} {v : β}
+    (hb : MCursorEval bodies b q₁ a) (hg : MCursorEval bodies (g a) q₂ v) :
+    MCursorEval bodies (b.bind g) (q₁ ++ q₂) v := by
+  intro rest
+  rw [List.append_assoc]
+  exact mbody_bind_evalWith_ok _ b g (hb (q₂ ++ rest)) (hg rest)
+
+private theorem MCursorEval.bind_lift {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {α β : Type} {r : Result α} {g : α → MBody Generated.signature I In Out β}
+    {q : Cursor Generated.signature} {v : α} {c : β}
+    (h₁ : r = Result.ok v) (h₂ : MCursorEval bodies (g v) q c) :
+    MCursorEval bodies ((MBody.lift r).bind g) q c := by
+  simpa only [List.nil_append] using MCursorEval.bind (MCursorEval.lift h₁) h₂
+
+private theorem MCursorEval.bind_read {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {k : Generated.Site} {β : Type} (arg : Generated.Arg k) (v : Generated.Reply k)
+    {g : Generated.Reply k → MBody Generated.signature I In Out β}
+    {q : Cursor Generated.signature} {c : β}
+    (h₂ : MCursorEval bodies (g v) q c) :
+    MCursorEval bodies ((MBody.ofBody (Body.read (σ := Generated.signature) k arg)).bind g) (⟨k, arg, v, 0⟩ :: q) c := by
+  simpa only [List.cons_append, List.nil_append] using
+    MCursorEval.bind (MCursorEval.ofBody (CursorEval.read (k := k) arg v)) h₂
+
+/-! #### Small pure helpers for `flush` and `serve_loop` -/
+
+private theorem CursorEval.bind_nil {α β : Type} {b : Body Generated.signature α}
+    {k : α → Body Generated.signature β} {q : Cursor Generated.signature} {a : α} {v : β}
+    (hb : CursorEval b q a) (hk : CursorEval (k a) List.nil v) :
+    CursorEval (b.bind k) q v := by
+  simpa only [List.append_nil] using CursorEval.bind hb hk
+
+private theorem MCursorEval.bind_nil {I : Type} {In Out : I → Type}
+    {bodies : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {α β : Type} {b : MBody Generated.signature I In Out α}
+    {k : α → MBody Generated.signature I In Out β}
+    {q : Cursor Generated.signature} {a : α} {v : β}
+    (hb : MCursorEval bodies b q a) (hk : MCursorEval bodies (k a) List.nil v) :
+    MCursorEval bodies (b.bind k) q v := by
+  simpa only [List.append_nil] using MCursorEval.bind hb hk
+
+private theorem usize_shl_i32_eq (x r : Usize) (s : I32) (hs0 : 0 ≤ s.val)
+    (hs32 : IScalar.toNat s < 32) (hr : x.val * 2 ^ IScalar.toNat s = r.val) (hr32 : r.val < 2 ^ 32) :
+    (x <<< s) = Result.ok r := by
+  change UScalar.shiftLeft_IScalar x s = Result.ok r
+  unfold UScalar.shiftLeft_IScalar UScalar.shiftLeft
+  have hnb : 32 ≤ UScalarTy.Usize.numBits := by
+    rw [UScalarTy.Usize_numBits_eq]
+    rcases System.Platform.numBits_eq with h | h <;> omega
+  rw [ite_eq_left hs0, ite_eq_left (by omega)]
+  congr 1; apply UScalar.eq_of_val_eq
+  change (x.bv <<< IScalar.toNat s).toNat = r.val
+  rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+  change (x.val * 2 ^ IScalar.toNat s) % 2 ^ UScalarTy.Usize.numBits = r.val
+  rw [hr]
+  have hpow : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := Nat.pow_le_pow_right (by omega) hnb
+  exact Nat.mod_eq_of_lt (by omega)
+
+private theorem parse_store_base_bytes_ok : parse.STORE_BASE_BYTES = Result.ok 4194304#usize := by
+  unfold parse.STORE_BASE_BYTES
+  exact usize_shl_i32_eq 4#usize 4194304#usize 20#i32 (by scalar_tac) (by simp) (by simp) (by simp)
+
+private theorem parse_store_bytes_ok : parse.STORE_BYTES = Result.ok 226492416#usize := by
+  unfold parse.STORE_BYTES
+  exact usize_shl_i32_eq 216#usize 226492416#usize 20#i32 (by scalar_tac) (by simp) (by simp) (by simp)
+
+private theorem parse_stack_bytes_ok : parse.STACK_BYTES = Result.ok 1073741824#usize := by
+  unfold parse.STACK_BYTES
+  exact usize_shl_i32_eq 1#usize 1073741824#usize 30#i32 (by scalar_tac) (by simp) (by simp) (by simp)
+
+private theorem range_next_0_1 :
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize { start := 0#usize, «end» := 1#usize } =
+    Result.ok (some 0#usize, { start := 1#usize, «end» := 1#usize }) := by
+  unfold core.iter.range.IteratorRange.next core.iter.range.StepUsize core.iter.range.UScalarStep
+    core.iter.range.UScalarStep.forward_checked core.cmp.PartialOrdUsize core.clone.CloneUsize
+    liftFun2 core.cmp.impls.PartialOrdUsize.lt
+  have hlt : 0#usize < 1#usize := by scalar_tac
+  have hle : (0#usize).val + (1#usize).val ≤ UScalar.max UScalarTy.Usize := by
+    rw [UScalar.max_USize_eq]; scalar_tac
+  simp only [hlt, decide_true, ↓reduceIte, dite_eq_left hle, Bind.bind, bind_ok]
+  congr 3
+
+private theorem range_next_1_1 :
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize { start := 1#usize, «end» := 1#usize } =
+    Result.ok (none, { start := 1#usize, «end» := 1#usize }) := by
+  unfold core.iter.range.IteratorRange.next core.iter.range.StepUsize core.iter.range.UScalarStep
+    core.cmp.PartialOrdUsize core.clone.CloneUsize liftFun2 core.cmp.impls.PartialOrdUsize.lt
+  have hlt : ¬ (1#usize).val < (1#usize).val := by omega
+  simp only [hlt, decide_false, Bool.false_eq_true, ↓reduceIte, Bind.bind, bind_ok]
+
+private theorem iterToList_unfold {T IntoIter : Type} (inst : core.iter.traits.iterator.Iterator IntoIter T)
+    (it : IntoIter) (acc : List T) :
+    alloc.vec.FromIteratorVec.iterToList inst it acc =
+    (do let (opt, it') ← inst.next it
+        match opt with
+        | none => Result.ok acc.reverse
+        | some item => alloc.vec.FromIteratorVec.iterToList inst it' (item :: acc)) := by
+  conv_lhs => rw [alloc.vec.FromIteratorVec.iterToList]
+  rfl
+
+private theorem range_collect_0_1 :
+    core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
+      (core.iter.traits.collect.FromIteratorVec Usize)
+      { start := 0#usize, «end» := 1#usize } =
+    Result.ok (alloc.vec.Vec.from [0#usize] (by scalar_tac)) := by
+  unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+    alloc.vec.FromIteratorVec.from_iter core.iter.traits.collect.IntoIterator.Blanket
+    core.iter.traits.collect.IntoIterator.Blanket.into_iter
+  simp only [bind_ok]
+  rw [iterToList_unfold]
+  simp only [core.iter.traits.iterator.IteratorRange, range_next_0_1, uncurry, Bind.bind, bind_ok]
+  rw [iterToList_unfold]
+  simp only [core.iter.traits.iterator.IteratorRange, range_next_1_1, uncurry, Bind.bind, bind_ok,
+    List.reverse_cons, List.reverse_nil, List.nil_append]
+  rw [dite_eq_left (by simp; scalar_tac)]
+
+private theorem slice_all_true_1 :
+    core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
+      parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
+      ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 0⟩ () =
+    Result.ok (true, ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 1⟩) := by
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
+  rw [StdModel.all.eq_def]
+  have hn0 : core.slice.iter.IteratorSliceIter.next ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 0⟩ =
+      Result.ok (some true, ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 1⟩) := by
+    unfold core.slice.iter.IteratorSliceIter.next; simp [alloc.vec.Vec.deref, Slice.getElem_Nat_eq]
+  have hn1 : core.slice.iter.IteratorSliceIter.next ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 1⟩ =
+      Result.ok (none, ⟨(alloc.vec.Vec.from [true] (by scalar_tac)).deref, 1⟩) := by
+    unfold core.slice.iter.IteratorSliceIter.next; simp [alloc.vec.Vec.deref]
+  simp only [core.iter.traits.iterator.IteratorSliceIter, hn0, uncurry, bind_ok]
+  unfold parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
+    parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool.call_mut
+  simp only [↓reduceIte, uncurry, bind_ok]
+  rw [StdModel.all.eq_def]
+  simp only [hn1, uncurry, bind_ok]
+
+private theorem vec_from_elem_false_1 :
+    alloc.vec.from_elem core.clone.CloneBool false 1#usize =
+    Result.ok (alloc.vec.Vec.from [false] (by scalar_tac)) := by
+  obtain ⟨v, hv, hval, _⟩ := wp_spec_ok (alloc.vec.from_elem_spec core.clone.CloneBool false 1#usize rfl)
+  rw [hv]; congr 1; apply alloc.vec.Vec.ext; simpa using hval
+
+private def witnessBudget : parse.CheckingBudget :=
+  { base := 4194304#usize, max := 226492416#usize, bytes := 4194304#usize, small_streak := 0#u32, large_release := false }
+
+private theorem checkingBudget_new_ok :
+    parse.CheckingBudget.new 4194304#usize 226492416#usize = Result.ok witnessBudget := by
+  unfold parse.CheckingBudget.new witnessBudget
+  simp [core.cmp.impls.OrdUsize.max, lift, bind_ok]
+
+private def witnessBuilder : std.thread.builder.Builder :=
+  { threadName := some "check", stackSize := some 1073741824#usize }
+
+private theorem terms_checkpoint_ok (t : term.Terms)
+    (hpk : t.scope.packed.tail.val = []) (hex : t.scope.extra.tail.val = [])
+    (hla : t.scope.level_args.tail.val = []) (hwm : t.scope.wide_masks.tail.val = [])
+    (hna : t.scope.nats.tail.val = []) (hst : t.scope.strs.tail.val = [])
+    (hul : t.u.levels.tail.val = []) :
+    term.Terms.checkpoint t = Result.ok {
+      storage := {
+        packed := t.scope.packed.base.len,
+        extra := t.scope.extra.base.len,
+        level_args := t.scope.level_args.base.len,
+        wide_masks := t.scope.wide_masks.base.len,
+        nats := t.scope.nats.base.len,
+        strs := t.scope.strs.base.len },
+      levels := t.u.levels.base.len } := by
+  unfold term.Terms.checkpoint scope_backend.Storage.checkpoint
+  rw [arena_len_empty_tail _ hpk, bind_ok, arena_len_empty_tail _ hex, bind_ok,
+    arena_len_empty_tail _ hla, bind_ok, arena_len_empty_tail _ hwm, bind_ok,
+    arena_len_empty_tail _ hna, bind_ok, arena_len_empty_tail _ hst, bind_ok,
+    bind_ok, arena_len_empty_tail _ hul, bind_ok]
+
+/-! #### Worker `serve_loop` 1-iteration cursor evaluation (followed by channel disconnect exit) -/
+
+private theorem serve_loop_cursorEval_one_task
+    (taskRx : std.sync.mpsc.Receiver parse.checkers.Task)
+    (taskTx taskTxClone : std.sync.mpsc.Sender parse.checkers.Task)
+    (resTx : std.sync.mpsc.Sender
+      (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
+        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)))
+    (work : parse.Work)
+    (hshare : work.share = .Whole)
+    (hbudget : work.budget = (4194304#usize, 226492416#usize))
+    (hordLen : (alloc.sync.Arc.deref work.order).len = 1#usize)
+    (cp : term.TermsCheckpoint)
+    (hcp : term.Terms.checkpoint work.terms = Result.ok cp)
+    (r1 : core.result.Result Unit (Usize × error_ast.Error error.Diagnostic))
+    (store1 : nbe.Store)
+    (covered1 : alloc.vec.Vec (Usize × Usize))
+    (prog1 : parse.Progress) :
+    let ws : parse.WorkerState parse.Cursor := {
+      terms := work.terms, store := work.store, ranges := { next := 0#usize, «end» := 1#usize },
+      env := alloc.sync.Arc.deref work.env, jobs := (alloc.sync.Arc.deref work.jobs).deref,
+      order := (alloc.sync.Arc.deref work.order).deref, base := cp }
+    let prog0 : parse.Progress := { «at» := 0#usize, budget := witnessBudget }
+    let workerRes := (r1, store1, prog1.budget.large_release, false, covered1)
+    let idleEmpty : std.sync.poison.mutex.Mutex (alloc.vec.Vec parse.checkers.Thread) :=
+      ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩
+    let idlePushed : std.sync.poison.mutex.MutexGuard (alloc.vec.Vec parse.checkers.Thread) :=
+      ⟨0, alloc.vec.Vec.from [taskTxClone] (by scalar_tac)⟩
+    let q7 : Cursor Generated.signature :=
+      [ ⟨.recv .task, taskRx, .Ok (parse.checkers.Task.Check work resTx), 0⟩,
+        ⟨.catchWorker_parse_worker_entry_0, (ws, prog0, ()), (.Ok (r1, store1, covered1), prog1), 0⟩,
+        ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+        ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+        ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+        ⟨.mutexUnlock .idle, idlePushed, (), 0⟩,
+        ⟨.send .result, (resTx, workerRes), .Ok (), 0⟩ ]
+    CursorEval (threadEntryCode (A := sessionABI) ((taskRx, taskTx), parse.checkers.Checkers.Process)).body
+      (q7 ++ List.cons ⟨.recv .task, taskRx, .Err (), 0⟩ List.nil) () := by
+  intro ws prog0 workerRes idleEmpty idlePushed q7
+  unfold threadEntryCode
+  dsimp only
+  unfold Body.Kernel.parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple.call_once
+    Body.Kernel.parse.checkers.serve Body.Kernel.parse.checkers.serve_loop
+  apply CursorEval.ofMutual; dsimp only
+  have hpush_idle : alloc.vec.Vec.push (alloc.vec.Vec.new parse.checkers.Thread) taskTxClone =
+      Result.ok (alloc.vec.Vec.from [taskTxClone] (by scalar_tac)) := by
+    obtain ⟨v', hv', hval⟩ := wp_spec_ok (alloc.vec.Vec.push_spec (alloc.vec.Vec.new parse.checkers.Thread) taskTxClone
+      (by simp [vec_new_val]; scalar_tac))
+    rw [hv']; congr 1; apply alloc.vec.Vec.ext; simp [hval, vec_new_val]
+  let qDel : Cursor Generated.signature :=
+    [ ⟨.catchWorker_parse_worker_entry_0, (ws, prog0, ()), (.Ok (r1, store1, covered1), prog1), 0⟩,
+      ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+      ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+      ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+      ⟨.mutexUnlock .idle, idlePushed, (), 0⟩,
+      ⟨.send .result, (resTx, workerRes), .Ok (), 0⟩ ]
+  have hq_split : q7 ++ List.cons ⟨.recv .task, taskRx, .Err (), 0⟩ List.nil =
+      ⟨.recv .task, taskRx, .Ok (parse.checkers.Task.Check work resTx), 0⟩ ::
+        (qDel ++ List.cons ⟨.recv .task, taskRx, .Err (), 0⟩ List.nil) := rfl
+  rw [hq_split]
+  apply MCursorEval.bind_read (k := .recv .task) taskRx (.Ok (parse.checkers.Task.Check work resTx))
+  dsimp only
+  apply MCursorEval.bind (a := Sum.inr (taskRx, parse.checkers.Checkers.Process, taskTx))
+  · have hdel : CursorEval (Body.Kernel.parse.checkers.deliver (parse.checkers.Task.Check work resTx)
+        parse.checkers.Checkers.Process taskTx) qDel true := by
+      unfold Body.Kernel.parse.checkers.deliver
+      have hqDel : qDel =
+          (List.cons ⟨.catchWorker_parse_worker_entry_0, (ws, prog0, ()), (.Ok (r1, store1, covered1), prog1), 0⟩ List.nil) ++
+          ((List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩ List.nil) ++
+           [ ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+             ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+             ⟨.mutexUnlock .idle, idlePushed, (), 0⟩,
+             ⟨.send .result, (resTx, workerRes), .Ok (), 0⟩ ]) := rfl
+      rw [hqDel]
+      apply CursorEval.bind (a := (workerRes, true))
+      · unfold Body.Kernel.parse.Work.run
+        rw [hshare]; dsimp only
+        apply CursorEval.bind_lift rfl
+        apply CursorEval.bind_lift rfl
+        apply CursorEval.bind_lift rfl
+        apply CursorEval.bind_lift rfl
+        unfold Body.Kernel.parse.worker_entry.i463611463.LeapRefinement.Host.Generated.Bodies.L037_0
+        rw [hordLen, hbudget]
+        apply CursorEval.bind_lift hcp
+        apply CursorEval.bind_lift checkingBudget_new_ok
+        apply CursorEval.bind_read (k := .catchWorker_parse_worker_entry_0) (ws, prog0, ()) (.Ok (r1, store1, covered1), prog1)
+        exact CursorEval.lift rfl
+      · apply CursorEval.bind (a := { idle := idleEmpty, «name» := none })
+        · unfold Body.Kernel.parse.checkers.Checkers.pool Body.Kernel.parse.checkers.CHECKERS
+            Body.Kernel.parse.checkers.Pool.new
+          apply CursorEval.bind_read (k := .mutexNew .idle) (alloc.vec.Vec.new parse.checkers.Thread) idleEmpty
+          exact CursorEval.lift rfl
+        · unfold Body.Kernel.parse.checkers.send.i462282238.LeapRefinement.Host.Generated.Bodies.L038_0
+          rw [dite_eq_left rfl]
+          have h4 : ([ ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+                       ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+                       ⟨.mutexUnlock .idle, idlePushed, (), 0⟩,
+                       ⟨.send .result, (resTx, workerRes), .Ok (), 0⟩ ] : Cursor Generated.signature) =
+              [ ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+                ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+                ⟨.mutexUnlock .idle, idlePushed, (), 0⟩ ] ++
+              (List.cons ⟨.send .result, (resTx, workerRes), .Ok (), 0⟩ List.nil) := rfl
+          rw [h4]
+          apply CursorEval.bind (a := ())
+          · unfold Body.Kernel.parse.checkers.Pool.impl.idle
+            apply CursorEval.bind_read (k := .mutexLock .idle) idleEmpty (.Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩)
+            apply CursorEval.bind_lift (v := ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩) (by
+              unfold core.result.Result.unwrap_or_else; rfl)
+            apply CursorEval.bind_lift (v := (alloc.vec.Vec.new parse.checkers.Thread, fun v => ({ cell := 0, val := v } : std.sync.poison.mutex.MutexGuard (alloc.vec.Vec parse.checkers.Thread)))) (by unfold std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut; rfl)
+            have h2 : ([ ⟨.senderClone .task, taskTx, taskTxClone, 0⟩,
+                         ⟨.mutexUnlock .idle, idlePushed, (), 0⟩ ] : Cursor Generated.signature) =
+                (List.cons ⟨.senderClone .task, taskTx, taskTxClone, 0⟩ List.nil) ++
+                (List.cons ⟨.mutexUnlock .idle, idlePushed, (), 0⟩ List.nil) := rfl
+            rw [h2]
+            apply CursorEval.bind (a := taskTxClone)
+            · unfold Body.Kernel.parse.checkers.Thread.Insts.CoreCloneClone.clone
+              apply CursorEval.bind_read (k := .senderClone .task) taskTx taskTxClone
+              exact CursorEval.lift rfl
+            · apply CursorEval.bind_lift hpush_idle
+              exact CursorEval.read (k := .mutexUnlock .idle) idlePushed ()
+          · apply CursorEval.bind_read (k := .send .result) (resTx, workerRes) (.Ok ())
+            exact CursorEval.lift rfl
+    apply MCursorEval.bind_nil (MCursorEval.ofBody hdel)
+    exact MCursorEval.lift (v := Sum.inr (taskRx, parse.checkers.Checkers.Process, taskTx)) rfl
+  · dsimp only
+    apply MCursorEval.call
+    apply CursorEval.ofMutual; dsimp only
+    apply MCursorEval.bind_read (k := .recv .task) taskRx (.Err ())
+    apply MCursorEval.bind_lift (v := Sum.inl ()) rfl
+    exact MCursorEval.lift rfl
+
+/-! #### Parametric caller `flush` cursor evaluation (shared between good and bad runs) -/
+
+/-- Evaluates `Body.Kernel.parse.Input.flush` on a 1-job, 1-thread input whose terms and env freeze
+cleanly, for any concrete channel/mutex/spawn replies and worker outcome `workerRes`. -/
+private theorem flush_cursorEval_gen {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (inp : parse.Input) (tyId : U32) (tFrozen : term.Terms)
+    (ht_freeze : QuietEval h tls (Body.Kernel.term.Terms.freeze inp.t) tFrozen)
+    (hpk_t : tFrozen.scope.packed.tail.val = []) (hpk_p : tFrozen.scope.packed.«private» = false) (hpk_l : tFrozen.scope.packed.leases = 0#usize)
+    (hex_t : tFrozen.scope.extra.tail.val = []) (hex_p : tFrozen.scope.extra.«private» = false) (hex_l : tFrozen.scope.extra.leases = 0#usize)
+    (hla_t : tFrozen.scope.level_args.tail.val = []) (hla_p : tFrozen.scope.level_args.«private» = false) (hla_l : tFrozen.scope.level_args.leases = 0#usize)
+    (hwm_t : tFrozen.scope.wide_masks.tail.val = []) (hwm_p : tFrozen.scope.wide_masks.«private» = false) (hwm_l : tFrozen.scope.wide_masks.leases = 0#usize)
+    (hna_t : tFrozen.scope.nats.tail.val = []) (hna_p : tFrozen.scope.nats.«private» = false) (hna_l : tFrozen.scope.nats.leases = 0#usize)
+    (hst_t : tFrozen.scope.strs.tail.val = []) (hst_p : tFrozen.scope.strs.«private» = false) (hst_l : tFrozen.scope.strs.leases = 0#usize)
+    (hfb_t : tFrozen.scope.free_bounds.tail.val = []) (hfb_p : tFrozen.scope.free_bounds.«private» = false) (hfb_l : tFrozen.scope.free_bounds.leases = 0#usize)
+    (hhh_t : tFrozen.scope.hints.heads.tail = emptyHashMap U32 U32) (hhh_p : tFrozen.scope.hints.heads.«private» = false) (hhh_l : tFrozen.scope.hints.heads.leases = 0#usize)
+    (hhp_t : tFrozen.scope.hints.previous.tail = emptyHashMap U32 U32) (hhp_p : tFrozen.scope.hints.previous.«private» = false) (hhp_l : tFrozen.scope.hints.previous.leases = 0#usize)
+    (hfn : tFrozen.scope.free_names.data = emptyHashMap U128 U32)
+    (hul_t : tFrozen.u.levels.tail.val = []) (hul_p : tFrozen.u.levels.«private» = false) (hul_l : tFrozen.u.levels.leases = 0#usize)
+    (hum_t : tFrozen.u.map.tail = emptyHashMap level_ast.Univ U32) (hum_p : tFrozen.u.map.«private» = false) (hum_l : tFrozen.u.map.leases = 0#usize)
+    (hpk_none : tFrozen.scope.hints.packed = none)
+    (job : parse.Job)
+    (hjobs : inp.jobs = alloc.vec.Vec.from [job] (by scalar_tac))
+    (henv : inp.env = env2 tyId)
+    (hthreads : inp.threads = oneThread)
+    (hcheckers : inp.checkers = parse.checkers.Checkers.Process)
+    (hstores : inp.stores = alloc.vec.Vec.new nbe.Store)
+    (hbv : inp.base_verdicts = (nbe.Known.NONE, emptyHashMap U32 Bool))
+    (htf : inp.transaction_failed = false)
+    (hclique : inp.clique = none)
+    (resTx : std.sync.mpsc.Sender
+      (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
+        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)))
+    (resRx : std.sync.mpsc.Receiver
+      (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
+        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)))
+    (taskTx : std.sync.mpsc.Sender parse.checkers.Task)
+    (taskRx : std.sync.mpsc.Receiver parse.checkers.Task)
+    (workerLaneId : Nat) (handleCellId : Nat) :
+    ∃ (qPre : Cursor Generated.signature) (work : parse.Work) (cc : alloc.sync.Arc env.CheckingCache)
+      (envRetired : env.Environment),
+      QuietCursorOK h tls qPre ∧
+      work.share = .Whole ∧
+      work.budget = (4194304#usize, 226492416#usize) ∧
+      work.jobs = alloc.sync.Arc.new (alloc.vec.Vec.from [job] (by scalar_tac)) ∧
+      work.order = alloc.sync.Arc.new (alloc.vec.Vec.from [0#usize] (by scalar_tac)) ∧
+      work.terms.scope.packed.base = tFrozen.scope.packed.base ∧
+      work.terms.scope.packed.tail = alloc.vec.Vec.new scope_backend.PackedNode ∧
+      work.terms.scope.packed.«private» = true ∧
+      work.terms.scope.extra.base = tFrozen.scope.extra.base ∧
+      work.terms.scope.extra.tail = alloc.vec.Vec.new (Std.Array U32 2#usize) ∧
+      work.terms.scope.extra.«private» = true ∧
+      work.terms.scope.level_args.tail = alloc.vec.Vec.new U32 ∧
+      work.terms.scope.wide_masks.tail = alloc.vec.Vec.new U64 ∧
+      work.terms.scope.nats.tail = alloc.vec.Vec.new (alloc.sync.Arc num_bigint.biguint.BigUint) ∧
+      work.terms.scope.strs.tail = alloc.vec.Vec.new (alloc.sync.Arc String) ∧
+      work.terms.scope.free_bounds.tail = alloc.vec.Vec.new (Std.Array U32 2#usize) ∧
+      work.terms.scope.hints.heads.base = tFrozen.scope.hints.heads.base ∧
+      work.terms.scope.hints.heads.tail = emptyHashMap U32 U32 ∧
+      work.terms.scope.hints.heads.«private» = true ∧
+      work.terms.scope.hints.min_id = tFrozen.scope.hints.min_id ∧
+      work.terms.scope.hints.packed = none ∧
+      work.terms.u.levels.base = tFrozen.u.levels.base ∧
+      work.terms.u.levels.tail = alloc.vec.Vec.new level_ast.Univ ∧
+      work.terms.u.map.base = tFrozen.u.map.base ∧
+      work.terms.u.map.tail = emptyHashMap level_ast.Univ U32 ∧
+      work.terms.u.map.«private» = true ∧
+      work.env.checking_cache = some cc ∧
+      work.env.names.base.len = 2#usize ∧
+      work.env.names.tail = alloc.vec.Vec.new (alloc.sync.Arc Str) ∧
+      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
+        (alloc.vec.Vec.deref work.env.names.base.values) 0#usize = Result.ok (some emptyStr) ∧
+      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
+        (alloc.vec.Vec.deref work.env.names.base.values) 1#usize = Result.ok (some strD) ∧
+      StoreInitFields work.store ∧
+      (∀ (r1 : core.result.Result Unit (Usize × error_ast.Error error.Diagnostic))
+         (store1 : nbe.Store) (largeRel : Bool) (covered1 : alloc.vec.Vec (Usize × Usize))
+         (qPost : Cursor Generated.signature)
+         (retFinal : core.result.Result Unit (error_ast.Error error.Diagnostic))
+         (tFinal : term.Terms),
+        let workerRes := (r1, store1, largeRel, false, covered1)
+        let idleEmpty : std.sync.poison.mutex.Mutex (alloc.vec.Vec parse.checkers.Thread) :=
+          ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩
+        let handleM : parse.checkers.Handle _ := ⟨handleCellId, resRx⟩
+        let qDisp : Cursor Generated.signature :=
+          [ ⟨.channelNew .result, (), (resTx, resRx), 0⟩,
+            ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+            ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+            ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
+            ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
+            ⟨.send .task, (taskTx, parse.checkers.Task.Check work resTx), .Ok (), 0⟩,
+            ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+            ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩,
+            ⟨.mutexNew .handle, resRx, handleM, 0⟩ ]
+        let qWait : Cursor Generated.signature :=
+          [ ⟨.mutexIntoInner, handleM, .Ok resRx, 0⟩,
+            ⟨.recv .result, resRx, .Ok workerRes, 0⟩ ]
+        ((r1 = .Ok () ∧ covered1 = alloc.vec.Vec.from [(0#usize, 1#usize)] (by scalar_tac) ∧
+            qPost = [] ∧ retFinal = .Ok () ∧ tFinal = tFrozen) ∨
+         (∃ e : error_ast.Error error.Diagnostic,
+            r1 = .Err (0#usize, e) ∧ covered1 = alloc.vec.Vec.new (Usize × Usize) ∧
+            ∃ e', CursorEval (Body.Kernel.error.ErrorDiagnostic.import e tFrozen) qPost (e', tFinal) ∧
+              retFinal = .Err e')) →
+        ∃ inp' : parse.Input,
+          CursorEval (Body.Kernel.parse.Input.flush inp) (qPre ++ qDisp ++ qWait ++ qPost) (retFinal, inp')) := by
+  obtain ⟨qFreeze, hqFreeze, hcFreeze⟩ := ht_freeze.toCursorEval
+  obtain ⟨envW, snapLease, envL, cc, hsnap, hretireSnap, hcc, hnbLen, hntail, hget0, hget1⟩ :=
+    env_snapshot_and_retire (h := h) (tls := tls) tyId
+  obtain ⟨qSnap, hqSnap, hcSnap⟩ := hsnap.toCursorEval
+  obtain ⟨tLease, tL, hforkT, hretireT⟩ :=
+    terms_fork_and_retire_gen tFrozen hpk_t hpk_p hpk_l hex_t hex_p hex_l hla_t hla_p hla_l
+      hwm_t hwm_p hwm_l hna_t hna_p hna_l hst_t hst_p hst_l hfb_t hfb_p hfb_l
+      hhh_t hhh_p hhh_l hhp_t hhp_p hhp_l hfn hul_t hul_p hul_l hum_t hum_p hum_l hpk_none
+  let tw : term.Terms := {
+    scope := {
+      packed := { base := tFrozen.scope.packed.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      extra := { base := tFrozen.scope.extra.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      level_args := { base := tFrozen.scope.level_args.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      wide_masks := { base := tFrozen.scope.wide_masks.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      nats := { base := tFrozen.scope.nats.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      strs := { base := tFrozen.scope.strs.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      free_bounds := { base := tFrozen.scope.free_bounds.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      free_tail := alloc.vec.Vec.new U32,
+      free_tail_base := core.num.Usize.MAX,
+      hints := {
+        packed := tFrozen.scope.hints.packed,
+        heads := { base := tFrozen.scope.hints.heads.base, tail := emptyHashMap U32 U32, «private» := true, leases := 0#usize },
+        previous := { base := tFrozen.scope.hints.previous.base, tail := emptyHashMap U32 U32, «private» := true, leases := 0#usize },
+        min_id := tFrozen.scope.hints.min_id, «private» := true },
+      free_names := { data := emptyHashMap U128 U32 },
+      subst_cache := emptyCache, abstract_cache := emptyCache, block_cache := emptyCache,
+      values := alloc.vec.Vec.new U32, base_len := tFrozen.scope.packed.base.len },
+    u := {
+      levels := { base := tFrozen.u.levels.base, tail := alloc.vec.Vec.new _, «private» := true, leases := 0#usize },
+      map := { base := tFrozen.u.map.base, tail := emptyHashMap level_ast.Univ U32, «private» := true, leases := 0#usize } },
+    instantiated := emptyHashMap U32 U32,
+    instance_params := alloc.vec.Vec.new U32, instance_levels := alloc.vec.Vec.new U32 }
+  let streamDef : parse.StreamMemo := { param_ok := alloc.vec.Vec.new U16, deps_ok := alloc.vec.Vec.new U64 }
+  let inpMid : parse.Input := { inp with
+    t := tL, env := envL, jobs := alloc.vec.Vec.new parse.Job, stream_memo := streamDef, transaction_failed := true }
+  obtain ⟨s0, hs0_q, hs0_init⟩ := quietEval_pooled_store_empty (h := h) (tls := tls) inpMid hstores hbv
+  obtain ⟨qPool, hqPool, hcPool⟩ := hs0_q.toCursorEval
+  let jobsArc := alloc.sync.Arc.new (alloc.vec.Vec.from [job] (by scalar_tac))
+  let orderArc := alloc.sync.Arc.new (alloc.vec.Vec.from [0#usize] (by scalar_tac))
+  let work : parse.Work := {
+    terms := tw, env := envW, store := s0, jobs := jobsArc, order := orderArc,
+    share := .Whole, budget := (4194304#usize, 226492416#usize) }
+  let envRet : env.Environment := { env2 tyId with
+    names := { base := { values := env1.names.tail, len := 2#usize, flat := none },
+               tail := alloc.vec.Vec.new (alloc.sync.Arc Str), «private» := false, leases := 0#usize },
+    name_keys := { base := { values := env1.name_keys.tail, len := 2#usize, flat := none },
+                   tail := alloc.vec.Vec.new env.NameKey, «private» := false, leases := 0#usize } }
+  refine ⟨qFreeze ++ qSnap ++ qPool, work, cc, envRet, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpk_none, rfl, rfl, rfl, rfl, rfl,
+    hcc, hnbLen, hntail, hget0, hget1, hs0_init, ?_⟩
+  · exact quietCursorOK_append (quietCursorOK_append hqFreeze hqSnap) hqPool
+  · intro r1 store1 largeRel covered1 qPost retFinal tFinal workerRes idleEmpty handleM qDisp qWait hcase
+    let batch : parse.Batch := {
+      snapshot := snapLease, jobs := jobsArc, env := envW, order := orderArc,
+      reordered := false, store_base := 4194304#usize, store_max := 226492416#usize }
+    let dispElem : parse.Dispatched := { handle := handleM, lease := tLease }
+    let dispVec : alloc.vec.Vec parse.Dispatched := alloc.vec.Vec.from [dispElem] (by scalar_tac)
+    -- Step 1: dispatch_batch cursor eval
+    have hdisp : CursorEval
+        (Body.Kernel.parse.Input.dispatch_batch { inp with transaction_failed := true } (4194304#usize, 226492416#usize) false)
+        ((qFreeze ++ qSnap ++ qPool) ++ qDisp)
+        (.Ok (dispVec, batch), inpMid) := by
+      unfold Body.Kernel.parse.Input.dispatch_batch
+      have htake : core.mem.take (alloc.vec.Vec.Insts.CoreDefaultDefault parse.Job) inp.jobs =
+          Result.ok (alloc.vec.Vec.from [job] (by scalar_tac), alloc.vec.Vec.new parse.Job) := by
+        rw [hjobs]; unfold core.mem.take alloc.vec.Vec.Insts.CoreDefaultDefault
+          alloc.vec.Vec.Insts.CoreDefaultDefault.default; simp [core.mem.replace, bind_ok]
+      have hsm : parse.StreamMemo.Insts.CoreDefaultDefault.default = Result.ok streamDef := by
+        unfold parse.StreamMemo.Insts.CoreDefaultDefault.default streamDef
+          alloc.vec.Vec.Insts.CoreDefaultDefault.default; simp [bind_ok]
+      have hlen1 : (alloc.vec.Vec.from [job] (by scalar_tac)).len = 1#usize :=
+        uscalar_eq_of_val (by simp [alloc.vec.Vec.len])
+      have hlt256 : ¬ (1#usize ≥ parse.REORDER_MIN_JOBS) := by
+        unfold parse.REORDER_MIN_JOBS; scalar_tac
+      have hnz : core.num.nonzero.NonZero.get Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner oneThread =
+          Result.ok 1#usize := rfl
+      have hwrk : verified_driver.workers 1#usize 1#usize = Result.ok 1#usize := by
+        unfold verified_driver.workers; rw [ite_eq_right (by scalar_tac)]
+      have hpush_disp : alloc.vec.Vec.push (alloc.vec.Vec.with_capacity parse.Dispatched 1#usize) dispElem =
+          Result.ok dispVec := by
+        obtain ⟨v', hv', hval⟩ := wp_spec_ok (alloc.vec.Vec.push_spec (alloc.vec.Vec.new parse.Dispatched) dispElem
+          (by simp [vec_new_val]; scalar_tac))
+        unfold alloc.vec.Vec.with_capacity
+        rw [hv']; congr 1; apply alloc.vec.Vec.ext; simp [dispVec, hval, vec_new_val]
+      have hpush_none : alloc.vec.Vec.pop alloc.alloc.Global (alloc.vec.Vec.new parse.checkers.Thread) =
+          Result.ok (none, alloc.vec.Vec.new parse.checkers.Thread) := vec_pop_empty
+      have hspawn_str : core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str (toStr "check") =
+          Result.ok "check" := by
+        unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
+          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+        exact stringOfStr_toStr "check" (by
+          have hsz : "check".toByteArray.size = 5 := by decide
+          scalar_tac)
+      -- Checkers.run cursor eval on qDisp
+      have hrun : CursorEval (Body.Kernel.parse.checkers.Checkers.run parse.checkers.Checkers.Process work)
+          qDisp (.Ok handleM) := by
+        unfold Body.Kernel.parse.checkers.Checkers.run
+        let qStart : Cursor Generated.signature :=
+          [ ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+            ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+            ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩,
+            ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
+            ⟨.send .task, (taskTx, parse.checkers.Task.Check work resTx), .Ok (), 0⟩,
+            ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+            ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩ ]
+        have hqD : qDisp =
+            ⟨.channelNew .result, (), (resTx, resRx), 0⟩ ::
+              (qStart ++ (List.cons ⟨.mutexNew .handle, resRx, handleM, 0⟩ List.nil)) := rfl
+        rw [hqD]
+        apply CursorEval.bind_read (k := .channelNew .result) () (resTx, resRx)
+        apply CursorEval.bind (a := .Ok ())
+        · unfold Body.Kernel.parse.checkers.Checkers.start
+          have hqS : qStart =
+              [ ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+                ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+                ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩ ] ++
+              [ ⟨.channelNew .task, (), (taskTx, taskRx), 0⟩,
+                ⟨.send .task, (taskTx, parse.checkers.Task.Check work resTx), .Ok (), 0⟩,
+                ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+                ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩ ] := rfl
+          rw [hqS]
+          apply CursorEval.bind (a := Sum.inl (parse.checkers.Task.Check work resTx))
+          · unfold Body.Kernel.parse.checkers.Checkers.start_loop
+            apply CursorEval.ofMutual; dsimp only
+            have h3 : ([ ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+                         ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+                         ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩ ] : Cursor Generated.signature) =
+                (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩ List.nil) ++
+                [ ⟨.mutexLock .idle, idleEmpty, .Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, 0⟩,
+                  ⟨.mutexUnlock .idle, ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩, (), 0⟩ ] := rfl
+            rw [h3]
+            apply MCursorEval.bind (a := { idle := idleEmpty, «name» := none })
+            · apply MCursorEval.ofBody
+              unfold Body.Kernel.parse.checkers.Checkers.pool Body.Kernel.parse.checkers.CHECKERS
+                Body.Kernel.parse.checkers.Pool.new
+              apply CursorEval.bind_read (k := .mutexNew .idle) (alloc.vec.Vec.new parse.checkers.Thread) idleEmpty
+              exact CursorEval.lift rfl
+            · apply MCursorEval.bind_read (k := .mutexLock .idle) idleEmpty (.Ok ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩)
+              apply MCursorEval.bind_lift (v := ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩) (by
+                unfold core.result.Result.unwrap_or_else; rfl)
+              apply MCursorEval.bind_lift (v := (alloc.vec.Vec.new parse.checkers.Thread, fun v => ({ cell := 0, val := v } : std.sync.poison.mutex.MutexGuard (alloc.vec.Vec parse.checkers.Thread)))) (by unfold std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut; rfl)
+              apply MCursorEval.bind_lift hpush_none
+              apply MCursorEval.bind_read (k := .mutexUnlock .idle) ⟨0, alloc.vec.Vec.new parse.checkers.Thread⟩ ()
+              exact MCursorEval.lift rfl
+          · dsimp only
+            apply CursorEval.bind_read (k := .channelNew .task) () (taskTx, taskRx)
+            apply CursorEval.bind_read (k := .send .task) (taskTx, parse.checkers.Task.Check work resTx) (.Ok ())
+            apply CursorEval.bind_lift (v := parse.checkers.Checkers.Process) (by
+              unfold parse.checkers.Checkers.Insts.CoreCloneClone.clone; rfl)
+            unfold Body.Kernel.parse.checkers.spawn.i1102482382.LeapRefinement.Host.Generated.Bodies.L042_0
+            have h2s : ([ ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩,
+                          ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩ ] : Cursor Generated.signature) =
+                (List.cons ⟨.mutexNew .idle, alloc.vec.Vec.new parse.checkers.Thread, idleEmpty, 0⟩ List.nil) ++
+                (List.cons ⟨.spawn, (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process), .Ok ⟨workerLaneId⟩, 0⟩ List.nil) := rfl
+            rw [h2s]
+            apply CursorEval.bind (a := { idle := idleEmpty, «name» := none })
+            · unfold Body.Kernel.parse.checkers.Checkers.pool Body.Kernel.parse.checkers.CHECKERS
+                Body.Kernel.parse.checkers.Pool.new
+              apply CursorEval.bind_read (k := .mutexNew .idle) (alloc.vec.Vec.new parse.checkers.Thread) idleEmpty
+              exact CursorEval.lift rfl
+            · apply CursorEval.bind_lift (v := (none : Option String)) rfl
+              apply CursorEval.bind_lift (v := "check") (by unfold core.option.Option.unwrap_or_else; exact hspawn_str)
+              apply CursorEval.bind_lift (v := ({ threadName := none, stackSize := none } : std.thread.builder.Builder))
+                (by unfold std.thread.builder.Builder.new; rfl)
+              apply CursorEval.bind_lift (v := ({ threadName := some "check", stackSize := none } : std.thread.builder.Builder))
+                (by unfold std.thread.builder.Builder.name; rfl)
+              apply CursorEval.bind_lift parse_stack_bytes_ok
+              apply CursorEval.bind_lift (v := witnessBuilder)
+                (by unfold std.thread.builder.Builder.stack_size witnessBuilder; rfl)
+              apply CursorEval.bind_read (k := .spawn) (witnessBuilder, (taskRx, taskTx), parse.checkers.Checkers.Process) (.Ok ⟨workerLaneId⟩)
+              exact CursorEval.lift (by
+                unfold core.result.Result.map core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple
+                  core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple.call_once
+                simp [bind_ok])
+        · apply CursorEval.bind_read (k := .mutexNew .handle) resRx handleM
+          exact CursorEval.lift rfl
+      -- Dispatch loop cursor eval
+      have hdloop : CursorEval
+          (Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Generated.Bodies.L044_0
+            { inp with t := tFrozen, env := envL, jobs := alloc.vec.Vec.new parse.Job, stream_memo := streamDef, transaction_failed := true }
+            1#usize (envW, jobsArc, orderArc, 4194304#usize, 226492416#usize))
+          (qPool ++ qDisp) (.Ok dispVec, inpMid) := by
+        unfold Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Generated.Bodies.L044_0
+          Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Generated.Bodies.L044_0
+        apply CursorEval.ofMutual; dsimp only
+        apply MCursorEval.bind_lift range_next_0_1
+        apply MCursorEval.bind_lift hforkT
+        apply MCursorEval.bind (MCursorEval.ofBody hcPool)
+        apply MCursorEval.bind_lift (v := (work, (envW, jobsArc, orderArc, 4194304#usize, 226492416#usize))) (by
+          unfold parse.Input.dispatch_batch.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeTermsStoreWork.call_mut
+          simp only [work, alloc.sync.Arc.clone, lift, bind_ok]; rfl)
+        have hrun' : CursorEval (Body.Kernel.parse.checkers.Checkers.run inpMid.checkers work) qDisp (.Ok handleM) := by
+          change CursorEval (Body.Kernel.parse.checkers.Checkers.run inp.checkers work) qDisp (.Ok handleM)
+          rw [hcheckers]; exact hrun
+        apply MCursorEval.bind_nil (MCursorEval.ofBody hrun')
+        apply MCursorEval.bind_lift hpush_disp
+        apply MCursorEval.call
+        apply CursorEval.ofMutual; dsimp only
+        apply MCursorEval.bind_lift range_next_1_1
+        exact MCursorEval.lift rfl
+      rw [List.append_assoc, List.append_assoc]
+      apply CursorEval.bind hcFreeze
+      apply CursorEval.bind_lift htake
+      apply CursorEval.bind_lift (v := jobsArc) rfl
+      apply CursorEval.bind_lift hsm
+      apply CursorEval.bind_lift (v := alloc.vec.Vec.from [job] (by scalar_tac)) rfl
+      rw [hlen1, dite_eq_right hlt256]
+      apply CursorEval.bind_lift (v := (alloc.vec.Vec.new parse.Job, alloc.vec.Vec.from [0#usize] (by scalar_tac))) (by
+        dsimp only [jobsArc, alloc.sync.Arc.deref, alloc.sync.Arc.new, lift]
+        rw [bind_ok, hlen1, range_collect_0_1, bind_ok])
+      apply CursorEval.bind_lift (v := orderArc) rfl
+      apply CursorEval.bind (by rw [henv]; exact hcSnap)
+      apply CursorEval.bind_lift (v := jobsArc) rfl
+      apply CursorEval.bind_lift (v := orderArc) rfl
+      apply CursorEval.bind_lift (by rw [hthreads]; exact hnz)
+      apply CursorEval.bind_lift (v := alloc.vec.Vec.from [job] (by scalar_tac)) rfl
+      apply CursorEval.bind_lift (by rw [hlen1]; exact hwrk)
+      apply CursorEval.bind_lift (v := alloc.vec.Vec.from [0#usize] (by scalar_tac)) rfl
+      rw [dite_eq_left rfl]
+      apply CursorEval.bind_nil (a := (inpMid, core.result.Result.Ok dispVec))
+      · apply CursorEval.bind_nil hdloop
+        exact CursorEval.lift rfl
+      · exact CursorEval.lift (by
+          have hdec : decide (1#usize ≥ parse.REORDER_MIN_JOBS) = false := decide_eq_false hlt256
+          dsimp only [batch, uncurry]; rw [hdec])
+    -- Step 2: settle_batch cursor eval
+    have hstores_push : alloc.vec.Vec.push (alloc.vec.Vec.new nbe.Store) store1 =
+        Result.ok (alloc.vec.Vec.from [store1] (by scalar_tac)) := by
+      obtain ⟨v', hv', hval⟩ := wp_spec_ok (alloc.vec.Vec.push_spec (alloc.vec.Vec.new nbe.Store) store1
+        (by simp [vec_new_val]; scalar_tac))
+      rw [hv']; congr 1; apply alloc.vec.Vec.ext; simp [hval, vec_new_val]
+    have hwait_body : CursorEval
+        (Body.Kernel.parse.checkers.Handle.wait.i2103823104.LeapRefinement.Host.Generated.Bodies.L000_5 handleM)
+        qWait (.Ok workerRes) := by
+      unfold Body.Kernel.parse.checkers.Handle.wait.i2103823104.LeapRefinement.Host.Generated.Bodies.L000_5
+      apply CursorEval.bind_read (k := .mutexIntoInner) handleM (.Ok resRx)
+      apply CursorEval.bind_lift (v := resRx) (by unfold core.result.Result.unwrap_or_else; rfl)
+      exact CursorEval.read (k := .recv .result) resRx (.Ok workerRes)
+    have hdisp_iter0 : alloc.vec.into_iter.IteratorIntoIter.next (dispVec : alloc.vec.into_iter.IntoIter parse.Dispatched) =
+        Result.ok (some dispElem, alloc.vec.Vec.new parse.Dispatched) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next; rfl
+    have hdisp_iter1 : alloc.vec.into_iter.IteratorIntoIter.next (alloc.vec.Vec.new parse.Dispatched : alloc.vec.into_iter.IntoIter parse.Dispatched) =
+        Result.ok (none, alloc.vec.Vec.new parse.Dispatched) := by
+      unfold alloc.vec.into_iter.IteratorIntoIter.next; rfl
+    have hadd01 : Usize.wrapping_add 0#usize 1#usize = 1#usize :=
+      usize_wrapping_add_eq (a := 0#usize) (b := 1#usize) (c := 1#usize) (by scalar_tac)
+    have hadd00 : Usize.wrapping_add 0#usize 0#usize = 0#usize :=
+      usize_wrapping_add_eq (a := 0#usize) (b := 0#usize) (c := 0#usize) (by scalar_tac)
+    let inpSettled : parse.Input := { inpMid with
+      t := tFrozen, large_checking_release := inpMid.large_checking_release || largeRel,
+      stores := alloc.vec.Vec.from [store1] (by scalar_tac) }
+    have hrel_batch : inpSettled.release_batch batch = Result.ok { inpSettled with env := envRet } := by
+      unfold parse.Input.release_batch core.mem.drop
+      simp only [inpSettled, inpMid, batch, hretireSnap, Bind.bind, bind_ok]; rfl
+    have hsettle : CursorEval (Body.Kernel.parse.Input.settle_batch inpMid dispVec batch) (qWait ++ qPost)
+        (retFinal, { inpSettled with env := envRet, t := tFinal }) := by
+      unfold Body.Kernel.parse.Input.settle_batch
+      have hlen1 : (alloc.vec.Vec.from [job] (by scalar_tac)).len = 1#usize :=
+        uscalar_eq_of_val (by simp [alloc.vec.Vec.len])
+      apply CursorEval.bind_lift (v := alloc.vec.Vec.from [job] (by scalar_tac)) rfl
+      apply CursorEval.bind_lift (by rw [hlen1]; exact vec_from_elem_false_1)
+      apply CursorEval.bind_lift (v := dispVec) (by unfold alloc.vec.IntoIteratorVec.into_iter; rfl)
+      rcases hcase with ⟨rfl, rfl, rfl, rfl, rfl⟩ | ⟨e, rfl, rfl, e', himport, rfl⟩
+      · -- Good branch: r1 = .Ok (), covered1 = [(0, 1)], qPost = []
+        have hsloop : CursorEval
+            (Body.Kernel.parse.Input.settle_batch_loop dispVec inpMid batch
+              (alloc.vec.Vec.from [false] (by scalar_tac)) 0#usize true none none)
+            qWait
+            (inpSettled, alloc.vec.Vec.from [true] (by scalar_tac), 1#usize, true, none, none) := by
+          unfold Body.Kernel.parse.Input.settle_batch_loop
+          apply CursorEval.ofMutual; dsimp only
+          apply MCursorEval.bind_lift hdisp_iter0
+          apply MCursorEval.bind_nil (MCursorEval.ofBody hwait_body)
+          apply MCursorEval.bind_lift (v := some workerRes) (by unfold core.result.Result.ok; rfl)
+          apply MCursorEval.bind_lift hretireT
+          apply MCursorEval.bind_lift (v := (none, some store1, largeRel, false, alloc.vec.Vec.from [(0#usize, 1#usize)] (by scalar_tac))) (by
+            unfold workerRes parse.settle_worker_outcome core.result.Result.err; simp [bind_ok])
+          apply MCursorEval.bind_lift (by change alloc.vec.Vec.push inp.stores store1 = _; rw [hstores]; exact hstores_push)
+          apply MCursorEval.bind_lift (v := (none, none)) rfl
+          apply MCursorEval.bind_lift rfl
+          apply MCursorEval.bind_lift rfl
+          apply MCursorEval.bind_lift covered_indices_one
+          apply MCursorEval.bind_lift (v := 1#usize) (by rw [hadd01]; rfl)
+          apply MCursorEval.call
+          apply CursorEval.ofMutual; dsimp only
+          apply MCursorEval.bind_lift hdisp_iter1
+          exact MCursorEval.lift rfl
+        apply CursorEval.bind hsloop
+        dsimp only
+        rw [dite_eq_left rfl, hlen1, dite_eq_left rfl]
+        apply CursorEval.bind_lift (v := ({ slice := (alloc.vec.Vec.from [true] (by scalar_tac)).deref, i := 0 } : core.slice.iter.Iter Bool)) rfl
+        apply CursorEval.bind_lift slice_all_true_1
+        rw [dite_eq_left rfl]
+        apply CursorEval.bind_lift hrel_batch
+        apply CursorEval.bind_nil (a := (core.result.Result.Ok (), tFinal))
+        · unfold Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Generated.Bodies.L039_0
+          apply CursorEval.bind_lift rfl
+          exact CursorEval.lift rfl
+        · exact CursorEval.lift rfl
+      · -- Bad branch: r1 = .Err (0, e), covered1 = [], qPost from ErrorDiagnostic.import
+        have hsloop : CursorEval
+            (Body.Kernel.parse.Input.settle_batch_loop dispVec inpMid batch
+              (alloc.vec.Vec.from [false] (by scalar_tac)) 0#usize true none none)
+            qWait
+            (inpSettled, alloc.vec.Vec.from [false] (by scalar_tac), 0#usize, true, some (0#usize, e), none) := by
+          unfold Body.Kernel.parse.Input.settle_batch_loop
+          apply CursorEval.ofMutual; dsimp only
+          apply MCursorEval.bind_lift hdisp_iter0
+          apply MCursorEval.bind_nil (MCursorEval.ofBody hwait_body)
+          apply MCursorEval.bind_lift (v := some workerRes) (by unfold core.result.Result.ok; rfl)
+          apply MCursorEval.bind_lift hretireT
+          apply MCursorEval.bind_lift (v := (some (0#usize, e), some store1, largeRel, false, alloc.vec.Vec.new (Usize × Usize))) (by
+            unfold workerRes parse.settle_worker_outcome core.result.Result.err; simp [bind_ok])
+          apply MCursorEval.bind_lift (by change alloc.vec.Vec.push inp.stores store1 = _; rw [hstores]; exact hstores_push)
+          apply MCursorEval.bind_lift (v := (some (0#usize, e), none)) (by
+            unfold parse.keep_earliest core.option.Option.as_ref core.option.Option.is_none_or; simp [bind_ok])
+          apply MCursorEval.bind_lift rfl
+          apply MCursorEval.bind_lift rfl
+          apply MCursorEval.bind_lift covered_indices_empty
+          apply MCursorEval.bind_lift (v := 0#usize) (by rw [hadd00]; rfl)
+          apply MCursorEval.call
+          apply CursorEval.ofMutual; dsimp only
+          apply MCursorEval.bind_lift hdisp_iter1
+          exact MCursorEval.lift rfl
+        apply CursorEval.bind hsloop
+        dsimp only
+        rw [dite_eq_right (by change ¬ false = true; decide)]
+        apply CursorEval.bind_lift hrel_batch
+        have hme : CursorEval
+            (Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Generated.Bodies.L039_0
+              (.Err e) tFrozen) qPost (.Err e', tFinal) := by
+          unfold Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Generated.Bodies.L039_0
+          have hc1 : CursorEval
+              (Body.Kernel.parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once tFrozen e)
+              qPost (e', tFinal) := by
+            unfold Body.Kernel.parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+            apply CursorEval.bind_nil himport
+            exact CursorEval.lift rfl
+          apply CursorEval.bind_nil (a := (core.result.Result.Err e', false, tFinal))
+          · apply CursorEval.bind_nil hc1
+            exact CursorEval.lift rfl
+          · exact CursorEval.lift rfl
+        apply CursorEval.bind_nil hme
+        exact CursorEval.lift rfl
+    -- Step 3: assemble flush_with_order -> check_queued_with_order -> guarded -> and_then -> transaction_result
+    let inpAfterGuarded : parse.Input := { inpSettled with env := envRet, t := tFinal, transaction_failed := false }
+    let inpFinal : parse.Input := match retFinal with
+      | .Ok () => inpAfterGuarded
+      | .Err _ => { inpAfterGuarded with transaction_failed := true }
+    refine ⟨inpFinal, ?_⟩
+    unfold Body.Kernel.parse.Input.flush Body.Kernel.parse.Input.flush_with_order
+    have htr : parse.transaction.Input.transaction_ready inp = Result.ok (.Ok ()) := by
+      unfold parse.transaction.Input.transaction_ready; rw [htf]; simp
+    have hne_jobs : alloc.vec.Vec.is_empty alloc.alloc.Global inp.jobs = Result.ok false := by
+      rw [hjobs]; exact vec_is_empty_of_cons _ rfl
+    have hres_eq : parse.transaction.Input.transaction_result inpAfterGuarded retFinal = Result.ok (retFinal, inpFinal) := by
+      unfold parse.transaction.Input.transaction_result core.result.Result.is_err
+      cases retFinal <;> simp [inpFinal]
+    have hq_reassoc : qFreeze ++ qSnap ++ qPool ++ qDisp ++ qWait ++ qPost =
+        (((qFreeze ++ qSnap ++ qPool) ++ qDisp) ++ (qWait ++ qPost)) ++ List.nil := by
+      simp [List.append_assoc]
+    rw [hq_reassoc]
+    apply CursorEval.bind_lift htr
+    apply CursorEval.bind_lift parse_store_base_bytes_ok
+    apply CursorEval.bind_lift parse_store_bytes_ok
+    apply CursorEval.bind (a := (retFinal, inpAfterGuarded))
+    · unfold Body.Kernel.parse.Input.check_queued_with_order
+      apply CursorEval.bind_lift hne_jobs
+      rw [dite_eq_right (by decide)]
+      unfold Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Generated.Bodies.L046_0
+        Body.Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once
+      have hrep : core.mem.replace inp.transaction_failed true = (false, true) := by rw [htf]; rfl
+      rw [hrep]; dsimp only
+      have hds : CursorEval
+          ((Body.Kernel.parse.Input.dispatch_batch { inp with transaction_failed := true } (4194304#usize, 226492416#usize) false).bind
+            fun a => core.result.Result.casesOn a.1
+              (fun a_1 => Body.Kernel.parse.Input.settle_batch a.2 a_1.1 a_1.2)
+              (fun a_1 => Body.lift (Result.ok (.Err a_1, a.2))))
+          (((qFreeze ++ qSnap ++ qPool) ++ qDisp) ++ (qWait ++ qPost))
+          (retFinal, { inpSettled with env := envRet, t := tFinal }) :=
+        CursorEval.bind hdisp hsettle
+      apply CursorEval.bind_nil hds
+      exact CursorEval.lift rfl
+    · have hand : CursorEval
+          (Body.Kernel.core.result.Result.and_then.i3263203804.LeapRefinement.Host.Generated.Bodies.L047_0
+            retFinal inpAfterGuarded) List.nil retFinal := by
+        unfold Body.Kernel.core.result.Result.and_then.i3263203804.LeapRefinement.Host.Generated.Bodies.L047_0
+        cases retFinal with
+        | Ok u =>
+          cases u
+          have hcc_body : CursorEval
+              (Body.Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+                inpAfterGuarded ()) List.nil (.Ok ()) := by
+            unfold Body.Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+              Body.Kernel.parse.Input.clique_complete
+            dsimp only [inpAfterGuarded, inpSettled, inpMid]
+            rw [hclique]
+            exact CursorEval.lift rfl
+          apply CursorEval.bind_nil (a := (core.result.Result.Ok (), false))
+          · apply CursorEval.bind_nil hcc_body
+            exact CursorEval.lift rfl
+          · exact CursorEval.lift rfl
+        | Err e =>
+          apply CursorEval.bind_lift rfl
+          exact CursorEval.lift rfl
+      apply CursorEval.bind_nil hand
+      exact CursorEval.lift hres_eq
 
 theorem step_flush_good {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : CallerSerial b pref σ) {dep : node_memo.NodeMemo Bool}
