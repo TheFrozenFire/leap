@@ -50,6 +50,8 @@ Every semantic guarantee about imported declarations therefore comes from the ea
    - The worker maps its provenance to `Source` or `StandIn` in `elab/src/kernel/worker.rs`. The reader must also handle `Provenance::StockBootstrap` and `Group::BootstrapInductive` on arbitrary bytes. An ordinary checked unsafe inductive is installed as `Kind::Inductive` (`inductive.rs:1453–1468`).
    - `Input::install` captures the spelling context before insertion, validates the signature and records the declaring limits with a queued job (`parse.rs:1818–1827`). `Store::for_context` resets a store tagged with a different generation and filters native verdicts against the known names (`nbe.rs:878–885`).
 
+8. **Source boundary for the DAG statement.** Before the M6 milestone audit, Wave 1 separates the statement of `kernel_sound_dag` from its proof. Put `DagWiring`, `ReliedWrite`, `ExecToConcurrentM6`, `RunsM6`, `KernelSoundDagConclusion` and the statement definitions they use in the DAG modules into files a reader can review without traversing the simulation proofs. Check the same source boundary as for the session theorem, including the reviewed imports, declarations, file hashes and forwarding proof. Keep the session check intact.
+
 ---
 
 ## 1. Call alphabet and release coverage
