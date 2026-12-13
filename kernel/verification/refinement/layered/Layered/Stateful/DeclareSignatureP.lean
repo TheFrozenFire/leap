@@ -184,43 +184,54 @@ theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.
 private def withBudget (ck : check.Checker) (budget : limits.Budget) : check.Checker :=
   { ck with en := { ck.en with budget } }
 
-/-- Replay signature comparison under the budget used by the source checker. -/
-theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : Str} {u ty : U32}
+private theorem check_signature_for_budget_of_expected_post {ck : check.Checker} {nm : Str} {u ty : U32}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    (post : check.Checker → Prop)
     (expectedSrc : ∀ {q rest : Cursor pureSignature} {r : core.result.Result U32
         (error_ast.Error error.Diagnostic)} {next : check.Checker},
       AllReplies (LegalReply pureSessionProgram.closures o) q →
       (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
         (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok ((r, next), rest) →
       builtins.expected_type (withBudget ck budget) nm u = Result.ok (r, withBudget next budget) ∧
-        (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
+        (∀ e, r = .Ok e → TermStoreWF next.en.t.scope) ∧ post next)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.builtins.check_signature ck nm u ty).eval
       (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = Result.ok (out, rest)) :
-    builtins.check_signature (withBudget ck budget) nm u ty = Result.ok (out.1, withBudget out.2 budget) := by
+    builtins.check_signature (withBudget ck budget) nm u ty = Result.ok (out.1, withBudget out.2 budget) ∧
+      post out.2 := by
   rw [Twin.Body.Kernel.builtins.check_signature.eq_body] at run
   rw [builtins.check_signature.eq_def]
   obtain ⟨⟨expected, next⟩, _, expectedRun, run⟩ := body_bind_ok run
-  obtain ⟨expectedEq, wf⟩ := expectedSrc legal expectedRun
+  obtain ⟨expectedEq, wf, resultPost⟩ := expectedSrc legal expectedRun
   rw [expectedEq, bind_ok]
   cases expected with
   | Err err =>
     cases Result.ok_injective (body_lift_ok run).1
-    rfl
+    exact ⟨rfl, resultPost⟩
   | Ok e =>
     obtain ⟨_, pre⟩ := body_prefix _ _ expectedRun
     dsimp only at run ⊢
     obtain ⟨same, _, comparison, run⟩ := body_bind_ok run
-    change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = _
-    have arenas := wf e rfl
-    rw [term.Terms.same_structure_src arenas.packed arenas.extra arenas.level_args arenas.nats arenas.strs
-      (allReplies_suffix (pre ▸ legal)) comparison, bind_ok]
-    have applied := congrArg (fun x : Result _ =>
-      Aeneas.Std.bind x (fun p => Result.ok (p.1, withBudget p.2 budget))) (body_lift_ok run).1
-    by_cases identical : same = true
-    · simpa only [ite_eq_left identical, bind_ok] using applied
-    · simpa only [ite_eq_right identical, Aeneas.Std.bind_assoc, bind_ok] using applied
+    refine ⟨?_, ?_⟩
+    · change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = _
+      have arenas := wf e rfl
+      rw [term.Terms.same_structure_src arenas.packed arenas.extra arenas.level_args arenas.nats arenas.strs
+        (allReplies_suffix (pre ▸ legal)) comparison, bind_ok]
+      have applied := congrArg (fun x : Result _ =>
+        Aeneas.Std.bind x (fun p => Result.ok (p.1, withBudget p.2 budget))) (body_lift_ok run).1
+      by_cases identical : same = true
+      · simpa only [ite_eq_left identical, bind_ok] using applied
+      · simpa only [ite_eq_right identical, Aeneas.Std.bind_assoc, bind_ok] using applied
+    · have finish := (body_lift_ok run).1
+      by_cases identical : same = true
+      · rw [ite_eq_left identical] at finish
+        cases Result.ok_injective finish
+        exact resultPost
+      · rw [ite_eq_right identical] at finish
+        unwind finish
+        cases Result.ok_injective finish
+        exact resultPost
 
 theorem term.Terms.Insts.CoreDefaultDefault.default_src {o : Option InputId}
     {out : term.Terms} {q rest : Cursor pureSignature}
@@ -774,11 +785,11 @@ theorem builtins.validate_axiom_unpacked_src {t : term.Terms} {ev : env.Environm
     builtins.validate t ev ctx row = Result.ok out := by
   refine builtins.validate_axiom_of_signature_src isAxiom names unpackedNames pre ?_ legal run
   intro ck nm u out q rest shape wf sameEnv legal signature
-  refine check_signature_for_budget_of_expected_src (budget := sourceBudget) ?_ legal signature
+  refine (check_signature_for_budget_of_expected_post (budget := sourceBudget) (fun _ => True) ?_ legal signature).1
   intro q rest r next legal expected
   have ⟨eq, post⟩ := expected_reserved_axiom_src (budget := sourceBudget) shape TermReplayOK.abstract_free_src
     (sameEnv.symm ▸ names) (sameEnv.symm ▸ unpackedNames) (sameEnv.symm ▸ unpackedDecls) wf legal expected
-  exact ⟨eq, fun _ _ => post.phys.store.terms.store⟩
+  exact ⟨eq, fun _ _ => post.phys.store.terms.store, trivial⟩
 
 
 section MappedInductiveSignature
@@ -1049,10 +1060,17 @@ local macro "expectPackageShape" : tactic => `(tactic| (
       | dsimp only at run ⊢
 ))
 
+private theorem validation_bind_post {α β : Type} {x : Result α} {y : α}
+    {f : α → Result β} {out : β} {P : Prop}
+    (first : x = .ok y) (next : f y = .ok out ∧ P) : (Aeneas.Std.bind x f) = .ok out ∧ P := by
+  rw [first, bind_ok]
+  exact next
+
 set_option maxHeartbeats 8000000 in
+-- Replay each reserved shape and track the backing of the returned universe map.
 set_option pp.maxSteps 500 in
-/-- Replay validation of a non-axiom row with guarded reads of the mapped store. -/
-theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environment}
+/-- Replay mapped validation and keep the backing of the universe map for the next declaration. -/
+theorem builtins.validate_inductive_flat_run {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (kind : row.kind ≠ .Axiom)
@@ -1065,7 +1083,7 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
       (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
-    builtins.validate t ev ctx row = Result.ok out := by
+    builtins.validate t ev ctx row = Result.ok out ∧ Layered.Nbe.LevelMapFlatOK out.2.u := by
   rw [Twin.Body.Kernel.builtins.validate.eq_body] at run
   rw [builtins.validate.eq_def]
   obtain ⟨pool, getNames, run⟩ := body_bind_lift_ok run
@@ -1087,36 +1105,71 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
   obtain ⟨route, fromShape, run⟩ := body_bind_lift_ok run
   rw [fromShape, bind_ok]
   cases route with
-  | inr _ => exact (body_lift_ok run).1
+  | inr fallback =>
+    have returned := (body_lift_ok run).1
+    refine ⟨returned, ?_⟩
+    cases Result.ok_injective returned
+    unwind fromShape
+    all_goals first
+      | exact (congrArg (fun p : ReservedVerdict × term.Terms => p.2.u)
+          (Sum.inr.inj (Result.ok_injective fromShape))) ▸ levelMap
+      | cases Result.ok_injective fromShape
   | inl shape =>
     dsimp only at run ⊢
     by_cases unsafeFlag : row.unsafe_ = true
     · rw [ite_eq_left unsafeFlag]
-      exact (body_lift_ok ((body_dite_pos unsafeFlag).symm.trans run)).1
+      have returned := (body_lift_ok ((body_dite_pos unsafeFlag).symm.trans run)).1
+      refine ⟨returned, ?_⟩
+      unwind returned
+      cases Result.ok_injective returned
+      exact levelMap
     rw [ite_eq_right unsafeFlag]
     replace run := (body_dite_neg unsafeFlag).symm.trans run
     by_cases partialFlag : row.partial = true
     · rw [ite_eq_left partialFlag]
-      exact (body_lift_ok ((body_dite_pos partialFlag).symm.trans run)).1
+      have returned := (body_lift_ok ((body_dite_pos partialFlag).symm.trans run)).1
+      refine ⟨returned, ?_⟩
+      unwind returned
+      cases Result.ok_injective returned
+      exact levelMap
     rw [ite_eq_right partialFlag]
     replace run := (body_dite_neg partialFlag).symm.trans run
     cases shape with
-    | none => exact (body_lift_ok run).1
+    | none =>
+      have returned := (body_lift_ok run).1
+      refine ⟨returned, ?_⟩
+      unwind returned
+      all_goals
+        cases Result.ok_injective returned
+        all_goals exact levelMap
     | some shape =>
       obtain ⟨arity, shape⟩ := shape
       simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
       by_cases arityMismatch : (row.params.len != arity) = true
       · erw [ite_eq_left arityMismatch]
-        exact (body_lift_ok ((body_dite_pos arityMismatch).symm.trans run)).1
+        have returned := (body_lift_ok ((body_dite_pos arityMismatch).symm.trans run)).1
+        refine ⟨returned, ?_⟩
+        unwind returned
+        cases Result.ok_injective returned
+        exact levelMap
       erw [ite_eq_right arityMismatch]
       replace run := (body_dite_neg arityMismatch).symm.trans run
       obtain ⟨step, _, shapeMatch, run⟩ := body_bind_ok run
       suffices shapeSource : _ = Result.ok step by
-        refine (bind_ok_of shapeSource).trans ?_
+        refine validation_bind_post shapeSource ?_
         obtain ⟨_, front⟩ := body_prefix _ _ shapeMatch
         replace legal := allReplies_suffix (front ▸ legal)
         cases step with
-        | inr _ => exact (body_lift_ok run).1
+        | inr fallback =>
+          have returned := (body_lift_ok run).1
+          refine ⟨returned, ?_⟩
+          cases Result.ok_injective returned
+          cases shape <;> cases hKind : row.kind <;> dsimp only at shapeSource
+          all_goals
+            unwind shapeSource
+            all_goals
+              cases Result.ok_injective shapeSource
+              all_goals exact levelMap
         | inl _ =>
           have nonAxiom : shape ≠ .Axiom := by
             intro h
@@ -1127,10 +1180,12 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
               unwind shapeSource
               cases Result.ok_injective shapeSource
           have shapeMain : builtins.ReservedInductiveName nm := by
-            apply reserved_inductive_name_of_shape (shape := shape) (arity := arity) _ nonAxiom
+            refine reserved_inductive_name_of_shape (shape := shape) (arity := arity) ?_ nonAxiom
             have eq : shapeFound = some (arity, shape) := by
               unwind fromShape
-              all_goals cases Result.ok_injective fromShape <;> rfl
+              all_goals first
+                | exact Sum.inl.inj (Result.ok_injective fromShape)
+                | cases Result.ok_injective fromShape
             exact shapeRun.trans (congrArg Result.ok eq)
           obtain ⟨⟨t', u⟩, _, build, run⟩ := body_bind_ok run
           have ⟨universeSource, scope, nextLevels, nextMap⟩ :
@@ -1165,7 +1220,7 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
               Result.ok (base, spare) := by
             unfold core.mem.take
             exact (bind_ok_of (term.Terms.Insts.CoreDefaultDefault.default_src legal reset)).trans times
-          refine (bind_ok_of takeSource).trans ?_
+          refine validation_bind_post takeSource ?_
           have baseEq : base = t' := (Prod.mk.inj (Result.ok_injective times)).1.symm
           subst base
           simp only [Aeneas.Std.uncurry_apply_pair]
@@ -1193,22 +1248,42 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
               hints'.heads, hints'.previous, initialEnv.symm ▸ names, initialEnv.symm ▸ declMap,
               initialEnv.symm ▸ nameMap, initialUniverses.symm ▸ (Layered.Nbe.Physical.store_default_levels store).mem,
               initialUniverses.symm ▸ (Layered.Nbe.store_default_spec store).1.clearable.uFlat⟩
-          have signature :=
-            check_signature_for_budget_of_expected_src (budget := sourceBudget) (fun legal expected => by
+          obtain ⟨signature, checkedMap⟩ :=
+            check_signature_for_budget_of_expected_post (budget := sourceBudget)
+              (fun next => Layered.Nbe.LevelMapFlatOK next.en.t.u) (fun legal expected => by
               obtain ⟨eq, post, _⟩ := builtins.expected_type_inductive_flat_src
                 (budget := sourceBudget) shapeMain wf (initialTerms.symm ▸ nextLevels) legal expected
-              exact ⟨eq, fun _ _ => post.storeWF⟩) legal signatureRun
+              exact ⟨eq, fun _ _ => post.storeWF, post.termLevelMapFlat⟩) legal signatureRun
           rw [signature, bind_ok]
           simp only [Aeneas.Std.uncurry_apply_pair, check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok]
           have returned := (body_lift_ok run).1
           change Aeneas.Std.bind (checked.into_parts) (fun p => Result.ok (verdict, p.1)) = _ at returned
           rw [check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok] at returned
-          exact returned
+          refine ⟨returned, ?_⟩
+          cases Result.ok_injective returned
+          exact checkedMap
 
       clear run
       revert shapeMatch
       cases shape <;> cases hKind : row.kind <;> intro run <;> dsimp only at run ⊢
-      all_goals first | exact (kind hKind).elim | exact (kind rfl).elim | expectPackageShape
+      all_goals first | exact (kind hKind).elim | expectPackageShape
+
+/-- Replay validation of a non-axiom row with guarded reads of the mapped store. -/
+theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (kind : row.kind ≠ .Axiom)
+    (names : ArenaWF ev.names) (nameMap : NameMapFlatOK ev)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (terms : TermStoreWF t.scope) (levels : LevelArenaWF t.u.levels)
+    (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
+    (hints : HintBasesFlatOK t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
+      (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
+    builtins.validate t ev ctx row = Result.ok out :=
+  (builtins.validate_inductive_flat_run kind names nameMap declMap terms levels levelMap hints legal run).1
 
 end MappedInductiveSignature
 
