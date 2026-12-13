@@ -5207,7 +5207,8 @@ private theorem rulePreserveTypesLoopBacking' {it : core.slice.iter.Iter env.Rul
     TermsBackingKept ck.en.t (ruleTypesOutTerms out) :=
   rulePreserveTypesLoopBacking app it ck out h
 
-private theorem ruleParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
+/-- Allocating parameter levels preserves the backing of the term store. -/
+theorem termsParamLevelsBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
     (h : term.Terms.param_levels t ps = .ok out) : TermsBackingKept t out.2 := by
   have go : ∀ it u acc out, term.Universes.param_levels_loop it u acc = .ok out →
       UniverseBacking u.levels u.map out.2.levels out.2.map := by
@@ -5236,7 +5237,7 @@ theorem recursorRulesPreserveTypesBacking {ck : check.Checker} {d : env.Decl}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (h : inductive.recursor_rules_preserve_types ck d = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
   unfold inductive.recursor_rules_preserve_types at h
-  unwind h using [ruleParamLevelsBacking, ruleInferSortBacking, rulePreserveTypesTelescopeBacking,
+  unwind h using [termsParamLevelsBacking, ruleInferSortBacking, rulePreserveTypesTelescopeBacking,
     rulePiBacking, rulePreserveTypesLoopBacking']
   all_goals try simp only [ruleTypesOutTerms] at *
   all_goals first | exact (fail_not_ok h).elim | query_backing_return h
@@ -5346,6 +5347,41 @@ private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Opt
     obtain ⟨⟨_, _⟩, add, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact first.trans (queryCheckerLocalBacking add)
+
+private theorem paramLocalsLoopBacking :
+    ∀ iter ck ty params out, inductive.param_locals_loop iter ck ty params = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.param_locals_loop
+  intro loop ih iter ck ty params out run
+  obtain ⟨⟨next, _⟩, _, run⟩ := bind_eq_ok run
+  cases next with
+  | none => cases Result.ok_injective run; simp [TermsBackingKept]
+  | some _ =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨view, _, run⟩ := bind_eq_ok run
+    cases view with
+    | Pi _ _ =>
+      obtain ⟨⟨_, mid⟩, strip, run⟩ := bind_eq_ok run
+      obtain ⟨⟨verdict, checked⟩, localRun, run⟩ := bind_eq_ok run
+      have kept := (unannotatedBacking strip).trans (checkedLocalBacking localRun)
+      cases verdict with
+      | Err _ =>
+        cases Result.ok_injective run
+        exact kept
+      | Ok _ =>
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, sub, run⟩ := bind_eq_ok run
+        exact (kept.trans (termsSubstBacking sub)).trans (ih _ _ _ _ _ run)
+    | _ =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      simp [TermsBackingKept]
+
+/-- Opening parameter locals preserves the backing of the term store on both verdicts. -/
+theorem paramLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
+    (h : inductive.param_locals ck ty count = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t :=
+  paramLocalsLoopBacking _ _ _ _ _ h
 
 private theorem binderLocalsLoopBacking :
     ∀ iter ck ty locals out, inductive.binder_locals_loop iter ck ty locals = .ok out →
@@ -5554,7 +5590,7 @@ theorem recursorDeclarationsBacking {ck : check.Checker} {inds : Slice inductive
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
     TermsBackingKept ck.en.t out.2.en.t := by
   rw [inductive.recursor_declarations.eq_def] at h
-  unwind h using [ruleParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
+  unwind h using [termsParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
     minorPremisesBacking, recursorDeclsBacking]
   all_goals query_backing_return h
 
