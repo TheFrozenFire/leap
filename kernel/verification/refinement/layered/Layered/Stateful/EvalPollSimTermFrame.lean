@@ -76,7 +76,7 @@ theorem checker_infer_sort_term_frame_run
     (legal : AllReplies (LegalReply pureClosures own) used)
     (run : (Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
       (Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), [])) :
-    keeps ck.en.t ck'.en.t := by
+    TermFrameRunPost keeps ck.en ck'.en := by
   sorry
 
 end Layered.Stateful.EvalPollSim
