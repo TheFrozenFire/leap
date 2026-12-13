@@ -6162,28 +6162,28 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
 
 /-- N1.2a `Nested.add_auxiliary_ctor` (non-template `local_names = none`): instantiates one
 container constructor's parameters/levels and pushes the specialized auxiliary constructor,
-preserving `RepPhysFailed` and `NestedWF`. -/
+preserving `RepStoreCore` with the packed-storage frame and `NestedWF`. -/
 theorem nested_add_auxiliary_ctor_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {j aux cn : U32} {idx : Usize} {us params : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (haux : aux.val < arenaLen s.env.names)
     (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
     (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.add_auxiliary_ctor nst s j aux idx cn us params = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepPhysFailed s' rows ∧ NestedWF nst' s' ∧
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ an, r = .Ok an → an.val < arenaLen s'.env.names := by
   sorry
 
 /-- N1.2b `Nested.replace_uncached` (non-template `local_names = none`): top-down nested
 occurrence rewriter (hits outer container first, calls `add_auxiliary` on new occurrences),
-preserving `ArenasExtend`, `RepPhysFailed`, and `NestedWF`. -/
+preserving `ArenasExtend`, `RepStoreCore` with the packed-storage frame, and `NestedWF`. -/
 theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s) (he : e.val < termLen s.t.scope)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.replace_uncached nst s e = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepPhysFailed s' rows ∧ NestedWF nst' s' ∧
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
@@ -6192,11 +6192,11 @@ inductive family via `nested_add_auxiliary_ctor_sim` and appends `(aux, nested)`
 theorem nested_add_auxiliary_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {j : U32} {us params : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
     (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.add_auxiliary nst s j us params = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepPhysFailed s' rows ∧ NestedWF nst' s' ∧
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ aux, r = .Ok aux → aux.val < arenaLen s'.env.names := by
   sorry
 
@@ -6206,16 +6206,16 @@ rewriting `Node.Proj` owners (`no_priv_in_proj_owner`). -/
 theorem nested_replace_ctors_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepPhysFailed s' rows ∧ NestedWF nst' s' := by
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' := by
   sorry
 
 /-- N2.1 `Nested.group_order`: read-only Kahn topological sort over ordinary nested groups,
 refusing own-prefix parameter applications and inter-group cycles (`GroupOrderOK`). -/
 theorem nested_group_order_sim {nst : inductive.Nested} {s : parse.Input}
     {rows : U32 → Option env.Decl} {order : alloc.vec.Vec Usize}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.group_order nst s = .ok (.Ok order)) :
     order.val.Nodup ∧ ∀ g ∈ order.val, g.val < nst.groups.val.length := by
   sorry
@@ -7073,7 +7073,8 @@ theorem nested_replace_ctors_stage_phys {s₀ s s' : parse.Input} {k : Model.K} 
     (hstage : BlockStagePhys s₀ k g ctr ds s checks) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks ∧ NestedWF nst' s' := by
-  obtain ⟨grow, phys, nested⟩ := nested_replace_ctors_sim hstage.phys hnst hcall
+  obtain ⟨grow, core, frame, nested⟩ := nested_replace_ctors_sim hstage.phys.storeCore hnst hcall
+  have phys := hstage.phys.of_core_frame core frame
   obtain ⟨pass, _⟩ := replaceCtorsNames hcall hnst.noLocalNames hstage.phys.keys.tables hstage.phys.compactNone
   exact ⟨grow, hstage.of_input_names phys pass grow, nested⟩
 
