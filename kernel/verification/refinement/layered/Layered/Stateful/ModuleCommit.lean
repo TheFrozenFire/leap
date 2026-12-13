@@ -3624,9 +3624,9 @@ theorem commit_close_after_flush_core
   exact ⟨hrepOut, hextraFl, hExtFlOut, hsOutEnv ▸ hkeys5Out, hlookArt, hlookCop, hdomSame⟩
 
 /-- Exact double-rollback simulation for a paired `(modInner, modOuter)` module checkpoint on packed
-`RepM`/`RepMFailed`, returning exact `gf.marks = srest` (unlike `rollback_module_artifact_sim` which
-existentially hides `gf.marks`). -/
-private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
+`RepM`/`RepMFailed`, returning exact `gf.marks = srest` and bidirectional `ArenasExtend` against
+`smOut.inpC` (unlike `rollback_module_artifact_sim` which existentially hides `gf.marks`). -/
+theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
     {s s2 sf : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
@@ -3640,6 +3640,7 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     (hinner : parse.transaction.Input.rollback s mcp.module = .ok (.Ok (), s2))
     (houter : parse.transaction.Input.rollback s2 mcp.publication = .ok (rr, sf)) :
     rr = .Ok () ∧
+    ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
     ∃ gf, gf.marks = srest ∧
       RepM sf
         { k with
@@ -4142,7 +4143,31 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
       exfalso
       have h1 := (hinv.marksView (i + 2) mk (by rw [hkMarks]; exact hmk0) hv).2 mIn (by rw [hkMarks]; simp)
       rw [hmInKind] at h1; cases h1.1 }
-  exact ⟨rfl, ⟨gOut.rows, srest⟩, rfl,
+  have hnmEq : arenaVals sf.env.names = arenaVals smOut.inpC.env.names :=
+    hag2.2.2.2.2.2.2.1.trans hmk2.agrees.2.2.2.2.2.2.1.symm
+  have hnkEq : arenaVals sf.env.name_keys = arenaVals smOut.inpC.env.name_keys :=
+    hag2.2.2.2.2.2.2.2.trans hmk2.agrees.2.2.2.2.2.2.2.symm
+  have hnpFwd : NamesPrefix smOut.inpC.env sf.env := ⟨hnmEq ▸ List.prefix_refl _, hnkEq ▸ List.prefix_refl _⟩
+  have hnpBwd : NamesPrefix sf.env smOut.inpC.env := ⟨hnmEq ▸ List.prefix_refl _, hnkEq ▸ List.prefix_refl _⟩
+  have htpBwd : TermsPrefix sf.t smOut.inpC.t :=
+    ⟨hteqSf.packed ▸ List.prefix_refl _,
+     hteqSf.extra ▸ List.prefix_refl _,
+     hteqSf.level_args ▸ List.prefix_refl _,
+     hteqSf.wide_masks ▸ List.prefix_refl _,
+     hteqSf.nats ▸ List.prefix_refl _,
+     hteqSf.strs ▸ List.prefix_refl _,
+     hlvlsSf ▸ List.prefix_refl _⟩
+  have hcellsFwd := termsCellsExtend_of_prefix hmk2.packed.terms.phys htfPhys htpOutSf
+  have hcellsBwd := termsCellsExtend_of_prefix htfPhys hmk2.packed.terms.phys htpBwd
+  have hExtFwd : ArenasExtend smOut.inpC sf :=
+    ⟨htpOutSf, hnpFwd, hcellsFwd.1, hcellsFwd.2,
+     fun i v hv => by rwa [arenaCell_eq_vals hwNmSf, hnmEq, ← arenaCell_eq_vals hst2.1],
+     fun i v hv => by rwa [arenaCell_eq_vals hwNkSf, hnkEq, ← arenaCell_eq_vals hst2.2.1]⟩
+  have hExtBwd : ArenasExtend sf smOut.inpC :=
+    ⟨htpBwd, hnpBwd, hcellsBwd.1, hcellsBwd.2,
+     fun i v hv => by rwa [arenaCell_eq_vals hst2.1, ← hnmEq, ← arenaCell_eq_vals hwNmSf],
+     fun i v hv => by rwa [arenaCell_eq_vals hst2.2.1, ← hnkEq, ← arenaCell_eq_vals hwNkSf]⟩
+  exact ⟨rfl, hExtFwd, hExtBwd, ⟨gOut.rows, srest⟩, rfl,
     { notFailed := hrepOut.notFailed
       packed := hrepOut.packed
       partialShape := hrepOut.partialShape
@@ -4387,7 +4412,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         (hsmInCp ▸ hmInCpCurNone) (hsmOutCp ▸ hmOutCpCurNone) hlocFlatMid
         (hsmInCp.symm ▸ hrbSrc) hqOut hrb2Run
     refine ⟨fun h => (by cases h), fun err _ => ⟨hfail2, hrbOutTwin, fun sf rr houter => ?_⟩⟩
-    have ⟨hrr, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
+    have ⟨hrr, _, _, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
       hrepMid hinvMid (hMidMarks.trans hkMarks) hgMarks hmInKind hmOutKind hsmInCp hsmOutCp hrbSrc houter
     refine ⟨hrr, gf, hgfMarks, ?_⟩
     simpa only [Model.KM.artifactsAt, hMidEnt, hMidArt, hMidNat, hMidRoot] using hrepSf
@@ -6104,7 +6129,7 @@ theorem commit_import_inner_physical
     rw [parent] at rep extra growth artifact copies
     exact ⟨rep, extra, growth, artifact, copies, domain⟩
 
-private theorem rollback_module_artifact_twin_src {o : Option InputId}
+theorem rollback_module_artifact_twin_src {o : Option InputId}
     {used rest : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}

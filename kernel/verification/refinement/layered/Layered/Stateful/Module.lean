@@ -38942,6 +38942,14 @@ private theorem freeze_base_share_u32_L000_7 {o : Option InputId} {b out : stora
     Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body and
     Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i3632212467.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
+private theorem freeze_base_share_u32_L000_8 {o : Option InputId} {b out : storage.Base U32}
+    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_8 b) q out rest) :
+    ∃ bSrc, storage.Base.share b = .ok bSrc ∧ BaseSamePages bSrc out := by
+  freeze_replay_base_share using
+    Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body and
+    Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i3632212467.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
+
 private theorem freeze_base_share_u64 {o : Option InputId} {b out : storage.Base U64}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
     (run : FreezeCall (Leap.Host.Twin.Body.Kernel.storage.Base.share.i1757435107.LeapRefinement.Host.Twin.Bodies.L000_8 b) q out rest) :
@@ -39489,19 +39497,13 @@ private theorem freeze_env_tables_twin {o : Option InputId} {ev ev' : env.Enviro
           rw [hm1, bind_ok, hm2, bind_ok, hm4, bind_ok]
           exact ⟨some (_, _, m1, m2, m4), rfl, hpn, hpk, rfl, rfl, rfl⟩
 
-private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input}
-    {v : parse.FrozenViews} {q rest : Cursor pureSignature}
+private theorem freeze_views_share_twin {o : Option InputId} {sealed shared : parse.FrozenViews}
+    {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.parse.Input.freeze_views inp) q (v, outInp) rest) :
-    ∃ vSrc, parse.Input.freeze_views inp = .ok (vSrc, outInp) ∧
-      ViewsSamePages vSrc v ∧ outInp.count = inp.count := by
-  dsimp only [FreezeCall] at run
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.freeze_views.eq_body] at run
-  unfold parse.Input.freeze_views
-  obtain ⟨sealed, hsealed, run⟩ := body_bind_lift_ok run
-  rw [hsealed, bind_ok]
-  obtain ⟨shared, _, hsh, run⟩ := body_bind_ok run
-  cases Result.ok_injective (body_lift_ok run).1
+    (hsh : FreezeCall (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.share sealed) q shared rest) :
+    ∃ vSrc, parse.views.ModuleViews.share sealed = .ok vSrc ∧
+      ViewsSamePages vSrc shared := by
+  dsimp only [FreezeCall] at hsh
   rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.share.eq_body] at hsh
   unfold parse.views.ModuleViews.share
   dsimp only
@@ -39550,7 +39552,23 @@ private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input
     modules := m1, ordinals_by_name := m2, names := nmS, parents := paS, closures := clS
     base := sealed.base, owners := ow, native_modules := nmo, native_indices := nin
     artifacts := ar, identities := idS, copies := cp, copy_of := co, repeated := rpS }
-  exact ⟨source, by simp only [bind_ok, source], ⟨rfl, hpnm, hppa, hpcl, hpid, hprp⟩, rfl⟩
+  exact ⟨source, by simp only [bind_ok, source], ⟨rfl, hpnm, hppa, hpcl, hpid, hprp⟩⟩
+
+private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input}
+    {v : parse.FrozenViews} {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.parse.Input.freeze_views inp) q (v, outInp) rest) :
+    ∃ vSrc, parse.Input.freeze_views inp = .ok (vSrc, outInp) ∧
+      ViewsSamePages vSrc v ∧ outInp.count = inp.count := by
+  dsimp only [FreezeCall] at run
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.freeze_views.eq_body] at run
+  unfold parse.Input.freeze_views
+  obtain ⟨sealed, hsealed, run⟩ := body_bind_lift_ok run
+  rw [hsealed, bind_ok]
+  obtain ⟨shared, _, hsh, run⟩ := body_bind_ok run
+  cases Result.ok_injective (body_lift_ok run).1
+  obtain ⟨vSrc, hvSrc, hvSame⟩ := freeze_views_share_twin legal hsh
+  exact ⟨vSrc, by rw [hvSrc, bind_ok], hvSame, rfl⟩
 
 private theorem freeze_base_renew_packed {o : Option InputId} {b out : storage.Base scope_backend.PackedNode}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
@@ -39819,6 +39837,205 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
           rcases renew with ⟨rfl, _⟩ | renewed
           · exact hRawSame.repFrozen hRawRep
           · exact (hRawSame.trans (freeze_frozen_renew_pages legal renewed)).repFrozen hRawRep
+
+/-- Replays the generated `snapshot.thaw.thaw` prefix up to `refresh_context`, yielding a
+page-equivalent `frOut` satisfying `RepFrozen frOut k s₀` whose source `thaw` reduces to
+`refresh_context mid false` with all flat-base preconditions ready for `refresh_context_packed_src`. -/
+theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
+    {s₀ s' : parse.Input} {threads : NonZeroUsize}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hfr : RepFrozen fr k s₀)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).entry q = .ok (s', rest)) :
+    ∃ (frOut : snapshot.thaw.Frozen) (mid : parse.Input) (qTail : Cursor pureSignature),
+      RepFrozen frOut k s₀ ∧
+      AllReplies (LegalReply pureClosures o) qTail ∧
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context mid false).eval
+        (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context mid false).entry qTail = .ok (s', rest) ∧
+      (parse.views.Input.refresh_context mid false = .ok s' →
+        snapshot.thaw.thaw frOut threads = .ok s') ∧
+      (∀ m, env.Environment.impl.name_map mid.env = .ok m → ∀ fm, m.flat = some fm →
+        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+      (∀ fm, mid.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+      (∀ m, env.Environment.impl.decls mid.env = .ok m → ∀ fm, m.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+      FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mid.views.closures := by
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw.eq_body] at run
+  obtain ⟨terms, _, htermsRun, run⟩ := body_bind_ok run
+  have htermsSrc : term.Terms.new = .ok terms := Leap.Host.Transfer.terms_new_src legal htermsRun
+  have legal := freeze_cursor_after legal htermsRun
+  obtain ⟨fr1, hfr1, run⟩ := body_bind_lift_ok run
+  have hfr1Eq : fr1 = fr := (Result.ok_injective hfr1).symm
+  subst fr1
+  obtain ⟨sc, _, hscRun, run⟩ := body_bind_ok run
+  have legalSc := legal
+  have legal := freeze_cursor_after legal hscRun
+  -- Unpack `scope_backend.Storage.from_frozen` (7 `Base.share` calls + pure lifts)
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_frozen.eq_body] at hscRun
+  obtain ⟨bp, _, hbpRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨bpS, hbpS, hbpSame⟩ := freeze_base_share_packed legalSc hbpRun
+  have hbpEq : bpS = fr.storage.packed := shareFrozenBase hfr.packedNodes.1 hbpS
+  subst hbpEq
+  have legalSc := freeze_cursor_after legalSc hbpRun
+  obtain ⟨ap, hap, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨be, _, hbeRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨beS, hbeS, hbeSame⟩ := freeze_base_share_pair legalSc hbeRun
+  have hbeEq : beS = fr.storage.extra := shareFrozenBase hfr.extra.1 hbeS
+  subst hbeEq
+  have legalSc := freeze_cursor_after legalSc hbeRun
+  obtain ⟨ae, hae, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨bl, _, hblRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨blS, hblS, hblSame⟩ := freeze_base_share_u32_L000_8 legalSc hblRun
+  have hblEq : blS = fr.storage.level_args := shareFrozenBase hfr.levelArgs.1 hblS
+  subst hblEq
+  have legalSc := freeze_cursor_after legalSc hblRun
+  obtain ⟨al, hal, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨bw, _, hbwRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨bwS, hbwS, hbwSame⟩ := freeze_base_share_u64 legalSc hbwRun
+  have hbwEq : bwS = fr.storage.wide_masks := shareFrozenBase hfr.wideMasks.1 hbwS
+  subst hbwEq
+  have legalSc := freeze_cursor_after legalSc hbwRun
+  obtain ⟨aw, haw, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨bn, _, hbnRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨bnS, hbnS, hbnSame⟩ := freeze_base_share_nats legalSc hbnRun
+  have hbnEq : bnS = fr.storage.nats := shareFrozenBase hfr.nats.1 hbnS
+  subst hbnEq
+  have legalSc := freeze_cursor_after legalSc hbnRun
+  obtain ⟨an, han, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨bs, _, hbsRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨bsS, hbsS, hbsSame⟩ := freeze_base_share_strs legalSc hbsRun
+  have hbsEq : bsS = fr.storage.strs := shareFrozenBase hfr.strs.1 hbsS
+  subst hbsEq
+  have legalSc := freeze_cursor_after legalSc hbsRun
+  obtain ⟨as_, has_, hscRun⟩ := body_bind_lift_ok hscRun
+  obtain ⟨bf, _, hbfRun, hscRun⟩ := body_bind_ok hscRun
+  obtain ⟨bfS, hbfS, hbfSame⟩ := freeze_base_share_pair legalSc hbfRun
+  obtain ⟨_, _, hfbMatch⟩ := hfr.freeBounds
+  have hbfEq : bfS = fr.storage.free_bounds := shareFrozenBase hfbMatch.1 hbfS
+  subst hbfEq
+  have hscTail := (body_lift_ok hscRun).1
+  -- Continue main `snapshot.thaw.thaw` body
+  obtain ⟨fr3, hfr3, run⟩ := body_bind_lift_ok run
+  have hfr3Eq : fr3 = fr := (Result.ok_injective hfr3).symm; subst fr3
+  obtain ⟨blv, _, hblvRun, run⟩ := body_bind_ok run
+  obtain ⟨blvS, hblvS, hblvSame⟩ := freeze_base_share_level legal hblvRun
+  have hblvEq : blvS = fr.levels := shareFrozenBase hfr.levels.1 hblvS
+  subst hblvEq
+  have legal := freeze_cursor_after legal hblvRun
+  obtain ⟨alv, halv, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr6, hfr6, run⟩ := body_bind_lift_ok run
+  have hfr6Eq : fr6 = fr := (Result.ok_injective hfr6).symm; subst fr6
+  obtain ⟨lmC, hlmC, run⟩ := body_bind_lift_ok run
+  obtain ⟨lm, hlm, run⟩ := body_bind_lift_ok run
+  obtain ⟨init, _, hinitRun, run⟩ := body_bind_ok run
+  have hinitSrc : parse.Input.new threads = .ok init := Leap.Host.Transfer.input_new_src legal hinitRun
+  have legal := freeze_cursor_after legal hinitRun
+  obtain ⟨fr10, hfr10, run⟩ := body_bind_lift_ok run
+  have hfr10Eq : fr10 = fr := (Result.ok_injective hfr10).symm; subst fr10
+  obtain ⟨bnm, _, hbnmRun, run⟩ := body_bind_ok run
+  obtain ⟨bnmS, hbnmS, hbnmSame⟩ := freeze_base_share_name_L000_0 legal hbnmRun
+  have hbnmEq : bnmS = fr.names := shareFrozenBase hfr.names.1 hbnmS
+  subst hbnmEq
+  have legal := freeze_cursor_after legal hbnmRun
+  obtain ⟨anm, hanm, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr13, hfr13, run⟩ := body_bind_lift_ok run
+  have hfr13Eq : fr13 = fr := (Result.ok_injective hfr13).symm; subst fr13
+  obtain ⟨bnk, _, hbnkRun, run⟩ := body_bind_ok run
+  obtain ⟨bnkS, hbnkS, hbnkSame⟩ := freeze_base_share_name_key legal hbnkRun
+  have hbnkEq : bnkS = fr.name_keys := shareFrozenBase hfr.nameKeys.1 hbnkS
+  subst hbnkEq
+  have legal := freeze_cursor_after legal hbnkRun
+  obtain ⟨ank, hank, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr16, hfr16, run⟩ := body_bind_lift_ok run
+  have hfr16Eq : fr16 = fr := (Result.ok_injective hfr16).symm; subst fr16
+  obtain ⟨nmMapC, hnmMapC, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr18, hfr18, run⟩ := body_bind_lift_ok run
+  have hfr18Eq : fr18 = fr := (Result.ok_injective hfr18).symm; subst fr18
+  obtain ⟨niMapC, hniMapC, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr20, hfr20, run⟩ := body_bind_lift_ok run
+  have hfr20Eq : fr20 = fr := (Result.ok_injective hfr20).symm; subst fr20
+  obtain ⟨declMapC, hdeclMapC, run⟩ := body_bind_lift_ok run
+  obtain ⟨ev, hev, run⟩ := body_bind_lift_ok run
+  obtain ⟨fr23, hfr23, run⟩ := body_bind_lift_ok run
+  have hfr23Eq : fr23 = fr := (Result.ok_injective hfr23).symm; subst fr23
+  obtain ⟨fr24, hfr24, run⟩ := body_bind_lift_ok run
+  have hfr24Eq : fr24 = fr := (Result.ok_injective hfr24).symm; subst fr24
+  obtain ⟨inpV, _, htvRun, run⟩ := body_bind_ok run
+  have legalTv := legal
+  have legal := freeze_cursor_after legal htvRun
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.thaw_views.eq_body] at htvRun
+  obtain ⟨vOut, _, hvShRun, htvRun⟩ := body_bind_ok htvRun
+  obtain ⟨vSrc, hvSrc, hvSame⟩ := freeze_views_share_twin legalTv hvShRun
+  have hvSrcEq : vSrc = fr.views := Result.ok_injective (hvSrc.symm.trans hfr.viewsShared)
+  subst hvSrcEq
+  have hinpVEq : inpV = { init with
+      t := { terms with scope := sc, u := { levels := alv, map := lm } },
+      env := ev, count := fr.count, views := vOut } :=
+    (Result.ok_injective (body_lift_ok htvRun).1).symm
+  subst hinpVEq
+  obtain ⟨fr25, hfr25, run⟩ := body_bind_lift_ok run
+  have hfr25Eq : fr25 = fr := (Result.ok_injective hfr25).symm; subst fr25
+  obtain ⟨verd, hverdict, run⟩ := body_bind_lift_ok run
+  let frOut : snapshot.thaw.Frozen :=
+    { fr with
+      storage :=
+        { fr.storage with
+          packed := bp, extra := be, level_args := bl, wide_masks := bw,
+          nats := bn, strs := bs, free_bounds := bf },
+      levels := blv, names := bnm, name_keys := bnk, views := vOut }
+  have hsame : FrozenSamePages fr frOut :=
+    ⟨⟨hbpSame, hbeSame, hblSame, hbwSame, hbnSame, hbsSame, hbfSame, rfl, rfl⟩,
+     hblvSame, .refl _, hbnmSame, hbnkSame, .refl _, .refl _, .refl _, hvSame, rfl, rfl⟩
+  have hfrOut : RepFrozen frOut k s₀ := hsame.repFrozen hfr
+  have hscSrc : scope_backend.Storage.from_frozen frOut.storage = .ok sc := by
+    unfold scope_backend.Storage.from_frozen
+    simp only [frOut, hbpSame.share_self hbpS, hbeSame.share_self hbeS,
+      hblSame.share_self hblS, hbwSame.share_self hbwS, hbnSame.share_self hbnS,
+      hbsSame.share_self hbsS, hbfSame.share_self hbfS,
+      hap, hae, hal, haw, han, has_, bind_ok]
+    exact hscTail
+  have hnmMapEq : nmMapC = fr.name_map := by
+    rw [Leap.Host.Transfer.map_clone_eq (core.clone.CloneArc Str) core.clone.CloneU32
+      (fun _ => rfl) (fun _ => rfl)] at hnmMapC
+    exact (Result.ok_injective hnmMapC).symm
+  have hdeclMapEq : declMapC = fr.decls := by
+    rw [Leap.Host.Transfer.map_clone_eq core.clone.CloneU32 (core.clone.CloneArc env.Decl)
+      (fun _ => rfl) (fun _ => rfl)] at hdeclMapC
+    exact (Result.ok_injective hdeclMapC).symm
+  obtain ⟨_, _, hevNameMap, _, hevDecls, _, _, _, _, _, _⟩ := loadedEnvReadFields hev
+  obtain ⟨_, hdeclsFlat, _, _, _, _, _, _, _, hviewsRep, _⟩ := hfrOut.declsMatch
+  refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_, ?_⟩
+  · intro href
+    unfold snapshot.thaw.thaw
+    simp only [lift, alloc.sync.Arc.deref, bind_ok, frOut,
+      htermsSrc, hscSrc, hblvSame.share_self hblvS, halv, hlmC, hlm, hinitSrc,
+      hbnmSame.share_self hbnmS, hanm, hbnkSame.share_self hbnkS, hank,
+      hnmMapC, hniMapC, hdeclMapC, hev, parse.Input.thaw_views, hfrOut.viewsShared,
+      hverdict]
+    exact href
+  · intro m hm fm hfm
+    unfold env.Environment.impl.name_map at hm
+    have hmEq : m = frOut.name_map := by
+      have h1 := (Result.ok_injective hm).symm
+      rw [hevNameMap, hnmMapEq] at h1
+      exact h1
+    subst hmEq
+    exact (hfrOut.nameMap.1.flatOK fm hfm).1
+  · intro fm hfm
+    have hnone : frOut.views.«local».flat = none := hviewsRep.localFlatNone
+    change frOut.views.«local».flat = some fm at hfm
+    rw [hnone] at hfm; cases hfm
+  · intro m hm fm hfm
+    unfold env.Environment.impl.decls at hm
+    have hmEq : m = frOut.decls := by
+      have h1 := (Result.ok_injective hm).symm
+      rw [hevDecls, hdeclMapEq] at h1
+      exact h1
+    subst hmEq
+    exact (hdeclsFlat.flatOK fm hfm).1
+  · exact hviewsRep.viewsBases.2
 
 end FreezeTwinSeals
 
