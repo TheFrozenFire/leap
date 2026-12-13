@@ -22,7 +22,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
+variable {rows : U32 → Option env.Decl}
 
 /-- Handles of checker locals in the order they were opened: `Free` nodes of recorded locals whose
 indices strictly increase. -/
@@ -300,7 +300,7 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
       Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en := by
   have hsc := checker_local_scope h
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
-  obtain ⟨hinv', ho', _⟩ := hinv.term_step nativeAuthorizedFrame ho hlv hst (by rw [hu]; exact ho.levels)
+  obtain ⟨hinv', ho', _⟩ := hinv.term_step ho hlv hst (by rw [hu]; exact ho.levels)
     (ho.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
   exact ⟨x, hx, hlv, hxt, hsc, hcell, rfl, hinv', ho'⟩
 
@@ -325,7 +325,6 @@ theorem terms_max_ok {t t' : term.Terms} {a b i : U32} {u v : Lvl} (hw : LevelAr
     obtain ⟨hw', hx, he⟩ := make_max_lvlEval hw ha hb hmm
     exact ⟨rfl, hw', hx, he⟩
 
-include hF in
 /-- Interning levels only: the term scope is unchanged and the level arena only grows. -/
 theorem _root_.Layered.Nbe.Physical.Inv.levels_step {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {t' : term.Terms} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
@@ -336,7 +335,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.levels_step {G : Ghost} {Δ : Ctx} {en :
   have hok : StoreOK t'.u.levels t'.scope := by
     rw [hs]
     exact ho.store.mono_levels hx hw.mem
-  exact hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok hw hinst
+  exact hinv.term_step ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok hw hinst
     (by rw [hs]; exact TermArenasExtend.refl _) hx
 
 /-- `Checker::local` as a checker step. -/
@@ -350,7 +349,7 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
   have hsc := checker_local_scope h
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
   have hl : ArenaExtends ck.en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho hlv hst (by rw [hu]; exact ho.levels)
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step ho hlv hst (by rw [hu]; exact ho.levels)
     (ho.inst.scope_grow hsc hxt) hxt hl
   exact ⟨x, hx, hlv, hcell, rfl, ⟨hinv', ho', .refl _, .refl _ _, hxt, hl,
     rfl, rfl, rfl, ⟨_, hlv⟩, rfl, hX, rfl, rfl, rfl⟩⟩
@@ -365,7 +364,7 @@ theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : 
   obtain ⟨hsc, hok', hx, hr⟩ := terms_subst_ok ho.store he hv h
   have hu : t'.u = en.t.u := ScopeOnly.u hsc
   have hl : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step ho
     (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok'
     (by rw [hu]; exact ho.levels) (ho.inst.scope_grow hsc hx) hx hl
   exact ⟨QuotePost.of_terms hinv' ho' hx hl hX, hr⟩
@@ -485,7 +484,7 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
 
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
-theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : TermStoreWF ck.en.t.scope)
+theorem annotation_ok {ck : check.Checker} {p pt : U32}
     (h : check.Checker.annotation ck p = Result.ok pt) :
     ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by
@@ -614,7 +613,6 @@ theorem BinderPolarity.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en
   rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
   exact hl
 
-include hF in
 
 /-- `inductive::type_former_telescope` loop (`inductive.rs:1417-1451`): an accepted walk peels Π
 binders off the reduct of a type former, binding the parameters (fresh checked locals for the first
@@ -737,7 +735,7 @@ theorem former_tele_loop_ok :
                 simp only [Sum.inl.injEq, Prod.mk.injEq] at this
                 exact this
               obtain ⟨xi, hxi, hloc2, -, hx2, -, hcellv, -, -, -, hgad2, G1, hq, -⟩ :=
-                checked_local_ok hF (ck := { ck with gadgets := some g }) hinv ho hcl
+                checked_local_ok (ck := { ck with gadgets := some g }) hinv ho hcl
               have hpv := Layered.Nbe.vec_push hpush
               have hxi' : xi.val = ck.en.locals.val.length := hxi
               have hpl : params.val.length = count.val := hlen0 hfst (Nat.le_of_lt hcnt)
@@ -787,7 +785,7 @@ theorem former_tele_loop_ok :
                 have := Result.ok_injective hF4
                 simp only [Sum.inl.injEq, Prod.mk.injEq] at this
                 exact this
-              obtain ⟨li, lo, hcli, hli⟩ := annotation_ok ho.store.terms.store hpt
+              obtain ⟨li, lo, hcli, hli⟩ := annotation_ok hpt
               have hpmem : p ∈ params.val := List.mem_of_getElem? (vec_index hp)
               cases s3 with
               | inr p1 =>
@@ -800,7 +798,7 @@ theorem former_tele_loop_ok :
                     | Err _ => cases Result.ok_injective hs3'
                     | Ok _ =>
                       cases Result.ok_injective hs3'
-                      obtain ⟨G0, hq0, hckI, -⟩ := infer_sort_post hF hinv ho hinf
+                      obtain ⟨G0, hq0, hckI, -⟩ := infer_sort_post hinv ho hinf
                       exact ⟨G0, hq0, (congrArg check.Checker.gadgets hckI).trans rfl⟩
                   · cases Result.ok_injective hs3
                     exact ⟨G, QuotePost.refl hinv ho, rfl⟩
@@ -862,7 +860,7 @@ theorem former_tele_loop_ok :
         | Err _ =>
           cases Result.ok_injective hE
         | Ok l =>
-          obtain ⟨G1, hqI, hckI, τ, u, hlv, -, -⟩ := infer_sort_post hF hinv ho hinf
+          obtain ⟨G1, hqI, hckI, τ, u, hlv, -, -⟩ := infer_sort_post hinv ho hinf
           have hgI' : ckI.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hckI).trans rfl
           obtain ⟨⟨ckM, i1⟩, hmx, hE1⟩ := bind_eq_ok hE
           obtain ⟨⟨a1, ckU⟩, hun, hE2⟩ := bind_eq_ok hE1
@@ -884,7 +882,7 @@ theorem former_tele_loop_ok :
               obtain ⟨ht, hw, hx, hev⟩ := terms_max_ok hqI.outer.levels (hqI.lvl hum) hlv hmax
               have hsc : t.scope = ckI.en.t.scope := by rw [ht]
               have hinst : InstOK t := by rw [ht]; exact hqI.outer.inst.level_grow hx
-              obtain ⟨hinvM, hoM, hXM⟩ := hqI.inv.levels_step hF hqI.outer hsc hw hx hinst
+              obtain ⟨hinvM, hoM, hXM⟩ := hqI.inv.levels_step hqI.outer hsc hw hx hinst
               exact ⟨_, hqI.trans (QuotePost.of_terms hinvM hoM (by rw [hsc]; exact TermArenasExtend.refl _) hx hXM), hev,
                 hgI'⟩
           obtain ⟨uM, hqM, hevM, hgM⟩ := hqM
@@ -1022,8 +1020,8 @@ theorem former_tele_loop_ok :
           have hv0F := hv0.grow hq1F.xN hq1F.locals
           refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv, hpF, fun h => ?_, fun hf hle => ?_, hpre1.trans hpreF,
             hgIF, fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact hmono1 g0 h0), fun k hk => ?_, fun k hk => ?_, q0 :: qs', .cons hv0F hqs', fun k k' hk hk' hnk hkk => ?_, fun k' hk' hnk => ?_,
-            fun q hq ty' val' hl => ?_, fun F S hF hL hR hPl hPA hfr hLN hRN => ?_,
-            fun hfirst F hF hL hLL hR hRL hrows => ?_⟩
+            fun q hq ty' val' hl => ?_, fun F S nativeAuthorizedFrame hL hR hPl hPA hfr hLN hRN => ?_,
+            fun hfirst F nativeAuthorizedFrame hL hLL hR hRL hrows => ?_⟩
           · exact .pi (hall.xN.cells _ _ hcell) (hrb.mono hall.xN.cells) (hrx.mono ((hq2.trans hq3).trans hq4).xN.cells)
               (hr2.mono (hq3.trans hq4).xN.cells) (hcert.imp id (·.mono hq4.wx hq4.ghost.locals)) hts
           · rw [hcnt, hc1v]
@@ -1101,7 +1099,7 @@ theorem former_tele_loop_ok :
             have hq0lt : q0.1.val < ck1.en.locals.val.length := hv0.lt_len
             have hF1 : ∀ i, (F i ∨ i = q0.1.val) → i < ck1.en.locals.val.length := fun i hi => by
               rcases hi with hi | rfl
-              · exact lt_of_lt_of_le (hF i hi) hl01
+              · exact lt_of_lt_of_le (nativeAuthorizedFrame i hi) hl01
               · exact hq0lt
             obtain ⟨hq0F, hL1, hLN1, hPA1⟩ : (∀ i, FreeIn i q0.2 → F i.val) ∧
                 LocalsScoped ck1.en.t.scope ck1.en.locals.val (fun i => F i ∨ i = q0.1.val) ∧
@@ -1111,9 +1109,9 @@ theorem former_tele_loop_ok :
               rcases hnew1 with ⟨q, added, tyl, hvq, hfq, hcq, -, hlocq, hq1v, htyl, hnpc⟩ | ⟨hf0, hc0, hxc⟩
               · obtain rfl := VarOK.functional hvq hv0
                 have hqF : ∀ i, FreeIn i q.2 → F i.val := fun i hi => hpi i (.inl (hfq i hi))
-                have hpush := ((hL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl)
-                  (fun i hi => by have := hF i hi; simp; omega) ⟨q.2, htyl, hqF⟩)
-                have hpushN := (hLN.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl)
+                have hpush := ((hL.grow hq1.xN ⟨added, rfl⟩ nativeAuthorizedFrame).push (ty := tyl)
+                  (fun i hi => by have := nativeAuthorizedFrame i hi; simp; omega) ⟨q.2, htyl, hqF⟩)
+                have hpushN := (hLN.grow hq1.xN ⟨added, rfl⟩ nativeAuthorizedFrame).push (ty := tyl)
                   ⟨q.2, htyl, fun c hc => hpiN c (.inl (hcq c hc))⟩
                 rw [← hlocq, ← hq1v] at hpush hpushN
                 refine ⟨hqF, hpush, hpushN, fun hf => ?_⟩
@@ -1130,7 +1128,7 @@ theorem former_tele_loop_ok :
                 have hqlt : qp.1.val < ck.en.locals.val.length := (List.getElem?_eq_some_iff.mp hlq).1
                 have hF0 : ∀ i, (F i ∨ i = qp.1.val) → i < ck.en.locals.val.length := fun i hi => by
                   rcases hi with hi | rfl
-                  · exact hF i hi
+                  · exact nativeAuthorizedFrame i hi
                   · exact hqlt
                 refine ⟨hqF, (hL.add hlq hRty (fun e he => (hval e he).1)).grow hq1.xN hq1.locals hF0,
                   (hLN.add hlq hNty (fun e he => (hval e he).2)).grow hq1.xN hq1.locals hF0, fun _ => ?_⟩
@@ -1201,11 +1199,11 @@ theorem former_tele_loop_ok :
             have hqF : ∀ i, FreeIn i q.2 → F i.val := fun i hi => hpi i (.inl (hfq i hi))
             have hF1 : ∀ i, (F i ∨ i = q.1.val) → i < ck1.en.locals.val.length := fun i hi => by
               rcases hi with hi | rfl
-              · exact lt_of_lt_of_le (hF i hi) hq1.locals_le
+              · exact lt_of_lt_of_le (nativeAuthorizedFrame i hi) hq1.locals_le
               · exact hv0.lt_len
-            have hL1 := (hL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl)
-              (fun i hi => by have := hF i hi; simp; omega) ⟨q.2, htyl, hqF⟩
-            have hLL1 := (hLL.grow hq1.xN ⟨added, rfl⟩ hF).push (ty := tyl) ⟨q.2, htyl, hq0L⟩
+            have hL1 := (hL.grow hq1.xN ⟨added, rfl⟩ nativeAuthorizedFrame).push (ty := tyl)
+              (fun i hi => by have := nativeAuthorizedFrame i hi; simp; omega) ⟨q.2, htyl, hqF⟩
+            have hLL1 := (hLL.grow hq1.xN ⟨added, rfl⟩ nativeAuthorizedFrame).push (ty := tyl) ⟨q.2, htyl, hq0L⟩
             rw [← hlocq, ← hq1v] at hL1 hLL1
             have hrx0 : rx = .free q.1 := by
               obtain ⟨-, -, hc0, -, -⟩ := hv0
@@ -1305,7 +1303,6 @@ theorem former_pairwise {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine
   rw [hq, hq']
   exact List.pairwise_iff_getElem.mp hp.2 k k' hkp hkp' hkk
 
-include hF in
 
 /-- `inductive::type_former_telescope` (`inductive.rs:1407-1451`): the type former reduces to a
 reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
@@ -1361,7 +1358,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     obtain ⟨G1, hq1, hck1, hlt, hc, hclw, hlitw⟩ := checker_whnf_ok hinv ho hty hw
     have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
     obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
-    have hrec := former_tele_loop_ok nativeAuthorizedFrame ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
+    have hrec := former_tele_loop_ok ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
       hlt (Nat.zero_le _) pqs (hparams.grow hq1.xN hq1.locals)
       (fun hf => (hnone0 hf).grow hq1.locals fun q hq => by
         obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
@@ -1598,27 +1595,6 @@ theorem _root_.Layered.Nbe.Physical.Inv.ghost_local {W : World} {G : Ghost} {Δ 
   obtain ⟨tyExpr, hget, -⟩ := hinv.extra.openLocals _ _ hl
   exact ⟨hcl 0, hnone _ _ hget⟩
 
-theorem enumerate_next_cases' {α : Type}
-    {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
-    {o : Option (Usize × α)}
-    (h : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorSliceIter α) iter = Result.ok (o, iter')) :
-    (iter.iter.slice.val.length ≤ iter.iter.i ∧ o = none) ∨
-    (∃ hlt : iter.iter.i < iter.iter.slice.val.length,
-      o = some (iter.count, iter.iter.slice.val[iter.iter.i]'hlt) ∧
-      iter'.iter.slice = iter.iter.slice ∧
-      iter'.iter.i = iter.iter.i + 1 ∧
-      iter'.count.val = iter.count.val + 1) := by
-  have hs := enumerate_slice_next_spec h
-  by_cases hlt : iter.iter.i < iter.iter.slice.val.length
-  · obtain ⟨x, hx, ho, hsl, hi, hc⟩ := hs.1 hlt
-    rw [List.getElem?_eq_getElem hlt, Option.some.injEq] at hx
-    subst hx
-    exact .inr ⟨hlt, ho, hsl, hi, hc⟩
-  · have hge : iter.iter.slice.val.length ≤ iter.iter.i := Nat.le_of_not_lt hlt
-    exact .inl ⟨hge, hs.2 hge⟩
-
-include hF in
 /-- `inductive::check_type_formers` loop (`inductive.rs:1453-1490`): every remaining type former is
 certified, all with the sort level of the first family. -/
 theorem check_type_formers_loop_ok (np : Usize) :
@@ -1667,7 +1643,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
   intro loop ih iter ck params result ils out h0 G Δ ul hinv ho htys pqs hparams hTP hvf0 hcls hp0 hpn hres hgI res ils'
     hout
   obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
-  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi1, hc1⟩
+  rcases enumerate_next_cases hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi1, hc1⟩
   · cases Result.ok_injective hA
     simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
     obtain ⟨rfl, rfl⟩ := hout
@@ -1695,7 +1671,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
       cases Result.ok_injective hB
       cases hout
     | Ok _ =>
-      obtain ⟨G1, hq1, hck1, τ, u, -, hre1, hre2⟩ := infer_sort_post hF hinv ho hinf
+      obtain ⟨G1, hq1, hck1, τ, u, -, hre1, hre2⟩ := infer_sort_post hinv ho hinf
       have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
       obtain ⟨⟨r1, ck2, params1⟩, htel, hC⟩ := bind_eq_ok hB
       cases r1 with
@@ -1706,7 +1682,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
         obtain ⟨cnt, tyF, il⟩ := val
         obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2, hlit2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, hpols2, qsF, hqsF,
             hpwF, hvfF, hclean2⟩ :=
-          former_tele_ok hF
+          former_tele_ok
           hq1.inv hq1.outer (hq1.lt ho (htys _ hind)) (hparams.grow hq1.xN hq1.locals)
           (fun hf => hp0 (by simp only [decide_eq_true_eq] at hf; rw [hf]; rfl))
           (fun hf => (hvf0 (by
@@ -1986,8 +1962,6 @@ theorem check_type_formers_loop_ok (np : Usize) :
                       exact ⟨xs', hl', hc', hv', hp'⟩
 
 
-include hF in
-include hF in
 /-- `inductive::check_type_formers` (`inductive.rs:1453-1490`): every type former of the block is
 certified, all with the sort level the result denotes. -/
 theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds : Slice inductive.Ind}
@@ -2029,7 +2003,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
     core.iter.traits.iterator.Iterator.enumerate.default] at hit2
   cases Result.ok_injective hit2
   obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
-    check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
+    check_type_formers_loop_ok np _ ck params 0#u32 _ out hB
     G Δ Lvl.zero hinv ho (fun ind hm => htys ind (by simpa using hm)) ([] : List _) (by rw [hparams]; exact ⟨.nil, .nil⟩)
     trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
   exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
