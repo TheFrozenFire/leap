@@ -60,6 +60,37 @@ theorem TermReplayOK.level_src {t : term.Terms} {u : level_ast.Univ}
     (fun _ flat => by rw [pre.universeMap] at flat; cases flat) legal run
   exact ⟨source, pre.level source⟩
 
+/-- A returning pure run of `parse::Input::level` on a cursor of legal replies gives the source
+equation. The `Param` arm casts the parameter index, reads the name count and replays its assertion,
+then interns the universe through `TermReplayOK.level_src`; the remaining arms are the
+`Terms::level` call alone, followed by the record rebuild. -/
+theorem parse.Input.level_src {self : parse.Input} {u : level_ast.Univ} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U32 × parse.Input}
+    (pre : TermReplayOK self.t)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures own) q)
+    (run : (Twin.Body.Kernel.parse.Input.level self u).eval
+      (Twin.Body.Kernel.parse.Input.level self u).entry q = Result.ok (r, rest)) :
+    parse.Input.level self u = Result.ok r := by
+  rw [Twin.Body.Kernel.parse.Input.level.eq_body] at run
+  cases u with
+  | Param nm =>
+    obtain ⟨i0, castRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨⟨index, t'⟩, mid, levelRun, run⟩ := body_bind_ok run
+    have source := TermReplayOK.level_src pre legal levelRun
+    unfold parse.Input.level
+    rw [castRun, countRun]
+    simp only [bind_ok]
+    rw [assertRun, bind_ok, source.1, bind_ok]
+    exact (body_lift_ok run).1
+  | Zero | Succ _ | Max _ _ | IMax _ _ =>
+    obtain ⟨⟨index, t'⟩, mid, levelRun, run⟩ := body_bind_ok run
+    have source := TermReplayOK.level_src pre legal levelRun
+    unfold parse.Input.level
+    rw [source.1, bind_ok]
+    exact (body_lift_ok run).1
+
 theorem TermReplayOK.succ_src {t : term.Terms} {u : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
