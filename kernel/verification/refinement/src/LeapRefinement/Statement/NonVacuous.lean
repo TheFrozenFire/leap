@@ -106,10 +106,15 @@ structure CallerSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentR
   lane₀ : ResourceId σ.p .lane
   tls₀ : ThreadLocal σ.p
   tls₀Init : tls₀.limits = ScopedLimits.initial σ.p
+  cellsEq : σ.now.cells = σ.base.cells
   lane₀Reg : σ.now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀
   openEmpty : OpenPublic σ.log = []
+  openCallsEmpty : Leap.Statement.OpenCalls σ.log = []
   pubEq : σ.now.public = endState pref
   ticketsBelow : ∀ l ∈ σ.log, l.activation.ticket.serial < σ.now.nextTicket
+  liveInputs : ∀ i, (endState pref).inputs i ≠ none → Leap.Statement.Live sessionDiscipline σ.log (.input i)
+  liveTokens : ∀ t, (endState pref).tokens t ≠ none → Leap.Statement.Live sessionDiscipline σ.log (.token t)
+  noUnwind : ∀ l ∈ σ.log, ∀ c args, l.observation ≠ .leaveUnwoundABI c args
   siteCode : ∀ k a, σ.code (.site k a) = siteEntryCode k a
   threadCode : ∀ start, σ.code (.thread start) = threadEntryCode start
   lane₀Idle : σ.now.stack lane₀ = []
@@ -163,8 +168,12 @@ theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
         fun pre l post h => by simp at h⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩,
-      callerLane, tls₀, rfl, ?_, rfl, rfl,
-      fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl⟩⟩
+      callerLane, tls₀, rfl, rfl, ?_, rfl, rfl, rfl,
+      fun _ h => (nomatch h),
+      fun _ h => absurd rfl h,
+      fun _ h => absurd rfl h,
+      fun _ h => (nomatch h),
+      fun _ _ => rfl, fun _ => rfl, rfl⟩⟩
   show callerHeap.read ⟨.lane, callerLane, .threadLocal⟩ = some (ThreadLocal.initial 0)
   exact Heap.read_allocated _ _ _ _
 
@@ -253,7 +262,49 @@ theorem boundaryReplay_atom_congr {A : ABI} {p : Nat} {code : CodeTable A} {ops 
       atom₁.event pos = atom₂.event pos ∧ atom₁.source pos = atom₂.source pos)
     (run : BoundaryReplay ops atom₁ history s ls t) :
     BoundaryReplay ops atom₂ history s ls t := by
-  sorry
+  induction run with
+  | nil _ _ => exact .nil _ _
+  | @cons hist st lab mid rest fin head tail ih =>
+    have h0 := heq hist.length (Nat.le_refl _) (by simp)
+    have hcells : CellStep atom₂ hist.length st.cells lab mid.cells := by
+      refine ⟨head.cells.draw, ?_, ?_⟩
+      · obtain ⟨preds, heff, hev⟩ := head.cells.heapAndAtomic
+        exact ⟨preds, heff, h0.1 ▸ hev⟩
+      · intro loc src bit hobs
+        exact h0.2 ▸ head.cells.readSource loc src bit hobs
+    refine .cons ⟨head.publicEffect, hcells, head.stack⟩ (ih ?_)
+    intro pos h1 h2
+    simp only [List.length_append, List.length_singleton] at h1 h2
+    exact heq pos (by omega) (by simp; omega)
+
+/-- Every site admitted by `QuietCursorOK` is an immediate (non-body) site. -/
+private theorem quietCursorOK_bodySite_false {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t : Nat}
+    (hok : QuietCursorOK h tls (List.cons ⟨k, a, v, t⟩ List.nil)) :
+    bodySite k = false := by
+  have hr := hok _ List.mem_cons_self
+  cases k <;> simp [bodySite] at hr ⊢
+
+/-- Every site admitted by `QuietCursorOK` leaves the pending destructor token list unchanged. -/
+private theorem quietCursorOK_updateDrops {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t t' : Nat}
+    (hok : QuietCursorOK h tls (List.cons ⟨k, a, v, t⟩ List.nil)) (drops : List DropItem) :
+    UpdateDrops drops ⟨k, a, v, t'⟩ drops := by
+  have hr := hok _ List.mem_cons_self
+  cases k <;> simp [UpdateDrops] at hr ⊢
+
+/-- `siteAction` ignores the reply ticket. -/
+private theorem siteAction_ticket_irrel {p : Nat} {k : Generated.Site} {a : Generated.Arg k}
+    {v : Generated.Reply k} (t₁ t₂ : Nat) :
+    siteAction (p := p) ⟨k, a, v, t₁⟩ = siteAction (p := p) ⟨k, a, v, t₂⟩ := by
+  cases k <;> rfl
+
+/-- Transport `FinishedFrom` across an `EntryCode` equality. -/
+private theorem finishedFrom_entry_congr {A : ABI} {e : Entry A} {E₁ E₂ : EntryCode e}
+    (h : E₁ = E₂) {evs : List BindEvent} {r : e.Return}
+    (hfin : FinishedFrom E₂.body (.running E₂.body.entry) evs (E₂.pack r)) :
+    FinishedFrom E₁.body (.running E₁.body.entry) evs (E₁.pack r) := by
+  subst h; exact hfin
 
 /-- A single reply in `QuietCursorOK` satisfies `CellEffect` leaving the entire 5-field `CellState`
 unchanged, with `preds = []`, `drawEvent = none`, `isOnceLockGetOrInit = false`, and
@@ -266,11 +317,22 @@ theorem quietCursorOK_cellEffect {p : Nat} {cells : CellState p} {tls : ThreadLo
     (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p).drawEvent = none ∧
     isOnceLockGetOrInit k = false ∧
     isCatchErr ⟨k, a, v, t'⟩ = false := by
-  sorry
+  have hr := hok _ List.mem_cons_self
+  cases k with
+  | localKeyGet => exact ⟨⟨tls, hreg, hr, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | atomicBoolLoad =>
+    exact ⟨⟨tls, hreg, by simp [SiteEffect, CellState.FlagLive, hr.1]⟩, rfl, rfl, rfl⟩
+  | exclusive _ => exact ⟨⟨tls, hreg, hr, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | vecCapacity _ => exact ⟨⟨tls, hreg, hr, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | hintTailCapacity => exact ⟨⟨tls, hreg, hr, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | cacheCapacity => exact ⟨⟨tls, hreg, hr, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | storeSize => exact ⟨⟨tls, hreg, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | decodedBytes _ => exact ⟨⟨tls, hreg, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | _ => exact hr.elim
 
 /-- Replays a `QuietCursorOK` cursor `q` as consecutive `beginSite`/`returnSite` pairs on any
-registered lane, leaving `cells`
-and `public` unchanged and advancing `nextTicket` by `q.length`. Used by `callerSerial_snoc_quiet`. -/
+registered lane, leaving `cells` and `public` unchanged and advancing `nextTicket` by `q.length`.
+Used by `callerSerial_snoc_quiet`. -/
 theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
     {atom : AtomicExecution p} {lane : ResourceId p .lane} {tls : ThreadLocal p}
     {owner : Activation p} (howner : owner.lane = lane)
@@ -298,25 +360,730 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
         { R with
           stack := Function.update R.stack lane (⟨owner, parent, e, s', false, []⟩ :: restStack)
           nextTicket := j + q.length } := by
-  sorry
+  subst howner
+  induction q generalizing j s hist with
+  | nil =>
+    exact ⟨[], s, rfl, (fun _ h => nomatch h), hpref, by simpa using BoundaryReplay.nil _ _⟩
+  | cons r rs ih =>
+    rcases r with ⟨k, a, v, t⟩
+    simp only [reticket, cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, id_eq] at hpref
+    obtain ⟨g, hEnter, hAfterEnter⟩ := BodyPrefix.split_enter hpref
+    obtain ⟨s₁, hLeave, hTail⟩ := BodyPrefix.split_leave hAfterEnter
+    have hcurHead : QuietCursorOK R.cells.heap tls (List.cons ⟨k, a, v, t⟩ List.nil) := by
+      intro x hx
+      simp only [List.mem_singleton] at hx
+      subst hx
+      exact hcur _ List.mem_cons_self
+    have hcurTail : QuietCursorOK R.cells.heap tls rs :=
+      fun x hx => hcur x (List.mem_cons_of_mem _ hx)
+    have hat0 := hatom 0 (Nat.zero_lt_succ _)
+    simp only [Nat.mul_zero, Nat.add_zero, List.getElem_cons_zero] at hat0
+    let l₁ : Label sessionABI p := ⟨owner, .beginSite ⟨j⟩ k a⟩
+    let l₂ : Label sessionABI p := ⟨owner, .returnSite ⟨k, a, v, j⟩⟩
+    let R₀ : Resources code p :=
+      { R with
+        stack := Function.update R.stack owner.lane (⟨owner, parent, e, s, false, []⟩ :: restStack)
+        nextTicket := j }
+    let R₁ : Resources code p :=
+      { R with
+        stack := Function.update R.stack owner.lane
+          (Saved.start code ⟨owner.lane, ⟨j⟩⟩ (some owner) (.site k a) ::
+            ⟨owner, parent, e, .waiting g j, false, []⟩ :: restStack)
+        nextTicket := j + 1 }
+    let R₂ : Resources code p :=
+      { R with
+        stack := Function.update R.stack owner.lane (⟨owner, parent, e, s₁, false, []⟩ :: restStack)
+        nextTicket := j + 1 }
+    have hstep1 : BoundaryStep (sessionPublicOps p) atom hist R₀ l₁ R₁ := by
+      refine ⟨rfl, ?_, ?_⟩
+      · refine ⟨rfl, ⟨[], ⟨tls, hreg, rfl, rfl⟩, ?_⟩, ?_⟩
+        · simpa [l₁, Label.action] using hat0.1
+        · intro _ _ _ h; cases h
+      · refine ⟨?_, ?_⟩
+        · change BracketStep code owner j (Function.update R.stack owner.lane _ owner.lane)
+            (some (.beginSite ⟨j⟩ k a)) (j + 1) (Function.update R.stack owner.lane _ owner.lane)
+          rw [Function.update_self, Function.update_self]
+          exact .beginSite hleaf rfl hEnter
+        · intro l hl
+          change Function.update R.stack owner.lane _ l = Function.update R.stack owner.lane _ l
+          rw [Function.update_of_ne hl, Function.update_of_ne hl]
+    have hce := quietCursorOK_cellEffect (owner := owner) (t' := j) (hreg) hcurHead (hist.length + 1)
+    have hstep2 : BoundaryStep (sessionPublicOps p) atom (hist ++ [l₁]) R₁ l₂ R₂ := by
+      refine ⟨rfl, ?_, ?_⟩
+      · refine ⟨?_, ⟨[], by simpa [List.length_append] using hce.1, ?_⟩, ?_⟩
+        · change DrawAt R.cells.draws l₂ R.cells.draws
+          unfold DrawAt; rw [hce.2.1]
+        · have hact : l₂.action = siteAction ⟨k, a, v, t⟩ := siteAction_ticket_irrel j t
+          simpa [l₂, hact, List.length_append] using hat0.2
+        · intro _ _ _ h; cases h
+      · refine ⟨?_, ?_⟩
+        · change BracketStep code owner (j + 1) (Function.update R.stack owner.lane _ owner.lane)
+            (some (.returnSite ⟨k, a, v, j⟩)) (j + 1) (Function.update R.stack owner.lane _ owner.lane)
+          rw [Function.update_self, Function.update_self]
+          have hfin : FinishedFrom (code (.site k a)).body (.running (code (.site k a)).body.entry)
+              (returnInputs ⟨k, a, v, j⟩) ((code (.site k a)).pack v) :=
+            finishedFrom_entry_congr (hsite k a)
+              (siteEntryCode_finished k a v j (quietCursorOK_bodySite_false hcurHead))
+          exact .returnSite hce.2.2.1 hce.2.2.2 hfin hLeave (quietCursorOK_updateDrops hcurHead List.nil)
+        · intro l hl
+          change Function.update R.stack owner.lane _ l = Function.update R.stack owner.lane _ l
+          rw [Function.update_of_ne hl, Function.update_of_ne hl]
+    have hatTail : ∀ i (hi : i < rs.length),
+        atom.event ((hist ++ [l₁, l₂]).length + 2 * i) = some ⟨owner.lane, [], .other⟩ ∧
+        atom.event ((hist ++ [l₁, l₂]).length + 2 * i + 1) = some ⟨owner.lane, [], siteAction rs[i]⟩ := by
+      intro i hi
+      have hi' : i + 1 < (⟨k, a, v, t⟩ :: rs).length := Nat.succ_lt_succ hi
+      have h := hatom (i + 1) hi'
+      simp only [List.length_append, List.length_cons, List.length_nil] at h ⊢
+      simpa [Nat.mul_add, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
+    obtain ⟨tailLabels, s', hlen, hmem, hpref', hrep⟩ := ih hcurTail hTail hatTail
+    refine ⟨l₁ :: l₂ :: tailLabels, s', by simp [hlen]; omega, ?_, hpref', ?_⟩
+    · intro l hl
+      rcases List.mem_cons.mp hl with rfl | hl
+      · exact ⟨rfl, rfl, fun _ h => by cases h⟩
+      · rcases List.mem_cons.mp hl with rfl | hl
+        · exact ⟨rfl, rfl, fun _ h => by cases h⟩
+        · exact hmem l hl
+    · have hrep' : BoundaryReplay (sessionPublicOps p) atom ((hist ++ [l₁]) ++ [l₂]) R₂ tailLabels
+          { R with
+            stack := Function.update R.stack owner.lane (⟨owner, parent, e, s', false, []⟩ :: restStack)
+            nextTicket := j + (rs.length + 1) } := by
+        simpa [List.append_assoc, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hrep
+      exact .cons hstep1 (.cons hstep2 hrep')
 
-/-- Appends one quiet serial call event `ev` (no worker dispatch, cursor `q` satisfying
-`QuietCursorOK`) to a `CallerSerial` runtime, updating `atom` only at positions `≥ σ.log.length`
-and keeping the caller lane idle; a cursor quiet before the step is quiet after it (a quiet cursor changes no
-cell). -/
+private theorem openCalls_append_nonABI {A : ABI} {p : Nat} (xs ls : List (Label A p))
+    (h : ∀ l ∈ ls, l.isABI = false) :
+    Leap.Statement.OpenCalls (xs ++ ls) = Leap.Statement.OpenCalls xs := by
+  induction ls using List.reverseRecOn with
+  | nil => simp
+  | append_singleton ys l ih =>
+    have hno := h l (by simp)
+    rw [← List.append_assoc]
+    unfold Leap.Statement.OpenCalls
+    rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+    have hstep : (match l.observation with
+      | .enterABI c _ => (l.activation, c) :: Leap.Statement.OpenCalls (xs ++ ys)
+      | .leaveABI .. | .leaveUnwoundABI .. =>
+          (Leap.Statement.OpenCalls (xs ++ ys)).filter fun x => decide (x.1 ≠ l.activation)
+      | _ => Leap.Statement.OpenCalls (xs ++ ys)) = Leap.Statement.OpenCalls (xs ++ ys) := by
+      cases ho : l.observation <;> simp [Label.isABI, ho] at hno ⊢
+    change (match l.observation with
+      | .enterABI c _ => (l.activation, c) :: Leap.Statement.OpenCalls (xs ++ ys)
+      | .leaveABI .. | .leaveUnwoundABI .. =>
+          (Leap.Statement.OpenCalls (xs ++ ys)).filter fun x => decide (x.1 ≠ l.activation)
+      | _ => Leap.Statement.OpenCalls (xs ++ ys)) = _
+    rw [hstep]
+    exact ih (fun x hx => h x (List.mem_append_left _ hx))
+
+private theorem openPublic_nonABI_fold {p : Nat} (acc : List (Activation p × ReceiverAccess))
+    {ls : List (Label sessionABI p)} (h : ∀ l ∈ ls, l.isABI = false) :
+    ls.foldl openPublicStep acc = acc := by
+  induction ls generalizing acc with
+  | nil => rfl
+  | cons l ls ih =>
+    have hno := h l List.mem_cons_self
+    have hstep : openPublicStep acc l = acc := by
+      unfold openPublicStep
+      cases ho : l.observation <;> simp [Label.isABI, ho] at hno ⊢
+    simp only [List.foldl_cons, hstep]
+    exact ih acc (fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+private theorem projectLeaveReturns_nonABI {p : Nat} {ls : List (Label sessionABI p)}
+    (h : ∀ l ∈ ls, l.isABI = false) : projectLeaveReturns ls = [] := by
+  unfold projectLeaveReturns
+  rw [List.filterMap_eq_nil_iff]
+  intro l hl
+  have hno := h l hl
+  cases ho : l.observation <;> simp [Label.isABI, ho] at hno ⊢
+
+private theorem sessionArgsAt_uses_present {st : HostState} {c : Call} {args : SessionArgs c}
+    (hargs : sessionArgsAt st c = some args) {h : SessionDrop} {u : Leap.Statement.Use}
+    (hmem : (h, u) ∈ sessionUses c) :
+    match h with
+    | .input i => st.inputs i ≠ none
+    | .token t => st.tokens t ≠ none := by
+  cases c with
+  | newInput _ => simp [sessionUses] at hmem
+  | commitCp iid tid =>
+    simp only [sessionUses, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩
+    · intro hnone; simp [sessionArgsAt, hnone] at hargs
+    · intro hnone; simp [sessionArgsAt, hnone] at hargs
+  | rollbackCp iid tid =>
+    simp only [sessionUses, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩
+    · intro hnone; simp [sessionArgsAt, hnone] at hargs
+    · intro hnone; simp [sessionArgsAt, hnone] at hargs
+  | _ =>
+    simp only [sessionUses, List.mem_singleton, Prod.mk.injEq] at hmem
+    obtain ⟨rfl, _⟩ := hmem
+    intro hnone
+    simp [sessionArgsAt, hnone] at hargs
+
+private theorem live_append_call {p : Nat} {log labels : List (Label sessionABI p)}
+    {owner : Activation p} {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret} {h : SessionDrop}
+    (hlive : Leap.Statement.Live sessionDiscipline log h)
+    (hlabels : ∀ l ∈ labels, l.isABI = false ∧ ∀ d, l.observation ≠ .dropPublic d)
+    (hnotMoved : (h, Leap.Statement.Use.moved) ∉ sessionUses c) :
+    Leap.Statement.Live sessionDiscipline
+      (log ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩])) h := by
+  obtain ⟨pre, l, post, rfl, hret, hpost⟩ := hlive
+  refine ⟨pre, l, post ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩]),
+    by simp [List.append_assoc], hret, ?_⟩
+  intro l' hl'
+  rcases List.mem_append.mp hl' with hl' | hl'
+  · exact hpost l' hl'
+  · rcases List.mem_cons.mp hl' with rfl | hl'
+    · refine ⟨by simp, fun c' args' hobs => ?_⟩
+      cases hobs
+      exact hnotMoved
+    · rcases List.mem_append.mp hl' with hl' | hl'
+      · have ⟨hnoAbi, hnoDrop⟩ := hlabels l' hl'
+        refine ⟨hnoDrop h, fun c' args' hobs => ?_⟩
+        simp [Label.isABI, hobs] at hnoAbi
+      · simp only [List.mem_singleton] at hl'
+        subst hl'
+        exact ⟨by simp, fun _ _ hobs => by cases hobs⟩
+
+private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
+    {log labels : List (Label sessionABI p)}
+    {owner : Activation p} {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret}
+    (hargs : sessionArgsAt st c = some args)
+    (hleave : sessionLeaveState st c args ret out = some post)
+    (hlabels : ∀ l ∈ labels, l.isABI = false ∧ ∀ d, l.observation ≠ .dropPublic d)
+    (hIn : ∀ i, st.inputs i ≠ none → Leap.Statement.Live sessionDiscipline log (.input i))
+    (hTk : ∀ t, st.tokens t ≠ none → Leap.Statement.Live sessionDiscipline log (.token t)) :
+    (∀ i, post.inputs i ≠ none →
+      Leap.Statement.Live sessionDiscipline
+        (log ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩])) (.input i)) ∧
+    (∀ t, post.tokens t ≠ none →
+      Leap.Statement.Live sessionDiscipline
+        (log ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩])) (.token t)) := by
+  have hretLive : ∀ h ∈ sessionReturned c ret,
+      Leap.Statement.Live sessionDiscipline
+        (log ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩])) h := by
+    intro h hh
+    refine ⟨log ++ ⟨owner, .enterABI c args⟩ :: labels, ⟨owner, .leaveABI c args ret out⟩, [],
+      by simp [List.append_assoc], ⟨c, args, ret, out, rfl, hh⟩, fun _ h => nomatch h⟩
+  have hnoMoveInput : ∀ i, (SessionDrop.input i, Leap.Statement.Use.moved) ∉ sessionUses c := by
+    intro i; cases c <;> simp [sessionUses]
+  have hkeepIn : ∀ i iid inp', post.inputs = setKey st.inputs iid (some inp') →
+      (SessionDrop.input iid, Leap.Statement.Use.exclusive) ∈ sessionUses c →
+      post.inputs i ≠ none →
+      Leap.Statement.Live sessionDiscipline
+        (log ++ ⟨owner, .enterABI c args⟩ :: (labels ++ [⟨owner, .leaveABI c args ret out⟩])) (.input i) := by
+    intro i iid inp' hpi huse hi
+    apply live_append_call (hIn i _) hlabels (hnoMoveInput i)
+    by_cases hEq : i = iid
+    · subst hEq
+      exact sessionArgsAt_uses_present hargs huse
+    · rw [hpi] at hi; simpa [setKey, hEq] using hi
+  constructor
+  · intro i hi
+    cases c with
+    | newInput _ =>
+      simp only [sessionLeaveState] at hleave
+      split at hleave
+      · rename_i hretEq
+        cases hleave
+        by_cases hEq : i = st.nextInputId
+        · subst hEq; subst hretEq
+          exact hretLive (.input _) (by simp [sessionReturned])
+        · exact live_append_call (hIn i (by simpa [setKey, hEq] using hi)) hlabels (hnoMoveInput i)
+      · cases hleave
+    | inspect _ _ =>
+      cases hleave
+      exact live_append_call (hIn i hi) hlabels (hnoMoveInput i)
+    | checkpoint iid =>
+      rcases out with ⟨inp', rawRet⟩
+      cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at hleave
+      · split at hleave
+        · cases hleave; exact hkeepIn i iid inp' rfl (by simp [sessionUses]) hi
+        · cases hleave
+      · cases hleave
+      · cases hleave
+      · split at hleave
+        · cases hleave; exact hkeepIn i iid inp' rfl (by simp [sessionUses]) hi
+        · cases hleave
+    | commitCp iid tid =>
+      cases ret with
+      | Ok u =>
+        cases u; simp only [sessionLeaveState] at hleave
+        split at hleave
+        · split at hleave
+          · cases hleave; exact hkeepIn i iid out rfl (by simp [sessionUses]) hi
+          · cases hleave
+        · cases hleave
+      | Err _ =>
+        cases hleave; exact hkeepIn i iid out rfl (by simp [sessionUses]) hi
+    | rollbackCp iid tid =>
+      cases ret with
+      | Ok u =>
+        cases u; simp only [sessionLeaveState] at hleave
+        split at hleave
+        · split at hleave
+          · cases hleave; exact hkeepIn i iid out rfl (by simp [sessionUses]) hi
+          · cases hleave
+        · cases hleave
+      | Err _ =>
+        cases hleave; exact hkeepIn i iid out rfl (by simp [sessionUses]) hi
+    | _ =>
+      cases hleave; exact hkeepIn i _ out rfl (by simp [sessionUses]) hi
+  · intro t ht
+    cases c with
+    | newInput _ =>
+      simp only [sessionLeaveState] at hleave
+      split at hleave
+      · cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+      · cases hleave
+    | inspect _ _ =>
+      cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+    | checkpoint iid =>
+      rcases out with ⟨inp', rawRet⟩
+      cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at hleave
+      · split at hleave
+        · rename_i hretEq
+          cases hleave
+          by_cases hEq : t = (st.nextTokenEvent, 0)
+          · subst hEq; subst hretEq
+            exact hretLive (.token _) (by simp [sessionReturned])
+          · exact live_append_call (hTk t (by simp [setKey, hretEq, hEq] at ht; exact ht)) hlabels (by simp [sessionUses])
+        · cases hleave
+      · cases hleave
+      · cases hleave
+      · split at hleave
+        · cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+        · cases hleave
+    | commitCp iid tid =>
+      cases ret with
+      | Ok u =>
+        cases u; simp only [sessionLeaveState] at hleave
+        split at hleave
+        · split at hleave
+          · cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+          · cases hleave
+        · cases hleave
+      | Err _ =>
+        cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+    | rollbackCp iid tid =>
+      have hrb : post.tokens = setKey st.tokens tid none := by
+        cases ret with
+        | Ok u =>
+          cases u; simp only [sessionLeaveState] at hleave
+          split at hleave
+          · split at hleave
+            · cases hleave; rfl
+            · cases hleave
+          · cases hleave
+        | Err _ => cases hleave; rfl
+      have hne : t ≠ tid := by
+        intro hEq; subst hEq; rw [hrb] at ht; simp [setKey] at ht
+      have hst : st.tokens t ≠ none := by rw [hrb] at ht; simpa [setKey, hne] using ht
+      exact live_append_call (hTk t hst) hlabels (by simp [sessionUses, hne])
+    | _ =>
+      cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
+
+private theorem prefix_append_cases {α : Type} {xs ys pre : List α} {l : α}
+    (h : pre ++ [l] <+: xs ++ ys) :
+    (pre ++ [l] <+: xs) ∨ ∃ mid, pre = xs ++ mid ∧ mid ++ [l] <+: ys := by
+  obtain ⟨rest, hEq⟩ := h
+  by_cases hlt : pre.length < xs.length
+  · left
+    have hlen : (pre ++ [l]).length ≤ xs.length := by simp; omega
+    have h2 : pre ++ [l] = xs.take (pre ++ [l]).length := by
+      have hEq1 : (pre ++ [l]) ++ rest = xs ++ ys := by simpa [List.append_assoc] using hEq
+      have := congrArg (List.take (pre ++ [l]).length) hEq1
+      rw [List.take_left, List.take_append_of_le_length hlen] at this
+      exact this
+    refine ⟨xs.drop (pre ++ [l]).length, ?_⟩
+    have h3 : (pre ++ [l]) ++ xs.drop (pre ++ [l]).length = xs.take (pre ++ [l]).length ++ xs.drop (pre ++ [l]).length := by
+      rw [← h2]
+    exact h3.trans (List.take_append_drop _ xs)
+  · right
+    have hle : xs.length ≤ pre.length := Nat.le_of_not_lt hlt
+    have hxs : pre.take xs.length = xs := by
+      have := congrArg (List.take xs.length) hEq
+      rw [List.append_assoc, List.take_append_of_le_length hle, List.take_left] at this
+      exact this
+    have hpre : pre = xs ++ pre.drop xs.length := by
+      conv_lhs => rw [← List.take_append_drop xs.length pre]
+      rw [hxs]
+    refine ⟨pre.drop xs.length, hpre, rest, ?_⟩
+    have hEq' : xs ++ (pre.drop xs.length ++ [l] ++ rest) = xs ++ ys := by
+      rw [hpre] at hEq
+      simpa [List.append_assoc] using hEq
+    exact List.append_cancel_left hEq'
+
+/-- The event of a serial call from state `st`: no caller drops between calls, limits are `st`'s,
+and `installedDelta` carries the declarations installed by the call (empty for non-declare calls). -/
+def serialEvent (st : HostState) (c : Call) (ret : CallReturn c) (post : HostState)
+    (installedDelta : List (U32 × Kernel.env.Decl) := []) : CallEvent :=
+  ⟨c, st, ret, post, ⟨[], [], st.limits, installedDelta, []⟩⟩
+
+private theorem hostFrameBetween_serialEvent (st : HostState) (c : Call)
+    (delta : List (U32 × Kernel.env.Decl)) :
+    @HostFrameBetween c st (@HostObs.mk c List.nil List.nil st.limits delta List.nil) st :=
+  ⟨fun _ => rfl, rfl, fun _ => rfl, rfl, fun _ => rfl, fun _ => rfl, rfl⟩
+
+/-- Appends one quiet serial call event `ev = serialEvent (endState pref) c ret post delta`
+(no worker dispatch, cursor `q` satisfying `QuietCursorOK`) to a `CallerSerial` runtime,
+updating `atom` only at positions `≥ σ.log.length` and keeping `cells` unchanged and the caller
+lane idle. -/
 theorem callerSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
-    (hs : CallerSerial b pref σ) {ev : CallEvent}
-    {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
+    (hs : CallerSerial b pref σ) {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret} {post : HostState}
+    {delta : List (U32 × Kernel.env.Decl)}
     {q : Cursor Generated.signature}
-    (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
-    (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
-    (hargs : sessionArgsAt (endState pref) ev.call = some args)
-    (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
-    (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) q)
+    (hret : RetainedFrame (serialEvent (endState pref) c ret post delta)
+      (sessionArmWitness c args ret out))
+    (hargs : sessionArgsAt (endState pref) c = some args)
+    (hleave : sessionLeaveState (endState pref) c args ret out = some post)
+    (hbody : BodyEq (serialEvent (endState pref) c ret post delta)
+      (sessionArmWitness c args ret out) q)
     (hcur : QuietCursorOK σ.now.cells.heap hs.tls₀ q) :
-    ∃ (σ' : ConcurrentRuntime) (hs' : CallerSerial b (pref ++ [ev]) σ'),
+    ∃ (σ' : ConcurrentRuntime) (hs' : CallerSerial b (pref ++ [serialEvent (endState pref) c ret post delta]) σ'),
       ∀ q, QuietCursorOK σ.now.cells.heap hs.tls₀ q → QuietCursorOK σ'.now.cells.heap hs'.tls₀ q := by
-  sorry
+  let ev := serialEvent (endState pref) c ret post delta
+  let n0 := σ.log.length
+  let j0 := σ.now.nextTicket
+  let owner : Activation σ.p := ⟨hs.lane₀, ⟨j0⟩⟩
+  let l_enter : Label sessionABI σ.p := ⟨owner, .enterABI c args⟩
+  let l_leave : Label sessionABI σ.p := ⟨owner, .leaveABI c args ret out⟩
+  -- 1. Extract the reticketed BodyPrefix from BodyEq
+  have hEvalSess : (sessionEntryCode c args).body.eval (sessionEntryCode c args).body.entry q =
+      .ok ((sessionEntryCode c args).pack ⟨ret, out⟩, List.nil) :=
+    (sessionEntry_eval_iff ev args out q List.nil).mpr hbody
+  have hEvalCode : (σ.code (.abi c args)).body.eval (σ.code (.abi c args)).body.entry q =
+      .ok ((σ.code (.abi c args)).pack ⟨ret, out⟩, List.nil) :=
+    entryEval_congr (σ.pinned.abi c args) hEvalSess
+  obtain ⟨last, hpref0, hdone⟩ := Body.finished_of_eval hEvalCode
+  have hpref : BodyPrefix (σ.code (.abi c args)).body (.running (σ.code (.abi c args)).body.entry)
+      (cursorEvents (reticket id (j0 + 1) q)) (.running last) := by
+    have hrt := BodyPrefix.retick hpref0 id (j0 + 1)
+    rw [retickEvents_cursorEvents] at hrt
+    simpa [retickState] using hrt
+  -- 2. Extend atom at positions ≥ n0
+  let atom' : AtomicExecution σ.p :=
+    { event := fun pos =>
+        if pos < n0 then σ.atom.event pos
+        else if pos = n0 then some ⟨hs.lane₀, [], .other⟩
+        else if pos < n0 + 1 + 2 * q.length then
+          let d := pos - (n0 + 1)
+          if d % 2 = 0 then some ⟨hs.lane₀, [], .other⟩
+          else if hi : d / 2 < q.length then some ⟨hs.lane₀, [], siteAction q[d / 2]⟩
+          else none
+        else if pos = n0 + 1 + 2 * q.length then some ⟨hs.lane₀, [], .other⟩
+        else none
+      initial := σ.atom.initial
+      source := σ.atom.source
+      modificationBefore := σ.atom.modificationBefore }
+  have hrepOld : BoundaryReplay (sessionPublicOps σ.p) atom' List.nil σ.base σ.log σ.now := by
+    refine boundaryReplay_atom_congr (fun pos _ h2 => ?_) σ.replay
+    simp only [List.length_nil, Nat.zero_add] at h2
+    exact ⟨by simp [atom', n0, h2], rfl⟩
+  -- 3. Replay enterABI
+  let R_mid : Resources σ.code σ.p :=
+    { σ.now with
+      stack := Function.update σ.now.stack hs.lane₀ ([Saved.start σ.code owner none (.abi c args)])
+      nextTicket := j0 + 1 }
+  have hstepEnter : BoundaryStep (sessionPublicOps σ.p) atom' σ.log σ.now l_enter R_mid := by
+    refine ⟨?_, ?_, ?_⟩
+    · refine ⟨hs.tls₀.limits, ?_, ?_⟩
+      · simp [WorkerHeap.declaring, l_enter, owner, hs.lane₀Reg]
+      · dsimp only [sessionPublicOps, R_mid]
+        rw [hs.pubEq, hargs]
+        split
+        · rfl
+        · contradiction
+    · refine ⟨rfl, ⟨[], ⟨hs.tls₀, hs.lane₀Reg, rfl, rfl⟩, ?_⟩, fun _ _ _ h => by cases h⟩
+      simp [atom', n0, l_enter, owner, Label.action]
+    · refine ⟨?_, ?_⟩
+      · change BracketStep σ.code owner j0 (σ.now.stack hs.lane₀)
+          (some (.enter c args)) (j0 + 1) (Function.update σ.now.stack hs.lane₀ _ hs.lane₀)
+        rw [hs.lane₀Idle, Function.update_self]
+        exact .enter rfl
+      · intro l hl
+        change Function.update σ.now.stack hs.lane₀ _ l = σ.now.stack l
+        exact Function.update_of_ne hl _ _
+  -- 4. Replay the quiet site pairs via quiet_pairs_replay
+  have hatPairs : ∀ i (hi : i < q.length),
+      atom'.event ((σ.log ++ [l_enter]).length + 2 * i) = some ⟨hs.lane₀, [], .other⟩ ∧
+      atom'.event ((σ.log ++ [l_enter]).length + 2 * i + 1) = some ⟨hs.lane₀, [], siteAction q[i]⟩ := by
+    intro i hi
+    have hlen1 : (σ.log ++ [l_enter]).length = n0 + 1 := by simp [n0]
+    rw [hlen1]
+    constructor
+    · have h1 : ¬ (n0 + 1 + 2 * i < n0) := by omega
+      have h2 : ¬ (n0 + 1 + 2 * i = n0) := by omega
+      have h3 : n0 + 1 + 2 * i < n0 + 1 + 2 * q.length := by omega
+      have h4 : (n0 + 1 + 2 * i - (n0 + 1)) % 2 = 0 := by omega
+      dsimp only [atom']
+      rw [ite_eq_right h1, ite_eq_right h2, ite_eq_left h3, ite_eq_left h4]
+    · have h1 : ¬ (n0 + 1 + 2 * i + 1 < n0) := by omega
+      have h2 : ¬ (n0 + 1 + 2 * i + 1 = n0) := by omega
+      have h3 : n0 + 1 + 2 * i + 1 < n0 + 1 + 2 * q.length := by omega
+      have h4 : ¬ ((n0 + 1 + 2 * i + 1 - (n0 + 1)) % 2 = 0) := by omega
+      have h5 : (n0 + 1 + 2 * i + 1 - (n0 + 1)) / 2 = i := by omega
+      dsimp only [atom']
+      rw [ite_eq_right h1, ite_eq_right h2, ite_eq_left h3, ite_eq_right h4]
+      rw [dite_eq_left (by omega)]
+      have hget : q[(n0 + 1 + 2 * i + 1 - (n0 + 1)) / 2]'(by omega) = q[i]'hi := by
+        congr 1
+      rw [hget]
+  obtain ⟨labels, s', hlabelsLen, hlabelsProp, hprefEnd, hrepPairs⟩ :=
+    quiet_pairs_replay (atom := atom') (lane := hs.lane₀) (tls := hs.tls₀) (owner := owner) rfl
+      (e := .abi c args) rfl hs.siteCode (R := σ.now) hs.lane₀Reg (parent := none) (restStack := [])
+      (q := q) (j := j0 + 1) (hist := σ.log ++ [l_enter]) hatPairs hcur hpref
+  -- 5. Replay leaveABI
+  let R_beforeLeave : Resources σ.code σ.p :=
+    { σ.now with
+      stack := Function.update σ.now.stack hs.lane₀ ([⟨owner, none, .abi c args, s', false, []⟩])
+      nextTicket := j0 + 1 + q.length }
+  let R_final : Resources σ.code σ.p :=
+    { σ.now with
+      «public» := post
+      nextTicket := j0 + 1 + q.length }
+  have hstepLeave : BoundaryStep (sessionPublicOps σ.p) atom' ((σ.log ++ [l_enter]) ++ labels)
+      R_beforeLeave l_leave R_final := by
+    refine ⟨?_, ?_, ?_⟩
+    · change sessionLeaveState σ.now.public c args ret out = some post
+      rw [hs.pubEq, hleave]
+    · refine ⟨rfl, ⟨[], ⟨hs.tls₀, hs.lane₀Reg, rfl, rfl⟩, ?_⟩, fun _ _ _ h => by dsimp only [l_leave] at h; cases h⟩
+      have hlenL : ((σ.log ++ [l_enter]) ++ labels).length = n0 + 1 + 2 * q.length := by
+        simp [n0, hlabelsLen]; omega
+      rw [hlenL]
+      have h1 : ¬ (n0 + 1 + 2 * q.length < n0) := by omega
+      have h2 : ¬ (n0 + 1 + 2 * q.length = n0) := by omega
+      have h3 : ¬ (n0 + 1 + 2 * q.length < n0 + 1 + 2 * q.length) := by omega
+      dsimp only [atom', l_leave, owner, Label.action]
+      rw [ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_left rfl]
+    · refine ⟨?_, ?_⟩
+      · change BracketStep σ.code owner (j0 + 1 + q.length)
+          (Function.update σ.now.stack hs.lane₀ _ hs.lane₀)
+          (some (.leave c args ret out)) (j0 + 1 + q.length) (σ.now.stack hs.lane₀)
+        rw [Function.update_self, hs.lane₀Idle]
+        exact .leave ⟨last, hprefEnd, hdone⟩
+      · intro l hl
+        change σ.now.stack l = Function.update σ.now.stack hs.lane₀ _ l
+        exact (Function.update_of_ne hl _ _).symm
+  -- 6. Combine the full replay
+  let suffix : List (Label sessionABI σ.p) := l_enter :: (labels ++ [l_leave])
+  have hrepSuffix : BoundaryReplay (sessionPublicOps σ.p) atom' σ.log σ.now suffix R_final := by
+    refine .cons hstepEnter ?_
+    exact hrepPairs.append (.cons hstepLeave (.nil _ _))
+  have hrepAll : BoundaryReplay (sessionPublicOps σ.p) atom' List.nil σ.base (σ.log ++ suffix) R_final := by
+    have := hrepOld.append (by simpa using hrepSuffix)
+    exact this
+  -- 7. Helper properties on labels and OpenCalls / OpenPublic
+  have hlabelsNoAbi : ∀ l ∈ labels, l.isABI = false := fun l hl => (hlabelsProp l hl).2.1
+  have hlabelsNoDrop : ∀ l ∈ labels, ∀ d, l.observation ≠ .dropPublic d := fun l hl => (hlabelsProp l hl).2.2
+  have hlabelsAct : ∀ l ∈ labels, l.activation = owner := fun l hl => (hlabelsProp l hl).1
+  have hOpenCallsMid : Leap.Statement.OpenCalls (σ.log ++ l_enter :: labels) = [(owner, c)] := by
+    have hsplit : σ.log ++ l_enter :: labels = (σ.log ++ [l_enter]) ++ labels := by
+      simp [List.append_assoc]
+    rw [hsplit, openCalls_append_nonABI _ _ hlabelsNoAbi]
+    have hstep : Leap.Statement.OpenCalls (σ.log ++ [l_enter]) = (owner, c) :: Leap.Statement.OpenCalls σ.log := by
+      unfold Leap.Statement.OpenCalls
+      rw [List.foldl_append]
+      rfl
+    rw [hstep, hs.openCallsEmpty]; rfl
+  have hOpenCallsFinal : Leap.Statement.OpenCalls (σ.log ++ suffix) = [] := by
+    have hsplit : σ.log ++ suffix = (σ.log ++ l_enter :: labels) ++ [l_leave] := by
+      simp [suffix, List.append_assoc]
+    rw [hsplit]
+    have hstep : Leap.Statement.OpenCalls ((σ.log ++ l_enter :: labels) ++ [l_leave]) =
+        (Leap.Statement.OpenCalls (σ.log ++ l_enter :: labels)).filter (fun x => decide (x.1 ≠ owner)) := by
+      unfold Leap.Statement.OpenCalls
+      rw [List.foldl_append]
+      rfl
+    rw [hstep, hOpenCallsMid]
+    change List.filter (fun x : Activation σ.p × Call => decide (x.1 ≠ owner)) ([(owner, c)]) = []
+    simp
+  have hOpenPubMid : OpenPublic (σ.log ++ l_enter :: labels) = [(owner, receiverAccess c)] := by
+    rw [OpenPublic_append]
+    simp only [hs.openEmpty, List.foldl_cons, openPublicStep, l_enter]
+    exact openPublic_nonABI_fold [(owner, receiverAccess c)] hlabelsNoAbi
+  have hOpenPubFinal : OpenPublic (σ.log ++ suffix) = [] := by
+    have hsplit : σ.log ++ suffix = (σ.log ++ l_enter :: labels) ++ [l_leave] := by
+      simp [suffix, List.append_assoc]
+    rw [hsplit, OpenPublic_append, hOpenPubMid]
+    simp [openPublicStep, l_leave]
+  -- Helper: classify any prefix `pre ++ [l] <+: σ.log ++ suffix`
+  have hSplitPref : ∀ (pre : List (Label sessionABI σ.p)) (l : Label sessionABI σ.p),
+      pre ++ [l] <+: σ.log ++ suffix →
+      (pre ++ [l] <+: σ.log) ∨
+      (pre = σ.log ∧ l = l_enter) ∨
+      (l ∈ labels ∧ ∃ m, pre = σ.log ++ l_enter :: m) ∨
+      (pre = σ.log ++ l_enter :: labels ∧ l = l_leave) := by
+    intro pre l hpref
+    rcases prefix_append_cases hpref with h1 | ⟨mid, rfl, h2⟩
+    · exact .inl h1
+    · cases mid with
+      | nil =>
+        obtain ⟨rest, hEq⟩ := h2
+        simp only [List.nil_append, List.cons_append, suffix, List.cons.injEq] at hEq
+        exact .inr (.inl ⟨by simp, hEq.1⟩)
+      | cons x xs =>
+        obtain ⟨rest, hEq⟩ := h2
+        simp only [List.cons_append, suffix, List.cons.injEq] at hEq
+        obtain ⟨rfl, htail⟩ := hEq
+        rcases prefix_append_cases (xs := labels) (ys := [l_leave]) ⟨rest, htail⟩ with h3 | ⟨m', rfl, h4⟩
+        · obtain ⟨r3, hr3⟩ := h3
+          have hlmem : l ∈ labels := by rw [← hr3]; simp
+          exact .inr (.inr (.inl ⟨hlmem, xs, rfl⟩))
+        · cases m' with
+          | nil =>
+            obtain ⟨r4, hr4⟩ := h4
+            simp only [List.nil_append, List.cons_append, List.cons.injEq] at hr4
+            exact .inr (.inr (.inr ⟨by simp, hr4.1⟩))
+          | cons y ys =>
+            obtain ⟨r4, hr4⟩ := h4
+            simp at hr4
+  -- 8. Prove WellBehavedCaller sessionDiscipline (σ.log ++ suffix)
+  have hBorrow : Leap.Statement.Borrowing sessionDiscipline (σ.log ++ suffix) := by
+    constructor
+    · intro pre l hpref c' args' hobs
+      rcases hSplitPref pre l hpref with h1 | ⟨rfl, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨_, rfl⟩
+      · exact σ.caller.1.1 pre l h1 c' args' hobs
+      · cases hobs
+        refine ⟨(fun act c0 hmem => by rw [hs.openCallsEmpty] at hmem; cases hmem), fun h u hu => ?_⟩
+        refine ⟨?_, fun act c0 hmem => by rw [hs.openCallsEmpty] at hmem; cases hmem⟩
+        have hpres := sessionArgsAt_uses_present hargs hu
+        cases h with
+        | input i => exact hs.liveInputs i hpres
+        | token t => exact hs.liveTokens t hpres
+      · have := hlabelsNoAbi l hlmem
+        simp [Label.isABI, hobs] at this
+      · cases hobs
+    · intro pre l hpref h hobs
+      rcases hSplitPref pre l hpref with h1 | ⟨_, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨_, rfl⟩
+      · exact σ.caller.1.2 pre l h1 h hobs
+      · cases hobs
+      · exact absurd hobs (hlabelsNoDrop l hlmem h)
+      · cases hobs
+  have hPairing : Leap.Statement.ReturnPairing (σ.log ++ suffix) := by
+    refine ⟨?_, ?_, ?_⟩
+    · intro pre l hpref c' args' ret' out' hobs
+      rcases hSplitPref pre l hpref with h1 | ⟨_, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨rfl, rfl⟩
+      · exact σ.caller.2.1.1 pre l h1 c' args' ret' out' hobs
+      · cases hobs
+      · have := hlabelsNoAbi l hlmem; simp [Label.isABI, hobs] at this
+      · cases hobs
+        refine ⟨by rw [hOpenCallsMid]; exact List.mem_cons_self,
+          σ.log, labels, rfl, fun l' hl' _ => hlabelsNoAbi l' hl'⟩
+    · intro pre l hpref habi pre' l' hpref' htk
+      rcases hSplitPref pre l hpref with h1 | ⟨rfl, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨rfl, rfl⟩
+      · exact σ.caller.2.1.2.1 pre l h1 habi pre' l' hpref' htk
+      · obtain ⟨r', hr'⟩ := hpref'
+        have hl'mem : l' ∈ σ.log := by rw [← hr']; simp
+        have hlt := hs.ticketsBelow l' hl'mem
+        have : l'.activation.ticket.serial = j0 := congrArg ResourceId.serial htk
+        omega
+      · rw [hlabelsNoAbi l hlmem] at habi; cases habi
+      · obtain ⟨r', hr'⟩ := hpref'
+        have hl'mem : l' ∈ σ.log ++ l_enter :: labels := by rw [← hr']; simp
+        rcases List.mem_append.mp hl'mem with hlog | hrest
+        · have hlt := hs.ticketsBelow l' hlog
+          have : l'.activation.ticket.serial = j0 := congrArg ResourceId.serial htk
+          omega
+        · rcases List.mem_cons.mp hrest with rfl | hlab
+          · rfl
+          · rw [hlabelsAct l' hlab]
+    · intro pre l hpref c' args' hobs
+      rcases hSplitPref pre l hpref with h1 | ⟨_, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨_, rfl⟩
+      · exact σ.caller.2.1.2.2 pre l h1 c' args' hobs
+      · cases hobs
+      · have := hlabelsNoAbi l hlmem; simp [Label.isABI, hobs] at this
+      · cases hobs
+  have hNoUnw : ∀ l ∈ σ.log ++ suffix, ∀ c' args', l.observation ≠ .leaveUnwoundABI c' args' := by
+    intro l hl c' args' hobs
+    rcases List.mem_append.mp hl with hlog | hsuf
+    · exact hs.noUnwind l hlog c' args' hobs
+    · rcases List.mem_cons.mp hsuf with rfl | hsuf
+      · cases hobs
+      · rcases List.mem_append.mp hsuf with hlab | hlv
+        · have := hlabelsNoAbi l hlab; simp [Label.isABI, hobs] at this
+        · simp only [List.mem_singleton] at hlv; subst hlv; cases hobs
+  have hNoReuse : Leap.Statement.NoReuseAfterUnwind sessionDiscipline (σ.log ++ suffix) := by
+    intro pre l post' hEq c' args' hobs
+    have hlmem : l ∈ σ.log ++ suffix := by rw [hEq]; simp
+    exact absurd hobs (hNoUnw l hlmem c' args')
+  -- 9. Assemble σ'
+  let σ' : ConcurrentRuntime :=
+    { p := σ.p, code := σ.code, atom := atom', base := σ.base, now := R_final,
+      log := σ.log ++ suffix, replay := hrepAll, start := σ.start, pinned := σ.pinned,
+      caller := ⟨hBorrow, hPairing, hNoReuse⟩ }
+  -- 10. Prove ExecToSerial b (pref ++ [ev]) σ'
+  have hprojSuffix : projectLeaveReturns suffix = [⟨c, ret⟩] := by
+    have h1 : projectLeaveReturns labels = [] := projectLeaveReturns_nonABI hlabelsNoAbi
+    unfold projectLeaveReturns at h1 ⊢
+    simp [suffix, List.filterMap_append, h1, l_enter, l_leave]
+  have hprojAll : (pref ++ [ev]).map (fun e => (⟨e.call, e.ret⟩ : (c : Call) × CallReturn c)) =
+      projectLeaveReturns σ'.log := by
+    rw [List.map_append, List.map_singleton, hs.serial.1.2.1]
+    change projectLeaveReturns σ.log ++ [⟨c, ret⟩] = projectLeaveReturns (σ.log ++ suffix)
+    unfold projectLeaveReturns at hprojSuffix ⊢
+    rw [List.filterMap_append, hprojSuffix]
+  have hExecConc : ExecToConcurrent b (pref ++ [ev]) σ' := by
+    refine ⟨hs.serial.1.1, hprojAll, fun k hk => ?_⟩
+    simp only [List.length_append, List.length_singleton] at hk
+    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hk) with hlt | rfl
+    · have hgetk : (pref ++ [ev])[k]'(by simp; omega) = pref[k]'hlt := List.getElem_append_left hlt
+      have htakek : (pref ++ [ev]).take k = pref.take k := List.take_append_of_le_length (Nat.le_of_lt hlt)
+      obtain ⟨hfb, ownk, priork, innerk, laterk, argsk, outk, hlogk, hlenk, hretk⟩ := hs.serial.1.2.2 k hlt
+      dsimp only
+      generalize hEvk : (pref ++ [ev])[k]'(by simp; omega) = evk
+      rw [hgetk] at hEvk; subst hEvk; rw [htakek]
+      refine ⟨hfb, ownk, priork, innerk, laterk ++ suffix, argsk, outk, ?_, hlenk, hretk⟩
+      change σ.log ++ suffix = _
+      rw [hlogk]
+      simp [List.append_assoc]
+    · have hgetn : (pref ++ [ev])[pref.length]'(by simp) = ev := by simp
+      have htaken : (pref ++ [ev]).take pref.length = pref := List.take_left
+      dsimp only
+      generalize hEvn : (pref ++ [ev])[pref.length]'(by simp) = evn
+      rw [hgetn] at hEvn; subst hEvn; rw [htaken]
+      refine ⟨hostFrameBetween_serialEvent (endState pref) c delta,
+        owner, σ.log, labels, [], args, out, rfl, ?_, hret⟩
+      have h1 : projectLeaveReturns labels = [] := projectLeaveReturns_nonABI hlabelsNoAbi
+      have h2 : projectLeaveReturns (σ.log ++ l_enter :: labels) = projectLeaveReturns σ.log := by
+        unfold projectLeaveReturns at h1 ⊢
+        rw [List.filterMap_append, List.filterMap_cons]
+        change (σ.log.filterMap _) ++ (labels.filterMap _) = _
+        rw [h1, List.append_nil]
+      change (projectLeaveReturns (σ.log ++ l_enter :: labels)).length = pref.length
+      rw [h2, ← hs.serial.1.2.1, List.length_map]
+  have hSerialLog : SerialLog σ'.log := by
+    intro pre l hpref c' args' hobs
+    rcases hSplitPref pre l hpref with h1 | ⟨rfl, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨_, rfl⟩
+    · exact hs.serial.2 pre l h1 c' args' hobs
+    · exact hs.openEmpty
+    · have := hlabelsNoAbi l hlmem; simp [Label.isABI, hobs] at this
+    · cases hobs
+  -- 11. Assemble CallerSerial
+  have hEndPost : endState (pref ++ [ev]) = post := by
+    simp [endState, ev, serialEvent]
+  have hLivePost := sessionLeaveState_live (owner := owner) hargs hleave
+    (fun l hl => ⟨hlabelsNoAbi l hl, hlabelsNoDrop l hl⟩) hs.liveInputs hs.liveTokens
+  have hTickets : ∀ l ∈ σ'.log, l.activation.ticket.serial < σ'.now.nextTicket := by
+    intro l hl
+    rcases List.mem_append.mp hl with hlog | hsuf
+    · have hlt := hs.ticketsBelow l hlog
+      change l.activation.ticket.serial < j0 + 1 + q.length
+      omega
+    · rcases List.mem_cons.mp hsuf with rfl | hsuf
+      · change j0 < j0 + 1 + q.length; omega
+      · rcases List.mem_append.mp hsuf with hlab | hlv
+        · rw [hlabelsAct l hlab]; change j0 < j0 + 1 + q.length; omega
+        · simp only [List.mem_singleton] at hlv; subst hlv
+          change j0 < j0 + 1 + q.length; omega
+  refine ⟨σ', ⟨⟨hExecConc, hSerialLog⟩, hs.lane₀, hs.tls₀, hs.tls₀Init, hs.cellsEq, hs.lane₀Reg,
+    hOpenPubFinal, hOpenCallsFinal, hEndPost.symm, hTickets,
+    fun i hi => hLivePost.1 i (hEndPost ▸ hi),
+    fun t ht => hLivePost.2 t (hEndPost ▸ ht),
+    hNoUnw, hs.siteCode, hs.threadCode, hs.lane₀Idle⟩, fun _ h => h⟩
 
 /-! ### Concrete step evaluations for the two `NonVacuous` witness runs -/
 
@@ -573,17 +1340,6 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
         (List.cons (nD, job.decl) List.nil) := by
   sorry
 
-/-- The event of a serial call from state `st`: no caller drops between calls, limits are `st`'s,
-and `installedDelta` carries the declarations installed by the call (empty for non-declare calls). -/
-def serialEvent (st : HostState) (c : Call) (ret : CallReturn c) (post : HostState)
-    (installedDelta : List (U32 × Kernel.env.Decl) := []) : CallEvent :=
-  ⟨c, st, ret, post, ⟨[], [], st.limits, installedDelta, []⟩⟩
-
-private theorem hostFrameBetween_serialEvent (st : HostState) (c : Call)
-    (delta : List (U32 × Kernel.env.Decl)) :
-    @HostFrameBetween c st (@HostObs.mk c List.nil List.nil st.limits delta List.nil) st :=
-  ⟨fun _ => rfl, rfl, fun _ => rfl, rfl, fun _ => rfl, fun _ => rfl, rfl⟩
-
 /-- A quiet call evaluated by its entry code on the caller lane extends a caller serial runtime by its serial event,
 keeping every quiet cursor quiet. -/
 theorem callerSerial_snoc_entry {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
@@ -601,11 +1357,7 @@ theorem callerSerial_snoc_entry {b : BuildIdentity} {pref : RustPrefix} {σ : Co
   have hbody : BodyEq (serialEvent (endState pref) c ret post delta)
       (sessionArmWitness c args ret out) q :=
     (sessionEntry_eval_iff (serialEvent (endState pref) c ret post delta) args out q List.nil).mp hqEval
-  have hleave' : sessionLeaveState (endState pref) c args ret out =
-      some (endState (pref ++ [serialEvent (endState pref) c ret post delta])) := by
-    simpa [endState, serialEvent] using hleave
-  exact callerSerial_snoc_quiet hs (hostFrameBetween_serialEvent (endState pref) c delta)
-    hret hargs hleave' hbody hqCur
+  exact callerSerial_snoc_quiet hs hret hargs hleave hbody hqCur
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): from the good run's reached state the flush returns `.Ok ()`, its
 worker checking `Prop : Type` cleanly, and extends the caller serial runtime by its event. Its replay runs the caller's `sessionEntryCode (.flush 0)` and one checking thread together. The flush creates the task
