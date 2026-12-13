@@ -8257,13 +8257,6 @@ private theorem quotientBindAcceptingPostFrame {α β : Type} {x : Result α} {f
   rw [head.1, bind_ok]
   exact tail head.2
 
-private theorem EnginePhysOK.withTokenChecker {rows : U32 → Option env.Decl}
-    {ck : check.Checker} (h : EnginePhysOK rows ck.en) (tok : limits.CancelToken) :
-    EnginePhysOK rows (withTokenChecker tok ck).en :=
-  ⟨⟨h.terms.terms, h.terms.storeTerms, h.terms.locals, h.terms.frozen, h.terms.failureExpr⟩,
-    ⟨h.names.tNames, h.names.storeNames, h.names.envRows, h.names.envNames, h.names.keys,
-      h.names.known, h.names.ctxNames, h.names.params, h.names.failureNames⟩⟩
-
 private noncomputable def quotientLiftExpected (ck : check.Checker) (alpha rel a b q v eq : U32) : Result (check.Checker × U32) := do
   let (sv, terms) ← ck.en.t.node (.Sort v)
   let (beta, ck) ← check.Checker.local { ck with en := { ck.en with t := terms } } sv none none
@@ -8553,9 +8546,8 @@ private theorem quotientCheckTypeRunPacked
       have outEq : checked = out := by
         cases verdict <;> exact (Prod.mk.inj (Result.ok_injective result)).2
       subst out
-      have stagePhys := built.phys.phys.withTokenChecker stage.en.budget.cancel
-      change EnginePhysOK rows (withToken stage.en.budget.cancel (withToken tok stage.en)) at stagePhys
-      rw [withToken_withToken, withToken_self] at stagePhys
+      have stagePhys : EnginePhysOK rows stage.en :=
+        built.phys.phys.of_eqModToken (engineEqModToken_withToken tok stage.en)
       obtain ⟨⟨checkedPhys, pref, keptEnv, _, names⟩, _⟩ :=
         checker_infer_sort_phys_run (rows := rows) stageWF stagePhys.terms
           (built.phys.inRange _ typeMem) inferLegal infer
