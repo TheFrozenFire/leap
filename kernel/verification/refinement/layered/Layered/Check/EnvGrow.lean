@@ -84,7 +84,7 @@ theorem env_get_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.c
     get_opt_congr hc hd, get_closure_congr hn]
 
 theorem view_decl_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
-    (hd : vw'.env.decls = vw.env.decls) (hn : vw'.env.names = vw.env.names) (n : U32) :
+    (hd : vw'.env.decls = vw.env.decls) (n : U32) :
     nbe.View.decl vw' n = nbe.View.decl vw n := by
   unfold nbe.View.decl
   rw [get_opt_congr hc hd]
