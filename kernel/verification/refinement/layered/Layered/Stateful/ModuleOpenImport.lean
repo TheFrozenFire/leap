@@ -379,23 +379,13 @@ private theorem import_replay_close_fields
 section
 open Leap.Host (AllReplies)
 
-private theorem checkpoint_finalizes {s s' : parse.Input}
-    {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {call : Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
-    (form : call = (if core.option.Option.is_none cp.parent = true then do
-      let undo ← alloc.vec.Vec.clear alloc.alloc.Global s.dependency_undo
-      .ok (.Ok (), { s with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
-    else .ok (.Ok (), { s with transaction := cp.parent, transaction_failed := false })))
-    (ret : call = .ok (r, s')) :
-    r = .Ok () ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
-  rw [form] at ret
-  split at ret
-  · obtain ⟨_, _, ret⟩ := bind_eq_ok ret
-    cases Result.ok_injective ret
-    exact ⟨rfl, rfl, rfl⟩
-  · cases Result.ok_injective ret
-    exact ⟨rfl, rfl, rfl⟩
+private structure QuietCheckpointPost (s s' : parse.Input) (cp : parse.transaction.Checkpoint) : Prop where
+  transaction : s'.transaction = cp.parent
+  healthy : s'.transaction_failed = false
+  growth : ArenasExtend s s'
+  empty : s'.jobs.val = []
+  complete : s'.clique = none
+  inactive : cp.views.current = none → s'.views.current = none
 
 -- Invert the generated commit body through the root-view guard and empty flush.
 set_option maxHeartbeats 1500000 in
@@ -408,11 +398,10 @@ private theorem checkpoint_commit_quiet
     (complete : s.clique = none)
     (run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp)
       used rest (r, s')) :
-    (r = .Ok () ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false) ∨
+    (r = .Ok () ∧ QuietCheckpointPost s s' cp) ∨
       ∃ err, r = .Err err ∧ s' = s ∧ s.views.current ≠ none := by
-  have commit := run
-  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at commit
-  obtain ⟨check, checkAt, commit⟩ := BodyRun.lift_bind commit
+  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at run
+  obtain ⟨check, checkAt, run⟩ := BodyRun.lift_bind run
   have checkOK : check = .Ok () := by
     unfold parse.transaction.Input.owns_checkpoint at checkAt
     rw [owner] at checkAt
@@ -420,51 +409,41 @@ private theorem checkpoint_commit_quiet
       core.cmp.impls.PartialEqU64.eq, liftFun2, decide_true, bind_ok, ↓reduceIte] at checkAt
     exact (Result.ok_injective checkAt).symm
   subst checkOK
-  obtain ⟨closes, closesAt, commit⟩ := BodyRun.lift_bind commit
-  cases closeAt : closes with
-  | false =>
-    simp only [closeAt, Bool.false_eq_true, ↓reduceDIte] at commit
-    obtain ⟨selection, selectionAt, commit⟩ := BodyRun.lift_bind commit
-    have selectionOK : selection = .inl () := (Result.ok_injective selectionAt).symm
-    subst selection
-    obtain ⟨⟨flushed, afterFlush⟩, _, _, _, flush, commit⟩ := BodyRun.bind commit
-    have ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
+  obtain ⟨closes, closesAt, run⟩ := BodyRun.lift_bind run
+  obtain ⟨selection, _, _, _, guard, run⟩ := BodyRun.bind run
+  cases selection with
+  | inr refused =>
+    obtain ⟨err, closes, rfl⟩ : ∃ err, closes = true ∧ refused = (.Err err, s) := by
+      cases closes with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceDIte] at guard
+        cases Result.ok_injective (BodyRun.lift guard).1
+      | true =>
+        simp only [↓reduceDIte] at guard
+        obtain ⟨b, _, _, _, _, finish⟩ := BodyRun.bind guard
+        have verdict := (BodyRun.lift finish).1
+        cases b with
+        | false => cases Result.ok_injective verdict
+        | true =>
+          simp only [↓reduceIte] at verdict
+          obtain ⟨err, _, result⟩ := bind_eq_ok verdict
+          exact ⟨err, rfl, (Sum.inr.inj (Result.ok_injective result)).symm⟩
+    obtain ⟨status, final⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift run).1)
+    refine .inr ⟨err, status.symm, final.symm, ?_⟩
+    intro inactive
+    rw [closes] at closesAt
+    simp [parse.views.Input.in_module, inactive, core.option.Option.is_some] at closesAt
+  | inl selected =>
+    cases selected
+    obtain ⟨⟨flushed, afterFlush⟩, _, _, _, flush, run⟩ := BodyRun.bind run
+    obtain ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
     subst flushed
     subst afterFlush
-    obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
-    obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
-    iterate 5 obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
-    exact .inl (checkpoint_finalizes rfl (BodyRun.lift commit).1)
-  | true =>
-    simp only [closeAt, ↓reduceDIte] at commit
-    obtain ⟨selection, _, _, _, guard, commit⟩ := BodyRun.bind commit
-    obtain ⟨b, _, _, _, view, guard⟩ := BodyRun.bind guard
-    cases checked : b with
-    | true =>
-      have verdict := (BodyRun.lift guard).1
-      rw [checked, ite_eq_left rfl] at verdict
-      obtain ⟨err, _, result⟩ := bind_eq_ok verdict
-      have selectionErr : selection = .inr (.Err err, s) := (Result.ok_injective result).symm
-      subst selection
-      obtain ⟨status, final⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift commit).1)
-      refine .inr ⟨err, status.symm, final.symm, ?_⟩
-      intro inactive
-      rw [closeAt] at closesAt
-      simp [parse.views.Input.in_module, inactive, core.option.Option.is_some] at closesAt
-    | false =>
-      have verdict := (BodyRun.lift guard).1
-      rw [checked, ite_eq_right Bool.false_ne_true] at verdict
-      have selectionOK : selection = .inl () := (Result.ok_injective verdict).symm
-      subst selection
-      obtain ⟨⟨flushed, afterFlush⟩, _, _, _, flush, commit⟩ := BodyRun.bind commit
-      have ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
-      subst flushed
-      subst afterFlush
-      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
-      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
-      iterate 4 obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
-      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
-      exact .inl (checkpoint_finalizes rfl (BodyRun.lift commit).1)
+    obtain ⟨status, transaction, ready, growth, jobs, clique, inactive⟩ :=
+      commit_checkpoint_after_flush s cp closes run
+    exact .inl ⟨status, transaction, ready, growth, (congrArg (·.val) jobs).trans empty,
+      clique.trans complete, inactive⟩
+
 
 private theorem artifact_commit_refusal_rollback
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -485,7 +464,7 @@ private theorem artifact_commit_refusal_rollback
   obtain ⟨⟨status, committed⟩, _, _, rfl, commit, continuation⟩ := BodyRun.bind run
   obtain ⟨undoStart, _, replies⟩ := SimpleReplies.split replies
   rcases checkpoint_commit_quiet owner healthy empty complete commit with succeeded | ⟨_, rfl, rfl, _⟩
-  · obtain ⟨rfl, _, _⟩ := succeeded
+  · obtain ⟨rfl, _⟩ := succeeded
     cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift continuation).1)).1
   · obtain ⟨⟨status, recovered⟩, undoUsed, _, split, rollback, finish⟩ := BodyRun.bind continuation
     rw [split] at replies
@@ -506,7 +485,7 @@ private theorem import_publication_quiet_success
   rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
   obtain ⟨⟨status, middle⟩, _, _, _, committed, finish⟩ := BodyRun.bind run
   rcases checkpoint_commit_quiet owner healthy empty complete committed with
-    ⟨rfl, _, _⟩ | ⟨_, _, _, active⟩
+    ⟨rfl, _⟩ | ⟨_, _, _, active⟩
   · exact (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1.symm
   · exact False.elim (active inactive)
 
@@ -1794,28 +1773,18 @@ private theorem import_replay_close_backing
 private theorem import_accepted_commit_storage
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     {used rest : Cursor pureSignature}
-    (healthy : s.transaction_failed = false) (empty : s.jobs.val = []) (complete : s.clique = none)
-    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
-      used rest (.Ok (), s')) :
-    ArenasExtend s s' ∧ s'.jobs.val = [] ∧ s'.clique = none ∧
-      (cp.views.current = none → s'.views.current = none) := by
-  sorry
-
-private theorem import_accepted_commit_ready
-    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
-    {used rest : Cursor pureSignature}
     (owner : s.transaction = some cp.owner)
     (healthy : s.transaction_failed = false) (empty : s.jobs.val = []) (complete : s.clique = none)
     (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
       used rest (.Ok (), s')) :
-    s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
+    QuietCheckpointPost s s' cp := by
   rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
   obtain ⟨⟨status, middle⟩, _, _, _, commit, finish⟩ := BodyRun.bind run
   rcases checkpoint_commit_quiet owner healthy empty complete commit with
-    ⟨rfl, tx, ready⟩ | ⟨err, rfl, _, _⟩
+    ⟨rfl, post⟩ | ⟨_, rfl, _, _⟩
   · have same := (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).2
     rw [← same]
-    exact ⟨tx, ready⟩
+    exact post
   · obtain ⟨⟨status, _⟩, _, _, _, _, finish⟩ := BodyRun.bind finish
     cases status <;> cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1
 
@@ -1931,15 +1900,13 @@ theorem import_realizes
   subst rollbackRows
   obtain ⟨safeReplay, noClique, localFlat⟩ := import_replay_commit_control call openedInv openedRep
   obtain ⟨idle, _, _⟩ := import_replay_close_fields openedInv openedRep call
-  obtain ⟨owner, _, _⟩ :=
+  obtain ⟨owner, parent, _⟩ :=
     import_open_checkpoint_ready openedInv openedRep rollbackMarks openMarks innerToken publicationToken
-  obtain ⟨_, readyClosed⟩ := import_accepted_commit_ready owner safeReplay idle noClique run.closeModule
-  obtain ⟨growClose, idleClosed, completeClosed, _⟩ :=
-    import_accepted_commit_storage safeReplay idle noClique run.closeModule
-  obtain ⟨growPublish, _, _, _⟩ :=
-    import_accepted_commit_storage (s := { run.closed with views := { run.closed.views with artifacts := run.registry } })
-      readyClosed idleClosed completeClosed run.publish
-  have growOutput : ArenasExtend run.replayed s' := growClose.trans growPublish
+  have closed := import_accepted_commit_storage owner safeReplay idle noClique run.closeModule
+  have published := import_accepted_commit_storage
+    (s := { run.closed with views := { run.closed.views with artifacts := run.registry } })
+    (closed.transaction.trans parent) closed.healthy closed.empty closed.complete run.publish
+  have growOutput : ArenasExtend run.replayed s' := closed.growth.trans published.growth
   refine ⟨ν, new, postGhost, provEq, openedInv.2.2.2.2.2.2.1, refsFlushed, realizedFlushed,
     noncopy, growOpen.trans (growReplay.trans growOutput), rfl, ?_⟩
   intro installed installedFlushed agrees safe
@@ -2478,13 +2445,10 @@ theorem import_module_artifact_sim
         obtain ⟨idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨owner, parent, inactiveMark⟩ :=
           import_open_checkpoint_ready openInv openRep marks shape innerToken outerToken
-        obtain ⟨transaction, readyClosed⟩ :=
-          import_accepted_commit_ready owner readyReplay idle noClique closeRun
-        obtain ⟨_, idleClosed, completeClosed, inactiveClosed⟩ :=
-          import_accepted_commit_storage readyReplay idle noClique closeRun
+        have closedPost := import_accepted_commit_storage owner readyReplay idle noClique closeRun
         have impossible := import_publication_quiet_success
-          (s := { closed with views := { closed.views with artifacts := registry } }) (transaction.trans parent)
-          readyClosed idleClosed completeClosed (inactiveClosed inactiveMark) publishRun
+          (s := { closed with views := { closed.views with artifacts := registry } }) (closedPost.transaction.trans parent)
+          closedPost.healthy closedPost.empty closedPost.complete (closedPost.inactive inactiveMark) publishRun
         cases impossible
 
 
