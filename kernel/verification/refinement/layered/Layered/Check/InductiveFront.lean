@@ -52,7 +52,6 @@ store `stage_store` selects (`generate_inner_calls`), with every certificate `ge
 `recursor_declarations_ok` give, and the caller's tail `Tail` of the run's output, which the caller derives
 from the generation output's physical invariants and its frame (`GenFrame`). -/
 theorem inductive_generate_inner_of_front
-    (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {recnames : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
@@ -358,7 +357,7 @@ theorem inductive_generate_inner_of_front
     hxL57, hinv7, hX57, ho7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen7, hkEq, hbt,
     hbf, hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO,
     hkeepO, hEOLive, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hProgress, -, hsp1, hsp2, hsp3, hsp4⟩ :=
-    generate_inner_ok nativeAuthorizedFrame hauth hccr (inp := inp2) (inds := alloc.vec.Vec.deref inds)
+    generate_inner_ok (inp := inp2) (inds := alloc.vec.Vec.deref inds)
       (ctx := synthetic.Context.LIVE) (ctors := alloc.vec.Vec.deref ctors) (recnames := alloc.vec.Vec.deref recnames) (G := G2) hok2 hlw2 hinst2
       (hE2.live_of_nameTables T.tables) T.tables hc2Compact
       (fun x hx => ((hfs2 x (dI hx)).1).lt (TermArenasExtend.refl _) hok2.terms.store)
@@ -375,7 +374,7 @@ theorem inductive_generate_inner_of_front
   obtain ⟨_, selfRec, i0R, Pv, infos, Is, qsM, _, ms, cas, opens, Miv, Rs,
     _, hgI8, _, hsn, hsu, hsk, hi0R, _, hPvLen, hVarP, hPeel, _, hMC, hII, _, hqsM, hminEq, hMivVar, hMivLen, _,
     _, hMinC, hRuleIn, hpw, hDeclOut, _⟩ :=
-    recursor_declarations_ok nativeAuthorizedFrame hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+    recursor_declarations_ok hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
       (by simpa only [vec_deref_val] using hlen7) hrlen hcls7 (by rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
   simp only [vec_deref_val] at hi0R hMivLen hRuleIn hDeclOut hMinC hMC hgI8
   simp only [vec_deref_val] at hall1 hCleanRaw1 hCtorsFilt hds1 hils1 hcerts3 hb5 htys7 hcls7 hcrs7
