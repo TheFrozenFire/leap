@@ -183,7 +183,7 @@ private theorem repM_replace_view_closure {s : parse.Input} {k : Model.KM} {g : 
   have hviews : RepViews s k' g.rows :=
     { hrep.views with
       rootQuotEqTether := fun hrt fam eqN hlog hown =>
-        hrep.views.rootQuotEqTether hrt fam eqN hlog (by simpa [k', hv] using hown)
+        hrep.views.rootQuotEqTether hrt fam eqN hlog (by simpa [k', hv, Model.KM.ownerOf] using hown)
       registryMatch := by
         obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := hrep.views.registryMatch
         refine ⟨a1, a2, a3, a4, ?_, ?_, ?_, a8, ?_⟩
@@ -1890,7 +1890,7 @@ private theorem refresh_context_loop_packed_src {self : parse.Input}
     obtain ⟨idx, text⟩ := p
     dsimp only at run ⊢
     obtain ⟨nm, mid, hsp, run⟩ := bind_body_ok run
-    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ _ => hfmL) hfmD hfmC hq hsp
+    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ _ => hfmL) hfmD (fun _ _ => hfmC) hq hsp
     change Std.bind (parse.views.Input.spelling s0 text) (fun o1 =>
       Std.bind (hs.update idx o1) (fun a =>
       parse.views.Input.refresh_context_loop it' s0 a)) = Result.ok out
@@ -7220,40 +7220,33 @@ private theorem enter_module_view_twin_sim
                           PairArcStrU32.Insts.Leap_kernelStoragePageRecord (core.clone.CloneArc Str)
                           lawfulEq_str (B := core.borrow.BorrowArc Str) (f := id) (fun _ => rfl) lawfulEq_str
                           hmOrdG rawNm
+                        obtain ⟨v0, hv0, hmod0, _, _⟩ := hviewG
+                        have hvEq : v' = v0 := Option.some.inj (hv'.symm.trans hv0)
+                        have hnmEq : nm' = modStr := by
+                          have h1 : k.nativeNameOf (UInt32.ofNat modIdx.val) = some nm' := by
+                            unfold Model.KM.nativeNameOf at hnat' ⊢
+                            rwa [hvEq, hmod0, hkNat] at hnat'
+                          exact Option.some.inj (h1.symm.trans hnat)
+                        have hrawEq : rawNm = modName := Layered.Sim.strToUTF8?_inj hraw (hnmEq ▸ hstr)
+                        subst hrawEq
                         change lookupStrU32 mOrdG rawNm = _ at hgetG
-                        simp only [id_eq] at hgetG
+                        simp only [id_eq, ↓reduceIte] at hgetG
+                        rw [hgetG] at hlookG'
+                        cases Option.some.inj (Result.ok_injective hlookG')
                         rw [hs'OrdRep.1]
-                        split at hgetG
-                        · rename_i heq
-                          subst heq
-                          rw [hgetG] at hlookG'
-                          cases Option.some.inj (Result.ok_injective hlookG')
-                          unfold lookupStrU32 storage.Map.get
-                          rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-                            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-                            (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-                          simp only [alloc.sync.Arc.as_ref]
-                          have hfl : fmLook mOrd1.local.contents modName = some curOrd := by
-                            rw [hmOrd1Loc]; simp
-                          have hfind : Option.map Prod.snd (mOrd1.local.contents.entries.find? (fun x => decide ((x.1 : Str) = modName))) = some curOrd := by
-                            unfold fmLook at hfl
-                            rw [← hfl]
-                            congr 1
-                            exact List.find?_congr (fun p _ => by simp only [decide_eq_decide])
-                          rw [hfind]
-                        · rename_i heq
-                          have hne : rawNm ≠ modName := fun h => heq (by simp [h])
-                          rw [hgetG] at hlookG'
-                          rw [hmOrd1Ne rawNm hne]
-                          have hhide : lookupStrU32 (hideKey s.views.ordinals_by_name modName) rawNm =
-                              lookupStrU32 s.views.ordinals_by_name rawNm := by
-                            refine lookupStrU32_of_eq_fields (by simp [hideKey]) (by simp [hideKey]) ?_
-                            simp only [hideKey]
-                            by_cases hf : s.views.ordinals_by_name.flat = none
-                            · simp [hf]
-                            · simp only [hf, fmLook_onlyRemoved, decide_eq_false hne]
-                              cases hr : (fmLook s.views.ordinals_by_name.removed.map.contents rawNm).isSome <;> rfl
-                          exact hhide.symm.trans hlookG'
+                        unfold lookupStrU32 storage.Map.get
+                        rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+                          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+                          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+                        simp only [alloc.sync.Arc.as_ref]
+                        have hfl : fmLook mOrd1.local.contents rawNm = some curOrd := by
+                          rw [hmOrd1Loc]; simp
+                        have hfind : Option.map Prod.snd (mOrd1.local.contents.entries.find? (fun x => decide ((x.1 : Str) = rawNm))) = some curOrd := by
+                          unfold fmLook at hfl
+                          rw [← hfl]
+                          congr 1
+                          exact List.find?_congr (fun p _ => by simp only [decide_eq_decide])
+                        rw [hfind]
                     have hmarksReal : RepMarksM { sG' with views := s'.views } k' g' ctr := {
                       mark := fun i m hm => by
                         simp only [g', List.getElem?_map] at hm
