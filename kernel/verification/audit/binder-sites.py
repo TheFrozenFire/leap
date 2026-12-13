@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""List a gated round's unused variables, discarded bindings or direct-rule premises, each site by its declaration.
+"""List a gated round's unused variables, discarded bindings and direct-rule premises, each site by its declaration.
 
-Usage: binder-sites.py unused HEAD LOG... | binder-sites.py discarded HEAD | binder-sites.py premises HEAD
+Usage: binder-sites.py DIR. Reads the HEAD line of DIR/status and DIR/default.log and DIR/extra.log, and writes
+DIR/unused-variables.txt, DIR/discarded-bindings.txt and DIR/premises.txt.
 
 Sources are read at commit HEAD from the package directories of PACKAGES; a file is named by its path relative to its
 package, as Lake prints it, and must lie in exactly one of them.
 
-unused: a site is one `Variable name `x` is not explicitly referenced.` warning of Lean's unused-variables linter in
-the logs, identified by file, line, column and variable; a site several logs report counts once. The token at its
-position must be the variable. Its row is `file <TAB> declaration <TAB> variable <TAB> kind:part`, where kind is the
-enclosing command's keyword and part is `signature` for a position before the command's `:=`, `where` or first `|`
+unused-variables: a site is one `Variable name `x` is not explicitly referenced.` warning of Lean's unused-variables
+linter in the logs, identified by file, line, column and variable; a site both logs report counts once. The token at
+its position must be the variable. Its row is `file <TAB> declaration <TAB> variable <TAB> kind:part`, where kind is
+the enclosing command's keyword and part is `signature` for a position before the command's `:=`, `where` or first `|`
 alternative (a `let` or `have` in the statement keeps its own `:=`) and `body` after it.
 
-discarded: a site is a `have _ := x`, `have _ : T := x`, `let _ := x` or `let _ : T := x` binding whose right-hand side
-is the single name `x`, which keeps a hypothesis referenced without using it, in any Lean file of the packages. Its row
-is `file <TAB> declaration <TAB> x <TAB> form`.
+discarded-bindings: a site is a `have _ := x`, `have _ : T := x`, `let _ := x` or `let _ : T := x` binding whose
+right-hand side is the single name `x`, which keeps a hypothesis referenced without using it, in any Lean file of the
+packages. Its row is `file <TAB> declaration <TAB> x <TAB> form`.
 
 premises: a site is each name of a binder group `(x y : F ...)` (or `{`, `⦃`, `[`) in any Lean file of the packages
 whose type is a family F of premise-families.txt (named by its last component) applied to names or bracketed terms.
@@ -22,10 +23,10 @@ Its row is `file <TAB> declaration <TAB> x <TAB> F:part`.
 
 The declaration is the full name of a theorem, lemma, def, abbrev, instance, structure, class, inductive, opaque or
 axiom, qualified by the enclosing namespaces, `#audit_export NAME` or `check_definition_pinned NAME` for those
-commands, or `variable` for a `variable` command. The output is the line `HEAD <sha>` followed by the rows, sorted, one
+commands, or `variable` for a `variable` command. Each list is the line `HEAD <sha>` followed by its rows, sorted, one
 row per site: a declaration with the same name at two sites has two equal rows. A site in any other command, in an
 anonymous instance or example, or at a position that does not hold its variable fails: the problems are printed to
-stderr and the exit status is 1.
+stderr, no list is written and the exit status is 1.
 """
 import bisect
 import posixpath
@@ -192,18 +193,28 @@ def enclosing(path, tokens, found, k):
     return f"{path}:{tokens[k].line}:{tokens[k].col}: `{tokens[k].text}` lies in {what}, not a named declaration"
 
 
-def unused(path, source, sites):
+class Source:
+    """A file's tokens and top-level commands."""
+
+    def __init__(self, path, text):
+        self.path, self.tokens = path, lex(text)
+        self.found, self.problems = commands(path, self.tokens)
+
+    def enclosing(self, k):
+        return enclosing(self.path, self.tokens, self.found, k)
+
+
+def unused(source, sites):
     """The rows of a file's unused-variable sites, and the problems."""
-    tokens = lex(source)
-    found, problems = commands(path, tokens)
+    path, tokens = source.path, source.tokens
     index = {(t.line, t.col): k for k, t in enumerate(tokens)}
-    rows = []
+    rows, problems = [], []
     for line, col, variable in sites:
         k = index.get((line, col))
         if k is None or tokens[k].text.strip("«»") != variable:
             problems.append(f"{path}:{line}:{col}: the source at HEAD does not hold `{variable}` there")
             continue
-        command = enclosing(path, tokens, found, k)
+        command = source.enclosing(k)
         if isinstance(command, str):
             problems.append(command)
             continue
@@ -212,11 +223,10 @@ def unused(path, source, sites):
     return rows, problems
 
 
-def discarded(path, source):
+def discarded(source):
     """The rows of a file's discarded bindings, and the problems."""
-    tokens = lex(source)
-    found, problems = commands(path, tokens)
-    rows = []
+    path, tokens = source.path, source.tokens
+    rows, problems = [], []
     for k, t in enumerate(tokens[:-3]):
         if t.text not in ("have", "let") or tokens[k + 1].text != "_":
             continue
@@ -233,7 +243,7 @@ def discarded(path, source):
                 following is None or following.line > value.line or following.text in (";", "in")
                 or following.depth < value.depth):
             continue
-        command = enclosing(path, tokens, found, k)
+        command = source.enclosing(k)
         if isinstance(command, str):
             problems.append(command)
             continue
@@ -242,11 +252,10 @@ def discarded(path, source):
     return rows, problems
 
 
-def premises(path, source):
+def premises(source):
     """The rows of a file's direct-rule premises, and the problems."""
-    tokens = lex(source)
-    found, problems = commands(path, tokens)
-    rows = []
+    path, tokens = source.path, source.tokens
+    rows, problems = [], []
     for k, t in enumerate(tokens[:-1]):
         family = tokens[k + 1].text.rsplit(".", 1)[-1]
         if t.text != ":" or family not in FAMILIES:
@@ -262,7 +271,7 @@ def premises(path, source):
             i += 1
         if i == len(tokens) or tokens[i].depth != t.depth - 1 or tokens[i].text not in CLOSE:
             continue
-        command = enclosing(path, tokens, found, j)
+        command = source.enclosing(j)
         if isinstance(command, str):
             problems.append(command)
             continue
@@ -281,63 +290,65 @@ def blobs(commit, paths):
     texts, pos = [], 0
     for p in paths:
         header_end = out.index(b"\n", pos)
-        fields = out[pos:header_end].split()
-        if fields[-1] == b"missing":
-            texts.append(None)
-            pos = header_end + 1
-            continue
-        size = int(fields[2])
+        size = int(out[pos:header_end].split()[2])
         texts.append(out[header_end + 1:header_end + 1 + size].decode())
         pos = header_end + 2 + size
     return texts
 
 
-def main(mode, head_rev, logs):
-    commit = git("rev-parse", "--verify", f"{head_rev}^{{commit}}").decode().strip()
-    rows, problems = [], []
-    if mode == "unused" and logs:
-        sites = {}
-        for log in logs:
-            for line in Path(log).read_text().splitlines():
-                if "is not explicitly referenced" not in line:
-                    continue
-                match = SITE.fullmatch(line)
-                if not match:
-                    problems.append(f"{log}: unrecognised warning line: {line}")
-                    continue
-                path, row, col, variable = match.groups()
-                sites.setdefault(path, set()).add((int(row), int(col), variable))
-        paths = sorted(sites)
-        texts = blobs(commit, [posixpath.normpath(posixpath.join(p, path)) for path in paths for p in PACKAGES])
-        for i, path in enumerate(paths):
-            sources = [t for t in texts[i * len(PACKAGES):(i + 1) * len(PACKAGES)] if t is not None]
-            if len(sources) != 1:
-                problems.append(f"{path}: in {len(sources)} package directories at {commit}, not one")
+def main(directory):
+    status = [l for l in (directory / "status").read_text().splitlines() if l.startswith("HEAD ")]
+    if len(status) != 1:
+        sys.exit(f"{directory}/status has no single HEAD line")
+    commit = git("rev-parse", "--verify", status[0][len("HEAD "):] + "^{commit}").decode().strip()
+    lists = {name: [] for name in ("unused-variables", "discarded-bindings", "premises")}
+    problems = []
+    for name in lists:
+        (directory / f"{name}.txt").unlink(missing_ok=True)
+    sites = {}
+    for log in ("default.log", "extra.log"):
+        for line in (directory / log).read_text().splitlines():
+            if "is not explicitly referenced" not in line:
                 continue
-            found, failed = unused(path, sources[0], sorted(sites[path]))
-            rows += found
+            match = SITE.fullmatch(line)
+            if not match:
+                problems.append(f"{log}: unrecognised warning line: {line}")
+                continue
+            path, row, col, variable = match.groups()
+            sites.setdefault(path, set()).add((int(row), int(col), variable))
+    files = [f for f in git("ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, "--",
+                            *(p + "/" for p in PACKAGES)).decode().split("\0") if f.endswith(".lean")]
+    texts = dict(zip(files, blobs(commit, files)))
+    by_path = {}
+    for file in files:
+        package = next(p for p in PACKAGES if file.startswith(p + "/"))
+        by_path.setdefault(posixpath.relpath(file, package), []).append(file)
+    for path in sorted(sites):
+        if len(by_path.get(path, [])) != 1:
+            problems.append(f"{path}: in {len(by_path.get(path, []))} package directories at {commit}, not one")
+    for path, (file,) in ((p, f) for p, f in sorted(by_path.items()) if len(f) == 1):
+        text = texts[file]
+        # Only a file these tests accept can hold a discarded binding or a premise.
+        scans = [(name, scan) for name, scan, candidate in (
+            ("discarded-bindings", discarded, DISCARD.search(text)),
+            ("premises", premises, any(f in text for f in FAMILIES))) if candidate]
+        if path not in sites and not scans:
+            continue
+        source = Source(path, text)
+        problems += source.problems
+        if path in sites:
+            scans.append(("unused-variables", lambda s: unused(s, sorted(sites[path]))))
+        for name, scan in scans:
+            rows, failed = scan(source)
+            lists[name] += rows
             problems += failed
-    elif mode in ("discarded", "premises") and not logs:
-        # Only a file this test accepts can hold a site.
-        scan, candidate = {"discarded": (discarded, DISCARD.search),
-                           "premises": (premises, lambda text: any(f in text for f in FAMILIES))}[mode]
-        files = [f for f in git("ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, "--",
-                                *(p + "/" for p in PACKAGES)).decode().split("\0") if f.endswith(".lean")]
-        for file, text in zip(files, blobs(commit, files)):
-            if candidate(text):
-                package = next(p for p in PACKAGES if file.startswith(p + "/"))
-                found, failed = scan(posixpath.relpath(file, package), text)
-                rows += found
-                problems += failed
-    else:
-        sys.exit(__doc__)
     if problems:
         sys.exit("\n".join(problems))
-    print(f"HEAD {commit}")
-    print("".join(r + "\n" for r in sorted(rows)), end="")
+    for name, rows in lists.items():
+        (directory / f"{name}.txt").write_text(f"HEAD {commit}\n" + "".join(r + "\n" for r in sorted(rows)))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    if len(sys.argv) != 2:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3:])
+    main(Path(sys.argv[1]))
