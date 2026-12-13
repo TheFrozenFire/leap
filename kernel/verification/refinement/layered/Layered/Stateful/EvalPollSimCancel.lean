@@ -109,29 +109,6 @@ theorem FirstTruePoll.of_hasTruePoll {used : Cursor pureSignature}
       exact ⟨⟨reply :: poll.before, poll.token, poll.returnedToken, poll.ticket, poll.after,
         congrArg (reply :: ·) poll.cut, allFalsePolls_append.mpr ⟨falseFirst, poll.beforeFalse⟩⟩⟩
 
-private theorem budget_beat_poll_split
-    {budget budget' : limits.Budget} {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {q rest : Cursor pureSignature}
-    (run : (Twin.Body.Kernel.limits.Budget.beat budget).eval
-      (Twin.Body.Kernel.limits.Budget.beat budget).entry q = .ok ((res, budget'), rest)) :
-    ∃ flag token ticket, q = ⟨.cancelPoll, budget.cancel, (flag, token), ticket⟩ :: rest ∧
-      (flag = true → ∃ err, limits.exceeded .Cancelled = .ok (.Unsupported err) ∧
-        res = .Err (.Unsupported err) ∧ budget' = { budget with cancel := token, reached := some .Cancelled }) := by
-  rw [Twin.Body.Kernel.limits.Budget.beat.eq_body] at run
-  obtain ⟨⟨flag, token⟩, mid, read, run⟩ := body_bind_ok run
-  obtain ⟨ticket, cursor⟩ := body_read_ok read
-  obtain ⟨finish, same⟩ := body_lift_ok run
-  refine ⟨flag, token, ticket, same ▸ cursor, ?_⟩
-  intro h
-  subst flag
-  obtain ⟨err, errEq, finish⟩ := bind_eq_ok finish
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-  have cancelledEq := errEq
-  unfold limits.exceeded at errEq
-  obtain ⟨diagnostic, _, errEq⟩ := bind_eq_ok errEq
-  cases Result.ok_injective errEq
-  exact ⟨diagnostic, cancelledEq, rfl, rfl⟩
-
 private def InterruptedFailure (en : nbe.Engine) : Prop :=
   ∃ diagnostic, limits.exceeded .Cancelled = .ok (.Unsupported diagnostic) ∧
     en.failure = some (.Error (.Unsupported diagnostic))
