@@ -464,6 +464,120 @@ theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepG
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
   sorry
 
+/-- The literal walk carries the receipt of `string_support_receipt_lit`. -/
+theorem check_string_walk_lit (s : parse.Input) (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) :
+    ∀ (todo : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
+      parse.Input.check_string_literals_loop todo s seen = .ok out →
+        litOut out = { s with string_package := (litOut out).string_package } ∧
+          ((litOut out).string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih todo seen out h
+  have receipt {r out} (hr : parse.Input.string_literal_support s = .ok (r, out)) :=
+    string_support_receipt_lit tables cached hr
+  unwind h using [receipt]
+  all_goals first
+    | exact ih _ _ _ h
+    | (cases Result.ok_injective h; exact ⟨rfl, cached⟩)
+    | (cases Result.ok_injective h; assumption)
+
+/-- A `check_string_literals` run changes only the string-package flag, and a set flag certifies that the fixed
+literal names are spelled in the entry environment. -/
+theorem check_string_literals_lit {s out : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (run : s.check_string_literals root = .ok (r, out)) :
+    out = { s with string_package := out.string_package } ∧
+      (out.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) := by
+  unfold parse.Input.check_string_literals at run
+  by_cases hsp : s.string_package = true
+  · rw [ite_eq_left hsp] at run
+    cases Result.ok_injective run
+    exact ⟨rfl, cached⟩
+  · rw [ite_eq_right (by simpa using hsp)] at run
+    obtain ⟨seen, _, run⟩ := bind_eq_ok run
+    obtain ⟨y, _, run⟩ := bind_eq_ok run
+    obtain ⟨lo, loopRun, run⟩ := bind_eq_ok run
+    have walk := check_string_walk_lit s tables cached _ _ lo loopRun
+    cases lo with
+    | inl i =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact ⟨walk.1, walk.2⟩
+    | inr p =>
+      obtain ⟨r', o'⟩ := p
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact ⟨walk.1, walk.2⟩
+
+/-- The literal loop changes only the string-package flag, and a set flag certifies that the fixed literal
+names are spelled in the entry environment. -/
+theorem check_block_literals_loop0_lit {core : parse.Input}
+    (tables : NameTablesOK core.env) :
+    ∀ iter (input : parse.Input) s,
+      inductive.check_block_literals_loop0 iter input = Result.ok s →
+      input.env = core.env →
+      (input.string_package = true → ∀ nm ∈ strLitNames, Spelled core.env nm) →
+      litOut s = { input with string_package := (litOut s).string_package } ∧
+      ((litOut s).string_package = true → ∀ nm ∈ strLitNames, Spelled core.env nm) := by
+  partial_induct inductive.check_block_literals_loop0
+  intro loop ih iter input s h henv hcached
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    exact ⟨rfl, hcached⟩
+  | some d =>
+    simp only at h1
+    obtain ⟨⟨r, input1⟩, hcs, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    have hf := check_string_literals_lit (s := input) (henv.symm ▸ tables)
+      (fun (hh : input.string_package = true) => henv.symm ▸ hcached hh) hcs
+    cases r with
+    | Ok _ =>
+      have henv1 : input1.env = core.env := by rw [hf.1]; exact henv
+      have hrec := ih iter1 input1 s h2 henv1 (fun hh => henv ▸ hf.2 hh)
+      refine ⟨?_, hrec.2⟩
+      rw [hrec.1, hf.1]
+    | Err _ =>
+      cases Result.ok_injective h2
+      refine ⟨hf.1, fun hh => henv ▸ hf.2 hh⟩
+
+/-- `inductive.check_block_literals` at `.Generated` changes only the string-package flag, and a set flag
+certifies that the fixed literal names are spelled in the entry environment. -/
+theorem check_block_literals_lit {s s' : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) := by
+  unfold inductive.check_block_literals at hcall
+  unwind hcall
+  all_goals first
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+       exact check_block_literals_loop0_lit (core := s) tables _ s _ ‹_› rfl cached)
+
+/-- An accepting `.Generated` `check_block_literals` run keeps the literal admission: the flag and the tables
+are all it can change, and a flipped flag certifies the literal names. -/
+theorem check_block_literals_litAdmissionP {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepStoreCore s rows) (hadm : Layered.Session.LiteralAdmission s)
+    (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s'))
+    (hok : r = .Ok ()) :
+    Layered.Session.LiteralAdmission s' := by
+  obtain ⟨sp, hsp⟩ := check_block_literals_spk hcall
+  have lit := check_block_literals_lit hp.keys.tables hadm.cached hcall
+  refine ⟨fun hf nm hmem => ?_, fun root nm hdep hlt => ?_⟩
+  · rw [hsp]
+    exact lit.2 hf nm hmem
+  · rw [hsp] at hdep hlt ⊢
+    exact hadm.memo root nm hdep hlt
+
 /-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
 the source call for the same result and input (so it changes only the string-package flag,
 `check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The common core and the
