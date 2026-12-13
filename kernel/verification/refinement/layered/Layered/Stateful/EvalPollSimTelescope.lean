@@ -1241,7 +1241,7 @@ private theorem inductive_positive_false_poll_sim_gen
             have fin := (MBody.evalWith_lift_ok s2R4).1
             rcases arg0 with ⟨argN, argI⟩
             dsimp only at hi2 hi3 fin ⊢
-            rw [hi2, bind_ok]
+            simp only [hi2, bind_ok]
             erw [show env.Environment.impl.names (withTokenChecker tok₀ ck1).en.env = Result.ok ck1.en.env.names from rfl,
               bind_ok, hi3, bind_ok, hix, bind_ok]
             obtain ⟨a3, ha3, fin⟩ := bind_eq_ok fin
@@ -1750,8 +1750,7 @@ private theorem check_ctor_cb_false_poll_sim
         dsimp only at hs4 run ⊢
         have fin := (body_lift_ok run).1
         cases Result.ok_injective fin
-        have heq0 : ck0 = ck1 := hs4.2
-        exact ⟨rfl, heq0 ▸ hwf1, heq0 ▸ hfr1, heq0 ▸ hrec1⟩
+        exact ⟨rfl, hs4.2 ▸ hwf1, hs4.2 ▸ hfr1, hs4.2 ▸ hrec1⟩
       | inl _ =>
         dsimp only at run ⊢
         obtain ⟨s5, mid4, s5Run, run⟩ := body_bind_ok run
