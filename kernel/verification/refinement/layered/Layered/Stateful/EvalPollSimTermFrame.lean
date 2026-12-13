@@ -574,6 +574,776 @@ theorem engine_quote_term_frame_run
     Twin.Body.Kernel.nbe.Engine.quote.members (quote_step own laws)
     (0 : Fin 4) (en, v) q (res, en') rest run).2 legal wf mode hints
 
+private theorem term_instantiate_levels_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en : nbe.Engine} {e : U32} {params levels : Slice U32} {out : U32 × term.Terms}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.instantiate_levels en.t e params levels).eval
+      (Twin.Body.Kernel.term.Terms.instantiate_levels en.t e params levels).entry q = .ok (out, rest)) :
+    TermFrameRunPost keeps en { en with t := out.2 } := by
+  obtain ⟨source, terms, levels, _⟩ := terms_instantiate_levels_flat_src
+    (TermsFlatWF.of_evalTransferWF wf) wf.termLevelMapFlat legal run
+  exact ⟨evalTransferWF_withTerms_levels wf terms levels, mode,
+    checkerBackingFrame.instantiate source, laws.instantiate source⟩
+
+private theorem term_subst_many_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en : nbe.Engine} {e : U32} {values : Slice U32} {out : U32 × term.Terms}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.subst_many en.t e values).eval
+      (Twin.Body.Kernel.term.Terms.subst_many en.t e values).entry q = .ok (out, rest)) :
+    TermFrameRunPost keeps en { en with t := out.2 } := by
+  obtain ⟨source, terms, levels, _⟩ := terms_subst_many_flat_src
+    (TermsFlatWF.of_evalTransferWF wf) legal run
+  exact ⟨EvalTransferWF.withTerms wf terms levels, mode,
+    checkerBackingFrame.substMany source, laws.substMany source⟩
+
+private theorem lookup_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {en : nbe.Engine} {env₁ : nbe.EnvId} {i : U32}
+    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (run : nbe.Engine.lookup en env₁ i = .ok out) : TermFrameRunPost keeps en out.2 := by
+  have step := (WF.nbe.Engine.lookup.teuc_wf en.t en.env en.context en env₁ i out
+    ⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩ run).2
+  have fields := Rec.nbe.Engine.lookup.rec_mode en.native en.wanted en.aborted en.probe
+    en env₁ i out ⟨rfl, rfl, rfl, rfl⟩ run
+  exact .of_teuc laws wf step
+    (mode.of_eq fields.2.1 fields.2.2.1 fields.2.2.2.1 fields.2.2.2.2)
+
+private abbrev DiagExprLoop00In :=
+  core.slice.iter.IterMut U32 × (core.slice.iter.IterMut U32 → core.slice.iter.IterMut U32) ×
+  nbe.Engine × U32 × U32 × U32 × alloc.vec.Vec U32 × Usize × alloc.vec.Vec U32 × U32 ×
+  alloc.sync.Arc (Slice U32) × U32 × Slice scope_backend.PackedNode × Slice (Array U32 2#usize) ×
+  Slice env.DeclMeta × env.Environment × synthetic.Context ×
+  Slice scope_backend.PackedNode × Slice (Array U32 2#usize) × Slice env.DeclMeta ×
+  env.Environment × synthetic.Context
+
+private theorem diagnostic_expr_levels_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {p : DiagExprLoop00In}
+    {res : nbe.Engine × core.slice.iter.IterMut U32 × (core.slice.iter.IterMut U32 → core.slice.iter.IterMut U32)}
+    (wf : EvalTransferWF p.2.2.1) (mode : HasRecMode false p.2.2.1)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0_loop0
+      p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2).eval
+      (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0_loop0
+      p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+      p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2).entry q = Result.ok (res, rest)) :
+    TermFrameRunPost keeps p.2.2.1 res.1 := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0_loop0.eq_body] at run
+  let spec (_ : Unit) (p : DiagExprLoop00In) (start : Cursor pureSignature)
+      (res : nbe.Engine × core.slice.iter.IterMut U32 × (core.slice.iter.IterMut U32 → core.slice.iter.IterMut U32))
+      (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.2.2.1 → HasRecMode false p.2.2.1 →
+        AllReplies (LegalReply pureClosures own) start → TermFrameRunPost keeps p.2.2.1 res.1)
+  apply (Body.mutual_spec (spec := spec) _ ?_ () p q res rest run).2 wf mode legal
+  intro _ p calls ih start out finish run
+  rcases p with ⟨it, bk, en, i, e, len, vars, ment, vals, sub, ps, i₁, s, s₁, s₂, ev₁, c, s₃, s₄, s₅, ev₂, c₁⟩
+  refine ⟨member_prefix (fun j x q w mid r => (ih j x q w mid r).1) _ _ run, ?_⟩
+  intro wf mode legal
+  dsimp only at run ⊢
+  obtain ⟨⟨next, it', back⟩, _, run⟩ := bind_lift_ok run
+  cases next with
+  | none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact .of_terms laws wf mode rfl
+  | some _ =>
+    obtain ⟨⟨level, en₁⟩, mid, step, run⟩ := bind_body_ok run
+    obtain ⟨_, pre⟩ := body_prefix _ _ step
+    have post := engine_export_level_term_frame_run laws wf mode legal step
+    have nextPost := (ih () (it', fun im => bk (back im (some level)), en₁, i, e, len, vars, ment,
+      vals, sub, ps, i₁, s, s₁, s₂, ev₁, c, s₃, s₄, s₅, ev₂, c₁) mid out finish
+        (MBody.evalWith_call_ok run)).2 post.wf post.mode (allReplies_suffix (pre ▸ legal))
+    exact post.trans laws nextPost
+
+private abbrev DiagExprLoop0In :=
+  core.iter.adapters.rev.Rev (core.ops.range.Range U32) × nbe.Engine × U32 × U32 × U32 ×
+  alloc.vec.Vec U32 × Usize × alloc.vec.Vec U32 × Slice scope_backend.PackedNode ×
+  Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment × synthetic.Context
+
+private abbrev DiagExprLoop0Out :=
+  _root_.Sum (U32 × nbe.Engine)
+    (core.result.Result U32 nbe.Fail × nbe.Engine ×
+     core.iter.adapters.rev.Rev (core.ops.range.Range U32) ×
+     (core.iter.adapters.rev.Rev (core.ops.range.Range U32) →
+      core.iter.adapters.rev.Rev (core.ops.range.Range U32)))
+
+private def diagLoopEngine : DiagExprLoop0Out → nbe.Engine
+  | .inl p => p.2
+  | .inr p => p.2.1
+
+private theorem diagnostic_expr_loop_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {it : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {e : nbe.Engine}
+    {i e1 len : U32} {vars : alloc.vec.Vec U32} {ment : Usize} {vals : alloc.vec.Vec U32}
+    {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
+    {e2 : env.Environment} {c : synthetic.Context}
+    {res : DiagExprLoop0Out}
+    (wf : EvalTransferWF e) (mode : HasRecMode false e)
+    (hints : HintBasesUnpacked e.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0
+      it e i e1 len vars ment vals s s1 s2 e2 c).eval
+      (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0
+      it e i e1 len vars ment vals s s1 s2 e2 c).entry q = Result.ok (res, rest)) :
+    TermFrameRunPost keeps e (diagLoopEngine res) := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr_loop0.eq_body] at run
+  let spec (_ : Unit) (p : DiagExprLoop0In) (start : Cursor pureSignature)
+      (out : DiagExprLoop0Out) (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.2.1 → HasRecMode false p.2.1 → HintBasesUnpacked p.2.1.t.scope.hints →
+        AllReplies (LegalReply pureClosures own) start → TermFrameRunPost keeps p.2.1 (diagLoopEngine out))
+  apply (Body.mutual_spec (spec := spec) _ ?_ ()
+    (it, e, i, e1, len, vars, ment, vals, s, s1, s2, e2, c) q res rest run).2 wf mode hints legal
+  intro _ p calls ih start out finish run
+  rcases p with ⟨it, en, i, expr, len, vars, ment, vals, s, s₁, s₂, ev, ctx⟩
+  have consumed := fun j x q w mid r => (ih j x q w mid r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro wf mode hints legal
+  dsimp only at run ⊢
+  obtain ⟨⟨next, it'⟩, _, run⟩ := bind_lift_ok run
+  cases next with
+  | none =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨envNode, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨en₁, _⟩, mid, subst, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, pre⟩ := member_prefix consumed _ _ subst
+    have substituted : TermFrameRunPost keeps en en₁ := by
+      by_cases noSubst : envNode.subst = nbe.NONE
+      · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos noSubst).symm.trans subst)).1
+        exact .of_terms laws wf mode rfl
+      · replace subst := (evalWith_dite_neg noSubst).symm.trans subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨params, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨⟨it₂, _⟩, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨⟨en₂, _, _⟩, mid₂, levels, subst⟩ := bind_body_ok subst
+        obtain ⟨_, pre₂⟩ := body_prefix _ _ levels
+        have levelsPost := diagnostic_expr_levels_run_post laws
+          (p := (it₂, fun im => im, en, i, expr, len, vars, ment, vals, envNode.subst, params, nbe.NONE,
+            s, s₁, s₂, ev, ctx, en.packed, en.extra, en.decl_meta, en.env, en.context))
+          wf mode legal levels
+        obtain ⟨_, _, subst⟩ := bind_lift_ok subst
+        obtain ⟨⟨_, _⟩, _, instantiate, subst⟩ := bind_body_ok subst
+        cases Result.ok_injective (MBody.evalWith_lift_ok subst).1
+        exact levelsPost.trans laws (term_instantiate_levels_run_post laws levelsPost.wf levelsPost.mode
+          (allReplies_suffix (pre₂ ▸ legal)) instantiate)
+    obtain ⟨⟨_, _⟩, _, applySubst, run⟩ := bind_body_ok run
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact substituted.trans laws (term_subst_many_run_post laws substituted.wf substituted.mode
+      (allReplies_suffix (pre ▸ legal)) applySubst)
+  | some idx =>
+    obtain ⟨read, mid, step, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, pre⟩ := member_prefix consumed _ _ step
+    have legal₁ := allReplies_suffix (pre ▸ legal)
+    have readPost : TermFrameRunPost keeps en (match read with
+      | .inl _ => en
+      | .inr (.inl out) => out.1
+      | .inr (.inr out) => out.2.1) := by
+      by_cases hasVar : ment > 0#usize
+      · replace step := (evalWith_dite_pos hasVar).symm.trans step
+        obtain ⟨_, _, step⟩ := bind_lift_ok step
+        obtain ⟨idx', _, step⟩ := bind_lift_ok step
+        by_cases sameVar : idx' = idx
+        · replace step := (evalWith_dite_pos sameVar).symm.trans step
+          obtain ⟨_, _, step⟩ := bind_lift_ok step
+          obtain ⟨⟨r, en₁⟩, lookup, step⟩ := bind_lift_ok step
+          have lookedUp := lookup_run_post laws wf mode lookup
+          cases r with
+          | Err _ =>
+            cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+            exact lookedUp
+          | Ok _ =>
+            obtain ⟨⟨r₁, en₂⟩, _, quote, step⟩ := bind_body_ok step
+            have quoted := engine_quote_term_frame_run laws lookedUp.wf lookedUp.mode
+              (lookedUp.backing.hintBasesUnpacked hints) legal quote
+            cases r₁ <;> cases Result.ok_injective (MBody.evalWith_lift_ok step).1 <;>
+              exact lookedUp.trans laws quoted
+        · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg sameVar).symm.trans step)).1
+          exact .of_terms laws wf mode rfl
+      · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg hasVar).symm.trans step)).1
+        exact .of_terms laws wf mode rfl
+    obtain ⟨arg, mid₂, step₂, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, pre₂⟩ := member_prefix consumed _ _ step₂
+    have legal₂ := allReplies_suffix (pre₂ ▸ legal₁)
+    cases read with
+    | inl it₁ =>
+      obtain ⟨⟨termIdx, terms⟩, _, node, step₂⟩ := bind_body_ok step₂
+      cases Result.ok_injective (MBody.evalWith_lift_ok step₂).1
+      have nodePost := term_node_run_post laws wf mode legal₁ node
+      obtain ⟨vals', _, run⟩ := bind_lift_ok run
+      have post := (ih () (it₁, { en with t := terms }, i, expr, len, vars, ment, vals', s, s₁, s₂, ev, ctx)
+        mid₂ out finish (MBody.evalWith_call_ok run)).2 nodePost.wf nodePost.mode
+          (nodePost.backing.hintBasesUnpacked hints) legal₂
+      exact nodePost.trans laws post
+    | inr out' =>
+      rcases out' with ⟨en₁, ment', it₁, termIdx⟩ | ⟨r, en₁, it₁, back⟩
+      · cases Result.ok_injective (MBody.evalWith_lift_ok step₂).1
+        obtain ⟨vals', _, run⟩ := bind_lift_ok run
+        have post := (ih () (it₁, en₁, i, expr, len, vars, ment', vals', s, s₁, s₂, ev, ctx)
+          mid₂ out finish (MBody.evalWith_call_ok run)).2 readPost.wf readPost.mode
+            (readPost.backing.hintBasesUnpacked hints) legal₂
+        exact readPost.trans laws post
+      · cases Result.ok_injective (MBody.evalWith_lift_ok step₂).1
+        cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+        exact readPost
+
+private theorem l014_ty_value_term_frame_run
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {ty : nbe.Ty}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.ty_value en ty).eval
+      (Twin.Body.Kernel.nbe.Engine.ty_value en ty).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
+  have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
+    (30 : Fin 147) (en, ty) q (res, en') rest run).2 legal
+      ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
+  exact .of_teuc laws wf post.1.2 post.2.2
+
+private theorem diagnostic_expr_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {env₁ : nbe.EnvId} {e : U32}
+    {res : core.result.Result U32 nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr en env₁ e).eval
+      (Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr en env₁ e).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr.eq_body] at run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨en₁, mid, vars, run⟩ := body_bind_ok run
+  have source := nbe.Engine.exact_vars_src wf.storeWF.packed wf.storeWF.extra wf.storeWF.wide_masks legal vars
+  have step := WF.nbe.Engine.exact_vars.teuc_wf en.t en.env en.context en e en₁
+    ⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩ source
+  have fields := Rec.nbe.Engine.exact_vars.rec_mode en.native en.wanted en.aborted en.probe
+    en e en₁ ⟨rfl, rfl, rfl, rfl⟩ source
+  have post := TermFrameRunPost.of_teuc laws wf step
+    (mode.of_eq fields.1 fields.2.1 fields.2.2.1 fields.2.2.2)
+  obtain ⟨_, pre⟩ := body_prefix _ _ vars
+  have legal₁ := allReplies_suffix (pre ▸ legal)
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨loose, _, run⟩ := body_bind_lift_ok run
+  by_cases looseVar : loose = true
+  · have finish := (body_lift_ok ((body_dite_pos looseVar).symm.trans run)).1
+    obtain ⟨⟨fail, en₂⟩, failRun, finish⟩ := bind_eq_ok finish
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    have step := (WF.nbe.Engine.fail.teuc_wf en₁.t en₁.env en₁.context _ en₁ _ (fail, en₂)
+      ⟨rfl, rfl, rfl, post.wf.storeLevelsWF, post.wf.storeLevelMapFlat⟩ failRun).2
+    have fields := Rec.nbe.Engine.fail.rec_mode en₁.native en₁.wanted en₁.aborted en₁.probe
+      _ en₁ _ (fail, en₂) ⟨rfl, rfl, rfl, rfl⟩ failRun
+    exact post.trans laws (.of_teuc laws post.wf step
+      (post.mode.of_eq fields.2.1 fields.2.2.1 fields.2.2.2.1 fields.2.2.2.2))
+  · replace run := (body_dite_neg looseVar).symm.trans run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨out, _, loop, run⟩ := body_bind_ok run
+    have loopPost := diagnostic_expr_loop_run_post laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal₁ loop
+    rcases out with ⟨_, _⟩ | ⟨_, _, _, _⟩ <;>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1) <;>
+      exact post.trans laws loopPost
+
+private theorem diagnostic_term_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {expr : nbe.diagnostic.DiagnosticExpr}
+    {res : core.result.Result U32 nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.diagnostic_term en expr).eval
+      (Twin.Body.Kernel.nbe.diagnostic.diagnostic_term en expr).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_term.eq_body] at run
+  cases expr with
+  | Value _ => exact engine_quote_term_frame_run laws wf mode hints legal run
+  | Source _ _ => exact diagnostic_expr_run_post laws wf mode hints legal run
+  | Application _ _ =>
+    obtain ⟨⟨r, en₁⟩, mid, quote, run⟩ := body_bind_ok run
+    have quotePost := engine_quote_term_frame_run laws wf mode hints legal quote
+    obtain ⟨_, pre⟩ := body_prefix _ _ quote
+    have legal₁ := allReplies_suffix (pre ▸ legal)
+    cases r with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact quotePost
+    | Ok _ =>
+      obtain ⟨⟨r₁, en₂⟩, mid₂, quote, run⟩ := body_bind_ok run
+      have post := quotePost.trans laws (engine_quote_term_frame_run laws quotePost.wf quotePost.mode
+        (quotePost.backing.hintBasesUnpacked hints) legal₁ quote)
+      obtain ⟨_, pre₂⟩ := body_prefix _ _ quote
+      cases r₁ with
+      | Err _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+        exact post
+      | Ok _ =>
+        obtain ⟨⟨_, _⟩, _, app, run⟩ := body_bind_ok run
+        rw [Twin.Body.Kernel.term.Terms.app.eq_body] at app
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+        exact post.trans laws
+          (term_node_run_post laws post.wf post.mode (allReplies_suffix (pre₂ ▸ legal₁)) app)
+  | Projection _ _ _ =>
+    obtain ⟨⟨r, _⟩, mid, quote, run⟩ := body_bind_ok run
+    have post := engine_quote_term_frame_run laws wf mode hints legal quote
+    cases r with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact post
+    | Ok _ =>
+      obtain ⟨_, pre⟩ := body_prefix _ _ quote
+      obtain ⟨⟨_, _⟩, _, node, run⟩ := body_bind_ok run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact post.trans laws
+        (term_node_run_post laws post.wf post.mode (allReplies_suffix (pre ▸ legal)) node)
+
+set_option hygiene false in
+local macro "diagnostic_frame_step " tacticTerm:term : tactic => `(tactic| (
+  obtain ⟨⟨rStep, enStep⟩, midStep, subRun, run⟩ := body_bind_ok run
+  obtain ⟨_, preStep⟩ := body_prefix _ _ subRun
+  replace post := post.trans laws ($tacticTerm subRun)
+  replace legal := allReplies_suffix (preStep ▸ legal)
+  cases rStep with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact post
+  | Ok _ => ?_
+))
+
+private theorem build_diagnostic_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
+    {res : core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.build_diagnostic en kind).eval
+      (Twin.Body.Kernel.nbe.diagnostic.build_diagnostic en kind).entry q = Result.ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.build_diagnostic.eq_body] at run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  have post := TermFrameRunPost.of_terms laws wf mode rfl
+  cases kind with
+  | Mismatch _ =>
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    diagnostic_frame_step (l014_ty_value_term_frame_run laws post.wf post.mode legal)
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    obtain ⟨_, _, loop, run⟩ := body_bind_ok run
+    obtain ⟨_, pre⟩ := body_prefix _ _ loop
+    replace legal := allReplies_suffix (pre ▸ legal)
+    diagnostic_frame_step (diagnostic_expr_run_post laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    obtain ⟨_, _, finish⟩ := bind_eq_ok (body_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    exact post
+  | FunExpected _ _ | TypeExpected _ | InvalidProj _ _ =>
+    diagnostic_frame_step (diagnostic_term_run_post laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    obtain ⟨_, _, finish⟩ := bind_eq_ok (body_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    exact post
+  | ExprTypeMismatch _ _ | LetTypeMismatch _ _ _ =>
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    obtain ⟨_, _, finish⟩ := bind_eq_ok (body_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    exact post
+  | AppTypeMismatch _ _ _ =>
+    diagnostic_frame_step (diagnostic_term_run_post laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    diagnostic_frame_step (l014_ty_value_term_frame_run laws post.wf post.mode legal)
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    diagnostic_frame_step (engine_quote_term_frame_run laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal)
+    obtain ⟨_, _, finish⟩ := bind_eq_ok (body_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    exact post
+
+private theorem restore_diagnostic_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {en en' : nbe.Engine} {state : nbe.diagnostic.DiagnosticState}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (run : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok en') :
+    TermFrameRunPost keeps en en' := by
+  unfold nbe.diagnostic.Engine.restore_diagnostic_state at run
+  cases Result.ok_injective run
+  exact .of_terms laws (transferWF_of_stores wf rfl rfl rfl) ⟨mode.1, mode.2.1, fun h => by cases h⟩ rfl
+
+private theorem take_failure_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {en en' : nbe.Engine} {failure : nbe.Failure}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (run : nbe.Engine.take_failure en = .ok (failure, en')) :
+    TermFrameRunPost keeps en en' := by
+  unfold nbe.Engine.take_failure at run
+  dsimp only [core.option.Option.take] at run
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  cases h : en.failure with
+  | none => rw [h] at run; simp [core.option.Option.expect, ofOption] at run
+  | some _ =>
+    rw [h] at run
+    dsimp only [core.option.Option.expect, ofOption] at run
+    rw [bind_ok] at run
+    cases Result.ok_injective run
+    exact .of_terms laws (transferWF_of_stores wf rfl rfl rfl) mode rfl
+
+private theorem source_binder_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {en : nbe.Engine} {binder : U32} {out : nbe.Fail × nbe.Engine}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (run : nbe.diagnostic.Engine.source_binder en binder = .ok out) :
+    TermFrameRunPost keeps en out.2 := by
+  have step := (WF.nbe.diagnostic.Engine.source_binder.teuc_wf en.t en.env en.context en binder out
+    ⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩ run).2
+  have fields := Rec.nbe.diagnostic.Engine.source_binder.rec_mode en.native en.wanted en.aborted en.probe
+    en binder out ⟨rfl, rfl, rfl, rfl⟩ run
+  exact .of_teuc laws wf step
+    (mode.of_eq fields.2.1 fields.2.2.1 fields.2.2.2.1 fields.2.2.2.2)
+
+private abbrev ExcLoop00In :=
+  alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32) ×
+  nbe.Engine × nbe.diagnostic.DiagnosticState × nbe.diagnostic.DiagnosticState ×
+  core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail ×
+  env.Environment × synthetic.Context ×
+  Slice scope_backend.PackedNode × Slice (Array U32 2#usize) × Slice env.DeclMeta ×
+  env.Environment × synthetic.Context ×
+  Slice scope_backend.PackedNode × Slice (Array U32 2#usize) × Slice env.DeclMeta ×
+  env.Environment × synthetic.Context
+
+private theorem exception_binders_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {it : alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32)}
+    {en : nbe.Engine} {ds saved : nbe.diagnostic.DiagnosticState}
+    {result : core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
+    {e : env.Environment} {c : synthetic.Context}
+    {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {res : nbe.Engine × core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved result e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved result e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).entry q = Result.ok (res, rest)) :
+    TermFrameRunPost keeps en res.1 := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0.eq_body] at run
+  let spec (_ : Unit) (p : ExcLoop00In) (start : Cursor pureSignature)
+      (out : nbe.Engine × core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail)
+      (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.2.1 → HasRecMode false p.2.1 → HintBasesUnpacked p.2.1.t.scope.hints →
+        AllReplies (LegalReply pureClosures own) start → TermFrameRunPost keeps p.2.1 out.1)
+  apply (Body.mutual_spec (spec := spec) _ ?_ ()
+    (it, en, ds, saved, result, e, c, s, s1, s2, e1, c1, s3, s4, s5, e2, c2) q res rest run).2
+      wf mode hints legal
+  intro _ p calls ih start out finish run
+  rcases p with ⟨it, en, ds, saved, result, e, c, s, s₁, s₂, ev₁, c₁, s₃, s₄, s₅, ev₂, c₂⟩
+  have consumed := fun j x q w mid r => (ih j x q w mid r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro wf mode hints legal
+  dsimp only at run ⊢
+  obtain ⟨⟨next, it'⟩, _, run⟩ := bind_lift_ok run
+  cases next with
+  | none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact .of_terms laws wf mode rfl
+  | some next =>
+    rcases next with ⟨state, dom, binder⟩
+    obtain ⟨en₁, restore, run⟩ := bind_lift_ok run
+    have restored := restore_diagnostic_run_post laws wf mode restore
+    obtain ⟨⟨en₂, res₁⟩, mid, step, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, pre⟩ := member_prefix consumed _ _ step
+    have bodyPost : TermFrameRunPost keeps en₁ en₂ := by
+      cases result with
+      | Ok err =>
+        obtain ⟨⟨ctx, _⟩, _, step⟩ := bind_lift_ok step
+        by_cases present : core.option.Option.is_some0Mut1T0 ctx = true
+        · replace step := (evalWith_dite_pos present).symm.trans step
+          obtain ⟨⟨r, en₃⟩, _, quote, step⟩ := bind_body_ok step
+          have post := engine_quote_term_frame_run laws restored.wf restored.mode
+            (restored.backing.hintBasesUnpacked hints) legal quote
+          have finish := (MBody.evalWith_lift_ok step).1
+          cases r with
+          | Err _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+            exact post
+          | Ok _ =>
+            obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+            obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+            obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+            exact post
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj
+            (Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg present).symm.trans step)).1)
+          exact .of_terms laws restored.wf restored.mode rfl
+      | Err _ =>
+        obtain ⟨⟨_, en₃⟩, fail, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+        have post := binder_failure_run_post laws restored.wf restored.mode fail
+        cases binder with
+        | none =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+          exact post
+        | some _ =>
+          obtain ⟨⟨_, _⟩, fail, finish⟩ := bind_eq_ok finish
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+          exact post.trans laws (source_binder_run_post laws post.wf post.mode fail)
+    have post := restored.trans laws bodyPost
+    have tail := (ih () (it', en₂, ds, saved, res₁, e, c, s, s₁, s₂, ev₁, c₁, s₃, s₄, s₅, ev₂, c₂)
+      mid out finish (MBody.evalWith_call_ok run)).2 post.wf post.mode
+        (post.backing.hintBasesUnpacked hints) (allReplies_suffix (pre ▸ legal))
+    exact post.trans laws tail
+
+private theorem exception_loop_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {failure : nbe.Failure} {ev : env.Environment} {ctx : synthetic.Context}
+    {err : error_ast.Error error.Diagnostic}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en failure ev ctx).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en failure ev ctx).entry q =
+        Result.ok ((err, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body] at run
+  let spec (_ : Unit) (p : nbe.Engine × nbe.Failure × env.Environment × synthetic.Context)
+      (start : Cursor pureSignature) (out : error_ast.Error error.Diagnostic × nbe.Engine)
+      (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.1 → HasRecMode false p.1 → HintBasesUnpacked p.1.t.scope.hints →
+        AllReplies (LegalReply pureClosures own) start → TermFrameRunPost keeps p.1 out.2)
+  apply (Body.mutual_spec (spec := spec) _ ?_ () (en, failure, ev, ctx) q (err, en') rest run).2
+    wf mode hints legal
+  intro _ ⟨en, failure, ev, ctx⟩ calls ih start out finish run
+  have consumed := fun j x q w mid r => (ih j x q w mid r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro wf mode hints legal
+  dsimp only at run ⊢
+  obtain ⟨res, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, pre⟩ := member_prefix consumed _ _ step
+  have stepPost : TermFrameRunPost keeps en (match res with
+    | .inl out => out.2
+    | .inr out => out.1) := by
+    cases failure with
+    | Error _ =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact .of_terms laws wf mode rfl
+    | Diagnostic pending =>
+      obtain ⟨saved, _, step⟩ := bind_lift_ok step
+      obtain ⟨en₁, restore, step⟩ := bind_lift_ok step
+      have restored := restore_diagnostic_run_post laws wf mode restore
+      obtain ⟨⟨r, en₂⟩, mid₂, build, step⟩ := bind_body_ok step
+      obtain ⟨_, pre₂⟩ := body_prefix _ _ build
+      have built := restored.trans laws (build_diagnostic_run_post laws restored.wf restored.mode
+        (restored.backing.hintBasesUnpacked hints) legal build)
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨en₃, r₁⟩, _, binders, step⟩ := bind_body_ok step
+      have bound := built.trans laws (exception_binders_run_post laws built.wf built.mode
+        (built.backing.hintBasesUnpacked hints) (allReplies_suffix (pre₂ ▸ legal)) binders)
+      obtain ⟨_, restore, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+      have post := bound.trans laws (restore_diagnostic_run_post laws bound.wf bound.mode restore)
+      cases r₁ with
+      | Ok _ =>
+        cases Result.ok_injective finish
+        exact post
+      | Err _ =>
+        obtain ⟨⟨_, _⟩, take, finish⟩ := bind_eq_ok finish
+        cases Result.ok_injective finish
+        exact post.trans laws (take_failure_run_post laws post.wf post.mode take)
+  rcases res with ⟨_, _⟩ | ⟨en₁, failure₁, ev₁, ctx₁⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (MBody.evalWith_lift_ok run).1)
+    exact stepPost
+  · have post := (ih () (en₁, failure₁, ev₁, ctx₁) mid out finish (MBody.evalWith_call_ok run)).2
+      stepPost.wf stepPost.mode (stepPost.backing.hintBasesUnpacked hints) (allReplies_suffix (pre ▸ legal))
+    exact stepPost.trans laws post
+
+private theorem exception_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {failure : nbe.Failure} {err : error_ast.Error error.Diagnostic}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception en failure).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception en failure).entry q = .ok ((err, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception.eq_body] at run
+  exact exception_loop_run_post laws wf mode hints legal run
+
+private theorem l014_sort_level_term_frame_run
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result U32 nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.sort_level en v).eval
+      (Twin.Body.Kernel.nbe.Engine.sort_level en v).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at run
+  have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
+    (25 : Fin 147) (en, v) q (res, en') rest run).2 legal
+      ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
+  exact .of_teuc laws wf post.1.2 post.2.2
+
+private theorem verdict_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {α : Type} {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}
+    {res : core.result.Result α (error_ast.Error error.Diagnostic)}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (b : Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine))
+    (hb : b = core.result.Result.casesOn r
+      (fun a => Body.lift (Result.ok (core.result.Result.Ok a, en)))
+      (fun _ =>
+        (Body.lift en.take_failure).bind fun a =>
+          (Body.lift (nbe.Engine.impl.wanted a.2)).bind fun a_1 =>
+            if core.option.Option.is_some a_1 = true then
+              Body.lift do
+                let d ← core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr "stopped for a native verdict")
+                Result.ok (core.result.Result.Err (error_ast.Error.Unsupported d), a.2)
+            else
+              (Twin.Body.Kernel.nbe.diagnostic.exception a.2 a.1).bind fun a =>
+                (Body.lift (error.ErrorDiagnostic.local_context_mut a.1)).bind fun a_2 =>
+                  Option.casesOn a_2.1
+                    ((Twin.Body.Kernel.error.ErrorDiagnostic.attach (a_2.2 none) a.2.t a.2.env).bind fun a_3 =>
+                      Body.lift (Result.ok (core.result.Result.Err a_3, a.2)))
+                    fun val =>
+                      (Body.lift (nbe.diagnostic.Engine.diagnostic_context a.2)).bind fun a_3 =>
+                        (Twin.Body.Kernel.error.ErrorDiagnostic.attach
+                          (a_2.2 (some { locals := a_3.locals, bound := val.bound })) a.2.t a.2.env).bind
+                          fun a_4 => Body.lift (Result.ok (core.result.Result.Err a_4, a.2))))
+    (run : b.eval b.entry q = Result.ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  subst hb
+  cases r with
+  | Ok _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact .of_terms laws wf mode rfl
+  | Err _ =>
+    obtain ⟨⟨failure, en₁⟩, take, run⟩ := body_bind_lift_ok run
+    have post := take_failure_run_post laws wf mode take
+    obtain ⟨wanted, _, run⟩ := body_bind_lift_ok run
+    by_cases present : core.option.Option.is_some wanted = true
+    · obtain ⟨_, _, finish⟩ := bind_eq_ok (body_lift_ok ((body_dite_pos present).symm.trans run)).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      exact post
+    · replace run := (body_dite_neg present).symm.trans run
+      obtain ⟨⟨err, en₂⟩, _, except, run⟩ := body_bind_ok run
+      have post := post.trans laws (exception_run_post laws post.wf post.mode
+        (post.backing.hintBasesUnpacked hints) legal except)
+      obtain ⟨⟨ctx, _⟩, _, run⟩ := body_bind_lift_ok run
+      cases ctx with
+      | none =>
+        obtain ⟨_, _, _, run⟩ := body_bind_ok run
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+        exact post
+      | some _ =>
+        obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+        obtain ⟨_, _, _, run⟩ := body_bind_ok run
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+        exact post
+
+private theorem l014_infer_term_frame_run
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {check₁ : Bool} {env₁ : nbe.EnvId} {e : U32}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.infer en check₁ env₁ e).eval
+      (Twin.Body.Kernel.nbe.Engine.infer en check₁ env₁ e).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at run
+  have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
+    (20 : Fin 147) (en, check₁, env₁, e) q (res, en') rest run).2 legal
+      ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial, trivial⟩
+      false ⟨mode, trivial, trivial, trivial⟩
+  exact .of_teuc laws wf post.1.2 post.2.2
+
+private theorem infer_term_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {check₁ : Bool} {e : U32}
+    {res : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.infer_term en check₁ e).eval
+      (Twin.Body.Kernel.nbe.Engine.infer_term en check₁ e).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.infer_term.eq_body] at run
+  obtain ⟨⟨inferred, en₁⟩, mid, step, run⟩ := body_bind_ok run
+  obtain ⟨_, pre⟩ := body_prefix _ _ step
+  have post := l014_infer_term_frame_run laws wf mode legal step
+  exact post.trans laws (verdict_run_post laws post.wf post.mode (post.backing.hintBasesUnpacked hints)
+    (allReplies_suffix (pre ▸ legal)) _
+    (Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body en₁ inferred) run)
+
+private theorem level_of_sort_run_post
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (hints : HintBasesUnpacked en.t.scope.hints) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.level_of_sort en v).eval
+      (Twin.Body.Kernel.nbe.Engine.level_of_sort en v).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.level_of_sort.eq_body] at run
+  obtain ⟨⟨inferred, en₁⟩, mid, step, run⟩ := body_bind_ok run
+  obtain ⟨_, pre⟩ := body_prefix _ _ step
+  have post := l014_sort_level_term_frame_run laws wf mode legal step
+  exact post.trans laws (verdict_run_post laws post.wf post.mode (post.backing.hintBasesUnpacked hints)
+    (allReplies_suffix (pre ▸ legal)) _
+    (Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body en₁ inferred) run)
+
 /-- Inference and diagnostic readback in recorded mode preserve each relation
 closed under checker term writes, including on cancellation. -/
 theorem checker_infer_sort_term_frame_run
@@ -588,6 +1358,29 @@ theorem checker_infer_sort_term_frame_run
     (run : (Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
       (Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), [])) :
     TermFrameRunPost keeps ck.en ck'.en := by
-  sorry
+  rw [Twin.Body.Kernel.check.Checker.infer_sort.eq_body] at run
+  obtain ⟨⟨r, en₁⟩, mid, infer, run⟩ := body_bind_ok run
+  obtain ⟨_, pre⟩ := body_prefix _ _ infer
+  have post := infer_term_run_post laws wf mode hints legal infer
+  have legal₁ := allReplies_suffix (pre ▸ legal)
+  cases r with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact post
+  | Ok _ =>
+    obtain ⟨⟨r₁, en₂⟩, mid₂, sort, run⟩ := body_bind_ok run
+    obtain ⟨_, pre₂⟩ := body_prefix _ _ sort
+    have post := post.trans laws (level_of_sort_run_post laws post.wf post.mode
+      (post.backing.hintBasesUnpacked hints) legal₁ sort)
+    obtain ⟨result, _, run⟩ := body_bind_lift_ok run
+    cases result with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact post
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, _, exportRun, run⟩ := body_bind_ok run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact post.trans laws
+        (engine_export_level_term_frame_run laws post.wf post.mode (allReplies_suffix (pre₂ ▸ legal₁)) exportRun)
 
 end Layered.Stateful.EvalPollSim
