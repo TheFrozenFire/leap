@@ -3754,7 +3754,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
   have inactive : k.view = none := hrep.views.viewMatch.1.mp hinact
   have owned : Model.NoUnowned k := hrep.views.ownersMatch.1.mp hnoUn
   obtain ⟨ν, decoded, g', _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
-    import_realizes hrep hinv hmod hctr hq hcertS.hashEq hencW hrun
+    import_realizes hrep hinv hmod hctr hq hencW hrun
   obtain ⟨φ, extending, installed, identities, safe, hquot', hstep⟩ :=
     certified_import_entries hinv hinvWF hquot hquotWF hnotRootWF hcert hcertWF
       hcheckedWF hclosWF hsecW healthy inactive owned flushed hcertS.hashEq hencW
