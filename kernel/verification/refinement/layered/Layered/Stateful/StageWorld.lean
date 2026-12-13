@@ -1,5 +1,6 @@
 import Layered.Stateful.HostBridge
 import Layered.Check.Stage1Bridge
+import Layered.Check.NameScoping
 import Model.Inductive.Collapse
 
 /-!
@@ -101,7 +102,88 @@ theorem keepClosed_stage {W : World} {g : GenContextC} {decodeName : U32 → Opt
     (hheads : StageHeadsClosed W C decodeName heads)
     (hbare : Stage1World (restrictWorld W (keepOfStage W C decodeName heads)) (headSet heads)) :
     KeepClosed W (keepOfStage W C decodeName heads) := by
-  sorry
+  let keep := keepOfStage W C decodeName heads
+  let masked := maskWorld W (headSet heads)
+  have keepCone : ∀ n, keepOfCone C decodeName n = true → keep n = true := by
+    intro n h
+    simp [keep, keepOfStage, h]
+  have keepHead : ∀ n, headSet heads n = true → keep n = true := by
+    intro n h
+    simp [keep, keepOfStage, h]
+  have unmasked : ∀ n d, masked.decl n = some d → headSet heads n = false ∧ W.decl n = some d :=
+    fun _ _ hd => Layered.Check.maskWorld_decl_some hd
+  have maskRead : ∀ n d, headSet heads n = false → W.decl n = some d → masked.decl n = some d := by
+    intro n d h hd
+    simpa [masked, maskWorld, h] using hd
+  have coneClosed : KeepClosed masked keep := by
+    refine keepClosed_of_coneRefsClosed_of_keep hc hclosed keepCone ?_ ?_
+    · intro n d hk hd
+      obtain ⟨off, read⟩ := unmasked n d hd
+      simpa [keep, keepOfStage, off, read] using hk
+    · intro n r d hr hname hd hstr
+      exact hstrC n r d hr hname (unmasked n d hd).2 hstr
+  have headKind : ∀ n d, headSet heads n = true → W.decl n = some d →
+      ∃ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx := by
+    intro n d on hd
+    obtain ⟨d', np, ni, ctors, rec, refl, nst, all, res, idx, hd', kind, _⟩ := hbare.isIndNoCtor n on
+    have read : (restrictWorld W keep).decl n = some d := by
+      simpa [restrictWorld, keepHead n on] using hd
+    exact ⟨np, ni, ctors, rec, refl, nst, all, res, idx, Option.some.inj (read.symm.trans hd') ▸ kind⟩
+  have headMem : ∀ n, headSet heads n = true → n ∈ heads := by
+    intro n h
+    simpa [headSet] using h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro n d m hk hd edge
+    cases on : headSet heads n with
+    | false =>
+      apply coneClosed.rowClosed n d m hk (maskRead n d on hd)
+      exact edge.transfer (fun _ read => maskRead n _ on read) (fun _ _ read => read)
+    | true =>
+      have mem := headMem n on
+      obtain ⟨np, ni, ctors, rec, refl, nst, all, res, idx, kind⟩ := headKind n d on hd
+      cases edge with
+      | ty read names => exact hheads.typeNames n mem _ read m names
+      | indCtor read ctorKind ctorMem =>
+        have none := hheads.ctorsUndeclared n mem _ _ _ _ _ _ _ _ _ _ read ctorKind m ctorMem
+        simp [keepOfStage, none]
+      | indAll read allKind allMem =>
+        have member := hheads.allHeads n mem _ _ _ _ _ _ _ _ _ _ read allKind m allMem
+        exact keepHead m (by simpa [headSet] using member)
+      | defVal read _ other _
+      | recRuleCtor read other _
+      | recRuleRhs read other _ _
+      | ctorInduct read other
+      | recInduct read other =>
+        rw [Option.some.inj (read.symm.trans hd), kind] at other
+        cases other
+  · intro n d hk hd
+    cases on : headSet heads n with
+    | false => exact coneClosed.declSafe n d hk (maskRead n d on hd)
+    | true => exact hheads.safe n (headMem n on) d hd
+  · intro n d hk hd
+    cases on : headSet heads n with
+    | false => exact coneClosed.declNoFree n d hk (maskRead n d on hd)
+    | true =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, kind⟩ := headKind n d on hd
+      refine ⟨hheads.noFree n (headMem n on) d hd, ?_, ?_⟩
+      · intro _ _ other
+        rw [kind] at other
+        cases other
+      · intro _ _ _ _ _ _ _ _ other _
+        rw [kind] at other
+        cases other
+  · intro n d hk hd
+    cases on : headSet heads n with
+    | false => exact coneClosed.declStrClean n d hk (maskRead n d on hd)
+    | true =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, kind⟩ := headKind n d on hd
+      refine ⟨hheads.strClean n (headMem n on) d hd, ?_, ?_⟩
+      · intro _ _ other
+        rw [kind] at other
+        cases other
+      · intro _ _ _ _ _ _ _ _ other
+        rw [kind] at other
+        cases other
 
 /-- The resolved `Nat`/`Bool` builtins of `W` are kept: a declared one is safe, so it is a cone
 row or a head. -/
@@ -109,7 +191,16 @@ theorem knownKept_stage {W : World} {g : GenContextC} {decodeName : U32 → Opti
     {C : List Model.Row} {heads : List U32}
     (hc : PhysWorldCoupled (maskWorld W (headSet heads)) g decodeName C) :
     KnownKept W (keepOfStage W C decodeName heads) := by
-  sorry
+  have promote : ∀ n, (keepOfCone C decodeName n ||
+      ((maskWorld W (headSet heads)).decl n).isNone) = true →
+      keepOfStage W C decodeName heads n = true := by
+    intro n h
+    cases on : headSet heads n with
+    | false => simpa [maskWorld, keepOfStage, on] using h
+    | true => simp [keepOfStage, on]
+  obtain ⟨nat, zero, succ, yes, no⟩ := knownKept_of_coupled hc
+  exact ⟨fun n h => promote n (nat n h), fun n h => promote n (zero n h),
+    fun n h => promote n (succ n h), fun n h => promote n (yes n h), fun n h => promote n (no n h)⟩
 
 /-- The reserved spellings `stage_world_agrees` excludes as head targets. A `Nat` or `Bool` former
 needs constructor support for `reservedBuiltins` that a stage does not have yet; a head spelled as one
