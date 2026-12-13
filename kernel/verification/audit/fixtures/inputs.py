@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every file check-image.py and check-closure-stamp.py read lies under an entry of inputs.txt.
+"""The image, closure stamp and host graph controls read only paths covered by inputs.txt.
 
 inputs.txt keys the cached audit (bench/remote/kernel-audit.sh), so a checked input outside it could change without
 invalidating a cached verdict.
@@ -28,6 +28,12 @@ paths = [image["STAMP"], image["TRANSLATE"], image["CALLS"], *image["KERNEL_PATH
          image["ROOT"] + "/generated/Kernel/Types.lean", image["ROOT"] + "/generated/Kernel/Funs.lean",
          image["ROOT"] + "/generated/Kernel/FunsExternal.lean", posixpath.normpath(f"{refinement}/{stamp['STAMP']}"),
          *(posixpath.normpath(f"{refinement}/{name}") for name in stamp["closure_digest_names"](models, patches))]
+paths.extend([
+    "kernel/verification/audit/fixtures/host-graph.py",
+    "kernel/verification/aeneas/gen-host-graph.py",
+    "kernel/verification/aeneas/unused-opaque.tsv",
+    f"{refinement}/scripts/check_external_templates.py",
+])
 outside = [p for p in paths if not any(p == e or p.startswith(e + "/") for e in entries)]
 if outside:
     raise SystemExit("checked inputs outside inputs.txt: " + ", ".join(outside))
