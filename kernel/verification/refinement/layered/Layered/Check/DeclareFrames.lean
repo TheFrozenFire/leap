@@ -2772,9 +2772,6 @@ theorem declare_inner_views_frame
 /-- `declaration.Input.declare` on acceptance with no module active: `declare_ok_cases` without the
 registration, the views kept and the transaction live. -/
 theorem declare_ok_dispatch
-    (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : declaration.Declaration}
     (hNoMod : inp.views.current = none)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
