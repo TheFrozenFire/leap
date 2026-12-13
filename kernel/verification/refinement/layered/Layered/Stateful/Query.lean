@@ -3684,7 +3684,7 @@ private theorem CheckerTermFrame.of_eq {keeps : term.Terms → term.Terms → Pr
   subst b
   exact laws.refl a
 
-private theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
+theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
   sameStores := backing_of_store_eq
   trans := TermsBackingKept.trans
   node := fun run => (terms_node_backing run).2
