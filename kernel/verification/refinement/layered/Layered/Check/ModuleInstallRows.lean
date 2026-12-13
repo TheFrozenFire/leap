@@ -427,8 +427,67 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       exact afterRest
     · simpa only [List.flatten_cons, List.map_append] using headOwners.append restOwners
 
+/-- Replay appends the payload rows, retaining the open view and the host job queue. -/
+theorem ReplayBinds.registration_frame
+    {before after : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (call : ReplayBinds before after reader arg tag rows addresses)
+    {prior : U32 → Option env.Decl} (table : EnvRows before.env prior) :
+    ∃ declarations : List (List env.Decl),
+      PayloadBlocksRead call.imported.deref call.needs.deref rows call.directory
+        0#usize 0#usize call.afterTerms call.termsTail declarations after call.finalTail ∧
+      declarations.flatten.map (·.name) = rows.declarations.val ∧
+      EnvRows after.env (installedByKey declarations.flatten prior) ∧
+      moduleViewFields after.views = moduleViewFields before.views ∧
+      OwnerRegistrations rows.declarations.val call.afterTerms.views after.views ∧
+      queuedWork after = queuedWork before := by
+  obtain ⟨decls, trace, order⟩ := call.payload_order
+  obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
+  obtain ⟨installed, viewFields, registrations, work⟩ :=
+    trace.rows_frame (table.kept prepared.1.1) (order.symm ▸ distinct)
+  rw [order] at registrations
+  exact ⟨decls, trace, order, installed, viewFields.trans prepared.1.views, registrations,
+    work.trans prepared.1.2.2.2.1⟩
+
 /-- The replay's local declaration table is numbered in declaration-directory order.
 The row counter advances by the number of registered keys, including on the masked partial path. -/
+theorem ReplayBinds.replay_native_owners
+    {before after : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (call : ReplayBinds before after reader arg tag rows addresses)
+    {effective : U32 → Option env.Decl} (openedRows : EnvRows before.env effective)
+    {ordinal : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some ordinal)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity)) :
+    moduleIdentityFields after.views = moduleIdentityFields before.views ∧
+      after.views.identities = before.views.identities ∧
+      after.views.next_row.val = before.views.next_row.val + rows.declarations.val.length ∧
+      (∀ i key, rows.declarations.val[i]? = some key →
+        ∃ slot : U32, storage.packed.OwnerMap.lookup_entry after.views.owners key = Result.ok (some (ordinal, slot)) ∧
+          slot.val = before.views.next_row.val + i ∧ slot.val < U32.max) ∧
+      (∀ key ∉ rows.declarations.val, storage.packed.OwnerMap.lookup_entry after.views.owners key =
+        storage.packed.OwnerMap.lookup_entry before.views.owners key) := by
+  obtain ⟨_, _, _, _, _, registrations, _⟩ := call.registration_frame openedRows
+  obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
+  have atPayload : call.afterTerms.views.current = some ordinal :=
+    (congrArg (fun f => f.2.1) prepared.1.views).trans active
+  have sameOwners := prepared.1.owners
+  have sameIdentity : call.afterTerms.views.identities = before.views.identities :=
+    congrArg (fun f => f.2.1) sameOwners
+  have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.afterTerms.views.identities
+      (UScalar.cast .Usize ordinal) = Result.ok (some identity) := sameIdentity.symm ▸ native
+  obtain ⟨_, identities, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
+  have offset : call.afterTerms.views.next_row = before.views.next_row :=
+    congrArg Prod.fst sameOwners
+  have ownerMap : call.afterTerms.views.owners = before.views.owners :=
+    congrArg (fun f => f.2.2.1) sameOwners
+  rw [offset] at count placed
+  rw [ownerMap] at outside
+  have moduleIdentity := registrations.moduleIdentity.trans (congrArg (fun f => f.2.2.2) sameOwners)
+  exact ⟨moduleIdentity, identities.trans sameIdentity, count, placed, outside⟩
+
 theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
@@ -445,26 +504,7 @@ theorem ReaderBinds.replay_native_owners {H : Type} {inst : parse.artifact.Secti
           slot.val = call.opened.views.next_row.val + i ∧ slot.val < U32.max) ∧
       (∀ key ∉ call.rows.declarations.val, storage.packed.OwnerMap.lookup_entry call.replayed.views.owners key =
         storage.packed.OwnerMap.lookup_entry call.opened.views.owners key) := by
-  obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _, _, _⟩ := call.reserved_payload_keys
-  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨_, _, registrations, _⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
-  rw [keyOrder] at registrations
-  have atPayload : call.replay.afterTerms.views.current = some ordinal :=
-    (congrArg (fun f => f.2.1) prepared.1.views).trans active
-  have sameOwners := prepared.1.owners
-  have sameIdentity : call.replay.afterTerms.views.identities = call.opened.views.identities :=
-    congrArg (fun f => f.2.1) sameOwners
-  have atIdentity : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.replay.afterTerms.views.identities
-      (UScalar.cast .Usize ordinal) = Result.ok (some identity) := sameIdentity.symm ▸ native
-  obtain ⟨_, identities, count, _, placed, outside⟩ := registrations.native_rows distinct atPayload atIdentity
-  have offset : call.replay.afterTerms.views.next_row = call.opened.views.next_row :=
-    congrArg Prod.fst sameOwners
-  have ownerMap : call.replay.afterTerms.views.owners = call.opened.views.owners :=
-    congrArg (fun f => f.2.2.1) sameOwners
-  rw [offset] at count placed
-  rw [ownerMap] at outside
-  have moduleIdentity := registrations.moduleIdentity.trans (congrArg (fun f => f.2.2.2) sameOwners)
-  exact ⟨moduleIdentity, identities.trans sameIdentity, count, placed, outside⟩
+  exact call.replay.replay_native_owners openedRows active native
 
 /-- The successful reader's payload keys, in their reserved directory order,
 are exactly the updates in the replayed receiver. -/
@@ -479,11 +519,9 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows call.replayed.env (installedByKey declarations.flatten effective) ∧
       moduleViewFields call.replayed.views = moduleViewFields call.opened.views := by
-  obtain ⟨_, _, decoded, _, _, _, trace, keyOrder, _, _, _, _⟩ := call.reserved_payload_keys
-  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨installed, saved, _, _⟩ :=
-    trace.rows_frame (openedRows.kept prepared.1.1) (keyOrder.symm ▸ distinct)
-  exact ⟨decoded, trace, keyOrder, installed, saved.trans prepared.1.views⟩
+  obtain ⟨decoded, trace, keyOrder, installed, saved, _, _⟩ :=
+    call.replay.registration_frame openedRows
+  exact ⟨decoded, trace, keyOrder, installed, saved⟩
 
 /-- The payload replay contributes installed rows without appending writing
 blocks, including when the section contains bootstrap groups. -/
