@@ -25,6 +25,8 @@ python3 -I ../audit/fixtures/closure-stamp.py >"$build/closure-stamp-controls.lo
   fail "Closure-stamp control failed; see build/closure-stamp-controls.log" 1
 python3 -I ../audit/check-closure-stamp.py HEAD >"$build/closure-stamp.log" 2>&1 ||
   fail "The closure stamp is not current; see build/closure-stamp.log" 1
+python3 -I ../audit/fixtures/host-graph.py >"$build/host-graph-controls.log" 2>&1 ||
+  fail "Host graph control failed; see build/host-graph-controls.log" 1
 python3 -I ../audit/fixtures/inputs.py >"$build/inputs-controls.log" 2>&1 ||
   fail "A checked input lies outside inputs.txt; see build/inputs-controls.log" 1
 bash ../aeneas/extract-refinement.sh --setup-only >"$build/setup.log" 2>&1 ||

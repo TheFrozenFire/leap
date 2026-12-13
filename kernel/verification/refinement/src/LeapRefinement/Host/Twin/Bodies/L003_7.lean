@@ -5,7 +5,6 @@ public import LeapRefinement.Host.Twin.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Twin.Bodies.L000_10
 public import LeapRefinement.Host.Twin.Bodies.L000_11
-public import LeapRefinement.Host.Twin.Bodies.L000_12
 public import LeapRefinement.Host.Twin.Bodies.L001_6
 public import LeapRefinement.Host.Twin.Bodies.L001_7
 public import LeapRefinement.Host.Twin.Bodies.L002_5

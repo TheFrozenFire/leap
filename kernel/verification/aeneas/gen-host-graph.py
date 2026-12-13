@@ -11,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1] / "refinement"
 GEN = ROOT / "generated/Kernel"
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_external_templates import linked_declarations, parse_template_decls, split_binders_and_type
+from check_external_templates import linked_declarations, parse_template_decls, split_binders_and_type, strip_lean_comments
 
 
 # Monomorphic host operations. The receiver of a wait is selected by the
@@ -134,21 +134,22 @@ def declarations():
         if found:
             result[found[1]] = block[found.start():].strip()
     check_arc_reads(result)
-    return result | external_models()
+    return result | external_models((GEN / "FunsExternal.lean").read_text())
 
 
-def external_models():
+def external_models(source):
     """The external models defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`): they
     reach a site as the kernel's own code does, and a derivation unfolds them in place, as library functions, rather
     than deriving cores of their own. A boundary (`catch_worker` over `catch_unwind`) is a site itself."""
     result = {}
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
-    for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
-        found = re.search(r"^(?:noncomputable\s+)?def\s+([^\s:(]+)", block, re.M)
+    # The linked file puts commands in column zero and indents their bodies.
+    for command in re.split(r"(?m)(?=^[A-Za-z#@])", strip_lean_comments(source)):
+        found = re.match(r"^(?:@\[[^\n]*?\][ \t]*)*(?:noncomputable\s+)?def\s+([^\s:(]+)", command)
         if not found or found[1] in BOUNDARIES:
             continue
-        if set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
-            result[found[1]] = block[found.start():].strip()
+        if set(token.findall(command.partition(":=")[2])) & REFUSED:
+            result[found[1]] = command.strip()
     return result
 
 
@@ -803,7 +804,7 @@ def plan_modules(bodies, reaching, graph):
     """The monomorphic computing functions of `reaching` other than the external models, their strongly connected
     groups, and the core modules of those groups: chunks of a topological layer, each importing the modules of the
     groups its functions reach through generic ones and external models."""
-    external = external_models()
+    external = external_models((GEN / "FunsExternal.lean").read_text())
     mono = {n for n in reaching if n not in external and not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
