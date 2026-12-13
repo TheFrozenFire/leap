@@ -219,6 +219,7 @@ import Layered.Stateful.DagSim
 import Layered.Stateful.UnwindWitnessesM6
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.DeclareMutualP
+import Layered.Stateful.InductiveFrontP
 import Layered.Stateful.InductiveRunP
 import Layered.Stateful.StageWorld
 import Layered.Stateful.PackedPhys

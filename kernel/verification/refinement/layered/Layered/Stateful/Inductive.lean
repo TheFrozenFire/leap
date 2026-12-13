@@ -715,22 +715,27 @@ theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepG
     exact marks
   · exact ⟨caches.baseHolder, caches.constant⟩
 
-/-- m3-inductive §1.4 S0 on the generated run: what the recorded prefix of a `check_block` run hands to the
-continuation, without the cursor. `s₁` is the input the block check is called on, `s` the recorded input after
-`take_package_store`, `checks` the recorded package store, `rows` the row table of `s₁`'s environment and
-`s₀ k g ctr` the entry of the failed core. The fields are the output shape of `take_package_store_fieldsP` (only the
-terms and the package verdicts change), the facts of `take_package_store_frameP`, the generation tag of
-`stage_store`, and what the stage invariant and the refusal frames take from the recorded prefix: the arenas
-extended both ways, `StorePhysOK`, the `StoreInv` witness of `BlockStageInv.storeInv` and the failed core at `s`.
-The continuation is not part of the record. `package_store_split_runP` supplies it from the generated run. -/
-structure PackageStoreSplit (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
+/-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
+kept. -/
+structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model.Row) : Prop where
+  unpoisoned : s'.transaction_failed = false
+  grow : ArenasExtend s s'
+  table : ∃ rows', RepStoreCore s' rows' ∧ (∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)
+  caches : RepCachesFailed s'
+  marks : BlockMarksReads s' g
+  kept : BlockMarksKept s s'
+  frame : BlockFrame s s'
+
+/-- m3-inductive §1.4: the recording run of `check_block` leaves a backed package store and
+a neutral failed core at the recorded input. `modelRows` are the caller's tracked model rows
+and `rows` is the row table used by the native recording. -/
+structure PackageStoreSplit (g : RepGhost) (modelRows : List Model.Row)
     (rows : U32 → Option env.Decl) (s₁ s : parse.Input) (checks : nbe.Store) : Prop where
   shape : ∃ empty : NativeVerdicts, s = { s₁ with t := s.t, package_verdicts := (nbe.Known.NONE, empty) }
   known : checks.verdict_known = s₁.context.known
   record : NativeRecordPost s₁.t s.t s₁.env s₁.context rows checks.native
   holder : HolderOK s.t s₁.env checks.verdict_known checks.native
   tag : checks.generation = some s.context.generation
-  grow : ArenasExtend s₁ s
   rewind : ArenasExtend s s₁
   store : StorePhysOK checks s.t.scope s.env.names
   storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
@@ -738,15 +743,16 @@ structure PackageStoreSplit (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (c
     ((checks.generation = none ∨ checks.generation = some s.context.generation) →
       ∀ kn, nbe.Known.new s.env s.context = .ok kn →
         Layered.Nbe.WorldExtends W (staticWorld s.t s.env s.context kn))
-  core : IndFailCore s₀ k g ctr s
+  core : NeutralFailCore s₁ s g modelRows
+  packed : BlockPackedFrame s₁ s
 
 /-- The recorded input has the environment of the input the block check is called on. -/
-theorem PackageStoreSplit.env_eq {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rows : U32 → Option env.Decl} {checks : nbe.Store} (h : PackageStoreSplit s₀ k g ctr rows s₁ s checks) :
+theorem PackageStoreSplit.env_eq {s₁ s : parse.Input} {g : RepGhost} {modelRows : List Model.Row}
+    {rows : U32 → Option env.Decl} {checks : nbe.Store} (h : PackageStoreSplit g modelRows rows s₁ s checks) :
     s.env = s₁.env := by
   obtain ⟨_, shape⟩ := h.shape
-  have env := congrArg parse.Input.env shape
-  exact env
+  have same := congrArg parse.Input.env shape
+  exact same
 
 /-- `parse.Input.return_package_verdicts` physical/error frame: writes `checks.into_verdicts()`
 back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
@@ -13178,7 +13184,7 @@ theorem check_block_with_store_body_frame {reply : env.Environment → DeclMapRe
     {header : inductive.BlockHeader}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hext₀ : ArenasExtend s₀ s₁) (hrep : Rep s₁ k g ctr)
-    (hsplit : PackageStoreSplit s₀ k g ctr rows s₁ s checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s₁ s checks)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : checkBlockWithStoreReply reply s checks inds ctors header .Generated =
@@ -13198,17 +13204,15 @@ theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hext₀ : ArenasExtend s₀ s) (hrep : Rep s k g ctr)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
-    (hsplit : PackageStoreSplit s₀ k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (r, checked, checks'))
     (hreturn : parse.Input.return_package_verdicts checked checks' = .ok s') :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
-  have hcore := IndFailCore.of_rep_extend hext₀ hrep
-  have hext := hsplit.grow
+  have hext := hsplit.core.grow
   have henv := hsplit.env_eq
-  have hcore₁ := hsplit.core
-  obtain ⟨_, hphys, _, _, _⟩ := hcore.2.2
-  obtain ⟨_, hphys₁, _, _, _⟩ := hcore₁.2.2
+  have hphys := hrep.2.2.1.core
+  obtain ⟨_, hphys₁, _⟩ := hsplit.core.table
   have termsLe : termLen s.t.scope ≤ termLen taken.t.scope :=
     arenaLen_le_of_extends hphys.terms.store.terms.store.packed
       hphys₁.terms.store.terms.store.packed hext.2.2.1.packed
@@ -13253,7 +13257,7 @@ theorem check_block_split_unsafe {reply : env.Environment → DeclMapReply}
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))
@@ -15502,7 +15506,7 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {recs : Slice inductive.Rec}
     {used : NameSet} {recnames : alloc.vec.Vec U32}
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k)
-    (hsplit : PackageStoreSplit s₁ k g ctr rows s₁ s checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s₁ s checks)
     (hwf : BlockInputsWF s₁ inds.val ctors.val) (hhdr : BlockHeaderWF s₁ header)
     (hden : DenotesBlockInputs s₁ inds.val ctors.val header b)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
@@ -19143,7 +19147,7 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))
@@ -19199,7 +19203,7 @@ theorem check_block_split_safe_route {reply : env.Environment → DeclMapReply}
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))

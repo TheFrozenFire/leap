@@ -75,7 +75,7 @@ private def BlockInstalledSyntaxSafeRefs : Prop :=
     CtorsFamilyMajor inds.val ctors.val →
     DenotesBlockInputs s inds.val ctors.val header b →
     (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-    PackageStoreSplit s k g ctr rows s taken checks →
+    PackageStoreSplit g (Model.allRows k.entries) rows s taken checks →
     (∀ ev, ArcReplyOK ev.decls (reply ev)) →
     checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (.Ok (), checked, checks') →
     parse.Input.return_package_verdicts checked checks' = .ok s' →
@@ -135,7 +135,7 @@ private def BlockInstalledRefsInCone : Prop :=
     CtorsFamilyMajor inds.val ctors.val →
     DenotesBlockInputs s inds.val ctors.val header b →
     (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-    PackageStoreSplit s k g ctr rows s taken checks →
+    PackageStoreSplit g (Model.allRows k.entries) rows s taken checks →
     (∀ ev, ArcReplyOK ev.decls (reply ev)) →
     checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (.Ok (), checked, checks') →
     parse.Input.return_package_verdicts checked checks' = .ok s' →

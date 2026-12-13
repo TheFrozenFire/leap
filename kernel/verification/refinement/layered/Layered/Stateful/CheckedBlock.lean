@@ -1,5 +1,5 @@
 import Layered.Stateful.DeclareInstallP
-import Layered.Stateful.NativeBackingP
+import Layered.Stateful.InductiveFrontP
 import Layered.Stateful.PackedPhys
 import Layered.Check.AddTyped
 import Layered.Check.AddTypedRecords
@@ -84,17 +84,6 @@ theorem EnvOK.of_live_cached {s : parse.Input} {rows : U32 → Option env.Decl}
   have read := (spelling_positive live.table (out ▸ spelled)).1
   apply live.reservedNamed text n member
   rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
-
-/-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
-kept. -/
-structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model.Row) : Prop where
-  unpoisoned : s'.transaction_failed = false
-  grow : ArenasExtend s s'
-  table : ∃ rows', RepStoreCore s' rows' ∧ (∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)
-  caches : RepCachesFailed s'
-  marks : BlockMarksReads s' g
-  kept : BlockMarksKept s s'
-  frame : BlockFrame s s'
 
 /-- m3-inductive §1.8: a session input gives the neutral block input at its model rows. The views are idle, so the view
 reads hold vacuously, the name map is unpacked and total, and the spelling route is the idle one. -/
