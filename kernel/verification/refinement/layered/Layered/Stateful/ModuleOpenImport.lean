@@ -63,7 +63,7 @@ theorem import_open_module_artifact_sim
   refine ⟨k', g', ctr', bound, growth, ?_, refused⟩
   intro mcp returned
   obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv,
-    ⟨smIn, smOut, hgm, hcpIn, hcpOut, heOut, _, _, _, hrows⟩, _, rep⟩ :=
+    ⟨smIn, smOut, hgm, hcpIn, hcpOut, heOut, _, _, _, hrows⟩, _, _, rep⟩ :=
     opened mcp returned
   exact ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv,
     ⟨smIn, smOut, hgm, hcpIn, hcpOut, heOut, hrows⟩, rep⟩
@@ -1744,6 +1744,236 @@ private theorem import_replay_commit_control
     replayed.transaction_failed = false ∧ replayed.clique = none ∧ replayed.views.«local».flat = none := by
   sorry
 
+private theorem mutual_definitions_deps_eq {input output : parse.Input}
+    {defs : alloc.vec.Vec (env.Decl × U32)}
+    (call : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), output)) :
+    output.dependencies = input.dependencies ∧ output.recording_deps = input.recording_deps := by
+  have hloop0 : ∀ {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)}
+      iter s res,
+      parse.Input.mutual_definitions_loop0_loop0 iter s names scope = Result.ok res →
+      (∀ out, res = .inl out → out.dependencies = s.dependencies ∧ out.recording_deps = s.recording_deps) ∧
+      (∀ out, res = .inr (.Ok (), out) → False) := by
+    intro names scope
+    partial_induct parse.Input.mutual_definitions_loop0_loop0
+    intro loop ih iter s res hcall
+    dsimp only at hcall
+    obtain ⟨⟨item, rest⟩, _, hcall⟩ := bind_eq_ok hcall
+    cases item with
+    | none =>
+      cases Result.ok_injective hcall
+      exact ⟨fun _ h => by cases Sum.inl.inj h; exact ⟨rfl, rfl⟩, fun _ h => by cases h⟩
+    | some p =>
+      obtain ⟨⟨st, mid⟩, hins, hcall⟩ := bind_eq_ok hcall
+      have hfr := (Layered.Check.insert_decl_frame hins).1
+      cases st with
+      | Err _ =>
+        cases Result.ok_injective hcall
+        exact ⟨(fun _ h => by cases h), (fun _ h => by cases (Prod.mk.inj (Sum.inr.inj h)).1)⟩
+      | Ok _ =>
+        simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at hcall
+        obtain ⟨hL, hR⟩ := ih rest _ res hcall
+        exact ⟨fun out h => let ⟨a, b⟩ := hL out h;
+            ⟨a.trans (congrArg (·.dependencies) hfr), b.trans (congrArg (·.recording_deps) hfr)⟩,
+          hR⟩
+  have hloop : ∀ {decls : alloc.vec.Vec (env.Decl × U32)} {names : alloc.vec.Vec U32}
+      {scope : alloc.vec.Vec (U32 × Usize)} s iter out res,
+      parse.Input.mutual_definitions_loop0 s decls names scope iter = Result.ok res →
+      (res = .inr out ∨ res = .inl (.Ok (), out)) →
+      out.dependencies = s.dependencies ∧ out.recording_deps = s.recording_deps := by
+    intro decls names scope
+    partial_induct parse.Input.mutual_definitions_loop0
+    intro loop ih s iter out res hcall hok
+    obtain ⟨⟨item, rest⟩, _, hcall1⟩ := bind_eq_ok hcall
+    try simp only [Aeneas.Std.uncurry_apply_pair] at hcall1
+    obtain ⟨step, hstep, hcall2⟩ := bind_eq_ok hcall1
+    cases item with
+    | none =>
+      obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+      obtain ⟨inserted, hins, hstep⟩ := bind_eq_ok hstep
+      cases inserted with
+      | inr _ =>
+        cases Result.ok_injective hstep
+        simp only at hcall2
+        cases Result.ok_injective hcall2
+        rcases hok with h | h
+        · cases h
+        · exact ((hloop0 _ _ _ hins).2 out (congrArg Sum.inr (Sum.inl.inj h))).elim
+      | inl next =>
+        cases Result.ok_injective hstep
+        simp only at hcall2
+        cases Result.ok_injective hcall2
+        rcases hok with h | h
+        · cases h
+          exact (hloop0 _ _ _ hins).1 out rfl
+        · cases h
+    | some member =>
+      cases step with
+      | inl bad =>
+        have hbad : bad.1 ≠ .Ok () := by
+          unwind hstep
+          all_goals first
+            | (cases Result.ok_injective hstep; intro h; cases h)
+            | cases Result.ok_injective hstep
+        simp only at hcall2
+        cases Result.ok_injective hcall2
+        rcases hok with h | h
+        · cases h
+        · exact (hbad (congrArg Prod.fst (Sum.inl.inj h))).elim
+      | inr st =>
+        cases st with
+        | inr _ =>
+          unwind hstep
+          all_goals cases Result.ok_injective hstep
+        | inl next =>
+          obtain ⟨s1, nextDecls, nextNames, nextScope, nextIter⟩ := next
+          have hs1 : s1.dependencies = s.dependencies ∧ s1.recording_deps = s.recording_deps ∧
+              nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
+            unwind hstep using [Layered.Check.check_uninterpreted_expr_sp]
+            all_goals try (cases Result.ok_injective hstep)
+            have hsp : Layered.Check.SPOnly _ s := Layered.Check.SPOnly.trans (by assumption) (by assumption)
+            obtain ⟨_, heq⟩ := hsp
+            refine ⟨?_, ?_, rfl, rfl, rfl, rfl⟩
+            · simpa only [] using congrArg parse.Input.dependencies heq
+            · simpa only [] using congrArg parse.Input.recording_deps heq
+          obtain ⟨hd1, hr1, rfl, rfl, rfl, rfl⟩ := hs1
+          obtain ⟨hd2, hr2⟩ := ih s1 nextIter out res hcall2 hok
+          exact ⟨hd2.trans hd1, hr2.trans hr1⟩
+  unfold parse.Input.mutual_definitions at call
+  unwind call
+  all_goals first
+    | (cases Result.ok_injective call; exact hloop _ _ _ _ (by assumption) (.inr rfl))
+    | (cases Result.ok_injective call; exact hloop _ _ _ _ (by assumption) (.inl rfl))
+    | cases Result.ok_injective call
+
+private theorem replayBinds_deps_eq
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (rep : RepM opened k g ctr)
+    (call : ReplayBinds opened replayed reader arg tag rows addresses) :
+    replayed.dependencies = opened.dependencies ∧ replayed.recording_deps = opened.recording_deps := by
+  have hPrefix := import_replay_prefix_deps rep call
+  have hBlocks : replayed.dependencies = call.afterTerms.dependencies ∧
+      replayed.recording_deps = call.afterTerms.recording_deps := by
+    obtain ⟨_, trace, _⟩ := call.payload_order
+    have hLoop0 : ∀ {block : parse.artifact.decls.BlockReader} {num : U32} {rd : parse.artifact.wire.Reader}
+        {grp pg : parse.artifact.decls.Group} {sz st idx : Usize} iter s out tl,
+        block.read_block_loop0_loop0 iter num s rd grp sz st idx pg = Result.ok (out, tl) →
+        out.dependencies = s.dependencies ∧ out.recording_deps = s.recording_deps := by
+      intro block num rd grp pg sz st idx
+      partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
+      intro loop ih iter s out tl hcall
+      dsimp only at hcall
+      obtain ⟨⟨entry, rest⟩, hstep, hcall⟩ := bind_eq_ok hcall
+      rcases Layered.Check.enumIntoIter_next_count hstep with ⟨rfl, _⟩ | ⟨_, rfl, _, _⟩
+      · cases Result.ok_injective hcall; exact ⟨rfl, rfl⟩
+      · simp only [lift, bind_ok] at hcall
+        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨mid, hreg, hcall⟩ := bind_eq_ok hcall
+        have h1 := Layered.Check.ModuleCodec.register_artifact_keeps_input hreg
+        have h2 := ih rest mid out tl hcall
+        exact ⟨h2.1.trans (congrArg (·.dependencies) h1), h2.2.trans (congrArg (·.recording_deps) h1)⟩
+    have hLoop1 : ∀ {dir : parse.artifact.decls.Directory} {rd : parse.artifact.wire.Reader} {st : Usize}
+        decls s idx res,
+        parse.artifact.decls.BlockReader.read_block_loop0_loop1 dir decls s rd st idx = Result.ok res →
+        ∀ out tl, res = .inl (out, tl) →
+        out.dependencies = s.dependencies ∧ out.recording_deps = s.recording_deps := by
+      intro dir rd st
+      partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
+      intro loop ih decls s idx res hcall out tl hres
+      dsimp only at hcall
+      obtain ⟨⟨entry, rest⟩, _, hcall⟩ := bind_eq_ok hcall
+      cases entry with
+      | none =>
+        cases Result.ok_injective hcall
+        cases Sum.inl.inj hres
+        exact ⟨rfl, rfl⟩
+      | some row =>
+        obtain ⟨⟨st0, ins⟩, hins, hcall⟩ := bind_eq_ok hcall
+        have hfr := (Layered.Check.insert_decl_frame hins).1
+        cases st0 with
+        | Err _ => cases Result.ok_injective hcall; cases hres
+        | Ok _ =>
+          simp only [lift, bind_ok] at hcall
+          obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨mid, hreg, hcall⟩ := bind_eq_ok hcall
+          have h1 := Layered.Check.ModuleCodec.register_artifact_keeps_input hreg
+          have h2 := ih rest mid _ res hcall out tl hres
+          exact ⟨h2.1.trans ((congrArg (·.dependencies) h1).trans (congrArg (·.dependencies) hfr)),
+            h2.2.trans ((congrArg (·.recording_deps) h1).trans (congrArg (·.recording_deps) hfr))⟩
+    have hPub : ∀ {block : parse.artifact.decls.BlockReader} {num : U32} {s out : parse.Input}
+        {grp : parse.artifact.decls.Group} {sz st : Usize} {decls : alloc.vec.Vec env.Decl}
+        {rd tl : parse.artifact.wire.Reader},
+        block.read_block_loop0 num s rd grp sz st decls sz = Result.ok (.Ok (), out, tl) →
+        out.dependencies = s.dependencies ∧ out.recording_deps = s.recording_deps := by
+      intro block num s out grp sz st decls rd tl hcall
+      cases (Layered.Check.ModuleCodec.block_publication_calls hcall).2 with
+      | @inserted _ checked _ _ _ _ _ checking _ _ _ publish =>
+        have hchk : checked.dependencies = s.dependencies ∧ checked.recording_deps = s.recording_deps := by
+          rcases checking with rfl | ⟨_, _, _, hq⟩
+          · exact ⟨rfl, rfl⟩
+          · have hqf := (replayQuotientState hq).1
+            exact ⟨congrArg (·.dependencies) hqf, congrArg (·.recording_deps) hqf⟩
+        have h2 := hLoop1 _ _ _ _ publish out tl rfl
+        exact ⟨h2.1.trans hchk.1, h2.2.trans hchk.2⟩
+      | rechecked hgrp hmask _ _ _ _ _ _ _ =>
+        subst hgrp
+        rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at hcall
+        simp only [lt_irrefl, ↓reduceIte] at hcall
+        obtain ⟨isP, hgp, hcall⟩ := bind_eq_ok hcall
+        have hisP : isP = true := by
+          simpa [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
+            parse.artifact.decls.Group.read_discriminant] using Result.ok_injective hgp
+        subst hisP
+        obtain ⟨checked, hpart, hcall⟩ := bind_eq_ok hcall
+        simp only [↓reduceIte, hmask, bind_ok] at hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+        obtain ⟨⟨stM, mid⟩, hmut, hpart⟩ := bind_eq_ok hpart
+        cases stM with
+        | Err _ =>
+          cases Result.ok_injective hpart
+          cases Result.ok_injective hcall
+        | Ok _ =>
+          simp only [Aeneas.Std.uncurry_apply_pair] at hpart
+          obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+          obtain ⟨_, _, hpart⟩ := bind_eq_ok hpart
+          obtain ⟨⟨out', tl'⟩, hreg, hpart⟩ := bind_eq_ok hpart
+          cases Result.ok_injective hpart
+          cases Result.ok_injective hcall
+          have h1 := mutual_definitions_deps_eq hmut
+          have h2 := hLoop0 _ mid out tl hreg
+          exact ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
+    have hTrace : ∀ {idx blk s0 rd0 ds out0 tl0},
+        PayloadBlocksRead call.imported.deref call.needs.deref rows call.directory idx blk s0 rd0 ds out0 tl0 →
+        out0.dependencies = s0.dependencies ∧ out0.recording_deps = s0.recording_deps := by
+      intro idx blk s0 rd0 ds out0 tl0 tr
+      induction tr with
+      | nil => exact ⟨rfl, rfl⟩
+      | @cons _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pub _ _ ih =>
+        have h1 := hPub pub
+        exact ⟨ih.1.trans h1.1, ih.2.trans h1.2⟩
+    exact hTrace trace
+  exact ⟨hBlocks.1.trans hPrefix.1, hBlocks.2.trans hPrefix.2⟩
+
+private theorem import_replay_natLitVisible
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (rep : RepM opened k g ctr)
+    (depsEmpty : ∀ j, memoFlag opened.dependencies j = false) :
+    NatLiteralVisibleOK replayed := by
+  obtain ⟨hdeps, hrec⟩ := replayBinds_deps_eq rep call
+  exact NatLiteralVisibleOK.of_all_false (hrec.trans rep.caches.constant.1)
+    (fun j => hdeps ▸ depsEmpty j)
+
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
     {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
@@ -1753,6 +1983,7 @@ private theorem import_replay_close_backing
     {after : U32 → Option env.Decl}
     (call : ReplayBinds opened replayed reader arg tag rows addresses)
     (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (depsEmpty : ∀ j, memoFlag opened.dependencies j = false)
     (growth : ArenasExtend opened replayed) (packed : RepPacked replayed after)
     (realized : Model.Realized k M σ ν installed)
     (coverage : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name ∧
@@ -1768,7 +1999,20 @@ private theorem import_replay_close_backing
     PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after ∧
       RepCaches replayed { g with rows := after } ∧
       RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after := by
-  sorry
+  refine ⟨?_, ?_,
+    { cached := ?_
+      packageHolder := ?_
+      baseHolder := ?_
+      pool := ?_
+      poolPhys := ?_
+      entry := ?_
+      literals := ?_
+      stringPackageSafe := ?_
+      natLitVisible := import_replay_natLitVisible call rep depsEmpty
+      declsClosed := ?_
+      fingerprints := ?_
+      constant := ?_ }, ?_⟩
+  all_goals sorry
 
 private theorem import_accepted_commit_storage
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -1869,7 +2113,7 @@ theorem import_realizes
   obtain ⟨openedModel, openedGhost, openedCtr, _, growOpen, openOk, _⟩ :=
     open_module_artifact_checked hrep hinv hmod imports.1 counter run.openLegal run.openModule
   obtain ⟨_, _, _, _, _, _, openedInv,
-    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _, _, _, _⟩, validMask, openedRep⟩ :=
+    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _, _, _, _⟩, validMask, depsEmpty, openedRep⟩ :=
       openOk run.checkpoint rfl
   obtain ⟨header, parsed, matchingName, matchingToolchain, tag, direct⟩ :=
     import_manifest_at_payload hmod imports.2 run.initReader run.manifest
@@ -1959,7 +2203,7 @@ theorem import_realizes
   have root : run.replayed.root = run.opened.root :=
     (rollbackMarks.constant innerMark (show innerMark ∈ ({ openedGhost with rows := replayRows } : RepGhost).marks
       from headMark)).2.1.symm.trans (openedRep.marks.constant innerMark headMark).2.1
-  obtain ⟨partialShape, live, caches, views⟩ := import_replay_close_backing call openedInv openedRep
+  obtain ⟨partialShape, live, caches, views⟩ := import_replay_close_backing call openedInv openedRep depsEmpty
     growReplay packed installedOpen coverage fixedDisplays root kept origins installedNoCopy safe
   obtain ⟨fixedRoutes, eqCandidates⟩ := import_replay_fixed_routes_and_eq call openedRep openedInv
     growReplay root origins fixedDisplays

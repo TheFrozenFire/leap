@@ -2392,6 +2392,13 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
         · dsimp only; rw [lookupDeclInMap_agree hag]; exact hdecl
         · exact NameKeyDenotes.mono hxK hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm (by rw [← hcells]; exact htc)⟩
+    natLitVisible := hc.natLitVisible.of_transport hxK (fun _ h => h)
+      (fun _ _ _ htc => by rw [← hcells]; exact htc)
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hag h).trans hd⟩)
+      (fun h _ _ hv => by
+        unfold parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hv ⊢
+        simp only [hcur, hcl, hOwnEq]
+        exact hv)
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
     fingerprints := hc.fingerprints.mono
@@ -2506,6 +2513,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     entry := hcaches'.entry
     literals := hcaches'.literals
     stringPackageSafe := hcaches'.stringPackageSafe
+    natLitVisible := hcaches'.natLitVisible
     idle := ⟨hjobs', by dsimp only [m]; rw [hs']; exact hrep.notFailed.1, by dsimp only [m]; rw [hs']; exact hcache⟩
     declsClosed := hcaches'.declsClosed
     baseHolder := hcaches'.baseHolder
@@ -2740,7 +2748,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     views := hviews'
     marks := hMarks'
     caches := ⟨hcaches'.cached, hcaches'.packageHolder, hcaches'.baseHolder, hcaches'.pool,
-      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.stringPackageSafe, hcaches'.declsClosed,
+      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.stringPackageSafe, hcaches'.natLitVisible, hcaches'.declsClosed,
       hcaches'.fingerprints, hcaches'.constant⟩
     jobs := RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchkK)
     identityOK := hId'
@@ -3879,6 +3887,16 @@ private theorem repCaches_commit_open
         · dsimp only; rw [lookupDeclInMap_agree hagEnv]; exact hdecl
         · unfold DenotesName at hdn ⊢; dsimp only; rw [hkeysEq]; exact hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm htc⟩
+    natLitVisible := hc.natLitVisible.of_transport (fun i x hx => by dsimp only; rw [hkeysEq]; exact hx)
+      (fun _ h => h) (fun _ _ _ hc' => hc')
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hagEnv h).trans hd⟩)
+      (fun h _ _ hv => by
+        have hcurEq : mv.current = sFl.views.current := by rw [hmvEq]
+        have hclEq : mv.closures = sFl.views.closures := by rw [hmvEq]
+        change parse.views.ModuleViews.visible mv h = Result.ok true
+        unfold parse.views.ModuleViews.visible at hv ⊢
+        rw [hcurEq, (hlookOm h).1]
+        simpa only [parse.views.ModuleViews.includes, hclEq] using hv)
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv) hspelled hpsE
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hc.constant.1, by dsimp only; rw [he5Eq]; exact hc.constant.2⟩ }

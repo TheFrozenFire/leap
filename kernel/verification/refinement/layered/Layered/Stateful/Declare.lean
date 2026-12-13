@@ -845,8 +845,10 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       · exact .inl pending
       · exact .inr ⟨fun n hn => (declared_congr (inp := mid) views he).mp (found n hn), child⟩
     have lit := (RepStep.of_fields_string (fields_reverse fields) rfl).lit plain' literals
-    have spOK' := (check_dependencies_stringPackageOK plain hp.core.keys.tables hp.core.terms.store.terms.store
-      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.stringPackageSafe success).1
+    have hdepNat := check_dependencies_stringPackageOK plain hp.core.keys.tables hp.core.terms.store.terms.store
+      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.stringPackageSafe hc.natLitVisible success
+    have spOK' := hdepNat.1
+    have natVis' := hdepNat.2.2.1
     have midSpOK : StringPackageOK mid := by
       refine ⟨fun h => StringPackageAdmitted.of_repFields (fields_reverse fields) (spOK'.1 h),
         fun u x hm hc' => ?_⟩
@@ -855,9 +857,18 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       simp only [show mid.recording_deps = false from plain, plain', Bool.false_eq_true, ↓reduceIte,
         show mid.dependencies = s'.dependencies from rfl] at hm ⊢
       exact hm
+    have midNatVis : NatLiteralVisibleOK mid :=
+      natVis'.of_transport (he ▸ ArenaExtends.refl _)
+        (fun e hm => by
+          unfold DepMarked at hm ⊢
+          simpa only [show mid.recording_deps = false from plain, plain', Bool.false_eq_true, ↓reduceIte,
+            show mid.dependencies = s'.dependencies from rfl] using hm)
+        (fun _ _ _ hc' => ht.symm ▸ hc')
+        (fun _ d hd => ⟨d, he.symm ▸ hd⟩)
+        (fun _ _ _ hv => views.symm ▸ hv)
     have caches : RepCaches mid g := by
       refine ⟨hc.cached, hc.packageHolder, hc.baseHolder, ?_, hc.poolPhys,
-        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, midSpOK, hc.declsClosed, ?_, hc.constant⟩
+        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, midSpOK, midNatVis, hc.declsClosed, ?_, hc.constant⟩
       · intro st mem
         rcases hc.pool st mem with pool | ⟨tag, gen, hlive, le, hold, dom, all⟩
         · exact .inl pool
@@ -1333,15 +1344,16 @@ private structure RepCachesOpen (s : parse.Input) (g : RepGhost) : Prop where
   entry : EntryPhys s
   literals : LiteralAdmission s
   stringPackageSafe : StringPackageOK s
+  natLitVisible : NatLiteralVisibleOK s
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none
 
 private def RepCaches.toOpen {s : parse.Input} {g : RepGhost} (h : RepCaches s g) : RepCachesOpen s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.fingerprints, h.constant⟩
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.natLitVisible, h.fingerprints, h.constant⟩
 
 private def RepCachesOpen.toRepCaches {s : parse.Input} {g : RepGhost} (h : RepCachesOpen s g)
     (hdc : DeclsClosed s.t s.env) : RepCaches s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, hdc, h.fingerprints, h.constant⟩
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.natLitVisible, hdc, h.fingerprints, h.constant⟩
 
 private def RepOpen (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = false ∧
@@ -1469,8 +1481,16 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
       apply hc.stringPackageSafe.2 e x _ (terms ▸ cell)
       unfold DepMarked at marked ⊢
       simpa only [recEq, stream, deps] using marked
+  have natVis : NatLiteralVisibleOK { s' with jobs := jobs' } :=
+    hc.natLitVisible.of_transport grow.2.2.2.2.2
+      (fun e marked => by unfold DepMarked at marked ⊢; simpa only [recEq, stream, deps] using marked)
+      (fun _ _ _ cell => terms ▸ cell)
+      (fun h d0 hdecl =>
+        let hrow0 : g.rows h = some d0 := Result.ok_injective ((inputRows.map h).symm.trans hdecl)
+        ⟨d0, (table.map h).trans (congrArg Result.ok (keep h d0 hrow0))⟩)
+      (fun _ _ _ hvis => hv.symm ▸ hvis)
   have caches := install_context_frame_of_routes inputRows inputKeys hc.cached route nameMapTotal call
-  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, spOK, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
+  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, spOK, natVis, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
   · rw [show s'.package_verdicts = s.package_verdicts by rw [record]]
     exact transportHolder hc.packageHolder
   · rw [show s'.base_verdicts = s.base_verdicts by rw [record]]
@@ -2509,7 +2529,7 @@ theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       marks.depUndo, marks.outermost, marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩
   · refine ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
       caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
-      caches.declsClosed, hfp, caches.constant⟩
+      caches.natLitVisible, caches.declsClosed, hfp, caches.constant⟩
     intro store mem
     rcases caches.pool store mem with fresh | ⟨tag, gen, hlive, bounded, hold, names, atReader⟩
     · exact .inl fresh
@@ -2612,7 +2632,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     have hsp := (check_dependencies_stringPackageOK pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
       pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2
-      pre.2.1.2.2.2.2.2.1.stringPackageSafe call).2
+      pre.2.1.2.2.2.2.2.1.stringPackageSafe pre.2.1.2.2.2.2.2.1.natLitVisible call).2.1
     have hlits := (plain_dependencies_literals pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
       pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2 pre.2.1.2.2.2.2.2.1.literals call).2.2
@@ -5249,6 +5269,7 @@ private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} 
       marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩,
     ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
       caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
+      caches.natLitVisible,
       caches.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, caches.constant⟩,
     ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩⟩
   · intro store mem

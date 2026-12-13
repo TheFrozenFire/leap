@@ -12551,7 +12551,7 @@ private theorem replayRegisterEffects {before after : parse.views.ModuleViews}
     | (intro valid; exact (base_push_extends_and_index (r := U32.Insts.Leap_kernelStoragePageRecord)
         valid (by assumption)).1)
 
-private theorem replayQuotientState {s s' : parse.Input} {row : env.Decl} {display : U32}
+theorem replayQuotientState {s s' : parse.Input} {row : env.Decl} {display : U32}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (call : quotient.check_replayed s row display = .ok (status, s')) :
     s' = { s with t := s'.t, env := s'.env } ∧
@@ -13766,14 +13766,14 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
         exact (blocks packedTerms marksTerms cachesTerms blockBounds sizes readBlocks).prepend grow tx modules indices
 
 
-/-- Preparing the replay payload may mint declaration names, but it does not register copies. -/
-theorem import_replay_prefix_copy_maps
+private theorem import_replay_prefix_deps_and_copies
     {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
     {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
     {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (rep : RepM s k g ctr) (call : ReplayBinds s out rd arg tag rows addresses) :
-    call.afterTerms.views.copy_of = s.views.copy_of ∧ call.afterTerms.views.copies = s.views.copies := by
+    call.afterTerms.views.copy_of = s.views.copy_of ∧ call.afterTerms.views.copies = s.views.copies ∧
+      call.afterTerms.dependencies = s.dependencies ∧ call.afterTerms.recording_deps = s.recording_deps := by
   obtain ⟨nameBounds, declBounds, levelBounds⟩ := replayImportedBounds rep.views call.readRefs call.importedRows
   obtain ⟨initialNames, initialLevels, initialFlags, initialTerms, initialDecls⟩ := replayDefaultRows call.init
   have emptyNames : LocalNameBounds s call.initialRows := by simp [LocalNameBounds, initialNames]
@@ -13810,11 +13810,36 @@ theorem import_replay_prefix_copy_maps
   obtain ⟨_, _, termShape, _, _, _, _, _, _⟩ :=
     replayTermsPrefixPacked packedDir (.of_columns localLevels importedLevels) localKeys importedDecls
       emptyTerms call.readTerms
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · exact (congrArg (·.views.copy_of) termShape).trans
       ((congrArg (·.views.copy_of) dirShape).trans (congrArg (·.copy_of) tableViews))
   · exact (congrArg (·.views.copies) termShape).trans
       ((congrArg (·.views.copies) dirShape).trans (congrArg (·.copies) tableViews))
+  · exact (congrArg (·.dependencies) termShape).trans
+      ((congrArg (·.dependencies) dirShape).trans (congrArg (·.dependencies) tableShape))
+  · exact (congrArg (·.recording_deps) termShape).trans
+      ((congrArg (·.recording_deps) dirShape).trans (congrArg (·.recording_deps) tableShape))
+
+/-- Preparing the replay payload may mint declaration names, but it does not register copies. -/
+theorem import_replay_prefix_copy_maps
+    {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (rep : RepM s k g ctr) (call : ReplayBinds s out rd arg tag rows addresses) :
+    call.afterTerms.views.copy_of = s.views.copy_of ∧ call.afterTerms.views.copies = s.views.copies :=
+  let h := import_replay_prefix_deps_and_copies rep call
+  ⟨h.1, h.2.1⟩
+
+/-- Preparing the replay payload leaves the dependency memo and recording flag unchanged. -/
+theorem import_replay_prefix_deps
+    {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (rep : RepM s k g ctr) (call : ReplayBinds s out rd arg tag rows addresses) :
+    call.afterTerms.dependencies = s.dependencies ∧ call.afterTerms.recording_deps = s.recording_deps :=
+  (import_replay_prefix_deps_and_copies rep call).2.2
 
 private theorem replay_success_physical_frame {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}

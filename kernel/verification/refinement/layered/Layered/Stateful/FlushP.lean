@@ -4648,6 +4648,14 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
   refine ⟨frame, backward, act.guarded, empty, ⟨⟨rfl, act.entry.notFailed.2⟩,
     clearedPhysical, shape, envOK, journals, ?_, RepJobs.of_empty empty (RepJobsModel.of_flushed empty)⟩⟩
   exact ⟨cached, packageHolder, holder, pool, poolPhys, entry, literals, stringPkgSafe,
+    preCaches.natLitVisible.of_transport forward.2.2.2.2.2
+      (fun e marked => by
+        unfold DepMarked at marked ⊢
+        rw [sameRecording, sameDeps, preCaches.constant.1] at marked
+        simpa only [preCaches.constant.1, Bool.false_eq_true, ↓reduceIte] using marked)
+      (fun _ _ _ cell => sameTermCells ▸ cell)
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree envAgrees h).trans hd⟩)
+      (fun _ _ _ hv => sameView.symm ▸ hv),
     declsClosed_of_agree preCaches.declsClosed sameTermCells (lookupDeclInMap_agree envAgrees) spelling shape,
     fingerprints, sameRecording.trans preCaches.constant.1, sameWritten.trans preCaches.constant.2⟩
 
@@ -8510,8 +8518,8 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
       fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   have hrel := release_loop_pool hloop
   obtain ⟨hfailed, hkfailed, hp, hrows, hmarks, hc, hjobs⟩ := hrep
-  obtain ⟨cached, pkg, base, pool, _, entry, lit, spSafe, closed, fps, cst⟩ := hc
-  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  obtain ⟨cached, pkg, base, pool, _, entry, lit, spSafe, natVis, closed, fps, cst⟩ := hc
+  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · rw [hshape]; reframe_rep hp with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hrows with [ArenasExtend.refl s]
   · rw [hshape]; reframe_rep hmarks with [ArenasExtend.refl s]
@@ -8535,6 +8543,7 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
   · rw [hshape]; reframe_rep entry with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep lit with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; exact spSafe
+  · rw [hshape]; exact natVis
   · rw [hshape]; exact closed
   · rw [hshape]; reframe_rep fps with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
@@ -8921,13 +8930,20 @@ private theorem flushInput_of_query_terms {s : parse.Input} {k : Model.K} {g : R
       have hyx : y = .Str x := Option.some.inj ((hxN.cells _ _ hy).symm.trans hc)
       subst hyx
       exact preCaches.stringPackageSafe.2 e x hm hy
+  have hnatVis : NatLiteralVisibleOK out :=
+    preCaches.natLitVisible.of_transport grow.2.2.2.2.2 (fun _ h => h)
+      (fun e n hm hc => by
+        obtain ⟨y, hy⟩ := preCaches.entry.1.2.2.present hm
+        have hyx : y = .Nat n := Option.some.inj ((hxN.cells _ _ hy).symm.trans hc)
+        subst hyx; exact hy)
+      (fun _ d hd => ⟨d, hd⟩) (fun _ _ _ hv => hv)
   have hclosed : DeclsClosed t' s.env := preCaches.declsClosed.grow hrep.live hxN
   have hfpAg : FingerprintsAgree s out :=
     FingerprintsAgree.of_arenaExtends hxN hxL grow.2.2.2.2.2 (fun _ _ h => h)
   have hfp : FingerprintsValidFor out out.fingerprints := preCaches.fingerprints.mono hfpAg
   have hcaches : RepCaches out g :=
     ⟨preCaches.cached, moveHolder preCaches.packageHolder, moveHolder preCaches.baseHolder,
-     hpool, hpoolPhys, hentry, hlit, hspOK, hclosed, hfp, preCaches.constant⟩
+     hpool, hpoolPhys, hentry, hlit, hspOK, hnatVis, hclosed, hfp, preCaches.constant⟩
   have hjobs : RepJobs out k g := by
     have jm := hrep.jobs.model
     have jm' : RepJobsModel out k g := by reframe_rep jm with [grow, hfpAg]
@@ -9484,9 +9500,10 @@ private theorem flushInput_stringFlag {s : parse.Input} {k : Model.K} {g : RepGh
   have fp : FingerprintsAgree s out := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun n d h => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact h⟩
   have fp' : FingerprintsValidFor out out.fingerprints := hrep.caches.fingerprints.mono fp
+  have natVis : NatLiteralVisibleOK out := hrep.caches.natLitVisible
   have caches : RepCaches out g := by
     have c := hrep.caches
-    reframe_rep c with [hx, lit, spOK, fp']
+    reframe_rep c with [hx, lit, spOK, natVis, fp']
   have jobs : RepJobs out k g := by
     have j := hrep.jobs
     reframe_rep j with [hx, fp]
