@@ -167,18 +167,6 @@ private theorem index_mut_set {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact fun z => alloc.vec.Vec.set_val_eq v i z
 
-private theorem leaf_inr {P : U32 → Prop} {m im : parse.IndexMap} {sm : parse.IndexMap × ingest.Index ⊕ parse.IndexMap}
-    (e : Sum.inr im = sm) (him : IndexMapOK P im) :
-    (∀ p, sm = .inl p → p.1 = m) ∧ (∀ im', sm = .inr im' → IndexMapOK P im') := by
-  subst e
-  exact ⟨fun _ h => (by cases h), fun _ h => (by cases h; exact him)⟩
-
-private theorem leaf_inl {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index}
-    {sm : parse.IndexMap × ingest.Index ⊕ parse.IndexMap} (e : Sum.inl (m, i) = sm) :
-    (∀ p, sm = .inl p → p.1 = m) ∧ (∀ im', sm = .inr im' → IndexMapOK P im') := by
-  subst e
-  exact ⟨fun _ h => (by cases h; rfl), fun _ h => (by cases h)⟩
-
 private theorem cast_usize_u32 {v : U32} {j : Usize} (h : UScalar.cast .Usize v = j) : UScalar.cast .U32 j = v := by
   subst h
   apply UScalar.eq_of_val_eq
@@ -351,12 +339,5 @@ theorem indexMap_insert_ok {P : U32 → Prop} {m m' : parse.IndexMap} {i : inges
 #print axioms indexMap_insert_ok
 
 
-/-- Pushing a handle satisfying `P` onto the dense part keeps `IndexMapOK P`. -/
-theorem indexMap_push_ok {P : U32 → Prop} {m : parse.IndexMap} {x : U32} {d : alloc.vec.Vec U32}
-    (h : IndexMapOK P m) (hx : P x) (hp : alloc.vec.Vec.push m.dense x = Result.ok d) :
-    IndexMapOK P { m with dense := d } :=
-  ⟨dense_push h.1 hx hp, h.2.1, h.2.2⟩
-
-#print axioms indexMap_push_ok
 
 end Layered.Check
