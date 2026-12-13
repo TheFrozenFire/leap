@@ -32,7 +32,11 @@ else
   [ $(( 10#$(date +%j) % 2 )) = 0 ] || w=16
   "$REMOTE_DIR/../qualified/run.sh" --width "$w" headline || status=$?
 fi
-record=$(ls -td "$HOME"/code/leap-scratch/qualified/*-*/ "$HOME"/code/leap-scratch/qualified/diagnostics/*-*/ 2> /dev/null | head -1)
+# The newest session's record, a headline's or milestone's or a diagnostic one's (qualified/diagnostics, which may not exist).
+shopt -s nullglob
+records=("$HOME"/code/leap-scratch/qualified/*-*/ "$HOME"/code/leap-scratch/qualified/diagnostics/*-*/)
+shopt -u nullglob
+record=$(ls -td "${records[@]}" | head -1)
 thread_event "$(cat "$R/kernel-audit/infra")" "qualified-$(date +%s)" "$(jq -nc --arg record "$record" --argjson status "$status" \
   --arg score "$(cat "$record/score.md" 2> /dev/null)" '{event: "qualified session ended", record: $record, exit: $status, score: $score}')"
 exit "$status"
