@@ -105,7 +105,7 @@ theorem PosWalk.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {Avoid
 /-- `Checker::checked_local` (`check.rs:240-243`): an accepted call infers the local's type in the
 world of the checker's engine and appends the local; the engine invariant moves to the world of the
 written engine. -/
-theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+theorem checked_local_ok {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {ty r : U32} {binder : Option U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.checked_local ck ty binder = Result.ok (.Ok r, ck')) :
@@ -145,7 +145,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       have hsc := checker_local_scope hloc
       obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ :=
         checker_local_ok (ck := { ck with en := en1 }) ho1.store hloc
-      obtain ⟨hinv2, ho2, hX2⟩ := hinv1.term_step hF ho1 hlv hst (by rw [hu]; exact ho1.levels)
+      obtain ⟨hinv2, ho2, hX2⟩ := hinv1.term_step ho1 hlv hst (by rw [hu]; exact ho1.levels)
         (ho1.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
       have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
         ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
@@ -200,7 +200,7 @@ macro "pos_err" hs:ident h:ident hro:ident : tactic => `(tactic| (
     first | cases hbad.trans $hro:ident | cases hbad)))
 
 /-- `inductive::positive` loop (`inductive.rs:253-288`). -/
-theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env.Decl)
+theorem positive_loop_ok (rows : U32 → Option env.Decl)
     (ev : env.Environment) (cx : synthetic.Context) (nodes0 : scope_backend.Storage)
     (inds : Slice inductive.Ind) (params levels earlier : Slice U32) (argument : U32 × Usize)
     (names : alloc.vec.Vec U32) (hnames : names.val = inds.val.map (·.d.name)) :
@@ -273,7 +273,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
     have hr1 : RawTermDenotes (termCell ck1.en.t.scope) e raw := hr.mono hx1.cells
     have hx01 : TermArenasExtend nodes0 ck1.en.t.scope := hx0.trans hx1
     have hq1 : QuotePost rows G Δ c.en ck1.en G := by
-      obtain ⟨hi, hoo, hX⟩ := Layered.Nbe.Physical.Inv.term_step hF hinv ho (t' := ck1.en.t) (lv := c.en.locals)
+      obtain ⟨hi, hoo, hX⟩ := Layered.Nbe.Physical.Inv.term_step hinv ho (t' := ck1.en.t) (lv := c.en.locals)
         (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
       have he := congrArg check.Checker.en hck1
       rw [he]
@@ -353,7 +353,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               cases hro
             | Ok val =>
               obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, hgad2, G2, hq2, -, -⟩ :=
-                checked_local_ok hF (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2 hcl
+                checked_local_ok (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2 hcl
               obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
               have hxs1 := Layered.Nbe.vec_push hpush
               obtain ⟨⟨e1, t3⟩, hsub, hs2⟩ := bind_eq_ok hs2
@@ -377,7 +377,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
                     ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
                   OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
                   QuotePost rows G2 Δ ck2.en { ck2.en with t := t3 } G2 := by
-                obtain ⟨hi, hoo, hX⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
+                obtain ⟨hi, hoo, hX⟩ := hq2.inv.term_step hq2.outer (t' := t3) (lv := ck2.en.locals)
                   (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
                   (by rw [hso]; exact ArenaExtends.refl _)
                 exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
@@ -469,7 +469,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               hlen, hpar, havoid⟩
 
 /-- `inductive::positive` (`inductive.rs:241-289`). -/
-theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+theorem positive_ok {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {e : U32}
     {inds : Slice inductive.Ind} {params levels earlier : Slice U32} {xs : alloc.vec.Vec U32}
     {argument : U32 × Usize}
@@ -508,7 +508,7 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
       rw [alloc.vec.Vec.from_val, hl']
       simp [sliceRest]
     · simp at hnames
-  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope inds
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok rows ck.en.env ck.en.context ck.en.t.scope inds
     params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (TermArenasExtend.refl _)
     G Δ hinv ho raw hr
   exact ⟨hInv, hst, names, hnv, hout⟩
