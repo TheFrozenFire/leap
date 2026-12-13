@@ -24008,58 +24008,26 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
     FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
       (fun m k => lookupStrU32 m k) m' false (fun _ => True) := by
   classical
-  have overlay : ∀ (mp : storage.Map (alloc.sync.Arc Str) U32) (key : Str),
-      lookupStrU32 mp key =
-        match fmLook mp.«local».contents key with
-        | some v => Result.ok (some v)
-        | none => if mp.flat.isNone then Result.ok none
-          else if setMem mp.removed key then Result.ok none
-          else storage.Map.get_base
-            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-            Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
-            (core.borrow.BorrowArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord mp key := by
-    intro mp key
-    unfold lookupStrU32 storage.Map.get
-    rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-    simp only [alloc.sync.Arc.as_ref]
-    have hloc : Option.map Prod.snd (List.find? (fun x => decide (x.1 = key)) mp.«local».contents.entries) =
-        fmLook mp.«local».contents key := rfl
-    rw [hloc]
-    cases fmLook mp.«local».contents key with
-    | some v => rfl
-    | none =>
-      simp only [core.option.Option.is_none]
-      by_cases hfl : mp.flat.isNone = true
-      · simp only [hfl, ↓reduceIte]
-      · simp only [Bool.not_eq_true] at hfl
-        simp only [hfl, Bool.false_eq_true, ↓reduceIte]
-        rw [hashset_contains _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-        simp only [alloc.sync.Arc.as_ref, setMem]
-        have hrem : (List.find? (fun x => decide (x.1 = key)) mp.removed.map.contents.entries).isSome =
-            (fmLook mp.removed.map.contents key).isSome := by
-          unfold fmLook; rw [Option.isSome_map]
-        rw [hrem]
-        by_cases hc : (fmLook mp.removed.map.contents key).isSome = true <;> simp only [hc, ↓reduceIte]
   refine prior.of_flat_eq flat ?_
   intro key _
-  rw [overlay]
-  cases localHit : fmLook m'.«local».contents key with
-  | some value => exact ⟨some value, rfl⟩
-  | none =>
+  unfold lookupStrU32 storage.Map.get
+  rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+    (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+    (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+  split
+  · rename_i val _
+    exact ⟨some val, rfl⟩
+  · simp only [core.option.Option.is_none]
     cases backed : m.flat with
     | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
     | some fa =>
-      cases removed : setMem m'.removed key with
-      | true => exact ⟨none, by simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]⟩
-      | false =>
-        simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]
-        obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
+      simp only [flat, backed, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
+      rw [hashset_contains _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+      split
+      · exact ⟨none, rfl⟩
+      · obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
         have read : ∃ o, lookupStrU32 (flatOnlyMap fa) key = .ok o := by
           cases find : entries.toArray.findIdx? (fun p => decide (p.1 = key)) with
           | none =>
@@ -24079,9 +24047,17 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
               simpa [same] using miss
             exact ⟨some (entries[idx]'hi).2, by rw [← keyEq]; exact hit idx hi earliest⟩
         obtain ⟨o, call⟩ := read
-        rw [overlay] at call
-        simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
-          Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+        unfold lookupStrU32 storage.Map.get at call
+        rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok] at call
+        simp only [flatOnlyMap, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
+          core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at call
+        rw [hashset_contains _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok] at call
+        simp only [flatOnlyMap, KernelModel.FiniteMap.empty, List.find?_nil, Option.isSome_none,
+          Bool.false_eq_true, ↓reduceIte] at call
         exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
 
 /-- Same-flat preservation of `FlatMapOK` for `env.name_intern` (`lookupNameKeyMap`) on
