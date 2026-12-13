@@ -21,6 +21,16 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinem
 open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Nbe Layered.Nbe.Physical
 open Leap.Statement Leap.Host Leap.Host.PureRun
 open Leap.Host.Occurrence (Body MBody)
+open Leap.Host.Accessors (GetKind)
+open EnterViewProof (EnvNonDeclEq arenasExtend_of_eq mapLen_insert_u32_fresh)
+
+private theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    {i : Nat} {a : α} {b : β}
+    (h : List.Forall₂ R xs ys) (ha : xs[i]? = some a) (hb : ys[i]? = some b) : R a b := by
+  obtain ⟨hl, hg⟩ := List.forall₂_iff_get.mp h
+  obtain ⟨hi, hax⟩ := List.getElem?_eq_some_iff.mp ha
+  obtain ⟨_, hby⟩ := List.getElem?_eq_some_iff.mp hb
+  simpa [hax, hby] using hg i hi (hl ▸ hi)
 
 private theorem cursor_after {α : Type} {own : Option InputId} {b : Body pureSignature α}
     {q mid : Cursor pureSignature} {r : α}
@@ -496,11 +506,9 @@ private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec 
           rw [hDeclEq]
           exact this⟩, h.caches.entry.2⟩
       literals := ⟨h.caches.literals.cached, h.caches.literals.memo⟩
-      stringPackageSafe := ⟨fun hs => by
-          obtain ⟨h1, h2⟩ := h.caches.stringPackageSafe.1 hs
-          refine ⟨h1, fun text hmem => ?_⟩
-          obtain ⟨hn, d, hsp', hrow, hns, hnp⟩ := h2 text hmem
-          exact ⟨hn, d, by rw [hsp]; exact hsp', hrow, hns, hnp⟩,
+      stringPackageSafe := ⟨fun hs nm hnm => by
+          obtain ⟨text, hn, d, hst, hcell, hsp', hrow, hns, hnp, hdn⟩ := h.caches.stringPackageSafe.1 hs nm hnm
+          exact ⟨text, hn, d, hst, hcell, by rw [hsp]; exact hsp', hrow, hns, hnp, hdn⟩,
         h.caches.stringPackageSafe.2⟩
       declsClosed := h.caches.declsClosed
       fingerprints := h.caches.fingerprints.mono hfp
@@ -511,15 +519,7 @@ private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec 
       h.jobs.gens, h.jobs.gensCached,
       ⟨h.jobs.model.lenEq, fun j hj => by
         obtain ⟨e, he, hchk, ⟨r, her, hgr, hdnR⟩, hbody, hment, hres, hspE⟩ := h.jobs.model.entries j hj
-        refine ⟨e, he, hchk, ⟨r, her, hgr, hdnR.mono hExt⟩, ?_, hment,
-          fun text ht h' => by
-            rw [hres text ht h']
-            exact ⟨fun ⟨nm, hd, hc, hm⟩ => ⟨nm, hd.mono hExt, hc, hm⟩,
-                   fun ⟨nm, hd, hc, hm⟩ => ⟨nm, hd.mono (arenasExtend_of_eq rfl rfl rfl).1, hc, hm⟩⟩,
-          fun nm => by
-            rw [hspE nm]
-            exact ⟨fun ⟨text, h', ht, hr, hd⟩ => ⟨text, h', ht, hr, hd.mono hExt⟩,
-                   fun ⟨text, h', ht, hr, hd⟩ => ⟨text, h', ht, hr, hd.mono (arenasExtend_of_eq rfl rfl rfl).1⟩⟩⟩
+        refine ⟨e, he, hchk, ⟨r, her, hgr, hdnR.mono hExt⟩, ?_, hment, hres, hspE⟩
         unfold JobBodyMatches at hbody ⊢
         cases hdecl : e.decl with
         | «axiom» _ u => rw [hdecl] at hbody; dsimp only at hbody ⊢; cases u <;> exact hbody
@@ -2930,7 +2930,8 @@ private theorem rollback_prepublish_outer
         exact hflSub.symm
       have hartEq : kDummy.artifactsAt mk'.artLen = k'.artifactsAt mk0.artLen := by
         rw [← hart0]
-        exact Model.KM.artifactsAt_artifactsAt k mOut.artLen mk0.artLen hmOutArtLen hleArt0
+        simpa only [kDummy, kBase, k', Model.KM.artifactsAt] using
+          Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen hleArt0
       have hkmEq : ({ kDummy with
             entries := kDummy.entries.take mk'.len
             artifacts := kDummy.artifactsAt mk'.artLen
@@ -3000,9 +3001,9 @@ private theorem rollback_prepublish_outer
     (by simp only [kDummy, ↓reduceIte]; cases g'; cases hgMarks; exact hrepDummy)
     hinvDummy rfl rfl hsmOutIdle hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
   have hkOutEq : rollbackModelLocal kDummy { mOut with kind := .session } ms = kBase := by
-    simp only [rollbackModelLocal, kBase, kDummy, List.take_take, Nat.min_self, List.filter_filter]
-    congr 1
-    refine List.filter_congr fun p _ => by simp
+    have hdrop := Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen (Nat.le_refl _)
+    simp only [rollbackModelLocal, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
+    simpa only [Model.KM.artifactsAt] using hdrop
   rw [hkOutEq] at hrepOut
   exact ⟨rfl, ⟨rowsF, srest.map EnterViewProof.clearMarkDeps⟩, rfl, hrepOut⟩
 
@@ -3649,7 +3650,8 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
           exact (List.pairwise_cons.mp (List.pairwise_cons.mp hd).2).1 mk.artLen
             (List.mem_map_of_mem (List.mem_of_getElem? hmk0))
         have hmkle := hm'.model.markArtBounds mOut (by rw [hkMarks]; simp)
-        exact Model.KM.artifactsAt_artifactsAt k mOut.artLen mk.artLen hmkle hordArt
+        simpa only [kBase, Model.KM.artifactsAt] using
+          Model.KM.artifactsAt_drop_of_le (k := k) hmkle hordArt
       refine ⟨hiso, ?_⟩
       simpa only [kBase, hent, hart] using repViews_same_marks_failed (mks := ms) (fl := false) hrv
     rootView := fun i m mk hm0 hmk0 hv => by
@@ -3904,7 +3906,7 @@ private theorem commit_module_inner_for_encode_sim_strong
     have ⟨hrr, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
       hrepMid hinvMid (hMidMarks.trans hkMarks) hgMarks hmInKind hmOutKind hsmInCp hsmOutCp hrbSrc houter
     refine ⟨hrr, gf, hgfMarks, ?_⟩
-    simpa only [hMidEnt, hMidArt, hMidNat, hMidRoot] using hrepSf
+    simpa only [Model.KM.artifactsAt, hMidEnt, hMidArt, hMidNat, hMidRoot] using hrepSf
   -- Peel `Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint`
   rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at hrun
   obtain ⟨⟨r1, sMid0⟩, u1, u2, rfl, hcpRun, hrun⟩ := BodyRun.bind hrun
@@ -4001,11 +4003,11 @@ private theorem commit_module_inner_for_encode_sim_strong
           DeclIdentityOK sFl k.flushed.toK.entries (fun h => if h = d.«name» then some d else none) := by
         intro d hd n raw hrow
         by_cases hEq : n = d.«name»
-        · rw [if_pos hEq] at hrow
+        · simp only [hEq, ↓reduceIte] at hrow
           cases Option.some.inj hrow
           have hid := (hrepFl.views.maskedDeclOK d hd).identity
           simp [hid]
-        · rw [if_neg hEq] at hrow
+        · simp only [hEq, ↓reduceIte] at hrow
           cases hrow
       have hMaskedTy : ∀ d ∈ sFl.views.partial_definitions.val, ∀ d', g.rows d.«name» = some d' → d.ty = d'.ty := by
         intro d hd d' hrow
@@ -6340,7 +6342,7 @@ private theorem repViews_commit_open_transport
         hvPub.rootQuotEqTether (hsOutRoot ▸ hr) fam eqN hlog hown
       have hvcOut : parse.views.Input.visible_constant sOut disp = .ok key := by
         unfold parse.views.Input.visible_constant at hvc ⊢
-        rw [hsOutViews, hmvBase.2.2.2.2.2.2.1, hmvBase.2.2.2.2.2.2.2.2.2.1]; exact hvc
+        rw [hsOutViews, hmvBase.2.2.2.2.2.2.2.2.2.1]; exact hvc
       exact ⟨disp, key, dEq, hdd.mono hExtPubOut, hdk.mono hExtPubOut, hvcOut, hrow, hna, hno,
         by rw [hsOutViews, HvisEq]; exact hvis,
         fun hne => by rw [hsOutViews, hlookCopOf]; exact hco hne⟩
@@ -6613,11 +6615,11 @@ private theorem repCaches_commit_open_transport
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm' => hspelled nm (hc.literals.cached hpk nm hm'),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd hl)⟩
-    stringPackageSafe := ⟨fun hs => by
-        obtain ⟨h1, h2⟩ := hc.stringPackageSafe.1 hs
-        refine ⟨h1, fun text hmem => ?_⟩
-        obtain ⟨hn, d, hsp', hrow, hns, hnp⟩ := h2 text hmem
-        exact ⟨hn, d, by rw [hspell]; exact hsp', (lookupDeclInMap_agree hagEnv5 hn).trans hrow, hns, hnp⟩,
+    stringPackageSafe := ⟨fun hs nm hnm => by
+        obtain ⟨text, hn, d, hst, hcell, hsp', hrow, hns, hnp, hdn⟩ := hc.stringPackageSafe.1 hs nm hnm
+        exact ⟨text, hn, d, hst, by dsimp only [sOut]; rw [hnames5]; exact hcell,
+          by rw [hspell]; exact hsp', (lookupDeclInMap_agree hagEnv5 hn).trans hrow, hns, hnp,
+          by unfold DenotesName at hdn ⊢; dsimp only [sOut]; rw [hkeys5]; exact hdn⟩,
       hc.stringPackageSafe.2⟩
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv5) hspelled hps5
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
@@ -6809,11 +6811,12 @@ private theorem repMarksM_commit_open_transport
     markViews := fun i m' mk' hm' hmk' => by
       rw [hkFinalDef] at hmk'
       obtain ⟨hiso, hrv⟩ := hm1.markViews (i + 1) m' mk' hm' (by rw [hk1Def]; exact hmk')
-      have hleArt : mk'.artLen ≤ k.artifacts.length :=
-        hm1.model.markArtBounds mk' (by rw [hk1Def]; exact List.mem_cons_of_mem _ (List.mem_of_getElem? hmk'))
+      have hleArt : mk'.artLen ≤ k.artifacts.length := by
+        have h0 := hm1.model.markArtBounds mk' (by rw [hk1Def]; exact List.mem_cons_of_mem _ (List.mem_of_getElem? hmk'))
+        simpa only [hk1Def] using h0
       have hfilt : kFinal.artifactsAt mk'.artLen = k1.artifactsAt mk'.artLen := by
         rw [hkFinalDef, hk1Def]
-        exact Model.KM.artifactsAt_cons_of_le _ _ _ hleArt
+        exact Model.KM.artifactsAt_cons_of_le hleArt
       have hentEq : kFinal.entries.take mk'.len = k1.entries.take mk'.len := by rw [hkFinalDef, hk1Def]
       have hkmEq : ({ kFinal with
           entries := kFinal.entries.take mk'.len
