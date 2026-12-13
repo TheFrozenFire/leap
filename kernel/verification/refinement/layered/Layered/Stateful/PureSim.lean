@@ -212,23 +212,7 @@ theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' 
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
-/-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
-generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
-private theorem repFailed_of_indFailCore_marks {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (h : IndFailCore s₀ k g ctr s) :
-    ∃ g', g'.marks = g.marks ∧ RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
-  obtain ⟨_, _, rows, phys, forward, marks, caches⟩ := h
-  refine ⟨{ g with rows }, rfl, rfl, rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
-  · cases phys
-    constructor <;> assumption
-  · intro row member
-    obtain ⟨n, raw, present, denotes⟩ := forward row member
-    have extend : ArenasExtend s { s with transaction_failed := true } := ArenasExtend.refl s
-    exact ⟨n, raw, present, denotes.mono extend⟩
-  · refine { marks with views := marks.views.congr rfl rfl, model := ?_ }
-    cases marks.model
-    constructor <;> assumption
-
+/-- Dispatches `declare_inner` across identical redeclaration and the seven declaration arms. -/
 private theorem declare_inner_simP {o : Option InputId} {q : Cursor pureSignature}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
@@ -271,6 +255,8 @@ private theorem declare_inner_simP {o : Option InputId} {q : Cursor pureSignatur
       | MutualDefinitions defs safety => exact declare_mutual_armP hrep hinv hid hq hrun
       | Inductive block => exact declare_inductive_armP hrep hinv hid hq hrun
 
+/-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
+generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
 theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
@@ -280,7 +266,7 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
     DeclareSimPost s k g ctr raw r s' := by
-  obtain ⟨result, s₁, hinner, hfinish⟩ := declare_wrapperP hrep hq hrun
+  obtain ⟨result, s₁, hinner, hfinish⟩ := declare_wrapperP hrep hrun
   have hpost : DeclareInnerPost s k g ctr raw result s₁ := by
     rcases hinner with ⟨err, hres, hs1⟩ | ⟨pre, q₁, hqeq, hinnerRun⟩
     · rw [hres, hs1]
@@ -305,7 +291,7 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     have htr := hfinish hnoMod
     simp only [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at htr
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htr)
-    obtain ⟨g', hmarks, hfail⟩ := repFailed_of_indFailCore_marks hcore
+    obtain ⟨g', hmarks, hfail⟩ := repFailed_of_indFailCore hcore
     exact ⟨{ k with failed := true }, g', hmarks, ArenasExtend.failOn hpost.1,
       (fun bad => by cases bad),
       fun _ _ => ⟨⟨.axiom ⟨.anonymous, [], .sort .zero⟩ false, .declareRefused⟩, rfl, hfail⟩⟩
