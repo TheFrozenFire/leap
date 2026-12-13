@@ -10,7 +10,7 @@ import Layered.Check.ModuleDeclareFacts
 import Layered.Check.BuiltinsValidateFrame
 import LeapRefinement.Image.VisitAgree
 import Layered.Stateful.CheckerFrames
-import Layered.Stateful.PackedTermFrames
+import Layered.Stateful.PackedNestedFrames
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -6297,21 +6297,6 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
 
 end
 
-/-- N1.2a `Nested.add_auxiliary_ctor` (non-template `local_names = none`): instantiates one
-container constructor's parameters/levels and pushes the specialized auxiliary constructor,
-preserving `RepStoreCore` with the packed-storage frame and `NestedWF`. -/
-theorem nested_add_auxiliary_ctor_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {j aux cn : U32} {idx : Usize} {us params : Slice U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
-    (haux : aux.val < arenaLen s.env.names)
-    (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
-    (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
-    (hcall : inductive.Nested.add_auxiliary_ctor nst s j aux idx cn us params = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
-    ∀ an, r = .Ok an → an.val < arenaLen s'.env.names := by
-  sorry
-
 section
 
 open Leap.Refinement.Fixpoint
@@ -6675,6 +6660,190 @@ private abbrev ReplacePost (s : parse.Input) (rows : U32 → Option env.Decl) (o
   ArenasExtend s out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame s out.2.2 ∧
     NestedWF out.2.1 out.2.2 ∧ ∀ value, out.1 = .Ok value → value.val < termLen out.2.2.t.scope
 
+/-- N1.2a `Nested.add_auxiliary_ctor` (non-template `local_names = none`): instantiates one
+container constructor's parameters/levels and pushes the specialized auxiliary constructor,
+preserving `RepStoreCore` with the packed-storage frame and `NestedWF`. -/
+theorem nested_add_auxiliary_ctor_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {j aux cn : U32} {idx : Usize} {us params : Slice U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
+    (haux : aux.val < arenaLen s.env.names)
+    (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
+    (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
+    (hcall : inductive.Nested.add_auxiliary_ctor nst s j aux idx cn us params = .ok (r, nst', s')) :
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
+    ∀ an, r = .Ok an → an.val < arenaLen s'.env.names := by
+  unfold inductive.Nested.add_auxiliary_ctor at hcall
+  obtain ⟨entry, fetched, hcall⟩ := bind_eq_ok hcall
+  cases entry with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, hp, BlockPackedFrame.refl _, hnst, fun _ impossible => by cases impossible⟩
+  | Ok raw =>
+    have hit := (env_get_rows hp.envRows cn raw).mp fetched
+    have cnIn : cn.val < arenaLen s.env.names := by
+      rw [← hp.envRows.names cn raw hit]
+      exact (hp.envNames cn raw hit).1
+    obtain ⟨cd, cloned, hcall⟩ := bind_eq_ok hcall
+    have cdEq := decl_clone_eq cloned
+    subst cd
+    iterate 2 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨answer, mid⟩, fresh, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨verdict, same⟩ := fresh_local_name_none hnst.noLocalNames fresh
+    subst answer
+    subst mid
+    simp only at hcall
+    obtain ⟨choice, selected, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨renamed, ev⟩, prefixRun, selected⟩ := bind_eq_ok selected
+    obtain ⟨grow1, core1, frame1, renamedIn⟩ := replace_prefix_store_core hp haux prefixRun
+    obtain ⟨resolved, expect, selected⟩ := bind_eq_ok selected
+    cases renamed with
+    | none =>
+      simp only [core.option.Option.ok_or] at expect
+      cases Result.ok_injective expect
+      obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+      cases Result.ok_injective selected
+      cases Result.ok_injective hcall
+      exact ⟨grow1, core1, frame1, hnst.of_core_growth hp core1 grow1, fun _ impossible => by cases impossible⟩
+    | some resultName =>
+      simp only [core.option.Option.ok_or] at expect
+      cases Result.ok_injective expect
+      cases Result.ok_injective selected
+      obtain ⟨⟨copied, terms⟩, copy, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨grow2, core2, frame2, copiedIn⟩ :=
+        nested_copy_levels_store_core core1 (hp.envHandles cn raw hit).1 hus copy
+      have grow12 := grow1.trans grow2
+      have frame12 := frame1.trans frame2
+      cases copied with
+      | Err err =>
+        cases Result.ok_injective hcall
+        exact ⟨grow12, core2, frame12, hnst.of_core_growth hp core2 grow12, fun _ impossible => by cases impossible⟩
+      | Ok ty =>
+        obtain ⟨⟨applied, sin⟩, instantiate, hcall⟩ := bind_eq_ok hcall
+        have len := arenaLen_le_of_extends hp.terms.store.terms.store.packed
+          core2.terms.store.terms.store.packed grow12.2.2.1.packed
+        obtain ⟨grow3, core3, frame3, appliedIn⟩ :=
+          nested_instantiate_params_core core2 (copiedIn ty rfl) (fun p h => (hps p h).trans_le len) instantiate
+        have grow123 := grow12.trans grow3
+        have frame123 := frame12.trans frame3
+        have bounds3 := hnst.of_core_growth hp core3 grow123
+        cases applied with
+        | Err err =>
+          cases Result.ok_injective hcall
+          exact ⟨grow123, core3, frame123, bounds3, fun _ impossible => by cases impossible⟩
+        | Ok ty =>
+          obtain ⟨⟨cty, out⟩, bound, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨core4, grow4, frame4, ctyIn⟩ :=
+            nested_bind_packed_frame core3 bounds3.terms (appliedIn ty rfl) bound
+          have grow := grow123.trans grow4
+          have frame := frame123.trans frame4
+          have wf := hnst.of_core_growth hp core4 grow
+          obtain ⟨arity, _, hcall⟩ := bind_eq_ok hcall
+          split at hcall
+          · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+            cases Result.ok_injective hcall
+            exact ⟨grow, core4, frame, wf, fun _ impossible => by cases impossible⟩
+          · obtain ⟨ps, clone, hcall⟩ := bind_eq_ok hcall
+            rw [vec_clone_ok (fun _ => rfl)] at clone
+            cases Result.ok_injective clone
+            obtain ⟨fields, _, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨ctors, pushCtor, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨mapping, pushMap, hcall⟩ := bind_eq_ok hcall
+            cases Result.ok_injective hcall
+            have namesLe := arenaLen_le_of_extends hp.keys.tables.1 core4.keys.tables.1 grow.2.2.2.2.1
+            have renamedLe := arenaLen_le_of_extends core1.keys.tables.1 core4.keys.tables.1
+              ((grow2.trans grow3).trans grow4).2.2.2.2.1
+            have nameIn := (renamedIn resultName rfl).trans_le renamedLe
+            have auxIn := haux.trans_le namesLe
+            have oldCtorIn := cnIn.trans_le namesLe
+            refine ⟨grow, core4, frame, ?_, fun _ returned => by cases returned; exact nameIn⟩
+            refine { wf with terms := { wf.terms with ctors := ?_ }, ctors := ?_, ctorMapping := ?_ }
+            · intro c mem
+              rw [Layered.Nbe.vec_push pushCtor, List.mem_append, List.mem_singleton] at mem
+              rcases mem with prev | rfl
+              · exact wf.terms.ctors c prev
+              · exact ⟨ctyIn, trivial⟩
+            · intro c mem
+              rw [Layered.Nbe.vec_push pushCtor, List.mem_append, List.mem_singleton] at mem
+              rcases mem with prev | rfl
+              · exact wf.ctors c prev
+              · exact ⟨⟨nameIn, wf.ps, trivial⟩, auxIn⟩
+            · intro p mem
+              rw [Layered.Nbe.vec_push pushMap, List.mem_append, List.mem_singleton] at mem
+              rcases mem with prev | rfl
+              · exact wf.ctorMapping p prev
+              · exact ⟨nameIn, oldCtorIn, auxIn⟩
+
+private theorem addAuxiliaryCtorsFrame
+    (us params : Slice U32) (j aux : U32) (rows : U32 → Option env.Decl) :
+    ∀ it (self : inductive.Nested) inp cs out,
+      inductive.Nested.add_auxiliary_loop us params it self inp j aux cs = .ok out →
+      RepStoreCore inp rows → NestedWF self inp →
+      aux.val < arenaLen inp.env.names →
+      (∀ level ∈ us.val, level.val < arenaLen inp.t.u.levels) →
+      (∀ p ∈ params.val, p.val < termLen inp.t.scope) →
+      (∀ n ∈ cs.val, n.val < arenaLen inp.env.names) →
+      match out with
+      | .inl (next, output, ctors) =>
+        ArenasExtend inp output ∧ RepStoreCore output rows ∧ BlockPackedFrame inp output ∧
+        NestedWF next output ∧ (∀ n ∈ ctors.val, n.val < arenaLen output.env.names)
+      | .inr (_, next, output) =>
+        ArenasExtend inp output ∧ RepStoreCore output rows ∧ BlockPackedFrame inp output ∧
+        NestedWF next output := by
+  partial_induct inductive.Nested.add_auxiliary_loop
+  intro loop ih it self inp cs out run phys wf auxIn levelsIn paramsIn ctorNames
+  obtain ⟨⟨step, it'⟩, _, run⟩ := bind_eq_ok run
+  cases step with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf, ctorNames⟩
+  | some p =>
+    obtain ⟨idx, cn⟩ := p
+    obtain ⟨⟨verdict, mid, sin⟩, ctorRun, run⟩ := bind_eq_ok run
+    obtain ⟨grow, phys', frame, wf', bounds⟩ :=
+      nested_add_auxiliary_ctor_sim phys wf auxIn levelsIn paramsIn ctorRun
+    cases verdict with
+    | Err e =>
+      cases Result.ok_injective run
+      exact ⟨grow, phys', frame, wf'⟩
+    | Ok slot =>
+      obtain ⟨cs', push, run⟩ := bind_eq_ok run
+      have namesLe := arenaLen_le_of_extends phys.keys.tables.1 phys'.keys.tables.1 grow.2.2.2.2.1
+      have levelsLe := arenaLen_le_of_extends phys.terms.levels.mem phys'.terms.levels.mem grow.2.2.2.1
+      have termsLe := arenaLen_le_of_extends phys.terms.store.terms.store.packed
+        phys'.terms.store.terms.store.packed grow.2.2.1.packed
+      have ctorNames' : ∀ n ∈ cs'.val, n.val < arenaLen sin.env.names := by
+        intro n member
+        rw [Layered.Nbe.vec_push push, List.mem_append, List.mem_singleton] at member
+        rcases member with mem | rfl
+        · exact (ctorNames n mem).trans_le namesLe
+        · exact bounds _ rfl
+      have next := ih it' mid sin cs' out run phys' wf' (auxIn.trans_le namesLe)
+        (fun l h => (levelsIn l h).trans_le levelsLe) (fun p h => (paramsIn p h).trans_le termsLe) ctorNames'
+      cases out with
+      | inl success =>
+        obtain ⟨grow', core, kept, good, ctorNames''⟩ := next
+        exact ⟨grow.trans grow', core, frame.trans kept, good, ctorNames''⟩
+      | inr failure =>
+        obtain ⟨grow', core, kept, good⟩ := next
+        exact ⟨grow.trans grow', core, frame.trans kept, good⟩
+
+private theorem auxiliaryNameCore {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {j : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (phys : RepStoreCore s rows) (noneLocal : nst.local_names = none)
+    (call : inductive.Nested.auxiliary_name nst s j = .ok (r, nst', s')) :
+    ∃ aux, r = .Ok aux ∧ ArenasExtend s s' ∧ RepStoreCore s' rows ∧
+      BlockPackedFrame s s' ∧ aux.val < arenaLen s'.env.names := by
+  unfold inductive.Nested.auxiliary_name at call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨answer, mid⟩, fresh, call⟩ := bind_eq_ok call
+  obtain ⟨verdict, same⟩ := fresh_local_name_none noneLocal fresh
+  rw [verdict, same] at call
+  obtain ⟨⟨next, after, aux⟩, run, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact ⟨aux, rfl, auxiliaryNameLoopStoreCore rows j _ _ _ run phys⟩
+
 /-- N1.2 `Nested.add_auxiliary` (non-template `local_names = none`): specializes one container
 inductive family via `nested_add_auxiliary_ctor_sim` and appends `(aux, nested)` to `mapping`. -/
 theorem nested_add_auxiliary_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
@@ -6686,7 +6855,141 @@ theorem nested_add_auxiliary_sim {nst nst' : inductive.Nested} {s s' : parse.Inp
     (hcall : inductive.Nested.add_auxiliary nst s j us params = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ aux, r = .Ok aux → aux.val < arenaLen s'.env.names := by
-  sorry
+  unfold inductive.Nested.add_auxiliary at hcall
+  obtain ⟨entry, fetched, hcall⟩ := bind_eq_ok hcall
+  cases entry with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, hp, BlockPackedFrame.refl _, hnst, fun _ impossible => by cases impossible⟩
+  | Ok raw =>
+    have hit := (env_get_rows hp.envRows j raw).mp fetched
+    have jIn : j.val < arenaLen s.env.names := by
+      rw [← hp.envRows.names j raw hit]
+      exact (hp.envNames j raw hit).1
+    obtain ⟨jd, cloned, hcall⟩ := bind_eq_ok hcall
+    have jdEq := decl_clone_eq cloned
+    subst jd
+    cases kind : raw.kind <;> rw [kind] at hcall
+    all_goals try
+      (obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+       cases Result.ok_injective hcall
+       exact ⟨ArenasExtend.refl _, hp, BlockPackedFrame.refl _, hnst, fun _ impossible => by cases impossible⟩)
+    obtain ⟨⟨answer, named, afterNames⟩, nameRun, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨aux, answerEq, grow1, core1, frame1, auxIn⟩ :=
+      auxiliaryNameCore hp hnst.noLocalNames nameRun
+    subst answer
+    obtain ⟨namedEq, _⟩ := auxiliary_name_mapping hnst.noLocalNames nameRun
+    have wf1 : NestedWF named afterNames := by
+      rw [namedEq]
+      let prior := hnst.of_core_growth hp core1 grow1
+      exact { prior with
+        terms := { prior.terms with groups := prior.terms.groups }
+        noLocalNames := prior.noLocalNames }
+    have namesLe1 := arenaLen_le_of_extends hp.keys.tables.1 core1.keys.tables.1 grow1.2.2.2.2.1
+    obtain ⟨⟨jf, t1⟩, constant, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨grow2, core2, frame2, jfIn⟩ := terms_constant_store_core core1 (jIn.trans_le namesLe1) constant
+    obtain ⟨⟨nested, t2⟩, apps, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨grow3, core3, frame3, nestedIn⟩ := terms_apps_store_core core2 jfIn apps
+    obtain ⟨mapping, push, hcall⟩ := bind_eq_ok hcall
+    have grow123 := (grow1.trans grow2).trans grow3
+    have frame123 := (frame1.trans frame2).trans frame3
+    have wf3 := wf1.of_core_growth core1 core3 (grow2.trans grow3)
+    have mapped : NestedWF { named with mapping } { afterNames with t := t2 } := by
+      refine { wf3 with terms := { wf3.terms with mapping := ?_, groups := ?_ }, mappingNames := ?_ }
+      · intro p mem
+        rw [Layered.Nbe.vec_push push, List.mem_append, List.mem_singleton] at mem
+        rcases mem with prev | rfl
+        · exact wf3.terms.mapping p prev
+        · exact nestedIn
+      · intro g mem
+        rw [Layered.Nbe.vec_push push, List.length_append, List.length_singleton]
+        exact (wf3.terms.groups g mem).trans (Nat.le_succ _)
+      · intro p mem
+        rw [Layered.Nbe.vec_push push, List.mem_append, List.mem_singleton] at mem
+        rcases mem with prev | rfl
+        · exact wf3.mappingNames p prev
+        · exact auxIn
+    obtain ⟨⟨copied, t3⟩, copy, hcall⟩ := bind_eq_ok hcall
+    have levelLe3 := arenaLen_le_of_extends hp.terms.levels.mem core3.terms.levels.mem grow123.2.2.2.1
+    obtain ⟨grow4, core4, frame4, copiedIn⟩ :=
+      nested_copy_levels_store_core core3 (core3.envHandles j raw hit).1
+        (fun l h => (hus l h).trans_le levelLe3) copy
+    have grow1234 := grow123.trans grow4
+    have frame1234 := frame123.trans frame4
+    have wf4 := mapped.of_core_growth core3 core4 grow4
+    cases copied with
+    | Err err =>
+      cases Result.ok_injective hcall
+      exact ⟨grow1234, core4, frame1234, wf4, fun _ impossible => by cases impossible⟩
+    | Ok ty =>
+      obtain ⟨⟨applied, sin⟩, instantiate, hcall⟩ := bind_eq_ok hcall
+      have termLe4 := arenaLen_le_of_extends hp.terms.store.terms.store.packed
+        core4.terms.store.terms.store.packed grow1234.2.2.1.packed
+      obtain ⟨grow5, core5, frame5, appliedIn⟩ :=
+        nested_instantiate_params_core core4 (copiedIn ty rfl) (fun p h => (hps p h).trans_le termLe4) instantiate
+      have grow12345 := grow1234.trans grow5
+      have frame12345 := frame1234.trans frame5
+      have wf5 := wf4.of_core_growth core4 core5 grow5
+      cases applied with
+      | Err err =>
+        cases Result.ok_injective hcall
+        exact ⟨grow12345, core5, frame12345, wf5, fun _ impossible => by cases impossible⟩
+      | Ok ty =>
+        obtain ⟨⟨closedTy, ready⟩, bindRun, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨core6, grow6, frame6, tyIn⟩ :=
+          nested_bind_packed_frame core5 wf5.terms (appliedIn ty rfl) bindRun
+        have growth := grow12345.trans grow6
+        have frame := frame12345.trans frame6
+        have wf6 := wf5.of_core_growth core5 core6 grow6
+        have namesLe6 := arenaLen_le_of_extends core1.keys.tables.1 core6.keys.tables.1
+          ((((grow2.trans grow3).trans grow4).trans grow5).trans grow6).2.2.2.2.1
+        have termLe6 := arenaLen_le_of_extends hp.terms.store.terms.store.packed
+          core6.terms.store.terms.store.packed growth.2.2.1.packed
+        have levelLe6 := arenaLen_le_of_extends hp.terms.levels.mem core6.terms.levels.mem growth.2.2.2.1
+        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨answer, addCtors, hcall⟩ := bind_eq_ok hcall
+        have loopFrame := addAuxiliaryCtorsFrame us params j aux rows _ _ _ _ _ addCtors core6 wf6
+          (auxIn.trans_le namesLe6) (fun l h => (hus l h).trans_le levelLe6)
+          (fun p h => (hps p h).trans_le termLe6) (by simp [alloc.vec.Vec.new])
+        cases answer with
+        | inr err =>
+          obtain ⟨err, st, out⟩ := err
+          have refused := add_auxiliary_loop_mapping_fields us params j aux _ _ _ _ _
+            wf6.noLocalNames addCtors
+          obtain ⟨grow, phys, kept, good⟩ := loopFrame
+          cases Result.ok_injective hcall
+          exact ⟨growth.trans grow, phys, frame.trans kept, good, fun n eq => (refused n eq).elim⟩
+        | inl success =>
+          obtain ⟨st, out, ctors⟩ := success
+          obtain ⟨grow, phys, kept, good, ctorNames⟩ := loopFrame
+          obtain ⟨names, pushName, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨ps, clone, hcall⟩ := bind_eq_ok hcall
+          rw [vec_clone_ok (fun _ => rfl)] at clone
+          cases Result.ok_injective clone
+          obtain ⟨inds, pushInd, hcall⟩ := bind_eq_ok hcall
+          cases Result.ok_injective hcall
+          have namesLe := arenaLen_le_of_extends core6.keys.tables.1 phys.keys.tables.1 grow.2.2.2.2.1
+          have termLe := arenaLen_le_of_extends core6.terms.store.terms.store.packed
+            phys.terms.store.terms.store.packed grow.2.2.1.packed
+          have nameIn := (auxIn.trans_le namesLe6).trans_le namesLe
+          refine ⟨growth.trans grow, phys, frame.trans kept, ?_, fun _ eq => by cases eq; exact nameIn⟩
+          refine { good with terms := { good.terms with inds := ?_ }, inds := ?_, indNames := ?_ }
+          · intro i mem
+            rw [Layered.Nbe.vec_push pushInd, List.mem_append, List.mem_singleton] at mem
+            rcases mem with prev | rfl
+            · exact good.terms.inds i prev
+            · exact ⟨tyIn.trans_le termLe, trivial⟩
+          · intro i mem
+            rw [Layered.Nbe.vec_push pushInd, List.mem_append, List.mem_singleton] at mem
+            rcases mem with prev | rfl
+            · exact good.inds i prev
+            · exact ⟨⟨nameIn, good.ps, trivial⟩, ctorNames, by simp [alloc.vec.Vec.new]⟩
+          · intro n mem
+            rw [Layered.Nbe.vec_push pushName, List.mem_append, List.mem_singleton] at mem
+            rcases mem with prev | rfl
+            · exact good.indNames n prev
+            · exact nameIn
 
 set_option maxHeartbeats 1500000 in
 -- The induction exposes the generated loop's saved arguments and both verdicts.
@@ -6935,59 +7238,6 @@ theorem nested_group_order_sim {nst : inductive.Nested} {s : parse.Input}
     order.val.Nodup ∧ ∀ g ∈ order.val, g.val < nst.groups.val.length := by
   sorry
 
-private theorem recursorNameStep {s : parse.Input} {ev : env.Environment}
-    {rows : U32 → Option env.Decl} {parent n : U32} {part : Str}
-    (phys : RepStoreCore s rows) (parentBound : parent.val < arenaLen s.env.names)
-    (utf8 : ∃ str, strToUTF8? part = some str)
-    (call : env.Environment.str_name s.env parent part = .ok (n, ev)) :
-    ArenasExtend s { s with env := ev } ∧ RepStoreCore { s with env := ev } rows ∧
-      BlockPackedFrame s { s with env := ev } ∧
-      arenaLen s.env.names ≤ arenaLen ev.names ∧ n.val < arenaLen ev.names := by
-  obtain ⟨keysOK, names, keys, _, nameBound, _⟩ :=
-    str_name_keys phys.keys phys.compactNone parentBound utf8 call
-  obtain ⟨_, _, run⟩ := str_name_intern_local phys.compactNone call
-  obtain ⟨names', keys', map', intern', cached, ledger, label, shape, cache, nameLeases, nameBase,
-    keyLeases, keyBase, nameMap, internMap, holders⟩ := intern_name_in_frame (by intro eq; cases eq) run
-  let nextEnv : env.Environment := { s.env with
-    names := names', name_keys := keys', name_map := map', name_intern := intern',
-    checking_cache := cached, names_ledger := ledger, last_label := label }
-  change ev = nextEnv at shape
-  subst ev
-  have decls : DeclsKept s.env nextEnv := ⟨rfl, cache⟩
-  have self := BlockPackedFrame.refl s
-  have backing : EnvBackingKept s.env nextEnv := ⟨rfl, holders, nameLeases, keyLeases,
-    congrArg (·.flat.isNone) nameBase, congrArg (·.flat.isNone) keyBase,
-    congrArg Option.isNone nameMap, congrArg Option.isNone internMap, rfl, rfl, rfl, rfl⟩
-  have namePrefix : NamesPrefix s.env nextEnv :=
-    ⟨arenaVals_prefix_of_extends phys.keys.tables.1 keysOK.tables.1 names,
-      arenaVals_prefix_of_extends phys.keys.tables.2.1 keysOK.tables.2.1 keys⟩
-  have namesLe := arenaLen_le_of_extends phys.keys.tables.1 keysOK.tables.1 names
-  refine ⟨⟨Layered.Check.TermsPrefix.refl _, namePrefix, (ArenasExtend.refl s).2.2.1, ArenaExtends.refl _, names, keys⟩, {
-    envRows := phys.envRows.kept decls
-    keys := keysOK
-    terms := phys.terms
-    termNames := termNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.termNames namePrefix
-    envNames := envNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.envNames namePrefix
-    envHandles := phys.envHandles
-    quotValid := phys.quotValid
-    unleased := phys.unleased.of_backing backing self.terms
-    compactNone := phys.compactNone
-    depsTail := phys.depsTail
-    hintBasesUnpacked := phys.hintBasesUnpacked
-    declMap := phys.declMap
-    nameMap := fun map flat => phys.nameMap map (nameMap.symm.trans flat)
-    nameIntern := fun map flat => phys.nameIntern map (internMap.symm.trans flat)
-    levelMap := phys.levelMap
-    }, ?_, namesLe, nameBound⟩
-  refine ⟨self.terms, self.termBases, ⟨congrArg (·.flat) nameBase, congrArg (·.flat) keyBase,
-    nameMap, internMap, rfl⟩, id, fun _ => displaysUtf8_of_keys keysOK, ?_, id, ?_⟩
-  · intro valid hi hit
-    obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
-    exact ⟨nodesIn, namesIn.trans namesLe, sections⟩
-  · intro img
-    exact extendingBase_of_arena_growth phys.terms.store.terms.store phys.terms.store.terms.store
-      (ArenasExtend.refl s).2.2.1 (ArenaExtends.refl _) names keys le_rfl namesLe rfl
-
 private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : inductive.Nested)
     (rows : U32 → Option env.Decl) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
@@ -7018,13 +7268,13 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
     obtain ⟨part, render, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨⟨new, nextEnv⟩, newCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨firstGrow, firstPhys, firstFrame, firstLe, oldBound⟩ :=
-      recursorNameStep phys (entries _ (List.getElem_mem fit)) ⟨"rec", strToUTF8_of_bytes (bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide))))⟩ oldCall
+      str_name_store_core phys (entries _ (List.getElem_mem fit)) ⟨"rec", strToUTF8_of_bytes (bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide))))⟩ oldCall
     have firstMem : first ∈ inds.val :=
       List.mem_of_getElem? (Layered.Terms.slice_index_usize_val firstCall)
     have utf8 : ∃ str, strToUTF8? part = some str :=
       ⟨_, strToUTF8_of_bytes (bv_strOfString render)⟩
     obtain ⟨secondGrow, secondPhys, secondFrame, secondLe, newBound⟩ :=
-      recursorNameStep firstPhys (Nat.lt_of_lt_of_le (base _ firstMem) firstLe) utf8 newCall
+      str_name_store_core firstPhys (Nat.lt_of_lt_of_le (base _ firstMem) firstLe) utf8 newCall
     have le := firstLe.trans secondLe
     have grow := firstGrow.trans secondGrow
     have frame := firstFrame.trans secondFrame
