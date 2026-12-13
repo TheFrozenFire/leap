@@ -714,7 +714,7 @@ private theorem arena_freeze_reads {α : Type} [ArenaRecord α] {a a' : verified
     (hw : ArenaWF a) (h : verified_arena.Arena.freeze a = .ok (b, a')) : ArenaReads a a' := by
   cases b with
   | true =>
-    obtain ⟨hw', hl', hc'⟩ := Layered.Check.arena_freeze_wf arcGetMutLaw hw h
+    obtain ⟨hw', hl', hc'⟩ := Layered.Check.arena_freeze_wf hw h
     exact ⟨fun _ => hw', hc', hl'⟩
   | false =>
     unfold verified_arena.Arena.freeze at h
@@ -2013,7 +2013,7 @@ private theorem arena_truncate_reads {α : Type} [ArenaRecord α] {a0 a a' : ver
     (hw0 : ArenaWF a0) (hw : ArenaWF a) (hpre : arenaVals a0 <+: arenaVals a)
     (hn : n.val = arenaLen a0) (h : verified_arena.Arena.truncate a n = .ok (true, a')) :
     ArenaReads a0 a' := by
-  obtain ⟨hw', hv⟩ := arena_truncate_vals arcGetMutLaw.base hw h
+  obtain ⟨hw', hv⟩ := arena_truncate_vals hw h
   have hv' : arenaVals a' = arenaVals a0 := by
     rw [hv, hn, ← arenaVals_length hw0]
     exact (List.prefix_iff_eq_take.mp hpre).symm
@@ -2036,7 +2036,7 @@ private theorem arena_drain_reads {α : Type} [ArenaRecord α] {a0 a a' : verifi
 private theorem truncate_cells {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
     (hw : ArenaWF a) (h : verified_arena.Arena.truncate a n = .ok (true, a')) :
     ArenaWF a' ∧ ∀ i x, arenaCell a' i = some x ↔ i < n.val ∧ arenaCell a i = some x := by
-  obtain ⟨hw', hv⟩ := arena_truncate_vals arcGetMutLaw.base hw h
+  obtain ⟨hw', hv⟩ := arena_truncate_vals hw h
   refine ⟨hw', fun i x => ?_⟩
   rw [arenaCell_eq_vals hw', arenaCell_eq_vals hw, hv, List.getElem?_take]
   by_cases hi : i < n.val <;> simp [hi]
