@@ -241,23 +241,30 @@ theorem terms_checkpoint_spec {t : term.Terms} {cp : term.TermsCheckpoint}
 
 /-! ### Module views across transactions -/
 
+/-- Clearing local view maps writes only those maps and the view generation. -/
+theorem clear_view_fields {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) :
+    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
+  unfold parse.views.ModuleViews.clear_view at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+
 /-- Clearing local view maps retains the active view. -/
 theorem clear_view_current {v v' : parse.views.ModuleViews}
-    (h : parse.views.ModuleViews.clear_view v = Result.ok v') : v'.current = v.current := by
-  unfold parse.views.ModuleViews.clear_view at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  split at h
-  · iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    split at h
-    · iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
-    · iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      rfl
+    (call : v.clear_view = Result.ok v') : v'.current = v.current := by
+  have current := congrArg parse.views.ModuleViews.current (clear_view_fields call)
+  exact current
 
 /-- `ModuleViews::begin` keeps the current view and records it in the mark. -/
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}

@@ -25013,13 +25013,6 @@ private theorem selectAllLocalShape {before after : parse.views.ModuleViews}
     unwind call
     all_goals cases Result.ok_injective call; rfl
 
-private theorem clearViewLocalShape {before after : parse.views.ModuleViews}
-    (call : before.clear_view = .ok after) :
-    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
-  unfold parse.views.ModuleViews.clear_view at call
-  unwind call
-  all_goals cases Result.ok_injective call; rfl
-
 private structure ViewRollbackTrace (before after : parse.views.ModuleViews)
     (terms : term.Terms) (ev : env.Environment) (mark : parse.views.ViewsMark) : Prop where
   modules : storage.Map.rollback U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -25068,7 +25061,7 @@ private theorem viewRollbackTrace {before after : parse.views.ModuleViews}
   obtain ⟨blocks, blocksAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨direct, partials⟩, drained, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
-  have clearing := clearViewLocalShape clearedAt
+  have clearing := Layered.Check.clear_view_fields clearedAt
   have imports : direct = if mark.current = none then alloc.vec.Vec.new _ else before.direct_imports := by
     cases h : mark.current <;> simp only [h, core.option.Option.is_none, Option.isNone, ↓reduceIte,
        Bool.false_eq_true, Option.some_ne_none] at drained ⊢

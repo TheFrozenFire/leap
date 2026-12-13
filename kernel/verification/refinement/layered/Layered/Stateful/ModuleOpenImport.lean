@@ -385,25 +385,6 @@ private structure QuietCheckpointPost (s s' : parse.Input) (cp : parse.transacti
   complete : s'.clique = none
   inactive : cp.views.current = none → s'.views.current = none
 
-private theorem checkpoint_finalizes {s s' : parse.Input}
-    {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {call : Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
-    (form : call = (if core.option.Option.is_none cp.parent = true then do
-      let undo ← alloc.vec.Vec.clear alloc.alloc.Global s.dependency_undo
-      .ok (.Ok (), { s with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
-    else .ok (.Ok (), { s with transaction := cp.parent, transaction_failed := false })))
-    (ret : call = .ok (r, s')) :
-    r = .Ok () ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false ∧
-      s'.t = s.t ∧ s'.env = s.env ∧ s'.jobs = s.jobs ∧ s'.clique = s.clique ∧ s'.views = s.views := by
-  rw [form] at ret
-  split at ret
-  · obtain ⟨_, _, ret⟩ := bind_eq_ok ret
-    cases Result.ok_injective ret
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  · cases Result.ok_injective ret
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
 -- Invert the generated commit body through the root-view guard and empty flush.
 set_option maxHeartbeats 1500000 in
 private theorem checkpoint_commit_quiet
@@ -456,44 +437,11 @@ private theorem checkpoint_commit_quiet
     obtain ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
     subst flushed
     subst afterFlush
-    obtain ⟨restored, _, _, _, restore, run⟩ := BodyRun.bind run
-    obtain ⟨terms, names, keys, jobs, clique⟩ : restored.t = s.t ∧ restored.env.names = s.env.names ∧
-        restored.env.name_keys = s.env.name_keys ∧ restored.jobs = s.jobs ∧ restored.clique = s.clique := by
-      cases closes with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceDIte] at restore
-        cases Result.ok_injective (BodyRun.lift restore).1
-        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-      | true =>
-        simp only [↓reduceDIte] at restore
-        exact restore_partial_input_body_storage restore
-    obtain ⟨environment, _, _, _, commitEnv, run⟩ := BodyRun.bind run
-    obtain ⟨names', keys'⟩ := commit_transaction_body_names commitEnv
-    iterate 3 obtain ⟨_, _, run⟩ := BodyRun.lift_bind run
-    obtain ⟨views, viewsAt, run⟩ := BodyRun.lift_bind run
-    obtain ⟨prepared, _, _, _, prepare, run⟩ := BodyRun.bind run
-    obtain ⟨terms', environment', jobs', clique', views'⟩ : prepared.t = restored.t ∧ prepared.env = environment ∧
-        prepared.jobs = restored.jobs ∧ prepared.clique = restored.clique ∧ prepared.views = views := by
-      cases closes with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceDIte] at prepare
-        cases Result.ok_injective (BodyRun.lift prepare).1
-        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-      | true =>
-        simp only [↓reduceDIte] at prepare
-        obtain ⟨cleared, clear, refresh⟩ := BodyRun.lift_bind prepare
-        obtain ⟨ct, ce, cj, cc, cv⟩ := clear_dependencies_storage clear
-        obtain ⟨rt, re, rj, rc, rv⟩ := refresh_context_body_storage refresh
-        exact ⟨rt.trans ct, re.trans ce, rj.trans cj, rc.trans cc, rv.trans cv⟩
-    obtain ⟨status, transaction, ready, finalTerms, finalEnv, finalJobs, finalClique, finalViews⟩ :=
-      checkpoint_finalizes rfl (BodyRun.lift run).1
-    have namesKept := (congrArg (·.names) (finalEnv.trans environment')).trans (names'.trans names)
-    have keysKept := (congrArg (·.name_keys) (finalEnv.trans environment')).trans (keys'.trans keys)
-    exact .inl ⟨status, transaction, ready,
-      (EnterViewProof.arenasExtend_of_eq (finalTerms.trans (terms'.trans terms)) namesKept keysKept).1,
-      (congrArg (·.val) (finalJobs.trans (jobs'.trans jobs))).trans empty,
-      finalClique.trans (clique'.trans (clique.trans complete)),
-      fun mark => (congrArg (·.current) (finalViews.trans views')).trans (views_commit_mark_inactive viewsAt mark)⟩
+    obtain ⟨status, transaction, ready, growth, jobs, clique, inactive⟩ :=
+      commit_checkpoint_after_flush s cp closes run
+    exact .inl ⟨status, transaction, ready, growth, (congrArg (·.val) jobs).trans empty,
+      clique.trans complete, inactive⟩
+
 
 private theorem artifact_commit_refusal_rollback
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}

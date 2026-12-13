@@ -192,13 +192,6 @@ private theorem commit_env_frame (arc : ArcGetMutLaw)
   exact ⟨names, nameKeys, fun _ rows => rows.agree agree (.inr cache)⟩
 
 
-private theorem clear_view_fields {before after : parse.views.ModuleViews}
-    (call : before.clear_view = Result.ok after) :
-    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
-  unfold parse.views.ModuleViews.clear_view at call
-  unwind call
-  all_goals cases Result.ok_injective call; rfl
-
 private theorem clear_view_frame {before after : parse.views.ModuleViews}
     (call : parse.views.ModuleViews.clear_view before = Result.ok after) :
     after.artifacts = before.artifacts ∧ after.copy_of = before.copy_of ∧ after.current = before.current ∧
@@ -214,13 +207,13 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
     after.partial_definitions = before.partial_definitions ∧
     (mark.current = none → before.current.isSome = true → after.installed_blocks.val = []) ∧
     (before.current = none → after.installed_blocks = before.installed_blocks) := by
+  have current := views_commit_mark_inactive call
   unfold parse.views.ModuleViews.commit at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨registry, committed, call⟩ := bind_eq_ok call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨copies, copyAt, call⟩ := bind_eq_ok call
   have kept : after.artifacts = registry ∧ after.copy_of = copies ∧
-      (mark.current = none → after.current = none) ∧
       after.partial_definitions = before.partial_definitions ∧
       (mark.current = none → before.current.isSome = true → after.installed_blocks.val = []) ∧
       (before.current = none → after.installed_blocks = before.installed_blocks) := by
@@ -230,8 +223,8 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
       · rename_i marked active
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         obtain ⟨blocks, cleared, call⟩ := bind_eq_ok call
-        obtain ⟨artifacts, copies, current, mask, keptBlocks⟩ := clear_view_frame call
-        refine ⟨artifacts, copies, fun _ => current, mask, fun _ _ => ?_, fun inactive => ?_⟩
+        obtain ⟨artifacts, copies, _, mask, keptBlocks⟩ := clear_view_frame call
+        refine ⟨artifacts, copies, mask, fun _ _ => ?_, fun inactive => ?_⟩
         · change after.installed_blocks = blocks at keptBlocks
           rw [keptBlocks]
           unfold alloc.vec.Vec.clear at cleared
@@ -240,17 +233,14 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
         · simp [inactive, core.option.Option.is_some] at active
       · rename_i inactive
         cases Result.ok_injective call
-        refine ⟨rfl, rfl, fun _ => ?_, rfl, fun _ active => ?_, fun _ => rfl⟩
-        · cases present : before.current
-          · rfl
-          · simp [present, core.option.Option.is_some] at inactive
-        · simp [← active, core.option.Option.is_some] at inactive
+        refine ⟨rfl, rfl, rfl, fun _ active => ?_, fun _ => rfl⟩
+        simp [← active, core.option.Option.is_some] at inactive
     · rename_i outer
       cases Result.ok_injective call
-      refine ⟨rfl, rfl, fun markAt => ?_, rfl, fun markAt _ => ?_, fun _ => rfl⟩
-      all_goals simp [markAt, core.option.Option.is_none] at outer
+      refine ⟨rfl, rfl, rfl, fun markAt _ => ?_, fun _ => rfl⟩
+      simp [markAt, core.option.Option.is_none] at outer
   exact ⟨fun key => kept.1.symm ▸ word_map_commit_get committed key,
-    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2⟩
+    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, current, kept.2.2⟩
 
 private theorem clear_view_preserves_numbering {before after : parse.views.ModuleViews}
     (call : before.clear_view = Result.ok after) :
