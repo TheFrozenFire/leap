@@ -538,4 +538,29 @@ theorem replace_prefix_store_core {s : parse.Input} {ev : env.Environment}
       ∀ value, ans = some value → value.val < arenaLen ev.names :=
   replacePrefixStoreCore rows s.env old new n (ans, ev) run s rfl phys target
 
+/-- A terms-only edit with exact bases and valid strings carries the packed stage frame. -/
+theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
+    {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
+    (terms : TermsPhysOK t) (termPrefix : TermsPrefix s.t t)
+    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsBackingKept s.t t)
+    (utf8 : StrsUtf8 s.t → StrsUtf8 t) :
+    BlockPackedFrame s { s with t } := by
+  have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix core.terms terms termPrefix
+  have nodesLe := arenaLen_le_of_extends core.terms.store.terms.store.packed terms.store.terms.store.packed
+    grow.2.2.1.packed
+  have levelsLe := arenaLen_le_of_extends core.terms.levels.mem terms.levels.mem grow.2.2.2.1
+  have kept := backing
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, _⟩ := kept
+  have hints := terms.store.hints
+  refine ⟨backing, bases, (BlockPackedFrame.refl _).envBases, utf8, id, ?_,
+    fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
+      hints.headsInj, hints.headsListed⟩, ?_⟩
+  · intro valid hi hit
+    rw [packed] at hit
+    obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
+    exact ⟨nodesIn.trans nodesLe, namesIn, sections⟩
+  · intro img
+    exact extendingBase_of_arena_growth core.terms.store.terms.store terms.store.terms.store
+      grow.2.2.1 grow.2.2.2.1 (ArenaExtends.refl _) (ArenaExtends.refl _) levelsLe le_rfl rfl
+
 end Layered.Stateful
