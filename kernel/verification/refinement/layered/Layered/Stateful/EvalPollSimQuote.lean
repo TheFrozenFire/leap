@@ -2780,4 +2780,3 @@ theorem engine_is_sort_zero_false_poll_sim
       exact ⟨rfl, hwf2, hfr1.trans hfr2, hrec12⟩
 
 end Layered.Stateful.EvalPollSim
-

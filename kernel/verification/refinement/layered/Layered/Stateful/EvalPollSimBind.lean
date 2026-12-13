@@ -1818,4 +1818,3 @@ theorem checker_bind_transfer : CheckerBindTransferSpec := by
       exact ⟨rfl, hwf.withTerms post hu, ⟨rfl, rfl, hpre⟩⟩
 
 end Layered.Stateful.EvalPollSim
-

@@ -3,7 +3,7 @@ import Layered.Check.VerifierCalls
 import LeapRefinement.Transfer.Twin.Term
 
 /-!
-# Step 1 Zero-`sorry` Proofs for `EvalPollSim` (`Checker` Entry Producers & Row-T `Checker.local`)
+# Step 1 Zero-`sorry` Proofs for `EvalPollSim` (`Checker` Entry Producers)
 
 Proves with zero `sorry`s:
 1. `nbe_known_new_src_of_live`: `nbe.Known.new` transfer taking `ctx.live = true → NameMapFlatOK ev`.
@@ -11,7 +11,7 @@ Proves with zero `sorry`s:
    `partial`) producing `EngineEqModToken`, `RecordedModeOK`, `t`, and `env`.
 3. `checker_with_safety_sim`, `checker_new_sim`, `checker_continuing_sim`: proving
    `CheckerWithSafetySimSpec`, `CheckerNewSimSpec`, and `CheckerContinuingSimSpec`.
-4. `checker_local_src`: row-T transfer for `check.Checker.local` (reaches no `cancelPoll`).
+4. `checker_local_transfer` (in `EvalPollSimBind`): row-T transfer for `check.Checker.local` (reaches no `cancelPoll`).
 -/
 
 set_option autoImplicit false
