@@ -1478,62 +1478,6 @@ theorem PrefixSafeRowRefs.append_non_former_ctor {es : List Model.Entry} {eNew :
       rw [hsub] at hi
       cases hi
 
-private theorem toClosedDExpr_constNames_mem_mentions :
-    ∀ {t : Model.Term} {e},
-      Model.OpenTerm.toClosedDExpr t.toOpen = some e →
-      ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
-  | .bound _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .free _, _, h, _, _ => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h
-  | .sort _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .const nm _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h
-    simpa [Model.DExpr.constNames, Model.Term.mentions] using hn
-  | .natLit _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .strLit _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .app f a, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ef, hf, ea, ha, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hf n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions ha n h2)
-  | .lam d b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
-  | .pi d b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
-  | .letE t v b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨et, ht, ev, hv, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with (h1 | h2) | h3
-    · exact List.mem_append_left _ (List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions ht n h1))
-    · exact List.mem_append_left _ (List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hv n h2))
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h3)
-  | .proj o _ s, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨es, hs, rfl⟩ := h
-    exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
-
 /-- Module-layer simulation relation for an unpoisoned input (`KM`), lifting `Rep` from
 `ViewsIdle`/`InputUnpacked` to `RepViews`/`RepPacked`/`RepMarksM` (`stateful-layer-m6.md` §5.1). -/
 structure RepM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop where

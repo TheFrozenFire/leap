@@ -15561,10 +15561,130 @@ def SafeRowRefs (rows : List Row) : Prop :=
     ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.constNames e,
       ∃ r' ∈ rows, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
+/-- Each constant name of a closed reading of a model term is among the names the term mentions. -/
+theorem toClosedDExpr_constNames_mem_mentions :
+    ∀ {t : Model.Term} {e},
+      Model.OpenTerm.toClosedDExpr t.toOpen = some e →
+      ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
+  | .bound _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .free _, _, h, _, _ => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h
+  | .sort _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .const nm _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h
+    simpa [Model.DExpr.constNames, Model.Term.mentions] using hn
+  | .natLit _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .strLit _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .app f a, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ef, hf, ea, ha, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hf n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions ha n h2)
+  | .lam d b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
+  | .pi d b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
+  | .letE t v b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨et, ht, ev, hv, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with (h1 | h2) | h3
+    · exact List.mem_append_left _ (List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions ht n h1))
+    · exact List.mem_append_left _ (List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hv n h2))
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h3)
+  | .proj o _ s, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨es, hs, rfl⟩ := h
+    exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
+
+/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
+theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
+    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
+  induction hden with
+  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
+    intro nm hm; simp [Model.Term.mentions] at hm
+  | const cell named _ =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_singleton] at hm
+    subst hm
+    exact ⟨_, .const cell, named⟩
+  | app cell _ _ ihf iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
+  | lam cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
+  | pi cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
+  | letE cell _ _ _ iht ihv ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with (hm | hm) | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
+  | proj cell named _ iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact ⟨_, .projOwner cell, named⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
+
 /-- m3-inductive §2.1: `RepRows`' `SafeBlockRefs` read through the row denotation. -/
 theorem rep_safe_row_refs {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : SafeRowRefs (logical k.entries) := by
-  sorry
+  obtain ⟨-, -, -, rows, -⟩ := id hrep
+  intro r hr unsafeR kindR e closed n hn
+  obtain ⟨hrAll, -⟩ := List.mem_filter.mp hr
+  obtain ⟨h, raw, row, den⟩ := rows.complete r hrAll
+  obtain ⟨m, ment, named⟩ :=
+    denotesTerm_mentions_handle den.type n (toClosedDExpr_constNames_mem_mentions closed n hn)
+  have kindRaw : isInductiveKind raw.kind ∨ isConstructorKind raw.kind := by
+    have dk := den.kind
+    rcases kindR with former | ⟨ind, np, nf, ctor⟩
+    · cases hk : r.kind <;> simp only [hk, Model.Kind.isFormer, Bool.false_eq_true] at former
+      rw [hk] at dk
+      cases hraw : raw.kind <;> simp_all [DenotesKind, isInductiveKind]
+    · rw [ctor] at dk
+      cases hraw : raw.kind <;> simp_all [DenotesKind, isConstructorKind]
+  obtain ⟨d', row', safe', part'⟩ :=
+    rows.safeBlockRefs h raw row (den.unsafeEq.trans unsafeR) kindRaw m ment
+  obtain ⟨r', hr', den'⟩ := rows.sound m d' row'
+  refine ⟨r', List.mem_filter.mpr ⟨hr', ?_⟩, DenotesName.functional (rows.envRows.names m d' row' ▸ den'.name) named, ?_, ?_⟩
+  · simp [← den'.unsafeEq, ← den'.partialEq, safe', part']
+  · rw [← den'.unsafeEq]; exact safe'
+  · rw [← den'.partialEq]; exact part'
 
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
 row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
@@ -19206,86 +19326,6 @@ private def LoweredCtor (s : parse.Input) (np parent : U32)
   ctor.induct = parent ∧ ctor.index.val = raw.2 ∧ ctor.params.val = np.val ∧
   ctor.fields.val = raw.1.fields.val
 
-private theorem enumerate_ctor_next
-    {iter iter' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter declaration.Constructor)}
-    {o : Option (Usize × declaration.Constructor)}
-    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorVecIntoIter declaration.Constructor) iter = .ok (o, iter')) :
-    (o = none ∧ iter.iter.val = []) ∨
-      ∃ c, o = some (iter.count, c) ∧ iter.iter.val = c :: iter'.iter.val ∧
-        iter'.count.val = iter.count.val + 1 := by
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
-  obtain ⟨⟨o, rem⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases intoIter_next next with ⟨rfl, empty⟩ | ⟨c, rfl, rest⟩
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    exact .inl ⟨rfl, empty⟩
-  · obtain ⟨count, add, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    have sum := UScalar.add_equiv iter.count 1#usize
-    rw [add] at sum
-    simp only [Result.match.ok] at sum
-    have one : (1#usize).val = 1 := rfl
-    refine .inr ⟨c, rfl, rest, ?_⟩
-    change count.val = iter.count.val + 1
-    omega
-
-private theorem add_typed_ctor_rows (input : parse.Input) (np : U32) (names : alloc.vec.Vec U32)
-    (inds : alloc.vec.Vec inductive.Ind) (tail : alloc.vec.into_iter.IntoIter declaration.Inductive)
-    (indices : U32) (unsafeFlag : Bool) (parent : U32) :
-    ∀ iter (ctors out : alloc.vec.Vec inductive.Ctor),
-      inductive.add_typed_loop0_loop0 iter input np names inds ctors tail indices unsafeFlag parent =
-        .ok (.inl out) →
-      ∃ added, out.val = ctors.val ++ added ∧
-        List.Forall₂ (LoweredCtor input np parent) (iter.iter.val.zipIdx iter.count.val) added := by
-  partial_induct inductive.add_typed_loop0_loop0
-  intro loop ih iter ctors out call
-  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases enumerate_ctor_next next with ⟨rfl, empty⟩ | ⟨raw, rfl, order, count⟩
-  · cases Result.ok_injective call
-    exact ⟨[], by simp, by simp [empty]⟩
-  · obtain ⟨r, cast, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨r', hmap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨s, branch, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases r with
-    | Err _ =>
-      unfold core.result.Result.map_err at hmap
-      obtain ⟨_, _, hmap⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmap
-      cases Result.ok_injective hmap
-      obtain ⟨_, _, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases Result.ok_injective branch
-      cases Result.ok_injective call
-    | Ok index =>
-      unfold core.result.Result.map_err at hmap
-      cases Result.ok_injective hmap
-      obtain ⟨checked, lower, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases checked with
-      | Err _ =>
-        cases Result.ok_injective branch
-        cases Result.ok_injective call
-      | Ok d =>
-        obtain ⟨i, hi, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨n, hn, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨f, hf, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨ctors', push, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        cases Result.ok_injective branch
-        obtain ⟨added, addedEq, rows⟩ := ih iter' ctors' out call
-        simp only [lift] at hi hn hf
-        cases Result.ok_injective hi
-        cases Result.ok_injective hn
-        cases Result.ok_injective hf
-        let ctor : inductive.Ctor := {
-          d := d
-          induct := parent
-          index := UScalar.cast .Usize index
-          params := UScalar.cast .Usize np
-          fields := UScalar.cast .Usize raw.fields }
-        refine ⟨ctor :: added, ?_, ?_⟩
-        · rw [addedEq, Layered.Nbe.vec_push push, List.append_assoc]
-          rfl
-        · rw [order, List.zipIdx_cons, ← count]
-          exact .cons ⟨lower, rfl, (cast_usize_val index).trans (try_from_ok cast).1,
-            cast_usize_val np, cast_usize_val raw.fields⟩ rows
-
 /-- One former and its own constructors before the final ordering step. -/
 private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
     (raw : declaration.Inductive) (group : inductive.Ind × List inductive.Ctor) : Prop :=
@@ -19294,19 +19334,6 @@ private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
   group.1.all.val = names ∧
   group.1.ctors.val = raw.constructors.val.map (·.signature.name) ∧
   List.Forall₂ (LoweredCtor s np raw.signature.name) raw.constructors.val.zipIdx group.2
-
-private theorem block_header_err_state {s s' : parse.Input} {inds : Slice inductive.Ind}
-    {err : error_ast.Error error.Diagnostic}
-    (call : inductive.block_header s inds = .ok (.Err err, s')) : s' = s := by
-  unfold inductive.block_header at call
-  obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  split at call
-  · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
-  · iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases (Prod.mk.inj (Result.ok_injective call)).1
 
 private theorem lowered_axiom_bounds {s : parse.Input} {rows : U32 → Option env.Decl}
     {raw : declaration.Signature} {u : Bool} {d : env.Decl}
