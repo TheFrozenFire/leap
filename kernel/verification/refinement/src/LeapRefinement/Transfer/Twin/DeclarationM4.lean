@@ -289,8 +289,22 @@ theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declar
       (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).entry q =
         .ok (out, rest)) :
     sig.into_decl s kind unsafety partialFlag = .ok out := by
-  -- Follow into_decl_src with valid_name_src and into_decl_loop_flat_src.
-  sorry
+  rw [Twin.Body.Kernel.declaration.Signature.into_decl.eq_body] at run
+  rw [declaration.Signature.into_decl.eq_def]
+  obtain ⟨valid, mid, validRun, afterValid⟩ := body_bind_ok run
+  rw [declaration.Input.valid_name_src names legal validRun, bind_ok]
+  cases valid with
+  | Err _ => exact (body_lift_ok afterValid).1
+  | Ok _ =>
+    have legalMid : AllReplies (LegalReply pureClosures own) mid := by
+      obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
+      exact allReplies_suffix legal
+    obtain ⟨_, iterRun, afterIter⟩ := body_bind_lift_ok afterValid
+    obtain ⟨_, _, lower, finish⟩ := body_bind_ok afterIter
+    dsimp only
+    rw [iterRun, bind_ok,
+      declaration.Signature.into_decl_loop_flat_src names packed extra wide free legalMid lower, bind_ok]
+    exact (body_lift_ok finish).1
 
 private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
