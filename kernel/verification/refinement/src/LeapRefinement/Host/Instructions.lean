@@ -4,6 +4,7 @@ module
 public import Kernel
 public import LeapRefinement.Host.Recorded
 public import LeapRefinement.Host.WorkerResources
+public import LeapRefinement.Statement.PureHost
 
 @[expose] public section
 noncomputable section
@@ -45,6 +46,15 @@ abbrev MutexKind.Value : MutexKind → Type
   | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
   | .staging => Unit
 
+/-- The flat tables and page caches whose shared allocation is queried. -/
+inductive ArcStrongCountKind where
+  | flat (k : Leap.Statement.PureFlatMapKind)
+  | cache (k : PageRecordKind)
+
+abbrev ArcStrongCountKind.Value : ArcStrongCountKind → Type
+  | .flat k => k.Val
+  | .cache k => storage.page_cache.Cache k.Elem
+
 inductive Site where
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
@@ -84,6 +94,8 @@ inductive Site where
   | atomicUpdate
   | atomicBoolLoad
   | localKeyGet
+  | arcStrongCount (k : ArcStrongCountKind)
+  | arcPtrEqImage
 
 def Arg : Site → Type
   | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
@@ -124,6 +136,8 @@ def Arg : Site → Type
   | .atomicUpdate => core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) × core.sync.atomic.Ordering × core.sync.atomic.Ordering × parse.transaction.next_checkpoint.closure
   | .atomicBoolLoad => core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) × core.sync.atomic.Ordering
   | .localKeyGet => std.thread.local.LocalKey (core.cell.Cell limits.Limits)
+  | .arcStrongCount k => alloc.sync.Arc k.Value
+  | .arcPtrEqImage => alloc.sync.Arc flat.Image × alloc.sync.Arc flat.Image
 
 def Reply : Site → Type
   | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
@@ -164,6 +178,8 @@ def Reply : Site → Type
   | .atomicUpdate => core.result.Result Std.U64 Std.U64
   | .atomicBoolLoad => Bool
   | .localKeyGet => limits.Limits
+  | .arcStrongCount _ => Std.Usize
+  | .arcPtrEqImage => Bool
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -206,5 +222,7 @@ def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.
   | .atomicUpdate, (a, set, fetch, f) => core.sync.atomic.AtomicU64Align8U64.fetch_update parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f
   | .atomicBoolLoad, (a, o) => core.sync.atomic.AtomicBoolAlign1U8.load a o
   | .localKeyGet, k => std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k
+  | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a
+  | .arcPtrEqImage, (a, b) => alloc.sync.Arc.ptr_eq (T := flat.Image) alloc.alloc.Global a b
 
 end Leap.Host.Generated

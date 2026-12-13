@@ -287,6 +287,8 @@ import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.WorkerVerdictPhysP
 import Layered.Stateful.WorkerPhysWiringP
+import Layered.Stateful.QueryQuoteSoundP
+import Layered.Stateful.QueryLoopP
 import Layered.Stateful.ModuleOpenImport
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.EvalPollSimChecker
@@ -294,7 +296,9 @@ import Layered.Stateful.EvalPollSimSubst
 import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Stateful.EvalPollSimTelescope
 import Layered.Stateful.EvalPollSimTermFrame
+import Layered.Stateful.EvalPollSimCancel
 import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimArbitrary
 
 /-!
 # Layered Verification Root Target

@@ -1250,7 +1250,7 @@ theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.D
     (workerException_bindersP quote)
 
 
-private noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
+noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
     Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
   core.result.Result.casesOn r
     (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>

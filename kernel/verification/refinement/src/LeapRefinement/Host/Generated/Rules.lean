@@ -124,6 +124,12 @@ def atomicBoolLoad  : ∀ a o, BodyImplementation Leap.Host.Generated.sourceCall
 def localKeyGet  (k : Arg Site.localKeyGet) : BodyImplementation Leap.Host.Generated.sourceCall (std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k) :=
   BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.localKeyGet k
 
+def arcStrongCount (k : ArcStrongCountKind) (a : Arg (Site.arcStrongCount k)) : BodyImplementation Leap.Host.Generated.sourceCall (alloc.sync.Arc.strong_count alloc.alloc.Global a) :=
+  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) (Site.arcStrongCount k) a
+
+def arcPtrEqImage  : ∀ a b, BodyImplementation Leap.Host.Generated.sourceCall (alloc.sync.Arc.ptr_eq (T := flat.Image) alloc.alloc.Global a b) :=
+  fun a b => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.arcPtrEqImage (a, b)
+
 end Leap.Host.Generated.Rule
 
 check_host_rules Generated within @id Leap.Host.Generated.Site

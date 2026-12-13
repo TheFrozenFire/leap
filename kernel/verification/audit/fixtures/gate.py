@@ -22,6 +22,8 @@ AT = "audit/ReleaseAudit/TransferImports.lean:8:0"
 
 def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", extra=""):
     lines = [f"info: {AT}: Checked 9 refinement theorems against the library axiom boundary.",
+             "info: audit/ReleaseAudit/Statement.lean:22:0: Checked the semantic contracts of 1 registered exports.",
+             "info: audit/ReleaseAudit/DagStatement.lean:20:0: Checked the semantic contracts of 1 registered exports.",
              "info: audit/ReleaseAudit/Claims.lean:94:0: Checked the semantic contracts of 5 registered exports.",
              *(f"info: {AT}: {n} reaches sorryAx" for n in open_names),
              f"info: x.lean:1:0: 'A.first' depends on axioms: [{axioms}]",
@@ -48,7 +50,7 @@ IMPORTS = ("missing build output: ReleaseAudit\nmissing build output: ReleaseAud
 BASELINE = {
     "default": (1, BUILD), "extra": (1, BUILD), "endwalk": (0, "UNREACHED_SORRIES\t1\n", ""),
     "othersite": (0, "HEAD\tx\nSUMMARY\tstatements_by_source\t1\n", ""), "inventory": (1, INVENTORY, ""),
-    "obligations": (0, "HEAD\tx\nSUMMARY\tsources_with_unresolved_shapes\t0\n", ""), "imports": (1, IMPORTS), "fixtures": (0, "ok\n"), "leanchecker": [],
+    "obligations": (0, "HEAD\tx\nSUMMARY\tsources_with_unresolved_shapes\t0\n", ""), "imports": (1, IMPORTS), "fixtures": (0, "ok\n"), "replaycontrol": (0, "ok\n"), "leanchecker": [],
 }
 
 STANDIN = """#!{python}
@@ -65,12 +67,19 @@ if name == "lake":
     if args[:1] == ["build"]: emit("default" if len(args) == 1 else "extra")
     if args[:3] == ["env", "lean", "--version"]: print("Lean (version 4.36.0)"); sys.exit(0)
     if args[:3] == ["env", "lean", "scripts/end_walk.lean"]: emit("endwalk")
-    if args[:2] == ["env", "leanchecker"]:
+    if args[:3] == ["env", "lean", "../audit/replay.lean"]:
+        module = os.environ["REPLAY_MODULE"]
         if "tamper" in s:
             path, text = s["tamper"]
             target = os.path.join(os.environ["GATE_OUT"], path)
             open(target, "a").write(text) if text else os.remove(target)
-        sys.exit(1 if args[2] in s["leanchecker"] else 0)
+        if module in s["leanchecker"]: sys.exit(1)
+        print("leanchecker-olean /toolchain/lib/lean/LeanChecker.olean")
+        if module in s.get("nomarker", []): sys.exit(0)
+        print("replayed " + module)
+        if module in s.get("notlast", []): print("trailing output")
+        sys.exit(0)
+    if args[:2] == ["env", "python3"] and "fixtures/replay.py" in " ".join(args): emit("replaycontrol")
     if args[:2] == ["env", "python3"]: emit("fixtures")
 if name == "python3":
     joined = " ".join(args)
@@ -138,6 +147,15 @@ def stale_stamp(work):
                    check=True)
 
 
+def touch(path):
+    def edit(work):
+        f = work / "kernel/verification/refinement" / path
+        f.write_text(f.read_text() + "\n-- touched\n")
+        subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "t"],
+                       check=True)
+    return edit
+
+
 def dirty(work):
     (work / "kernel/verification/refinement/lakefile.toml").write_text(
         (work / "kernel/verification/refinement/lakefile.toml").read_text() + "\n")
@@ -161,7 +179,14 @@ run("counts differ between builds", {"extra": (1, BUILD.replace("2 refinement th
     ["open-names"])
 run("new axiom on a continuation line", {"default": (1, build_log(axioms="propext,\n Classical.choice,\n Foo.ax"))},
     ["axioms-new"])
-run("missing audit lines", {"extra": (1, BUILD.replace("registered exports", "exports"))}, ["extra-audit-lines"])
+run("missing boundary line", {"extra": (1, BUILD.replace("against the library axiom boundary", "against"))},
+    ["extra-audit-lines"])
+run("missing DAG export check", {"default": (1, "\n".join(l for l in BUILD.split("\n") if "DagStatement" not in l))},
+    ["default-exports:DagStatement"])
+run("claims count changed", {"extra": (1, BUILD.replace("of 5 registered", "of 4 registered"))}, ["extra-exports:Claims"])
+run("DAG export check twice", {"extra": (1, BUILD + [l for l in BUILD.split("\n") if "DagStatement" in l][0] + "\n")},
+    ["extra-exports:DagStatement"])
+run("DAG replay failure", {"leanchecker": ["ReleaseAudit.DagStatement"]}, ["replay:ReleaseAudit.DagStatement"])
 run("new audit warning", {"default": (1, build_log(extra="warning: audit/R.lean:1:0: something new"))}, ["warnings"])
 run("unused variable", {"default": (1, build_log(extra="warning: layered/M.lean:1:0: unused variable `h`"))},
     ["warnings"])
@@ -172,7 +197,7 @@ run("obligations header only", {"obligations": (0, "HEAD\tx\n", "")}, ["obligati
 run("unreached module after the build", {"imports": (1, "unreached without exclusion: Layered.X\n" + IMPORTS)},
     ["imports"])
 run("fixture failure", {"fixtures": (1, "boom\n")}, ["fixtures"])
-run("replay failure", {"leanchecker": ["ReleaseAudit.Claims"]}, ["leanchecker:ReleaseAudit.Claims"])
+run("replay failure", {"leanchecker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])
 run("stale stamp", {}, ["prebuild", "stamp"], tree=stale_stamp)
 run("positive count after a clean round", {"prev_imports": COMPLETE}, ["imports"])
 run("inventory exit 1 with nothing open", {"inventory": (1, inventory(missing=0), "")}, ["inventory"])
@@ -188,4 +213,12 @@ run("imports log extended after its check", {"tamper": ["imports.log", "missing 
 run("imports log removed after its check", {"tamper": ["imports.log", ""]}, ["verdict:imports"])
 run("imports exit rewritten after its check", {"tamper": ["status", "imports-exit=0\n"]},
     ["verdict:imports", "status:imports"])
+run("changed import-only root replays", {}, None, tree=touch("layered/Layered.lean"))
+run("import-only root replay failure", {"leanchecker": ["Layered"]}, ["replay:Layered"],
+    tree=touch("layered/Layered.lean"))
+run("replay exits 0 without its marker", {"nomarker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])
+run("replay marker not last", {"notlast": ["ReleaseAudit.Statement"]}, ["replay:ReleaseAudit.Statement"])
+run("replay control failure", {"replaycontrol": (1, "Bad: exit 0, UNEXPECTED\n")}, ["replay-control"])
+run("changed module replay failure", {"leanchecker": ["Layered.Check.NdjsonTables"]},
+    ["replay:Layered.Check.NdjsonTables"], tree=touch("layered/Layered/Check/NdjsonTables.lean"))
 run("dirty tree", {}, ["dirty-tree-before", "dirty-tree-after"], tree=dirty)

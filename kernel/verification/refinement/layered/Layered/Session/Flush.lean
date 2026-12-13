@@ -139,13 +139,6 @@ theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b
     (hback : TermsFlatBasesKept a.t b.t) : SettleFrame a b := by
   sorry
 
-/-- Retiring the batch's environment snapshot is a settlement step. -/
-theorem release_batch_frame {a b : parse.Input} {batch : parse.Batch}
-    (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
-    (hnt : FlushNameTablesOK a.env) (h : parse.Input.release_batch a batch = Result.ok b) :
-    SettleFrame a b ∧ FlushNameTablesOK b.env := by
-  sorry
-
 /-- Rechecking a reordered batch on a forked copy of the frozen terms is a settlement step. -/
 theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.Batch} {seen : Slice Bool}
     {before : Usize} {o : Option (error_ast.Error error.Diagnostic)}
