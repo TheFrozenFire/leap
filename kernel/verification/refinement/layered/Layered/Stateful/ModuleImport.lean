@@ -12833,14 +12833,20 @@ abbrev replayCacheData (input : parse.Input) :=
     input.names, input.levels, input.exprs, input.dependencies)
 
 private def ReplayCacheFrame (before after : parse.Input) : Prop :=
-  replayCacheData after = replayCacheData before ∧ ContextProgress after before
+  replayCacheData after = replayCacheData before ∧ ContextProgress after before ∧
+    (before.string_package = true → after.string_package = true)
+
+private theorem ReplayCacheFrame.of_eq {before after : parse.Input}
+    (data : replayCacheData after = replayCacheData before) (progress : ContextProgress after before)
+    (flag : after.string_package = before.string_package) : ReplayCacheFrame before after :=
+  ⟨data, progress, fun checked => flag.trans checked⟩
 
 private theorem ReplayCacheFrame.refl (s : parse.Input) : ReplayCacheFrame s s :=
-  ⟨rfl, .refl _⟩
+  .of_eq rfl (.refl _) rfl
 
 private theorem ReplayCacheFrame.trans {before mid after : parse.Input}
     (first : ReplayCacheFrame before mid) (last : ReplayCacheFrame mid after) : ReplayCacheFrame before after :=
-  ⟨last.1.trans first.1, last.2.trans first.2⟩
+  ⟨last.1.trans first.1, last.2.1.trans first.2.1, fun checked => last.2.2 (first.2.2 checked)⟩
 
 private def ReplayRollbackFrame (before after : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop :=
   ArenasExtend before after ∧ after.transaction = before.transaction ∧
@@ -12938,7 +12944,7 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
     exact ⟨old.lengths, old.closures, old.names, old.parents, old.identities,
       read, old.blocks, old.active⟩
   have chain := extendCheckpointChain prior.viewChain savedPrefix
-  have data : ReplayCacheFrame s s' := ⟨by rw [shape], progress⟩
+  have data : ReplayCacheFrame s s' := .of_eq (by rw [shape]) progress (congrArg (·.string_package) shape)
   rw [shape] at data ⊢
   refine ⟨rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, data⟩
   · rw [viewShape]
@@ -13180,13 +13186,14 @@ private def ReplayMutualInvariant (start live : parse.Input) (k : Model.KM) (g :
 private theorem ReplayMutualInvariant.of_fields {start input output : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (prior : ReplayMutualInvariant start input k g ctr) (fields : RepFieldsEq input output)
+    (stringProgress : input.string_package = true → output.string_package = true)
     (hrootView : output.root_view = input.root_view) :
     ReplayMutualInvariant start output k g ctr := by
   obtain ⟨marks, tables, written, views, rec, verdicts, data⟩ := prior
   exact ⟨replayMarks_fields marks fields hrootView, fields.env.symm ▸ tables, (congrArg (·.written) fields.env).trans written,
     fields.views.trans views, fields.recording_deps.trans rec, fields.base_verdicts.trans verdicts,
     data.trans ⟨by simp only [replayCacheData, fields.package_verdicts, fields.stores, fields.fingerprints,
-      fields.names, fields.levels, fields.exprs, fields.dependencies], .of_eq fields.context fields.generations⟩⟩
+      fields.names, fields.levels, fields.exprs, fields.dependencies], .of_eq fields.context fields.generations, stringProgress⟩⟩
 
 private theorem ReplayMutualInvariant.insert {start input output : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {status : BlockVerdict}
@@ -13209,7 +13216,7 @@ private theorem ReplayMutualInvariant.insert {start input output : parse.Input}
       (env_insert_journaled marks.journaled inserted),
     tables.congr names named keys intern, (replayInsertWritten inserted).1.mpr written,
     (congrArg (·.views) shape).trans views, (congrArg (·.recording_deps) shape).trans rec,
-    (congrArg (·.base_verdicts) shape).trans verdicts, data.trans ⟨by rw [shape], progress⟩⟩
+    (congrArg (·.base_verdicts) shape).trans verdicts, data.trans (.of_eq (by rw [shape]) progress (congrArg (·.string_package) shape))⟩
 
 private theorem replayMutualInsert {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -13231,15 +13238,16 @@ private theorem replayMutualInsert {start : parse.Input} {k : Model.KM} {g : Rep
     | Ok done =>
       cases done
       simp only [lift, bind_ok] at call
-      exact ih rest _ result (kept.of_fields (.of_count (next.count.wrapping_add 1#usize)) rfl) call
+      exact ih rest _ result (kept.of_fields (.of_count (next.count.wrapping_add 1#usize)) id rfl) call
 
 private theorem ReplayMutualInvariant.checkExpr {start input output : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {root : U32}
     {params : Slice U32} {scope : Slice (U32 × Usize)} {rejectsUnsafe : Bool} {status : BlockVerdict}
     (prior : ReplayMutualInvariant start input k g ctr)
     (call : input.check_uninterpreted_expr root params scope rejectsUnsafe = .ok (status, output)) :
-    ReplayMutualInvariant start output k g ctr :=
-  prior.of_fields (check_uninterpreted_expr_repStep prior.2.1 call).fields (check_uninterpreted_expr_rootView call)
+    ReplayMutualInvariant start output k g ctr := by
+  have step := check_uninterpreted_expr_repStep prior.2.1 call
+  exact prior.of_fields step.fields step.strPkgMono (check_uninterpreted_expr_rootView call)
 
 private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {defs : alloc.vec.Vec (env.Decl × U32)} {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -13401,7 +13409,8 @@ private theorem ReplayQuotientFrame.rollback {s s' : parse.Input} {k : Model.KM}
   have cached := replayCaches_store caches frame.growth frame.shape (replayRowsKept packed frame.packed fun _ _ h => h) journals.2.1
   exact ⟨frame.growth, congrArg (·.transaction) frame.shape, congrArg (·.views.native_modules) frame.shape,
     congrArg (·.views.native_indices) frame.shape, rows, frame.packed, { marked with model := { marked.model with } }, cached,
-    ⟨by rw [frame.shape], .of_eq (congrArg (·.context) frame.shape) (congrArg (·.generations) frame.shape)⟩⟩
+    .of_eq (by rw [frame.shape]) (.of_eq (congrArg (·.context) frame.shape) (congrArg (·.generations) frame.shape))
+      (congrArg (·.string_package) frame.shape)⟩
 
 private theorem replayQuotientMarks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : env.Decl} {display : U32} {status : BlockVerdict} {rows : U32 → Option env.Decl}
@@ -13452,7 +13461,7 @@ private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
       have packed := before.store_congr env terms owners (congrArg (·.dependencies) unchanged)
       obtain ⟨tx, mn, ni, latter, check⟩ :=
         replayInsert_marks marks caches before packed grow (fun _ _ h => h) inserted
-      exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check, ⟨by rw [unchanged], insertProgress⟩⟩
+      exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check, .of_eq (by rw [unchanged]) insertProgress (congrArg (·.string_package) unchanged)⟩
     | Ok admitted =>
       cases admitted
       simp only [lift, bind_ok] at call
@@ -13481,7 +13490,7 @@ private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
         packedDeclOfUnchanged ((congrArg (·.names) envKept).trans names) (termsKept.trans terms)
           (rowOK d (fromRest mem))) call
       exact tail.prepend (grow.trans grow') (tx'.trans tx) (mn'.trans mn) (ni'.trans ni)
-        (ReplayCacheFrame.trans ⟨by rw [unchanged], insertProgress⟩ data)
+        (ReplayCacheFrame.trans (.of_eq (by rw [unchanged]) insertProgress (congrArg (·.string_package) unchanged)) data)
 
 
 private theorem replayRegisterRechecked {br : parse.artifact.decls.BlockReader}
@@ -14180,7 +14189,7 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
     change out = afterTables at tables
     subst out
     exact ⟨growTables, txTables, modulesTables, indicesTables, g.rows, packedTables, marksTables,
-      cachesTables, ⟨by rw [tablesShape], tableProgress⟩⟩
+      cachesTables, .of_eq (by rw [tablesShape]) tableProgress (congrArg (·.string_package) tablesShape)⟩
   | Ok done =>
     cases done
     obtain ⟨directoryVerdict, afterDirectory, dirTail, dirRows, readDirectory, directory⟩ := tables
@@ -14217,7 +14226,7 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
     have modules := modulesDirectory.trans modulesTables
     have indices := indicesDirectory.trans indicesTables
     have data : ReplayCacheFrame s afterDirectory :=
-      ⟨by rw [coreDirectory, tablesShape], directoryShape.context.trans tableProgress⟩
+      .of_eq (by rw [coreDirectory, tablesShape]) (directoryShape.context.trans tableProgress) (by rw [coreDirectory, tablesShape])
     cases directoryVerdict with
     | Err err =>
       change out = afterDirectory at directory
@@ -14249,7 +14258,8 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
       have modules := modulesTerms.trans modules
       have indices := indicesTerms.trans indices
       have data := data.trans (show ReplayCacheFrame afterDirectory afterTerms from
-        ⟨by rw [termShape], .of_eq (congrArg (·.context) termShape) (congrArg (·.generations) termShape)⟩)
+        .of_eq (by rw [termShape]) (.of_eq (congrArg (·.context) termShape) (congrArg (·.generations) termShape))
+          (congrArg (·.string_package) termShape))
       cases termVerdict with
       | Err err =>
         change out = afterTerms at terms
@@ -14407,7 +14417,8 @@ theorem import_replay_success_frame {s s' : parse.Input} {k₀ k : Model.KM} {g 
     s'.views.native_modules = s.views.native_modules ∧
     s'.views.native_indices = s.views.native_indices ∧
     ∃ rows', RepPacked s' rows' ∧ RepMarksM s' k { g with rows := rows' } ctr ∧ RepCachesFailed s' ∧
-      replayCacheData s' = replayCacheData s ∧ ContextProgress s' s := by
+      replayCacheData s' = replayCacheData s ∧ ContextProgress s' s ∧
+      (s.string_package = true → s'.string_package = true) := by
   have active : g.marks ≠ [] := by
     intro empty
     have length := hrep.marks.model.lenEq
@@ -14417,7 +14428,7 @@ theorem import_replay_success_frame {s s' : parse.Input} {k₀ k : Model.KM} {g 
     replay_success_physical_frame hrep (fun read mapped => replayImportedBounds hrep.views read mapped)
       (fun packed marks caches bounds sizes call => replayBlocksRollback packed marks caches bounds active sizes call)
       hcall
-  exact ⟨grow, tx, mn, ni, rows, packed, marks, caches, data.1, data.2⟩
+  exact ⟨grow, tx, mn, ni, rows, packed, marks, caches, data.1, data.2.1, data.2.2⟩
 
 section
 open Leap.Host Leap.Host.PureRun Leap.Refinement.Fixpoint
@@ -14653,9 +14664,10 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
               modulesTerms.trans ((congrArg (·.views.native_modules) dirShape.shape).trans modulesTables),
               indicesTerms.trans ((congrArg (·.views.native_indices) dirShape.shape).trans indicesTables),
               g.rows, packedTerms, marksTerms, cachesTerms,
-              ⟨by rw [termShape, dirShape.shape, tablesShape],
-                (ContextProgress.of_eq (congrArg (·.context) termShape) (congrArg (·.generations) termShape)).trans
-                  (dirShape.context.trans (.of_eq (congrArg (·.context) tablesShape) (congrArg (·.generations) tablesShape)))⟩⟩
+              .of_eq (by rw [termShape, dirShape.shape, tablesShape])
+                ((ContextProgress.of_eq (congrArg (·.context) termShape) (congrArg (·.generations) termShape)).trans
+                  (dirShape.context.trans (.of_eq (congrArg (·.context) tablesShape) (congrArg (·.generations) tablesShape))))
+                (by rw [termShape, dirShape.shape, tablesShape])⟩
           have dirIdentities : afterDir.views.identities = afterTables.views.identities :=
             congrArg (·.views.identities) dirShape.shape
           have identities : FlatBaseOK GetKind.OptionArcStr.kind.record afterTerms.views.identities := by

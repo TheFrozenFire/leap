@@ -2337,7 +2337,9 @@ private theorem import_replay_close_backing
       parse.views.Input.declaration_identity replayed key = .ok (some id))
     (declared : ∀ key, Declared opened key → Declared replayed key)
     (spellings : ∀ nm, Spelled opened.env nm → Spelled replayed.env nm)
-    (progress : ContextProgress replayed opened) (idle : replayed.jobs.val = []) (complete : replayed.clique = none) :
+    (progress : ContextProgress replayed opened)
+    (keepString : opened.string_package = true → replayed.string_package = true)
+    (idle : replayed.jobs.val = []) (complete : replayed.clique = none) :
     RepCaches replayed { g with rows := after } := by
   have keptRows : RowsKept opened.env replayed.env := by
     intro key raw read
@@ -2349,21 +2351,27 @@ private theorem import_replay_close_backing
       (.of_extends growth.2.2.2.2.2) (.of_extends growth.2.2.2.2.1) keptRows
   have stores : replayed.stores = opened.stores := congrArg (·.2.1) data
   have deps : replayed.dependencies = opened.dependencies := congrArg (·.2.2.2.2.2.2) data
+  have oldMark (u : U32) (read : DepMarked replayed u) : DepMarked opened u := by
+    simpa only [DepMarked, rollback.constant.1, rep.caches.constant.1,
+      Bool.false_eq_true, ↓reduceIte, deps] using read
+  have oldClosed := rep.caches.entry.1.2.2
   have literalMemo root nm (marked : DepMarked replayed root)
       (literal : LiteralAt (termCell replayed.t.scope) root nm) : Spelled replayed.env nm := by
     let oldFlag := { replayed with string_package := opened.string_package }
-    have marks (u : U32) (read : DepMarked oldFlag u) : DepMarked opened u := by
-      change DepMarked replayed u at read
-      simpa only [DepMarked, rollback.constant.1, rep.caches.constant.1,
-        Bool.false_eq_true, ↓reduceIte, deps] using read
     have preserved : LiteralAdmission oldFlag :=
-      LiteralAdmission.grow_cells rep.packed.terms.phys.store rep.caches.entry.1.2.2
-        rep.caches.literals growth.2.2.1 marks rfl (fun nm _ => spellings nm)
+      LiteralAdmission.grow_cells rep.packed.terms.phys.store oldClosed
+        rep.caches.literals growth.2.2.1 oldMark rfl (fun nm _ => spellings nm)
     exact preserved.memo root nm marked literal
+  have stringMemo e x (marked : DepMarked replayed e)
+      (cell : termCell replayed.t.scope e.val = some (.Str x)) : replayed.string_package = true := by
+    have before := oldMark e marked
+    obtain ⟨node, earlier⟩ := oldClosed.present before
+    have same := Option.some.inj ((growth.2.2.1.cells _ _ earlier).symm.trans cell)
+    exact keepString (rep.caches.stringPackageSafe.2 e x before (same ▸ earlier))
   refine {
     baseHolder := rollback.baseHolder
     constant := rollback.constant
-    cached := ?_
+    cached := ?cached
     packageHolder := by
       have verdicts : replayed.package_verdicts = opened.package_verdicts := congrArg Prod.fst data
       rw [verdicts]
@@ -2423,9 +2431,9 @@ private theorem import_replay_close_backing
         simp only [DepClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
         simp only [DepClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
         exact closed.mono_declared fun _ h => h
-    literals := ⟨?_, literalMemo⟩
-    stringPackageSafe := ?_
-    declsClosed := ?_
+    literals := ⟨?cachedLiterals, literalMemo⟩
+    stringPackageSafe := ⟨?stringPackageSafe, stringMemo⟩
+    declsClosed := ?declsClosed
     fingerprints := by
       have fingerprints : replayed.fingerprints = opened.fingerprints := congrArg (·.2.2.1) data
       rw [fingerprints]
@@ -2558,7 +2566,7 @@ theorem import_realizes
   let postGhost : RepGhost :=
     ⟨unmaskedRows run.replayed.views.partial_definitions.val replayRows,
       g.marks.map EnterViewProof.clearMarkDeps⟩
-  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData, contextProgress⟩ :=
+  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData, contextProgress, keepString⟩ :=
     import_replay_success_frame openedRep openedInv replaySource
   have rollbackRowEq : rollbackRows = replayRows := by
     funext h
@@ -2634,7 +2642,7 @@ theorem import_realizes
   obtain ⟨views, oldIdentity, oldDeclared, oldSpellings⟩ := import_replay_close_views call openedInv openedRep
     growReplay packed installedOpen coverage copySource candidates quotientNames root kept origins installedNoCopy
   have caches := import_replay_close_backing call openedInv openedRep growReplay packed live
-    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress idle noClique
+    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString idle noClique
   let kClosed : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ installed
     marks := importMark k .modOuter :: k.marks }
@@ -3090,7 +3098,7 @@ theorem import_module_artifact_sim
         obtain ⟨replaySource, localFlat⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, packed, marks, caches, _, _⟩ :=
+        obtain ⟨_, _, _, _, _, packed, marks, caches, _, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨_, growth, quot, step, restored⟩ :=
@@ -3112,7 +3120,7 @@ theorem import_module_artifact_sim
         have replaySource := (import_replay_success_src openRep _ _ _ _
           (SimpleReplies.allLegal replayLegal) replayRun.truncate).1
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, _, marks, _, _, _⟩ :=
+        obtain ⟨_, _, _, _, _, _, marks, _, _, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨owner, parent, inactiveMark⟩ :=
