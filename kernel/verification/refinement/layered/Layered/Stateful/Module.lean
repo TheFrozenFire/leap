@@ -11019,7 +11019,7 @@ theorem str_name_packed {s : parse.Input} {ev : env.Environment} {rows : U32 →
     (hutf : ∃ str, strToUTF8? part = some str)
     (run : env.Environment.str_name s.env pre part = Result.ok (n, ev)) :
     ArenasExtend s { s with env := ev } ∧ RepPacked { s with env := ev } rows := by
-  obtain ⟨buf, buf', hin⟩ := str_name_intern_local prior.compactNone run
+  obtain ⟨buf, buf', hin⟩ := str_name_intern prior.compactNone run
   have hpre : pre.val < arenaLen s.env.name_keys := by
     rcases intern_name_old_or_display prior.keys.keys.tables hin with old | ⟨_, read⟩
     · exact (prior.keys.keys.strParent _ _ _ old).trans (cell_lt_len prior.keys.keys.tables.2.1 old)
@@ -11126,7 +11126,7 @@ theorem decoderNameSteps_backing {entry after : env.Environment}
   | str previous read call ih =>
     intro hc
     obtain ⟨hc₁, hd₁, hnb₁, hkb₁, hmf₁, hif₁⟩ := ih hc
-    obtain ⟨buf, buf', hin⟩ := str_name_intern_local hc₁ call
+    obtain ⟨buf, buf', hin⟩ := str_name_intern hc₁ call
     obtain ⟨_, _, _, _, _, _, _, rfl, _, _, hnb, _, hkb, hmf, hif, _⟩ :=
       intern_name_in_frame (by intro eq; cases eq) hin
     exact ⟨str_name_compact hc₁ call, hd₁, hnb.trans hnb₁, hkb.trans hkb₁,
@@ -11622,7 +11622,7 @@ private theorem decoderNameSteps_facts {before after : env.Environment} {snaps :
   | @str entry mid after parent key part previous read call ih =>
     obtain ⟨midKeys, midCompact, midJournal, written, prevGrow, prevKeep⟩ :=
       ih keys compact journal
-    obtain ⟨buf, buf', hin⟩ := str_name_intern_local midCompact call
+    obtain ⟨buf, buf', hin⟩ := str_name_intern midCompact call
     have hpre : parent.val < arenaLen mid.name_keys := by
       rcases intern_name_old_or_display midKeys.tables hin with old | ⟨_, read'⟩
       · exact (midKeys.strParent _ _ _ old).trans (midKeys.tables.2.1.some_lt old)

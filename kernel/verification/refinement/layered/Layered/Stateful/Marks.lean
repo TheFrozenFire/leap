@@ -526,7 +526,7 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   · intro n d hd hpart
     rw [hdecl] at hd
     exact hr.partialShape n d hd hpart
-  · exact (input_str_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
+  · exact (input_str_name_sound hp.keys.tables hp.compactNone hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `num_name` preserves `RepPhysFailed`/`RepPhys` and establishes `DenotesName` for `.num`. -/
 theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -577,7 +577,7 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   · intro n d hd hpart
     rw [hdecl] at hd
     exact hr.partialShape n d hd hpart
-  · exact (input_num_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
+  · exact (input_num_name_sound hp.keys.tables hp.compactNone hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `level` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
