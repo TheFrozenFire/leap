@@ -8620,12 +8620,12 @@ theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hstage : BlockStagePhys s₀ k g ctr ds s checks)
     (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (hres : res.val < arenaLen s.t.u.levels)
+    (_hres : res.val < arenaLen s.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
       BlockStagePhys s₀ k g ctr ds s' checks := by
   obtain ⟨shape, grow, back, core, frame⟩ :=
-    check_zero_rank_core_frame hstage.phys.storeCore hnst hnd hres hcall
+    check_zero_rank_core_frame hstage.phys.storeCore hnst hnd hcall
   have phys := hstage.phys.of_core_frame core frame
   have sameNames : s'.env.names = s.env.names := by rw [shape]
   have len := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed

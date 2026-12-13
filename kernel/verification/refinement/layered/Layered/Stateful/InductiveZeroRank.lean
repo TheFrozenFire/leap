@@ -930,7 +930,7 @@ theorem check_zero_rank_core_frame {s s' : parse.Input} {rows : U32 → Option e
     {nst : inductive.Nested} {res : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepStoreCore s rows) (hnst : NestedTermsWF nst s.t)
-    (hnd : (nst.mapping.val.map Prod.fst).Nodup) (_hres : res.val < arenaLen s.t.u.levels)
+    (hnd : (nst.mapping.val.map Prod.fst).Nodup)
     (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
     RepStoreCore s' rows ∧ BlockPackedFrame s s' := by
