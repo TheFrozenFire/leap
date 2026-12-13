@@ -450,10 +450,10 @@ def pureOp (k : cutSignature.Site) (a : cutSignature.Arg k) : Body pureSignature
   Body.read k a
 
 theorem pagesIsShared_rule_ArrayU322 (p : cutSignature.Arg (PureSite.pagesIsShared .ArrayU322)) :
-    (Rule.pagesIsShared .ArrayU322 p).body = Body.read (PureSite.pagesIsShared .ArrayU322) p := rfl
+    (Rule.pagesIsShared .ArrayU322 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArrayU322) p := rfl
 
 theorem pagesIsShared_pure_ArrayU322 (p : cutSignature.Arg (PureSite.pagesIsShared .ArrayU322)) :
-    pureOp (PureSite.pagesIsShared .ArrayU322) p = Body.read (PureSite.pagesIsShared .ArrayU322) p := rfl
+    pureOp (PureSite.pagesIsShared .ArrayU322) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArrayU322) p := rfl
 
 theorem pagesIsShared_fine_ArrayU322 (p : cutSignature.Arg (PureSite.pagesIsShared .ArrayU322)) :
     fineOp (PureSite.pagesIsShared .ArrayU322) p =
@@ -461,10 +461,10 @@ theorem pagesIsShared_fine_ArrayU322 (p : cutSignature.Arg (PureSite.pagesIsShar
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairArcStrU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairArcStrU32)) :
-    (Rule.pagesIsShared .PairArcStrU32 p).body = Body.read (PureSite.pagesIsShared .PairArcStrU32) p := rfl
+    (Rule.pagesIsShared .PairArcStrU32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairArcStrU32) p := rfl
 
 theorem pagesIsShared_pure_PairArcStrU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairArcStrU32)) :
-    pureOp (PureSite.pagesIsShared .PairArcStrU32) p = Body.read (PureSite.pagesIsShared .PairArcStrU32) p := rfl
+    pureOp (PureSite.pagesIsShared .PairArcStrU32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairArcStrU32) p := rfl
 
 theorem pagesIsShared_fine_PairArcStrU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairArcStrU32)) :
     fineOp (PureSite.pagesIsShared .PairArcStrU32) p =
@@ -472,10 +472,10 @@ theorem pagesIsShared_fine_PairArcStrU32 (p : cutSignature.Arg (PureSite.pagesIs
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairNameKeyU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairNameKeyU32)) :
-    (Rule.pagesIsShared .PairNameKeyU32 p).body = Body.read (PureSite.pagesIsShared .PairNameKeyU32) p := rfl
+    (Rule.pagesIsShared .PairNameKeyU32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairNameKeyU32) p := rfl
 
 theorem pagesIsShared_pure_PairNameKeyU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairNameKeyU32)) :
-    pureOp (PureSite.pagesIsShared .PairNameKeyU32) p = Body.read (PureSite.pagesIsShared .PairNameKeyU32) p := rfl
+    pureOp (PureSite.pagesIsShared .PairNameKeyU32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairNameKeyU32) p := rfl
 
 theorem pagesIsShared_fine_PairNameKeyU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairNameKeyU32)) :
     fineOp (PureSite.pagesIsShared .PairNameKeyU32) p =
@@ -483,10 +483,10 @@ theorem pagesIsShared_fine_PairNameKeyU32 (p : cutSignature.Arg (PureSite.pagesI
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairU32ArcDecl (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcDecl)) :
-    (Rule.pagesIsShared .PairU32ArcDecl p).body = Body.read (PureSite.pagesIsShared .PairU32ArcDecl) p := rfl
+    (Rule.pagesIsShared .PairU32ArcDecl p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcDecl) p := rfl
 
 theorem pagesIsShared_pure_PairU32ArcDecl (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcDecl)) :
-    pureOp (PureSite.pagesIsShared .PairU32ArcDecl) p = Body.read (PureSite.pagesIsShared .PairU32ArcDecl) p := rfl
+    pureOp (PureSite.pagesIsShared .PairU32ArcDecl) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcDecl) p := rfl
 
 theorem pagesIsShared_fine_PairU32ArcDecl (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcDecl)) :
     fineOp (PureSite.pagesIsShared .PairU32ArcDecl) p =
@@ -494,10 +494,10 @@ theorem pagesIsShared_fine_PairU32ArcDecl (p : cutSignature.Arg (PureSite.pagesI
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairU32ArcInstalled (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcInstalled)) :
-    (Rule.pagesIsShared .PairU32ArcInstalled p).body = Body.read (PureSite.pagesIsShared .PairU32ArcInstalled) p := rfl
+    (Rule.pagesIsShared .PairU32ArcInstalled p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcInstalled) p := rfl
 
 theorem pagesIsShared_pure_PairU32ArcInstalled (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcInstalled)) :
-    pureOp (PureSite.pagesIsShared .PairU32ArcInstalled) p = Body.read (PureSite.pagesIsShared .PairU32ArcInstalled) p := rfl
+    pureOp (PureSite.pagesIsShared .PairU32ArcInstalled) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcInstalled) p := rfl
 
 theorem pagesIsShared_fine_PairU32ArcInstalled (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcInstalled)) :
     fineOp (PureSite.pagesIsShared .PairU32ArcInstalled) p =
@@ -505,10 +505,10 @@ theorem pagesIsShared_fine_PairU32ArcInstalled (p : cutSignature.Arg (PureSite.p
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairU32ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcStr)) :
-    (Rule.pagesIsShared .PairU32ArcStr p).body = Body.read (PureSite.pagesIsShared .PairU32ArcStr) p := rfl
+    (Rule.pagesIsShared .PairU32ArcStr p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcStr) p := rfl
 
 theorem pagesIsShared_pure_PairU32ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcStr)) :
-    pureOp (PureSite.pagesIsShared .PairU32ArcStr) p = Body.read (PureSite.pagesIsShared .PairU32ArcStr) p := rfl
+    pureOp (PureSite.pagesIsShared .PairU32ArcStr) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32ArcStr) p := rfl
 
 theorem pagesIsShared_fine_PairU32ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32ArcStr)) :
     fineOp (PureSite.pagesIsShared .PairU32ArcStr) p =
@@ -516,10 +516,10 @@ theorem pagesIsShared_fine_PairU32ArcStr (p : cutSignature.Arg (PureSite.pagesIs
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairU32U32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32U32)) :
-    (Rule.pagesIsShared .PairU32U32 p).body = Body.read (PureSite.pagesIsShared .PairU32U32) p := rfl
+    (Rule.pagesIsShared .PairU32U32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32U32) p := rfl
 
 theorem pagesIsShared_pure_PairU32U32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32U32)) :
-    pureOp (PureSite.pagesIsShared .PairU32U32) p = Body.read (PureSite.pagesIsShared .PairU32U32) p := rfl
+    pureOp (PureSite.pagesIsShared .PairU32U32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32U32) p := rfl
 
 theorem pagesIsShared_fine_PairU32U32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32U32)) :
     fineOp (PureSite.pagesIsShared .PairU32U32) p =
@@ -527,10 +527,10 @@ theorem pagesIsShared_fine_PairU32U32 (p : cutSignature.Arg (PureSite.pagesIsSha
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairU32VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32VecU32)) :
-    (Rule.pagesIsShared .PairU32VecU32 p).body = Body.read (PureSite.pagesIsShared .PairU32VecU32) p := rfl
+    (Rule.pagesIsShared .PairU32VecU32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32VecU32) p := rfl
 
 theorem pagesIsShared_pure_PairU32VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32VecU32)) :
-    pureOp (PureSite.pagesIsShared .PairU32VecU32) p = Body.read (PureSite.pagesIsShared .PairU32VecU32) p := rfl
+    pureOp (PureSite.pagesIsShared .PairU32VecU32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairU32VecU32) p := rfl
 
 theorem pagesIsShared_fine_PairU32VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairU32VecU32)) :
     fineOp (PureSite.pagesIsShared .PairU32VecU32) p =
@@ -538,10 +538,10 @@ theorem pagesIsShared_fine_PairU32VecU32 (p : cutSignature.Arg (PureSite.pagesIs
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PairUnivU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairUnivU32)) :
-    (Rule.pagesIsShared .PairUnivU32 p).body = Body.read (PureSite.pagesIsShared .PairUnivU32) p := rfl
+    (Rule.pagesIsShared .PairUnivU32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairUnivU32) p := rfl
 
 theorem pagesIsShared_pure_PairUnivU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairUnivU32)) :
-    pureOp (PureSite.pagesIsShared .PairUnivU32) p = Body.read (PureSite.pagesIsShared .PairUnivU32) p := rfl
+    pureOp (PureSite.pagesIsShared .PairUnivU32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PairUnivU32) p := rfl
 
 theorem pagesIsShared_fine_PairUnivU32 (p : cutSignature.Arg (PureSite.pagesIsShared .PairUnivU32)) :
     fineOp (PureSite.pagesIsShared .PairUnivU32) p =
@@ -549,10 +549,10 @@ theorem pagesIsShared_fine_PairUnivU32 (p : cutSignature.Arg (PureSite.pagesIsSh
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_U32 (p : cutSignature.Arg (PureSite.pagesIsShared .U32)) :
-    (Rule.pagesIsShared .U32 p).body = Body.read (PureSite.pagesIsShared .U32) p := rfl
+    (Rule.pagesIsShared .U32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .U32) p := rfl
 
 theorem pagesIsShared_pure_U32 (p : cutSignature.Arg (PureSite.pagesIsShared .U32)) :
-    pureOp (PureSite.pagesIsShared .U32) p = Body.read (PureSite.pagesIsShared .U32) p := rfl
+    pureOp (PureSite.pagesIsShared .U32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .U32) p := rfl
 
 theorem pagesIsShared_fine_U32 (p : cutSignature.Arg (PureSite.pagesIsShared .U32)) :
     fineOp (PureSite.pagesIsShared .U32) p =
@@ -560,10 +560,10 @@ theorem pagesIsShared_fine_U32 (p : cutSignature.Arg (PureSite.pagesIsShared .U3
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_U64 (p : cutSignature.Arg (PureSite.pagesIsShared .U64)) :
-    (Rule.pagesIsShared .U64 p).body = Body.read (PureSite.pagesIsShared .U64) p := rfl
+    (Rule.pagesIsShared .U64 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .U64) p := rfl
 
 theorem pagesIsShared_pure_U64 (p : cutSignature.Arg (PureSite.pagesIsShared .U64)) :
-    pureOp (PureSite.pagesIsShared .U64) p = Body.read (PureSite.pagesIsShared .U64) p := rfl
+    pureOp (PureSite.pagesIsShared .U64) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .U64) p := rfl
 
 theorem pagesIsShared_fine_U64 (p : cutSignature.Arg (PureSite.pagesIsShared .U64)) :
     fineOp (PureSite.pagesIsShared .U64) p =
@@ -571,10 +571,10 @@ theorem pagesIsShared_fine_U64 (p : cutSignature.Arg (PureSite.pagesIsShared .U6
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_ArcBigUint (p : cutSignature.Arg (PureSite.pagesIsShared .ArcBigUint)) :
-    (Rule.pagesIsShared .ArcBigUint p).body = Body.read (PureSite.pagesIsShared .ArcBigUint) p := rfl
+    (Rule.pagesIsShared .ArcBigUint p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcBigUint) p := rfl
 
 theorem pagesIsShared_pure_ArcBigUint (p : cutSignature.Arg (PureSite.pagesIsShared .ArcBigUint)) :
-    pureOp (PureSite.pagesIsShared .ArcBigUint) p = Body.read (PureSite.pagesIsShared .ArcBigUint) p := rfl
+    pureOp (PureSite.pagesIsShared .ArcBigUint) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcBigUint) p := rfl
 
 theorem pagesIsShared_fine_ArcBigUint (p : cutSignature.Arg (PureSite.pagesIsShared .ArcBigUint)) :
     fineOp (PureSite.pagesIsShared .ArcBigUint) p =
@@ -582,10 +582,10 @@ theorem pagesIsShared_fine_ArcBigUint (p : cutSignature.Arg (PureSite.pagesIsSha
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .ArcStr)) :
-    (Rule.pagesIsShared .ArcStr p).body = Body.read (PureSite.pagesIsShared .ArcStr) p := rfl
+    (Rule.pagesIsShared .ArcStr p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcStr) p := rfl
 
 theorem pagesIsShared_pure_ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .ArcStr)) :
-    pureOp (PureSite.pagesIsShared .ArcStr) p = Body.read (PureSite.pagesIsShared .ArcStr) p := rfl
+    pureOp (PureSite.pagesIsShared .ArcStr) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcStr) p := rfl
 
 theorem pagesIsShared_fine_ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .ArcStr)) :
     fineOp (PureSite.pagesIsShared .ArcStr) p =
@@ -593,10 +593,10 @@ theorem pagesIsShared_fine_ArcStr (p : cutSignature.Arg (PureSite.pagesIsShared 
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_ArcString (p : cutSignature.Arg (PureSite.pagesIsShared .ArcString)) :
-    (Rule.pagesIsShared .ArcString p).body = Body.read (PureSite.pagesIsShared .ArcString) p := rfl
+    (Rule.pagesIsShared .ArcString p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcString) p := rfl
 
 theorem pagesIsShared_pure_ArcString (p : cutSignature.Arg (PureSite.pagesIsShared .ArcString)) :
-    pureOp (PureSite.pagesIsShared .ArcString) p = Body.read (PureSite.pagesIsShared .ArcString) p := rfl
+    pureOp (PureSite.pagesIsShared .ArcString) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .ArcString) p := rfl
 
 theorem pagesIsShared_fine_ArcString (p : cutSignature.Arg (PureSite.pagesIsShared .ArcString)) :
     fineOp (PureSite.pagesIsShared .ArcString) p =
@@ -604,10 +604,10 @@ theorem pagesIsShared_fine_ArcString (p : cutSignature.Arg (PureSite.pagesIsShar
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU32)) :
-    (Rule.pagesIsShared .VecU32 p).body = Body.read (PureSite.pagesIsShared .VecU32) p := rfl
+    (Rule.pagesIsShared .VecU32 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .VecU32) p := rfl
 
 theorem pagesIsShared_pure_VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU32)) :
-    pureOp (PureSite.pagesIsShared .VecU32) p = Body.read (PureSite.pagesIsShared .VecU32) p := rfl
+    pureOp (PureSite.pagesIsShared .VecU32) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .VecU32) p := rfl
 
 theorem pagesIsShared_fine_VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU32)) :
     fineOp (PureSite.pagesIsShared .VecU32) p =
@@ -615,10 +615,10 @@ theorem pagesIsShared_fine_VecU32 (p : cutSignature.Arg (PureSite.pagesIsShared 
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_VecU64 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU64)) :
-    (Rule.pagesIsShared .VecU64 p).body = Body.read (PureSite.pagesIsShared .VecU64) p := rfl
+    (Rule.pagesIsShared .VecU64 p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .VecU64) p := rfl
 
 theorem pagesIsShared_pure_VecU64 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU64)) :
-    pureOp (PureSite.pagesIsShared .VecU64) p = Body.read (PureSite.pagesIsShared .VecU64) p := rfl
+    pureOp (PureSite.pagesIsShared .VecU64) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .VecU64) p := rfl
 
 theorem pagesIsShared_fine_VecU64 (p : cutSignature.Arg (PureSite.pagesIsShared .VecU64)) :
     fineOp (PureSite.pagesIsShared .VecU64) p =
@@ -626,10 +626,10 @@ theorem pagesIsShared_fine_VecU64 (p : cutSignature.Arg (PureSite.pagesIsShared 
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_OptionArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .OptionArcStr)) :
-    (Rule.pagesIsShared .OptionArcStr p).body = Body.read (PureSite.pagesIsShared .OptionArcStr) p := rfl
+    (Rule.pagesIsShared .OptionArcStr p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .OptionArcStr) p := rfl
 
 theorem pagesIsShared_pure_OptionArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .OptionArcStr)) :
-    pureOp (PureSite.pagesIsShared .OptionArcStr) p = Body.read (PureSite.pagesIsShared .OptionArcStr) p := rfl
+    pureOp (PureSite.pagesIsShared .OptionArcStr) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .OptionArcStr) p := rfl
 
 theorem pagesIsShared_fine_OptionArcStr (p : cutSignature.Arg (PureSite.pagesIsShared .OptionArcStr)) :
     fineOp (PureSite.pagesIsShared .OptionArcStr) p =
@@ -637,10 +637,10 @@ theorem pagesIsShared_fine_OptionArcStr (p : cutSignature.Arg (PureSite.pagesIsS
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_NameKey (p : cutSignature.Arg (PureSite.pagesIsShared .NameKey)) :
-    (Rule.pagesIsShared .NameKey p).body = Body.read (PureSite.pagesIsShared .NameKey) p := rfl
+    (Rule.pagesIsShared .NameKey p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .NameKey) p := rfl
 
 theorem pagesIsShared_pure_NameKey (p : cutSignature.Arg (PureSite.pagesIsShared .NameKey)) :
-    pureOp (PureSite.pagesIsShared .NameKey) p = Body.read (PureSite.pagesIsShared .NameKey) p := rfl
+    pureOp (PureSite.pagesIsShared .NameKey) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .NameKey) p := rfl
 
 theorem pagesIsShared_fine_NameKey (p : cutSignature.Arg (PureSite.pagesIsShared .NameKey)) :
     fineOp (PureSite.pagesIsShared .NameKey) p =
@@ -648,10 +648,10 @@ theorem pagesIsShared_fine_NameKey (p : cutSignature.Arg (PureSite.pagesIsShared
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_Univ (p : cutSignature.Arg (PureSite.pagesIsShared .Univ)) :
-    (Rule.pagesIsShared .Univ p).body = Body.read (PureSite.pagesIsShared .Univ) p := rfl
+    (Rule.pagesIsShared .Univ p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .Univ) p := rfl
 
 theorem pagesIsShared_pure_Univ (p : cutSignature.Arg (PureSite.pagesIsShared .Univ)) :
-    pureOp (PureSite.pagesIsShared .Univ) p = Body.read (PureSite.pagesIsShared .Univ) p := rfl
+    pureOp (PureSite.pagesIsShared .Univ) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .Univ) p := rfl
 
 theorem pagesIsShared_fine_Univ (p : cutSignature.Arg (PureSite.pagesIsShared .Univ)) :
     fineOp (PureSite.pagesIsShared .Univ) p =
@@ -659,10 +659,10 @@ theorem pagesIsShared_fine_Univ (p : cutSignature.Arg (PureSite.pagesIsShared .U
         (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl
 
 theorem pagesIsShared_rule_PackedNode (p : cutSignature.Arg (PureSite.pagesIsShared .PackedNode)) :
-    (Rule.pagesIsShared .PackedNode p).body = Body.read (PureSite.pagesIsShared .PackedNode) p := rfl
+    (Rule.pagesIsShared .PackedNode p).body = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PackedNode) p := rfl
 
 theorem pagesIsShared_pure_PackedNode (p : cutSignature.Arg (PureSite.pagesIsShared .PackedNode)) :
-    pureOp (PureSite.pagesIsShared .PackedNode) p = Body.read (PureSite.pagesIsShared .PackedNode) p := rfl
+    pureOp (PureSite.pagesIsShared .PackedNode) p = Body.read (σ := cutSignature) (PureSite.pagesIsShared .PackedNode) p := rfl
 
 theorem pagesIsShared_fine_PackedNode (p : cutSignature.Arg (PureSite.pagesIsShared .PackedNode)) :
     fineOp (PureSite.pagesIsShared .PackedNode) p =
