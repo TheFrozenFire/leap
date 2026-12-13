@@ -1,4 +1,6 @@
 import Layered.Stateful.Declare
+import Layered.Stateful.PackedTermFrames
+import Layered.Stateful.PackedRewind
 
 /-!
 # Milestone 3 Row N4: `check_zero_rank` and `check_zero_rank_inner` helper split (`inductive.rs`, `fd7185ea7f`)
@@ -28,6 +30,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
@@ -363,7 +366,67 @@ theorem nested_fresh_local_name_spec {nst nst' : inductive.Nested} {env_names_le
     (∀ next, nst.local_names = some next →
       res = some next ∧ next ≠ 0#u32 ∧ env_names_len.val ≤ next.val ∧
       ∃ next', nst'.local_names = some next' ∧ next'.val = next.val - 1) := by
-  sorry
+  unfold inductive.Nested.fresh_local_name core.option.Option.as_mut at hcall
+  cases mode : nst.local_names with
+  | none =>
+    simp only [mode, bind_ok] at hcall
+    change Result.ok (core.result.Result.Ok none, { nst with local_names := none }) = .ok (.Ok res, nst') at hcall
+    obtain ⟨answer, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases answer
+    simp
+  | some next =>
+    simp only [mode, bind_ok] at hcall
+    let refuse : Result (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+        (toStr "local template name exhausted") >>= fun e =>
+      .ok (.Err e, { nst with local_names := some next })
+    let step (i : Usize) : Result
+        (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      if i < env_names_len then refuse
+      else lift (Std.U32.wrapping_sub next 1#u32) >>= fun next' =>
+        .ok (.Ok (some next), { nst with local_names := some next' })
+    let nonzeroRun : Result
+        (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      lift (UScalar.cast .Usize next) >>= step
+    change (if next = 0#u32 then refuse else nonzeroRun) = .ok (.Ok res, nst') at hcall
+    split at hcall
+    · dsimp only [refuse] at hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      cases Result.ok_injective hcall
+    · rename_i nonzero
+      dsimp only [nonzeroRun] at hcall
+      obtain ⟨i, cast, hcall⟩ := bind_eq_ok hcall
+      change (if i < env_names_len then refuse else
+        lift (Std.U32.wrapping_sub next 1#u32) >>= fun next' =>
+          Result.ok (.Ok (some next), { nst with local_names := some next' })) = .ok (.Ok res, nst') at hcall
+      split at hcall
+      · dsimp only [refuse] at hcall
+        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+      · rename_i inRange
+        obtain ⟨next', dec, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨answer, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        cases answer
+        have val : i.val = next.val := by
+          rw [← Result.ok_injective cast]
+          exact Layered.Nbe.cast_u32_usize_val _
+        have bound : env_names_len.val ≤ next.val := by
+          rw [← val]
+          exact Nat.le_of_not_gt inRange
+        have positive : (1#u32 : U32).val ≤ next.val := by
+          by_contra tooSmall
+          apply nonzero
+          apply UScalar.eq_of_val_eq
+          change ¬ 1 ≤ next.val at tooSmall
+          change next.val = 0
+          omega
+        have decVal : next'.val = next.val - 1 := by
+          rw [← Result.ok_injective dec]
+          exact Leap.Refinement.Models.uscalar_wrapping_sub_val _ _ positive
+        refine ⟨rfl, by simp, ?_⟩
+        intro n eq
+        cases Option.some.inj eq
+        exact ⟨rfl, nonzero, bound, next', rfl, decVal⟩
 
 /-- Non-value metadata of `term.Terms` preserved across term-building operations and required
 to transport `InputUnpacked`, `freshBase`, `Unleased`, and unpacked hint bases across `Terms.rewind` (Z1). -/
@@ -455,6 +518,90 @@ theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     e'.val < termLen s'.t.scope := by
   sorry
 
+private theorem termsMeta_of_backings {t t' : term.Terms}
+    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsBackingKept t t') :
+    TermsMetaKept t t' := by
+  obtain ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap⟩ := bases
+  obtain ⟨pL, eL, aL, wL, nL, sL, fL, _, _, _, _, _, _, _, heads, prev, hints, base, vL, _, mL, _, hintKeep⟩ :=
+    kept
+  exact ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap, hints, base,
+    pL, eL, aL, wL, nL, sL, fL, heads, prev, vL, mL, hintKeep⟩
+
+private theorem terms_subst_name_blind {t t' : term.Terms} {body arg out : U32}
+    (ht : TermsPhysOK t) (bodyIn : body.val < termLen t.scope) (argIn : arg.val < termLen t.scope)
+    (call : term.Terms.subst t body arg = .ok (out, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ out.val < termLen t'.scope := by
+  let singleton : Slice U32 := { leng := 1, list := .cons arg .nil, bound := by scalar_tac }
+  have many : term.Terms.subst_many t body singleton = .ok (out, t') := by
+    have len : Slice.len singleton = 1#usize := by apply UScalar.eq_of_val_eq; rfl
+    have index : Slice.index_usize singleton 0#usize = .ok arg := rfl
+    unfold term.Terms.subst_many term.scope_adapter.many
+    rw [len, ite_eq_left rfl, index, bind_ok]
+    exact call
+  obtain ⟨bodyTree, bodyRead⟩ := ht.store.terms.decodes body bodyIn
+  obtain ⟨argTree, argRead⟩ := ht.store.terms.decodes arg argIn
+  obtain ⟨shape, store, grow, value⟩ := terms_subst_ok ht.store bodyRead argRead call
+  have sameU : t'.u = t.u := by rw [shape]
+  have levels : LevelArenaWF t'.u.levels := sameU.symm ▸ ht.levels
+  have termPhys : TermsPhysOK t' := ⟨store, levels, ht.inst.scope_grow shape grow⟩
+  have a := ht.store.terms.store
+  have b := store.terms.store
+  have pre : TermsPrefix t t' :=
+    ⟨arenaVals_prefix_of_extends a.packed b.packed grow.packed,
+     arenaVals_prefix_of_extends a.extra b.extra grow.extra,
+     arenaVals_prefix_of_extends a.level_args b.level_args grow.level_args,
+     arenaVals_prefix_of_extends a.wide_masks b.wide_masks grow.wide_masks,
+     arenaVals_prefix_of_extends a.nats b.nats grow.nats,
+     arenaVals_prefix_of_extends a.strs b.strs grow.strs,
+     by rw [sameU]⟩
+  obtain ⟨p, e, a, w, n, s, f, u⟩ := terms_subst_many_bases many
+  have exactBases : Layered.Session.TermsBackingKept t t' :=
+    ⟨congrArg (·.flat) p, congrArg (·.flat) e, congrArg (·.flat) a, congrArg (·.flat) w,
+     congrArg (·.flat) n, congrArg (·.flat) s, congrArg (·.flat) f,
+     congrArg (fun u : term.Universes => u.levels.base.flat) u,
+     congrArg (fun u : term.Universes => u.map.base.flat) u⟩
+  obtain ⟨_, read⟩ := rawTermDenotes_cell value
+  exact ⟨termPhys, pre, termsMeta_of_backings (terms_subst_many_backing many) exactBases,
+    termCell_some_lt store.terms.store.packed read⟩
+
+private theorem instantiateParamsLoopTerms :
+    ∀ (it : core.slice.iter.Iter U32) (s : parse.Input) (e : U32)
+      (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.Nested.instantiate_params_loop it s e = .ok out →
+      TermsPhysOK s.t → e.val < termLen s.t.scope →
+      (∀ arg ∈ sliceRest it, arg.val < termLen s.t.scope) →
+      out.2 = { s with t := out.2.t } ∧ TermsPhysOK out.2.t ∧
+        TermsPrefix s.t out.2.t ∧ TermsMetaKept s.t out.2.t ∧
+        ∀ value, out.1 = .Ok value → value.val < termLen out.2.t.scope := by
+  partial_induct inductive.Nested.instantiate_params_loop
+  intro loop ih it s e out call phys eIn argsIn
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases step with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨rfl, phys, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun _ accepted => by cases accepted; exact eIn⟩
+  | some arg =>
+    obtain ⟨_, deref, call⟩ := bind_eq_ok call
+    cases Result.ok_injective deref
+    obtain ⟨view, read, call⟩ := bind_eq_ok call
+    cases view with
+    | Pi _ body =>
+      obtain ⟨⟨value, next⟩, subst, call⟩ := bind_eq_ok call
+      have bodyIn : body.val < termLen s.t.scope :=
+        (children_lt_of_storeOK phys.store (view_node_spec read)).2
+      have argMem : arg ∈ sliceRest it := List.mem_of_mem_head? head.symm
+      obtain ⟨phys', pre, kept, valueIn⟩ := terms_subst_name_blind phys bodyIn (argsIn arg argMem) subst
+      have termsLe := termLen_le_of_prefix phys.store.terms.store phys'.store.terms.store pre
+      obtain ⟨shape, post, pre', kept', good⟩ := ih _ _ _ _ call phys' valueIn
+        (fun p member => (argsIn p (sliceRest_tail_mem tail member)).trans_le termsLe)
+      exact ⟨shape, post, pre.trans pre', kept.trans kept', good⟩
+    | _ =>
+      all_goals
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact ⟨rfl, phys, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun _ impossible => by cases impossible⟩
+
 /-- `Nested.instantiate_params`: substitutes `params` into leading `Pi`s of `e`, mutating only
 `s.t` and preserving `TermsPhysOK`, `TermsPrefix`, and `TermsMetaKept` without global `TermNamesIn`. -/
 theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.Input}
@@ -466,7 +613,11 @@ theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.I
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
-  sorry
+  unfold inductive.Nested.instantiate_params at hcall
+  obtain ⟨it, iter, hcall⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iter
+  cases Result.ok_injective iter
+  exact instantiateParamsLoopTerms _ _ _ _ hcall ht he (by simpa [sliceRest] using hp)
 
 /-- Name-blind `Nested.add_auxiliary_ctor` frame when `nst.local_names.isSome` (template run):
 mints synthetic constructor names via `fresh_local_name`, never touching `s.env`. -/
@@ -718,14 +869,11 @@ theorem check_zero_rank_inner_terms_frame {nst : inductive.Nested} {s s' : parse
       ∀ g : Fin nst.groups.val.length, ZeroRankGroupOK nst s rows pos g) := by
   sorry
 
-/-- N4.3: Rewinding `t₁` to `t_cp` (taken at `s.t` via `term.Terms.checkpoint`, with
-`TermsMetaKept s.t t₁`) discards every synthetic `local_names` scratch node allocated by
-`check_zero_rank_inner` and restores full global `TermNamesIn`, `TermsPhysOK`, `RepPhysFailed`,
-and `ArenasExtend` on both `Ok` and `Err`. -/
+/-- Rewinding the name-blind scratch store to its checkpoint restores the entry term and level
+cells and preserves the exact packed backing. -/
 theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Option env.Decl}
     {t_cp : term.TermsCheckpoint} {t₁ t' : term.Terms}
-    (hp₀ : RepPhysFailed s₀ rows) (hp : RepPhysFailed s rows)
-    (hext : ArenasExtend s₀ s)
+    (hp : RepStoreCore s rows) (hext : ArenasExtend s₀ s)
     (hcp : term.Terms.checkpoint s.t = .ok t_cp)
     (ht₁ : TermsPhysOK t₁) (hpre : TermsPrefix s.t t₁) (hmeta : TermsMetaKept s.t t₁)
     (hrew : term.Terms.rewind t₁ t_cp = .ok t') :
@@ -733,10 +881,10 @@ theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Op
     TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧
     TermsPrefix s.t t' ∧ TermsPrefix t' s.t ∧
     ArenasExtend s₀ s' ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
-    RepPhysFailed s' rows := by
+    RepStoreCore s' rows ∧ BlockPackedFrame s s' := by
   have within : t₁.scope.base_len.val ≤ termLen s.t.scope := by
-    rw [hmeta.baseLen, hp.freshBase.2]
-    exact Nat.zero_le _
+    rw [hmeta.baseLen]
+    exact hp.terms.store.terms.freeBounds.baseLen
   obtain ⟨terms, names, arenaEq, levelEq⟩ :=
     terms_rewind_phys_frame hp.terms hp.termNames ht₁ hpre within hcp hrew
   have grow := TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl s.t) arenaEq levelEq
@@ -751,12 +899,75 @@ theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Op
       hmeta.hintsPacked, hmeta.baseLen, hmeta.levelsLeases, congrArg Option.isNone hmeta.levelsFlat,
       hmeta.mapLeases, congrArg Option.isNone hmeta.mapFlat, hmeta.hintBasesUnpacked⟩
   have kept := scratchKept.trans (terms_rewind_backing_kept hrew)
-  let changed := { s with t := t' }
-  have phys : RepPhysFailed changed rows := hp.of_terms_backing terms names grow kept
-  exact ⟨terms, names, grow, back,
-    arenasExtend_of_prefix_wf hp₀ phys (hext.1.trans grow) hext.2.1,
-    arenasExtend_of_prefix_wf hp phys grow (NamesPrefix.refl _),
-    arenasExtend_of_prefix_wf phys hp back (NamesPrefix.refl _), phys⟩
+  have bases := terms_rewind_exact_bases hp.terms ht₁
+    ⟨hmeta.packedFlat, hmeta.extraFlat, hmeta.levelArgsFlat, hmeta.wideMasksFlat, hmeta.natsFlat,
+      hmeta.strsFlat, hmeta.freeBoundsFlat, hmeta.levelsFlat, hmeta.mapFlat⟩ hcp hrew
+  have strs : StrsUtf8 s.t → StrsUtf8 t' := by
+    intro valid i value read
+    rw [arenaCell_eq_vals terms.store.terms.store.strs, arenaEq.strs,
+      ← arenaCell_eq_vals hp.terms.store.terms.store.strs] at read
+    exact valid i value read
+  have forward := arenasExtend_terms_of_prefix hp.terms terms grow
+  have reverse : ArenasExtend { s with t := t' } s :=
+    arenasExtend_terms_of_prefix (s := { s with t := t' }) terms hp.terms back
+  exact ⟨terms, names, grow, back, hext.trans forward, forward, reverse,
+    hp.of_terms_growth terms names grow kept bases.2.2.2.2.2.2.2.2,
+    BlockPackedFrame.of_terms_growth hp terms grow kept bases strs⟩
+
+private theorem zero_rank_scan_fields (res : U32) :
+    ∀ nst inp g out, inductive.Nested.check_zero_rank_loop nst inp res g = .ok out →
+      out.1 = nst ∧ out.2.1 = inp := by
+  partial_induct inductive.Nested.check_zero_rank_loop
+  intro loop ih nst inp g out h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact ⟨rfl, rfl⟩)
+    | exact ih _ _ _ _ h
+
+/-- The zero-rank check restores the checkpointed term store and the common packed stage
+on both verdicts. -/
+theorem check_zero_rank_core_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {nst : inductive.Nested} {res : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepStoreCore s rows) (hnst : NestedTermsWF nst s.t)
+    (hnd : (nst.mapping.val.map Prod.fst).Nodup) (_hres : res.val < arenaLen s.t.u.levels)
+    (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
+    RepStoreCore s' rows ∧ BlockPackedFrame s s' := by
+  unfold inductive.Nested.check_zero_rank at hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  split at hcall
+  · cases Result.ok_injective hcall
+    exact ⟨rfl, ArenasExtend.refl _, ArenasExtend.refl _, hp, BlockPackedFrame.refl _⟩
+  · obtain ⟨⟨found, base, nested⟩, scan, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨foundEq, baseEq⟩ := zero_rank_scan_fields _ _ _ _ _ scan
+    dsimp only at foundEq baseEq
+    subst found
+    subst base
+    let run : Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
+      env.Environment.impl.names s.env >>= fun a =>
+      verified_arena.Arena.len a >>= fun _ =>
+      term.Terms.checkpoint s.t >>= fun cp =>
+      inductive.Nested.check_zero_rank_inner nst s >>= fun (answer, scratch) =>
+      term.Terms.rewind scratch.t cp >>= fun t =>
+      .ok (answer, { scratch with t })
+    change (if nested then run else Result.ok (.Ok (), s)) = .ok (r, s') at hcall
+    split at hcall
+    · change run = .ok (r, s') at hcall
+      dsimp only [run] at hcall
+      iterate 2 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨cp, checkpoint, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨answer, scratch⟩, inner, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨t, rewind, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨scratchEq, scratchTerms, pre, kept, _⟩ :=
+        check_zero_rank_inner_terms_frame hp.terms hp.envRows hp.envHandles hp.envNames hnst hnd inner
+      obtain ⟨_, _, _, _, _, grow, back, core, frame⟩ :=
+        zero_rank_rewind_restores_phys hp (ArenasExtend.refl s) checkpoint scratchTerms pre kept rewind
+      cases Result.ok_injective hcall
+      rw [scratchEq]
+      exact ⟨rfl, grow, back, core, frame⟩
+    · cases Result.ok_injective hcall
+      exact ⟨rfl, ArenasExtend.refl _, ArenasExtend.refl _, hp, BlockPackedFrame.refl _⟩
 
 /-- Trigger condition for `check_zero_rank` (`inductive.rs:2489-2508`): `result` is not strictly
 positive and at least one group's container row has `nested > 0`. -/
