@@ -8,7 +8,7 @@ namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Kernel
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
-open Leap.Statement
+open Leap.Statement Leap.EndStatement
 open Layered.Check Layered.Stateful.EvalPollSim.Rec
 
 /-- A returning inference run that consumes a true poll refuses the request. -/
