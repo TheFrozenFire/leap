@@ -182,7 +182,8 @@ private theorem repM_replace_view_closure {s : parse.Input} {k : Model.KM} {g : 
     | some o => exact hcl o
   have hviews : RepViews s k' g.rows :=
     { hrep.views with
-      rootQuotEqTether := by simpa [k', hv] using hrep.views.rootQuotEqTether
+      rootQuotEqTether := fun hrt fam eqN hlog hown =>
+        hrep.views.rootQuotEqTether hrt fam eqN hlog (by simpa [k', hv] using hown)
       registryMatch := by
         obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := hrep.views.registryMatch
         refine ⟨a1, a2, a3, a4, ?_, ?_, ?_, a8, ?_⟩
@@ -1889,7 +1890,7 @@ private theorem refresh_context_loop_packed_src {self : parse.Input}
     obtain ⟨idx, text⟩ := p
     dsimp only at run ⊢
     obtain ⟨nm, mid, hsp, run⟩ := bind_body_ok run
-    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ => hfmL) hfmD hfmC hq hsp
+    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ _ => hfmL) hfmD hfmC hq hsp
     change Std.bind (parse.views.Input.spelling s0 text) (fun o1 =>
       Std.bind (hs.update idx o1) (fun a =>
       parse.views.Input.refresh_context_loop it' s0 a)) = Result.ok out
@@ -6095,7 +6096,6 @@ private theorem repM_build_ghost {s : parse.Input} {k : Model.KM} {g : RepGhost}
         exact hrep.marks.rootView i m0 mk h0 hmk hv }
   exact repM_of_views_change_marks (mv' := sG.views) (g' := gG) hrep rfl rfl rfl rfl rfl rfl hviewsG hmarksG
     (hrep.caches.fingerprints.mono (fingerprintsAgree_replace_ord s _))
-    (hrep.caches.fingerprints.mono (fingerprintsAgree_replace_ord_rep s _ _))
 
 private theorem flatBaseOK_push {T : Type} {inst : storage.PageRecord T}
     {b b' : storage.Base T} {x : T}
@@ -7223,27 +7223,35 @@ private theorem enter_module_view_twin_sim
                         change lookupStrU32 mOrdG rawNm = _ at hgetG
                         simp only [id_eq] at hgetG
                         rw [hs'OrdRep.1]
-                        by_cases heq : modName = rawNm
-                        · subst heq
-                          simp only [↓reduceIte] at hgetG
+                        split at hgetG
+                        · rename_i heq
+                          subst heq
                           rw [hgetG] at hlookG'
                           cases Option.some.inj (Result.ok_injective hlookG')
-                          unfold lookupStrU32 storage.Map.get std.collections.hash.map.HashMap.get
+                          unfold lookupStrU32 storage.Map.get
+                          rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+                            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+                            (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+                          simp only [alloc.sync.Arc.as_ref]
                           have hfl : fmLook mOrd1.local.contents modName = some curOrd := by
                             rw [hmOrd1Loc]; simp
-                          have hfind : KernelModel.FiniteMap.find? mOrd1.local.contents modName = some curOrd := by
-                            rw [find_eq_fmLook, hfl]
-                          simp only [hfind, bind_ok]
-                        · simp only [heq, ↓reduceIte] at hgetG
+                          have hfind : Option.map Prod.snd (mOrd1.local.contents.entries.find? (fun x => decide ((x.1 : Str) = modName))) = some curOrd := by
+                            unfold fmLook at hfl
+                            rw [← hfl]
+                            congr 1
+                            exact List.find?_congr (fun p _ => by simp only [decide_eq_decide])
+                          rw [hfind]
+                        · rename_i heq
+                          have hne : rawNm ≠ modName := fun h => heq (by simp [h])
                           rw [hgetG] at hlookG'
-                          rw [hmOrd1Ne rawNm (Ne.symm heq)]
+                          rw [hmOrd1Ne rawNm hne]
                           have hhide : lookupStrU32 (hideKey s.views.ordinals_by_name modName) rawNm =
                               lookupStrU32 s.views.ordinals_by_name rawNm := by
                             refine lookupStrU32_of_eq_fields (by simp [hideKey]) (by simp [hideKey]) ?_
                             simp only [hideKey]
                             by_cases hf : s.views.ordinals_by_name.flat = none
                             · simp [hf]
-                            · simp only [hf, fmLook_onlyRemoved, decide_eq_false (Ne.symm heq)]
+                            · simp only [hf, fmLook_onlyRemoved, decide_eq_false hne]
                               cases hr : (fmLook s.views.ordinals_by_name.removed.map.contents rawNm).isSome <;> rfl
                           exact hhide.symm.trans hlookG'
                     have hmarksReal : RepMarksM { sG' with views := s'.views } k' g' ctr := {
@@ -7612,7 +7620,8 @@ private theorem rollback_module_artifact_body_packed_src
         view := mOut.view
         masked := mOut.masked } := by
     have hdrop := Model.KM.artifactsAt_drop_of_le hmInArtLe hmArtLe
-    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, hdrop]
+    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, Model.KM.mk.injEq]
+    exact ⟨rfl, rfl, rfl, rfl, by simpa only [Model.KM.artifactsAt] using hdrop, rfl, rfl, rfl⟩
   change RepM s' (rollbackModelLocal (rollbackModelLocal k mIn (mOut :: ms)) mOut ms) { rows := rows2, marks := srest } ctr at hrep2
   rw [hkEq] at hrep2
   exact ⟨rfl, hExt2, rows2, hrep2⟩
