@@ -214,7 +214,7 @@ fn build_with(
         (head, tail)
     }) };
     // The files the last startup of this build mapped, read at once from a cold page cache (`startup_files`).
-    super::startup_files::prefetch(inputs);
+    let started_list = super::startup_files::prefetch(inputs);
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -571,7 +571,7 @@ fn build_with(
     let bootstrap_lease = kernel_prep.map(|prep| prep.finish());
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
-    if lanes.is_none() { super::startup_files::record(inputs); }
+    if lanes.is_none() { super::startup_files::record(inputs, &started_list); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
@@ -658,7 +658,7 @@ fn build_with(
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
-        super::startup_files::record(inputs);
+        super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
             drop(zygote);
