@@ -1,4 +1,5 @@
 import Layered.Stateful.InductiveZeroRank
+import Layered.Stateful.NestedGroupOrder
 import LeapRefinement.Host.Transfer.Exclusive
 import Model.Module.Cone
 import Layered.Check.InductiveDeclareEntry
@@ -7295,15 +7296,6 @@ theorem nested_replace_ctors_sim {nst nst' : inductive.Nested} {s s' : parse.Inp
       exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
   exact work _ _ _ _ hcall hp hnst
 
-/-- N2.1 `Nested.group_order`: read-only Kahn topological sort over ordinary nested groups,
-refusing own-prefix parameter applications and inter-group cycles (`GroupOrderOK`). -/
-theorem nested_group_order_sim {nst : inductive.Nested} {s : parse.Input}
-    {rows : U32 → Option env.Decl} {order : alloc.vec.Vec Usize}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
-    (hcall : inductive.Nested.group_order nst s = .ok (.Ok order)) :
-    order.val.Nodup ∧ ∀ g ∈ order.val, g.val < nst.groups.val.length := by
-  sorry
-
 private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : inductive.Nested)
     (rows : U32 → Option env.Decl) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
@@ -7383,7 +7375,8 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
           exact ⟨grow.trans remaining, finalPhys, frame.trans finalFrame, bounds⟩
 
 /-- N2.2 `Nested.recursor_names`: allocates fresh auxiliary recursor names (`T₀.rec_k`) and builds
-`recmap`, preserving `RepStoreCore` with the packed-storage frame and in-range output names. -/
+`recmap`, preserving the common store core and packed backing. Accepted restoration names are
+absent from the declaration table. -/
 theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {inds : Slice inductive.Ind} {recnames : Slice U32}
     {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
@@ -7392,10 +7385,13 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
     (hinds : ∀ ind ∈ inds.val, IndNamesIn (arenaLen s.env.names) ind)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
     (hcall : inductive.Nested.recursor_names nst s inds recnames = .ok (r, s')) :
-    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedInputNames s s' ∧
     ∀ auxrec recmap, r = .Ok (auxrec, recmap) →
+      auxrec.val = recnames.val ++ recmap.val.map Prod.fst ∧
       (∀ n ∈ auxrec.val, n.val < arenaLen s'.env.names) ∧
-      (∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names) := by
+      (∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names ∧
+        rows p.2 = none) := by
+  obtain ⟨_, pass, names⟩ := nestedRecursorNameFrame hcall hp.keys.tables hp.compactNone hp.envRows
   unfold inductive.Nested.recursor_names at hcall
   obtain ⟨prior, priorCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   obtain ⟨tail, tailCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
@@ -7416,9 +7412,15 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
   dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice.index] at tailCall
   split at tailCall
   · cases Result.ok_injective tailCall
-    exact nestedRecNamesPhysLoop inds nst rows _ _ _ _ _ hcall hp (fun i mem => (hinds i mem).1.1)
-      (fun i mem => (hnst.inds i (List.mem_of_mem_drop (by simpa [Slice.drop, Slice.from_val, alloc.vec.Vec.val] using mem))).1.1)
-      (priorEq.symm ▸ hrecn) (by simp [alloc.vec.Vec.new])
+    obtain ⟨grow, core, frame, bounds⟩ :=
+      nestedRecNamesPhysLoop inds nst rows _ _ _ _ _ hcall hp (fun i mem => (hinds i mem).1.1)
+        (fun i mem => (hnst.inds i (List.mem_of_mem_drop (by simpa [Slice.drop, Slice.from_val, alloc.vec.Vec.val] using mem))).1.1)
+        (priorEq.symm ▸ hrecn) (by simp [alloc.vec.Vec.new])
+    refine ⟨grow, core, frame, pass, ?_⟩
+    intro auxrec recmap accepted
+    obtain ⟨auxBounds, mapBounds⟩ := bounds auxrec recmap accepted
+    obtain ⟨auxValues, absent⟩ := names auxrec recmap accepted
+    exact ⟨auxValues, auxBounds, fun p mem => ⟨(mapBounds p mem).1, (mapBounds p mem).2, absent p mem⟩⟩
   · simp at tailCall
 
 
@@ -9328,25 +9330,23 @@ theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K}
     rw [shape] at indTerms indNames ⊢
     exact ⟨{ hnst.terms with inds := indTerms }, hnst.noLocalNames, hnst.ps, indNames,
       hnst.indNames, hnst.ctors, hnst.mappingNames, hnst.ctorMapping, hnst.skipNames⟩
-  obtain ⟨grow, core, frame, bounds⟩ := nested_recursor_names_sim hstage.phys.storeCore nstCount hinds hrecn hcall
+  obtain ⟨grow, core, frame, pass, names⟩ :=
+    nested_recursor_names_sim hstage.phys.storeCore nstCount hinds hrecn hcall
   have phys := hstage.phys.of_core_frame core frame
-  obtain ⟨_, pass, names⟩ := nestedRecursorNameFrame hcall hstage.phys.keys.tables
-    hstage.phys.compactNone hstage.phys.envRows
   have terms := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
     phys.terms.store.terms.store.packed grow.2.2.1.packed
   have levels := arenaLen_le_of_extends hstage.phys.terms.levels.mem phys.terms.levels.mem grow.2.2.2.1
   have stage := hstage.of_input_names phys pass grow
   refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
   intro aux recmap accepted
-  obtain ⟨auxBounds, mapBounds⟩ := bounds aux recmap accepted
-  obtain ⟨auxValues, absent⟩ := names aux recmap accepted
-  refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapBounds p mem).1, (mapBounds p mem).2, ?_⟩⟩
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
+  refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.rowsForward row member
   have equal := DenotesName.inj phys.keys denotes rowDenotes.name
   have key := equal.trans (phys.envRows.names n raw present)
   change rowsAfter g.rows ds n = some raw at present
-  rw [← key, absent p mem] at present
+  rw [← key, (mapFacts p mem).2.2] at present
   cases present
 
 private theorem generate_existing_lookup {inp out : parse.Input} {checks checks' : nbe.Store}
