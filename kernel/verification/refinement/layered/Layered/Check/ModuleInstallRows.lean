@@ -331,7 +331,7 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
   exact ⟨rows, views, terms, work, names⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
-the saved partial definitions through registration. -/
+the saved partial definitions and replay controls through registration. -/
 theorem BlockPublication.rows_frame {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
@@ -340,16 +340,17 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     (distinct : (declarations.val.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     moduleViewFields output.views = moduleViewFields input.views ∧
-      OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views := by
+      OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views ∧
+      replayControlFields output = replayControlFields input := by
   cases publication with
-  | @inserted directory checked count reversed order kept saved _ _ _ owners call =>
+  | @inserted directory checked count reversed order kept saved _ _ work owners call =>
     obtain ⟨rows, _, mask, _⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners⟩
-  | rechecked _ _ operands check post saved owners _ _ =>
-    obtain ⟨rows, kept, _⟩ := rechecked_registration_rows before operands check post
+    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners, work⟩
+  | rechecked _ _ operands check post saved owners _ work =>
+    obtain ⟨rows, kept, _, controls, _⟩ := rechecked_registration_rows before operands check post
     rw [installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners⟩
+    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners, work.trans controls⟩
 
 /-- The stored terms through a payload block are unchanged unless the actual
 first declaration is checked as a quotient primitive. -/
@@ -389,17 +390,6 @@ theorem BlockPublication.name_fields {input output : parse.Input}
   | rechecked _ _ operands check post _ _ _ _ =>
     exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2, .inl rfl⟩
 
-/-- Neither an inserted block nor a masked recheck submits background work. -/
-theorem BlockPublication.queued_work {input output : parse.Input}
-    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
-    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
-    (publication : BlockPublication input output group declarations reader tail start)
-    (before : EnvRows input.env prior) : replayControlFields output = replayControlFields input := by
-  cases publication with
-  | inserted _ _ _ _ _ work _ _ => exact work
-  | rechecked _ _ operands check post _ _ _ work =>
-    exact work.trans (rechecked_registration_rows before operands check post).2.2.2.1
-
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
 theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block input reader
@@ -417,11 +407,11 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
-    obtain ⟨afterHead, headMask, headOwners⟩ :=
+    obtain ⟨afterHead, headMask, headOwners, headWork⟩ :=
       published.rows_frame before (by simpa only [decodedAt] using headKeys)
     rw [decodedAt] at afterHead headOwners
     obtain ⟨afterRest, restMask, restOwners, restWork⟩ := ih afterHead restKeys
-    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans (published.queued_work before)⟩
+    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans headWork⟩
     · rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
         installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
       exact afterRest
