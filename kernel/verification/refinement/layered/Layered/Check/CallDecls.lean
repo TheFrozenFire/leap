@@ -33,7 +33,7 @@ theorem store_grow_facts {a b : parse.Input} {ctx : synthetic.Context} {rows : U
     DeclsClosed b.t b.env ∧ DepClosed b ∧ LiteralAdmission b := by
   have he : b.env = a.env := by rw [hb]
   refine ⟨he ▸ hdc.grow henv hx, ?_, ?_⟩
-  · refine hdep.grow hok hx (fun n hn => ?_) (by rw [hb]) (by rw [hb]) (by rw [hb])
+  · refine hdep.grow hx (fun n hn => ?_) (by rw [hb]) (by rw [hb]) (by rw [hb])
     exact (declared_congr (inp := a) (inp' := b) (by rw [hb]) he).mpr hn
   · refine LiteralAdmission.grow_cells hok hdep hlit hx (fun u hu => ?_) (by rw [hb]) (fun nm _ sp => he ▸ sp)
     unfold DepMarked at hu ⊢
