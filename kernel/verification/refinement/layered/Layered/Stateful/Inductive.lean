@@ -993,6 +993,89 @@ theorem RepPhysFailedDuringSave.termsOnly {s s₂ : parse.Input} {saved : env.Sa
     h.unpacked.2.2.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.2.2.1⟩
   hintBasesUnpacked := h.hintBasesUnpacked
 
+/-- m3-inductive §1.8: the common storage core while `with_saved_decls` is active. It is `RepStoreCore` with the
+declaration lease and the undo counter given by the save mode instead of being clear; every other lease is clear and
+packed maps keep their backing. -/
+structure RepStoreCoreDuringSave (s : parse.Input) (saved : env.SavedDecls)
+    (s₂ : parse.Input) (rows₂ : U32 → Option env.Decl) : Prop where
+  envRows : EnvRows s₂.env rows₂
+  keys : NameKeysOK s₂.env
+  terms : TermsPhysOK s₂.t
+  termNames : TermNamesIn s₂.t s₂.env.names
+  envNames : EnvNamesIn rows₂ (arenaLen s₂.env.names)
+  envHandles : EnvHandlesIn s₂.t rows₂
+  quotValid : QuotKindValid rows₂
+  compactNone : s₂.env.compact_name_intern = none
+  depsTail : MemoTailClear s₂.dependencies
+  saveMode : SavedDeclsMode s saved s₂.env
+  namesUnleased : s₂.env.names_ledger.holders.val = [] ∧
+    s₂.env.names.leases = 0#usize ∧ s₂.env.name_keys.leases = 0#usize
+  termsUnleased :
+    s₂.t.scope.packed.leases = 0#usize ∧
+    s₂.t.scope.extra.leases = 0#usize ∧
+    s₂.t.scope.level_args.leases = 0#usize ∧
+    s₂.t.scope.wide_masks.leases = 0#usize ∧
+    s₂.t.scope.nats.leases = 0#usize ∧
+    s₂.t.scope.strs.leases = 0#usize ∧
+    s₂.t.scope.free_bounds.leases = 0#usize ∧
+    s₂.t.scope.hints.heads.leases = 0#usize ∧
+    s₂.t.scope.hints.previous.leases = 0#usize ∧
+    s₂.t.u.levels.leases = 0#usize ∧
+    s₂.t.u.map.leases = 0#usize
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s₂.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s₂.t.scope.hints.previous.base).flat = none
+  declMap : ∀ fm, (alloc.sync.Arc.deref s₂.env.decls).flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  nameMap : ∀ fm, (alloc.sync.Arc.deref s₂.env.name_map).flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  nameIntern : ∀ fm, s₂.env.name_intern.flat = some fm →
+    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  levelMap : ∀ fm, s₂.t.u.map.base.flat = some fm →
+    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+
+/-- A session input's unpacked storage during a save gives the during-save core: every map is unpacked. -/
+theorem RepPhysFailedDuringSave.storeCore {s s₂ : parse.Input} {saved : env.SavedDecls}
+    {rows₂ : U32 → Option env.Decl} (h : RepPhysFailedDuringSave s saved s₂ rows₂) :
+    RepStoreCoreDuringSave s saved s₂ rows₂ := by
+  obtain ⟨_, _, _, _, _, _, _, _, levelMapFlat, _, _, nameMapFlat, internFlat, declsFlat⟩ := h.unpacked
+  exact
+    { envRows := h.envRows, keys := h.keys, terms := h.terms, termNames := h.termNames,
+      envNames := h.envNames, envHandles := h.envHandles, quotValid := h.quotValid,
+      compactNone := h.compactNone, depsTail := h.depsTail, saveMode := h.saveMode,
+      namesUnleased := h.namesUnleased, termsUnleased := h.termsUnleased,
+      hintBasesUnpacked := h.hintBasesUnpacked,
+      declMap := fun fm flat => by
+        change s₂.env.decls.flat = some fm at flat
+        rw [declsFlat] at flat; cases flat
+      nameMap := fun fm flat => by
+        change s₂.env.name_map.flat = some fm at flat
+        rw [nameMapFlat] at flat; cases flat
+      nameIntern := fun fm flat => by rw [internFlat] at flat; cases flat
+      levelMap := fun fm flat => by rw [levelMapFlat] at flat; cases flat }
+
+/-- m3-inductive §1.8: unpacked storage is kept by the packed-storage frame, so a session input's failed physical
+facts during a save follow from the during-save core at the output. -/
+theorem RepPhysFailedDuringSave.of_core_frame {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
+    {rows₁ rows₂ : U32 → Option env.Decl} (h : RepPhysFailedDuringSave s saved s₁ rows₁)
+    (core : RepStoreCoreDuringSave s saved s₂ rows₂) (frame : BlockPackedFrame s₁ s₂) :
+    RepPhysFailedDuringSave s saved s₂ rows₂ := by
+  have kept := frame.terms
+  simp only [TermsBackingKept] at kept
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, packedEq, baseEq, -⟩ := kept
+  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := h.unpacked
+  obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9⟩ := frame.termBases
+  obtain ⟨e1, e2, e3, e4, e5⟩ := frame.envBases
+  exact
+    { envRows := core.envRows, keys := core.keys, terms := core.terms, termNames := core.termNames,
+      envNames := core.envNames, envHandles := core.envHandles, quotValid := core.quotValid,
+      unpacked := ⟨p1.trans u1, p2.trans u2, p3.trans u3, p4.trans u4, p5.trans u5, p6.trans u6, p7.trans u7,
+        p8.trans u8, p9.trans u9, e1.trans u10, e2.trans u11, e3.trans u12, e4.trans u13, e5.trans u14⟩
+      freshBase := ⟨packedEq.trans h.freshBase.1, baseEq.trans h.freshBase.2⟩
+      compactNone := core.compactNone, depsTail := core.depsTail, saveMode := core.saveMode,
+      namesUnleased := core.namesUnleased, termsUnleased := core.termsUnleased,
+      hintBasesUnpacked := core.hintBasesUnpacked }
+
 /-- Failed core preserved by the callback inside `with_saved_decls` on `Err`, ready for
 `env.Environment.discard_decls`. -/
 def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
