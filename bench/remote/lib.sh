@@ -22,6 +22,9 @@ mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 # says so once, in time to add credits.
 BUDGET_FLOOR=15
 BUDGET_WARN=30
+# The day's compute cap, in dollars: an optional check (the canary) starts a VM only while the fleet's rate leaves
+# room under it (fleet_rate).
+DAILY_CAP=80
 
 say() { echo "remote: $*" >&2; }
 
@@ -53,6 +56,14 @@ budget_check() {
   local left
   left=$(budget_left)
   [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of compute credit is left; no VM starts"; return 1; }
+}
+
+# fleet_rate: what every Boat VM that runs or is starting now costs a day at that rate, in dollars (the pool's, the
+# workers', the kernel and proof VMs, CI's): each VM's billing multiplier is the credit-seconds it uses a second.
+fleet_rate() {
+  local list per
+  list=$(bo list --filter rp) && per=$(bo limits | jq -er .creditSecondsPerDollar) || return 1
+  jq -er --argjson per "$per" '[.sandboxes[].billingMultiplier] | add // 0 | . * 86400 / $per' <<< "$list"
 }
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }

@@ -658,3 +658,13 @@ fn let_have_chain_errors() {
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
     assert_eq!(messages, include_str!("../fixtures/let_have_chain_errors.messages"));
 }
+
+/// Recursive definitions Lean code adds (a command elaborator's `addPreDefinitions` on a pre-definition it builds, as
+/// derive handlers do) have stock's equation lemmas: a structural one's one per constructor, which `simp` rewrites
+/// with, and a well-founded one's unfolding.
+#[test]
+fn lean_code_recursive_definition_equations() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/lean_code_recursive_eqns.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/lean_code_recursive_eqns.messages"));
+}
