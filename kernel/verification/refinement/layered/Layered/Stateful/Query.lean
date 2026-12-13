@@ -354,7 +354,7 @@ theorem string_literal_support_admitted {s out : parse.Input}
       · exact finish `Nat.zero "Nat.zero" o1 13 (by rw [spellings_val]; rfl) (by simp) ho1 (by decide) (lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide))
       · exact finish `Nat.succ "Nat.succ" o2 12 (by rw [spellings_val]; rfl) (by simp) ho2 (by decide) (lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide))
 
-private theorem string_support_receipt {s s' : parse.Input}
+theorem string_support_receipt {s s' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (tables : NameTablesOK s.env)
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
@@ -384,7 +384,34 @@ private theorem string_support_receipt {s s' : parse.Input}
       exact string_literal_support_admitted tables hs h
     · exact admitted hs
 
-private theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
+/-- `string_literal_support` receipt without the `StringPackageAdmitted` component: the frame in the flag and the
+spelled-ness of the fixed literal names. `LiteralAdmission` needs only these, so a caller that holds
+`LiteralAdmission` but not `Rep`'s string-package content can use this form. -/
+theorem string_support_receipt_lit {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (h : parse.Input.string_literal_support s = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+      (s.string_package = true → s'.string_package = true) ∧
+      (r = .Ok () → s'.string_package = true) := by
+  have ⟨same, status, mono⟩ : s' = { s with string_package := s'.string_package } ∧
+      (r = .Ok () ↔ s'.string_package = true) ∧
+      (s.string_package = true → s'.string_package = true) := by
+    have hr := h
+    unfold parse.Input.string_literal_support at hr
+    unwind hr
+    all_goals
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr)
+      refine ⟨rfl, ?_, ?_⟩
+      · constructor <;> intro hx <;> first | assumption | rfl | contradiction
+      · intro hx; first | exact hx | rfl
+  refine ⟨same, fun hflag => ?_, mono, status.mp⟩
+  cases status.mpr hflag
+  exact string_support_spelled tables cached h
+
+theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
     (admitted : s.string_package = true → StringPackageAdmitted s) :
     ∀ (todo : alloc.vec.Vec U32)
