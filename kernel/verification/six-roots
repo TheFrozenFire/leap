@@ -25,14 +25,16 @@ export)
   # with the artifact cache, `lake env lean` cannot find the oleans. The nonce line makes every export a new module,
   # so its commands run instead of replaying a cached build of the same source.
   claims=$src/kernel/verification/refinement/audit/ReleaseAudit/Claims.lean
-  [[ -f $claims ]] || { echo "${0##*/}: $commit has no audit/ReleaseAudit/Claims.lean" >&2; exit 1; }
-  { echo "-- six-roots export of $commit, $(date -u +%FT%T.%NZ)"
-    grep -v '^#audit_contracts ' "$claims"
+  [[ -r $claims && -s $claims ]] || { echo "${0##*/}: $commit has no audit/ReleaseAudit/Claims.lean" >&2; exit 1; }
+  [[ -r $tools/export-tail.lean ]] || { echo "${0##*/}: cannot read $tools/export-tail.lean" >&2; exit 1; }
+  { echo "-- six-roots export of $commit, $(date -u +%FT%T.%NZ)" &&
+    grep -v '^#audit_contracts ' "$claims" &&
     cat "$tools/export-tail.lean"; } |
     boat ssh "$vm" -- "cat > $tree/refinement/src/LeapRefinement/SixExport.lean"
   status=$tree/refinement/.lake/six-$commit.status
   outputs="$tree/refinement/.lake/build/six.jsonl $tree/refinement/.lake/build/six-axioms.tsv"
-  boat ssh "$vm" -- "rm -f $status $outputs; systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
+  # A failed deletion, or a file that survives it, ends the export before any build starts.
+  boat ssh "$vm" -- "rm -f $status $outputs && for f in $status $outputs; do test ! -e \$f || exit 1; done && systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
     export HOME=/home/agent PATH=/home/agent/.elan/bin:\$PATH LAKE_ARTIFACT_CACHE=true LAKE_CACHE_DIR=/home/agent/.cache/rk-lake LEAN_NUM_THREADS=2 &&
     lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
     echo \$? > $status; rm -f src/LeapRefinement/SixExport.lean'" >/dev/null
