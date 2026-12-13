@@ -1743,10 +1743,10 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
         arg = f"(p : cutSignature.Arg ({site}))"
         ops += [
             f"theorem pagesIsShared_rule_{kind} {arg} :",
-            f"    (Rule.pagesIsShared {page} p).body = Body.read ({site}) p := rfl",
+            f"    (Rule.pagesIsShared {page} p).body = Body.read (σ := cutSignature) ({site}) p := rfl",
             "",
             f"theorem pagesIsShared_pure_{kind} {arg} :",
-            f"    pureOp ({site}) p = Body.read ({site}) p := rfl",
+            f"    pureOp ({site}) p = Body.read (σ := cutSignature) ({site}) p := rfl",
             "",
             f"theorem pagesIsShared_fine_{kind} {arg} :",
             f"    fineOp ({site}) p =",
