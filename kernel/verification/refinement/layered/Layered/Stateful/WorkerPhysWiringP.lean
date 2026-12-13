@@ -1,11 +1,12 @@
 import Layered.Stateful.WorkerVerdictPhysP
+import LeapRefinement.Host.Twin.Bodies.L021_1
 
 /-!
 # Worker Physical Run Wiring (`WorkerPhysWiringP`)
 
 Composes `engine_is_level_zero_worker_phys_runP` (via `Leap.Host.Transfer.nbe.Engine.level_eq_src`),
 `diagnostic_verdict_phys_frameP` (`WorkerVerdictPhysP`), and HostRef's seven public pre-verdict
-worker theorems (`EvalPollSimWorkerSpecs`) directly (67025527ef) to prove `check_typed_worker_phys_runP`
+worker theorems (`EvalPollSimWorkerSpecs`) directly to prove `check_typed_worker_phys_runP`
 across all paths of `Twin.Body.Kernel.check.check_typed` (including the `Invalid` retry and
 `DeclTypeMismatch` read-back paths, frame §4.1, plan §4 row 4).
 -/
@@ -325,7 +326,8 @@ private theorem error_ok_of_noStorage {names : verified_arena.Arena (alloc.sync.
 /-- frame §4.1, plan §4 row 4: End-to-end physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `Twin.Body.Kernel.check.check_typed`, composed
 directly from HostRef's seven pre-verdict worker theorems (`EvalPollSimWorkerSpecs`),
-`engine_is_level_zero_worker_phys_runP`, and `diagnostic_verdict_phys_frameP`. -/
+`engine_is_level_zero_worker_phys_runP`, and `diagnostic_verdict_phys_frameP`, covering
+all paths including the `Invalid` retry and `DeclTypeMismatch` read-back paths. -/
 theorem check_typed_worker_phys_runP
     {own : Option InputId} {rows : U32 → Option env.Decl}
     {en out : nbe.Engine} {d : env.Decl} {value : Option U32} {isThm : Bool}

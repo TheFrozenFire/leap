@@ -11,7 +11,7 @@ import LeapRefinement.Transfer.Twin.NbeViewImpl
 
 Open public theorem heads and proved run-bound helpers for the seven pre-verdict `nbe.Engine`
 calls made by `WorkerTypedP` (`nbe.rs:6650-6858`) and `nbe.diagnostic.exception_loop0`
-(`Funs.lean:49034, 49121`), called directly by M4 worker proofs (`67025527ef`):
+(`Funs.lean:49034, 49121`), called directly by M4 worker proofs:
 
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP` — expression bound premise)
@@ -21,7 +21,7 @@ calls made by `WorkerTypedP` (`nbe.rs:6650-6858`) and `nbe.diagnostic.exception_
 5. `nbe.Engine.check_telescope` (`engine_check_telescope_worker_phys_runP`)
 6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP`)
 7. `nbe.Engine.ty_value` (`engine_ty_value_worker_phys_runP` — split `.Value` identity vs `.Term`
-   `eval`, recovering `e.val < termLen en.t.scope` from the returning run without changing `TyAt`)
+   delegating directly to `engine_eval_worker_phys_runP`)
 
 Design invariants agreed with review:
 - **Interner-free worker names (`WorkerEngineNamesOK`)**: mirrors `EngineNamesOK` (`EngineFrame.lean:51-61`)
@@ -35,7 +35,7 @@ Design invariants agreed with review:
   and the caller composes `ErrorImportP.error_attach_phys_frameP` across `nbe.diagnostic.verdict`.
 - **Unconditional on `.Ok`/`.Err` with no `AllFalsePolls`**: every spec holds on any returning run
   over a legal cursor `used` (covering both normal and cancelled exits).
-- **Direct theorem heads (no `…Spec` hypothesis passing, `67025527ef`)**: callers apply these
+- **Direct theorem heads (no `…Spec` hypothesis passing)**: callers apply these
   seven theorems directly so the proof audit tracks the open supplier dependency.
 -/
 
@@ -89,7 +89,7 @@ def WorkerEnginePhysRunPost (rows : U32 → Option env.Decl) (en en' : nbe.Engin
   EvalTransferWF en' ∧
   NamesKey.of en' = NamesKey.of en
 
-/-! ### 2. Proved run-form expression bound supplier for `eval` and `ty_value (.Term ...)` -/
+/-! ### 2. Proved run-form expression bound supplier for `eval` -/
 
 /-- Run-form port of `evalBound` (`EngineFrame.lean:1549-1556`): any returning run of
 `nbe.Engine.eval en env1 e` on a legal cursor `q` evaluates `Engine.view` and `View.impl.packed`
@@ -114,27 +114,6 @@ theorem engine_eval_bound_of_run {own : Option InputId} {q rest : Cursor pureSig
   have hsrc := Leap.Host.Transfer.nbe.View.impl.packed_src
     (hv.1 ▸ hp.terms.store.terms.store.packed) hleg hpn
   exact hp.terms.store.terms.store.packed.some_lt (view_packed_cell hsrc hv hp.terms)
-
-/-- Run-form expression bound for the `.Term env1 e` arm of `nbe.Engine.ty_value`: recovers
-`e.val < termLen en.t.scope` from the returning run without strengthening `TyAt`. -/
-theorem engine_ty_value_term_bound_of_run {own : Option InputId} {q rest : Cursor pureSignature}
-    {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {res : core.result.Result nbe.V nbe.Fail}
-    (hp : EngineTermsPhysOK en)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value en (.Term env1 e)).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value en (.Term env1 e)).entry q =
-      .ok ((res, en'), rest)) :
-    e.val < termLen en.t.scope := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at hrun
-  obtain ⟨calls, hcalls, hstep⟩ := Body.mutual_local_run _ hrun
-  change (Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member (en, .Term env1 e)).evalWith calls
-    (Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member (en, .Term env1 e)).entry q =
-    .ok ((res, en'), rest) at hstep
-  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member at hstep
-  dsimp only at hstep
-  have hcall := hcalls 31 (en, env1, e) _ _ _ (MBody.evalWith_call_ok hstep)
-  exact engine_eval_bound_of_run hp hleg
-    (by rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.eq_body]; exact hcall)
 
 /-! ### 3. The seven pre-verdict worker physical run theorems -/
 
@@ -222,8 +201,8 @@ theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Curso
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,
 called by `nbe.diagnostic.exception_loop0`, `Funs.lean:49034, 49121`).
-Splits `.Value` (identity) vs `.Term` (`eval`), recovering `e.val < termLen en.t.scope` from the
-returning run via `engine_ty_value_term_bound_of_run` with no caller premise and no change to `TyAt`.
+Splits `.Value` (identity) vs `.Term`, delegating `.Term` directly to
+`engine_eval_worker_phys_runP` with no caller expression-bound premise and no change to `TyAt`.
 Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
 theorem engine_ty_value_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {ty : nbe.Ty}
