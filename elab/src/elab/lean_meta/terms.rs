@@ -489,7 +489,7 @@ fn abstract_go<C: Core>(
     if let Some(ids) = known_fvars
         && let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
     {
-        let r = rt.elab().m.st().abstract_fvars_at(native, off, ids);
+        let r = rt.elab().m.abstract_fvars_newer_at(native, off, ids);
         return Ok(if r == native { e.to_owned() } else { expr(&mut rt.host, r) });
     }
     let shared = !root && e.is_shared();

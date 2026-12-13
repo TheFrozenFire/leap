@@ -155,15 +155,18 @@ impl Meta {
             return Expr(v);
         }
         if self.imv_memo.len() < 262_144 {
-            return self.imv_direct_uncached(e);
+            return self.imv_direct_uncached_in::<false>(e);
         }
         let mut cache = self.st.pool.take();
-        let r = self.imv_uncached(e, &mut cache);
+        let r = self.imv_uncached_in::<false>(e, &mut cache);
         self.st.pool.give(cache);
         r
     }
     #[inline]
     fn imv_direct(&mut self, e: Expr) -> Expr {
+        self.imv_direct_in::<false>(e)
+    }
+    fn imv_direct_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
@@ -175,11 +178,11 @@ impl Meta {
         }
         if self.imv_memo.len() >= 500_000 {
             let mut cache = self.st.pool.take();
-            let r = self.imv_uncached(e, &mut cache);
+            let r = self.imv_uncached_in::<NON_MVAR_HEAD>(e, &mut cache);
             self.st.pool.give(cache);
             return r;
         }
-        self.imv_direct_uncached(e)
+        self.imv_direct_uncached_in::<NON_MVAR_HEAD>(e)
     }
     fn instantiate_assignment_direct(&mut self, m: u32, v: Expr) -> Expr {
         let value = self.imv_direct(v);
@@ -188,7 +191,7 @@ impl Meta {
         self.reassign_pub(m, value);
         value
     }
-    fn imv_direct_uncached(&mut self, e: Expr) -> Expr {
+    fn imv_direct_uncached_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -202,8 +205,8 @@ impl Meta {
                 Some(v) => self.instantiate_assignment_direct(m, v),
                 None => e,
             },
-            E::App(f, a) if !self.st.ex.has_mvar(f) || !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
-                let f2 = self.imv_direct(f);
+            E::App(f, a) if NON_MVAR_HEAD || !self.st.ex.has_mvar(f) || !matches!(self.st.get(self.st.app_fn(f)), E::MVar(_)) => {
+                let f2 = self.imv_direct_in::<true>(f);
                 let a2 = self.imv_direct(a);
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }
@@ -326,6 +329,9 @@ impl Meta {
     }
     #[inline]
     fn imv(&mut self, e: Expr, cache: &mut TCache) -> Expr {
+        self.imv_in::<false>(e, cache)
+    }
+    fn imv_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
@@ -341,13 +347,13 @@ impl Meta {
             cache.put(e, 0, r);
             return r;
         }
-        let r = self.imv_uncached(e, cache);
+        let r = self.imv_uncached_in::<NON_MVAR_HEAD>(e, cache);
         cache.put(e, 0, r);
         r
     }
     /// Visit an expression with metavariables after its epoch caches miss. Only recursive
     /// calls need the traversal-local cache, which starts empty at the root.
-    fn imv_uncached(&mut self, e: Expr, cache: &mut TCache) -> Expr {
+    fn imv_uncached_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -363,8 +369,8 @@ impl Meta {
             },
             // These heads cannot become lambdas. Walking the shared prefixes keeps the same left-to-right
             // instantiation order while memoizing each prefix instead of flattening it at every occurrence.
-            E::App(f, a) if !self.st.ex.has_mvar(f) || !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
-                let f2 = self.imv(f, cache);
+            E::App(f, a) if NON_MVAR_HEAD || !self.st.ex.has_mvar(f) || !matches!(self.st.get(self.st.app_fn(f)), E::MVar(_)) => {
+                let f2 = self.imv_in::<true>(f, cache);
                 let a2 = self.imv(a, cache);
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }

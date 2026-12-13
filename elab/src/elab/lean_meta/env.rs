@@ -2141,25 +2141,35 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     };
     let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
-    let mut image_pos = FxHashMap::with_capacity_and_hasher(cap, Default::default());
-    let mut build_pos = FxHashMap::with_capacity_and_hasher(cap.saturating_sub(rt.host.im.modules().len()), Default::default());
+    let resolved_imgs: Vec<Option<usize>> = match &known {
+        Some(h) => h.modules.iter().map(|(name, _)| {
+            match rt.host.exts.image_by_name.get(name) {
+                Some(&i) => i,
+                None => {
+                    let text = rt.elab().m.st_ref().names.display(*name);
+                    let i = rt.host.exts.module_indices.get(&text).copied();
+                    let id = rt.host.exts.intern_module(&text);
+                    rt.host.exts.module_id_by_name.insert(*name, id);
+                    rt.host.exts.image_by_name.insert(*name, i);
+                    i
+                }
+            }
+        }).collect(),
+        None => Vec::new(),
+    };
+    let n_img = if known.is_some() {
+        resolved_imgs.iter().filter(|i| i.is_some()).count()
+    } else {
+        cap
+    };
+    let mut image_pos = FxHashMap::with_capacity_and_hasher(n_img, Default::default());
+    let mut build_pos = FxHashMap::with_capacity_and_hasher(cap - n_img, Default::default());
     let mut by_native_module = FxHashMap::with_capacity_and_hasher(cap, Default::default());
     let mut images_without_data = Vec::new();
     let mut builds_without_data = Vec::new();
     let (is_module, imports) = match &known {
         Some(h) => {
-            for (k, (name, e)) in h.modules.iter().enumerate() {
-                let img = match rt.host.exts.image_by_name.get(name) {
-                    Some(&i) => i,
-                    None => {
-                        let text = rt.elab().m.st_ref().names.display(*name);
-                        let i = rt.host.exts.module_indices.get(&text).copied();
-                        let id = rt.host.exts.intern_module(&text);
-                        rt.host.exts.module_id_by_name.insert(*name, id);
-                        rt.host.exts.image_by_name.insert(*name, i);
-                        i
-                    }
-                };
+            for (k, ((name, e), &img)) in h.modules.iter().zip(resolved_imgs.iter()).enumerate() {
                 let src = match img {
                     Some(i) => Src::Image(u32::try_from(i).expect("image module index")),
                     None => {
