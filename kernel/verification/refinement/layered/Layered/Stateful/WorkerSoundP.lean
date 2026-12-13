@@ -1172,31 +1172,32 @@ theorem worker_declDerivesCert_sound
     (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hcert : DeclDerivesCert (staticWorld s.t ev job.context job.context.known)
       job.decl job.value job.theorem)
-    (hNatMatch : ∀ {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
-      {S_drop : U32 → Bool} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
-      {P : Peano L.E} {Bl : Option (Bools L.E)} {op : native.Op} {hOp : Expr L.ζ 0 0},
-      NativeMatch t ev ctx n → VerifyPhysOK t ev ctx ctx.known →
-      nbe.Known.new ev ctx = .ok ctx.known →
-      L.ps = [] → L.unsafe_ = false → L.partial_ = false →
-      WorldSubClosed (maskWorld (natFreeWorld t ev ctx.known) S_drop) (natFreeWorld t ev ctx.known) S_drop →
-      KnownClean (natFreeWorld t ev ctx.known) S_drop → S_drop n = false →
-      WorldAgreesC (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K (withTerms L t) →
-      opOfSpelling ev n op → CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K n →
-      (∀ d, (maskWorld (natFreeWorld t ev ctx.known) S_drop).decl n = some d → d.Safe) →
+    (hNatMatch : ∀ {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+      {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop} {S_drop : U32 → Bool}
+      {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+      {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0},
+      NativeMatch t ev ctx n → VerifyPhysOK t ev ctx kn →
+      nbe.Known.new ev ctx = .ok kn →
+      L.ps = [] → L.unsafe_ = false → L.srcLevels = arenaCell t.u.levels →
+      WorldSubClosed (maskWorld (natFreeWorld t ev kn) S_drop) (natFreeWorld t ev kn) S_drop →
+      KnownClean (natFreeWorld t ev kn) S_drop → S_drop n = false →
+      WorldAgreesC (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ (withTerms L t) →
+      opOfSpelling ev n op → CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ n →
+      (∀ d, (maskWorld (natFreeWorld t ev kn) S_drop).decl n = some d → d.Safe) →
       DenotesHead L n 0 hOp →
-      (∀ na ze su, ctx.known.nat = some na → ctx.known.nat_zero = some ze → ctx.known.nat_succ = some su →
-        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K na ∧
-        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K ze ∧
-        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K su ∧
+      (∀ na ze su, kn.nat = some na → kn.nat_zero = some ze → kn.nat_succ = some su →
+        CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ na ∧
+        CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ ze ∧
+        CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ su ∧
         DenotesHead L na 0 P.nat ∧ DenotesHead L ze 0 P.zero ∧ DenotesHead L su 0 P.succ ∧
         ∀ j, litN L.E L.B j = some (P.lit j)) →
-      (∀ b ff tt, native.boolean ev ctx.known = .ok (some (b, ff, tt)) →
+      (∀ b ff tt, native.boolean ev kn = .ok (some (b, ff, tt)) →
         ∃ B, Bl = some B ∧
-          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K b ∧
-          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K ff ∧
-          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K tt ∧
+          CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ b ∧
+          CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ ff ∧
+          CFootprint (maskWorld (natFreeWorld t ev kn) S_drop) g K₀ tt ∧
           DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt) →
-      VerifiedClosed L.E P Bl op hOp) :
+      VerifiedClosed P Bl (opToNatBinOp op) hOp) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   have hjLt : j < s.jobs.val.length := by
     cases h : s.jobs.val[j]? with
