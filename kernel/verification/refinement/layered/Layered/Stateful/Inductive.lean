@@ -7227,7 +7227,70 @@ theorem nested_replace_ctors_sim {nst nst' : inductive.Nested} {s s' : parse.Inp
     (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' := by
-  sorry
+  have work : ∀ st input idx (out : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
+      inductive.Nested × parse.Input),
+      inductive.Nested.replace_ctors_loop st input idx = .ok out →
+      RepStoreCore input rows → NestedWF st input →
+      ArenasExtend input out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame input out.2.2 ∧
+        NestedWF out.2.1 out.2.2 := by
+    partial_induct inductive.Nested.replace_ctors_loop
+    intro loop ih st input idx out run phys wf
+    dsimp only at run
+    split at run
+    · obtain ⟨ctor, index, run⟩ := bind_eq_ok run
+      obtain ⟨copied, clone, run⟩ := bind_eq_ok run
+      have ctorEq := cloneCtorEq clone
+      subst copied
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
+      · have member : ctor ∈ st.ctors.val :=
+          List.mem_of_getElem? (Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at index))
+        obtain ⟨⟨applied, sin⟩, instantiate, run⟩ := bind_eq_ok run
+        obtain ⟨grow1, core1, frame1, appliedIn⟩ := nested_instantiate_params_core phys
+          (wf.terms.ctors ctor member).1 (by simpa only [vec_deref_val] using wf.terms.params) instantiate
+        have wf1 := wf.of_core_growth phys core1 grow1
+        cases applied with
+        | Err _ =>
+          cases Result.ok_injective run
+          exact ⟨grow1, core1, frame1, wf1⟩
+        | Ok applied =>
+          obtain ⟨⟨replaced, mid, sin'⟩, replace, run⟩ := bind_eq_ok run
+          unfold inductive.Nested.replace at replace
+          obtain ⟨grow2, core2, frame2, wf2, replacedIn⟩ := nested_replace_cache_step
+            nestedReplaceUncachedNeutral _ _ _ _ _ replace core1 wf1 (appliedIn applied rfl)
+          have grow12 := grow1.trans grow2
+          have frame12 := frame1.trans frame2
+          cases replaced with
+          | Err _ =>
+            cases Result.ok_injective run
+            exact ⟨grow12, core2, frame12, wf2⟩
+          | Ok replaced =>
+            obtain ⟨⟨bound, sout⟩, bindRun, run⟩ := bind_eq_ok run
+            obtain ⟨core3, grow3, frame3, boundIn⟩ :=
+              nested_bind_packed_frame core2 wf2.terms (replacedIn replaced rfl) bindRun
+            have wf3 := wf2.of_core_growth core2 core3 grow3
+            obtain ⟨⟨c, back⟩, write, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            have cIn := List.mem_of_getElem? (Layered.Nbe.vec_index_mut_val write).1
+            let updated := { c with d := { c.d with ty := bound } }
+            have replacedWF : NestedWF { mid with ctors := back updated } sout := by
+              refine { wf3 with terms := { wf3.terms with ctors := ?_ }, ctors := ?_ }
+              · intro c' mem
+                rcases Layered.Nbe.vec_index_mut_mem write updated c' mem with rfl | old
+                · exact ⟨boundIn, (wf3.terms.ctors c cIn).2⟩
+                · exact wf3.terms.ctors c' old
+              · intro c' mem
+                rcases Layered.Nbe.vec_index_mut_mem write updated c' mem with rfl | old
+                · exact wf3.ctors c cIn
+                · exact wf3.ctors c' old
+            obtain ⟨grow, phys', kept, good⟩ := ih _ _ _ _ run core3 replacedWF
+            exact ⟨(grow12.trans grow3).trans grow, phys', (frame12.trans frame3).trans kept, good⟩
+    · cases Result.ok_injective run
+      exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
+  exact work _ _ _ _ hcall hp hnst
 
 /-- N2.1 `Nested.group_order`: read-only Kahn topological sort over ordinary nested groups,
 refusing own-prefix parameter applications and inter-group cycles (`GroupOrderOK`). -/
