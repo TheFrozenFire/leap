@@ -6,6 +6,7 @@ import Layered.Stateful.Marks
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.InstallFrame
 import Layered.Check.RawReaders
+import Layered.Check.ModuleScope
 import Layered.Check.ValidateAllLits
 import Layered.Session.InstallFrames
 import Layered.Session.TermsGrow
@@ -271,7 +272,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
   have hf := hs.fields
   have hr : s.recording_deps = false := h.constant.1
   have hr' : s'.recording_deps = false := hf.recording_deps.trans hr
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨h1, h2, h3, h4⟩ := h.cached
     refine ⟨by rw [hf.env, hf.context]; exact h1, by rw [hf.context]; exact h2,
       by rw [hf.context, hf.generations]; exact h3, ?_⟩
@@ -312,6 +313,13 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
       apply h.stringPackageSafe.2 e x _ (hf.t ▸ hc')
       unfold DepMarked at hm ⊢
       simpa only [hr, hr', Bool.false_eq_true, ↓reduceIte, hf.dependencies] using hm
+  · refine h.natLitVisible.of_transport (hf.env ▸ ArenaExtends.refl _)
+      (fun e hm => by
+        unfold DepMarked at hm ⊢
+        simpa only [hr, hr', Bool.false_eq_true, ↓reduceIte, hf.dependencies] using hm)
+      (fun _ _ _ hc => hf.t ▸ hc)
+      (fun n d hd => ⟨d, hf.env.symm ▸ hd⟩)
+      (fun n _ _ hv => hf.views.symm ▸ hv)
   · rw [hf.t, hf.env]; exact h.declsClosed
   · have hagree : FingerprintsAgree s s' :=
       ⟨fun _ _ h => hf.t ▸ h, fun _ _ h => hf.t ▸ h, fun _ _ h => hf.env ▸ h,
@@ -432,14 +440,21 @@ private theorem string_literal_support_ok_flag {a c : parse.Input}
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         rfl
 
-/-- `check_dependencies` preserves `StringPackageOK` (when `a.recording_deps = false`). -/
+/-- `check_dependencies` preserves `StringPackageOK` and `NatLiteralVisibleOK` (when `a.recording_deps = false`),
+and certifies both string admission and `Nat` literal visibility for any literal below `root`. -/
 theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
     (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : TermStoreWF a.t.scope)
     (cells : TermCellsDecode a.t.scope) (closed : DepClosed a) (hsp : StringPackageOK a)
+    (hnat : NatLiteralVisibleOK a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     StringPackageOK b ∧
     (∀ e x, NodeBelow (termCell a.t.scope) root e → termCell a.t.scope e.val = some (.Str x) →
-      StringPackageAdmitted b) := by
+      StringPackageAdmitted b) ∧
+    NatLiteralVisibleOK b ∧
+    (∀ e n, NodeBelow (termCell a.t.scope) root e → termCell a.t.scope e.val = some (.Nat n) →
+      ∀ nm ∈ Model.natLitNames,
+        ∃ h d, DenotesName b h nm ∧ lookupDeclInMap b.env.decls h = Result.ok (some d) ∧
+          b.views.visible h = Result.ok true) := by
   obtain ⟨terms, envEq, viewsEq, recorded, closed', _⟩ := dep_ok wf cells closed call
   have endPlain : b.recording_deps = false := recorded.trans plain
   have spCongr : ∀ {x y : parse.Input}, y.env = x.env → y.views = x.views →
@@ -451,23 +466,53 @@ theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
     have hvc : parse.views.Input.visible_constant y = parse.views.Input.visible_constant x := by
       funext m; unfold parse.views.Input.visible_constant; rw [hv]
     simpa only [he, hv, hvc] using hspell
-  suffices hpost : StringPackageOK b ∧ MarkedB b.dependencies root by
-    refine ⟨hpost.1, fun e x hnb hcell => ?_⟩
-    have hme : MarkedB b.dependencies e := by
+  have natVisCongr : ∀ {x y : parse.Input}, y.env = x.env → y.views = x.views →
+      (∀ nm ∈ Model.natLitNames, ∃ h d, DenotesName x h nm ∧ lookupDeclInMap x.env.decls h = Result.ok (some d) ∧
+        x.views.visible h = Result.ok true) →
+      (∀ nm ∈ Model.natLitNames, ∃ h d, DenotesName y h nm ∧ lookupDeclInMap y.env.decls h = Result.ok (some d) ∧
+        y.views.visible h = Result.ok true) := by
+    intro x y he hv hx nm hnm
+    obtain ⟨h, d, hdn, hdecl, hvis⟩ := hx nm hnm
+    exact ⟨h, d, by unfold DenotesName at hdn ⊢; rwa [he], he ▸ hdecl, hv ▸ hvis⟩
+  have natGuardVis : ∀ {x : parse.Input}, NameTablesOK x.env →
+      parse.Input.literal_dependencies x (Array.to_slice term.NAT_LITERAL_NAMES) = Result.ok (.Ok ()) →
+      ∀ nm ∈ Model.natLitNames,
+        ∃ h d, DenotesName x h nm ∧ lookupDeclInMap x.env.decls h = Result.ok (some d) ∧
+          x.views.visible h = Result.ok true := by
+    intro x hnt hld nm hnm
+    have hnm' : nm ∈ Layered.Check.natLitNames := by
+      simp only [Model.natLitNames, Layered.Check.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
+      exact hnm
+    obtain ⟨h, d, hng, hdn, hdecl⟩ := nat_dependencies_spelled hnt hld nm hnm'
+    have hmemText : toStr (nm.toStringWithSep "." false) ∈ (Array.to_slice term.NAT_LITERAL_NAMES).val := by
+      have eq : (Array.to_slice term.NAT_LITERAL_NAMES).val =
+          Layered.Check.natLitNames.map (fun n => toStr (n.toStringWithSep "." false)) := by
+        unfold term.NAT_LITERAL_NAMES
+        rfl
+      exact eq ▸ List.mem_map_of_mem hnm'
+    obtain ⟨h', hsp⟩ := literal_dependencies_spellings hld _ hmemText
+    obtain ⟨hng', hvis'⟩ := spelling_some_parts hsp
+    have hhEq : h' = h := Option.some.inj (Result.ok_injective (hng'.symm.trans hng))
+    rw [hhEq] at hvis'
+    exact ⟨h, d, hdn, hdecl, hvis'⟩
+  suffices hpost : StringPackageOK b ∧ NatLiteralVisibleOK b ∧ MarkedB b.dependencies root by
+    have step : ∀ {u v : U32}, NodeBelow (termCell b.t.scope) u v →
+        MarkedB b.dependencies u → MarkedB b.dependencies v := by
       have hcl := closed'
       simp only [DepClosed, endPlain, Bool.false_eq_true, ↓reduceIte] at hcl
-      have step : ∀ {u v : U32}, NodeBelow (termCell b.t.scope) u v →
-          MarkedB b.dependencies u → MarkedB b.dependencies v := by
-        intro u v hnb'
-        induction hnb' with
-        | root => exact id
-        | child _ hcu hmem ih =>
-          intro hmu
-          rcases hcl.closed _ _ (ih hmu) hcu with hnil | ⟨_, hch⟩
-          · cases hnil
-          · exact hch _ hmem
-      exact step (terms.symm ▸ hnb) hpost.2
-    exact hpost.1.1 (hpost.1.2 e x (by simpa [DepMarked, endPlain] using hme) (terms.symm ▸ hcell))
+      intro u v hnb'
+      induction hnb' with
+      | root => exact id
+      | child _ hcu hmem ih =>
+        intro hmu
+        rcases hcl.closed _ _ (ih hmu) hcu with hnil | ⟨_, hch⟩
+        · cases hnil
+        · exact hch _ hmem
+    refine ⟨hpost.1, fun e x hnb hcell => ?_, hpost.2.1, fun e n hnb hcell nm hnm => ?_⟩
+    · have hme := step (terms.symm ▸ hnb) hpost.2.2
+      exact hpost.1.1 (hpost.1.2 e x (by simpa [DepMarked, endPlain] using hme) (terms.symm ▸ hcell))
+    · have hme := step (terms.symm ▸ hnb) hpost.2.2
+      exact hpost.2.1 e n (by simpa [DepMarked, endPlain] using hme) (terms.symm ▸ hcell) nm hnm
   unfold parse.Input.check_dependencies at call
   simp only [plain, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -500,12 +545,14 @@ theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
     have rootOld : MarkedB a.dependencies root := by
       change memoFlag deps root.val = true at prev
       rwa [memo_cover_flag cover] at prev
-    refine ⟨⟨fun hs => spCongr he hv (hsp.1 (flag ▸ hs)), fun e x hm hc => ?_⟩, atRoot⟩
-    rw [flag]
-    have hma : MarkedB a.dependencies e := by
-      simp only [DepMarked, hrecM, Bool.false_eq_true, ↓reduceIte] at hm
-      exact ((markEq e).1 hm).elim (fun eq => eq ▸ rootOld) id
-    exact hsp.2 e x (by simpa [DepMarked, plain] using hma) (ht ▸ hc)
+    have hmaOf : ∀ u, DepMarked marked u → DepMarked a u := fun u hm => by
+      simp only [DepMarked, hrecM, plain, Bool.false_eq_true, ↓reduceIte] at hm ⊢
+      exact ((markEq u).1 hm).elim (fun eq => eq ▸ rootOld) id
+    refine ⟨⟨fun hs => spCongr he hv (hsp.1 (flag ▸ hs)), fun e x hm hc => ?_⟩, ?_, atRoot⟩
+    · rw [flag]
+      exact hsp.2 e x (hmaOf e hm) (ht ▸ hc)
+    · exact hnat.of_transport (he ▸ ArenaExtends.refl _) hmaOf (fun _ _ _ hc => ht ▸ hc)
+        (fun _ d hd => ⟨d, he.symm ▸ hd⟩) (fun _ _ _ hv' => hv.symm ▸ hv')
   | false =>
     obtain ⟨⟨_, v⟩, _, call⟩ := bind_eq_ok call
     obtain ⟨cleared, clear_, call⟩ := bind_eq_ok call
@@ -524,18 +571,26 @@ theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
        (inp.string_package = true → StringPackageAdmitted inp) ∧
        (∀ u x, MarkedB inp.dependencies u → u ∉ pending → termCell inp.t.scope u.val = some (.Str x) →
          inp.string_package = true) ∧
+       (∀ u n, MarkedB inp.dependencies u → u ∉ pending → termCell inp.t.scope u.val = some (.Nat n) →
+         ∀ nm ∈ Model.natLitNames,
+           ∃ h d, DenotesName inp h nm ∧ lookupDeclInMap inp.env.decls h = Result.ok (some d) ∧
+             inp.views.visible h = Result.ok true) ∧
        MarkedB inp.dependencies root) →
-      StringPackageOK visited ∧ MarkedB visited.dependencies root
+      StringPackageOK visited ∧ NatLiteralVisibleOK visited ∧ MarkedB visited.dependencies root
     have hind := depB_loop_induct (out := (.Ok (), visited, rest)) P
       (fun inp heq hP => by
         have hveq : inp = visited := heq.symm
         subst hveq
-        obtain ⟨_, hrec, h1, h2, hroot⟩ := hP
+        obtain ⟨_, hrec, h1, h2, h3, hroot⟩ := hP
         exact ⟨⟨h1, fun e x hm hc => by
           simp only [DepMarked, hrec, Bool.false_eq_true, ↓reduceIte] at hm
-          exact h2 e x hm List.not_mem_nil hc⟩, hroot⟩)
+          exact h2 e x hm List.not_mem_nil hc⟩,
+          fun e n hm hc nm hnm => by
+            simp only [DepMarked, hrec, Bool.false_eq_true, ↓reduceIte] at hm
+            exact h3 e n hm List.not_mem_nil hc nm hnm,
+          hroot⟩)
       (fun x y tail next e nd hce hty hey hvy hry _ hwl hms hnext _ _ ih hP => by
-        obtain ⟨hntX, hrecX, h1X, h2X, hrootX⟩ := hP
+        obtain ⟨hntX, hrecX, h1X, h2X, h3X, hrootX⟩ := hP
         have hrootY : MarkedB y.dependencies root := hms.1 root hrootX
         have hstrY : (y.string_package = true → StringPackageAdmitted y) ∧
             (x.string_package = true → y.string_package = true) ∧
@@ -554,31 +609,60 @@ theorem check_dependencies_stringPackageOK {a b : parse.Input} {root : U32}
             exact ⟨fun hy => spCongr hey hvy (h1X (hfl.symm.trans hy)), fun hx => hfl.trans hx, fun _ h => by cases h⟩
           | _ =>
             exact ⟨fun hy => spCongr hey hvy (h1X (hwl.symm.trans hy)), fun hx => hwl.trans hx, fun _ h => by cases h⟩
+        have hnatNd : ∀ n0, nd = .Nat n0 →
+            ∀ nm ∈ Model.natLitNames,
+              ∃ h d, DenotesName y h nm ∧ lookupDeclInMap y.env.decls h = Result.ok (some d) ∧
+                y.views.visible h = Result.ok true := by
+          intro n0 hnd
+          cases nd with
+          | Nat _ => exact natVisCongr hey hvy (natGuardVis hntX hwl.2)
+          | _ => cases hnd
         apply ih
-        refine ⟨hey ▸ hntX, hry.trans hrecX, hstrY.1, fun u s0 hmu hunot hcu => ?_, hrootY⟩
-        by_cases heu : u = e
-        · subst heu
-          rw [hty] at hcu
-          rw [hce] at hcu
-          cases Option.some.inj hcu
-          exact hstrY.2.2 s0 rfl
-        · have hmuX : MarkedB x.dependencies u := by
-            rcases hms.2.1 u hmu with hold | hmemNext
-            · exact hold
-            · exact absurd hmemNext hunot
-          have hunotOld : u ∉ tail ++ [e] := by
-            intro hmem
-            rcases List.mem_append.mp hmem with ht' | hs'
-            · exact hunot (hms.2.2.1 u ht')
-            · exact heu (List.mem_singleton.mp hs')
-          exact hstrY.2.1 (h2X u s0 hmuX hunotOld (hty ▸ hcu)))
+        refine ⟨hey ▸ hntX, hry.trans hrecX, hstrY.1, fun u s0 hmu hunot hcu => ?_,
+          fun u n0 hmu hunot hcu nm hnm => ?_, hrootY⟩
+        · by_cases heu : u = e
+          · subst heu
+            rw [hty] at hcu
+            rw [hce] at hcu
+            cases Option.some.inj hcu
+            exact hstrY.2.2 s0 rfl
+          · have hmuX : MarkedB x.dependencies u := by
+              rcases hms.2.1 u hmu with hold | hmemNext
+              · exact hold
+              · exact absurd hmemNext hunot
+            have hunotOld : u ∉ tail ++ [e] := by
+              intro hmem
+              rcases List.mem_append.mp hmem with ht' | hs'
+              · exact hunot (hms.2.2.1 u ht')
+              · exact heu (List.mem_singleton.mp hs')
+            exact hstrY.2.1 (h2X u s0 hmuX hunotOld (hty ▸ hcu))
+        · by_cases heu : u = e
+          · subst heu
+            rw [hty] at hcu
+            rw [hce] at hcu
+            cases Option.some.inj hcu
+            exact hnatNd n0 rfl nm hnm
+          · have hmuX : MarkedB x.dependencies u := by
+              rcases hms.2.1 u hmu with hold | hmemNext
+              · exact hold
+              · exact absurd hmemNext hunot
+            have hunotOld : u ∉ tail ++ [e] := by
+              intro hmem
+              rcases List.mem_append.mp hmem with ht' | hs'
+              · exact hunot (hms.2.2.1 u ht')
+              · exact heu (List.mem_singleton.mp hs')
+            exact natVisCongr hey hvy (h3X u n0 hmuX hunotOld (hty ▸ hcu)) nm hnm)
       todo { marked with dep_todo := v } walk rfl (ht ▸ wf) (ht ▸ cells)
     apply hind
-    refine ⟨he ▸ tables, hrecM, fun hs => spCongr he hv (hsp.1 (flag ▸ hs)), fun u x hmu hunot hcu => ?_, atRoot⟩
-    rw [one, List.mem_singleton] at hunot
-    rw [flag]
-    have hma : MarkedB a.dependencies u := ((markEq u).1 hmu).resolve_left hunot
-    exact hsp.2 u x (by simpa [DepMarked, plain] using hma) (ht ▸ hcu)
+    refine ⟨he ▸ tables, hrecM, fun hs => spCongr he hv (hsp.1 (flag ▸ hs)), fun u x hmu hunot hcu => ?_,
+      fun u n hmu hunot hcu nm hnm => ?_, atRoot⟩
+    · rw [one, List.mem_singleton] at hunot
+      rw [flag]
+      have hma : MarkedB a.dependencies u := ((markEq u).1 hmu).resolve_left hunot
+      exact hsp.2 u x (by simpa [DepMarked, plain] using hma) (ht ▸ hcu)
+    · rw [one, List.mem_singleton] at hunot
+      have hma : MarkedB a.dependencies u := ((markEq u).1 hmu).resolve_left hunot
+      exact natVisCongr he hv (hnat u n (by simpa [DepMarked, plain] using hma) (ht ▸ hcu)) nm hnm
 
 private theorem check_uninterpreted_expr_loop0_repStep (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -1321,12 +1405,20 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
         apply hc.stringPackageSafe.2 e x _ (htEq ▸ hc')
         unfold DepMarked at hm ⊢
         rwa [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hm
+    have hnatVis' : NatLiteralVisibleOK s' :=
+      hc.natLitVisible.of_transport hext.2.2.2.2.2
+        (fun e hm => by
+          unfold DepMarked at hm ⊢
+          rwa [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hm)
+        (fun _ _ _ hc' => htEq ▸ hc')
+        (fun _ d hd => ⟨d, by rw [hdecls]; exact hd⟩)
+        (fun _ _ _ hv => by rw [hviewsEq]; exact hv)
     have hdeclsClosed' : DeclsClosed s'.t s'.env :=
       declsClosed_of_agree hc.declsClosed (by rw [htEq]) (fun n => by rw [hdecls]) hspelled hp'.partialShape
     have hc' : RepCaches s' g :=
       ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hc.packageHolder,
        by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hc.baseHolder,
-       hpool', hpoolPhys', hentry', hlit', hspSafe', hdeclsClosed',
+       hpool', hpoolPhys', hentry', hlit', hspSafe', hnatVis', hdeclsClosed',
        by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hc.fingerprints.mono hFpa,
        ⟨by rw [hrecEq]; exact hc.constant.1, hwritten.trans hc.constant.2⟩⟩
     have hj' : RepJobs s' k g := by

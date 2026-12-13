@@ -514,6 +514,8 @@ private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec 
           obtain ⟨text, hn, d, hst, hcell, hsp', hrow, hns, hnp, hdn⟩ := h.caches.stringPackageSafe.1 hs nm hnm
           exact ⟨text, hn, d, hst, hcell, by rw [hsp]; exact hsp', hrow, hns, hnp, hdn⟩,
         h.caches.stringPackageSafe.2⟩
+      natLitVisible := h.caches.natLitVisible.of_transport (ArenaExtends.refl _) (fun _ h => h)
+        (fun _ _ _ hc => hc) (fun _ d hd => ⟨d, hd⟩) (fun _ _ _ hv => hv)
       declsClosed := h.caches.declsClosed
       fingerprints := h.caches.fingerprints.mono hfp
       constant := h.caches.constant }
@@ -2680,6 +2682,7 @@ private theorem repCaches_commit_close
     stringPackageSafe := ⟨(fun h => by rw [hstrFalse] at h; cases h),
       (fun _ _ hdm _ => by
         simp only [DepMarked, hrecFalse, Bool.false_eq_true, ↓reduceIte, MarkedB, hdepFalse] at hdm)⟩
+    natLitVisible := NatLiteralVisibleOK.of_all_false hrecFalse hdepFalse
     declsClosed := by rw [htEq]; exact hdcOut
     fingerprints := by rw [hfieldsSame.2.2.2.1]; exact FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hrecFalse, by rw [hfieldsSame.2.2.2.2.2]; exact hc.rollback.constant.2⟩ }
@@ -6998,6 +7001,10 @@ private theorem repCaches_commit_open_transport
           by rw [hspell]; exact hsp', (lookupDeclInMap_agree hagEnv5 hn).trans hrow, hns, hnp,
           by unfold DenotesName at hdn ⊢; dsimp only [sOut]; rw [hkeys5]; exact hdn⟩,
       hc.stringPackageSafe.2⟩
+    natLitVisible := hc.natLitVisible.of_transport (fun i x hx => by dsimp only [sOut]; rw [hkeys5]; exact hx)
+      (fun _ h => h) (fun _ _ _ hc' => hc')
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hagEnv5 h).trans hd⟩)
+      (fun h _ _ hv => (HvisEq h).trans hv)
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv5) hspelled hps5
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hc.constant.1, by dsimp only [sOut]; rw [he5Eq]; exact hc.constant.2⟩ }

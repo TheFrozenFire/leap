@@ -789,7 +789,7 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
   · exact ⟨RepPhysFailed.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) phys.core,
       phys.partialShape, phys.live⟩
   · refine ⟨caches.cached, hhold, caches.baseHolder, ?_, caches.poolPhys, caches.entry,
-      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.declsClosed, ?_, caches.constant⟩
+      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.natLitVisible, caches.declsClosed, ?_, caches.constant⟩
     swap
     · exact caches.fingerprints.mono
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩

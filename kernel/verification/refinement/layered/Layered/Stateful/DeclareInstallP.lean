@@ -329,7 +329,7 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have dep := dep_ok phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 success
   have hsp := (check_dependencies_stringPackageOK caches.constant.1 phys.keys.tables
     phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2
-    caches.stringPackageSafe success).2
+    caches.stringPackageSafe caches.natLitVisible success).2.1
   have literals := (plain_dependencies_literals caches.constant.1 phys.keys.tables
     phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 caches.literals success).2.2
   refine ⟨?_, ⟨fun n reach => .inl (dep.2.2.2.2.2.1 n reach), literals⟩,

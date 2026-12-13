@@ -1269,6 +1269,7 @@ structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
   entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
   stringPackageSafe : StringPackageOK m.inpC
+  natLitVisible : NatLiteralVisibleOK m.inpC
   idle : m.inpC.jobs.val = [] ∧ m.inpC.transaction_failed = false ∧
     m.inpC.env.checking_cache = none
   declsClosed : DeclsClosed m.inpC.t m.inpC.env
@@ -2612,7 +2613,9 @@ theorem repCaches_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inp
     simp only [notRecording, Bool.false_eq_true, ↓reduceIte, MarkedB, memoFlag, hdpEmpty,
       List.getElem?_nil] at hm
     cases hm
-  refine ⟨cached, packageHolder, baseHolder, ?_, ?_, entry, ?_, spOK, dc,
+  have natVis : NatLiteralVisibleOK { init with root := isRoot } :=
+    NatLiteralVisibleOK.of_idle_literals viewsIdle.current ⟨literals.1, literals.2⟩
+  refine ⟨cached, packageHolder, baseHolder, ?_, ?_, entry, ?_, spOK, natVis, dc,
     FingerprintsValidFor.empty fpdef,
     ⟨notRecording, notWriting⟩⟩
   · intro st hst
@@ -3571,8 +3574,8 @@ theorem repCaches_native_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
     {g : RepGhost} (prior : RepCaches s g) :
     RepCaches ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) g := by
-  obtain ⟨A, B, C, D, E, F, G, SP, DC, H, I⟩ := prior
-  refine ⟨cachedContextOK_frame A, B, C, ?_, E, F, ?_, ?_, DC, ?_, I⟩
+  obtain ⟨A, B, C, D, E, F, G, SP, NV, DC, H, I⟩ := prior
+  refine ⟨cachedContextOK_frame A, B, C, ?_, E, F, ?_, ?_, NV, DC, ?_, I⟩
   · intro st hst
     exact storePoolEntryOK_frame (D st hst)
   · exact ⟨G.1, G.2⟩
@@ -7135,6 +7138,7 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     entry := hentry
     literals := hlit
     stringPackageSafe := hspOK
+    natLitVisible := NatLiteralVisibleOK.of_idle_literals (hvCur.trans hcurNone) hlit
     declsClosed := declsClosed_of_fullMask hrep.caches.declsClosed hrep.packed.envRows hrows1 hnd1 hframe0
     fingerprints := hfp
     constant := ⟨hrep.caches.constant.1, hnd1.2.2.2.2.2.1.trans hrep.caches.constant.2⟩
@@ -7559,6 +7563,7 @@ theorem markOKM_clearMarkDeps {depth : Nat} {m : SavedMark} (h : MarkOKM depth m
   stringPackageSafe := ⟨h.stringPackageSafe.1, fun u _ hdm _ => by
     have hrec : m.inpC.recording_deps = false := h.entry.1.2.1
     simp only [clearMarkDeps, DepMarked, hrec, Bool.false_eq_true, ↓reduceIte, MarkedB, memoFlag_clear_pages] at hdm⟩
+  natLitVisible := NatLiteralVisibleOK.of_all_false h.entry.1.2.1 (memoFlag_clear_pages m.inpC.dependencies)
   idle := h.idle
   declsClosed := h.declsClosed
   baseHolder := h.baseHolder
@@ -9536,6 +9541,8 @@ theorem enter_module_view_ok_repM
         simp only [Bool.false_eq_true, ↓reduceIte, MarkedB, memoFlag, alloc.vec.Vec.new,
           List.getElem?_nil] at hm
         cases hm)⟩
+    natLitVisible := NatLiteralVisibleOK.of_all_false (by rw [hs'Eq])
+      (fun j => by simpa [hs'Eq] using hdepFalse j)
     declsClosed := by
       rw [hs'T, hs'Env]
       exact declsClosed_of_fullMask hrep.caches.declsClosed hrep.packed.envRows hrows' hnd' hframe'
@@ -10285,6 +10292,7 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     literals := ⟨hrep.caches.literals.cached, hrep.caches.literals.memo⟩
     stringPackageSafe := ⟨fun h => StringPackageAdmitted.congr rfl rfl (hrep.caches.stringPackageSafe.1 h),
       hrep.caches.stringPackageSafe.2⟩
+    natLitVisible := hrep.caches.natLitVisible
     declsClosed := hrep.caches.declsClosed
     fingerprints := hrep.caches.fingerprints.mono
       (fingerprintsAgree_of_sameDom rfl hndEq hrep.packed.envRows hrep.packed.envRows
@@ -12237,10 +12245,18 @@ private theorem repCaches_jobs_nameStep {s s' : parse.Input} {k : Model.KM} {g :
       unfold DepMarked at hdm ⊢
       rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm
       exact hdm
+  have hnatVis' : NatLiteralVisibleOK s' :=
+    hrep.caches.natLitVisible.of_transport hext.2.2.2.2.2
+      (fun e hdm => by
+        unfold DepMarked at hdm ⊢
+        rwa [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm)
+      (fun _ _ _ hc => htEq ▸ hc)
+      (fun _ d hd => ⟨d, by rw [hdecls]; exact hd⟩)
+      (fun _ _ _ hv => by rw [show s'.views = s.views by rw [hshape]]; exact hv)
   have hc' : RepCaches s' g :=
     ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hrep.caches.packageHolder,
      by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hrep.caches.baseHolder,
-     hpool', hpoolPhys', hentry', hlit', hspOK', hdeclsClosed',
+     hpool', hpoolPhys', hentry', hlit', hspOK', hnatVis', hdeclsClosed',
      by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hrep.caches.fingerprints.mono hFpa,
      ⟨by rw [hrecEq]; exact hrep.caches.constant.1, hwritten.trans hrep.caches.constant.2⟩⟩
   have hj' : RepJobs s' k.toK g := by
@@ -15390,6 +15406,15 @@ private theorem viewNameState_repCaches {s s' : parse.Input} {g : RepGhost} {n r
           show s'.stream_memo = s.stream_memo from congrArg (·.stream_memo) shape,
           show s'.dependencies = s.dependencies from congrArg (·.dependencies) shape] at hdep
         exact hdep⟩
+    natLitVisible := prior.natLitVisible.of_transport grow.2.2.2.2.2
+      (fun e hdep => by
+        unfold DepMarked at hdep ⊢
+        rwa [show s'.recording_deps = s.recording_deps from congrArg (·.recording_deps) shape,
+          show s'.stream_memo = s.stream_memo from congrArg (·.stream_memo) shape,
+          show s'.dependencies = s.dependencies from congrArg (·.dependencies) shape] at hdep)
+      (fun _ _ _ hc => ht ▸ hc)
+      (fun _ d hd => ⟨d, by rw [hdecls]; exact hd⟩)
+      (fun h _ _ hv => (viewNameState_visible_eq shape h).trans hv)
     declsClosed := declsClosed_of_agree prior.declsClosed (by rw [ht])
       (fun x => by unfold lookupDeclInMap; rw [hdecls]) hspelled hpartial'
     fingerprints := by
@@ -19496,31 +19521,6 @@ private theorem root_declaration_singleton_unprotected {s : parse.Input} {names 
     synthetic.is_protected s.env key = .ok false :=
   root_declaration_unprotected call key (namesEq.symm ▸ List.mem_singleton_self key)
 
-private theorem spelling_some_parts {s : parse.Input} {text : Str} {h : U32}
-    (hsp : parse.views.Input.spelling s text = .ok (some h)) :
-    nameGet s.env text = .ok (some h) ∧ s.views.visible h = .ok true := by
-  unfold parse.views.Input.spelling at hsp
-  simp only [env.Environment.impl.name_map, bind_ok] at hsp
-  obtain ⟨o, ho, hsp⟩ := bind_eq_ok hsp
-  cases o with
-  | none => cases Result.ok_injective hsp
-  | some n =>
-    obtain ⟨vis, _, hsp⟩ := bind_eq_ok hsp
-    by_cases heq : vis = n
-    · simp only [heq, ↓reduceIte, env.Environment.impl.decls, bind_ok] at hsp
-      obtain ⟨b1, _, hsp⟩ := bind_eq_ok hsp
-      cases b1
-      · simp [core.bool.Bool.then_some] at hsp
-      · simp only [↓reduceIte] at hsp
-        obtain ⟨b2, hb2, hsp⟩ := bind_eq_ok hsp
-        cases b2
-        · simp [core.bool.Bool.then_some] at hsp
-        · simp only [core.bool.Bool.then_some, ↓reduceIte] at hsp
-          have hnh := Option.some.inj (Result.ok_injective hsp)
-          subst hnh
-          exact ⟨ho, hb2⟩
-    · simp [heq, core.bool.Bool.then_some] at hsp
-
 private theorem strLit_parent_mem {nm par : Model.Name} {suf : String}
     (hnm : nm ∈ Model.strLitNames) (heq : nm = .str par suf) (hne : par ≠ .anonymous) :
     par ∈ Model.strLitNames := by
@@ -21398,7 +21398,10 @@ private theorem registration_keeps_caches {s : parse.Input} {k : Model.KM} {g : 
     exact ⟨text, h, d, hst, hcell, hng, hdecl, (visible h).trans hvis, hu, hp, hden⟩
   exact ⟨cached, prior.packageHolder, prior.baseHolder,
     fun st mem => pool_entry_after_registration (prior.pool st mem) rfl rfl rfl newer context,
-    prior.poolPhys, entry, ⟨prior.literals.cached, prior.literals.memo⟩, hspOK, prior.declsClosed, fingerprints, prior.constant⟩
+    prior.poolPhys, entry, ⟨prior.literals.cached, prior.literals.memo⟩, hspOK,
+    prior.natLitVisible.of_transport (ArenaExtends.refl _) (fun _ h => h) (fun _ _ _ h => h)
+      (fun _ d hd => ⟨d, hd⟩) (fun h _ _ hv => (visible h).trans hv),
+    prior.declsClosed, fingerprints, prior.constant⟩
 
 theorem repM_active_route_total {s : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} (rep : RepM s k g ctr) (inv : Model.KM.Inv k) : SpellingRouteTotal s := by
@@ -24950,6 +24953,14 @@ private theorem restorePackedCaches {s out : parse.Input} {k savedModel : Model.
     entry := ⟨⟨ingest, recording, closed⟩, clique⟩
     literals := literals
     stringPackageSafe := hspOK
+    natLitVisible := saved.natLitVisible.of_transport
+      (arenaReadsExtend (arenaReadsOfValues saved.packed.keys.keys.tables.2.1 core.keysWF core.envAgree.2.2.2.2.2.2.2))
+      (fun e hdep => by
+        simp only [DepMarked, saved.entry.1.2.1, recording, Bool.false_eq_true, ↓reduceIte, MarkedB] at hdep ⊢
+        exact (memoEq e.val).trans hdep)
+      (fun _ _ _ hcell => core.cells ▸ hcell)
+      (fun h d hd => ⟨d, (decls h).trans hd⟩)
+      (fun h _ _ hv => (visible h).trans hv)
     declsClosed := declsClosed_of_agree saved.declsClosed core.cells decls spelled shape
     fingerprints := fingerprintAt ▸ FingerprintsValidFor.empty defaulted
     constant := rollback_constant caches call }⟩
@@ -36890,6 +36901,11 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
         fun e x hdep hcell => by
           have hdepOld : DepMarked s e := by unfold DepMarked at hdep ⊢; rwa [frame.shape] at hdep
           exact stringPackage.trans (rep.caches.stringPackageSafe.2 e x hdepOld (cells ▸ hcell))⟩
+      natLitVisible := rep.caches.natLitVisible.of_transport grow.2.2.2.2.2
+        (fun e hdep => by unfold DepMarked at hdep ⊢; rwa [frame.shape] at hdep)
+        (fun _ _ _ hcell => cells ▸ hcell)
+        (fun h d hd => ⟨d, (lookupDeclInMap_agree agree h).trans hd⟩)
+        (fun _ _ _ hv => by rw [viewsEq]; exact hv)
       declsClosed := declsClosed_of_agree rep.caches.declsClosed cells (lookupDeclInMap_agree agree) hspelled shape
       fingerprints := ?_
       constant := ⟨by rw [frame.shape]; exact rep.caches.constant.1, by rw [envEq]; exact rep.caches.constant.2⟩
@@ -40077,6 +40093,10 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
           unfold DepMarked at dep
           rw [show out.recording_deps = false from notRecording] at dep
           exact False.elim (plain u dep))⟩
+      natLitVisible := fun u _ dep _ => by
+        unfold DepMarked at dep
+        rw [show out.recording_deps = false from notRecording] at dep
+        exact False.elim (plain u dep)
       declsClosed := dc
       fingerprints := FingerprintsValidFor.empty freshFp
       constant := ⟨notRecording, written⟩
@@ -51272,6 +51292,10 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
           unfold DepMarked at dep
           rw [notRecordingOut] at dep
           exact False.elim (plain u dep))⟩
+      natLitVisible := fun u _ dep _ => by
+        unfold DepMarked at dep
+        rw [notRecordingOut] at dep
+        exact False.elim (plain u dep)
       declsClosed := declsClosed
       fingerprints := fp
       constant := ⟨notRecordingOut, written⟩

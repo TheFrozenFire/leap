@@ -460,6 +460,7 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
         have hsp := literals.memo e `Nat hm ⟨e, .root, .inr ⟨⟨x, hc⟩, by decide⟩⟩
         obtain ⟨k, d, -, -, hd⟩ := hsp
         exact absurd (Result.ok_injective ((decls k).symm.trans hd)) (by simp)⟩,
+      NatLiteralVisibleOK.of_idle_literals views.current literals,
       dc, fingerprints, ⟨notRecording, notWriting⟩⟩
     all_goals simp [noStores]
   have jobs : RepJobs s Model.K.init ⟨fun _ => none, []⟩ := by
@@ -666,9 +667,9 @@ theorem rep_caches_forget_fingerprints {s s' : parse.Input} {g : RepGhost}
   unfold declaration.identical.Input.forget_fingerprints at hcall
   obtain ⟨f, hf, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases Result.ok_injective hcall
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hdc, h8, h9⟩ := hc
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hnlv, hdc, h8, h9⟩ := hc
   exact ⟨⟨h1, h2, h3, fun st hst => poolEntry_of_same (s := s) rfl rfl rfl rfl rfl (h4 st hst), h5, h6,
-    ⟨h7.cached, h7.memo⟩, hsp, hdc, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
+    ⟨h7.cached, h7.memo⟩, hsp, hnlv, hdc, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
 
 /-- `clear_checking_stores` empties `s.stores` and resets `s.package_verdicts`, preserving
 `RepCaches` (and `RepCachesFailed`). -/
@@ -685,10 +686,10 @@ theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
   cases Result.ok_injective hhm
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hdc, h8, h9⟩ := hc
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hnlv, hdc, h8, h9⟩ := hc
   refine ⟨⟨h1, fun _ _ m hmem => by simp [KernelModel.FiniteMap.empty] at hmem, h3,
     fun st hst => by simp [alloc.vec.Vec.new] at hst, fun st hst => by simp [alloc.vec.Vec.new] at hst, h6,
-    ⟨h7.cached, h7.memo⟩, hsp, hdc, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
+    ⟨h7.cached, h7.memo⟩, hsp, hnlv, hdc, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
     rfl, rfl, rfl⟩
 
 /-- `release_checking_memory` preserves `RepPhys`, `RepCaches`, and leaves `t`/`env` unchanged
@@ -719,8 +720,8 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
          fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
       have hrel := release_loop_pool hi
-      obtain ⟨cached, pkg, base, pool, -, entry, lit, spSafe, dc, fps, cst⟩ := hc0
-      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+      obtain ⟨cached, pkg, base, pool, -, entry, lit, spSafe, natVis, dc, fps, cst⟩ := hc0
+      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
       · reframe_rep hp0 with [ArenasExtend.refl i, hFpa]
       · reframe_rep cached with [ArenasExtend.refl i, hFpa]
       · reframe_rep pkg with [ArenasExtend.refl i, hFpa]
@@ -733,6 +734,7 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
       · reframe_rep entry with [ArenasExtend.refl i, hFpa]
       · reframe_rep lit with [ArenasExtend.refl i, hFpa]
       · exact spSafe
+      · exact natVis
       · exact dc
       · reframe_rep fps with [ArenasExtend.refl i, hFpa]
       · reframe_rep cst with [ArenasExtend.refl i, hFpa]
@@ -804,7 +806,7 @@ theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
     have hgrow : ∀ {key : nbe.Known} {vs : NativeVerdicts}, HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs :=
       fun h => HolderOK.grow h hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
         (fun _ d h => ⟨d, h, RowKept.refl d⟩)
-    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, spSafe, dc, fps, cst⟩ := hc
+    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, spSafe, natVis, dc, fps, cst⟩ := hc
     have hrec : s.recording_deps = false := entry.1.2.1
     have hrec' : s'.recording_deps = false := hrec
     have hcl : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List U32) := by
@@ -812,7 +814,7 @@ theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
       unfold DepClosed at h
       rw [hrec] at h
       exact h
-    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · reframe cached using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
     · rcases pool st hst with ⟨hgen, hhold, hvals⟩ | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
       · exact .inl ⟨hgen, hgrow hhold, hvals⟩
@@ -872,6 +874,13 @@ theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
         obtain ⟨y, hy⟩ := (hcl.present _ hm0).resolve_left (by simp)
         rw [hcells' _ _ hy] at hcell; cases hcell
         exact spSafe.2 e x (by unfold DepMarked; rw [hrec]; exact hm0) hy
+    · refine natVis.of_transport (ArenaExtends.refl _) (fun _ h => h) (fun e n hdep hcell => ?_)
+        (fun _ d hd => ⟨d, hd⟩) (fun _ _ _ hv => hv)
+      have hm0 : MarkedB s.dependencies e := by
+        unfold DepMarked at hdep; rw [hrec'] at hdep; exact hdep
+      obtain ⟨y, hy⟩ := (hcl.present _ hm0).resolve_left (by simp)
+      rw [hcells' _ _ hy] at hcell; cases hcell
+      exact hy
     · exact dc.grow live hext.2.2.1
     · exact fps.mono hFpa
     · reframe cst using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
@@ -1269,7 +1278,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
       (declared_iff_get (hcur.trans hv.current) m).mpr
         (let ⟨d, hd⟩ := (declared_iff_get hv.current m).mp hm
         ⟨d, (env_get_rows hrowsE m d).mpr ((env_get_rows hp.core.envRows m d).mp hd)⟩)) rfl rfl rfl⟩,
-    hc.entry.2⟩, hlit, hspSafe, ?_, ?_, hcon⟩
+    hc.entry.2⟩, hlit, hspSafe, NatLiteralVisibleOK.of_idle_literals (hcur.trans hv.current) hlit, ?_, ?_, hcon⟩
   · rcases hc.pool st hst with ⟨hgen, hh, hall⟩ | ⟨tag, hgen, hlive, hle, hh, hnames, hread⟩
     · exact .inl ⟨hgen, Layered.Session.HolderOK.agree hh hxN hxL hag hp.core.keys.tables.1 hwN
         hp.core.keys.tables.2.1 hwK, hall⟩
@@ -1324,7 +1333,7 @@ theorem markOK_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner :
   cases Result.ok_injective hdeps
   exact ⟨hp', (hv.begin hvb).congr rfl rfl,
     heF t _ (hp.live.grow (hTE.symm.extends hwS.store hwT.store) hwS.levelsWF hwT.levelsWF hxL),
-    ⟨hquiesc, htf, hcache⟩, hcaches.entry, hcaches.literals, hcaches.stringPackageSafe, hcaches.declsClosed, hcaches.baseHolder, rfl, htc,
+    ⟨hquiesc, htf, hcache⟩, hcaches.entry, hcaches.literals, hcaches.stringPackageSafe, hcaches.natLitVisible, hcaches.declsClosed, hcaches.baseHolder, rfl, htc,
     hkn.trans hlenN.symm, rfl, rfl, rfl, hmark.trans hv.current, hag⟩
 
 /-- `checkpoint_after_flush` keeps the rows and what they denote. -/
@@ -1696,6 +1705,9 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
         (hspell text).trans hspell0, (lookupDeclInMap_agree hag h).trans hdecl, hu, hp',
         nameKeyDenotes_mono (fun i x hx => by show arenaCell e.name_keys i = some x; rw [hkeys]; exact hx) hden⟩,
      fun u x hm hc' => hc.stringPackageSafe.2 u x hm hc'⟩,
+    NatLiteralVisibleOK.of_idle_literals (hcur.trans hm.views.current)
+      ⟨fun hpk nm hm' => hspelled nm (hc.literals.cached hpk nm hm'),
+       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd hl)⟩,
     declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hag) hspelled
       ((env_commit_frame (rows := rows) hcom).2.2.2.2.1 hp.partialShape), ?_,
     hc.constant.1, (hbk.2.2.2.2.2.2.2.2.2.2.2).trans hc.constant.2⟩
@@ -1759,7 +1771,7 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs, hr'.strLitSafe⟩,
       repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
       ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
-        hc'.literals, hc'.stringPackageSafe, hc'.declsClosed, hc'.fingerprints, hc'.constant⟩,
+        hc'.literals, hc'.stringPackageSafe, hc'.natLitVisible, hc'.declsClosed, hc'.fingerprints, hc'.constant⟩,
       RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchk)⟩,
     hext, hext'⟩
 
@@ -2702,7 +2714,11 @@ theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   exact ⟨rollback_cached hcall, rollback_packageHolder hcall, rollback_baseHolder hp hm hcall,
     fun st hst => by rw [hstores] at hst; simp at hst,
     fun st hst => by rw [hstores] at hst; simp at hst, rollback_entry hp hm hcall,
-    rollback_literals hp hm hcall, hspSafe, hdc, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
+    rollback_literals hp hm hcall, hspSafe,
+    NatLiteralVisibleOK.of_idle_literals
+      (Layered.Session.ViewsIdle.rollback hm.views (hm.mark 0 m rfl).viewsMark (rollback_fields hcall).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1).current
+      (rollback_literals hp hm hcall),
+    hdc, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
 

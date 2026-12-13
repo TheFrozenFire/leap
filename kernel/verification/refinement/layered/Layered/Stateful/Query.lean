@@ -455,10 +455,11 @@ private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {
         obtain ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩ := admitted hf nm hnm
         exact ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩,
        fun e x hdep hcell => mono (caches.stringPackageSafe.2 e x hdep hcell)⟩
+    have natVis : NatLiteralVisibleOK out := caches.natLitVisible
     have fp' : FingerprintsValidFor out out.fingerprints :=
       ⟨caches.fingerprints.1, caches.fingerprints.2.1, caches.fingerprints.2.2.1,
         fun e h hit => exprFp_string_flag (caches.fingerprints.2.2.2 e h hit)⟩
-    reframe_rep caches with [hx, lit, spOK, fp']
+    reframe_rep caches with [hx, lit, spOK, natVis, fp']
   · reframe_rep jobs with [hx, fp]
 
 private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
