@@ -244,7 +244,6 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
     {q rest : Cursor pureSignature} {r : nbe.V × nbe.Engine}
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hnames : ArenaWF self.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant self n levels).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant self n levels).entry q = ok (r, rest)) :
