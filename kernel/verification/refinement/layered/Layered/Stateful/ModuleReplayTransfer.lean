@@ -1583,7 +1583,7 @@ private theorem replay_get_dependency_src {o : Option InputId} {s : parse.Input}
     rw [Twin.Body.Kernel.parse.views.Input.check_dependency_visibility.eq_body] at visibility
     rw [parse.views.Input.check_dependency_visibility.eq_def]
     obtain ⟨allowed, cursor, visibleRun, visibleTail⟩ := body_bind_ok visibility
-    have visible := parse.views.ModuleViews.visible_src phys.2.2.2.1 legal visibleRun
+    have visible := parse.views.ModuleViews.visible_src (fun _ _ => phys.2.2.2.1) legal visibleRun
     have legalCursor := next_replay_replies legal visibleRun
     refine replay_source_bind visible ?_
     by_cases allowedAt : allowed = true
@@ -1605,7 +1605,8 @@ private theorem replay_spelling_src {o : Option InputId} {s : parse.Input} {text
     ReplayTransfer o (Twin.Body.Kernel.parse.views.Input.spelling s text)
       (parse.views.Input.spelling s text) := by
   intro q rest out legal ran
-  apply parse.views.Input.spelling_src ?_ phys.2.1 ?_ phys.2.2.2.1 legal ran
+  apply parse.views.Input.spelling_src ?_ (fun _ _ _ => phys.2.1) ?_
+    (fun _ _ => phys.2.2.2.1) legal ran
   · intro m found fm flat
     change Result.ok s.env.name_map.deref = Result.ok m at found
     cases Result.ok_injective found
