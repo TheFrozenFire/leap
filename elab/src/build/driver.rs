@@ -570,7 +570,8 @@ fn build_with(
     // Held to the end of the build, as the dependency snapshot's lease is.
     let bootstrap_lease = kernel_prep.map(|prep| prep.finish());
     startup_phase("dependencies' kernel image", &mut phase);
-    super::startup_files::record(inputs);
+    // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
+    if lanes.is_none() { super::startup_files::record(inputs); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
@@ -657,6 +658,7 @@ fn build_with(
             zygote.build_image_caches();
             crate::elab::return_freed_memory();
         }
+        super::startup_files::record(inputs);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
             drop(zygote);
