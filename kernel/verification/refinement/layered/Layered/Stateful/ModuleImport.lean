@@ -927,6 +927,12 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       rcases hnr' with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, h1, h2⟩
       · exact Or.inl h1
       · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono grow, h1, h2⟩
+    fixedSupportCopyOwner := fun disp actual nm hco hne hden hmem => by
+      rw [views] at hco
+      obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hco
+      have hdenOld : DenotesName s disp nm := (hdn.mono grow).functional hden ▸ hdn
+      obtain ⟨v, cn, hkv, hcn, hown⟩ := h.fixedSupportCopyOwner disp actual nm hco hne hdenOld hmem
+      exact ⟨v, cn, hkv, hcn.mono grow, hown⟩
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
