@@ -1412,6 +1412,36 @@ private theorem replay_read_references {owner : Option InputId}
   · exact fun legal run => ImportAccess.mapGet_panic_PairU32ArcInstalled legal run
 
 
+/-- A replay that stops in reference reading has the same source error and leaves the input unchanged. -/
+theorem replay_reference_refusal_or_resolved
+    {iid : InputId} {s out : parse.Input} {arg : parse.artifact.Module}
+    {rd : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {err : error_ast.Error error.Diagnostic}
+    {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {k : Model.KM} {rows : U32 → Option env.Decl} (views : RepViews s k rows)
+    (legal : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.replay s rd arg tag) used rest (.Err err, out)) :
+    (out = s ∧ parse.artifact.replay s rd arg tag = .ok (.Err err, out)) ∨
+      ∃ (refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)) (tail : parse.artifact.wire.Reader),
+        parse.artifact.manifest.read_references rd s arg = .ok (.Ok refs, tail) := by
+  rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
+  obtain ⟨⟨refs, tail⟩, usedRefs, afterRefs, rfl, readRefs, finish⟩ := BodyRun.bind run
+  obtain ⟨_, legalRefs, _⟩ := SimpleReplies.split legal
+  have source := replay_read_references views (SimpleReplies.allLegal legalRefs)
+    (by simpa only [BodyRun, List.append_nil] using readRefs.truncate)
+  cases refs with
+  | Ok resolved => exact .inr ⟨resolved, tail, source⟩
+  | Err refusal =>
+    obtain ⟨result, _⟩ := BodyRun.lift finish
+    obtain ⟨sameError, sameState⟩ := Prod.mk.inj (Result.ok_injective result)
+    cases sameError
+    subst out
+    refine .inl ⟨rfl, ?_⟩
+    unfold parse.artifact.replay
+    rw [source, bind_ok]
+    rfl
+
+
 end
 
 

@@ -583,7 +583,8 @@ private theorem import_rollback_pair_source
     (inReplies : AllReplies (LegalReply pureSessionProgram.closures o) uIn)
     (outReplies : AllReplies (LegalReply pureSessionProgram.closures o) uOut)
     (inRun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback before mcp.module) uIn tIn (rIn, mid))
-    (outRun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback mid mcp.publication) uOut tOut (rOut, out)) :
+    (outRun : rIn = .Ok () →
+      BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback mid mcp.publication) uOut tOut (rOut, out)) :
     parse.artifact.Input.rollback_module_artifact before mcp = .ok (rOut, out) := by
   let inMark := importMark k₀ .modInner
   let outMark := importMark k₀ .modOuter
@@ -614,9 +615,10 @@ private theorem import_rollback_pair_source
     rw [marked.transaction]
     rfl
   have rInOk := rollback_returns_ok_of_tx owner sourceIn
+  have publicationRun := outRun rInOk
   subst rIn
   have sourceOut := rollback_body_packed_src_after_one packed marked stack hIdleIn hIdleOut
-    localFlat sourceIn (by simpa only [List.append_nil] using outReplies) (truncate (outerToken.symm ▸ outRun))
+    localFlat sourceIn (by simpa only [List.append_nil] using outReplies) (truncate (outerToken.symm ▸ publicationRun))
   unfold parse.artifact.Input.rollback_module_artifact
   rw [← innerToken, sourceIn, bind_ok]
   exact outerToken ▸ sourceOut
@@ -689,7 +691,7 @@ private theorem import_refused_inner_commit
   obtain ⟨_, _, _, _, _, undoInner, innerReplies⟩ :=
     artifact_commit_refusal_rollback owner healthy empty complete closeReplies close
   have undoBoth := import_rollback_pair_source inv rep shape innerToken outerToken packed marks localFlat
-    (SimpleReplies.allLegal innerReplies) (SimpleReplies.allLegal undoReplies) undoInner undo
+    (SimpleReplies.allLegal innerReplies) (SimpleReplies.allLegal undoReplies) undoInner (fun _ => undo)
   exact import_rollback_refused_step prior quot inv rep shape innerToken outerToken savedGrow savedRows
     tx packed marks caches undoBoth
 
@@ -2195,7 +2197,49 @@ theorem import_module_artifact_sim
       obtain ⟨rfl, marks, outcome, rep⟩ := refused refusal rfl
       exact ⟨k', g', grow, marks, outcome, rep⟩
     | afterOpen late =>
-      sorry
+      cases late with
+      | replayRefused prep mcp opened failed replayError status
+          useOpen tailOpen useReplay tailReplay useRollback tailRollback openEnd replayEnd
+          openRun openLegal replayRun replayLegal rollback rollbackLegal =>
+        have ready := (open_module_artifact_ok_guards openRun).1
+        have healthy : k.failed = false := by
+          cases failedModel : k.failed
+          · rfl
+          · simp only [failedModel, ↓reduceIte] at hrep
+            rw [hrep.failed.1] at ready
+            cases ready
+        simp only [healthy, Bool.false_eq_true, ↓reduceIte] at hrep
+        have resolved := resolve_imports_twin_src (SimpleReplies.allLegal prep.resolveLegal) prep.resolve.truncate
+        have direct := import_resolved_matches hrep.views hmod resolved
+        have safeCounter : ctr = 0 ∨ ∃ v, (iid, v) ∈ prep.openStart.draws ∧ ctr ≤ v.val :=
+          hctr.imp id fun ⟨v, mem, lower⟩ => ⟨v, simpleReplies_draws_sub prep.resolveLegal _ mem, lower⟩
+        obtain ⟨kOpen, gOpen, ctrOpen, _, _, accepted, _⟩ :=
+          import_open_module_artifact_sim hrep hinv hmod direct safeCounter openLegal openRun
+        obtain ⟨_, _, _, _, _, _, openInv,
+          ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ := accepted mcp rfl
+        rcases replay_reference_refusal_or_resolved openRep.views replayLegal replayRun with
+          ⟨rfl, replaySource⟩ | ⟨refs, tail, references⟩
+        · rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
+          obtain ⟨⟨undoStatus, middle⟩, usedIn, usedOut, split, undoIn, undoOut⟩ := BodyRun.bind rollback
+          rw [split] at rollbackLegal
+          obtain ⟨_, repliesIn, repliesOut⟩ := SimpleReplies.split rollbackLegal
+          have undo := import_rollback_pair_source openInv openRep shape innerToken outerToken
+            openRep.packed openRep.marks openRep.views.localFlatNone
+            (SimpleReplies.allLegal repliesIn) (SimpleReplies.allLegal repliesOut) undoIn (fun returned => by
+              simpa only [returned] using undoOut)
+          obtain ⟨_, _, _, _, _, _, _, _, flushed, _, growth, restored⟩ :=
+            import_open_replay_err_rollback_sim hrep hinv hmod direct safeCounter openLegal openRun replaySource undo
+          have oldCounter := import_retained_counter hrep restored rfl
+          have represented : if k.flushed.failed then
+              RepMFailed s' k.flushed { g with marks := g.marks.map EnterViewProof.clearMarkDeps } ctr
+              else RepM s' k.flushed { g with marks := g.marks.map EnterViewProof.clearMarkDeps } ctr := by
+            simp only [oldCounter.notFailed.2, Bool.false_eq_true, ↓reduceIte]
+            exact oldCounter
+          exact ⟨k.flushed, _, import_open_refusal_model hquot healthy growth (Or.inr rfl)
+            (Or.inr (Or.inr ⟨flushed, rfl⟩)) represented⟩
+        · sorry
+      | closeRefused => sorry
+      | publishRefused => sorry
 
 
 
