@@ -116,7 +116,7 @@ private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
 The bitwise verifier wraps that domain and argument together before applying them. -/
 theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {unary f : U32} {over : Bool} {domain : Option U32}
-    (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
+    (envOK : EnvOK t ev ctx rows)
     (call : native.fix_functional t ev unary over = Result.ok (some (domain, f))) :
     ∃ d v hints left right, rows unary = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) f right ∧
@@ -135,7 +135,7 @@ theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synt
 
 theorem bitwise_function_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {op bitwise f : U32}
-    (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
+    (envOK : EnvOK t ev ctx rows)
     (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
     ∃ d v hints us rf, rows op = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) v (.app (.const bitwise us) rf) ∧
