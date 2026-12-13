@@ -109,8 +109,8 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
     checker_continuing_inv hstore hopen h hwm
   exact ⟨G', Δ, hWe ▸ hinv, ho, hWe, hst, hGl, hctxs, hΔc, hΔl, hloc, hlb, hte, heve, rfl, hpar, huns, hpart⟩
 
-theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : ArenaWF vw1.env.names)
-    (hw2 : ArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
+theorem view_name_grow {vw1 vw2 : nbe.View}
+    (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
     (h : nbe.View.name vw1 n = Result.ok s) : nbe.View.name vw2 n = Result.ok s := by
   unfold nbe.View.name env.Environment.impl.names at h ⊢
   simp only [lift, bind_ok] at h ⊢
@@ -148,7 +148,6 @@ world of an engine over the earlier environment. -/
 theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
-    (hw : ArenaWF M.env.names) (hw' : ArenaWF F.env.names)
     (hnames : ArenaExtends M.env.names F.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) := by
   refine {
@@ -162,11 +161,11 @@ theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option
       rw [hsub n d0 h0]
       rfl
     known := hkn
-    natOp n op h := nat_op_choose_eq (fun s hs => view_name_grow hw hw' hnames hs) h
+    natOp n op h := nat_op_choose_eq (fun s hs => view_name_grow hnames hs) h
     authorized n h := by
       simp only [engineWorld] at h ⊢
       obtain ⟨⟨op, s, hs, hop⟩, ha⟩ := h
-      exact ⟨⟨op, s, view_name_grow hw hw' hnames hs, hop⟩, hauth n ha⟩
+      exact ⟨⟨op, s, view_name_grow hnames hs, hop⟩, hauth n ha⟩
   }
 
 theorem checker_continuing_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -268,7 +267,7 @@ theorem continuing_extends {rows rows' : U32 → Option env.Decl} {ck ck2 : chec
   obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
   have hkn2' : ck2.en.known = ck.en.known := Result.ok_injective (hkn2.symm.trans hkn)
   exact engineWorld_extends_grow (by rw [ht2]; exact TermArenasExtend.refl _) (by rw [ht2]; exact ArenaExtends.refl _)
-    ho.env.table (by rw [hev2]; exact hE'.table) hsub ho.env.namesWF (by rw [hev2]; exact hE'.namesWF)
+    ho.env.table (by rw [hev2]; exact hE'.table) hsub
     (by rw [hev2]; exact hnames) hkn2' (fun n ha => by rw [ht2, hev2, hctx2]; exact hauth n ha)
 
 /-- After a phase of `generate_inner`: the phase's checker is taken apart, the environment gains rows
@@ -352,7 +351,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
     engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
   have hX : WorldExtends (engineWorld M) (engineWorld ck.en) :=
     engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) hoM.env.table
-      (by rw [hev]; exact hE.table) hsub hoM.env.namesWF (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hnames)
+      (by rw [hev]; exact hE.table) hsub (by rw [hev]; exact hnames)
       hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
   have hst' : StoreInv (engineWorld ck.en) G s ev :=
     (StoreInv.env_grow hst hoM.env hE hsub).mono_world_of_native hX native
