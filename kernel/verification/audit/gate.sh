@@ -49,6 +49,10 @@ BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boun
 EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
+# While refinement theorems reach `sorryAx`, TransferImports rejects with a positive count, so neither it nor the root
+# module that imports it has current build output to replay. Only that rejection exempts exactly these two modules.
+REJECTED="ReleaseAudit.TransferImports ReleaseAudit"
+REJECTION='^error: audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [1-9][0-9]* refinement theorems reach sorryAx\.$'
 EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
   Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
 
@@ -195,6 +199,10 @@ ulimit -s 65536
 echo "replay-stack=64MiB" >>"$out/status"
 for module in $modules; do
   [[ " $NOT_BUILT " == *" $module "* ]] && continue
+  if [[ " $REJECTED " == *" $module "* ]] && grep -Eq "$REJECTION" "$out/default.log"; then
+    echo "replay-skipped $module: TransferImports rejects" >>"$out/status"
+    continue
+  fi
   log="$out/replay/$module.log"
   mkdir -p "$out/replay"
   timed "replay:$module" env REPLAY_MODULE="$module" lake env lean ../audit/replay.lean >"$log" 2>&1

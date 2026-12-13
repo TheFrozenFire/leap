@@ -312,6 +312,21 @@ run("imports exit rewritten after its check", {"tamper": ["status", "imports-exi
 run("changed import-only root replays", {}, None, tree=touch("layered/Layered.lean"))
 run("import-only root replay failure", {"leanchecker": ["Layered"]}, ["replay:Layered"],
     tree=touch("layered/Layered.lean"))
+def touch_both(work):
+    touch("audit/ReleaseAudit.lean")(work)
+    touch("audit/ReleaseAudit/TransferImports.lean")(work)
+
+
+run("changed release-audit roots skipped while TransferImports rejects",
+    {"leanchecker": ["ReleaseAudit", "ReleaseAudit.TransferImports"]}, None, tree=touch_both,
+    listed=[("status", "replay-skipped ReleaseAudit: TransferImports rejects\n"),
+            ("status", "replay-skipped ReleaseAudit.TransferImports: TransferImports rejects\n")])
+run("changed release-audit roots replayed once TransferImports accepts with zero", {"default": (0, build_log([])),
+    "extra": (0, build_log([])), "imports": (0, COMPLETE),
+    "leanchecker": ["ReleaseAudit", "ReleaseAudit.TransferImports"]},
+    ["replay:ReleaseAudit", "replay:ReleaseAudit.TransferImports"], tree=touch_both)
+run("rejection does not exempt the other release-audit roots", {"leanchecker": ["ReleaseAudit.Claims"]},
+    ["replay:ReleaseAudit.Claims"], tree=touch_both)
 run("replay exits 0 without its marker", {"nomarker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])
 run("replay marker not last", {"notlast": ["ReleaseAudit.Statement"]}, ["replay:ReleaseAudit.Statement"])
 run("replay control failure", {"replaycontrol": (1, "Bad: exit 0, UNEXPECTED\n")}, ["replay-control"])
