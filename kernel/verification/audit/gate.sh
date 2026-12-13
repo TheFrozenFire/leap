@@ -40,10 +40,11 @@ timed() {
 clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
-EXPORTS='Checked the semantic contracts of [1-9][0-9]* registered exports\.'
+# Each release-audit root reports its registered exports once per build, with the reviewed number.
+EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
-EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.TransferImports TransferProofs
+EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
   Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
 
 clean before
@@ -75,7 +76,12 @@ build() {
     { [[ $status == 1 ]] && grep -qE "${COUNT/(error|info)/error}" "$out/$name.log"; }; }; then
     failed+=("$name")
   fi
-  grep -qE "$BOUNDARY" "$out/$name.log" && grep -qE "$EXPORTS" "$out/$name.log" || failed+=("$name-audit-lines")
+  grep -qE "$BOUNDARY" "$out/$name.log" || failed+=("$name-audit-lines")
+  local root
+  for root in $EXPORTS; do
+    [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of ${root#*:} registered exports\.$" "$out/$name.log") == 1 ]] ||
+      failed+=("$name-exports:${root%%:*}")
+  done
 }
 build default
 # shellcheck disable=SC2086
@@ -152,12 +158,17 @@ status=$?
 record imports "$status"
 python3 -I ../audit/gate-reports.py imports "$out" "$prev" >"$out/imports-check.txt" || failed+=(imports)
 
-# Replay every built Lean module changed since the previous round, and the release-audit roots, with stock leanchecker.
+# Replay every built Lean module changed since the previous round, and the release-audit roots, each by its exact
+# name with stock replayFromImports (replay.lean), after its controls.
+lake env python3 -I ../audit/fixtures/replay.py >"$out/replay-control.log" 2>&1
+status=$?
+record replay-control "$status"
+[[ $status == 0 ]] || failed+=(replay-control)
 git diff --name-only "$prev_head" HEAD -- . >"$out/changed.txt" || failed+=(changed-files)
 modules=$(python3 -I -c '
 import posixpath, sys, tomllib
 libs = tomllib.load(open("lakefile.toml", "rb"))["lean_lib"]
-names = {"ReleaseAudit.Statement", "ReleaseAudit.Claims"}
+names = {"ReleaseAudit.Statement", "ReleaseAudit.DagStatement", "ReleaseAudit.Claims"}
 for line in open(sys.argv[1]):
     path = posixpath.relpath(line.strip(), "kernel/verification/refinement")
     for lib in libs:
@@ -165,24 +176,26 @@ for line in open(sys.argv[1]):
         if path.endswith(".lean") and posixpath.exists(path) and (
                 rel == lib["name"] + ".lean" or rel.startswith(lib["name"] + "/")):
             names.add(rel[:-5].replace("/", "."))
-print("\n".join(sorted(names)))' "$out/changed.txt") || failed+=(leanchecker-list)
+print("\n".join(sorted(names)))' "$out/changed.txt") || failed+=(replay-list)
 ulimit -s 65536
-echo "leanchecker-stack=64MiB" >>"$out/status"
-: >"$out/leanchecker.log"
+echo "replay-stack=64MiB" >>"$out/status"
 for module in $modules; do
   [[ " $NOT_BUILT " == *" $module "* ]] && continue
-  echo "Checking $module..." >>"$out/leanchecker.log"
-  if timed "leanchecker:$module" lake env leanchecker "$module" >>"$out/leanchecker.log" 2>&1; then
-    echo "OK $module" >>"$out/leanchecker.log"
+  log="$out/replay/$module.log"
+  mkdir -p "$out/replay"
+  timed "replay:$module" env REPLAY_MODULE="$module" lake env lean ../audit/replay.lean >"$log" 2>&1
+  status=$?
+  if [[ $status == 0 && $(tail -n 1 "$log") == "replayed $module" && $(grep -Fxc "replayed $module" "$log") == 1 ]]; then
+    echo "replay-ok $module" >>"$out/status"
   else
-    echo "FAIL $module" >>"$out/leanchecker.log"
-    failed+=("leanchecker:$module")
+    failed+=("replay:$module")
   fi
 done
+grep -h '^leanchecker-olean ' "$out"/replay/*.log 2>/dev/null | sort -u >>"$out/status"
 
 [[ $(git rev-parse HEAD) == "$head" ]] || failed+=(head-changed)
 # The recorded results at verdict time: each step exactly once with a recognised exit, and the stamp check's message.
-for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 fixtures:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
+for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 replay-control:0 fixtures:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
   imports:0,1; do
   step=${expected%%:*}
   lines=$(grep -E "^$step-exit=" "$out/status")
