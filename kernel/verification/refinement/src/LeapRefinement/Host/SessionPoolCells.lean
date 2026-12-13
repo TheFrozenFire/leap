@@ -3,12 +3,13 @@ module
 public import LeapRefinement.Host.SessionCatch
 public import LeapRefinement.Host.RunCells
 
-/-! Host-cell and channel-provenance invariants for `(B)` at the worker pool (`checkersRun` / `handleWait`):
+/-! ABI-polymorphic host-cell and channel-provenance invariants (`PoolCellTrace`) for `(B)` at the worker pool
+(`checkersRun` / `handleWait`), instantiated on session runs via `Run.toPoolCellTrace`:
 * Generic determinism of `BodyPrefix.to_stepsTo` and `stepsTo_read_unique`.
-* Heap freshness (`Run.heap_fresh`, `Run.heap_next_le`, `Run.channelNew_tx_unique`).
-* Unconditional handle-mutex stability (`Run.noHandleMutexLock`, `Run.handleMutex_intoInner`).
-* Unconditional result-channel and task-channel message provenance (`Run.noResultSenderClone`, `Run.resultChannel_origin`,
-  `Run.taskChannel_origin`), plus `cursorFor_prefix_take`. -/
+* Heap freshness (`PoolCellTrace.heap_fresh`, `PoolCellTrace.heap_next_le`, `PoolCellTrace.channelNew_tx_unique`).
+* Unconditional handle-mutex stability (`Run.noHandleMutexLock`, `PoolCellTrace.handleMutex_intoInner`).
+* Unconditional result-channel and task-channel message provenance (`Run.noResultSenderClone`,
+  `PoolCellTrace.resultChannel_origin`, `PoolCellTrace.taskChannel_origin`), plus `cursorFor_prefix_take`. -/
 
 @[expose] public section
 
@@ -1748,86 +1749,6 @@ theorem Run.noResultSenderClone (r : Run b H) {j : Nat} (hj : j < r.log.length)
   startMutexes := r.start.stdMutexes
   noHandleMutexLock := fun {_} hj {_ _} hl => r.noHandleMutexLock hj hl
   noResultSenderClone := fun {_} hj {_ _} hl => r.noResultSenderClone hj hl
-
-theorem Run.heap_next_mono (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ {i j : Nat}, i ≤ j → j ≤ r.log.length →
-      ((r.states i).cells.heap.Fresh → (r.states j).cells.heap.Fresh ∧
-        ∀ k', (r.states i).cells.heap.next k' ≤ (r.states j).cells.heap.next k') :=
-  (r.toPoolCellTrace hH).heap_next_mono
-
-theorem Run.heap_fresh (hH : WellBehavedHost H) (r : Run b H) {m : Nat} (hm : m ≤ r.log.length) :
-    (r.states m).cells.heap.Fresh :=
-  (r.toPoolCellTrace hH).heap_fresh hm
-
-theorem Run.heap_next_le (hH : WellBehavedHost H) (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length)
-    (k : IdKind) : (r.states i).cells.heap.next k ≤ (r.states j).cells.heap.next k :=
-  (r.toPoolCellTrace hH).heap_next_le hij hj k
-
-theorem Run.channelNew_tx_unique (hH : WellBehavedHost H) (r : Run b H) {i j : Nat}
-    (hi : i < r.log.length) (hj : j < r.log.length)
-    {act₁ act₂ : Activation r.p} {k₁ k₂ : MessageKind} {tx₁ rx₁ tx₂ rx₂ tk₁ tk₂}
-    (h₁ : r.log[i] = ⟨act₁, .returnSite ⟨.channelNew k₁, (), (tx₁, rx₁), tk₁⟩⟩)
-    (h₂ : r.log[j] = ⟨act₂, .returnSite ⟨.channelNew k₂, (), (tx₂, rx₂), tk₂⟩⟩)
-    (heq : tx₁.endpoint = tx₂.endpoint) : i = j :=
-  (r.toPoolCellTrace hH).channelNew_tx_unique hi hj h₁ h₂ heq
-
-theorem Run.handleMutex_noHolder (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ m, m ≤ r.log.length → HandleMutexInv (r.states m).cells none :=
-  (r.toPoolCellTrace hH).handleMutex_noHolder
-
-theorem Run.handleMutex_value (hH : WellBehavedHost H) (r : Run b H)
-    {p_mx : Nat} (hpmx : p_mx < r.log.length) {act : Activation r.p} {rx : std.sync.mpsc.Receiver WorkerValue}
-    {h : Reply (.mutexNew .handle)} {tk : Nat}
-    (hl : r.log[p_mx] = ⟨act, .returnSite ⟨.mutexNew .handle, rx, h, tk⟩⟩) :
-    ∀ m, p_mx + 1 ≤ m → m ≤ r.log.length → HandleMutexInv (r.states m).cells (some (h.cell, rx)) :=
-  (r.toPoolCellTrace hH).handleMutex_value hpmx hl
-
-theorem Run.handleMutex_intoInner (hH : WellBehavedHost H) (r : Run b H)
-    {p_mx p_mi : Nat} (hpmx : p_mx < p_mi) (hpmi : p_mi < r.log.length)
-    {act₁ act₂ : Activation r.p} {rx : std.sync.mpsc.Receiver WorkerValue} {h : Reply (.mutexNew .handle)}
-    {mxR : Reply .mutexIntoInner} {tk₁ tk₂ : Nat}
-    (hl₁ : r.log[p_mx] = ⟨act₁, .returnSite ⟨.mutexNew .handle, rx, h, tk₁⟩⟩)
-    (hl₂ : r.log[p_mi] = ⟨act₂, .returnSite ⟨.mutexIntoInner, h, mxR, tk₂⟩⟩) :
-    mxR = .Ok rx ∨ mxR = .Err ⟨rx⟩ :=
-  (r.toPoolCellTrace hH).handleMutex_intoInner hpmx hpmi hl₁ hl₂
-
-theorem Run.endpointsBelow (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ m, m ≤ r.log.length → EndpointsBelow (r.states m).cells.heap :=
-  (r.toPoolCellTrace hH).endpointsBelow
-
-theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
-    ∀ m (hm : m ≤ r.log.length),
-      ∀ (kind : MessageKind) (ch : ResourceId r.p .channel) (c : Channel r.p kind.Msg),
-        (r.states m).cells.heap.read (WorkerHeap.fifo kind ch) = some c →
-        ∀ sent ∈ c.queue,
-          ∃ (hp : sent.position < m) (act : Activation r.p) (tx : std.sync.mpsc.Sender kind.Msg) (tk : Nat),
-            r.log[sent.position]'(by omega) = ⟨act, .returnSite ⟨.send kind, (tx, sent.value), .Ok (), tk⟩⟩ ∧
-            (r.states sent.position).cells.heap.read (WorkerHeap.endpoint kind .sender ⟨tx.endpoint⟩) = some ch :=
-  (r.toPoolCellTrace hH).channel_queue_origin
-
-theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
-    {p_ch : Nat} (hpch : p_ch < r.log.length) {act : Activation r.p} {tx rx tk}
-    (hl : r.log[p_ch] = ⟨act, .returnSite ⟨.channelNew .result, (), (tx, rx), tk⟩⟩) :
-    ∀ m, p_ch + 1 ≤ m → m ≤ r.log.length →
-      ResultChannelInv (r.states m).cells.heap ⟨(r.states p_ch).cells.heap.next .channel⟩ tx.endpoint rx.endpoint :=
-  (r.toPoolCellTrace hH).resultChannel_inv hpch hl
-
-theorem Run.resultChannel_origin (hH : WellBehavedHost H) (r : Run b H)
-    {p_ch p_rv : Nat} (hlt : p_ch < p_rv) (hprv : p_rv < r.log.length)
-    {act₁ act₂ : Activation r.p} {tx rx tk₁ tk₂} {res : WorkerValue}
-    (hl₁ : r.log[p_ch] = ⟨act₁, .returnSite ⟨.channelNew .result, (), (tx, rx), tk₁⟩⟩)
-    (hl₂ : r.log[p_rv] = ⟨act₂, .returnSite ⟨.recv .result, rx, .Ok res, tk₂⟩⟩) :
-    ∃ (p_send : Nat) (_ : p_ch < p_send) (_ : p_send < p_rv) (thr : Activation r.p) (tk_s : Nat),
-      r.log[p_send]'(by omega) = ⟨thr, .returnSite ⟨.send .result, (tx, res), .Ok (), tk_s⟩⟩ :=
-  (r.toPoolCellTrace hH).resultChannel_origin hlt hprv hl₁ hl₂
-
-theorem Run.taskChannel_origin (hH : WellBehavedHost H) (r : Run b H)
-    {p_trecv : Nat} (hp : p_trecv < r.log.length)
-    {thr : Activation r.p} {queue task tk}
-    (hl : r.log[p_trecv] = ⟨thr, .returnSite ⟨.recv .task, queue, .Ok task, tk⟩⟩) :
-    ∃ (p_tsend : Nat) (_ : p_tsend < p_trecv) (act : Activation r.p) (th : std.sync.mpsc.Sender parse.checkers.Task) (tk_s : Nat),
-      r.log[p_tsend]'(by omega) = ⟨act, .returnSite ⟨.send .task, (th, task), .Ok (), tk_s⟩⟩ :=
-  (r.toPoolCellTrace hH).taskChannel_origin hp hl
 
 /-- Any prefix of `cursorFor act xs` is `cursorFor act (xs.take n)` for some `n ≤ xs.length`. -/
 theorem cursorFor_prefix_take {A : ABI} {p : Nat} (act : Activation p) :

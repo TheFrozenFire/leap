@@ -20,7 +20,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.Statement Leap.Host Leap.Host.Occurren
 
 variable {b : BuildIdentity} {H : Host sessionABI}
 
-private theorem bracketStep_tail_not_resourceLeaf {A p} {code : CodeTable A} {owner : Activation p}
+theorem bracketStep_tail_not_resourceLeaf {A p} {code : CodeTable A} {owner : Activation p}
     {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket A p)}
     (step : BracketStep code owner n stack op next after)
     (hprev : ∀ top rest, stack = top :: rest → ∀ fr ∈ rest, fr.entry.resourceLeaf = false) :
@@ -68,7 +68,7 @@ theorem Run.stack_tail_not_resourceLeaf (r : Run b H) :
     · rw [hstep.otherLanes lane hlane] at h
       exact ih (by omega) lane top rest h fr hfr
 
-private theorem stackHistory_second {A p} {code : CodeTable A} {history : List (Label A p)}
+theorem stackHistory_second {A p} {code : CodeTable A} {history : List (Label A p)}
     {lane : ResourceId p .lane} {n : Nat} {top second : Saved code p} {rest : List (Saved code p)}
     (sh : StackHistory history lane n (top :: second :: rest)) :
     SuspendedAt second history := by
@@ -112,7 +112,7 @@ theorem Run.returnSite_prefix (r : Run b H) {j : Nat} (hj : j < r.log.length)
     have hsusp := stackHistory_second hhist
     exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
 
-private theorem readsWithin_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
+theorem readsWithin_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
     {P : Generated.Site → Prop} {evs : List BindEvent} {g : CursorState c₁.body.Frame}
     (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs g)
     (hreads : c₂.body.ReadsWithin P) {rep : ReplyAt Generated.signature} (hmem : .leave rep ∈ evs) :
@@ -138,9 +138,9 @@ theorem Run.returnSite_readsWithin (r : Run b H) {P : Generated.Site → Prop}
   | site k a => exact readsWithin_of_eq_entry (r.pinned.site k a) hpref (hsite k a) hmem
   | stagedDrop path => exact readsWithin_of_eq_entry (r.pinned.stagedDrop path) hpref (hstaged path) hmem
 
-private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {owner act : Activation p}
-    {c : Call} {a : SessionArgs c} {n next : Nat} {stack after : List (Saved code p)}
-    {op : Option (Bracket sessionABI p)}
+theorem bracketStep_abi_span {A : ABI} {p : Nat} {code : CodeTable A} {owner act : Activation p}
+    {c : A.Call} {a : A.Args c} {n next : Nat} {stack after : List (Saved code p)}
+    {op : Option (Bracket A p)}
     (step : BracketStep code act n stack op next after)
     (hnoLeave : (∀ c' a' ret' out', op = some (.leave c' a' ret' out') → act ≠ owner) ∧
       (∀ c' a', op = some (.leaveUnwoundABI c' a') → act ≠ owner))

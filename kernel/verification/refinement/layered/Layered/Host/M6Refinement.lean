@@ -1062,14 +1062,6 @@ private theorem m6Finished_catchOk (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p 
     cases hok
     exact h1
 
-private theorem m6CursorEvents_replies (q : Cursor Generated.signature) :
-    (cursorEvents q).filterMap BindEvent.reply = q := by
-  induction q with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, List.filterMap_cons, BindEvent.reply]
-    exact congrArg (r :: ·) ih
-
 private theorem m6CatchOk_realized (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p < σ.log.length)
     {owner : Activation σ.p} {k : CatchKind} {a : k.Arg} {val : k.OkVal} {out' : parse.Progress} {t : Nat}
     (hl : σ.log[p] = ⟨owner, .returnSite (catchReply k a (.Ok val, out') t)⟩) :
@@ -1088,7 +1080,7 @@ private theorem m6CatchOk_realized (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p 
       exact congrArg Next.done hsh
     · cases hc
   have hev := Body.finished_eval hfin List.nil
-  rw [List.append_nil, m6CursorEvents_replies] at hev
+  rw [List.append_nil, cursorEvents_replies] at hev
   obtain ⟨cs, hcs, hreal⟩ := Body.expand_split hev
   rw [catchTwinBody_eq_catchRun] at hcs
   exact ⟨cs, hcs, hreal⟩
@@ -1180,404 +1172,47 @@ theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ 
 
 /-! #### 7c. M6 checkpoint draws (`m6_writeBootstrap_noDraws`, `m6_fineDraws_cursorFor`, `m6_callDraws_fresh`) -/
 
-private theorem m6TicketsBelow (σ : ConcurrentRuntimeM6) :
-    ∀ j, j ≤ σ.log.length → TicketsBelow (m6States σ j).activations := by
-  intro j
-  induction j with
-  | zero =>
-    intro _
-    rw [m6States_zero, σ.start.act]
-    exact ticketsBelow_empty σ.code
-  | succ j ih =>
-    intro hj
-    exact ActivationStep.ticketsBelow (m6States_step σ (by omega)).stack (ih (by omega))
-
-private theorem m6NextTicket_mono (σ : ConcurrentRuntimeM6) {i j : Nat}
-    (hij : i ≤ j) (hj : j ≤ σ.log.length) :
-    (m6States σ i).activations.nextTicket ≤ (m6States σ j).activations.nextTicket := by
-  induction hij with
-  | refl => exact Nat.le_refl _
-  | @step m _ ih =>
-    exact Nat.le_trans (ih (by omega)) (m6States_step σ (by omega)).stack.current.monotone
+/-- Instantiate the shared ABI-polymorphic `DrawTrace` on `ConcurrentRuntimeM6`. -/
+@[reducible] private noncomputable def m6ToDrawTrace (σ : ConcurrentRuntimeM6) : DrawTrace m6ABI where
+  p := σ.p
+  code := σ.code
+  log := σ.log
+  activations := fun i => (m6States σ i).activations
+  draws := fun i => (m6States σ i).cells.draws
+  startAct := by rw [m6States_zero, σ.start.act]
+  startDraws := by rw [m6States_zero, σ.start.draws]
+  stepAct := fun i hi => (m6States_step σ hi).stack
+  stepDraw := fun i hi => (m6States_step σ hi).cells.draw
+  history := fun i hi => m6History σ i hi
 
 private theorem m6ActivationsFrom (σ : ConcurrentRuntimeM6) :
-    ∀ j, j ≤ σ.log.length →
-      ActivationReplay (m6States σ j).activations (σ.log.drop j) (m6States σ σ.log.length).activations := by
-  intro j hj
-  induction h : σ.log.length - j generalizing j with
-  | zero =>
-    have hjl : j = σ.log.length := by omega
-    subst hjl
-    rw [List.drop_length]
-    exact .nil _
-  | succ n ih =>
-    have hj' : j < σ.log.length := by omega
-    rw [List.drop_eq_getElem_cons hj']
-    exact .cons (m6States_step σ hj').stack (ih (j + 1) (by omega) (by omega))
+    ∀ (i : Nat), i ≤ σ.log.length →
+      ActivationReplay (m6States σ i).activations (σ.log.drop i) (m6States σ σ.log.length).activations := by
+  have aux : ∀ n (hn : n ≤ σ.log.length),
+      ActivationReplay (m6States σ (σ.log.length - n)).activations (σ.log.drop (σ.log.length - n))
+        (m6States σ σ.log.length).activations := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      simp only [Nat.sub_zero, List.drop_length]
+      exact .nil _
+    | succ n ih =>
+      intro hn
+      have hlt : σ.log.length - (n + 1) < σ.log.length := by omega
+      have hstep := (m6States_step σ hlt).stack
+      have hsub : σ.log.length - (n + 1) + 1 = σ.log.length - n := by omega
+      rw [hsub] at hstep
+      rw [List.drop_eq_getElem_cons hlt, hsub]
+      exact .cons hstep (ih (by omega))
+  intro i hi
+  simpa [Nat.sub_sub_self hi] using aux (σ.log.length - i) (Nat.sub_le _ _)
 
 private theorem m6Activations (σ : ConcurrentRuntimeM6) :
-    ActivationReplay (Activations.empty (p := σ.p) σ.code) σ.log (m6States σ σ.log.length).activations := by
+    ActivationReplay (Activations.empty σ.code) σ.log (m6States σ σ.log.length).activations := by
   have h := m6ActivationsFrom σ 0 (Nat.zero_le _)
-  rw [m6States_zero, σ.start.act] at h
-  simpa using h
-
-private theorem m6DrawReplayFrom (σ : ConcurrentRuntimeM6) :
-    ∀ j, j ≤ σ.log.length →
-      DrawReplay (m6States σ j).cells.draws ((σ.log.drop j).map Label.drawEvent)
-        (m6States σ σ.log.length).cells.draws := by
-  intro j hj
-  induction h : σ.log.length - j generalizing j with
-  | zero =>
-    have hjl : j = σ.log.length := by omega
-    subst hjl
-    rw [List.drop_length]
-    exact .nil _
-  | succ n ih =>
-    have hj' : j < σ.log.length := by omega
-    rw [List.drop_eq_getElem_cons hj', List.map_cons]
-    have tail := ih (j + 1) (by omega) (by omega)
-    have d := (m6States_step σ hj').cells.draw
-    unfold DrawAt at d
-    cases e : σ.log[j].drawEvent with
-    | none =>
-      rw [e] at d
-      exact .skip (d ▸ tail)
-    | some ev =>
-      rw [e] at d
-      exact .cons d tail
-
-private theorem m6DrawReplay (σ : ConcurrentRuntimeM6) :
-    DrawReplay (DrawState.initial σ.p) (σ.log.map Label.drawEvent) (m6States σ σ.log.length).cells.draws := by
-  have h := m6DrawReplayFrom σ 0 (Nat.zero_le _)
-  rw [m6States_zero, σ.start.draws] at h
-  simpa using h
-
-private theorem m6Returned_owner_pos (σ : ConcurrentRuntimeM6) {d : Nat} {rec : DrawRecord σ.p} {o : UInt64}
-    (hd : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec))) (ho : rec.answer = some o) :
-    0 < o.toNat := by
-  have run := m6DrawReplay σ
-  obtain ⟨L, -, hL⟩ := run.returned_has_linearization hd
-  have bounds := (run.checkpointDraws 0).bounds
-  exact (bounds.2 _ (drawProjection_mem hL 0) o ho).1
-
-private theorem m6Returned_owners_ne (σ : ConcurrentRuntimeM6) {d₁ d₂ : Nat} (hne : d₁ ≠ d₂)
-    {rec₁ rec₂ : DrawRecord σ.p} {o₁ o₂ : UInt64}
-    (h₁ : (σ.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
-    (h₂ : (σ.log.map Label.drawEvent)[d₂]? = some (some (.returned rec₂)))
-    (ho₁ : rec₁.answer = some o₁) (ho₂ : rec₂.answer = some o₂) : o₁ ≠ o₂ := by
-  have run := m6DrawReplay σ
-  rcases Nat.lt_or_gt_of_ne hne with h | h
-  · exact run.ordered_return_owners_ne h h₁ h₂ ho₁ ho₂
-  · exact (run.ordered_return_owners_ne h h₂ h₁ ho₂ ho₁).symm
-
-private theorem m6Unissued (σ : ConcurrentRuntimeM6) :
-    ∀ x, x ≤ σ.log.length →
-      ∀ t : ResourceId σ.p .invocation, (m6States σ x).activations.nextTicket ≤ t.serial →
-        (m6States σ x).cells.draws.issued t = none := by
-  intro x
-  induction x with
-  | zero =>
-    intro _ t _
-    rw [m6States_zero, σ.start.draws]
-    rfl
-  | succ x ih =>
-    intro hx t ht
-    have hxl : x < σ.log.length := by omega
-    have prev := m6History σ x (Nat.le_of_lt hxl)
-    have step := m6States_step σ hxl
-    have mono : (m6States σ x).activations.nextTicket ≤ (m6States σ (x + 1)).activations.nextTicket :=
-      step.stack.current.monotone
-    have absent := ih (Nat.le_of_lt hxl) t (mono.trans ht)
-    have changeDraw := step.cells.draw
-    cases ev : σ.log[x].drawEvent with
-    | none =>
-      have same : (m6States σ (x + 1)).cells.draws = (m6States σ x).cells.draws := by
-        simpa [DrawAt, ev] using changeDraw
-      rw [same]; exact absent
-    | some e =>
-      have change : DrawStep (m6States σ x).cells.draws e (m6States σ (x + 1)).cells.draws := by
-        simpa [DrawAt, ev] using changeDraw
-      generalize (m6States σ x).cells.draws = old at change absent
-      generalize (m6States σ (x + 1)).cells.draws = new at change ⊢
-      cases change with
-      | @linearize rec _ _ _ _ =>
-        obtain ⟨ticket, arg, answer, hobs, hrec⟩ := drawEvent_linearize ev
-        have hstack := step.stack
-        generalize hlx : σ.log[x] = l at hstack hobs hrec
-        obtain ⟨act, obs⟩ := l
-        simp only at hobs
-        subst hobs
-        obtain ⟨_, _, _, head⟩ := hstack.draw_is_live
-        have frames := prev.frames act.lane
-        rw [head] at frames
-        have issued : ticket.serial < (m6States σ x).activations.nextTicket := by
-          cases frames with
-          | cons _ issued _ _ => exact issued
-        have hne : t ≠ rec.call.ticket := by
-          intro same
-          rw [hrec] at same
-          subst same
-          omega
-        simpa [DrawState.mark, hne] using absent
-      | @returned rec pending =>
-        have hne : t ≠ rec.call.ticket := by
-          intro same
-          subst same
-          rw [absent] at pending
-          cases pending
-        simpa [DrawState.mark, hne] using absent
-
-private theorem m6Linearize_between (σ : ConcurrentRuntimeM6) {b' d : Nat} (hbd : b' < d)
-    (hd : d < σ.log.length) {P : Activation σ.p} {tk : ResourceId σ.p .invocation} {a : Generated.Arg DrawSite}
-    (hb : σ.log[b']? = some ⟨P, .beginSite tk DrawSite a⟩) {rec : DrawRecord σ.p}
-    (hret : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec))) (htk : rec.call.ticket = tk) :
-    ∃ L, b' < L ∧ L < d ∧ (σ.log.map Label.drawEvent)[L]? = some (some (.linearize rec)) := by
-  have hbl : b' < σ.log.length := by omega
-  have hlb : σ.log[b'] = ⟨P, .beginSite tk DrawSite a⟩ := by
-    rw [List.getElem?_eq_getElem hbl] at hb; exact Option.some.inj hb
-  have step := m6States_step σ hbl
-  have fresh : tk.serial = (m6States σ b').activations.nextTicket := by
-    have hs := step.stack
-    rw [hlb] at hs
-    exact ActivationStep.begin_fresh hs
-  have absent := m6Unissued σ b' (Nat.le_of_lt hbl) tk (Nat.le_of_eq fresh.symm)
-  have same : (m6States σ (b' + 1)).cells.draws = (m6States σ b').cells.draws := by
-    have d0 := step.cells.draw
-    have hev : σ.log[b'].drawEvent = none := by rw [hlb]; rfl
-    simpa [DrawAt, hev] using d0
-  have replay := m6DrawReplayFrom σ (b' + 1) (by omega)
-  have hret' : ((σ.log.drop (b' + 1)).map Label.drawEvent)[d - (b' + 1)]? = some (some (.returned rec)) := by
-    rw [List.map_drop, List.getElem?_drop, show b' + 1 + (d - (b' + 1)) = d by omega]
-    exact hret
-  rcases replay.returned_pending_or_earlier hret' with pending | ⟨e, he, hlin⟩
-  · rw [same, htk, absent] at pending
-    cases pending
-  · refine ⟨b' + 1 + e, by omega, by omega, ?_⟩
-    rw [List.map_drop, List.getElem?_drop] at hlin
-    exact hlin
-
-private theorem m6SiteFrame_begun (σ : ConcurrentRuntimeM6) :
-    ∀ x, x ≤ σ.log.length → ∀ lane (sv : Saved σ.code σ.p),
-      sv ∈ (m6States σ x).activations.stack lane → ∀ parent, sv.parent = some parent →
-        ∃ b' < x,
-          (∃ k a, sv.entry = .site k a ∧ σ.log[b']? = some ⟨parent, .beginSite sv.activation.ticket k a⟩) ∨
-          (∃ path, sv.entry = .stagedDrop path ∧ σ.log[b']? = some ⟨parent, .beginStagedDrop sv.activation.ticket path⟩) := by
-  intro x
-  induction x with
-  | zero =>
-    intro _ lane sv hmem
-    rw [m6States_zero, σ.start.act] at hmem
-    simp [Activations.empty] at hmem
-  | succ x ih =>
-    intro hx lane sv hmem parent hpar
-    have hxl : x < σ.log.length := by omega
-    have step := (m6States_step σ hxl).stack
-    rcases ActivationStep.frame_origin step lane sv hmem with hnone | ⟨sv0, hmem0, hident⟩ | ⟨k, a, hpar', hent, hlx, -⟩ | ⟨path, hpar', hent, hlx, -⟩
-    · rw [hnone] at hpar; cases hpar
-    · have hpar0 : sv0.parent = some parent := by
-        unfold savedIdent at hident
-        have := congrArg (·.2.1) hident
-        exact this.trans hpar
-      obtain ⟨b', hb', hcase⟩ := ih (Nat.le_of_lt hxl) lane sv0 hmem0 parent hpar0
-      have hact_eq : sv0.activation = sv.activation := congrArg (·.1) hident
-      have hent_eq : sv0.entry = sv.entry := congrArg (·.2.2) hident
-      refine ⟨b', Nat.lt_succ_of_lt hb', ?_⟩
-      rcases hcase with ⟨k, a, h1, h2⟩ | ⟨path, h1, h2⟩
-      · exact .inl ⟨k, a, hent_eq.symm.trans h1, hact_eq ▸ h2⟩
-      · exact .inr ⟨path, hent_eq.symm.trans h1, hact_eq ▸ h2⟩
-    · have hpeq : σ.log[x].activation = parent := Option.some.inj (hpar'.symm.trans hpar)
-      refine ⟨x, Nat.lt_succ_self x, .inl ⟨k, a, hent, ?_⟩⟩
-      rw [List.getElem?_eq_getElem hxl]
-      congr 1
-      cases h : σ.log[x] with
-      | mk act obs =>
-        rw [h] at hpeq hlx
-        cases hpeq; cases hlx; rfl
-    · have hpeq : σ.log[x].activation = parent := Option.some.inj (hpar'.symm.trans hpar)
-      refine ⟨x, Nat.lt_succ_self x, .inr ⟨path, hent, ?_⟩⟩
-      rw [List.getElem?_eq_getElem hxl]
-      congr 1
-      cases h : σ.log[x] with
-      | mk act obs =>
-        rw [h] at hpeq hlx
-        cases hpeq; cases hlx; rfl
-
-private theorem m6DrawLeaf_top (σ : ConcurrentRuntimeM6) {b' : Nat} (hbl : b' < σ.log.length)
-    {P : Activation σ.p} {tk : ResourceId σ.p .invocation} {a : Generated.Arg DrawSite}
-    (hlb : σ.log[b'] = ⟨P, .beginSite tk DrawSite a⟩) :
-    ∀ x, b' < x → x ≤ σ.log.length →
-      (∀ y, b' < y → y < x → ∀ (hy : y < σ.log.length) v,
-        σ.log[y] ≠ ⟨P, .returnSite ⟨DrawSite, a, v, tk.serial⟩⟩) →
-      ∃ f rest, (m6States σ x).activations.stack P.lane =
-        ⟨⟨P.lane, tk⟩, some P, .site DrawSite a, f, false, []⟩ :: rest := by
-  intro x hbx
-  induction x with
-  | zero => omega
-  | succ x ih =>
-    intro hx hnoret
-    have hxl : x < σ.log.length := by omega
-    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hbx) with hlt | heq
-    · obtain ⟨f, rest, htop⟩ := ih hlt (Nat.le_of_lt hxl) (fun y h1 h2 => hnoret y h1 (by omega))
-      rcases ActivationStep.drawLeaf_top (m6States_step σ hxl).stack htop with ⟨g, hg⟩ | ⟨hact, v, hobs⟩
-      · exact ⟨g, rest, hg⟩
-      · exfalso
-        apply hnoret x hlt (by omega) hxl v
-        generalize σ.log[x] = l at hact hobs ⊢
-        obtain ⟨act, obs⟩ := l
-        simp only at hact hobs
-        rw [hact, hobs]
-    · subst heq
-      have one := (m6States_step σ hbl).stack.current
-      rw [hlb] at one
-      change BracketStep σ.code P _ (_) (some (.beginSite tk DrawSite a)) _ _ at one
-      generalize (m6States σ b').activations.nextTicket = n at one
-      generalize (m6States σ (b' + 1)).activations.nextTicket = n' at one
-      generalize (m6States σ b').activations.stack P.lane = old at one
-      generalize hnew : (m6States σ (b' + 1)).activations.stack P.lane = new at one ⊢
-      cases one with
-      | beginSite _ _ _ => exact ⟨_, _, rfl⟩
-
-private theorem m6DrawReturn_unique (σ : ConcurrentRuntimeM6) {d d' : Nat} (hne : d ≠ d')
-    {rec rec' : DrawRecord σ.p}
-    (h : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec)))
-    (h' : (σ.log.map Label.drawEvent)[d']? = some (some (.returned rec'))) :
-    rec.call.ticket ≠ rec'.call.ticket := by
-  have run := m6DrawReplay σ
-  rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
-  · exact run.return_positions_distinct hlt h h'
-  · exact (run.return_positions_distinct hgt h' h).symm
-
-private theorem m6ReturnedDraw_begun (σ : ConcurrentRuntimeM6) {d : Nat} (hd : d < σ.log.length)
-    {rec : DrawRecord σ.p}
-    (hret : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec))) :
-    ∃ b' < d, σ.log[b']? = some ⟨⟨rec.call.lane, rec.call.parent⟩, .beginSite rec.call.ticket DrawSite rec.call.arg⟩ := by
-  rw [List.getElem?_map, List.getElem?_eq_getElem hd] at hret
-  obtain ⟨v, hl, -⟩ := drawEvent_returned (Option.some.inj hret)
-  have one := (m6States_step σ hd).stack.current
-  rw [hl] at one
-  change BracketStep σ.code ⟨rec.call.lane, rec.call.parent⟩ _ _
-    (some (.returnSite ⟨DrawSite, rec.call.arg, v, rec.call.ticket.serial⟩)) _ _ at one
-  generalize hts : rec.call.ticket.serial = ts at one
-  generalize (m6States σ d).activations.nextTicket = n at one
-  generalize (m6States σ (d + 1)).activations.nextTicket = n' at one
-  generalize hold : (m6States σ d).activations.stack rec.call.lane = old at one
-  generalize (m6States σ (d + 1)).activations.stack rec.call.lane = new at one
-  cases one with
-  | returnSite _ _ _ _ _ =>
-    obtain ⟨b', hb', hcase⟩ :=
-      m6SiteFrame_begun σ d (Nat.le_of_lt hd) rec.call.lane _ (by rw [hold]; exact List.mem_cons_self) _ rfl
-    rcases hcase with ⟨k', a', hent, hlog⟩ | ⟨path, hent, -⟩
-    swap
-    · cases hent
-    simp only [Entry.site.injEq] at hent
-    obtain ⟨rfl, hheq⟩ := hent
-    cases hheq
-    refine ⟨b', hb', ?_⟩
-    rw [hlog]
-    congr
-    exact resourceId_ext hts.symm
-  | returnCatchErr catchErr _ => simp [isCatchErr] at catchErr
-
-private theorem m6NoOtherReturn (σ : ConcurrentRuntimeM6) {d : Nat} {rec : DrawRecord σ.p}
-    (h : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec))) :
-    ∀ y, y ≠ d → ∀ (hy : y < σ.log.length) v,
-      σ.log[y] ≠ ⟨⟨rec.call.lane, rec.call.parent⟩, .returnSite ⟨DrawSite, rec.call.arg, v, rec.call.ticket.serial⟩⟩ := by
-  intro y hyd hy v hly
-  have hy' : (σ.log.map Label.drawEvent)[y]? = some (some (.returned
-      ⟨⟨rec.call.lane, rec.call.parent, ⟨rec.call.ticket.serial⟩, rec.call.arg⟩, replyDraw v⟩)) := by
-    rw [List.getElem?_map, List.getElem?_eq_getElem hy, hly]
-    rfl
-  exact m6DrawReturn_unique σ hyd hy' h (resourceId_ext rfl)
-
-private theorem m6OwnerDraws_ordered (σ : ConcurrentRuntimeM6) {d₁ d₂ : Nat} (h12 : d₁ < d₂)
-    (hd₂ : d₂ < σ.log.length) {rec₁ rec₂ : DrawRecord σ.p}
-    (h₁ : (σ.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
-    (h₂ : (σ.log.map Label.drawEvent)[d₂]? = some (some (.returned rec₂)))
-    (hlane : rec₁.call.lane = rec₂.call.lane) (hpar : rec₁.call.parent = rec₂.call.parent) :
-    ∃ L₁ L₂ : Nat, L₁ < L₂ ∧ (σ.log.map Label.drawEvent)[L₁]? = some (some (DrawEvent.linearize rec₁)) ∧
-      (σ.log.map Label.drawEvent)[L₂]? = some (some (DrawEvent.linearize rec₂)) := by
-  have hd₁ : d₁ < σ.log.length := by omega
-  obtain ⟨L₁, hL₁lt, hL₁⟩ := (m6DrawReplay σ).returned_has_linearization h₁
-  obtain ⟨b₁, hb₁, hlb₁⟩ := m6ReturnedDraw_begun σ hd₁ h₁
-  obtain ⟨b₂, hb₂, hlb₂⟩ := m6ReturnedDraw_begun σ hd₂ h₂
-  have hb₁l : b₁ < σ.log.length := by omega
-  have hb₂l : b₂ < σ.log.length := by omega
-  rw [List.getElem?_eq_getElem hb₁l] at hlb₁
-  rw [List.getElem?_eq_getElem hb₂l] at hlb₂
-  have hlb₁' := Option.some.inj hlb₁
-  have hlb₂' := Option.some.inj hlb₂
-  rw [hlane, hpar] at hlb₁'
-  have htk : rec₁.call.ticket ≠ rec₂.call.ticket := m6DrawReturn_unique σ (Nat.ne_of_lt h12) h₁ h₂
-  have block : ∀ {dA bA x : Nat} {recA : DrawRecord σ.p}, recA.call.lane = rec₂.call.lane →
-      recA.call.parent = rec₂.call.parent →
-      (σ.log.map Label.drawEvent)[dA]? = some (some (.returned recA)) → (hbA : bA < σ.log.length) →
-      σ.log[bA] = ⟨⟨rec₂.call.lane, rec₂.call.parent⟩, .beginSite recA.call.ticket DrawSite recA.call.arg⟩ →
-      bA < x → x ≤ dA → (hx : x < σ.log.length) →
-      ∀ t k a, σ.log[x] ≠ ⟨⟨rec₂.call.lane, rec₂.call.parent⟩, .beginSite t k a⟩ := by
-    intro dA bA x recA hl hp hA hbA hlbA hbx hxd hx t k a hlx
-    have noret := m6NoOtherReturn σ hA
-    rw [hl, hp] at noret
-    obtain ⟨f, rest, htop⟩ := m6DrawLeaf_top σ hbA hlbA x hbx (Nat.le_of_lt hx)
-      (fun y h1 h2 hy v => noret y (by omega) hy v)
-    have step := (m6States_step σ hx).stack
-    rw [hlx] at step
-    exact ActivationStep.no_begin_under_drawLeaf step htop rfl t k a rfl
-  have hb₂d₁ : d₁ < b₂ := by
-    by_contra hnot
-    rcases Nat.lt_or_ge b₂ b₁ with hlt | hge
-    · exact block rfl rfl h₂ hb₂l hlb₂' hlt (by omega) hb₁l _ _ _ hlb₁'
-    · rcases Nat.lt_or_eq_of_le hge with hlt' | heq
-      · rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hnot) with hlt'' | heq'
-        · exact block hlane hpar h₁ hb₁l (by rw [hlb₁']) hlt' (Nat.le_of_lt hlt'') hb₂l _ _ _ hlb₂'
-        · subst heq'
-          rw [List.getElem?_map, List.getElem?_eq_getElem hd₁, hlb₂'] at h₁
-          simp [Label.drawEvent] at h₁
-      · subst heq
-        rw [hlb₁'] at hlb₂'
-        simp only [Label.mk.injEq, Observation.beginSite.injEq] at hlb₂'
-        exact htk hlb₂'.2.1
-  obtain ⟨L₂, hL₂b, -, hL₂⟩ := m6Linearize_between σ hb₂ hd₂ (by rw [List.getElem?_eq_getElem hb₂l, hlb₂']) h₂ rfl
-  exact ⟨L₁, L₂, by omega, hL₁, hL₂⟩
-
-private theorem m6Linearize_after_enter (σ : ConcurrentRuntimeM6) {e L : Nat} {owner : Activation σ.p}
-    {c : CallM6} {args : ArgsM6 c}
-    (he : σ.log[e]? = some ⟨owner, .enterABI c args⟩)
-    {rec : DrawRecord σ.p} (hL : (σ.log.map Label.drawEvent)[L]? = some (some (.linearize rec)))
-    (hpar : rec.call.parent = owner.ticket) : e < L := by
-  have he_lt : e < σ.log.length := by
-    by_contra h
-    rw [List.getElem?_eq_none (Nat.le_of_not_lt h)] at he
-    cases he
-  have hL_lt : L < σ.log.length := by
-    by_contra h
-    rw [List.getElem?_map, List.getElem?_eq_none (Nat.le_of_not_lt h)] at hL
-    cases hL
-  have hle : σ.log[e] = ⟨owner, .enterABI c args⟩ := by
-    rw [List.getElem?_eq_getElem he_lt] at he; exact Option.some.inj he
-  have henter_tk : owner.ticket.serial = (m6States σ e).activations.nextTicket := by
-    have hs := (m6States_step σ he_lt).stack
-    rw [hle] at hs
-    exact ActivationStep.enter_fresh hs
-  rw [List.getElem?_map, List.getElem?_eq_getElem hL_lt] at hL
-  obtain ⟨tk, arg, ans, hobs, hrec⟩ := drawEvent_linearize (Option.some.inj hL)
-  have hstack := (m6States_step σ hL_lt).stack
-  generalize hlL : σ.log[L] = lL at hstack hobs hrec
-  obtain ⟨act, obs⟩ := lL
-  simp only at hobs
-  subst hobs
-  obtain ⟨_, _, _, head⟩ := hstack.draw_is_live
-  have htb := m6TicketsBelow σ L (Nat.le_of_lt hL_lt)
-  have hpar_lt : act.ticket.serial < (m6States σ L).activations.nextTicket := by
-    have below := m6TicketsBelow σ L (Nat.le_of_lt hL_lt) act.lane _ (by rw [head]; exact List.mem_cons_self)
-    exact below.2 act rfl
-  have hact_tk : act.ticket = owner.ticket := by
-    have : rec.call.parent = act.ticket := by rw [hrec]
-    exact this.symm.trans hpar
-  by_contra hnot
-  have hLe : L ≤ e := Nat.le_of_not_lt hnot
-  have hmono := m6NextTicket_mono σ hLe (Nat.le_of_lt he_lt)
-  have : act.ticket.serial = owner.ticket.serial := congrArg ResourceId.serial hact_tk
-  omega
+  rw [m6States_zero, σ.start.act, List.drop_zero] at h
+  exact h
 
 private theorem openPublicM6_append {p : Nat} (xs ys : List (Label m6ABI p)) :
     OpenPublicM6 (xs ++ ys) = ys.foldl openPublicStepM6 (OpenPublicM6 xs) :=
@@ -1892,9 +1527,9 @@ private theorem m6SameInput_owner_lt (σ : ConcurrentRuntimeM6)
     {L₂ : Nat} {rec₂ : DrawRecord σ.p} (hL₂ : (σ.log.map Label.drawEvent)[L₂]? = some (some (.linearize rec₂)))
     (hpar₂ : rec₂.call.parent = owner₂.ticket)
     {a b' : UInt64} (ha : rec₁.answer = some a) (hb : rec₂.answer = some b') : a.toNat < b'.toNat := by
-  have run := m6DrawReplay σ
+  have run := (m6ToDrawTrace σ).drawReplay
   obtain ⟨L₁, hL₁lt, hL₁⟩ := run.returned_has_linearization hd₁
-  have hL₂gt := m6Linearize_after_enter σ he₂ hL₂ hpar₂
+  have hL₂gt := (m6ToDrawTrace σ).linearize_after_enter he₂ hL₂ hpar₂
   have hleave : prior.length + 1 + inner.length < e₂ := by
     by_contra hnot
     have hle : e₂ ≤ prior.length + 1 + inner.length := Nat.le_of_not_lt hnot
@@ -1915,31 +1550,6 @@ private theorem m6SameInput_owner_lt (σ : ConcurrentRuntimeM6)
       simp at he₂
   exact run.linearize_owner_lt (by omega : L₁ < L₂) hL₁ hL₂ ha hb
 
-private theorem m6BracketStep_tail_not_resourceLeaf {A p} {code : CodeTable A} {owner : Activation p}
-    {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket A p)}
-    (step : BracketStep code owner n stack op next after)
-    (hprev : ∀ top rest, stack = top :: rest → ∀ fr ∈ rest, fr.entry.resourceLeaf = false) :
-    ∀ top rest, after = top :: rest → ∀ fr ∈ rest, fr.entry.resourceLeaf = false := by
-  cases step with
-  | other | pushScope | dropBuffer _ | unwindMutex _ _ | draw _ | onceLockInit _ =>
-    intro top rest h fr hfr
-    cases h
-    exact hprev _ _ rfl fr hfr
-  | callerDrop | leave _ | leaveUnwoundABI | leaveThread _ | leaveUnwoundThread =>
-    intro top rest h; cases h
-  | enter _ | enterThread _ =>
-    intro top rest h fr hfr; cases h; cases hfr
-  | beginSite hgen _ _ | beginStagedDrop hgen _ _ _ =>
-    intro top rest h fr hfr
-    cases h
-    rcases List.mem_cons.mp hfr with rfl | hmem
-    · exact hgen
-    · exact hprev _ _ rfl fr hmem
-  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ _ | leaveUnwoundSite _ =>
-    intro top rest h fr hfr
-    cases h
-    exact hprev _ _ rfl fr (List.mem_cons_of_mem _ hfr)
-
 private theorem m6Stack_tail_not_resourceLeaf (σ : ConcurrentRuntimeM6) :
     ∀ (i : Nat), i ≤ σ.log.length → ∀ lane top rest,
       (m6States σ i).activations.stack lane = top :: rest →
@@ -1954,18 +1564,9 @@ private theorem m6Stack_tail_not_resourceLeaf (σ : ConcurrentRuntimeM6) :
     have hstep := (m6States_step σ (j := i) (by omega)).stack
     by_cases hlane : lane = σ.log[i].activation.lane
     · subst hlane
-      exact m6BracketStep_tail_not_resourceLeaf hstep.current (ih (by omega) _) top rest h fr hfr
+      exact bracketStep_tail_not_resourceLeaf hstep.current (ih (by omega) _) top rest h fr hfr
     · rw [hstep.otherLanes lane hlane] at h
       exact ih (by omega) lane top rest h fr hfr
-
-private theorem m6StackHistory_second {A p} {code : CodeTable A} {history : List (Label A p)}
-    {lane : ResourceId p .lane} {n : Nat} {top second : Saved code p} {rest : List (Saved code p)}
-    (sh : StackHistory history lane n (top :: second :: rest)) :
-    SuspendedAt second history := by
-  cases sh with
-  | cons _ _ _ parents =>
-    cases parents with
-    | cons _ _ hpref _ => exact hpref
 
 private theorem m6ReturnSite_prefix (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {rep : ReplyAt Generated.signature}
@@ -1989,149 +1590,16 @@ private theorem m6ReturnSite_prefix (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j
   cases hcur with
   | returnSite _ _ _ resume _ =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
-    have hsusp := m6StackHistory_second hhist
+    have hsusp := stackHistory_second hhist
     exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
   | returnCatchErr _ resume =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
-    have hsusp := m6StackHistory_second hhist
+    have hsusp := stackHistory_second hhist
     exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
   | returnOnceLockGetOrInit _ resume =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
-    have hsusp := m6StackHistory_second hhist
+    have hsusp := stackHistory_second hhist
     exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
-
-private theorem m6BracketStep_abi_span {A p} {code : CodeTable A} {owner : Activation p} {c : A.Call} {a : A.Args c}
-    {act : Activation p} {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket A p)}
-    (step : BracketStep code act n stack op next after)
-    (hnoLeave : (∀ c' a' ret' out', op = some (.leave c' a' ret' out') → act ≠ owner) ∧
-      (∀ c' a', op = some (.leaveUnwoundABI c' a') → act ≠ owner))
-    {sites : List (Saved code p)} {f : CursorState (code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem}
-    (hstack : stack = sites ++ [⟨owner, none, .abi c a, f, u, drops⟩])
-    (hsites : ∀ fr ∈ sites, (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path)) :
-    ∃ (sites' : List (Saved code p)) (f' : CursorState (code (.abi c a)).body.Frame) (u' : Bool) (drops' : List DropItem),
-      after = sites' ++ [⟨owner, none, .abi c a, f', u', drops'⟩] ∧
-      ∀ fr ∈ sites', (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path) := by
-  cases step with
-  | callerDrop | enter _ | enterThread _ =>
-    cases sites <;> simp at hstack
-  | leave _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      exact absurd (congrArg Saved.activation hstack.1) (hnoLeave.1 _ _ _ _ rfl)
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      cases ss <;> simp at hstack
-  | leaveUnwoundABI =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      exact absurd (congrArg Saved.activation hstack.1) (hnoLeave.2 _ _ rfl)
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      cases ss <;> simp at hstack
-  | leaveThread _ | leaveUnwoundThread =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      have hent := congrArg Saved.entry hstack.1; cases hent
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      cases ss <;> simp at hstack
-  | other | pushScope | onceLockInit _ => exact ⟨sites, f, u, drops, hstack, hsites⟩
-  | dropBuffer _ | unwindMutex _ _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      cases hfr
-      exact ⟨[], _, _, _, rfl, fun _ h => nomatch h⟩
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      refine ⟨_ :: ss, f, u, drops, rfl, ?_⟩
-      intro fr hmem
-      rcases List.mem_cons.mp hmem with rfl | hmem
-      · have : _ = s.entry := congrArg Saved.entry hfr
-        rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path', hse⟩
-        · exact .inl ⟨k', arg', this.trans hse⟩
-        · exact .inr ⟨path', this.trans hse⟩
-      · exact hsites fr (List.mem_cons_of_mem _ hmem)
-  | beginSite _ _ _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      cases hfr
-      exact ⟨[_], _, _, _, rfl, fun fr hm => by rcases List.mem_singleton.mp hm with rfl; exact .inl ⟨_, _, rfl⟩⟩
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      refine ⟨_ :: _ :: ss, f, u, drops, rfl, ?_⟩
-      intro fr hmem
-      rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact .inl ⟨_, _, rfl⟩
-      · rcases List.mem_cons.mp hmem with rfl | hmem
-        · have : _ = s.entry := congrArg Saved.entry hfr
-          rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path', hse⟩
-          · exact .inl ⟨k', arg', this.trans hse⟩
-          · exact .inr ⟨path', this.trans hse⟩
-        · exact hsites fr (List.mem_cons_of_mem _ hmem)
-  | beginStagedDrop _ _ _ _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      cases hfr
-      exact ⟨[_], _, _, _, rfl, fun fr hm => by rcases List.mem_singleton.mp hm with rfl; exact .inr ⟨_, rfl⟩⟩
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      obtain ⟨hfr, rfl⟩ := hstack
-      refine ⟨_ :: _ :: ss, f, u, drops, rfl, ?_⟩
-      intro fr hmem
-      rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact .inr ⟨_, rfl⟩
-      · rcases List.mem_cons.mp hmem with rfl | hmem
-        · have : _ = s.entry := congrArg Saved.entry hfr
-          rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path', hse⟩
-          · exact .inl ⟨k', arg', this.trans hse⟩
-          · exact .inr ⟨path', this.trans hse⟩
-        · exact hsites fr (List.mem_cons_of_mem _ hmem)
-  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ _ | leaveUnwoundSite _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack; cases hstack.2
-    | cons s1 ss =>
-      cases ss with
-      | nil =>
-        simp only [List.cons_append, List.nil_append, List.cons.injEq] at hstack
-        obtain ⟨_, hfr, rfl⟩ := hstack
-        cases hfr
-        exact ⟨[], _, _, _, rfl, fun _ h => nomatch h⟩
-      | cons s2 ss' =>
-        simp only [List.cons_append, List.cons.injEq] at hstack
-        obtain ⟨_, hfr, rfl⟩ := hstack
-        refine ⟨_ :: ss', f, u, drops, rfl, ?_⟩
-        intro fr hmem
-        rcases List.mem_cons.mp hmem with rfl | hmem
-        · have : _ = s2.entry := congrArg Saved.entry hfr
-          rcases hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self) with ⟨k', arg', hse⟩ | ⟨path', hse⟩
-          · exact .inl ⟨k', arg', this.trans hse⟩
-          · exact .inr ⟨path', this.trans hse⟩
-        · exact hsites fr (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem))
-  | draw _ =>
-    cases sites with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at hstack
-      have hent := congrArg Saved.entry hstack.1; cases hent
-    | cons s ss =>
-      simp only [List.cons_append, List.cons.injEq] at hstack
-      obtain ⟨_, rfl⟩ := hstack
-      refine ⟨_ :: ss, f, u, drops, rfl, ?_⟩
-      intro fr hmem
-      rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact .inl ⟨DrawSite, _, rfl⟩
-      · exact hsites fr (List.mem_cons_of_mem _ hmem)
 
 private theorem m6Stack_abi_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
@@ -2185,7 +1653,7 @@ private theorem m6Stack_abi_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < 
           cases lab with
           | mk act' obs' => cases obs' <;> simp [Label.bracket, Label.isABI] at hbr habi
       rw [show m6EnterPos σ j + 1 + (m + 1) = t + 1 by omega, hlane]
-      exact m6BracketStep_abi_span hstep.current hnoLeave (hlane ▸ hstack) hsites
+      exact bracketStep_abi_span hstep.current hnoLeave (hlane ▸ hstack) hsites
     · rw [show m6EnterPos σ j + 1 + (m + 1) = t + 1 by omega, hstep.otherLanes owner.lane hlane]
       exact ⟨sites, f, u, drops, hstack, hsites⟩
 
@@ -2213,14 +1681,6 @@ private theorem m6TargetInput_of_receiverAccess_exclusive {c : CallM6} {iid : In
   cases c with
   | session sc => exact targetInput_of_receiverAccess_exclusive h
   | _ => simp [receiverAccessM6, CallM6.targetInput] at h ⊢; try (cases h; rfl)
-
-private theorem m6ReadsWithin_of_eq_entry_draw {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
-    {evs : List BindEvent} {g : CursorState c₁.body.Frame}
-    (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs g)
-    (hreads : c₂.body.ReadsWithin (fun s : Generated.Site => s ≠ .atomicUpdate))
-    {rep : ReplyAt Generated.signature} (hmem : .leave rep ∈ evs) : rep.site ≠ .atomicUpdate := by
-  subst heq
-  exact (hreads.prefix hpref).2 rep hmem
 
 private theorem m6DrawEvent_returned_label {p : Nat} {l : Label m6ABI p} {rec : DrawRecord p}
     (h : l.drawEvent = some (.returned rec)) :
@@ -2259,9 +1719,9 @@ private theorem m6DrawsByCaller (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < �
         | catchWorker_parse_Input_recheck_0 => rcases arg' with ⟨_, _, _⟩; exact hk0
         | onceLockGetOrInit _ _ => rcases arg' with ⟨_, _⟩; exact hk0
         | _ => exact hk0
-      exact absurd rfl (m6ReadsWithin_of_eq_entry_draw (σ.pinned.site k' arg') hpref hnoSite hleave_mem)
+      exact absurd rfl (readsWithin_of_eq_entry (σ.pinned.site k' arg') hpref hnoSite hleave_mem)
     · subst he_eq
-      exact absurd rfl (m6ReadsWithin_of_eq_entry_draw (σ.pinned.stagedDrop path) hpref
+      exact absurd rfl (readsWithin_of_eq_entry (σ.pinned.stagedDrop path) hpref
         (stagedDropEntry_noAtomicUpdate path) hleave_mem)
   · have hfr := List.mem_singleton.mp hbot_mem
     have hact_eq : (⟨owner.lane, rec.call.parent⟩ : Activation σ.p) = owner := congrArg Saved.activation hfr
@@ -2271,54 +1731,21 @@ private theorem m6DrawsByCaller (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < �
     refine ⟨hpar, ?_⟩
     by_contra hno
     have hno' : ∀ iid, receiverAccessM6 c ≠ .exclusive iid := fun iid h => hno ⟨iid, h⟩
-    exact absurd rfl (m6ReadsWithin_of_eq_entry_draw (σ.pinned.abi c a) hpref
+    exact absurd rfl (readsWithin_of_eq_entry (σ.pinned.abi c a) hpref
       (m6Entry_noAtomicUpdate_of_nonExclusive c a hno') hleave_mem)
-
-private def m6CallDrawOf {p : Nat} (owner : Activation p) (iid : InputId) (l : Label m6ABI p) :
-    Option (InputId × U64) :=
-  match l.drawEvent with
-  | some (.returned rec) =>
-      if rec.call.lane = owner.lane then rec.answer.map fun o => (iid, (⟨o.toBitVec⟩ : U64)) else none
-  | _ => none
-
-private theorem m6CallDrawOf_some {p : Nat} {owner : Activation p} {iid : InputId} {l : Label m6ABI p}
-    {x : InputId × U64} (h : m6CallDrawOf owner iid l = some x) :
-    ∃ rec o, l.drawEvent = some (.returned rec) ∧ rec.call.lane = owner.lane ∧ rec.answer = some o ∧
-      x = (iid, ⟨o.toBitVec⟩) := by
-  unfold m6CallDrawOf at h
-  split at h
-  · rename_i rec hev
-    split at h
-    · rename_i hlane
-      cases ho : rec.answer with
-      | none => rw [ho] at h; cases h
-      | some o =>
-        rw [ho] at h
-        exact ⟨rec, o, hev, hlane, ho, (Option.some.inj h).symm⟩
-    · cases h
-  · cases h
-
-private theorem m6FilterMap_congr_of_mem.{u, v} {α : Type u} {β : Type v} {f g : α → Option β} :
-    ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.filterMap f = xs.filterMap g
-  | [], _ => rfl
-  | x :: xs, h => by
-    simp only [List.filterMap_cons, h x List.mem_cons_self]
-    cases g x with
-    | none => exact m6FilterMap_congr_of_mem (fun y hy => h y (List.mem_cons_of_mem _ hy))
-    | some b => exact congrArg (b :: ·) (m6FilterMap_congr_of_mem (fun y hy => h y (List.mem_cons_of_mem _ hy)))
 
 private theorem m6CallDraws_eq (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) {iid : InputId} (hti : CallM6.targetInput c = some iid) :
-    m6CallDraws σ j = ((σ.log.take j).drop (m6EnterPos σ j + 1)).filterMap (m6CallDrawOf owner iid) := by
+    m6CallDraws σ j = ((σ.log.take j).drop (m6EnterPos σ j + 1)).filterMap (callDrawOf owner iid) := by
   unfold m6CallDraws
   rw [List.getElem?_eq_getElem hj, hl]
   dsimp only
   rw [hti]
   dsimp only
-  apply m6FilterMap_congr_of_mem
+  apply filterMap_congr_of_mem
   intro l _
-  unfold m6CallDrawOf
+  unfold callDrawOf
   cases l.drawEvent with
   | none => rfl
   | some e => cases e <;> rfl
@@ -2334,13 +1761,13 @@ private theorem m6Span_getElem (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j �
 private theorem m6CallDraw_at (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {iid : InputId}
     (hi : i < ((σ.log.take j).drop (m6EnterPos σ j + 1)).length) {x : InputId × U64}
-    (hx : m6CallDrawOf owner iid ((σ.log.take j).drop (m6EnterPos σ j + 1))[i] = some x) :
+    (hx : callDrawOf owner iid ((σ.log.take j).drop (m6EnterPos σ j + 1))[i] = some x) :
     ∃ rec o, m6EnterPos σ j < m6EnterPos σ j + 1 + i ∧ m6EnterPos σ j + 1 + i < j ∧
       (σ.log.map Label.drawEvent)[m6EnterPos σ j + 1 + i]? = some (some (.returned rec)) ∧
       rec.call.lane = owner.lane ∧ rec.answer = some o ∧ x = (iid, ⟨o.toBitVec⟩) := by
   obtain ⟨heq, hlt⟩ := m6Span_getElem σ (Nat.le_of_lt hj) hi
   rw [heq] at hx
-  obtain ⟨rec, o, hev, hlane, ho, rfl⟩ := m6CallDrawOf_some hx
+  obtain ⟨rec, o, hev, hlane, ho, rfl⟩ := callDrawOf_some hx
   refine ⟨rec, o, by omega, hlt, ?_, hlane, ho, rfl⟩
   rw [List.getElem?_map, List.getElem?_eq_getElem (by omega), Option.map_some, hev]
 
@@ -2349,7 +1776,7 @@ private theorem m6ReturnSite_ticket_lt (σ : ConcurrentRuntimeM6) {p : Nat} (hp 
     (hl : σ.log[p] = ⟨owner, .returnSite rep⟩) :
     owner.ticket.serial < (m6States σ p).activations.nextTicket := by
   obtain ⟨_, _, _, _, _, _, _, hmem, _⟩ := m6ReturnSite_prefix σ hp hl
-  exact (m6TicketsBelow σ p (Nat.le_of_lt hp) owner.lane _ hmem).1
+  exact ((m6ToDrawTrace σ).ticketsBelow p (Nat.le_of_lt hp) owner.lane _ hmem).1
 
 private theorem m6CursorFor_eq_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
@@ -2383,8 +1810,8 @@ private theorem m6CursorFor_eq_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j
           subst hact
           rcases Nat.lt_or_eq_of_le (show p ≤ m6EnterPos σ j by omega) with hlt | rfl
           · have hlt_tk := m6ReturnSite_ticket_lt σ hpl hobs
-            have hmono := m6NextTicket_mono σ (Nat.le_of_lt hlt) (Nat.le_of_lt he)
-            omega
+            have hmono := (m6ToDrawTrace σ).nextTicket_mono (Nat.le_of_lt hlt) (Nat.le_of_lt he)
+            dsimp only [m6ToDrawTrace] at hmono; omega
           · rw [hle] at hobs; cases hobs
         · rfl
       | _ => rfl
@@ -2456,7 +1883,7 @@ theorem m6_writeBootstrap_noDraws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j <
   rw [m6CallDraws_eq σ hj hl rfl, List.filterMap_eq_nil_iff]
   intro l hmem
   by_contra hne
-  cases hx : m6CallDrawOf owner iid l with
+  cases hx : callDrawOf owner iid l with
   | none => exact hne hx
   | some x =>
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
@@ -2466,31 +1893,6 @@ theorem m6_writeBootstrap_noDraws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j <
 
 /-- M6 counterpart of `Run.fineDraws_cursorFor` (`Host/SessionDraws.lean`): the draws recorded in
 `owner`'s fine cursor up to `leaveABI` equal `m6CallDraws σ j`. -/
-private theorem m6FilterMap_split.{u, v} {α : Type u} {β : Type v} (f : α → Option β) :
-    ∀ (xs : List α) (ys : List β) (b : β) (bs : List β),
-      xs.filterMap f = ys ++ b :: bs →
-      ∃ xs₁ x xs₂, xs = xs₁ ++ x :: xs₂ ∧ xs₁.filterMap f = ys ∧ f x = some b ∧ xs₂.filterMap f = bs
-  | [], ys, b, bs, h => by cases ys <;> simp at h
-  | x :: xs, ys, b, bs, h => by
-    simp only [List.filterMap_cons] at h
-    cases hx : f x with
-    | none =>
-      rw [hx] at h
-      obtain ⟨xs₁, y, xs₂, rfl, h1, h2, h3⟩ := m6FilterMap_split f xs ys b bs h
-      exact ⟨x :: xs₁, y, xs₂, rfl, by simp [hx, h1], h2, h3⟩
-    | some y =>
-      rw [hx] at h
-      cases ys with
-      | nil =>
-        simp only [List.nil_append, List.cons.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨[], x, xs, rfl, rfl, hx, rfl⟩
-      | cons a ys' =>
-        simp only [List.cons_append, List.cons.injEq] at h
-        obtain ⟨rfl, htail⟩ := h
-        obtain ⟨xs₁, z, xs₂, rfl, h1, h2, h3⟩ := m6FilterMap_split f xs ys' b bs htail
-        exact ⟨x :: xs₁, z, xs₂, rfl, by simp [hx, h1], h2, h3⟩
-
 theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
     {iid : InputId}
@@ -2500,7 +1902,7 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
   rw [m6CursorFor_eq_span σ hj hl, m6CallDraws_eq σ hj hl hti]
   unfold fineDraws cursorFor
   rw [List.filterMap_filterMap]
-  apply m6FilterMap_congr_of_mem
+  apply filterMap_congr_of_mem
   intro l hmem
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
   obtain ⟨hget, hlt⟩ := m6Span_getElem σ (Nat.le_of_lt hj) hi
@@ -2514,7 +1916,7 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
     obtain ⟨site, arg, ans, tk⟩ := rep
     cases site with
     | atomicUpdate =>
-      simp only [directReply, m6CallDrawOf, Label.drawEvent]
+      simp only [directReply, callDrawOf, Label.drawEvent]
       by_cases hact : act = owner
       · subst hact
         simp only [↓reduceIte, Option.bind_some]
@@ -2532,10 +1934,10 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
           subst hlane; subst hpar; rfl
         · simp [hlane]
     | _ =>
-      simp only [directReply, m6CallDrawOf, Label.drawEvent]
+      simp only [directReply, callDrawOf, Label.drawEvent]
       split <;> rfl
   | _ =>
-    simp [directReply, m6CallDrawOf, Label.drawEvent]
+    simp [directReply, callDrawOf, Label.drawEvent]
 
 /-- M6 counterpart of `Run.callDraws_fresh` (`Host/SessionDraws.lean`): every draw in `m6CallDraws`
 at leave `k` is fresh against earlier draws of this call and all draws of calls returning before `k`. -/
@@ -2561,7 +1963,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
     rw [hget]
   rw [hcd] at hsplit_cd
   obtain ⟨xs₁, lab, xs₂, hspan, has, hlab, -⟩ :=
-    m6FilterMap_split (m6CallDrawOf owner iid) _ _ _ _ hsplit_cd
+    filterMap_split (callDrawOf owner iid) _ _ _ _ hsplit_cd
   have hlen_as : xs₁.length < ((σ.log.take j).drop (m6EnterPos σ j + 1)).length := by
     rw [hspan]; simp
   have hlab_at : ((σ.log.take j).drop (m6EnterPos σ j + 1))[xs₁.length] = lab := by
@@ -2577,7 +1979,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
     exact (Option.some.inj this).symm
   subst hiid_eq
   refine ⟨?_, ?_, ?_⟩
-  · simpa [UScalar.val] using m6Returned_owner_pos σ hd_ret ho'
+  · simpa [UScalar.val] using (m6ToDrawTrace σ).returned_owner_pos hd_ret ho'
   · intro p hp
     simp only [List.mem_append, List.mem_reverse] at hp
     rcases hp with hpre | hbef
@@ -2590,7 +1992,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
         simp [hspan, hi']
       rw [← hlab'_at] at hcd'
       obtain ⟨rec', o'', -, -, hd'_ret, -, ho'', rfl⟩ := m6CallDraw_at σ hj hi'_span hcd'
-      have hne := m6Returned_owners_ne σ (show m6EnterPos σ j + 1 + i' ≠ d by omega) hd'_ret hd_ret ho'' ho'
+      have hne := (m6ToDrawTrace σ).returned_owners_ne (show m6EnterPos σ j + 1 + i' ≠ d by omega) hd'_ret hd_ret ho'' ho'
       intro heq
       apply hne
       cases o''; cases o'; cases heq; rfl
@@ -2619,7 +2021,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
           have hdisj := m6SameLane_disjoint σ hjj hj hl' hl hlane_eq
           dsimp only [j', d] at hd'j' hdisj hsame
           omega
-        have hne := m6Returned_owners_ne σ hdne hd'_ret hd_ret ho'' ho'
+        have hne := (m6ToDrawTrace σ).returned_owners_ne hdne hd'_ret hd_ret ho'' ho'
         intro heq
         apply hne
         cases o''; cases o'; cases heq; rfl
@@ -2637,9 +2039,9 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
       obtain ⟨rec', o'', he'd', hd'j', hd'_ret, hlane', ho'', rfl⟩ := m6CallDraw_at σ hj hi'_span hcd'
       obtain ⟨hpar', -⟩ := m6DrawsByCaller σ hj hl he'd' hd'j' hd'_ret hlane'
       obtain ⟨L₁, L₂, hL12, hL₁, hL₂⟩ :=
-        m6OwnerDraws_ordered σ (show m6EnterPos σ j + 1 + i' < d by omega) (by omega) hd'_ret hd_ret
+        (m6ToDrawTrace σ).ownerDraws_ordered (show m6EnterPos σ j + 1 + i' < d by omega) (show d < σ.log.length by omega) hd'_ret hd_ret
           (hlane'.trans hlane.symm) (hpar'.trans hpar.symm)
-      exact (m6DrawReplay σ).linearize_owner_lt hL12 hL₁ hL₂ ho'' ho'
+      exact ((m6ToDrawTrace σ).drawReplay).linearize_owner_lt hL12 hL₁ hL₂ ho'' ho'
     · obtain ⟨k', hk', hp'⟩ := (m6Mem_drawsBefore σ).mp hbef
       have hk'_tr : k' < ((List.range σ.log.length).filter fun idx => isLeaveM6 σ.log[idx]?).length := by omega
       set j' := m6LeavePos σ k'
@@ -2666,7 +2068,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
         have he_lt := m6Exclusive_enter_lt σ hjj hj hl' hl hacc₁ hacc'
         obtain ⟨-, hen, -⟩ := m6EnterPos_matches σ hj hl
         obtain ⟨he'j', -, -⟩ := m6EnterPos_matches σ hj' hl'
-        obtain ⟨L₂, -, hL₂⟩ := (m6DrawReplay σ).returned_has_linearization hd_ret
+        obtain ⟨L₂, -, hL₂⟩ := ((m6ToDrawTrace σ).drawReplay).returned_has_linearization hd_ret
         have hsplit' := m6Log_split_call σ hj' hl'
         have hlen_prior : (σ.log.take (m6EnterPos σ j')).length = m6EnterPos σ j' := by simp; omega
         have hlen_inner : ((σ.log.take j').drop (m6EnterPos σ j' + 1)).length = j' - (m6EnterPos σ j' + 1) := by
@@ -2701,14 +2103,6 @@ private theorem m6Entry_noSendResult (c : CallM6) (a : ArgsM6 c) :
   | session sc => exact sessionEntry_noSendResult sc a.down
   | _ => reads_within
 
-private theorem m6ReadsWithin_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
-    {P : Generated.Site → Prop} {evs : List BindEvent} {g : CursorState c₁.body.Frame}
-    (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs g)
-    (hreads : c₂.body.ReadsWithin P) {rep : ReplyAt Generated.signature} (hmem : .leave rep ∈ evs) :
-    P rep.site := by
-  subst heq
-  exact (hreads.prefix hpref).2 rep hmem
-
 private theorem m6ReturnSite_readsWithin (σ : ConcurrentRuntimeM6) {P : Generated.Site → Prop}
     (habi : ∀ c a, (m6EntryCode c a).body.ReadsWithin P)
     (hthr : ∀ start, (threadEntryCode (A := m6ABI) start).body.ReadsWithin P)
@@ -2720,10 +2114,10 @@ private theorem m6ReturnSite_readsWithin (σ : ConcurrentRuntimeM6) {P : Generat
   have hmem : .leave rep ∈ e.events owner (σ.log.take j) ++ [.leave rep] :=
     List.mem_append_right _ List.mem_cons_self
   cases e with
-  | abi c a => exact m6ReadsWithin_of_eq_entry (σ.pinned.abi c a) hpref (habi c a) hmem
-  | thread start => exact m6ReadsWithin_of_eq_entry (σ.pinned.thread start) hpref (hthr start) hmem
-  | site k a => exact m6ReadsWithin_of_eq_entry (σ.pinned.site k a) hpref (hsite k a) hmem
-  | stagedDrop path => exact m6ReadsWithin_of_eq_entry (σ.pinned.stagedDrop path) hpref (hstaged path) hmem
+  | abi c a => exact readsWithin_of_eq_entry (σ.pinned.abi c a) hpref (habi c a) hmem
+  | thread start => exact readsWithin_of_eq_entry (σ.pinned.thread start) hpref (hthr start) hmem
+  | site k a => exact readsWithin_of_eq_entry (σ.pinned.site k a) hpref (hsite k a) hmem
+  | stagedDrop path => exact readsWithin_of_eq_entry (σ.pinned.stagedDrop path) hpref (hstaged path) hmem
 
 @[reducible] private noncomputable def m6ToPoolCellTrace (σ : ConcurrentRuntimeM6) : PoolCellTrace m6ABI where
   p := σ.p
@@ -2780,55 +2174,6 @@ private theorem m6SendTaskReplyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j �
       · cases hmatch
     · cases hdr
 
-private theorem m6BracketStep_abi_mem {code : CodeTable m6ABI} {p : Nat} {act : Activation p}
-    {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket m6ABI p)}
-    (step : BracketStep code act n stack op next after)
-    {owner : Activation p} {anc : Option (Activation p)} {c : CallM6} {a : ArgsM6 c}
-    {f : CursorState (code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem}
-    (hmem : ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ after) :
-    (owner = act ∧ op = some (.enter c a)) ∨
-    ∃ anc' f' u' drops', ⟨owner, anc', .abi c a, f', u', drops'⟩ ∈ stack := by
-  cases step with
-  | other | pushScope | onceLockInit _ => exact .inr ⟨anc, f, u, drops, hmem⟩
-  | callerDrop | leave _ | leaveUnwoundABI | leaveThread _ | leaveUnwoundThread => cases hmem
-  | enter _ =>
-    rcases List.mem_singleton.mp hmem with h
-    have hact : owner = act := congrArg Saved.activation h
-    have hent := congrArg Saved.entry h
-    cases hent
-    exact .inl ⟨hact, rfl⟩
-  | enterThread _ =>
-    rcases List.mem_singleton.mp hmem with h
-    have hent := congrArg Saved.entry h
-    cases hent
-  | dropBuffer _ | unwindMutex _ _ =>
-    rcases List.mem_cons.mp hmem with h | hmem
-    · have hact : owner = act := congrArg Saved.activation h
-      have hent := congrArg Saved.entry h
-      cases hact; cases hent
-      exact .inr ⟨_, _, _, _, List.mem_cons_self⟩
-    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
-  | beginSite _ _ _ | beginStagedDrop _ _ _ _ =>
-    rcases List.mem_cons.mp hmem with h | hmem
-    · have hent := congrArg Saved.entry h; cases hent
-    · rcases List.mem_cons.mp hmem with h | hmem
-      · have hact : owner = act := congrArg Saved.activation h
-        have hent := congrArg Saved.entry h
-        cases hact; cases hent
-        exact .inr ⟨_, _, _, _, List.mem_cons_self⟩
-      · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
-  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ | leaveUnwoundSite _ =>
-    rcases List.mem_cons.mp hmem with h | hmem
-    · have hact : owner = act := congrArg Saved.activation h
-      have hent := congrArg Saved.entry h
-      cases hact; cases hent
-      exact .inr ⟨_, _, _, _, List.mem_cons_of_mem _ List.mem_cons_self⟩
-    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem)⟩
-  | draw _ =>
-    rcases List.mem_cons.mp hmem with h | hmem
-    · have hent := congrArg Saved.entry h; cases hent
-    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
-
 private theorem m6Abi_entry_at_enter (σ : ConcurrentRuntimeM6) :
     ∀ (i : Nat) (hi : i ≤ σ.log.length),
       ∀ {owner : Activation σ.p} {anc : Option (Activation σ.p)} {c : CallM6} {a : ArgsM6 c}
@@ -2848,7 +2193,7 @@ private theorem m6Abi_entry_at_enter (σ : ConcurrentRuntimeM6) :
     · have hmem' : ⟨owner, anc, .abi c a, f, u, drops⟩ ∈
           (m6States σ (i + 1)).activations.stack σ.log[i].activation.lane :=
         hlane ▸ hmem
-      rcases m6BracketStep_abi_mem hstep.current hmem' with ⟨hact, hbr⟩ | ⟨anc', f', u', drops', hprev⟩
+      rcases bracketStep_abi_mem hstep.current hmem' with ⟨hact, hbr⟩ | ⟨anc', f', u', drops', hprev⟩
       · refine ⟨i, Nat.lt_succ_self i, ?_⟩
         generalize hli : σ.log[i] = lab at hact hbr
         obtain ⟨act', obs'⟩ := lab
@@ -2895,9 +2240,9 @@ private theorem m6Abi_entry_unique (σ : ConcurrentRuntimeM6) {i₁ i₂ : Nat}
   obtain ⟨hfr₂, hnx₂⟩ := m6EnterABI_nextTicket σ (by omega) hle₂
   have heq : e₁ = e₂ := by
     rcases Nat.lt_trichotomy e₁ e₂ with hlt | rfl | hgt
-    · have := m6NextTicket_mono σ (show e₁ + 1 ≤ e₂ by omega) (by omega); omega
+    · have := (m6ToDrawTrace σ).nextTicket_mono (show e₁ + 1 ≤ e₂ by omega) (show e₂ ≤ σ.log.length by omega); dsimp only [m6ToDrawTrace] at this; omega
     · rfl
-    · have := m6NextTicket_mono σ (show e₂ + 1 ≤ e₁ by omega) (by omega); omega
+    · have := (m6ToDrawTrace σ).nextTicket_mono (show e₂ + 1 ≤ e₁ by omega) (show e₁ ≤ σ.log.length by omega); dsimp only [m6ToDrawTrace] at this; omega
   subst heq
   rw [hle₁] at hle₂
   cases hle₂
@@ -2972,17 +2317,6 @@ private theorem m6ReturnSite_shows_read (σ : ConcurrentRuntimeM6) {j : Nat} (hj
     exact ⟨_, _, evs0, _, res, _, _, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
       hrep, hpref, hread⟩
 
-private theorem m6StepsTo_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
-    {evs0 : List BindEvent} {f : c₁.body.Frame} {k : Generated.Site} {a : Generated.Arg k}
-    {res : Generated.Reply k → c₁.body.Frame}
-    (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs0 (.running f))
-    (hread : c₁.body.next f = .read k a res) :
-    ∃ (f' : c₂.body.Frame) (res' : Generated.Reply k → c₂.body.Frame),
-      BodyPrefix c₂.body (.running c₂.body.entry) evs0 (.running f') ∧
-      c₂.body.next f' = .read k a res' := by
-  subst heq
-  exact ⟨f, res, hpref, hread⟩
-
 private theorem m6Abi_sendTask_origin (σ : ConcurrentRuntimeM6)
     {p_tsend : Nat} (hp : p_tsend < σ.log.length)
     {act : Activation σ.p} {th : std.sync.mpsc.Sender parse.checkers.Task}
@@ -3002,20 +2336,20 @@ private theorem m6Abi_sendTask_origin (σ : ConcurrentRuntimeM6)
   obtain ⟨anc, e, evs0, f, res, u, drops, _, hmem, hrep, hpref, hread⟩ := m6ReturnSite_shows_read σ hp hl
   cases e with
   | thread start =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.thread start) hpref hread
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.thread start) hpref hread
     have hst := BodyPrefix.to_stepsTo hpref' List.nil
     exact absurd rfl ((hst.readsWithin (threadEntry_noPoolCreateOrSendTask start) hread').2.2)
   | site k a =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.site k a) hpref hread
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.site k a) hpref hread
     have hst := BodyPrefix.to_stepsTo hpref' List.nil
     have hno := m6SiteEntry_readsWithin siteEntry_noPoolCreateOrSendTask k a
     exact absurd rfl ((hst.readsWithin hno hread').2.2)
   | stagedDrop path =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.stagedDrop path) hpref hread
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.stagedDrop path) hpref hread
     have hst := BodyPrefix.to_stepsTo hpref' List.nil
     exact absurd rfl ((hst.readsWithin (stagedDropEntry_noPoolCreateOrSendTask path) hread').2.2)
   | abi c1 a1 =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.abi c1 a1) hpref hread
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.abi c1 a1) hpref hread
     have hshows : (m6EntryCode c1 a1).body.Shows evs0 (.read (.send .task) (th, .Check work' tx)) :=
       ⟨f', hpref', .inl ⟨0, f', .refl f', by simp [hread', Next.shown]⟩⟩
     obtain ⟨f_exp, hpref_exp, hobs⟩ := (m6Entry_sameHistories c1 a1 evs0 _).1 hshows
@@ -3117,17 +2451,17 @@ private theorem m6WaitOk_workRun (σ : ConcurrentRuntimeM6)
     m6ReturnSite_shows_read σ hp_send_lt hlog_send
   cases e_thr with
   | abi c_t a_t =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.abi c_t a_t) hpref_thr hread_thr
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.abi c_t a_t) hpref_thr hread_thr
     exact absurd rfl ((BodyPrefix.to_stepsTo hpref' List.nil).readsWithin (m6Entry_noSendResult c_t a_t) hread')
   | site k_t a_t =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.site k_t a_t) hpref_thr hread_thr
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.site k_t a_t) hpref_thr hread_thr
     have hno := m6SiteEntry_readsWithin siteEntry_noSendResult k_t a_t
     exact absurd rfl ((BodyPrefix.to_stepsTo hpref' List.nil).readsWithin hno hread')
   | stagedDrop path =>
-    obtain ⟨f', res', hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.stagedDrop path) hpref_thr hread_thr
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.stagedDrop path) hpref_thr hread_thr
     exact absurd rfl ((BodyPrefix.to_stepsTo hpref' List.nil).readsWithin (stagedDropEntry_noSendResult path) hread')
   | thread start =>
-    obtain ⟨f', res_f, hpref', hread'⟩ := m6StepsTo_of_eq_entry (σ.pinned.thread start) hpref_thr hread_thr
+    obtain ⟨f', res_f, hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.thread start) hpref_thr hread_thr
     have hst_thr : StepsTo (threadEntryCode (A := sessionABI) start).body.step
         (threadEntryCode (A := sessionABI) start).body.entry (cursorFor thr (σ.log.take p_send)) f' List.nil := by
       have h1 := BodyPrefix.to_stepsTo hpref' List.nil
@@ -3182,7 +2516,7 @@ private theorem m6WaitOk_workRun (σ : ConcurrentRuntimeM6)
     subst work'
     have hfin := (workRun_sameHistories work).finished_iff.1 (Body.finished_of_eval hwork_eval)
     have hev := Body.finished_eval hfin List.nil
-    rw [List.append_nil, m6CursorEvents_replies] at hev
+    rw [List.append_nil, cursorEvents_replies] at hev
     obtain ⟨cs_work, hcs_work, hreal_work⟩ := Body.expand_split hev
     have hpref_u : u_w ++ pre_work <+: cursorFor thr (σ.log.take p_send) := by
       refine ⟨v_w, ?_⟩
