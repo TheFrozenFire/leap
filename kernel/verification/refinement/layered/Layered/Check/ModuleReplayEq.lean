@@ -44,7 +44,7 @@ theorem ReaderBinds.replayed_cells_eq_after {H : Type} {inst : parse.artifact.Se
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -56,10 +56,10 @@ theorem ReaderBinds.replayed_cells_eq_after {H : Type} {inst : parse.artifact.Se
     call.close_payload_rows arc mapErrOk opened mask active trace order
   have replayJobs := call.replay_idle arc mapErrOk table unmasked
   obtain ⟨flushed1, hFlush1, hT1, hKeys1⟩ := artifact_commit_cells_eq arc call.closeModule
-  have hIdle1 := flush_idle mapErr replayJobs hFlush1
+  have hIdle1 := flush_idle replayJobs hFlush1
   let publishing := { call.closed with views := { call.closed.views with artifacts := call.publish.registry } }
   obtain ⟨flushed2, hFlush2, hT2, hKeys2⟩ := artifact_commit_cells_eq (before := publishing) arc call.publish.close
-  have hIdle2 := flush_idle mapErr (inp := publishing) jobs hFlush2
+  have hIdle2 := flush_idle (inp := publishing) jobs hFlush2
   have hT : after.t = call.replayed.t := hT2.trans (hIdle2.1.trans (hT1.trans hIdle1.1))
   have hKeys : after.env.name_keys = call.replayed.env.name_keys :=
     hKeys2.trans ((congrArg env.Environment.name_keys hIdle2.2.1).trans
@@ -71,7 +71,7 @@ theorem ReaderBinds.replayed_cells_eq_after {H : Type} {inst : parse.artifact.Se
 theorem ReceiverLocalAt.block_row_cells {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : l.before.views.partial_definitions.val = [])
@@ -79,7 +79,7 @@ theorem ReceiverLocalAt.block_row_cells {LaterOp : Type → Type} {b : BuildIden
     rr.cells = artifactCells l.after := by
   rw [l.localBlocks] at hIn
   exact (replayBlocks_row_cells _ _ _ _ _ _ rr hIn).trans
-    (l.bind.replayed_cells_eq_after arc mapErr mapErrOk l.preRows unmasked)
+    (l.bind.replayed_cells_eq_after arc mapErrOk l.preRows unmasked)
 
 /-! ### 2. Section sources, `ExternalBytesEq`, and eligible writers -/
 
@@ -254,7 +254,7 @@ theorem externalBytesEq_local_rowPlaced {LaterOp : Type → Type} {b : BuildIden
     exact replayBlocks_atReceiver_unique _ _ _ _ 0 _ rr row hZipAligned hIn hRowIn hSameRec
   subst hRowEq
   have hCellsEq : rr.cells = artifactCells l.after :=
-    l.block_row_cells arc mapErr mapErrOk unmasked hRowIn
+    l.block_row_cells arc mapErrOk unmasked hRowIn
   have hNameAt : ∀ nat : env.Decl, l.declarations.flatten[addr.index]? = some nat →
       nat.name.val = rel.ρ.decl srcName := by
     intro nat hNat
@@ -279,7 +279,7 @@ private theorem externalBytesEq_block_pair {LaterOp : Type → Type} {b : BuildI
     {srcN srcD srcL srcT : WireRow → Nat}
     (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
     (rel : SourceReloc recv S srcN srcD srcL srcT)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
@@ -343,7 +343,7 @@ private theorem externalBytesEq_block_pair {LaterOp : Type → Type} {b : BuildI
   have hRrIn : blk.rows[i]'hi₂ ∈ l.blocks.flatMap (·.rows) :=
     List.mem_flatMap.mpr ⟨blk, hBlkIn, List.getElem_mem hi₂⟩
   have hCellsEq : (blk.rows[i]'hi₂).cells = artifactCells l.after :=
-    l.block_row_cells arc mapErr mapErrOk unmasked hRrIn
+    l.block_row_cells arc mapErrOk unmasked hRrIn
   obtain ⟨⟨ordinal, member⟩, hMem⟩ := Option.isSome_iff_exists.mp ((hLocalDom (blk.rows[i]'hi₂).address).mp hLoc)
   obtain ⟨row, hRowIn, _, _, _, _, _, _, hRowPlace, native0, hNat0, _, hRowInst⟩ :=
     recv.placement.onLocal (blk.rows[i]'hi₂).address ordinal member hMem
@@ -410,7 +410,7 @@ theorem externalBytesEq_block_itemPlaced {LaterOp : Type → Type} {b : BuildIde
     fun key row h => preInput.types key row ((env_get_rows l.preRows key row).mpr h)
   exact external_source_block_itemPlaced l arc mapErr mapErrOk preInput.ready unmasked
     preInput.universes hTypes rel.hName rel.hDecl rel.hLevel rel.hTerm hInj hSrcNodup
-    (externalBytesEq_block_pair recv hWire rel arc mapErr mapErrOk unmasked hBlkIn hLocalDom hBlkPair)
+    (externalBytesEq_block_pair recv hWire rel arc mapErrOk unmasked hBlkIn hLocalDom hBlkPair)
 
 /-- **Direct `TransportReady` from `ExternalBytesEq` and `ReceiverAt`:**
 discharges all three of `ItemPlaced`, `RowPlaced`, and `RefsPlacedAt` automatically from
@@ -511,7 +511,7 @@ noncomputable def externalBytesEq_transportReady {LaterOp : Type → Type} {b : 
     h₀ h₁ certified φ rel.ρ m embed rowsS rowsT matchS quotUnique matchT
     memberRow capPlaced cellsS cellsT params axiomSites reservedSites
     rel.hName rel.hDecl rel.hLevel rel.hTerm hInj
-    (externalBytesEq_block_pair recv hWire rel arc mapErr mapErrOk unmasked hBlkIn hLocalDom hBlkPair)
+    (externalBytesEq_block_pair recv hWire rel arc mapErrOk unmasked hBlkIn hLocalDom hBlkPair)
     hDeclPlaced hSupport hImpRefs
 
 /-! ### 4. Seed agreement and composed extensions across a placed chain -/
