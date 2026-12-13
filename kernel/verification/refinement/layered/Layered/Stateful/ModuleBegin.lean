@@ -21,7 +21,7 @@ open Leap.Statement Leap.Host Leap.Host.PureRun
 open Leap.Host.Occurrence (Body MBody)
 /-! ### 2. Shared helpers for `begin_module_artifact_sim` and rollback -/
 
-private theorem simpleReplies_draws_sub {c : PureClosures} {o : Option InputId} {σ σ' : ReplyState}
+theorem simpleReplies_draws_sub {c : PureClosures} {o : Option InputId} {σ σ' : ReplyState}
     {q : Cursor pureSignature} (h : SimpleReplies c o σ q σ') : ∀ p ∈ σ.draws, p ∈ σ'.draws := by
   induction h using SimpleReplies.rec
     (motive_1 := fun before _ after _ => ∀ p ∈ before.draws, p ∈ after.draws)
@@ -914,7 +914,7 @@ private theorem resolved_imports_new_loop_twin_src {own : Option InputId}
     simp only [hlt, ↓reduceIte]
     exact (MBody.evalWith_lift_ok run).1
 
-private theorem resolve_imports_twin_src {own : Option InputId}
+theorem resolve_imports_twin_src {own : Option InputId}
     {rawMod : parse.artifact.Module} {s : parse.Input} {q rest : Cursor pureSignature}
     {r : core.result.Result parse.artifact.ResolvedImports (error_ast.Error error.Diagnostic)}
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -7677,6 +7677,400 @@ private theorem bodyRun_dite_neg {α : Type} {P : Prop} [Decidable P] (h : ¬ P)
     BodyRun (if hp : P then t hp else e hp) used rest v ↔ BodyRun (e h) used rest v := by
   simp [h]
 
+set_option maxHeartbeats 4500000 in
+/-- Enter a native module view after opening the paired checkpoints. The open
+invariant also applies to an incoming artifact on an import root. -/
+theorem open_module_artifact_checked
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {imports : parse.artifact.ResolvedImports}
+    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hmod : DenotesModuleArg s rawMod M)
+    (direct : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s rawMod imports)
+      used rest (r, s')) :
+    ∃ k' g' ctr',
+      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
+      (∀ mcp, r = .Ok mcp →
+        FreshDraw rs.draws iid mcp.publication.owner ∧
+        FreshDraw rs.draws iid mcp.module.owner ∧
+        mcp.publication.owner.val < mcp.module.owner.val ∧
+        (iid, mcp.publication.owner) ∈ rs'.draws ∧
+        (iid, mcp.module.owner) ∈ rs'.draws ∧
+        ctr' = mcp.module.owner.val ∧
+        OpenImportInv k k' M ∧
+        (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks.map EnterViewProof.clearMarkDeps ∧
+          smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
+          ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
+        Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms ∧
+        RepM s' k' g' ctr') ∧
+      (∀ err, r = .Err err →
+        ctr' = ctr ∧
+        (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
+        (k' = k ∨ k' = { k with failed := true } ∨ (k.toK.FlushOK ∧ k' = k.flushed)) ∧
+        if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
+  have hRefuseBefore : ∀ (e : error_ast.Error error.Diagnostic), r = .Err e → s' = s →
+    ∃ k' g' ctr',
+      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
+      (∀ mcp, r = .Ok mcp →
+        FreshDraw rs.draws iid mcp.publication.owner ∧
+        FreshDraw rs.draws iid mcp.module.owner ∧
+        mcp.publication.owner.val < mcp.module.owner.val ∧
+        (iid, mcp.publication.owner) ∈ rs'.draws ∧
+        (iid, mcp.module.owner) ∈ rs'.draws ∧
+        ctr' = mcp.module.owner.val ∧
+        OpenImportInv k k' M ∧
+        (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks.map EnterViewProof.clearMarkDeps ∧
+          smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
+          ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
+        Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms ∧
+        RepM s' k' g' ctr') ∧
+      (∀ err, r = .Err err →
+        ctr' = ctr ∧
+        (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
+        (k' = k ∨ k' = { k with failed := true } ∨ (k.toK.FlushOK ∧ k' = k.flushed)) ∧
+        if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
+    intro e hr same
+    subst r
+    subst s'
+    exact ⟨k, g, ctr, Nat.le_refl _, ArenasExtend.refl _, (fun _ h => by cases h),
+      fun _ _ => ⟨rfl, .inl rfl, .inl rfl, by rw [hrep.notFailed.2]; exact hrep⟩⟩
+  have hopenRun := hrun
+  rw [Twin.Body.Kernel.parse.artifact.Input.open_module_artifact.eq_body] at hopenRun
+  obtain ⟨rReady, hrReady, hopenRun⟩ := BodyRun.lift_bind hopenRun
+  cases rReady with
+  | Err eReady =>
+    obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+    obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+    exact hRefuseBefore eReady hr.symm hs'.symm
+  | Ok _ =>
+    obtain ⟨bInMod, hbInMod, hopenRun⟩ := BodyRun.lift_bind hopenRun
+    by_cases hbInModT : bInMod = true
+    · rw [bodyRun_dite_pos hbInModT] at hopenRun
+      obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+      obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
+      obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+      exact hRefuseBefore e hr.symm hs'.symm
+    · rw [bodyRun_dite_neg hbInModT] at hopenRun
+      have hcurNone : s.views.current = none := by
+        unfold parse.views.Input.in_module at hbInMod
+        have hbf : core.option.Option.is_some s.views.current = false := by
+          have := Result.ok_injective hbInMod; cases h : core.option.Option.is_some s.views.current <;> simp_all
+        cases hc : s.views.current <;> simp [core.option.Option.is_some, hc] at hbf ⊢
+      have hkViewNone : k.view = none := by
+        cases hv : k.view with
+        | none => rfl
+        | some v =>
+          obtain ⟨_, _, hcs, _⟩ := hrep.views.viewMatch.2.2.1 v hv
+          rw [hcurNone] at hcs; cases hcs
+      obtain ⟨oNat, uNat, uRest1, rfl, hnatRun, hopenRun⟩ := BodyRun.bind hopenRun
+      obtain ⟨rs2, hqNat, hqRest1⟩ := SimpleReplies.split hq
+      have hnatSrc := native_module_name_twin_src (SimpleReplies.allLegal hqNat) (BodyRun.truncate hnatRun)
+      obtain ⟨bNe, hbNe, hopenRun⟩ := BodyRun.lift_bind hopenRun
+      by_cases hbNeT : bNe = true
+      · rw [bodyRun_dite_pos hbNeT] at hopenRun
+        obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+        obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
+        obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+        exact hRefuseBefore e hr.symm hs'.symm
+      · rw [bodyRun_dite_neg hbNeT] at hopenRun
+        have hoNatEq : oNat = some rawMod.«name» := by
+          have hbNeF : bNe = false := Bool.eq_false_iff.mpr hbNeT
+          subst hbNeF
+          exact option_arcstr_ne_false_local hbNe
+        have hkNatEq : k.nativeNameOf M.index = some M.name := by
+          obtain ⟨o0, ho0, heq0⟩ := hrep.views.nativesByIdx rawMod.index
+          rw [hnatSrc, hoNatEq] at ho0
+          have ho0Eq : o0 = some rawMod.«name» := (Result.ok_injective ho0).symm
+          rw [← hmod.indexEq, ← heq0, ho0Eq, Option.bind_some, hmod.nameEq]
+        obtain ⟨bUnowned, hbUnowned, hopenRun⟩ := BodyRun.lift_bind hopenRun
+        by_cases hbUnT : bUnowned = true
+        · rw [bodyRun_dite_pos hbUnT] at hopenRun
+          obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+          obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
+          obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+          exact hRefuseBefore e hr.symm hs'.symm
+        · rw [bodyRun_dite_neg hbUnT] at hopenRun
+          have hbUnF : bUnowned = false := Bool.eq_false_iff.mpr hbUnT
+          subst hbUnF
+          have hNoUnowned : Model.NoUnowned k := hrep.views.ownersMatch.1.mp hbUnowned
+          -- First checkpoint (`publication`, outer)!
+          obtain ⟨⟨rCp1, s1⟩, uCp1, uRest2, rfl, hcp1Run, hopenRun⟩ := BodyRun.bind hopenRun
+          obtain ⟨rs3, hqCp1, hqRest2⟩ := SimpleReplies.split hqRest1
+          have hdraws12 : ∀ p, p ∈ rs.draws → p ∈ rs2.draws := simpleReplies_draws_sub hqNat
+          have hctr2 : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs2.draws ∧ ctr ≤ v.val :=
+            hctr.imp id fun ⟨v, hv, hle⟩ => ⟨v, hdraws12 _ hv, hle⟩
+          obtain ⟨k1, g1, ctr1, hctrLe1, hExt1, _, hg1Rows, hcp1Ok, hcp1Err⟩ :=
+            checkpoint_repM_sim_strong (blake3 := blake3M6) hrep hinv hctr2 hqCp1 hcp1Run
+          cases rCp1 with
+          | Err eCp1 =>
+            obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+            obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+            subst hr; subst hs'
+            obtain ⟨hctr1Eq, hmarks1, hstep1, hok1, hfail1⟩ := hcp1Err eCp1 rfl
+            have hshape : k1 = k ∨ k1 = { k with failed := true } ∨
+                (k.toK.FlushOK ∧ k1 = k.flushed) := by
+              cases hstep1 with
+              | sessionRefusedBefore _ => exact .inl rfl
+              | sessionRefusedInFlush _ => exact .inr (.inl rfl)
+              | sessionRefusedAfter _ _ flushed => exact .inr (.inr ⟨flushed, rfl⟩)
+            have representation : if k1.failed then RepMFailed s1 k1 g1 ctr1 else RepM s1 k1 g1 ctr1 := by
+              cases failed : k1.failed
+              · exact hok1 failed
+              · exact hfail1 failed
+            exact ⟨k1, g1, ctr1, hctrLe1, hExt1, (fun _ h => by cases h),
+              (fun _ _ => ⟨hctr1Eq, .inl hmarks1, hshape, representation⟩)⟩
+          | Ok cpOut =>
+            obtain ⟨hfreshOut2, hinOut3, hctr1Eq, hExt1B, hsel1, ⟨smOut, hg1Marks, hsmOutCp, hExtSmOut, hsmOutRows, hs1EqSmOut⟩,
+              hk1Eq, hs1Jobs, hstep1, hrep1⟩ := hcp1Ok cpOut rfl
+            have hFlushOK : k.toK.FlushOK := by
+              cases hstep1 with | checkpoint _ hfl => exact hfl
+            have hfreshOut : FreshDraw rs.draws iid cpOut.owner :=
+              ⟨hfreshOut2.1, fun p hp => hfreshOut2.2.1 p (hdraws12 p hp),
+                fun p hp => hfreshOut2.2.2 p (hdraws12 p hp)⟩
+            have hinv1 : Model.KM.Inv k1 := Model.KM.inv_step hinv hstep1
+            -- Second checkpoint (`module`, inner)!
+            obtain ⟨⟨rCp2, s2⟩, uCp2, uRest3, rfl, hcp2Run, hopenRun⟩ := BodyRun.bind hopenRun
+            obtain ⟨rs4, hqCp2, hqRest3⟩ := SimpleReplies.split hqRest2
+            have hctr3 : ctr1 = 0 ∨ ∃ v, (iid, v) ∈ rs3.draws ∧ ctr1 ≤ v.val :=
+              Or.inr ⟨cpOut.owner, hinOut3, by rw [hctr1Eq]⟩
+            obtain ⟨k2, g2, ctr2, hctrLe2, hExt2, _, hg2Rows, hcp2Ok, hcp2Err⟩ :=
+              checkpoint_repM_sim_strong (blake3 := blake3M6) hrep1 hinv1 hctr3 hqCp2 hcp2Run
+            cases rCp2 with
+            | Err eCp2 =>
+              obtain ⟨hctr2Eq, hg2Marks, hstep2, hok2, hfail2⟩ := hcp2Err eCp2 rfl
+              -- Rollback `cpOut` (`s2` → `s3`)!
+              obtain ⟨⟨rRb, s3⟩, uRb, uEnd, rfl, hrbRun, hopenRun⟩ := BodyRun.bind hopenRun
+              obtain ⟨rs5, hqRb, hqEnd⟩ := SimpleReplies.split hqRest3
+              have hk2Marks : k2.marks = ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks ∧
+                  k2.entries = k.flushed.entries ∧ k2.artifacts = k.artifacts ∧
+                  k2.natives = k.natives ∧ k2.isRoot = k.isRoot ∧ k2.view = k.view ∧ k2.masked = k.masked := by
+                cases hstep2 with
+                | sessionRefusedBefore _ => simp [hk1Eq, Model.KM.flushed]
+                | sessionRefusedInFlush _ => simp [hk1Eq, Model.KM.flushed]
+                | sessionRefusedAfter _ _ _ => simp [hk1Eq, Model.KM.flushed]
+              have hIdleOut : smOut.cp.views.current = none := by
+                have h0 := (hrep1.marks.markViews 0 smOut ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
+                  (by simp [hg1Marks]) (by simp [hk1Eq])).1
+                rw [hkViewNone] at h0
+                cases hc : smOut.cp.views.current with
+                | none => rfl
+                | some _ => rw [hc] at h0; cases h0
+              have hrbSrc : parse.transaction.Input.rollback s2 cpOut = .ok (rRb, s3) := by
+                dsimp only at hrbRun
+                have hrbTrunc : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s2 smOut.cp) uRb ([] : Cursor pureSignature) (rRb, s3) := by
+                  rw [hsmOutCp]; unfold BodyRun; rw [List.append_nil]; exact BodyRun.truncate hrbRun
+                rw [← hsmOutCp]
+                cases hkf2 : k2.failed with
+                | true =>
+                  have hf2 := hfail2 hkf2
+                  have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
+                    have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
+                    cases g2; dsimp only at hgm2; subst hgm2; exact hf2.marks
+                  exact rollback_body_packed_src hf2.packed hm2 hk2Marks.1 hIdleOut hf2.localFlatNone
+                    (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
+                | false =>
+                  have ho2 := hok2 hkf2
+                  have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
+                    have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
+                    cases g2; dsimp only at hgm2; subst hgm2; exact ho2.marks
+                  exact rollback_body_packed_src ho2.packed hm2 hk2Marks.1 hIdleOut ho2.views.localFlatNone
+                    (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
+              have htx2 : s2.transaction = some cpOut.owner := by
+                cases hkf2 : k2.failed with
+                | true => simp [(hfail2 hkf2).marks.transaction, hg2Marks, hg1Marks, hsmOutCp]
+                | false => simp [(hok2 hkf2).marks.transaction, hg2Marks, hg1Marks, hsmOutCp]
+              have hrRbOk : rRb = .Ok () := rollback_returns_ok_of_tx htx2 hrbSrc
+              subst hrRbOk
+              obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+              obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+              subst hr; subst hs'
+              have hinv2 : Model.KM.Inv k2 := Model.KM.inv_step hinv1 hstep2
+              have hrep2_g : if k2.failed then RepMFailed s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2
+                  else RepM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
+                have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
+                cases hkf2 : k2.failed <;> simp only [hkf2, Bool.false_eq_true, ↓reduceIte]
+                · have ho2 := hok2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact ho2
+                · have hf2 := hfail2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact hf2
+              obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := blake3M6)
+                hrep2_g hinv2 hk2Marks.1 rfl hIdleOut hrep.marks.owners.2 (hsmOutCp ▸ hrbSrc)
+              have hk3Eq :
+                  { k2 with
+                    entries := k2.entries.take k.entries.length
+                    marks := k.marks
+                    artifacts := k2.artifactsAt k.artifacts.length
+                    failed := false
+                    view := k.view
+                    masked := k.masked } = k.flushed := by
+                have hkf0 := hrep.notFailed.2
+                cases k; cases k2
+                dsimp only at hkf0 hk2Marks
+                simp only [Model.KM.flushed, Model.KM.artifactsAt] at hk2Marks hkf0 ⊢
+                obtain ⟨_, he, ha, hn, hr0, hv, hm⟩ := hk2Marks
+                simp only [Model.KM.mk.injEq, he, ha, hn, hr0, hv, hm, hkf0, true_and, and_true]
+                exact ⟨List.take_of_length_le (by simp), by simp⟩
+              unfold rollbackModelLocal at hrep3
+              rw [hk3Eq] at hrep3
+              exact ⟨k.flushed, ⟨rows3, g.marks⟩, ctr, Nat.le_refl _, Layered.Sim.ArenasExtend.trans hExtSmOut hExt3,
+                (fun _ h => by cases h),
+                (fun _ _ => ⟨rfl, .inl rfl, .inr (.inr ⟨hFlushOK, rfl⟩),
+                  by rw [show k.flushed.failed = false from hrep.notFailed.2]; exact hrep3⟩)⟩
+            | Ok cpIn =>
+              obtain ⟨hfreshIn3, hinIn4, hctr2Eq, hExt2B, hsel2, ⟨smIn, hg2Marks, hsmInCp, _, _, _⟩,
+                hk2Eq, hs2Jobs, hstep2, hrep2⟩ := hcp2Ok cpIn rfl
+              have hinv2 : Model.KM.Inv k2 := Model.KM.inv_step hinv1 hstep2
+              have hfreshIn : FreshDraw rs.draws iid cpIn.owner :=
+                ⟨hfreshIn3.1,
+                  fun p hp => hfreshIn3.2.1 p (simpleReplies_draws_sub hqCp1 p (hdraws12 p hp)),
+                  fun p hp => hfreshIn3.2.2 p (simpleReplies_draws_sub hqCp1 p (hdraws12 p hp))⟩
+              have hltOwners : cpOut.owner.val < cpIn.owner.val :=
+                hfreshIn3.2.2 (iid, cpOut.owner) hinOut3 rfl
+              have hk2Simple : k2 = { k.flushed with
+                  marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ ::
+                           ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks } := by
+                rw [hk2Eq, hk1Eq]
+                simp only [Model.KM.flushed, List.length_map, List.map_map, Function.comp_def]
+              -- Enter module view (`s2` → `s3`)!
+              obtain ⟨⟨rEnt, s3⟩, uEnt, uAfterEnt, rfl, hentRun, hopenRun⟩ := BodyRun.bind hopenRun
+              obtain ⟨rs5, hqEnt, hqAfterEnt⟩ := SimpleReplies.split hqRest3
+              have hnat2 : k2.nativeNameOf (UInt32.ofNat rawMod.index.val) = some M.name := by
+                rw [hk2Simple, hmod.indexEq]; exact hkNatEq
+              obtain ⟨hExtEntF, hExtEntB, hentOk, hentErr⟩ :=
+                enter_module_view_twin_sim hrep2 hinv2 hmod.nameEq hnat2
+                  (SimpleReplies.allLegal hqEnt) (BodyRun.truncate hentRun)
+              cases rEnt with
+              | Ok _ =>
+                obtain ⟨hfin, huEmpty⟩ := BodyRun.lift hopenRun
+                obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+                subst hr; subst hs'
+                obtain ⟨_, _, hartNone2, _, _, hvalidMask2, k3, g3, hg3Marks, _,
+                  hk3Ent, hk3Art, hk3Nat, hk3Root, hk3Marks, hk3Fail, ⟨v3, hk3View, hv3Mod, hv3Clo, hv3Root⟩,
+                  hmask3Eq, hrep3⟩ := hentOk rfl
+                -- Transport `DenotesPartialAxiom` from `s` to `s2` along `hExt1` + `hExt2`!
+                have hExt02 : ArenasExtend s s2 := Layered.Sim.ArenasExtend.trans hExt1 hExt2
+                have hExt20 : ArenasExtend s2 s := Layered.Sim.ArenasExtend.trans hExt2B hExt1B
+                have hsel02 : ∀ p h, SelectedPartialHandle s2.views p h ↔ SelectedPartialHandle s.views p h :=
+                  fun p h => (hsel2 p h).trans (hsel1 p h)
+                have hfp2 : List.Forall₂ (DenotesPartialAxiom s2) rawMod.partial_axioms.val M.partialAxioms := by
+                  rw [List.forall₂_iff_get]
+                  refine ⟨hmod.axiomsLen, fun i hi1 hi2 => ?_⟩
+                  have hd0 := hmod.axiomsDen i (rawMod.partial_axioms.val[i]'hi1) (M.partialAxioms[i]'hi2)
+                    (by simp) (by simp)
+                  exact denotesPartialAxiom_transport hExt02 hExt20 hsel02 hd0
+                have hValidMask : Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms := by
+                  have hvm := hvalidMask2 M.partialAxioms hfp2
+                  simp only [alloc.vec.Vec.deref, Slice.from_val] at hvm
+                  rw [direct, hk2Simple] at hvm
+                  exact hvm
+                have hartNone0 : k.artifactOf M.index = none := by
+                  rw [← hmod.indexEq]; simpa [hk2Simple, Model.KM.flushed, Model.KM.artifactOf] using hartNone2
+                              -- Rekind marks in `k3` (`.session, .session` → `.modInner, .modOuter`) and replace `v3.closure` with `Model.closureOf k M`!
+                let kFinal : Model.KM :=
+                  { k.flushed with
+                    marks := ⟨k.entries.length, k.artifacts.length, .modInner, k.view, k.masked⟩ ::
+                             ⟨k.entries.length, k.artifacts.length, .modOuter, k.view, k.masked⟩ :: k.marks
+                    view := some ⟨M.index, Model.closureOf k M, false⟩
+                    masked := Model.maskOf k.flushed M.partialAxioms }
+                have hk3Mask : k3.masked = Model.maskOf k.flushed M.partialAxioms := by
+                  have := hmask3Eq M.partialAxioms hfp2
+                  rw [hk2Simple] at this; exact this
+                have hk3Shape : k3 = { kFinal with
+                    marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ ::
+                             ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks
+                    view := some v3 } := by
+                  have hkf0 := hrep.notFailed.2
+                  cases k3
+                  simp only [kFinal, hk2Simple, Model.KM.flushed, hkf0] at hk3Ent hk3Art hk3Nat hk3Root hk3Marks hk3Fail hk3View hk3Mask ⊢
+                  subst hk3Ent hk3Art hk3Nat hk3Root hk3Marks hk3Fail hk3View hk3Mask; rfl
+                have hrep3Rekind : RepM s3 { kFinal with view := some v3 } g3 ctr2 := by
+                  rw [hk3Shape] at hrep3
+                  exact repM_rekind_marks hrep3
+                    (by simp [kFinal]) (by
+                    intro i hi; match i with
+                    | 0 => exact ⟨rfl, rfl, rfl, rfl⟩
+                    | 1 => exact ⟨rfl, rfl, rfl, rfl⟩
+                    | i + 2 => exact ⟨rfl, rfl, rfl, rfl⟩)
+                have hrepFinal : RepM s3 kFinal g3 ctr2 := by
+                  have hvCloIff : ∀ o, o ∈ Model.closureOf k M ↔ o ∈ v3.closure := fun o => by
+                    rw [hv3Clo]
+                    simp only [alloc.vec.Vec.deref, Slice.from_val]
+                    rw [direct, hmod.indexEq, hk2Simple]
+                    simp [Model.closureOf, Model.KM.flushed, Model.closureOf']
+                  have hrepV := repM_replace_view_closure hrep3Rekind rfl hvCloIff
+                  have hvEq : ({ v3 with closure := Model.closureOf k M } : Model.View) =
+                      ⟨M.index, Model.closureOf k M, false⟩ := by
+                    cases v3; simp only [Model.View.mk.injEq] at hv3Mod hv3Root ⊢
+                    exact ⟨hv3Mod.trans hmod.indexEq, trivial, hv3Root⟩
+                  have hkFinalEq : ({ { kFinal with view := some v3 } with view := some { v3 with closure := Model.closureOf k M } } : Model.KM) = kFinal := by
+                    rw [hvEq]
+                  rwa [hkFinalEq] at hrepV
+                have hinOutFinal : (iid, cpOut.owner) ∈ rs'.draws := by
+                  have h5 : (iid, cpOut.owner) ∈ rs5.draws :=
+                    simpleReplies_draws_sub hqEnt _ (simpleReplies_draws_sub hqCp2 _ hinOut3)
+                  exact simpleReplies_draws_sub hqAfterEnt _ h5
+                have hinInFinal : (iid, cpIn.owner) ∈ rs'.draws :=
+                  simpleReplies_draws_sub hqAfterEnt _ (simpleReplies_draws_sub hqEnt _ hinIn4)
+                refine ⟨kFinal, g3, ctr2, Nat.le_trans hctrLe1 hctrLe2,
+                  Layered.Sim.ArenasExtend.trans hExt02 hExtEntF,
+                  fun mcp hmcp => ?_, fun _ h => by cases h⟩
+                cases hmcp
+                exact ⟨hfreshOut, hfreshIn, hltOwners, hinOutFinal, hinInFinal, hctr2Eq,
+                  ⟨hinv, hrep.notFailed.2, hkViewNone, hNoUnowned, hkNatEq, hartNone0, hFlushOK, rfl⟩,
+                  ⟨EnterViewProof.clearMarkDeps smIn, EnterViewProof.clearMarkDeps smOut,
+                    by rw [hg3Marks, hg2Marks, hg1Marks]; rfl, hsmInCp, hsmOutCp,
+                    by simpa only [ArenasExtend, EnterViewProof.clearMarkDeps] using hExtSmOut,
+                    hsmOutRows⟩, hValidMask, hrepFinal⟩
+              | Err errEnt =>
+                have hrep3 := hentErr errEnt rfl
+                -- Rollback both checkpoints via `rollback_module_artifact` (`s3` → `s4`)!
+                obtain ⟨⟨rRb, s4⟩, uRb, uEnd, rfl, hrbRun, hopenRun⟩ := BodyRun.bind hopenRun
+                obtain ⟨rs6, hqRb, _⟩ := SimpleReplies.split hqAfterEnt
+                have hIdleIn : smIn.cp.views.current = none := by
+                  have h0 := (hrep2.marks.markViews 0 smIn ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
+                    (by simp [hg2Marks]) (by simp [hk2Simple])).1
+                  rw [hkViewNone] at h0
+                  cases hc : smIn.cp.views.current with
+                  | none => rfl
+                  | some _ => rw [hc] at h0; cases h0
+                have hIdleOut : smOut.cp.views.current = none := by
+                  have h0 := (hrep2.marks.markViews 1 smOut ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
+                    (by simp [hg2Marks, hg1Marks]) (by simp [hk2Simple])).1
+                  rw [hkViewNone] at h0
+                  cases hc : smOut.cp.views.current with
+                  | none => rfl
+                  | some _ => rw [hc] at h0; cases h0
+                obtain ⟨hrRbOk, hExt4, rows4, hrep4⟩ :=
+                  rollback_module_artifact_body_packed_src hrep3 hinv2
+                    ⟨by rw [hk2Simple], by rw [hg2Marks, hg1Marks], rfl, rfl, hsmInCp, hsmOutCp, hIdleIn, hIdleOut⟩
+                    (SimpleReplies.allLegal hqRb) (BodyRun.truncate hrbRun)
+                subst hrRbOk
+                obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
+                obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
+                subst hr; subst hs'
+                have hk4Eq :
+                    { k2 with
+                      entries := k2.entries.take k.entries.length
+                      marks := k.marks
+                      artifacts := k2.artifactsAt k.artifacts.length
+                      failed := false
+                      view := k.view
+                      masked := k.masked } = k.flushed := by
+                  have hkf0 := hrep.notFailed.2
+                  rw [hk2Simple]; cases k; dsimp only at hkf0
+                  simp only [Model.KM.flushed, Model.KM.artifactsAt, Model.KM.mk.injEq, hkf0, true_and, and_true]
+                  exact ⟨List.take_of_length_le (by simp), by simp⟩
+                rw [hk4Eq] at hrep4
+                have hrep4Low : RepM s4 k.flushed ⟨rows4, g.marks⟩ ctr :=
+                  repM_lower_ctr_id hrep4 hrep.marks.owners.2
+                exact ⟨k.flushed, ⟨rows4, g.marks⟩, ctr, Nat.le_refl _, Layered.Sim.ArenasExtend.trans hExtSmOut hExt4,
+                  (fun _ h => by cases h),
+                  (fun _ _ => ⟨rfl, .inl rfl, .inr (.inr ⟨hFlushOK, rfl⟩),
+                    by rw [show k.flushed.failed = false from hrep.notFailed.2]; exact hrep4Low⟩)⟩
+
 /-- Simulation of `begin_module_artifact` over `BodyRun` and `SimpleReplies` (`stateful-layer-m6.md`
 §5.2): flushes pending jobs, opens the paired `(modOuter, modInner)` checkpoints with fresh drawn
 owners (`publication` then `module`), enters `M`'s view, and simulates `KM.Step.beginModule` /
@@ -7746,334 +8140,32 @@ theorem begin_module_artifact_sim
       obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact hRefuseBefore eRes hr.symm hs'.symm
     | Ok imports =>
-      obtain ⟨hdirEq, hdirMap, himpsInst⟩ := directImportAt_to_importsInstalled hrep.views hmod hresSrc
-      dsimp only at hopenRun
-      rw [Twin.Body.Kernel.parse.artifact.Input.open_module_artifact.eq_body] at hopenRun
-      obtain ⟨rReady, hrReady, hopenRun⟩ := BodyRun.lift_bind hopenRun
-      cases rReady with
-      | Err eReady =>
-        obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-        obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-        exact hRefuseBefore eReady hr.symm hs'.symm
-      | Ok _ =>
-        obtain ⟨bInMod, hbInMod, hopenRun⟩ := BodyRun.lift_bind hopenRun
-        by_cases hbInModT : bInMod = true
-        · rw [bodyRun_dite_pos hbInModT] at hopenRun
-          obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-          obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
-          obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-          exact hRefuseBefore e hr.symm hs'.symm
-        · rw [bodyRun_dite_neg hbInModT] at hopenRun
-          have hcurNone : s.views.current = none := by
-            unfold parse.views.Input.in_module at hbInMod
-            have hbf : core.option.Option.is_some s.views.current = false := by
-              have := Result.ok_injective hbInMod; cases h : core.option.Option.is_some s.views.current <;> simp_all
-            cases hc : s.views.current <;> simp [core.option.Option.is_some, hc] at hbf ⊢
-          have hkViewNone : k.view = none := by
-            cases hv : k.view with
-            | none => rfl
-            | some v =>
-              obtain ⟨_, _, hcs, _⟩ := hrep.views.viewMatch.2.2.1 v hv
-              rw [hcurNone] at hcs; cases hcs
-          obtain ⟨oNat, uNat, uRest1, rfl, hnatRun, hopenRun⟩ := BodyRun.bind hopenRun
-          obtain ⟨rs2, hqNat, hqRest1⟩ := SimpleReplies.split hqOpen
-          have hnatSrc := native_module_name_twin_src (SimpleReplies.allLegal hqNat) (BodyRun.truncate hnatRun)
-          obtain ⟨bNe, hbNe, hopenRun⟩ := BodyRun.lift_bind hopenRun
-          by_cases hbNeT : bNe = true
-          · rw [bodyRun_dite_pos hbNeT] at hopenRun
-            obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-            obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
-            obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-            exact hRefuseBefore e hr.symm hs'.symm
-          · rw [bodyRun_dite_neg hbNeT] at hopenRun
-            have hoNatEq : oNat = some rawMod.«name» := by
-              have hbNeF : bNe = false := by cases bNe <;> simp_all
-              subst hbNeF
-              exact option_arcstr_ne_false_local hbNe
-            have hkNatEq : k.nativeNameOf M.index = some M.name := by
-              obtain ⟨o0, ho0, heq0⟩ := hrep.views.nativesByIdx rawMod.index
-              rw [hnatSrc, hoNatEq] at ho0
-              have ho0Eq : o0 = some rawMod.«name» := (Result.ok_injective ho0).symm
-              rw [← hmod.indexEq, ← heq0, ho0Eq, Option.bind_some, hmod.nameEq]
-            obtain ⟨bUnowned, hbUnowned, hopenRun⟩ := BodyRun.lift_bind hopenRun
-            by_cases hbUnT : bUnowned = true
-            · rw [bodyRun_dite_pos hbUnT] at hopenRun
-              obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-              obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
-              obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-              exact hRefuseBefore e hr.symm hs'.symm
-            · rw [bodyRun_dite_neg hbUnT] at hopenRun
-              have hbUnF : bUnowned = false := by cases bUnowned <;> simp_all
-              subst hbUnF
-              have hNoUnowned : Model.NoUnowned k := hrep.views.ownersMatch.1.mp hbUnowned
-              -- First checkpoint (`publication`, outer)!
-              obtain ⟨⟨rCp1, s1⟩, uCp1, uRest2, rfl, hcp1Run, hopenRun⟩ := BodyRun.bind hopenRun
-              obtain ⟨rs3, hqCp1, hqRest2⟩ := SimpleReplies.split hqRest1
-              have hdraws12 : ∀ p, p ∈ rs.draws → p ∈ rs2.draws := fun p hp =>
-                simpleReplies_draws_sub hqNat p (simpleReplies_draws_sub hqRes p hp)
-              have hctr2 : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs2.draws ∧ ctr ≤ v.val :=
-                hctr.imp id fun ⟨v, hv, hle⟩ => ⟨v, hdraws12 _ hv, hle⟩
-              obtain ⟨k1, g1, ctr1, hctrLe1, hExt1, _, hg1Rows, hcp1Ok, hcp1Err⟩ :=
-                checkpoint_repM_sim_strong (blake3 := blake3) hrep hinv hctr2 hqCp1 hcp1Run
-              cases rCp1 with
-              | Err eCp1 =>
-                obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-                obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-                subst hr; subst hs'
-                obtain ⟨hctr1Eq, _, hstep1, hok1, hfail1⟩ := hcp1Err eCp1 rfl
-                have hstepBM : Model.KM.Step blake3 k (.beginModule M) .err k1 := by
-                  cases hstep1 with
-                  | sessionRefusedBefore _ => exact .beginModuleRefusedBefore
-                  | sessionRefusedInFlush _ => exact .beginModuleRefusedInFlush
-                  | sessionRefusedAfter _ hf hfl => exact .beginModuleRefusedAfter hf hfl
-                exact ⟨k1, g1, ctr1, hctrLe1, hExt1, (fun _ h => by cases h),
-                  (fun _ _ => ⟨hctr1Eq, hstepBM, hok1, hfail1⟩)⟩
-              | Ok cpOut =>
-                obtain ⟨hfreshOut2, hinOut3, hctr1Eq, hExt1B, hsel1, ⟨smOut, hg1Marks, hsmOutCp, hExtSmOut, _, hs1EqSmOut⟩,
-                  hk1Eq, hs1Jobs, hstep1, hrep1⟩ := hcp1Ok cpOut rfl
-                have hFlushOK : k.toK.FlushOK := by
-                  cases hstep1 with | checkpoint _ hfl => exact hfl
-                have hfreshOut : FreshDraw rs.draws iid cpOut.owner :=
-                  ⟨hfreshOut2.1, fun p hp => hfreshOut2.2.1 p (hdraws12 p hp),
-                    fun p hp => hfreshOut2.2.2 p (hdraws12 p hp)⟩
-                have hinv1 : Model.KM.Inv k1 := Model.KM.inv_step hinv hstep1
-                -- Second checkpoint (`module`, inner)!
-                obtain ⟨⟨rCp2, s2⟩, uCp2, uRest3, rfl, hcp2Run, hopenRun⟩ := BodyRun.bind hopenRun
-                obtain ⟨rs4, hqCp2, hqRest3⟩ := SimpleReplies.split hqRest2
-                have hctr3 : ctr1 = 0 ∨ ∃ v, (iid, v) ∈ rs3.draws ∧ ctr1 ≤ v.val :=
-                  Or.inr ⟨cpOut.owner, hinOut3, by rw [hctr1Eq]⟩
-                obtain ⟨k2, g2, ctr2, hctrLe2, hExt2, _, hg2Rows, hcp2Ok, hcp2Err⟩ :=
-                  checkpoint_repM_sim_strong (blake3 := blake3) hrep1 hinv1 hctr3 hqCp2 hcp2Run
-                cases rCp2 with
-                | Err eCp2 =>
-                  obtain ⟨hctr2Eq, hg2Marks, hstep2, hok2, hfail2⟩ := hcp2Err eCp2 rfl
-                  -- Rollback `cpOut` (`s2` → `s3`)!
-                  obtain ⟨⟨rRb, s3⟩, uRb, uEnd, rfl, hrbRun, hopenRun⟩ := BodyRun.bind hopenRun
-                  obtain ⟨rs5, hqRb, hqEnd⟩ := SimpleReplies.split hqRest3
-                  have hk2Marks : k2.marks = ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks ∧
-                      k2.entries = k.flushed.entries ∧ k2.artifacts = k.artifacts ∧
-                      k2.natives = k.natives ∧ k2.isRoot = k.isRoot ∧ k2.view = k.view ∧ k2.masked = k.masked := by
-                    cases hstep2 with
-                    | sessionRefusedBefore _ => simp [hk1Eq, Model.KM.flushed]
-                    | sessionRefusedInFlush _ => simp [hk1Eq, Model.KM.flushed]
-                    | sessionRefusedAfter _ _ _ => simp [hk1Eq, Model.KM.flushed]
-                  have hIdleOut : smOut.cp.views.current = none := by
-                    have h0 := (hrep1.marks.markViews 0 smOut ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
-                      (by simp [hg1Marks]) (by simp [hk1Eq])).1
-                    rw [hkViewNone] at h0
-                    cases hc : smOut.cp.views.current with
-                    | none => rfl
-                    | some _ => rw [hc] at h0; cases h0
-                  have hrbSrc : parse.transaction.Input.rollback s2 cpOut = .ok (rRb, s3) := by
-                    dsimp only at hrbRun
-                    have hrbTrunc : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s2 smOut.cp) uRb ([] : Cursor pureSignature) (rRb, s3) := by
-                      rw [hsmOutCp]; unfold BodyRun; rw [List.append_nil]; exact BodyRun.truncate hrbRun
-                    rw [← hsmOutCp]
-                    cases hkf2 : k2.failed with
-                    | true =>
-                      have hf2 := hfail2 hkf2
-                      have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
-                        have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
-                        cases g2; dsimp only at hgm2; subst hgm2; exact hf2.marks
-                      exact rollback_body_packed_src hf2.packed hm2 hk2Marks.1 hIdleOut hf2.localFlatNone
-                        (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
-                    | false =>
-                      have ho2 := hok2 hkf2
-                      have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
-                        have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
-                        cases g2; dsimp only at hgm2; subst hgm2; exact ho2.marks
-                      exact rollback_body_packed_src ho2.packed hm2 hk2Marks.1 hIdleOut ho2.views.localFlatNone
-                        (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
-                  have htx2 : s2.transaction = some cpOut.owner := by
-                    cases hkf2 : k2.failed with
-                    | true => simp [(hfail2 hkf2).marks.transaction, hg2Marks, hg1Marks, hsmOutCp]
-                    | false => simp [(hok2 hkf2).marks.transaction, hg2Marks, hg1Marks, hsmOutCp]
-                  have hrRbOk : rRb = .Ok () := rollback_returns_ok_of_tx htx2 hrbSrc
-                  subst hrRbOk
-                  obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-                  obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-                  subst hr; subst hs'
-                  have hinv2 : Model.KM.Inv k2 := Model.KM.inv_step hinv1 hstep2
-                  have hrep2_g : if k2.failed then RepMFailed s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2
-                      else RepM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
-                    have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
-                    cases hkf2 : k2.failed <;> simp only [hkf2, Bool.false_eq_true, ↓reduceIte]
-                    · have ho2 := hok2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact ho2
-                    · have hf2 := hfail2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact hf2
-                  obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := blake3)
-                    hrep2_g hinv2 hk2Marks.1 rfl hIdleOut hrep.marks.owners.2 (hsmOutCp ▸ hrbSrc)
-                  have hk3Eq :
-                      { k2 with
-                        entries := k2.entries.take k.entries.length
-                        marks := k.marks
-                        artifacts := k2.artifactsAt k.artifacts.length
-                        failed := false
-                        view := k.view
-                        masked := k.masked } = k.flushed := by
-                    have hkf0 := hrep.notFailed.2
-                    cases k; cases k2
-                    dsimp only at hkf0 hk2Marks
-                    simp only [Model.KM.flushed, Model.KM.artifactsAt] at hk2Marks hkf0 ⊢
-                    obtain ⟨_, he, ha, hn, hr0, hv, hm⟩ := hk2Marks
-                    simp only [Model.KM.mk.injEq, he, ha, hn, hr0, hv, hm, hkf0, true_and, and_true]
-                    exact ⟨List.take_of_length_le (by simp), by simp⟩
-                  unfold rollbackModelLocal at hrep3
-                  rw [hk3Eq] at hrep3
-                  exact ⟨k.flushed, ⟨rows3, g.marks⟩, ctr, Nat.le_refl _, Layered.Sim.ArenasExtend.trans hExtSmOut hExt3,
-                    (fun _ h => by cases h),
-                    (fun _ _ => ⟨rfl, .beginModuleRefusedAfter hrep.notFailed.2 hFlushOK,
-                      fun _ => hrep3, fun hf => by simp [Model.KM.flushed, hrep.notFailed.2] at hf⟩)⟩
-                | Ok cpIn =>
-                  obtain ⟨hfreshIn3, hinIn4, hctr2Eq, hExt2B, hsel2, ⟨smIn, hg2Marks, hsmInCp, _, _, _⟩,
-                    hk2Eq, hs2Jobs, hstep2, hrep2⟩ := hcp2Ok cpIn rfl
-                  have hinv2 : Model.KM.Inv k2 := Model.KM.inv_step hinv1 hstep2
-                  have hfreshIn : FreshDraw rs.draws iid cpIn.owner :=
-                    ⟨hfreshIn3.1,
-                      fun p hp => hfreshIn3.2.1 p (simpleReplies_draws_sub hqCp1 p (hdraws12 p hp)),
-                      fun p hp => hfreshIn3.2.2 p (simpleReplies_draws_sub hqCp1 p (hdraws12 p hp))⟩
-                  have hltOwners : cpOut.owner.val < cpIn.owner.val :=
-                    hfreshIn3.2.2 (iid, cpOut.owner) hinOut3 rfl
-                  have hk2Simple : k2 = { k.flushed with
-                      marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ ::
-                               ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks } := by
-                    rw [hk2Eq, hk1Eq]
-                    simp only [Model.KM.flushed, List.length_map, List.map_map, Function.comp_def]
-                  -- Enter module view (`s2` → `s3`)!
-                  obtain ⟨⟨rEnt, s3⟩, uEnt, uAfterEnt, rfl, hentRun, hopenRun⟩ := BodyRun.bind hopenRun
-                  obtain ⟨rs5, hqEnt, hqAfterEnt⟩ := SimpleReplies.split hqRest3
-                  have hnat2 : k2.nativeNameOf (UInt32.ofNat rawMod.index.val) = some M.name := by
-                    rw [hk2Simple, hmod.indexEq]; exact hkNatEq
-                  obtain ⟨hExtEntF, hExtEntB, hentOk, hentErr⟩ :=
-                    enter_module_view_twin_sim hrep2 hinv2 hmod.nameEq hnat2
-                      (SimpleReplies.allLegal hqEnt) (BodyRun.truncate hentRun)
-                  cases rEnt with
-                  | Ok _ =>
-                    obtain ⟨hfin, huEmpty⟩ := BodyRun.lift hopenRun
-                    obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-                    subst hr; subst hs'
-                    obtain ⟨_, _, hartNone2, _, _, hvalidMask2, k3, g3, hg3Marks, _,
-                      hk3Ent, hk3Art, hk3Nat, hk3Root, hk3Marks, hk3Fail, ⟨v3, hk3View, hv3Mod, hv3Clo, hv3Root⟩,
-                      hmask3Eq, hrep3⟩ := hentOk rfl
-                    -- Transport `DenotesPartialAxiom` from `s` to `s2` along `hExt1` + `hExt2`!
-                    have hExt02 : ArenasExtend s s2 := Layered.Sim.ArenasExtend.trans hExt1 hExt2
-                    have hExt20 : ArenasExtend s2 s := Layered.Sim.ArenasExtend.trans hExt2B hExt1B
-                    have hsel02 : ∀ p h, SelectedPartialHandle s2.views p h ↔ SelectedPartialHandle s.views p h :=
-                      fun p h => (hsel2 p h).trans (hsel1 p h)
-                    have hfp2 : List.Forall₂ (DenotesPartialAxiom s2) rawMod.partial_axioms.val M.partialAxioms := by
-                      rw [List.forall₂_iff_get]
-                      refine ⟨hmod.axiomsLen, fun i hi1 hi2 => ?_⟩
-                      have hd0 := hmod.axiomsDen i (rawMod.partial_axioms.val[i]'hi1) (M.partialAxioms[i]'hi2)
-                        (by simp) (by simp)
-                      exact denotesPartialAxiom_transport hExt02 hExt20 hsel02 hd0
-                    have hValidMask : Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms := by
-                      have hvm := hvalidMask2 M.partialAxioms hfp2
-                      simp only [alloc.vec.Vec.deref, Slice.from_val] at hvm
-                      rw [hdirMap, hk2Simple] at hvm
-                      exact hvm
-                    have hartNone0 : k.artifactOf M.index = none := by
-                      rw [← hmod.indexEq]; simpa [hk2Simple, Model.KM.flushed, Model.KM.artifactOf] using hartNone2
-                    have hImpsInstalled : Model.ImportsInstalled k M := ⟨hkNatEq, hartNone0, himpsInst⟩
-                    -- Rekind marks in `k3` (`.session, .session` → `.modInner, .modOuter`) and replace `v3.closure` with `Model.closureOf k M`!
-                    let kFinal : Model.KM :=
-                      { k.flushed with
-                        marks := ⟨k.entries.length, k.artifacts.length, .modInner, k.view, k.masked⟩ ::
-                                 ⟨k.entries.length, k.artifacts.length, .modOuter, k.view, k.masked⟩ :: k.marks
-                        view := some ⟨M.index, Model.closureOf k M, false⟩
-                        masked := Model.maskOf k.flushed M.partialAxioms }
-                    have hk3Mask : k3.masked = Model.maskOf k.flushed M.partialAxioms := by
-                      have := hmask3Eq M.partialAxioms hfp2
-                      rw [hk2Simple] at this; exact this
-                    have hk3Shape : k3 = { kFinal with
-                        marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ ::
-                                 ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks
-                        view := some v3 } := by
-                      have hkf0 := hrep.notFailed.2
-                      cases k3
-                      simp only [kFinal, hk2Simple, Model.KM.flushed, hkf0] at hk3Ent hk3Art hk3Nat hk3Root hk3Marks hk3Fail hk3View hk3Mask ⊢
-                      subst hk3Ent hk3Art hk3Nat hk3Root hk3Marks hk3Fail hk3View hk3Mask; rfl
-                    have hrep3Rekind : RepM s3 { kFinal with view := some v3 } g3 ctr2 := by
-                      rw [hk3Shape] at hrep3
-                      exact repM_rekind_marks (k := { kFinal with
-                        marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ ::
-                                 ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks
-                        view := some v3 }) hrep3 (mks := kFinal.marks) (by simp [kFinal]) (by
-                        intro i hi; match i with
-                        | 0 => exact ⟨rfl, rfl, rfl, rfl⟩
-                        | 1 => exact ⟨rfl, rfl, rfl, rfl⟩
-                        | i + 2 => exact ⟨rfl, rfl, rfl, rfl⟩)
-                    have hrepFinal : RepM s3 kFinal g3 ctr2 := by
-                      have hvCloIff : ∀ o, o ∈ Model.closureOf k M ↔ o ∈ v3.closure := fun o => by
-                        rw [hv3Clo]
-                        simp only [alloc.vec.Vec.deref, Slice.from_val]
-                        rw [hdirMap, hmod.indexEq, hk2Simple]
-                        simp [Model.closureOf, Model.KM.flushed, Model.closureOf']
-                      have hrepV := repM_replace_view_closure hrep3Rekind rfl hvCloIff
-                      have hvEq : ({ v3 with closure := Model.closureOf k M } : Model.View) =
-                          ⟨M.index, Model.closureOf k M, false⟩ := by
-                        cases v3; simp only [Model.View.mk.injEq] at hv3Mod hv3Root ⊢
-                        exact ⟨hv3Mod.trans hmod.indexEq, trivial, hv3Root⟩
-                      have hkFinalEq : ({ { kFinal with view := some v3 } with view := some { v3 with closure := Model.closureOf k M } } : Model.KM) = kFinal := by
-                        rw [hvEq]
-                      rwa [hkFinalEq] at hrepV
-                    have hinOutFinal : (iid, cpOut.owner) ∈ rs'.draws := by
-                      have h5 : (iid, cpOut.owner) ∈ rs5.draws :=
-                        simpleReplies_draws_sub hqEnt _ (simpleReplies_draws_sub hqCp2 _ hinOut3)
-                      exact simpleReplies_draws_sub hqAfterEnt _ h5
-                    have hinInFinal : (iid, cpIn.owner) ∈ rs'.draws :=
-                      simpleReplies_draws_sub hqAfterEnt _ (simpleReplies_draws_sub hqEnt _ hinIn4)
-                    refine ⟨kFinal, g3, ctr2, Nat.le_trans hctrLe1 hctrLe2,
-                      Layered.Sim.ArenasExtend.trans hExt02 hExtEntF,
-                      fun mcp hmcp => ?_, fun _ h => by cases h⟩
-                    cases hmcp
-                    exact ⟨hfreshOut, hfreshIn, hltOwners, hinOutFinal, hinInFinal, hctr2Eq,
-                      .beginModule hrep.notFailed.2 hkRootF hkViewNone hNoUnowned hImpsInstalled hValidMask hFlushOK,
-                      hrepFinal⟩
-                  | Err errEnt =>
-                    have hrep3 := hentErr errEnt rfl
-                    -- Rollback both checkpoints via `rollback_module_artifact` (`s3` → `s4`)!
-                    obtain ⟨⟨rRb, s4⟩, uRb, uEnd, rfl, hrbRun, hopenRun⟩ := BodyRun.bind hopenRun
-                    obtain ⟨rs6, hqRb, _⟩ := SimpleReplies.split hqAfterEnt
-                    have hIdleIn : smIn.cp.views.current = none := by
-                      have h0 := (hrep2.marks.markViews 0 smIn ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
-                        (by simp [hg2Marks]) (by simp [hk2Simple])).1
-                      rw [hkViewNone] at h0
-                      cases hc : smIn.cp.views.current with
-                      | none => rfl
-                      | some _ => rw [hc] at h0; cases h0
-                    have hIdleOut : smOut.cp.views.current = none := by
-                      have h0 := (hrep2.marks.markViews 1 smOut ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩
-                        (by simp [hg2Marks, hg1Marks]) (by simp [hk2Simple])).1
-                      rw [hkViewNone] at h0
-                      cases hc : smOut.cp.views.current with
-                      | none => rfl
-                      | some _ => rw [hc] at h0; cases h0
-                    obtain ⟨hrRbOk, hExt4, rows4, hrep4⟩ :=
-                      rollback_module_artifact_body_packed_src hrep3 hinv2
-                        ⟨by rw [hk2Simple], by rw [hg2Marks, hg1Marks], rfl, rfl, hsmInCp, hsmOutCp, hIdleIn, hIdleOut⟩
-                        (SimpleReplies.allLegal hqRb) (BodyRun.truncate hrbRun)
-                    subst hrRbOk
-                    obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
-                    obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
-                    subst hr; subst hs'
-                    have hk4Eq :
-                        { k2 with
-                          entries := k2.entries.take k.entries.length
-                          marks := k.marks
-                          artifacts := k2.artifactsAt k.artifacts.length
-                          failed := false
-                          view := k.view
-                          masked := k.masked } = k.flushed := by
-                      have hkf0 := hrep.notFailed.2
-                      rw [hk2Simple]; cases k; dsimp only at hkf0
-                      simp only [Model.KM.flushed, Model.KM.artifactsAt, Model.KM.mk.injEq, hkf0, true_and, and_true]
-                      exact ⟨List.take_of_length_le (by simp), by simp⟩
-                    rw [hk4Eq] at hrep4
-                    have hrep4Low : RepM s4 k.flushed ⟨rows4, g.marks⟩ ctr :=
-                      repM_lower_ctr_id hrep4 hrep.marks.owners.2
-                    exact ⟨k.flushed, ⟨rows4, g.marks⟩, ctr, Nat.le_refl _, Layered.Sim.ArenasExtend.trans hExtSmOut hExt4,
-                      (fun _ h => by cases h),
-                      (fun _ _ => ⟨rfl, .beginModuleRefusedAfter hrep.notFailed.2 hFlushOK,
-                        fun _ => hrep4Low, fun hf => by simp [Model.KM.flushed, hrep.notFailed.2] at hf⟩)⟩
+      obtain ⟨_, direct, installed⟩ := directImportAt_to_importsInstalled hrep.views hmod hresSrc
+      have priorDraws := simpleReplies_draws_sub hqRes
+      have counter : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs1.draws ∧ ctr ≤ v.val :=
+        hctr.imp id fun ⟨v, mem, bound⟩ => ⟨v, priorDraws _ mem, bound⟩
+      obtain ⟨k', g', ctr', bound, growth, opened, refused⟩ :=
+        open_module_artifact_checked hrep hinv hmod direct counter hqOpen hopenRun
+      refine ⟨k', g', ctr', bound, growth, ?_, ?_⟩
+      · intro mcp returned
+        obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counterEq, openInv, _, mask, rep⟩ :=
+          opened mcp returned
+        obtain ⟨_, healthy, inactive, owned, native, missing, flushed, rfl⟩ := openInv
+        have fresh (x : U64) (hx : FreshDraw rs1.draws iid x) : FreshDraw rs.draws iid x :=
+          ⟨hx.1, fun p h => hx.2.1 p (priorDraws p h), fun p h => hx.2.2 p (priorDraws p h)⟩
+        exact ⟨fresh _ freshOut, fresh _ freshIn, order, outDrawn, inDrawn, counterEq,
+          .beginModule healthy hkRootF inactive owned ⟨native, missing, installed⟩ mask flushed, rep⟩
+      · intro err returned
+        obtain ⟨counterEq, _, shape, rep⟩ := refused err returned
+        refine ⟨counterEq, ?_, ?_, ?_⟩
+        · rcases shape with rfl | rfl | ⟨flushed, rfl⟩
+          · exact .beginModuleRefusedBefore
+          · exact .beginModuleRefusedInFlush
+          · exact .beginModuleRefusedAfter hrep.notFailed.2 flushed
+        · intro healthy
+          simpa only [healthy, Bool.false_eq_true, ↓reduceIte] using rep
+        · intro poisoned
+          simpa only [poisoned, ↓reduceIte] using rep
 
 end
 
