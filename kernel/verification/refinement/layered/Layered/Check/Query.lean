@@ -72,7 +72,7 @@ theorem open_loop0_zero (n : Usize) :
   partial_induct parse.query.open_loop0
   intro loop ih iter c locals bodies out h hn hl
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, -⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, -⟩
   · refine ⟨bodies, (Result.ok_injective h).symm, ?_⟩
     rw [List.drop_eq_nil_of_le hge, List.append_nil]
   · obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -459,7 +459,7 @@ theorem open_loop0_ok (n : Usize) :
   intro loop ih iter c locals bodies out h ls' bs' c' hout
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, hc⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, hc⟩
   · obtain ⟨h1a, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
     cases h1a
     rw [List.drop_eq_nil_of_le hge]
@@ -514,7 +514,7 @@ private theorem forall2_snoc {α β : Type} {R : α → β → Prop} {l1 : List 
 open Layered.Nbe Layered.Nbe.Physical in
 /-- `open`'s binder steps keep the checker invariants, leave the gadgets alone and give the body and the
 opened locals raw readings in the final term store. -/
-theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {q : Usize}
+theorem openSteps_post {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {q : Usize}
     {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
@@ -536,7 +536,7 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
     have hx12 := hq1.xN.trans hq2.xN
@@ -553,8 +553,8 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
-    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+    obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, -⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
     obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
@@ -579,7 +579,7 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
 open Layered.Nbe Layered.Nbe.Physical in
 /-- `open` over the operands keeps the checker invariants and gives every collected body and every
 opened local a raw reading in the final term store. -/
-theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+theorem openRun_post {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {n q : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32} {es : List U32}
     (hr : OpenRun n c ls bs es q c' ls' bs') :
     ∀ {tes fs gs : List RawTerm},
@@ -598,9 +598,9 @@ theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Dec
     intro tes fs gs hinv ho hes hls hbs hlne
     obtain _ | ⟨hte, hes'⟩ := hes
     rename_i te tes'
-    obtain ⟨hp1, hg1, hl1, tb, fs1, hb1, hfs1⟩ := openSteps_post hF hs hinv ho hte hls hlne
+    obtain ⟨hp1, hg1, hl1, tb, fs1, hb1, hfs1⟩ := openSteps_post hs hinv ho hte hls hlne
     have hdv : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-    obtain ⟨hq, hr⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+    obtain ⟨hq, hr⟩ := subst_many_post (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
       (by rw [hdv]; exact hl1) hb1 (by rw [hdv]; exact hfs1) hsub
     have hx := hp1.xN.trans hq.xN
     have hbs1 := Leap.Refinement.Models.vec_push_val hpush
@@ -709,7 +709,7 @@ theorem openSteps_later {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.V
 open Layered.Nbe Layered.Nbe.Physical in
 /-- On the first operand `open` peels the written binders and opens one local per binder, in order,
 over the binder's type, and value, with the locals opened so far substituted. -/
-theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+theorem openSteps_first {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
@@ -731,7 +731,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hq1, hty1⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1, hty1⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, hxv, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
     have hx12 := hq1.xN.trans hq2.xN
@@ -739,7 +739,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
       rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
     have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     obtain ⟨bs, xs, ids, zs, hpeel, hls', hloc'', hxs, hob⟩ :=
       ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1 hq
     have hx := hx12.trans hpost.xN
@@ -757,8 +757,8 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hq1, hty1⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
-    obtain ⟨hq1b, hv1⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+    obtain ⟨hq1, hty1⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, hv1⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
     obtain ⟨xv, hxv, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
@@ -767,7 +767,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
       rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
     have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     obtain ⟨bs, xs, ids, zs, hpeel, hls', hloc'', hxs, hob⟩ :=
       ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1 hq
     have hx := hx12.trans hpost.xN
@@ -804,7 +804,7 @@ private theorem nat_nodup_bound : ∀ (M : Nat) (l : List Nat), l.Nodup → (∀
 open Layered.Nbe Layered.Nbe.Physical in
 /-- The binders `open` steps under form a chain of nodes of the final store whose readings are strictly
 nested. -/
-private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost}
+private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
     {Δ : Ctx} {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
@@ -825,7 +825,7 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
     have hx12 := hq1.xN.trans hq2.xN
@@ -833,7 +833,7 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
     have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
       rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
     have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
@@ -852,8 +852,8 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
     obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
-    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+    obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, -⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
     obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
@@ -862,7 +862,7 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
     have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
       rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
     have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
@@ -877,7 +877,7 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
   | @lamLater c ls e ty b k c' ls' body hq hcell hrest ih =>
     intro te fs hinv ho hte hls hlne
     obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hinv ho hb hls hlne
     obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
@@ -892,7 +892,7 @@ private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Opt
   | @letLater c ls e ty v b k c' ls' body hq hcell hrest ih =>
     intro te fs hinv ho hte hls hlne
     obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
+    obtain ⟨hpost, -⟩ := openSteps_post hrest hinv ho hb hls hlne
     obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
@@ -928,7 +928,7 @@ open Layered.Nbe Layered.Nbe.Physical in
 raw term, so its nested binders have strictly smaller denotations and are distinct nodes of the term
 store (kept through the run by the checker invariants), which `U32` handles address, and the term
 itself is one more. -/
-theorem OpenRun.count_lt (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+theorem OpenRun.count_lt {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {n : Usize} {c c' : check.Checker} {bs ls' bs' : alloc.vec.Vec U32}
     {e : U32} {es : List U32} {q : Usize} {ta : RawTerm}
     (hinv : Inv (engineWorld c.en) G Δ c.en) (ho : OuterOK rows c.en)
@@ -937,7 +937,7 @@ theorem OpenRun.count_lt (hF : NativeAuthorizedFrame) {rows : U32 → Option env
     n.val < 2 ^ 32 := by
   cases hrun with
   | cons hs _ _ _ _ =>
-    obtain ⟨L, hL, hden, hpw⟩ := openSteps_chain hF hs hinv ho hta (fs := []) .nil (fun h => absurd rfl h)
+    obtain ⟨L, hL, hden, hpw⟩ := openSteps_chain hs hinv ho hta (fs := []) .nil (fun h => absurd rfl h)
     have := chain_length_lt hden hpw
     omega
 
