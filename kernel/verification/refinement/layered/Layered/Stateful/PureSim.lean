@@ -1082,7 +1082,7 @@ theorem simple_declare_step_of_P {draws draws' : Draws} {pre post : SimpleState}
     intro i
     simpa [ModelEventSim, Call.targetInput] using (show ∃ decl, Model.Step (k iid) (.declare decl) .err nextK from ⟨decl, hmodel⟩)
 
-private theorem failedFlushRun {q rest : Cursor pureSignature} {s out : parse.Input}
+theorem failedFlushRun {q rest : Cursor pureSignature} {s out : parse.Input}
     {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hfailed : s.transaction_failed = true)
     (hrun : (Twin.Body.Kernel.parse.Input.flush s).eval
@@ -2077,7 +2077,7 @@ private theorem failedQueryLoopRun {s : parse.Input}
       obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterFlush
       exact ⟨err, (Result.ok_injective h).symm⟩
 
-private theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
+theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
     {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
     {out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input}
     (hfailed : s.transaction_failed = true)
@@ -2088,7 +2088,7 @@ private theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
   obtain ⟨iter, _, loop⟩ := body_bind_lift_ok hrun
   exact failedQueryLoopRun hfailed loop
 
-private theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
+theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
     {params : alloc.vec.Vec U32} {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
     {r : core.result.Result α (error_ast.Error error.Diagnostic)}
     {finish : (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) →
@@ -2107,7 +2107,7 @@ private theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
   obtain ⟨hr, ho⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨err, hr.symm, ho.symm⟩
 
-private theorem readQueryParams {inp : parse.Input}
+theorem readQueryParams {inp : parse.Input}
     {raw : List U32} {ps : List Model.Name}
     (h : List.Forall₂ (DenotesName inp) raw ps) :
     raw.mapM (meaningOfInput inp).name = some ps := by
@@ -2116,7 +2116,7 @@ private theorem readQueryParams {inp : parse.Input}
   | cons h _ ih =>
     simp [List.mapM_cons, meaningOfInput_name_iff.2 h, ih]
 
-private theorem modelQueryRefused (k : Model.K) : ∃ q, Model.Step k (.query q) .err k := by
+theorem modelQueryRefused (k : Model.K) : ∃ q, Model.Step k (.query q) .err k := by
   let q := Model.Query.whnf List.nil (.sort .zero) 0
   exact ⟨q, Model.Step.refusedBefore _ (Or.inl ⟨q, rfl⟩)⟩
 
