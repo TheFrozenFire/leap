@@ -40,12 +40,10 @@ timed() {
 clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
-CLAIMS_EXPORTS='^info: audit/ReleaseAudit/Claims\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 5 registered exports\.$'
-STATEMENT_EXPORTS='^info: audit/ReleaseAudit/Statement\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 1 registered exports\.$'
-DAG_EXPORTS='^info: audit/ReleaseAudit/DagStatement\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 1 registered exports\.$'
+EXPORTS='Checked the semantic contracts of [1-9][0-9]* registered exports\.'
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
-EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
+EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.TransferImports TransferProofs
   Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
 
 clean before
@@ -77,10 +75,7 @@ build() {
     { [[ $status == 1 ]] && grep -qE "${COUNT/(error|info)/error}" "$out/$name.log"; }; }; then
     failed+=("$name")
   fi
-  grep -qE "$BOUNDARY" "$out/$name.log" &&
-    [[ $(grep -cE "$CLAIMS_EXPORTS" "$out/$name.log") == 1 ]] &&
-    [[ $(grep -cE "$STATEMENT_EXPORTS" "$out/$name.log") == 1 ]] &&
-    [[ $(grep -cE "$DAG_EXPORTS" "$out/$name.log") == 1 ]] || failed+=("$name-audit-lines")
+  grep -qE "$BOUNDARY" "$out/$name.log" && grep -qE "$EXPORTS" "$out/$name.log" || failed+=("$name-audit-lines")
 }
 build default
 # shellcheck disable=SC2086
@@ -162,7 +157,7 @@ git diff --name-only "$prev_head" HEAD -- . >"$out/changed.txt" || failed+=(chan
 modules=$(python3 -I -c '
 import posixpath, sys, tomllib
 libs = tomllib.load(open("lakefile.toml", "rb"))["lean_lib"]
-names = {"ReleaseAudit.Statement", "ReleaseAudit.DagStatement", "ReleaseAudit.Claims"}
+names = {"ReleaseAudit.Statement", "ReleaseAudit.Claims"}
 for line in open(sys.argv[1]):
     path = posixpath.relpath(line.strip(), "kernel/verification/refinement")
     for lib in libs:

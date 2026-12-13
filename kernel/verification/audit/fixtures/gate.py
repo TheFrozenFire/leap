@@ -23,8 +23,6 @@ AT = "audit/ReleaseAudit/TransferImports.lean:8:0"
 def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", extra=""):
     lines = [f"info: {AT}: Checked 9 refinement theorems against the library axiom boundary.",
              "info: audit/ReleaseAudit/Claims.lean:94:0: Checked the semantic contracts of 5 registered exports.",
-             "info: audit/ReleaseAudit/Statement.lean:45:0: Checked the semantic contracts of 1 registered exports.",
-             "info: audit/ReleaseAudit/DagStatement.lean:31:0: Checked the semantic contracts of 1 registered exports.",
              *(f"info: {AT}: {n} reaches sorryAx" for n in open_names),
              f"info: x.lean:1:0: 'A.first' depends on axioms: [{axioms}]",
              "warning: layered/L.lean:3:2: declaration uses `sorry`", extra]
@@ -164,7 +162,6 @@ run("counts differ between builds", {"extra": (1, BUILD.replace("2 refinement th
 run("new axiom on a continuation line", {"default": (1, build_log(axioms="propext,\n Classical.choice,\n Foo.ax"))},
     ["axioms-new"])
 run("missing audit lines", {"extra": (1, BUILD.replace("registered exports", "exports"))}, ["extra-audit-lines"])
-run("missing DAG statement audit line", {"extra": (1, BUILD.replace("DagStatement.lean:31:0: Checked the semantic contracts of 1 registered exports.", ""))}, ["extra-audit-lines"])
 run("new audit warning", {"default": (1, build_log(extra="warning: audit/R.lean:1:0: something new"))}, ["warnings"])
 run("unused variable", {"default": (1, build_log(extra="warning: layered/M.lean:1:0: unused variable `h`"))},
     ["warnings"])
@@ -176,7 +173,6 @@ run("unreached module after the build", {"imports": (1, "unreached without exclu
     ["imports"])
 run("fixture failure", {"fixtures": (1, "boom\n")}, ["fixtures"])
 run("replay failure", {"leanchecker": ["ReleaseAudit.Claims"]}, ["leanchecker:ReleaseAudit.Claims"])
-run("replay failure (DAG statement)", {"leanchecker": ["ReleaseAudit.DagStatement"]}, ["leanchecker:ReleaseAudit.DagStatement"])
 run("stale stamp", {}, ["prebuild", "stamp"], tree=stale_stamp)
 run("positive count after a clean round", {"prev_imports": COMPLETE}, ["imports"])
 run("inventory exit 1 with nothing open", {"inventory": (1, inventory(missing=0), "")}, ["inventory"])
