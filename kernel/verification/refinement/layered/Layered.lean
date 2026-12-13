@@ -280,6 +280,7 @@ import Layered.Stateful.ModuleCheckpoint
 import Layered.Stateful.ModuleEncode
 import Layered.Stateful.ModuleBegin
 import Layered.Stateful.ModuleCommit
+import Layered.Stateful.WorkerSoundP
 
 /-!
 # Layered Verification Root Target
