@@ -162,8 +162,39 @@ theorem inductive.install_rules_loop_src {iter : core.slice.iter.Iter env.Decl} 
     (run : (Twin.Body.Kernel.inductive.install_rules_loop iter input).eval
       (Twin.Body.Kernel.inductive.install_rules_loop iter input).entry q = .ok (out, rest)) :
     inductive.install_rules_loop iter input = .ok out := by
-  -- Follow install_inductive_metadata_loop_src with replace_src, replace_decls_flat and body_prefix.
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.inductive.install_rules_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input)
+      (q : Cursor pureSignature) (w : parse.Input) (_ : Cursor pureSignature) =>
+      ((∀ fm, p.2.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
+        AllReplies (LegalReply pureClosures own) q →
+        inductive.install_rules_loop p.1 p.2 = .ok w))
+    _ ?_ () (iter, input) q out rest run declMap legal
+  intro _ ⟨it, inp⟩ callCore ih cursor out0 tail0 run0 flat legal0
+  rw [inductive.install_rules_loop]
+  obtain ⟨⟨d0, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
+  rw [nextRun, bind_ok]
+  cases d0 with
+  | none => exact (MBody.evalWith_lift_ok run0).1
+  | some d =>
+    obtain ⟨d1, cloneRun, run0⟩ := bind_lift_ok run0
+    obtain ⟨inp1, mid1, replaceRun, run0⟩ := bind_body_ok run0
+    have replaceEq := inductive.replace_src flat legal0 replaceRun
+    have replaceEq' : inductive.replace inp d1 = .ok inp1 := replaceEq
+    show Aeneas.Std.bind (env.Decl.Insts.CoreCloneClone.clone d) (fun x =>
+      Aeneas.Std.bind (inductive.replace inp x) (fun i =>
+        inductive.install_rules_loop it1 i)) = .ok out0
+    rw [cloneRun, bind_ok, replaceEq', bind_ok]
+    have flat1 : ∀ fm, inp1.env.decls.deref.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries := by
+      intro fm hf
+      change inp1.env.decls.flat = some fm at hf
+      rw [replace_decls_flat replaceEq] at hf
+      exact flat fm hf
+    obtain ⟨_, pre⟩ := body_prefix _ _ replaceRun
+    exact ih () (it1, inp1) _ _ _ (MBody.evalWith_call_ok run0) flat1
+      (allReplies_suffix (pre ▸ legal0))
 
 /-- Replay rule installation followed by the verdict-preserving store reset. -/
 theorem inductive.install_rules_src {input out : parse.Input} {checks checks' : nbe.Store}
@@ -175,8 +206,25 @@ theorem inductive.install_rules_src {input out : parse.Input} {checks checks' : 
       (Twin.Body.Kernel.inductive.install_rules input checks recs).entry q =
         .ok ((out, checks'), rest)) :
     inductive.install_rules input checks recs = .ok (out, checks') := by
-  -- Follow install_inductive_metadata_src through install_rules_loop_src.
-  -- Unfold reset_keeping_verdicts and use nbe.Store.Insts.CoreDefaultDefault.default_src on its subrun.
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.inductive.install_rules.eq_body] at run
+  obtain ⟨iter, iterRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨input1, mid1, rulesRun, run⟩ := body_bind_ok run
+  obtain ⟨checks1, mid2, resetRun, finish⟩ := body_bind_ok run
+  obtain ⟨used, pre⟩ := body_prefix _ _ rulesRun
+  have legalMid : AllReplies (LegalReply pureClosures own) mid1 :=
+    allReplies_suffix (pre ▸ legal)
+  have resetEq : nbe.Store.reset_keeping_verdicts checks = .ok checks1 := by
+    rw [Leap.Host.Twin.Body.Kernel.nbe.Store.reset_keeping_verdicts.eq_body] at resetRun
+    unfold nbe.Store.reset_keeping_verdicts
+    obtain ⟨⟨native, _⟩, takeRun, resetRun⟩ := body_bind_lift_ok resetRun
+    obtain ⟨fresh, _, defaultRun, resetRun⟩ := body_bind_ok resetRun
+    have defaultEq := nbe.Store.Insts.CoreDefaultDefault.default_src legalMid defaultRun
+    have tail := (body_lift_ok resetRun).1
+    simp only [takeRun, defaultEq, bind_ok]
+    exact tail
+  unfold inductive.install_rules
+  rw [iterRun, bind_ok, inductive.install_rules_loop_src declMap legal rulesRun, bind_ok,
+    resetEq, bind_ok]
+  exact (body_lift_ok finish).1
 
 end Leap.Host.Transfer
