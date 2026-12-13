@@ -733,12 +733,13 @@ theorem storage_push_binary_inline_strs {s : scope_backend.Storage} {kind : scop
     cases Result.ok_injective call
     first | rfl | assumption
 
-private def StrArenaStep (arena : verified_arena.Arena (alloc.sync.Arc String)) (node : expr_ast.Node)
+/-- The string arena is either preserved or extended with the literal from the node. -/
+def StrArenaStep (arena : verified_arena.Arena (alloc.sync.Arc String)) (node : expr_ast.Node)
     (after : verified_arena.Arena (alloc.sync.Arc String)) : Prop :=
   after = arena ∨ ∃ str, node = .Str str ∧ arena.push str = .ok after
 
 set_option maxHeartbeats 4000000 in
-private theorem tryPushInline_strs {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+theorem tryPushInline_strs {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
     (call : s.try_push_inline node leaf = .ok r) : StrArenaStep s.strs node r.2.strs := by
   cases node <;> unfold scope_backend.Storage.try_push_inline at call
@@ -770,7 +771,7 @@ private theorem packPush_strs {s : scope_backend.Storage} {node : expr_ast.Node}
        · assumption
        · assumption)
 
-private theorem pushSlow_strs {s : scope_backend.Storage} {node : expr_ast.Node} {poly : Bool}
+theorem pushSlow_strs {s : scope_backend.Storage} {node : expr_ast.Node} {poly : Bool}
     {r : Option U32 × scope_backend.Storage}
     (call : s.push_node_slow node poly = .ok r) : StrArenaStep s.strs node r.2.strs := by
   unfold scope_backend.Storage.push_node_slow at call
@@ -788,7 +789,8 @@ theorem storage_push_node_slow_strs {s : scope_backend.Storage} {node : expr_ast
   · exact same
   · exact (other str kind).elim
 
-private theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
+/-- Constructing a free variable preserves the string arena. -/
+theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
     {r : Option U32 × scope_backend.Storage}
     (call : s.free_variable var = .ok r) : r.2.strs = s.strs := by
   unfold scope_backend.Storage.free_variable at call
@@ -881,7 +883,8 @@ private theorem strBytesOK_of_owned {str : alloc.sync.Arc String} {field : Str}
   unfold alloc.string.String.from_utf8 core.str.converts.from_utf8
   simp only [same, valid, bind_ok, asStr]
 
-private theorem nodeStringBytesOK {s sc : scope_backend.Storage} {str : alloc.sync.Arc String}
+/-- A completed hinted string-node write has read the literal's UTF-8 bytes. -/
+theorem nodeStringBytesOK {s sc : scope_backend.Storage} {str : alloc.sync.Arc String}
     {poly : Bool} {key : U32}
     (call : s.node (.Str str) poly true = .ok (some key, sc)) : StringBytesOK str := by
   unfold scope_backend.Storage.node at call

@@ -218,9 +218,11 @@ import Layered.Stateful.UnwindWitnessesM6
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.InductiveRunP
+import Layered.Stateful.StageWorld
 import Layered.Stateful.PackedPhys
 import Layered.Stateful.CheckedBlock
 import Layered.Stateful.EvalPollSim
+import Layered.Stateful.EvalPollSimWorkerSpecs
 import Layered.Stateful.PureSim
 import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached
@@ -262,6 +264,7 @@ import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
 import Layered.Stateful.WorkerSubstituteP
+import Layered.Stateful.CheckerTermFrameLeaves
 import Layered.Nbe.Physical.Knot
 import Layered.Check.TermArenasEq
 import Layered.Check.VerifierLevelP
@@ -275,6 +278,7 @@ import Layered.Check.HintUnpacked
 import Layered.Stateful.TermsBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Stateful.NativeBackingP
+import Layered.Stateful.WorkerSoundP
 
 /-!
 # Layered Verification Root Target
