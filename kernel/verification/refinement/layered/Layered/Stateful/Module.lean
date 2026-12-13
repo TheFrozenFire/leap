@@ -18515,6 +18515,7 @@ private theorem view_map_written_flat {before after : storage.Map U32 U32} {key 
   | some undo =>
     exact (map_insert_spec _ _ _ _ lawfulKey_u32 saved write).2.1
 
+/-- Registration changes a reverse copy route only when writing a distinct display. -/
 theorem register_copy_lookup {before after : parse.views.ModuleViews}
     {ev : env.Environment} {key display cur : U32} {changed : Bool}
     (active : before.current = some cur) (call : before.register key display ev = .ok (changed, after)) :
@@ -20969,6 +20970,30 @@ theorem register_quotient_candidates {s out : parse.Input}
     · exact .inr same
     · exact .inl (seeded same direct.2 raw installed)
   · exact .inr (growth d c inBucket)
+
+/-- Registration preserves candidates at a display that this step does not relocate. -/
+theorem register_fixed_quotient_candidates {s out : parse.Input}
+    {after : parse.views.ModuleViews} {key display ord : U32} {changed : Bool}
+    (active : s.views.current = some ord)
+    (call : s.views.register key display s.env = .ok (changed, after))
+    (columns : out.views.copies = after.copies) :
+    QuotientCandidate out display key ∧
+      (∀ d c, (d = display → key = display) →
+        QuotientCandidate s d c → QuotientCandidate out d c) := by
+  obtain ⟨_, restored, restores, buckets, _, _, _⟩ :=
+    register_restores_copy_columns active call
+  obtain ⟨_, _, _, added, kept, _⟩ := restoreBootstrapCopyBucketFrame restores
+  have copies : out.views.copies = restored.views.copies := columns.trans buckets.symm
+  have sameCandidate (d c : U32) : QuotientCandidate out d c ↔ QuotientCandidate restored d c := by
+    change
+      ((c = d ∧ ∀ cs, lookupCopiesMap out.views.copies d ≠ .ok (some cs)) ∨
+        (∃ cs, lookupCopiesMap out.views.copies d = .ok (some cs) ∧ c ∈ cs.val)) ↔
+      ((c = d ∧ ∀ cs, lookupCopiesMap restored.views.copies d ≠ .ok (some cs)) ∨
+        (∃ cs, lookupCopiesMap restored.views.copies d = .ok (some cs) ∧ c ∈ cs.val))
+    rw [copies]
+  refine ⟨(sameCandidate display key).mpr added, ?_⟩
+  intro d c direct candidate
+  exact (sameCandidate d c).mpr (kept d c candidate (fun same _ => .inr (direct same)))
 
 private theorem register_copy_columns_readback {s before out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {written : parse.views.ModuleViews}

@@ -4231,6 +4231,14 @@ private theorem DirectoryMembersAligned.offset_record {blocks : List DirectoryBl
   simpa only [List.length_map, DirectoryBlockRead.record, Function.comp_apply] using
     congrArg List.length (aligned b (List.mem_of_mem_take mem)).2.2.2
 
+/-- Directory reads keep fixed names at their actual display handles. -/
+def DirectoryFixedDisplays (s : parse.Input) (dir : parse.artifact.decls.Directory)
+    (rows : parse.artifact.arena.Rows) : Prop :=
+  ∀ (i : Nat) (key display : U32), rows.declarations.val[i]? = some key →
+    dir.display.val[i]? = some display →
+    ∃ actualNm displayNm, DenotesName s key actualNm ∧ DenotesName s display displayNm ∧
+      (actualNm ∈ Model.fixedNames ∨ displayNm ∈ Model.fixedNames → key = display)
+
 set_option maxHeartbeats 1500000 in
 private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {k₀ k : Model.KM} {M : Model.ModuleArg}
@@ -4284,7 +4292,8 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
                   blk.members[p]? = some pm ∧
                   Model.lookupSelf decNames pm.display = some pdisp ∧
                   disp = .str pdisp suffix ∧
-                  ν (off + j) = .str (ν (off + p)) suffix) := by
+                  ν (off + j) = .str (ν (off + p)) suffix) ∧
+        DirectoryFixedDisplays s' dir arows' := by
   obtain ⟨blocks, parsed, ordering, aligned, columns, nodup, fields, frame, trace⟩ :=
     directory_placement_steps hcall
   obtain ⟨groups, sizes, decls, displays, flags, arities, ordinals, digests⟩ := columns
@@ -4383,7 +4392,7 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
   have unique : arows'.declarations.val.Nodup := by rw [decls']; exact nodup
   have offset (j : Nat) := DirectoryMembersAligned.offset_record aligned j
   refine ⟨grow, phys, frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2,
-    records, read, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, unique, ?_, ν, ?_, ?_, ?_, ?_, ?_⟩
+    records, read, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, unique, ?_, ν, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b bl lookup
     obtain ⟨blk, bAt, rfl⟩ := blockAt lookup
     have inBlocks := List.mem_of_getElem? bAt
@@ -4506,6 +4515,25 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
     have pEq := DenotesName.functional pdd (denFor inBlocks (List.mem_of_getElem? pmAt) decoded)
     have paEq := DenotesName.functional pda (νAt _ _ (keyAt bAt pmAt)).1
     exact ⟨earlier, pm.wire, disp, suffix, pmWire, decoded, pEq ▸ dShape, paEq ▸ aShape⟩
+  · intro i key display newKey newDisplay
+    obtain ⟨b, j, blk, item, atBlock, atMember, rfl⟩ := eachKey (List.mem_of_getElem? newKey)
+    obtain ⟨inside, atKey⟩ := List.getElem?_eq_some_iff.mp newKey
+    obtain ⟨atOffset, sameKey⟩ := List.getElem?_eq_some_iff.mp (keyAt atBlock atMember)
+    have index := List.nodup_iff_eq_of_getElem_eq.mp unique _ _ inside atOffset
+      (atKey.trans sameKey.symm)
+    rw [index] at newDisplay
+    have sameDisplay := Option.some.inj (newDisplay.symm.trans (dispAt atBlock atMember))
+    subst display
+    obtain ⟨displayNm, actualNm, namedDisplay, namedActual, _, _, fixed, _, _⟩ :=
+      place b blk j item atBlock atMember
+    refine ⟨actualNm, displayNm, namedActual, namedDisplay, ?_⟩
+    intro fixedName
+    have displayFixed : displayNm ∈ Model.fixedNames := by
+      rcases fixedName with actualFixed | displayFixed
+      · by_contra absent
+        exact fixed.2 absent actualFixed
+      · exact displayFixed
+    exact DenotesName.inj phys.keys.keys (fixed.1 displayFixed ▸ namedActual) namedDisplay
 
 /-- Reader helper R4 (`directory_read`, `decls.read_directory`, `artifact/decls.rs:265-296`):
 on empty `arows.declarations`, consumes `ModuleWire.readVec 37 (ModuleWire.readDirBlock tag)` from
@@ -4566,7 +4594,7 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
                   disp = .str pdisp suffix ∧
                   ν (off + j) = .str (ν (off + p)) suffix) := by
   obtain ⟨grow, phys, names, levels, flags, terms, blocks, wire, addr, display, gen, ord, arity,
-    groups, sizes, sizesMatch, addrLen, declsLen, nodup, fresh, ν, den, inj, copy, _, relocate⟩ :=
+    groups, sizes, sizesMatch, addrLen, declsLen, nodup, fresh, ν, den, inj, copy, _, relocate, _⟩ :=
     readDirectoryWithNames hp hviews hinv hempty hnames hcall
   exact ⟨grow, phys, names, levels, flags, terms, blocks, wire, addr, display, gen, ord, arity,
     groups, sizes, sizesMatch, addrLen, declsLen, nodup, fresh, ν, den, inj, copy, relocate⟩
@@ -10372,7 +10400,8 @@ private theorem replaySingletonQuotient {imports : Slice parse.artifact.Installe
     subst actual
     exact ⟨display, checked, singleton, vector_index_at displayAt, (checkedAt tag kind).2.2.2⟩
 
-private theorem replayNoOldOwner {k₀ k : Model.KM} {M : Model.ModuleArg}
+/-- At the opening checkpoint, the imported module owns no existing row. -/
+theorem OpenImportInv.owner_ne {k₀ k : Model.KM} {M : Model.ModuleArg}
     (inv : OpenImportInv k₀ k M) (n : Model.Name) : k.ownerOf n ≠ some M.index := by
   obtain ⟨prior, _, view, _, _, notInstalled, _, rfl⟩ := inv
   unfold Model.KM.ownerOf
@@ -10401,7 +10430,7 @@ private theorem replayOldOwnerDifferent {s : parse.Input} {k₀ k : Model.KM} {M
   have ownerEq := Result.ok_injective (read.symm.trans (eq.trans (congrArg Result.ok active)))
   obtain ⟨oldIdx, oldAt, modelOwner⟩ := model ordinal ownerEq
   have idxEq := ((views.registryMatch.2.2.2.2.2.2.1 oldIdx idx ordinal ordinal oldAt indexAt).1.mp rfl)
-  exact replayNoOldOwner inv r.name (by simpa only [idxEq, sameId] using modelOwner)
+  exact inv.owner_ne r.name (by simpa only [idxEq, sameId] using modelOwner)
 
 private theorem registerOldOwnerFrame {views next : parse.views.ModuleViews}
     {key display n : U32} {ev : env.Environment} {flag : Bool}
@@ -10873,7 +10902,9 @@ private theorem replayQuotNameFixed (q : Model.QuotKind) : Model.quotName q ∈ 
   cases q <;> decide
 
 set_option maxHeartbeats 3200000 in
-private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
+/-- Successful replay supplies the installed wire rows and the evidence used to pack their
+artifact tables at publication. -/
+theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rd : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {prov : parse.artifact.manifest.Provenance}
     {arows : parse.artifact.arena.Rows}
@@ -10915,7 +10946,9 @@ private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Mod
       ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) ∧
       (∀ h ∈ arows.names.val, h.val < arenaLen s'.env.names) ∧
       (∀ h ∈ arows.declarations.val, h.val < arenaLen s'.env.names) ∧
-      LocalUniversesOK s'.t.u.levels arows := by
+      LocalUniversesOK s'.t.u.levels arows ∧
+      ∃ (observed : ReplayBinds s s' rd rawMod prov arows addrs),
+        DirectoryFixedDisplays s' observed.directory arows := by
   obtain ⟨call⟩ := replay_binds hcall
   obtain ⟨manifest, parsedManifest, sameName, _, direct⟩ := hpre
   obtain ⟨records, decodedRecords, decodedSection⟩ := Option.bind_eq_some_iff.mp henc
@@ -10971,7 +11004,7 @@ private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Mod
   obtain ⟨directoryBlocks, _, _, _, columns, _, _, directoryFrame⟩ := directory_placement call.readDirectory
   obtain ⟨growDir, hpDir, namesDir, levelsDir, flagsDir, termsDir, dirBlocks, dirWire,
     addrLayout, displaysLen, generatedLen, blocksLen, aritiesLen, groupsLen, sizesLen, sizes,
-    addrLen, declsLen, declsNodup, declBounds, ν, denDecls, injective, noCopy, nonanon, relocate⟩ :=
+    addrLen, declsLen, declsNodup, declBounds, ν, denDecls, injective, noCopy, nonanon, relocate, directoryFixed⟩ :=
       readDirectoryWithNames hpTables (keepViews k hrep.views) hinv
         (by rwa [declsKept]) denNames call.readDirectory
   rw [tag, tableTail] at dirWire
@@ -11260,7 +11293,7 @@ private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Mod
   refine ⟨growToTerms.trans finishGrow, ν, new, post, hpFinish, oldRows, freshRows, installed,
     ⟨refBounds, ?_, fresh, fixed, suffix, layout, ?_, fun _ h => replayWireEntries_flags h,
       replayQuotientsUnique hinv layout layoutRows uniqueNames fresh canonical owned⟩,
-    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro i j ib jb same
     exact injective i j (by rwa [← rowsLength, declsTerms] at ib) (by rwa [← rowsLength, declsTerms] at jb) same
   · have eq := congrArg (List.map List.length) groupLayout
@@ -11311,6 +11344,13 @@ private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Mod
     rw [flagsTerms] at flagged
     exact (keys i key flag found flagged).mono (growTerms.trans finishGrow).2.2.2.1
       hpDir.terms.phys.levels hpFinish.terms.phys.levels
+  · refine ⟨call, ?_⟩
+    intro i key display atKey atDisplay
+    rw [declsTerms] at atKey
+    obtain ⟨actualNm, displayNm, namedActual, namedDisplay, same⟩ :=
+      directoryFixed i key display atKey atDisplay
+    exact ⟨actualNm, displayNm, namedActual.mono (growTerms.trans finishGrow),
+      namedDisplay.mono (growTerms.trans finishGrow), same⟩
 
 /-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
 for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`
@@ -11359,7 +11399,7 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
         DenotesName s' h (ν i) ∧ (rows' h).isSome) ∧
       ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) := by
   obtain ⟨grow, ν, rows, after, packed, kept, added, refs, realized, copies, denotes,
-      count, addresses, lengthEq, handles, identities, _, _, _⟩ :=
+      count, addresses, lengthEq, handles, identities, _, _, _, _⟩ :=
     import_replay_sim_with_tables hrep hinv hidx hname htool henc hpre hprov hcall
   exact ⟨grow, ν, rows, after, packed, kept, added, refs, realized, copies, denotes,
     count, addresses, lengthEq, handles, identities⟩
@@ -12488,11 +12528,12 @@ theorem mutual_definitions_refused_repM {s s' : parse.Input}
     (replayRowsKept rep.packed packed keep) written
   exact ⟨{ g with rows }, checked.grows, poisonAfterDeclaration rep checked.grows packed keep views marks caches⟩
 
-private theorem marks_append_checked_entry {s : parse.Input} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {rows : U32 → Option env.Decl} {entry : Model.MEntry}
+/-- Appended entries leave the model prefixes saved by existing marks unchanged. -/
+theorem RepMarksM.append_entries {s : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {rows : U32 → Option env.Decl} (entries : List Model.MEntry)
     (prior : RepMarksM s k g ctr) :
-    RepMarksM s { k with entries := k.entries ++ [entry] } { g with rows } ctr := by
-  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+    RepMarksM s { k with entries := k.entries ++ entries } { g with rows } ctr := by
+  let k' : Model.KM := { k with entries := k.entries ++ entries }
   have model : RepMarksModelM k' { g with rows } := {
     lenEq := prior.model.lenEq
     markBounds := fun mk mem => (prior.model.markBounds mk mem).trans (by simp [k'])
@@ -12507,7 +12548,7 @@ private theorem marks_append_checked_entry {s : parse.Input} {k : Model.KM} {g :
       have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
       have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
       have takes : k'.toK.entries.take (k.marks[i]'hi').len = k.toK.entries.take (k.marks[i]'hi').len := by
-        simp only [k', Model.KM.toK, List.map_append, List.map_singleton]
+        simp only [k', Model.KM.toK, List.map_append]
         exact List.take_append_of_le_length (by simpa [Model.KM.toK] using bound)
       simpa only [k', takes] using prior.model.markIdentity i hi }
   refine { prior with model := model, markViews := ?_ }
@@ -12552,7 +12593,7 @@ theorem mutual_definitions_packed_frame {s s' : parse.Input}
     obtain ⟨sp, cx, gen, captured⟩ := capture
     rw [shape, captured]
   refine ⟨grow, healthy, views, root, sameT, names, keys, packed,
-    sameT.symm ▸ live, marks_append_checked_entry priorMarks, ?_, ?_⟩
+    sameT.symm ▸ live, priorMarks.append_entries [entry], ?_, ?_⟩
   swap
   · intro key d
     refine ⟨origin key d, ?_⟩
@@ -13018,6 +13059,56 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
         rw [← termsDecls] at sizes
         exact (blocks packedTerms marksTerms cachesTerms blockBounds sizes readBlocks).prepend grow tx modules indices
 
+
+/-- Preparing the replay payload may mint declaration names, but it does not register copies. -/
+theorem import_replay_prefix_copy_maps
+    {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (rep : RepM s k g ctr) (call : ReplayBinds s out rd arg tag rows addresses) :
+    call.afterTerms.views.copy_of = s.views.copy_of ∧ call.afterTerms.views.copies = s.views.copies := by
+  obtain ⟨nameBounds, declBounds, levelBounds⟩ := replayImportedBounds rep.views call.readRefs call.importedRows
+  obtain ⟨initialNames, initialLevels, initialFlags, initialTerms, initialDecls⟩ := replayDefaultRows call.init
+  have emptyNames : LocalNameBounds s call.initialRows := by simp [LocalNameBounds, initialNames]
+  have emptyLevels : LocalUniversesOK s.t.u.levels call.initialRows := by
+    simp [LocalUniversesOK, initialLevels, initialFlags]
+  obtain ⟨growTables, packedTables, journal, tableNames, importedTableNames, tableLevels, importedTableLevels,
+    tableShape, tableDecls, tableTerms, _, _, _⟩ :=
+    replayTablesPacked rep.packed rep.marks.journaled emptyNames nameBounds emptyLevels levelBounds call.readTables
+  have tableViews : call.afterTables.views = s.views := congrArg (·.views) tableShape
+  have tableLength := nameArena_le rep.packed packedTables growTables
+  have localRoute := rep.views.localNameRoute.transport rep.packed.keys.keys growTables tableLength
+    (congrArg (·.«local») tableViews)
+  have mintedRoute := MintedNameRoute.transport rep.views.displayRouting.2.2.1 growTables tableLength
+    (congrArg (·.minted) tableViews)
+  have emptyDecls : call.tables.declarations.val = [] := by rw [tableDecls, initialDecls]
+  have noKeys : LocalDeclBounds call.afterTables call.tables := by simp [LocalDeclBounds, emptyDecls]
+  obtain ⟨growDir, packedDir, dirShape, _, _, _⟩ :=
+    DirectoryReadEffects.replayPacked (read_directory_effects call.readDirectory) packedTables
+      localRoute mintedRoute journal tableNames noKeys importedTableNames
+  obtain ⟨_, levelColumn, flagColumn, termColumn, localKeys, _⟩ :=
+    replayDirectorySuccessFacts packedTables localRoute mintedRoute emptyDecls call.readDirectory
+  unfold ReplayNameState at dirShape
+  have dirTerms := congrArg (·.t) dirShape
+  have dirLength := nameArena_le packedTables packedDir growDir
+  have localLevels : LocalUniversesOK call.afterDir.t.u.levels call.dirRows := by
+    simpa only [LocalUniversesOK, dirTerms, levelColumn, flagColumn] using tableLevels
+  have importedLevels : ImportedUniversesOK call.afterDir.t.u.levels call.imported.deref := by
+    simpa only [dirTerms] using importedTableLevels
+  have importedDecls : ImportedDeclBounds call.afterDir call.imported.deref := by
+    intro slot layout i key atSlot read
+    exact (declBounds slot layout i key atSlot read).trans_le (tableLength.trans dirLength)
+  have emptyTerms : ∀ h ∈ call.dirRows.terms.val, h.val < termLen call.afterDir.t.scope := by
+    simp [termColumn, tableTerms, initialTerms]
+  obtain ⟨_, _, termShape, _, _, _, _, _, _⟩ :=
+    replayTermsPrefixPacked packedDir (.of_columns localLevels importedLevels) localKeys importedDecls
+      emptyTerms call.readTerms
+  refine ⟨?_, ?_⟩
+  · exact (congrArg (·.views.copy_of) termShape).trans
+      ((congrArg (·.views.copy_of) dirShape).trans (congrArg (·.copy_of) tableViews))
+  · exact (congrArg (·.views.copies) termShape).trans
+      ((congrArg (·.views.copies) dirShape).trans (congrArg (·.copies) tableViews))
 
 private theorem replay_success_physical_frame {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}

@@ -1,4 +1,4 @@
-import Layered.Stateful.ModuleBegin
+import Layered.Stateful.ModuleCommit
 import Layered.Stateful.ModuleImport
 
 /-! # Module artifact import simulation -/
@@ -69,6 +69,59 @@ theorem import_open_module_artifact_sim
 private def importMark (k : Model.KM) (kind : Model.MarkKind) : Model.Mark :=
   ⟨k.entries.length, k.artifacts.length, kind, k.view, k.masked⟩
 
+private theorem import_saved_marks_inactive {k : Model.KM}
+    (inv : Model.KM.Inv k) (inactive : k.view = none) :
+    ∀ mark ∈ k.marks, mark.view = none ∧ mark.masked = [] := by
+  intro mark mem
+  obtain ⟨i, atMark⟩ := List.getElem?_of_mem mem
+  have knownInactive : mark.view = none := by
+    cases atView : mark.view with
+    | none => rfl
+    | some view =>
+      have same := (inv.marksView i mark atMark (by simp [atView])).1
+      simp [inactive, atView] at same
+  exact ⟨knownInactive, by
+    simpa only [Model.ViewOK, knownInactive] using (inv.marksViewOK mark mem).1⟩
+
+private theorem import_replay_marks_append {s : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {suffixEntries : List Model.MEntry}
+    (prior : RepMarksM s k g ctr) :
+    RepMarksM s { k with entries := k.entries ++ suffixEntries } g ctr := by
+  let k' : Model.KM := { k with entries := k.entries ++ suffixEntries }
+  have model : RepMarksModelM k' g := {
+    lenEq := prior.model.lenEq
+    markBounds := fun mk mem => (prior.model.markBounds mk mem).trans (by simp [k'])
+    markDesc := prior.model.markDesc
+    markArtBounds := prior.model.markArtBounds
+    markArtDesc := prior.model.markArtDesc
+    markChecked := fun i hi => by
+      have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
+      have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
+      simpa only [k', List.take_append_of_le_length bound] using prior.model.markChecked i hi
+    markIdentity := fun i hi => by
+      have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
+      have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
+      have takes : k'.toK.entries.take (k.marks[i]'hi').len = k.toK.entries.take (k.marks[i]'hi').len := by
+        simp only [k', Model.KM.toK, List.map_append]
+        exact List.take_append_of_le_length (by simpa [Model.KM.toK] using bound)
+      simpa only [k', takes] using prior.model.markIdentity i hi }
+  refine { prior with model := model, markViews := ?_ }
+  intro i m mk atMark saved
+  have bound := prior.model.markBounds mk (List.mem_of_getElem? saved)
+  simpa only [k', Model.KM.artifactsAt, List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
+
+private theorem import_retained_counter {before after : parse.Input} {k k' : Model.KM}
+    {g g' : RepGhost} {ctr ctr' : Nat}
+    (prior : RepM before k g ctr) (restored : RepM after k' g' ctr')
+    (marks : g'.marks = g.marks.map EnterViewProof.clearMarkDeps) :
+    RepM after k' g' ctr := by
+  have bound : ∀ mark ∈ g'.marks, mark.cp.owner.val ≤ ctr := by
+    intro mark mem
+    rw [marks] at mem
+    obtain ⟨old, inPrior, rfl⟩ := List.mem_map.mp mem
+    exact prior.marks.owners.2 old inPrior
+  exact { restored with marks := { restored.marks with owners := ⟨restored.marks.owners.1, bound⟩ } }
+
 private theorem restore_open_import
     {before opened failed out : parse.Input} {k₀ k : Model.KM} {g₀ g : RepGhost}
     {ctr : Nat} {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
@@ -92,18 +145,7 @@ private theorem restore_open_import
   change k₀.masked = [] at maskEmpty
   have stack : k.marks = importMark k₀ .modInner :: importMark k₀ .modOuter :: k₀.marks := by
     rw [model]; rfl
-  have knownInactive : ∀ mark ∈ k₀.marks, mark.view = none := by
-    intro mark mem
-    obtain ⟨i, atMark⟩ := List.getElem?_of_mem mem
-    cases atView : mark.view with
-    | none => rfl
-    | some view =>
-      have same := (inv₀.marksView i mark atMark (by simp [atView])).1
-      simp [inactive, atView] at same
-  have idleSaved (mark : Model.Mark) (mem : mark ∈ k₀.marks) :
-      mark.view = none ∧ mark.masked = [] :=
-    ⟨knownInactive mark mem, by
-      simpa only [Model.ViewOK, knownInactive mark mem] using (inv₀.marksViewOK mark mem).1⟩
+  have idleSaved := import_saved_marks_inactive inv₀ inactive
   have idleOuter (mark : Model.Mark) (mem : mark ∈ importMark k₀ .modOuter :: k₀.marks) :
       mark.view = none ∧ mark.masked = [] := by
     rcases List.mem_cons.mp mem with rfl | old
@@ -222,6 +264,386 @@ theorem import_open_replay_err_rollback_sim
   exact ⟨ctr', le, freshOut, freshIn, order, outDrawn, inDrawn, drawn,
     openInv.2.2.2.2.2.2.1, undone, grow, rep⟩
 
+
+
+private theorem import_close_masked_find {k kReplay : Model.KM}
+    {M : Model.ModuleArg} {new : List Model.MEntry}
+    (entries : kReplay.entries = k.entries ++ new)
+    (masked : kReplay.masked = Model.maskOf k M.partialAxioms) :
+    ∀ m ∈ kReplay.masked, ∃ r, Model.findRow kReplay.toK.entries m.actualName = some r ∧
+      r = m.original := by
+  intro m mem
+  rw [masked] at mem
+  obtain ⟨p, _, found, name⟩ := Model.maskOf_mem mem
+  refine ⟨m.original, ?_, rfl⟩
+  rw [name, Model.KM.toK, entries, List.map_append]
+  exact Model.findRow_append_of_some found
+
+private theorem import_clear_mark_deps_twice (marks : List SavedMark) :
+    (marks.map EnterViewProof.clearMarkDeps).map EnterViewProof.clearMarkDeps =
+      marks.map EnterViewProof.clearMarkDeps := by
+  rw [List.map_map]
+  rfl
+
+private theorem import_close_masked_flags {k₀ opened replayed : Model.KM} {M : Model.ModuleArg}
+    (inv : OpenImportInv k₀ opened M) (masked : replayed.masked = opened.masked)
+    (valid : Model.ValidMask k₀.flushed (Model.closureOf' k₀ (M.imports.map Prod.fst)) M.partialAxioms) :
+    ∀ m ∈ replayed.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false := by
+  intro m mem
+  rw [masked, inv.2.2.2.2.2.2.2] at mem
+  obtain ⟨pair, present, original, _⟩ := Model.maskOf_mem mem
+  obtain ⟨_, _, row, found, isPartial, safe⟩ := valid.2 pair present
+  have same := Option.some.inj (found.symm.trans original)
+  exact ⟨same ▸ isPartial, same ▸ safe⟩
+
+private theorem import_close_all_rows_nodup {k₀ k kReplay : Model.KM}
+    {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name}
+    {new : List Model.MEntry}
+    (prior : Model.KM.Inv k₀)
+    (flushedEntries : k.entries = k₀.flushed.entries)
+    (entries : kReplay.entries = k.entries ++ new)
+    (realized : Model.Realized k M σ ν new) :
+    ((Model.allRows kReplay.toK.entries).map (·.name)).Nodup := by
+  have prefixRows : Model.allRows k.toK.entries = Model.allRows k₀.toK.entries := by
+    rw [Model.allRows_toK, flushedEntries, ← Model.allRows_toK, Model.allRows_flushed]
+  have projected : (new.flatMap (·.wireRows)).map (·.name) =
+      (List.finRange σ.rowCount).map (fun i => ν i.val) := by
+    rw [realized.2.2.2.2.2.1, Model.ASection.inst_map_name]
+  have ordering := (Model.flatMap_wireRows_perm new).map (fun r => r.name)
+  rw [Model.allRows_toK, entries, List.flatMap_append, List.map_append, List.nodup_append,
+    ← Model.allRows_toK, prefixRows]
+  refine ⟨Model.KM.allRows_names_nodup prior, ordering.nodup_iff.mp ?_, ?_⟩
+  · rw [projected]
+    exact (List.nodup_finRange σ.rowCount).map fun i j same =>
+      Fin.ext (realized.2.1 i.val j.val i.isLt j.isLt same)
+  · intro n inOld n' inNew same
+    subst n'
+    have keyIn : n ∈ (List.finRange σ.rowCount).map (fun i => ν i.val) :=
+      projected ▸ ordering.mem_iff.mpr inNew
+    obtain ⟨i, _, rfl⟩ := List.mem_map.mp keyIn
+    have fresh := realized.2.2.1 i.val i.isLt
+    unfold Model.FreshName at fresh
+    rw [prefixRows] at fresh
+    exact fresh.2.1 inOld
+
+private theorem import_close_owned_checked {k₀ kClosed : Model.KM}
+    {k : Model.KM} {M : Model.ModuleArg} {σ : Model.ASection}
+    {ν : Nat → Model.Name} {new : List Model.MEntry}
+    (prior : Model.NoUnowned k₀)
+    (entries : kClosed.entries = k₀.flushed.entries ++ new)
+    (realized : Model.Realized k M σ ν new) :
+    Model.NoUnowned kClosed ∧ Model.AllChecked kClosed := by
+  have fields : ∀ e ∈ kClosed.entries, e.owner.isSome ∧ e.checked = true := by
+    intro e mem
+    rw [entries] at mem
+    rcases List.mem_append.mp mem with old | added
+    · obtain ⟨before, inPrior, rfl⟩ := List.mem_map.mp old
+      exact ⟨prior before inPrior, rfl⟩
+    · obtain ⟨checked, owner, _⟩ := realized.2.2.2.2.2.2.2.1 e added
+      exact ⟨by simp [owner], checked⟩
+  exact ⟨fun e mem => (fields e mem).1, fun e mem => (fields e mem).2⟩
+
+private theorem import_close_owner_of_logical {k : Model.KM}
+    (owned : Model.NoUnowned k) {r : Model.Row}
+    (logical : r ∈ Model.logical k.toK.entries) : k.ownerOf r.name ≠ none := by
+  have found : r ∈ k.entries.flatMap (·.rows) := by
+    have mem : r ∈ Model.allRows k.toK.entries := (List.mem_filter.mp logical).1
+    rwa [Model.allRows_toK] at mem
+  obtain ⟨witness, inEntries, inRows⟩ := List.mem_flatMap.mp found
+  unfold Model.KM.ownerOf
+  cases entry : k.entries.find? (fun e => e.rows.any (·.name == r.name)) with
+  | none =>
+    have keyMatches : witness.rows.any (fun row => row.name == r.name) = true :=
+      List.any_eq_true.mpr ⟨r, inRows, by simp⟩
+    exact False.elim (List.find?_eq_none.mp entry witness inEntries keyMatches)
+  | some e =>
+    simpa [Option.isSome_iff_ne_none] using owned e (List.mem_of_find?_eq_some entry)
+
+private theorem import_close_owned_entries {k₀ kClosed k : Model.KM}
+    {M : Model.ModuleArg} {σ : Model.ASection}
+    {ν : Nat → Model.Name} {new : List Model.MEntry}
+    (inv : Model.KM.Inv k₀) (inactive : k₀.view = none)
+    (unpublished : k₀.artifactOf M.index = none)
+    (entries : kClosed.entries = k₀.flushed.entries ++ new)
+    (realized : Model.Realized k M σ ν new) :
+    kClosed.entries.filter (·.owner == some M.index) = new := by
+  rw [entries, List.filter_append]
+  have included : new.filter (·.owner == some M.index) = new := by
+    apply List.filter_eq_self.mpr
+    intro e mem
+    simp [(realized.2.2.2.2.2.2.2.1 e mem).2.1]
+  rw [included]
+  have prior : k₀.flushed.entries.filter (·.owner == some M.index) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro e mem
+    obtain ⟨before, inPrior, rfl⟩ := List.mem_map.mp mem
+    intro eq
+    have owner : before.owner = some M.index := by simpa using eq
+    rcases inv.ownersClosed before inPrior M.index owner with artifact | active
+    · simp [unpublished] at artifact
+    · simp [inactive] at active
+  rw [prior, List.nil_append]
+
+section
+open Leap.Host (AllReplies)
+
+private theorem checkpoint_finalizes {s s' : parse.Input}
+    {cp : parse.transaction.Checkpoint}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {call : Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
+    (form : call = (if core.option.Option.is_none cp.parent = true then do
+      let undo ← alloc.vec.Vec.clear alloc.alloc.Global s.dependency_undo
+      .ok (.Ok (), { s with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
+    else .ok (.Ok (), { s with transaction := cp.parent, transaction_failed := false })))
+    (ret : call = .ok (r, s')) :
+    r = .Ok () ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
+  rw [form] at ret
+  split at ret
+  · obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨rfl, rfl, rfl⟩
+  · cases Result.ok_injective ret
+    exact ⟨rfl, rfl, rfl⟩
+
+-- Invert the generated commit body through the root-view guard and empty flush.
+set_option maxHeartbeats 1500000 in
+private theorem checkpoint_commit_quiet
+    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {used rest : Cursor pureSignature}
+    (owner : s.transaction = some cp.owner)
+    (healthy : s.transaction_failed = false) (empty : s.jobs.val = [])
+    (complete : s.clique = none)
+    (run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp)
+      used rest (r, s')) :
+    (r = .Ok () ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false) ∨
+      ∃ err, r = .Err err ∧ s' = s ∧ s.views.current ≠ none := by
+  have commit := run
+  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at commit
+  obtain ⟨check, checkAt, commit⟩ := BodyRun.lift_bind commit
+  have checkOK : check = .Ok () := by
+    unfold parse.transaction.Input.owns_checkpoint at checkAt
+    rw [owner] at checkAt
+    simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.impls.PartialEqU64.eq, liftFun2, decide_true, bind_ok, ↓reduceIte] at checkAt
+    exact (Result.ok_injective checkAt).symm
+  subst checkOK
+  obtain ⟨closes, closesAt, commit⟩ := BodyRun.lift_bind commit
+  cases closeAt : closes with
+  | false =>
+    simp only [closeAt, Bool.false_eq_true, ↓reduceDIte] at commit
+    obtain ⟨selection, selectionAt, commit⟩ := BodyRun.lift_bind commit
+    have selectionOK : selection = .inl () := (Result.ok_injective selectionAt).symm
+    subst selection
+    obtain ⟨⟨flushed, afterFlush⟩, _, _, _, flush, commit⟩ := BodyRun.bind commit
+    have ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
+    subst flushed
+    subst afterFlush
+    obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
+    obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
+    iterate 5 obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
+    exact .inl (checkpoint_finalizes rfl (BodyRun.lift commit).1)
+  | true =>
+    simp only [closeAt, ↓reduceDIte] at commit
+    obtain ⟨selection, _, _, _, guard, commit⟩ := BodyRun.bind commit
+    obtain ⟨b, _, _, _, view, guard⟩ := BodyRun.bind guard
+    cases checked : b with
+    | true =>
+      have verdict := (BodyRun.lift guard).1
+      rw [checked, ite_eq_left rfl] at verdict
+      obtain ⟨err, _, result⟩ := bind_eq_ok verdict
+      have selectionErr : selection = .inr (.Err err, s) := (Result.ok_injective result).symm
+      subst selection
+      obtain ⟨status, final⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift commit).1)
+      refine .inr ⟨err, status.symm, final.symm, ?_⟩
+      intro inactive
+      rw [closeAt] at closesAt
+      simp [parse.views.Input.in_module, inactive, core.option.Option.is_some] at closesAt
+    | false =>
+      have verdict := (BodyRun.lift guard).1
+      rw [checked, ite_eq_right Bool.false_ne_true] at verdict
+      have selectionOK : selection = .inl () := (Result.ok_injective verdict).symm
+      subst selection
+      obtain ⟨⟨flushed, afterFlush⟩, _, _, _, flush, commit⟩ := BodyRun.bind commit
+      have ⟨flushedOK, afterFlushEq⟩ := flush_when_empty_twin healthy empty complete flush
+      subst flushed
+      subst afterFlush
+      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
+      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
+      iterate 4 obtain ⟨_, _, commit⟩ := BodyRun.lift_bind commit
+      obtain ⟨_, _, _, _, _, commit⟩ := BodyRun.bind commit
+      exact .inl (checkpoint_finalizes rfl (BodyRun.lift commit).1)
+
+private theorem artifact_commit_refusal_rollback
+    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {err : error_ast.Error error.Diagnostic}
+    {used rest : Cursor pureSignature} {o : Option InputId} {rs rs' : ReplyState}
+    (owner : s.transaction = some cp.owner)
+    (healthy : s.transaction_failed = false) (empty : s.jobs.val = [])
+    (complete : s.clique = none)
+    (replies : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
+      used rest (.Err err, s')) :
+    ∃ (status : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (undoUsed undoRest : Cursor pureSignature) (undoStart undoEnd : ReplyState),
+      BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp)
+        undoUsed undoRest (status, s') ∧
+      SimpleReplies pureSessionProgram.closures o undoStart undoUsed undoEnd := by
+  rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
+  obtain ⟨⟨status, committed⟩, _, _, rfl, commit, continuation⟩ := BodyRun.bind run
+  obtain ⟨undoStart, _, replies⟩ := SimpleReplies.split replies
+  rcases checkpoint_commit_quiet owner healthy empty complete commit with succeeded | ⟨_, rfl, rfl, _⟩
+  · obtain ⟨rfl, _, _⟩ := succeeded
+    cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift continuation).1)).1
+  · obtain ⟨⟨status, recovered⟩, undoUsed, _, split, rollback, finish⟩ := BodyRun.bind continuation
+    rw [split] at replies
+    obtain ⟨undoEnd, undoReplies, _⟩ := SimpleReplies.split replies
+    cases status <;>
+      (have same := (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).2
+       subst recovered
+       exact ⟨_, undoUsed, _, undoStart, undoEnd, rollback, undoReplies⟩)
+private theorem import_publication_quiet_success
+    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {used rest : Cursor pureSignature}
+    (owner : s.transaction = some cp.owner)
+    (healthy : s.transaction_failed = false) (empty : s.jobs.val = [])
+    (complete : s.clique = none) (inactive : s.views.current = none)
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
+      used rest (r, s')) : r = .Ok () := by
+  rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
+  obtain ⟨⟨status, middle⟩, _, _, _, committed, finish⟩ := BodyRun.bind run
+  rcases checkpoint_commit_quiet owner healthy empty complete committed with
+    ⟨rfl, _, _⟩ | ⟨_, _, _, active⟩
+  · exact (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1.symm
+  · exact False.elim (active inactive)
+
+private theorem import_rollback_pair_source
+    {opened before mid out : parse.Input} {k₀ k : Model.KM} {g : RepGhost}
+    {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
+    {smIn smOut : SavedMark} {saved : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr : Nat}
+    {o : Option InputId} {uIn tIn uOut tOut : Cursor pureSignature}
+    {rIn rOut : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (shape : g.marks = smIn :: smOut :: saved)
+    (innerToken : smIn.cp = mcp.module) (outerToken : smOut.cp = mcp.publication)
+    (packed : RepPacked before rows) (marks : RepMarksM before k { g with rows } ctr)
+    (localFlat : before.views.«local».flat = none)
+    (inReplies : AllReplies (LegalReply pureSessionProgram.closures o) uIn)
+    (outReplies : AllReplies (LegalReply pureSessionProgram.closures o) uOut)
+    (inRun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback before mcp.module) uIn tIn (rIn, mid))
+    (outRun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback mid mcp.publication) uOut tOut (rOut, out)) :
+    parse.artifact.Input.rollback_module_artifact before mcp = .ok (rOut, out) := by
+  let inMark := importMark k₀ .modInner
+  let outMark := importMark k₀ .modOuter
+  have stack : k.marks = inMark :: outMark :: k₀.marks := by rw [inv.2.2.2.2.2.2.2]; rfl
+  have marked : RepMarksM before k ⟨rows, smIn :: smOut :: saved⟩ ctr := by
+    simpa only [shape] using marks
+  have idle {i : Nat} {sm : SavedMark} {mk : Model.Mark}
+      (physical : g.marks[i]? = some sm) (model : k.marks[i]? = some mk)
+      (noView : mk.view = none) : sm.cp.views.current = none := by
+    have answer := (rep.marks.markViews i sm mk physical model).1
+    rw [noView] at answer
+    cases hc : sm.cp.views.current
+    · rfl
+    · rw [hc] at answer
+      cases answer
+  have hIdleIn : smIn.cp.views.current = none :=
+    idle (i := 0) (by rw [shape]; rfl) (by rw [stack]; rfl) (show inMark.view = none from inv.2.2.1)
+  have hIdleOut : smOut.cp.views.current = none :=
+    idle (i := 1) (by rw [shape]; rfl) (by rw [stack]; rfl) (show outMark.view = none from inv.2.2.1)
+  have truncate {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+      {used rest : Cursor pureSignature} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used rest (r,s')) :
+      BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used ([] : Cursor pureSignature) (r, s') := by
+    simpa only [BodyRun, List.append_nil] using run.truncate
+  have sourceIn := rollback_body_packed_src packed marked stack hIdleIn localFlat
+    (by simpa only [List.append_nil] using inReplies) (truncate (innerToken.symm ▸ inRun))
+  have owner : before.transaction = some smIn.cp.owner := by
+    rw [marked.transaction]
+    rfl
+  have rInOk := rollback_returns_ok_of_tx owner sourceIn
+  subst rIn
+  have sourceOut := rollback_body_packed_src_after_one packed marked stack hIdleIn hIdleOut
+    localFlat sourceIn (by simpa only [List.append_nil] using outReplies) (truncate (outerToken.symm ▸ outRun))
+  unfold parse.artifact.Input.rollback_module_artifact
+  rw [← innerToken, sourceIn, bind_ok]
+  exact outerToken ▸ sourceOut
+
+private theorem import_rollback_refused_step
+    {before opened replayed out : parse.Input}
+    {k₀ k : Model.KM} {g₀ g : RepGhost} {ctr₀ ctr : Nat}
+    {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
+    {smIn smOut : SavedMark} {rows : U32 → Option env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {bytes : List UInt8} {hash : Model.Digest}
+    (prior : RepM before k₀ g₀ ctr₀) (quot : QuotEqNameM6 k₀)
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (shape : g.marks = smIn :: smOut :: g₀.marks.map EnterViewProof.clearMarkDeps)
+    (innerToken : smIn.cp = mcp.module) (outerToken : smOut.cp = mcp.publication)
+    (savedGrow : ArenasExtend before smOut.inpC) (savedRows : smOut.rowsC = g₀.rows)
+    (owner : replayed.transaction = opened.transaction)
+    (packed : RepPacked replayed rows) (marks : RepMarksM replayed k { g with rows } ctr)
+    (caches : RepCachesFailed replayed)
+    (undo : parse.artifact.Input.rollback_module_artifact replayed mcp = .ok (r, out)) :
+    let g' := { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps }
+    r = .Ok () ∧ ArenasExtend before out ∧ QuotEqNameM6 k₀.flushed ∧
+      Model.KM.Step blake3M6 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
+      RepM out k₀.flushed g' ctr₀ := by
+  obtain ⟨done, growth, restored⟩ :=
+    restore_open_import inv rep shape innerToken outerToken savedGrow savedRows owner packed marks caches undo
+  refine ⟨done, growth, ?_, .importModuleRefusedAfter inv.2.1 inv.2.2.2.2.2.2.1,
+    import_retained_counter prior restored rfl⟩
+  intro e found row contains q fam eqName kind
+  obtain ⟨before, member, rfl⟩ := List.mem_map.mp found
+  exact quot before member row contains q fam eqName kind
+
+private theorem import_refused_inner_commit
+    {before opened replayed mid out : parse.Input}
+    {k₀ k : Model.KM} {g₀ g : RepGhost} {ctr₀ ctr : Nat}
+    {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
+    {smIn smOut : SavedMark} {rows : U32 → Option env.Decl}
+    {err : error_ast.Error error.Diagnostic}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {bytes : List UInt8} {hash : Model.Digest}
+    {o : Option InputId} {closeUsed closeRest undoUsed undoRest : Cursor pureSignature}
+    {closeStart closeEnd undoEnd : ReplyState}
+    (prior : RepM before k₀ g₀ ctr₀) (quot : QuotEqNameM6 k₀)
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (shape : g.marks = smIn :: smOut :: g₀.marks.map EnterViewProof.clearMarkDeps)
+    (innerToken : smIn.cp = mcp.module) (outerToken : smOut.cp = mcp.publication)
+    (savedGrow : ArenasExtend before smOut.inpC) (savedRows : smOut.rowsC = g₀.rows)
+    (packed : RepPacked replayed rows) (marks : RepMarksM replayed k { g with rows } ctr)
+    (caches : RepCachesFailed replayed) (localFlat : replayed.views.«local».flat = none)
+    (healthy : replayed.transaction_failed = false) (empty : replayed.jobs.val = [])
+    (complete : replayed.clique = none)
+    (close : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed mcp.module)
+      closeUsed closeRest (.Err err, mid))
+    (closeReplies : SimpleReplies pureSessionProgram.closures o closeStart closeUsed closeEnd)
+    (undo : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback mid mcp.publication)
+      undoUsed undoRest (r, out))
+    (undoReplies : SimpleReplies pureSessionProgram.closures o closeEnd undoUsed undoEnd) :
+    let g' := { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps }
+    r = .Ok () ∧ ArenasExtend before out ∧ QuotEqNameM6 k₀.flushed ∧
+      Model.KM.Step blake3M6 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
+      RepM out k₀.flushed g' ctr₀ := by
+  have owner : replayed.transaction = some mcp.module.owner := by
+    rw [marks.transaction]
+    change (g.marks.head?).map (fun m => m.cp.owner) = _
+    rw [shape]
+    simp [innerToken]
+  have tx : replayed.transaction = opened.transaction := by
+    rw [owner, rep.marks.transaction, shape]
+    simp [innerToken]
+  obtain ⟨_, _, _, _, _, undoInner, innerReplies⟩ :=
+    artifact_commit_refusal_rollback owner healthy empty complete closeReplies close
+  have undoBoth := import_rollback_pair_source inv rep shape innerToken outerToken packed marks localFlat
+    (SimpleReplies.allLegal innerReplies) (SimpleReplies.allLegal undoReplies) undoInner undo
+  exact import_rollback_refused_step prior quot inv rep shape innerToken outerToken savedGrow savedRows
+    tx packed marks caches undoBoth
+
+end
 
 
 section
@@ -447,49 +869,6 @@ private theorem open_module_artifact_ok_guards
           subst hbUnF
           exact ⟨hnf, hcur, hbUn⟩
 
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
-`import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
-`open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
-`RefsInstalled` and `Realized` at the post-import state. Artifact replay performs no
-`builtins::validate` check except on the partial-block recheck (`artifact/decls.rs:704-718, 742`),
-so reserved-name safety (`Model.isReservedName`) for the realized entries is supplied by the
-producer's `SectionOf` and `KM.Inv` alongside the decoded declaration identities. -/
-theorem import_realizes
-    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
-    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
-    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧
-      k.toK.FlushOK ∧
-      Model.RefsInstalled k.flushed M σ ∧
-      Model.Realized k.flushed M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      ArenasExtend s s' ∧
-      g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
-      (∀ installed : List Model.MEntry,
-        Model.Realized k.flushed M σ ν installed →
-        σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
-        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
-          r.unsafeFlag = false ∧ r.partialFlag = false) →
-        RepM s'
-          { k.flushed with
-            entries := k.flushed.entries ++ installed
-            artifacts := (M.index, k.flushed.entries.length + installed.length,
-              ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-                M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
-          g' ctr) := by
-  sorry
-
 /-- The decoded reader rows determine the renamed writer entries and their
 declaration identities and reserved-name safety. -/
 private theorem certified_import_entries
@@ -592,6 +971,621 @@ private theorem import_resolved_matches {s : parse.Input} {k : Model.KM}
     refine ⟨model, atModel, dn, dh, ?_, dt, ?_⟩
     · exact dh.symm.trans (congrArg digestOfArray hash)
     · exact dt.symm.trans ((congrArg digestOfArray toolchain).trans arg.toolchainEq)
+
+section
+open Layered.Check.ModuleCodec ModuleWire
+
+private theorem import_close_writer_display {s : parse.Input} {k : Model.KM}
+    {M : Model.ModuleArg} {rows : U32 → Option env.Decl} {new : List Model.MEntry}
+    (moduleEntries : k.entries.filter (·.owner == some M.index) = new)
+    (noCopy : ∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) :
+    WriterFixedCopyDisplay s k M.index rows := by
+  intro key raw nm _ _ owned fn fixed copied
+  obtain ⟨entry, found, owner⟩ := Option.bind_eq_some_iff.mp owned
+  have installed : entry ∈ k.entries.filter (·.owner == some M.index) :=
+    List.mem_filter.mpr ⟨List.mem_of_find?_eq_some found, by simp [owner]⟩
+  have inNew : entry ∈ new := moduleEntries ▸ installed
+  have selected : entry.rows.any (fun row => row.name == nm) = true :=
+    List.find?_some (p := fun e : Model.MEntry => e.rows.any (fun row => row.name == nm)) found
+  obtain ⟨row, inRows, rowName⟩ := List.any_eq_true.mp selected
+  have equal : row.name = nm := by simpa using rowName
+  exact False.elim (noCopy entry inNew row inRows fn fixed (equal.symm ▸ copied))
+
+private theorem import_artifact_wire_handles {s : parse.Input} {k : Model.KM}
+    {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name}
+    {new : List Model.MEntry} {keys : List U32}
+    (realized : Model.Realized k M σ ν new)
+    (len : keys.length = (new.flatMap (·.wireRows)).length)
+    (handles : ∀ i h, keys[i]? = some h → DenotesName s h (ν i)) :
+    List.Forall₂ (fun h (r : Model.Row) => DenotesName s h r.name)
+      keys (new.flatMap (·.wireRows)) := by
+  rw [List.forall₂_iff_get]
+  refine ⟨len, ?_⟩
+  intro i left right
+  have wireOrder := realized.2.2.2.2.2.1
+  have inside : i < σ.rowCount := by
+    rwa [wireOrder, Model.ASection.inst_length] at right
+  have rowAt := Model.ASection.inst_getElem? σ ν (Model.depRowOf k σ) i inside
+  rw [← wireOrder, List.getElem?_eq_getElem right] at rowAt
+  have rowEq := Option.some.inj rowAt
+  have handle := handles i _ (List.getElem?_eq_getElem left)
+  change DenotesName s (getElem keys i left) (getElem (new.flatMap Model.MEntry.wireRows) i right).name
+  rw [rowEq]
+  exact handle
+
+private theorem import_close_artifact_tables
+    {replayed closed : parse.Input} {replayRows closedRows : U32 → Option env.Decl}
+    {rows : parse.artifact.arena.Rows} {wireRows : List Model.Row}
+    (prior : RepPacked replayed replayRows) (post : RepPacked closed closedRows)
+    (growth : ArenasExtend replayed closed)
+    (ordered : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name)
+      rows.declarations.val wireRows)
+    (declKeys : ∀ h ∈ rows.declarations.val, h.val < arenaLen replayed.env.names)
+    (names : ∀ h ∈ rows.names.val, h.val < arenaLen replayed.env.names)
+    (levels : LocalUniversesOK replayed.t.u.levels rows) :
+    List.Forall₂ (fun h (row : Model.Row) => DenotesName closed h row.name)
+      rows.declarations.val wireRows ∧
+    (∀ h ∈ rows.declarations.val, h.val < arenaLen closed.env.names) ∧
+    (∀ h ∈ rows.names.val, h.val < arenaLen closed.env.names) ∧
+    LocalUniversesOK closed.t.u.levels rows := by
+  have nameBound := arenaLen_le_of_extends prior.keys.keys.tables.1 post.keys.keys.tables.1 growth.2.2.2.2.1
+  refine ⟨ordered.imp (fun _ _ denoted => denoted.mono growth),
+    fun h mem => (declKeys h mem).trans_le nameBound,
+    fun h mem => (names h mem).trans_le nameBound, levels.1, ?_⟩
+  intro i h flag atLevel atFlag
+  exact (levels.2 i h flag atLevel atFlag).mono growth.2.2.2.1 prior.terms.phys.levels post.terms.phys.levels
+
+private theorem import_artifact_level_evidence {s : parse.Input} {rows : parse.artifact.arena.Rows}
+    (levels : LocalUniversesOK s.t.u.levels rows) :
+    (∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels) ∧
+    (∀ (i : Nat) (h : U32) (flag : Bool), rows.levels.val[i]? = some h → rows.level_parameters.val[i]? = some flag →
+      flag = false → Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) h) := by
+  refine ⟨?_, ?_⟩
+  · intro h mem
+    obtain ⟨i, atLevel⟩ := List.mem_iff_getElem?.mp mem
+    have inFlags : i < rows.level_parameters.val.length :=
+      levels.1 ▸ (List.getElem?_eq_some_iff.mp atLevel).1
+    exact (levels.2 i h _ atLevel (List.getElem?_eq_getElem inFlags)).1
+  · intro i h _ atLevel atFlag rfl
+    exact (levels.2 i h false atLevel atFlag).2 rfl
+
+private theorem import_replay_no_fixed_copy {opened after : parse.Input}
+    {k₀ k : Model.KM} {M : Model.ModuleArg} {rows : U32 → Option env.Decl}
+    (prior : RepViews opened k rows) (openInv : OpenImportInv k₀ k M)
+    (growth : ArenasExtend opened after)
+    (oldRoute : ∀ disp actual nm, DenotesName after disp nm → nm ∈ Model.fixedNames →
+      lookupModU32 after.views.copy_of actual = .ok (some disp) →
+      lookupModU32 opened.views.copy_of actual = .ok (some disp)) :
+    ∀ disp actual nm, lookupModU32 after.views.copy_of actual = .ok (some disp) →
+      actual ≠ disp → DenotesName after disp nm → nm ∈ fixedSupportNames → False := by
+  have fixedSubset : ∀ nm ∈ fixedSupportNames, nm ∈ Model.fixedNames := by decide
+  intro disp actual nm route distinct named fixed
+  have old := oldRoute disp actual nm named (fixedSubset nm fixed) route
+  obtain ⟨_, _, _, originalName, _, known, _⟩ := prior.displayRouting.1 actual disp old
+  have same := DenotesName.functional (known.mono growth) named
+  subst originalName
+  obtain ⟨v, name, active, _, owned⟩ := prior.fixedSupportCopyOwner disp actual nm old distinct known fixed
+  have current : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
+    rw [openInv.2.2.2.2.2.2.2]
+  cases Option.some.inj (active.symm.trans current)
+  exact openInv.owner_ne name owned
+
+private theorem import_replay_root_eq_candidates {before replayed : parse.Input}
+    {k : Model.KM} {oldRows newRows : U32 → Option env.Decl} {installed : List U32}
+    (prior : RepViews before k oldRows) (table : EnvRows before.env oldRows)
+    (root : replayed.root = before.root) (growth : ArenasExtend before replayed)
+    (origins : ∀ h d, newRows h = some d → oldRows h = some d ∨ h ∈ installed)
+    (kept : ∀ disp key d, oldRows key = some d →
+      QuotientCandidate before disp key → QuotientCandidate replayed disp key)
+    (fresh : ∀ key ∈ installed, DenotesName replayed key `Eq → QuotientCandidate replayed key key)
+    (oldRoute : ∀ disp key, DenotesName replayed disp `Eq →
+      lookupModU32 replayed.views.copy_of key = .ok (some disp) →
+      lookupModU32 before.views.copy_of key = .ok (some disp)) :
+    replayed.root = true → ∀ disp key, DenotesName replayed disp `Eq →
+      (newRows key).isSome →
+      (key = disp ∨ lookupModU32 replayed.views.copy_of key = .ok (some disp)) →
+      QuotientCandidate replayed disp key := by
+  intro isRoot disp key named present routed
+  have wasRoot := root.symm.trans isRoot
+  rcases routed with rfl | viaCopy
+  · obtain ⟨d, row⟩ := Option.isSome_iff_exists.mp present
+    rcases origins key d row with original | added
+    · obtain ⟨r, _, denoted⟩ := prior.effectiveBackward key d original
+      have beforeName := (table.names key d original) ▸ denoted.name
+      have nameEq := DenotesName.functional (beforeName.mono growth) named
+      exact kept key key d original (prior.rootEqCandidates wasRoot key key
+        (nameEq ▸ beforeName) (by simp [original]) (.inl rfl))
+    · exact fresh key added named
+  · have route := oldRoute disp key named viaCopy
+    obtain ⟨d, original⟩ := Option.isSome_iff_exists.mp (prior.copyOfInstalled key disp route)
+    obtain ⟨_, _, _, nm, _, beforeName, _⟩ := prior.displayRouting.1 key disp route
+    have nameEq := DenotesName.functional (beforeName.mono growth) named
+    exact kept disp key d original (prior.rootEqCandidates wasRoot disp key
+      (nameEq ▸ beforeName) (by simp [original]) (.inr route))
+
+private theorem transport_import_eq_candidates {replayed closed : parse.Input}
+    {beforeRows closedRows : U32 → Option env.Decl}
+    (sameRoot : closed.root = replayed.root)
+    (arenasBack : ArenasExtend closed replayed)
+    (sameDomain : ∀ key, (closedRows key).isSome ↔ (beforeRows key).isSome)
+    (copyOf : ∀ key, lookupModU32 closed.views.copy_of key = lookupModU32 replayed.views.copy_of key)
+    (copies : ∀ key, lookupCopiesMap closed.views.copies key = lookupCopiesMap replayed.views.copies key)
+    (candidate : replayed.root = true → ∀ disp key,
+      DenotesName replayed disp `Eq → (beforeRows key).isSome →
+      (key = disp ∨ lookupModU32 replayed.views.copy_of key = .ok (some disp)) →
+      QuotientCandidate replayed disp key) :
+    closed.root = true → ∀ disp key,
+      DenotesName closed disp `Eq → (closedRows key).isSome →
+      (key = disp ∨ lookupModU32 closed.views.copy_of key = .ok (some disp)) →
+      QuotientCandidate closed disp key := by
+  intro root disp key named installed routed
+  have kept := candidate (sameRoot.symm.trans root) disp key (named.mono arenasBack)
+    ((sameDomain key).mp installed) (by rwa [← copyOf])
+  change (key = disp ∧ ∀ cs, lookupCopiesMap replayed.views.copies disp ≠ .ok (some cs)) ∨
+    (∃ cs, lookupCopiesMap replayed.views.copies disp = .ok (some cs) ∧ key ∈ cs.val) at kept
+  change (key = disp ∧ ∀ cs, lookupCopiesMap closed.views.copies disp ≠ .ok (some cs)) ∨
+    (∃ cs, lookupCopiesMap closed.views.copies disp = .ok (some cs) ∧ key ∈ cs.val)
+  rwa [copies]
+
+open Leap.Refinement.Models (vec_index_val)
+
+private theorem ArtifactRegistrationTrace.fixed_frame
+    {dir : parse.artifact.decls.Directory} {before after : parse.views.ModuleViews}
+    {writes : List (Usize × U32 × U32)} {ord : U32}
+    {final : parse.Input} {rows : parse.artifact.arena.Rows}
+    (steps : ArtifactRegistrationTrace dir writes before after)
+    (active : before.current = some ord)
+    (layout : ∀ i key disp, (i, key, disp) ∈ writes → rows.declarations.val[i.val]? = some key)
+    (fixed : DirectoryFixedDisplays final dir rows) :
+    (∀ disp actual nm, DenotesName final disp nm → nm ∈ Model.fixedNames →
+      lookupModU32 after.copy_of actual = .ok (some disp) →
+      lookupModU32 before.copy_of actual = .ok (some disp)) ∧
+    (∀ disp key nm, DenotesName final disp nm → nm ∈ Model.fixedNames →
+      QuotientCandidate { final with views := before } disp key →
+      QuotientCandidate { final with views := after } disp key) ∧
+    (∀ i key display nm, (i, key, display) ∈ writes →
+      DenotesName final key nm → nm ∈ Model.fixedNames →
+      QuotientCandidate { final with views := after } key key) := by
+  induction steps with
+  | nil => exact ⟨fun _ _ _ _ _ h => h, fun _ _ _ _ _ h => h, by simp⟩
+  | @cons i key display rest before middle after ev changed displayAt wrote tail ih =>
+    have current : middle.current = before.current :=
+      congrArg (fun (fields : _ × Option U32 × _ × _) => fields.2.1) (register_view_fields wrote).1
+    have readKey := layout i key display List.mem_cons_self
+    obtain ⟨displayBound, displayRead⟩ := vec_index_val displayAt
+    have readDisplay : dir.display.val[i.val]? = some display :=
+      List.getElem?_eq_some_iff.mpr ⟨displayBound, displayRead.symm⟩
+    obtain ⟨keyNm, dispNm, namedKey, namedDisplay, agree⟩ := fixed i.val key display readKey readDisplay
+    obtain ⟨oldRoutes, keepTail, addTail⟩ := ih (current.trans active)
+      (fun i k d mem => layout i k d (List.mem_cons_of_mem _ mem))
+    obtain ⟨added, kept⟩ := register_fixed_quotient_candidates
+      (s := { final with views := before, env := ev }) (out := { final with views := middle })
+      active wrote rfl
+    refine ⟨?_, ?_, ?_⟩
+    · intro disp actual nm named hfixed outRoute
+      have route := oldRoutes disp actual nm named hfixed outRoute
+      rw [register_copy_lookup active wrote actual] at route
+      by_cases copied : actual = key ∧ key ≠ display
+      · rw [ite_eq_left copied] at route
+        have same := Option.some.inj (Result.ok_injective route)
+        subst disp
+        have nameEq := DenotesName.functional namedDisplay named
+        exact False.elim (copied.2 (agree (.inr (nameEq.symm ▸ hfixed))))
+      · rwa [ite_eq_right copied] at route
+    · intro disp h nm named fixedName existing
+      apply keepTail disp h nm named fixedName
+      apply kept disp h ?_ existing
+      intro same
+      subst disp
+      have nameEq := DenotesName.functional namedDisplay named
+      exact agree (.inr (nameEq.symm ▸ fixedName))
+    · intro j h disp nm mem named fixedName
+      rcases List.mem_cons.mp mem with same | inTail
+      · cases same
+        have nameEq := DenotesName.functional namedKey named
+        have equal := agree (.inl (nameEq.symm ▸ fixedName))
+        exact keepTail key key nm named fixedName (by simpa only [← equal] using added)
+      · exact addTail j h disp nm inTail named fixedName
+
+private theorem PayloadBlocksRead.registration_directory_indices
+    {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
+    {rows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
+    {index block : Usize} {input out : parse.Input}
+    {reader tail : parse.artifact.wire.Reader} {declarations : List (List env.Decl)}
+    (payload : PayloadBlocksRead imports needs rows dir index block input reader declarations out tail)
+    (bound : index.val + declarations.flatten.length ≤ Usize.max)
+    {prior : U32 → Option env.Decl} (beforeRows : EnvRows input.env prior)
+    (distinct : (declarations.flatten.map (·.name)).Nodup) :
+    ∃ writes, writes.map (fun (_, key, _) => key) = declarations.flatten.map env.Decl.name ∧
+      ArtifactRegistrationTrace dir writes input.views out.views ∧
+      ∀ (j : Nat) (i : Usize) (key display : U32), writes[j]? = some (i, key, display) →
+        i.val = index.val + j := by
+  induction payload generalizing prior with
+  | nil => exact ⟨[], rfl, .nil, by simp⟩
+  | @cons index block input reader group size ordinal decoded after complete
+      next middle rest out tail groupAt sizeAt numbered memberCount read decodedAt publication call following ih =>
+    simp only [List.flatten_cons, List.length_append] at bound
+    have nextPos := Leap.Refinement.Models.usize_wrapping_add_val index size (by omega)
+    have restBound : (index.wrapping_add size).val + rest.flatten.length ≤ Usize.max := by omega
+    have parts : (decoded.map (·.name) ++ rest.flatten.map (·.name)).Nodup := by
+      simpa only [List.flatten_cons, List.map_append] using distinct
+    obtain ⟨headDistinct, tailDistinct, _⟩ := List.nodup_append.mp parts
+    have fits : index.val + complete.val.length ≤ Usize.max := by rw [decodedAt]; omega
+    obtain ⟨headWrites, headKeys, headTrace, headOffsets⟩ :=
+      block_publication_registration_trace fits publication fun operands check envEq =>
+        (rechecked_registration_rows beforeRows operands check envEq).2.1
+    have published := (block_publication_calls publication).2
+    have afterRows := (published.rows_frame beforeRows (by simpa only [decodedAt] using headDistinct)).1
+    obtain ⟨tailWrites, tailKeys, tailTrace, tailOffsets⟩ := ih restBound afterRows tailDistinct
+    have headLength : headWrites.length = decoded.length := by
+      have same := congrArg List.length headKeys
+      simpa only [List.length_map, decodedAt] using same
+    refine ⟨headWrites ++ tailWrites, ?_, headTrace.append tailTrace, ?_⟩
+    · simp only [List.map_append, headKeys, decodedAt, tailKeys, List.flatten_cons]
+    · intro j i key display atPosition
+      by_cases inside : j < headWrites.length
+      · rw [List.getElem?_append_left inside] at atPosition
+        exact headOffsets j i key display atPosition
+      · have tailPosition : headWrites.length ≤ j := Nat.le_of_not_gt inside
+        rw [List.getElem?_append_right tailPosition] at atPosition
+        have atTail := tailOffsets _ i key display atPosition
+        omega
+
+private theorem replay_fixed_registration_frame
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {prior : U32 → Option env.Decl} {ord : U32}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (table : EnvRows opened.env prior)
+    (active : call.afterTerms.views.current = some ord)
+    (fixed : DirectoryFixedDisplays replayed call.directory rows) :
+    (∀ disp actual nm, DenotesName replayed disp nm → nm ∈ Model.fixedNames →
+      lookupModU32 replayed.views.copy_of actual = .ok (some disp) →
+      lookupModU32 call.afterTerms.views.copy_of actual = .ok (some disp)) ∧
+    (∀ disp key nm, DenotesName replayed disp nm → nm ∈ Model.fixedNames →
+      QuotientCandidate call.afterTerms disp key → QuotientCandidate replayed disp key) ∧
+    (∀ key ∈ rows.declarations.val, ∀ nm, DenotesName replayed key nm → nm ∈ Model.fixedNames →
+      QuotientCandidate replayed key key) := by
+  obtain ⟨blocks, payload, order⟩ := call.payload_order
+  obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
+  have count := congrArg List.length order
+  simp only [List.length_map] at count
+  have bounds : (0#usize : Usize).val + blocks.flatten.length ≤ Usize.max := by
+    simpa only [count, show (0#usize : Usize).val = 0 from rfl, Nat.zero_add] using rows.declarations.property
+  obtain ⟨writes, keys, trace, offsets⟩ := PayloadBlocksRead.registration_directory_indices payload bounds
+    (table.kept prepared.1.1) (by rwa [order])
+  have keysAt : writes.map (fun (_, key, _) => key) = rows.declarations.val := keys.trans order
+  have layout i key disp (mem : (i, key, disp) ∈ writes) :
+      rows.declarations.val[i.val]? = some key := by
+    obtain ⟨j, atWrite⟩ := List.mem_iff_getElem?.mp mem
+    have jEq : i.val = j := by
+      simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.zero_add] using offsets j i key disp atWrite
+    rw [jEq, ← keysAt, List.getElem?_map, atWrite, Option.map_some]
+  obtain ⟨routes, existing, fresh⟩ := ArtifactRegistrationTrace.fixed_frame (final := replayed) trace active layout fixed
+  refine ⟨routes, existing, ?_⟩
+  intro key found nm named fixedName
+  rw [← keysAt] at found
+  obtain ⟨⟨idx, actual, display⟩, mem, rfl⟩ := List.mem_map.mp found
+  exact fresh idx actual display nm mem named fixedName
+
+private theorem import_pack_matches
+    {before output : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
+    {bytes : Slice U8} {hash : Array U8 32#usize}
+    {tag : parse.artifact.manifest.Provenance}
+    {iid : InputId} {rs : ReplyState}
+    {k kClosed : Model.KM} {gClosed : RepGhost} {ctr : Nat}
+    {σ : Model.ASection} {ν : Nat → Model.Name} {installed : List Model.MEntry}
+    {replayRows : U32 → Option env.Decl}
+    (run : ImportSuccessRun before output arg bytes hash tag iid rs)
+    (moduleArg : DenotesModuleArg before arg M)
+    (rep : RepMPrePublish run.closed kClosed M gClosed ctr)
+    (prior : RepPacked run.replayed replayRows)
+    (growth : ArenasExtend run.replayed run.closed)
+    (direct : run.imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
+    (moduleEntries : kClosed.entries.filter (·.owner == some M.index) = installed)
+    (realized : Model.Realized k M σ ν installed)
+    (length : run.rows.declarations.val.length = (installed.flatMap (·.wireRows)).length)
+    (handles : ∀ i h, run.rows.declarations.val[i]? = some h → DenotesName run.replayed h (ν i))
+    (declKeys : ∀ h ∈ run.rows.declarations.val, h.val < arenaLen run.replayed.env.names)
+    (names : ∀ h ∈ run.rows.names.val, h.val < arenaLen run.replayed.env.names)
+    (levels : LocalUniversesOK run.replayed.t.u.levels run.rows) :
+    InstalledArtifactMatches run.closed
+      { «name» := run.ownedName, hash, toolchain := arg.toolchain,
+        provenance := tag, direct := run.imports.direct, rows := run.packed }
+      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+        Model.rowNamesOf installed⟩ := by
+  have ordered := import_artifact_wire_handles realized length handles
+  obtain ⟨wireOrder, declBounds, nameBounds, closedLevels⟩ :=
+    import_close_artifact_tables prior rep.packed growth ordered declKeys names levels
+  obtain ⟨levelBounds, levelClosed⟩ := import_artifact_level_evidence (s := run.closed) closedLevels
+  have packed := installedRows_from_owned_twin_src rep.views.copyMapsUnpacked.2 run.pack
+  have checked := installedRows_from_owned_matches (direct := run.imports.direct) (rawHash := hash)
+    rep moduleArg.nameEq moduleArg.toolchainEq run.ownName direct packed
+    (by rwa [moduleEntries]) declBounds nameBounds levelBounds levelClosed
+  simpa only [moduleEntries] using checked
+
+private theorem import_manifest_at_payload
+    {s : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
+    {k : Model.KM} {imports : parse.artifact.ResolvedImports} {bytes : Slice U8}
+    {start payload : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    (model : DenotesModuleArg s arg M)
+    (resolved : List.Forall₂
+      (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
+        ∃ installed, k.artifactOf imp.1 = some installed ∧
+          strToUTF8? art.«name» = some installed.name ∧
+          digestOfArray art.hash = installed.hash ∧ installed.hash = imp.2 ∧
+          digestOfArray art.toolchain = installed.toolchain ∧ installed.toolchain = M.toolchain)
+      imports.modules.val M.imports)
+    (reader : parse.artifact.wire.Reader.new bytes = .ok start)
+    (manifest : parse.artifact.manifest.read start arg imports.modules.deref = .ok (.Ok tag, payload)) :
+    ∃ header : ModuleWire.Manifest,
+      ModuleWire.readManifestPrefix (bytesOfU8List bytes.val) =
+        some (header, bytesOfU8List payload.remaining.val) ∧
+      header.name = M.name ∧ header.toolchain = M.toolchain ∧
+      provenanceOfRaw tag = Model.decodeProvenance header.tag ∧
+      List.Forall₂
+        (fun (imp : Model.ModIdx × Model.Digest) (pair : String × Model.Digest) =>
+          ∃ installed, k.artifactOf imp.1 = some installed ∧
+            installed.name = pair.1 ∧ installed.hash = pair.2 ∧ installed.hash = imp.2 ∧
+            installed.toolchain = M.toolchain)
+        M.imports header.direct := by
+  obtain ⟨header, parsed, storedName, storedToolchain, storedTag, _, direct⟩ := read_manifest_fields manifest
+  have startEq : start = { remaining := bytes } := (Result.ok_injective reader).symm
+  have modelName := Option.some.inj (storedName.symm.trans model.nameEq)
+  have modelToolchain : header.toolchain = M.toolchain := by
+    refine (Vector.toArray_inj.mp ?_).trans model.toolchainEq
+    exact storedToolchain
+  have modelTag : provenanceOfRaw tag = Model.decodeProvenance header.tag := by
+    rw [storedTag]
+    cases tag <;> rfl
+  refine ⟨header, ?_, modelName, modelToolchain, modelTag, ?_⟩
+  · rw [startEq] at parsed
+    exact parsed
+  · have readable : List.Forall₂
+        (fun (art : parse.artifact.Installed) (pair : String × Model.Digest) =>
+          strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+        imports.modules.val header.direct := by
+      simp only [alloc.vec.Vec.deref, Slice.from_val] at direct
+      exact direct.imp fun art pair ⟨nm, hash⟩ =>
+        ⟨by simpa only [alloc.sync.Arc.as_ref] using nm, by
+          apply Vector.toArray_inj.mp
+          simpa only [digestOfArray, alloc.sync.Arc.as_ref] using hash.symm⟩
+    obtain ⟨resolvedLen, modelAt⟩ := List.forall₂_iff_get.mp resolved.flip
+    obtain ⟨directLen, rawAt⟩ := List.forall₂_iff_get.mp readable
+    apply List.forall₂_iff_get.mpr
+    refine ⟨resolvedLen.trans directLen, ?_⟩
+    intro i atImport atDirect
+    have atRaw : i < imports.modules.val.length := resolvedLen ▸ atImport
+    obtain ⟨installed, found, nm, hash, digest, _, tool⟩ := modelAt i atImport atRaw
+    obtain ⟨rawName, rawHash⟩ := rawAt i atRaw atDirect
+    exact ⟨installed, found, Option.some.inj (nm.symm.trans rawName),
+      hash.symm.trans rawHash, digest, tool⟩
+
+private def ReadsSuffix {α : Type} (f : ModuleWire.Field α) : Prop :=
+  ∀ input value rest, f input = some (value, rest) → rest <:+ input
+
+private theorem suffix_pure {α : Type} (a : α) : ReadsSuffix (pure a : ModuleWire.Field α) := by
+  intro input value rest read
+  cases Option.some.inj read
+  exact ⟨[], rfl⟩
+
+private theorem suffix_bind {α β : Type} {f : ModuleWire.Field α} {g : α → ModuleWire.Field β}
+    (first : ReadsSuffix f) (next : ∀ a, ReadsSuffix (g a)) :
+    ReadsSuffix (f >>= g) := by
+  intro input value rest read
+  change ((f input).bind fun pair => g pair.1 pair.2) = some (value, rest) at read
+  obtain ⟨⟨a, mid⟩, head, tail⟩ := Option.bind_eq_some_iff.mp read
+  exact (next a mid value rest tail).trans (first input a mid head)
+
+private theorem suffix_guard (P : Prop) [Decidable P] :
+    ReadsSuffix (guard P : ModuleWire.Field Unit) := by
+  by_cases allowed : P
+  · simpa only [guard, allowed, ite_true] using suffix_pure ()
+  · intro input value rest read
+    simp [guard, allowed] at read
+    cases read
+
+private theorem suffix_takeBytes (n : Nat) : ReadsSuffix (takeBytes n) := by
+  intro input value rest read
+  unfold takeBytes at read
+  split at read
+  · cases Option.some.inj read
+    exact ⟨input.take n, List.take_append_drop n input⟩
+  · cases read
+
+private theorem suffix_readU32 : ReadsSuffix readU32 := by
+  intro input value rest read
+  unfold readU32 at read
+  obtain ⟨⟨bytes, tail⟩, first, final⟩ := Option.bind_eq_some_iff.mp read
+  have kept := suffix_takeBytes 4 input bytes tail first
+  cases Option.some.inj final
+  exact kept
+
+private theorem suffix_readCount (minWidth : Nat) : ReadsSuffix (readCount minWidth) := by
+  intro input value rest read
+  unfold readCount at read
+  obtain ⟨⟨n, tail⟩, first, final⟩ := Option.bind_eq_some_iff.mp read
+  simp only [guard] at final
+  split at final
+  · have kept := suffix_readU32 input n tail first
+    cases Option.some.inj final
+    exact kept
+  · cases final
+
+private theorem suffix_readText : ReadsSuffix readText := by
+  unfold readText
+  apply suffix_bind (suffix_readCount 1)
+  intro n
+  apply suffix_bind (suffix_takeBytes n)
+  intro bytes
+  split
+  · exact suffix_pure _
+  · intro _ _ _ absent
+    cases absent
+
+private theorem suffix_readByte : ReadsSuffix readByte := by
+  intro input value rest read
+  cases input with
+  | nil => cases read
+  | cons first tail =>
+    have kept : tail <:+ first :: tail := ⟨[first], rfl⟩
+    cases Option.some.inj read
+    exact kept
+
+private theorem suffix_readDigest : ReadsSuffix readDigest := by
+  intro input value rest read
+  unfold readDigest at read
+  split at read
+  · cases Option.some.inj read
+    exact ⟨input.take 32, List.take_append_drop 32 input⟩
+  · cases read
+
+private theorem suffix_readMany {α : Type} {f : ModuleWire.Field α} (keeps : ReadsSuffix f) :
+    ∀ n, ReadsSuffix (readMany n f) := by
+  intro n
+  induction n with
+  | zero => exact suffix_pure _
+  | succ n ih =>
+    unfold readMany
+    apply suffix_bind keeps
+    intro x
+    exact suffix_bind ih (fun xs => suffix_pure (x :: xs))
+
+private theorem suffix_readVec {α : Type} {f : ModuleWire.Field α} (keeps : ReadsSuffix f) (width : Nat) :
+    ReadsSuffix (readVec width f) :=
+  suffix_bind (suffix_readCount width) (suffix_readMany keeps)
+
+private theorem suffix_provenance : ReadsSuffix readProvenance := by
+  unfold readProvenance
+  apply suffix_bind suffix_readByte
+  intro k
+  split <;> first | exact suffix_pure _ | (intro _ _ _ absent; cases absent)
+
+private theorem suffix_dependency : ReadsSuffix readDependency := by
+  unfold readDependency
+  apply suffix_bind suffix_readText
+  intro text
+  exact suffix_bind suffix_readDigest (fun digest => suffix_pure (text, digest))
+
+private theorem manifest_prefix_suffix : ReadsSuffix readManifestPrefix := by
+  unfold readManifestPrefix
+  apply suffix_bind (suffix_takeBytes 19)
+  intro magic
+  apply suffix_bind (suffix_guard _)
+  intro _
+  apply suffix_bind suffix_readU32
+  intro version
+  apply suffix_bind (suffix_guard (version = 2))
+  intro _
+  apply suffix_bind suffix_readDigest
+  intro toolchain
+  apply suffix_bind suffix_provenance
+  intro tag
+  apply suffix_bind suffix_readText
+  intro displayed
+  apply suffix_bind (suffix_readVec suffix_dependency 36)
+  intro direct
+  exact suffix_pure _
+
+private theorem replay_manifest_input {k₀ k : Model.KM} {M : Model.ModuleArg}
+    {σ : Model.ASection} {hd : ModuleWire.Manifest} {bytes payload : List UInt8}
+    {prov : parse.artifact.manifest.Provenance}
+    (opened : OpenImportInv k₀ k M)
+    (encoding : Model.Encodes σ bytes)
+    (parsed : ModuleWire.readManifestPrefix bytes = some (hd, payload))
+    (nameEq : hd.name = M.name) (toolchain : hd.toolchain = M.toolchain)
+    (tag : provenanceOfRaw prov = Model.decodeProvenance hd.tag)
+    (direct : List.Forall₂
+      (fun imp pair => ∃ art, k₀.artifactOf imp.1 = some art ∧
+        art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧ art.toolchain = M.toolchain)
+      M.imports hd.direct) :
+    ∃ wirePrefix, bytes = wirePrefix ++ payload ∧ provenanceOfRaw prov = σ.provenance ∧
+      ∃ hd,
+        ModuleWire.readManifestPrefix (wirePrefix ++ payload) = some (hd, payload) ∧
+        hd.name = M.name ∧ hd.toolchain = M.toolchain ∧
+        List.Forall₂
+          (fun imp pair => ∃ art, k.artifactOf imp.1 = some art ∧
+            art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧ art.toolchain = M.toolchain)
+          M.imports hd.direct := by
+  obtain ⟨wirePrefix, bytesEq⟩ := manifest_prefix_suffix _ _ _ parsed
+  have provenance : σ.provenance = Model.decodeProvenance hd.tag := by
+    obtain ⟨records, read, decoded⟩ := Option.bind_eq_some_iff.mp encoding
+    have sameTag : records.manifest.tag = hd.tag := by
+      unfold ModuleWire.decodeSection at read
+      simp only [Bind.bind, parsed, Option.bind_some] at read
+      iterate 6 obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read
+      obtain ⟨_, _, remains⟩ := Option.bind_eq_some_iff.mp read
+      have same := Option.some.inj remains
+      cases same
+      rfl
+    unfold Model.decodeASection at decoded
+    iterate 4 obtain ⟨_, _, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj decoded
+    rw [sameTag]
+  refine ⟨wirePrefix, bytesEq.symm, tag.trans provenance.symm, hd, bytesEq.symm ▸ parsed, nameEq, toolchain, ?_⟩
+  rw [opened.2.2.2.2.2.2.2]
+  exact direct
+
+end
+
+/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
+`import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
+`open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
+`RefsInstalled` and `Realized` at the post-import state. Artifact replay performs no
+`builtins::validate` check except on the partial-block recheck (`artifact/decls.rs:704-718, 742`),
+so reserved-name safety (`Model.isReservedName`) for the realized entries is supplied by the
+producer's `SectionOf` and `KM.Inv` alongside the decoded declaration identities. -/
+theorem import_realizes
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
+    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hmod : DenotesModuleArg s rawMod M)
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
+    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
+    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
+      provenanceOfRaw prov = σ.provenance ∧
+      k.toK.FlushOK ∧
+      Model.RefsInstalled k.flushed M σ ∧
+      Model.Realized k.flushed M σ ν new ∧
+      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
+      ArenasExtend s s' ∧
+      g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
+      (∀ installed : List Model.MEntry,
+        Model.Realized k.flushed M σ ν installed →
+        σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
+        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+          r.unsafeFlag = false ∧ r.partialFlag = false) →
+        RepM s'
+          { k.flushed with
+            entries := k.flushed.entries ++ installed
+            artifacts := (M.index, k.flushed.entries.length + installed.length,
+              ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+                M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
+          g' ctr) := by
+  obtain ⟨run⟩ := import_success_run hq hrun
+  have resolvedAt := resolve_imports_twin_src (SimpleReplies.allLegal run.resolveReplies) run.resolve.truncate
+  have imports := import_resolved_matches hrep.views hmod resolvedAt
+  have counter : ctr = 0 ∨ ∃ v, (iid, v) ∈ run.openStart.draws ∧ ctr ≤ v.val :=
+    hctr.imp id fun ⟨v, present, lower⟩ => ⟨v, simpleReplies_draws_sub run.resolveReplies _ present, lower⟩
+  obtain ⟨openedModel, openedGhost, openedCtr, _, growOpen, openOk, _⟩ :=
+    open_module_artifact_checked hrep hinv hmod imports.1 counter run.openLegal run.openModule
+  obtain ⟨_, _, _, _, _, _, openedInv,
+    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _⟩, validMask, openedRep⟩ :=
+      openOk run.checkpoint rfl
+  obtain ⟨header, parsed, matchingName, matchingToolchain, tag, direct⟩ :=
+    import_manifest_at_payload hmod imports.2 run.initReader run.manifest
+  obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
+    replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
+  have encoded : Model.Encodes σ (wirePrefix ++ bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
+  sorry
 
 private abbrev ImportError := error_ast.Error error.Diagnostic
 
