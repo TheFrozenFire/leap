@@ -147,7 +147,8 @@ private partial def arenaPremise (type : Expr) : Bool :=
   else if type.isAppOfArity ``And 2 then
     arenaPremise (type.getArg! 0) && arenaPremise (type.getArg! 1)
   else
-    type.isAppOf `Leap.Refinement.Terms.ArenaWF || type.isAppOf `Leap.Refinement.Terms.FlatBaseOK
+    type.isAppOf `Leap.Refinement.Terms.ArenaWF || type.isAppOf `Leap.Refinement.Terms.FlatBaseOK ||
+      type.isAppOf `Leap.Refinement.Terms.TermStoreWF
 
 private def proofShape (env : Environment) (type : Expr) :
     MetaM (Array Name × Array Name × Bool) :=
