@@ -1083,6 +1083,8 @@ derive_verdicts_frame Kernel.inductive.recursor_rules_preserve_types_loop
 derive_verdicts_frame Kernel.inductive.recursor_rules_preserve_types
 derive_verdicts_frame Kernel.inductive.ind_app
 derive_verdicts_frame Kernel.check.Checker.checked_local
+derive_verdicts_frame Kernel.inductive.param_locals_loop
+derive_verdicts_frame Kernel.inductive.param_locals
 derive_verdicts_frame Kernel.inductive.recursive_argument_loop
 derive_verdicts_frame Kernel.inductive.recursive_argument
 derive_verdicts_frame Kernel.inductive.expose_head
@@ -1141,6 +1143,15 @@ end EngineVerdictProof
 namespace Layered.Check
 
 open Aeneas Aeneas.Std Result Kernel EngineVerdictProof
+
+/-- Opening parameter locals keeps the checker store's verdict payload and key. -/
+theorem param_locals_verdict_fields {ck ck' : check.Checker} {ty : U32} {count : Usize}
+    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
+    (run : inductive.param_locals ck ty count = .ok (r, ck')) :
+    ck'.en.s.native = ck.en.s.native ∧ ck'.en.s.verdict_known = ck.en.s.verdict_known := by
+  have kept : verdictFields ck'.en.s = verdictFields ck.en.s :=
+    (inductive.param_locals.verdicts_kept ck ty count (r, ck') run).2
+  exact ⟨congrArg Prod.fst kept, congrArg Prod.snd kept⟩
 
 theorem check_formers_and_domains_verdict_fields {ck ck' : check.Checker}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize}
