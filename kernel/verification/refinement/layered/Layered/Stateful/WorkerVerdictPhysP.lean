@@ -18,8 +18,8 @@ and `ErrorPhysOK` + entry-conditioned error-storage UTF-8 across `take_failure`,
 native-stop branch, every iteration of `nbe.diagnostic.exception` (including `ty_value`,
 `quote`, `export_level`, `instantiate_levels`, `subst_many`, `exact_vars`, `lookup`,
 `binder_failure`, and `source_binder`), and both `error.ErrorDiagnostic.attach` sites,
-parameterized over HostRef's signed `EngineQuoteWorkerPhysRunSpec` and
-`EngineTyValueWorkerPhysRunSpec` (frame §4.1, plan §4 row 4).
+calling HostRef's `engine_quote_worker_phys_runP` and `engine_ty_value_worker_phys_runP`
+directly (frame §4.1, plan §4 row 4, 67025527ef).
 -/
 
 set_option autoImplicit false
@@ -194,7 +194,6 @@ private theorem WorkerVerdictPost.withTerms {rows : U32 → Option env.Decl} {en
 private theorem applyQuoteSpec {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {v : nbe.V} {res : core.result.Result U32 nbe.Fail}
     {q rest : Cursor pureSignature}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.nbe.Engine.quote en v).eval
@@ -207,13 +206,13 @@ private theorem applyQuoteSpec {own : Option InputId} {rows : U32 → Option env
     fun r hr => hleg r (List.mem_append_left _ hr)
   have hlegRest : AllReplies (LegalReply pureClosures own) rest :=
     fun r hr => hleg r (List.mem_append_right _ hr)
-  obtain ⟨hpost, hstrs, hbound⟩ := hQuote hwf hp hlegUsed (body_truncate _ hrun)
+  obtain ⟨hpost, hstrs, hbound⟩ :=
+    engine_quote_worker_phys_runP (rows := rows) hwf hp hlegUsed (body_truncate _ hrun)
   exact ⟨⟨hpost, hstrs⟩, hbound, hlegRest⟩
 
 private theorem applyTyValueSpec {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {ty : nbe.Ty} {res : core.result.Result nbe.V nbe.Fail}
     {q rest : Cursor pureSignature}
-    (hTyValue : EngineTyValueWorkerPhysRunSpec)
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.nbe.Engine.ty_value en ty).eval
@@ -224,7 +223,8 @@ private theorem applyTyValueSpec {own : Option InputId} {rows : U32 → Option e
     fun r hr => hleg r (List.mem_append_left _ hr)
   have hlegRest : AllReplies (LegalReply pureClosures own) rest :=
     fun r hr => hleg r (List.mem_append_right _ hr)
-  obtain ⟨hpost, htEq, _⟩ := hTyValue hwf hp hlegUsed (body_truncate _ hrun)
+  obtain ⟨hpost, htEq, _⟩ :=
+    engine_ty_value_worker_phys_runP (rows := rows) hwf hp hlegUsed (body_truncate _ hrun)
   exact ⟨⟨hpost, by rw [htEq]⟩, hlegRest⟩
 
 /-! ### 2. Exact `scope.strs` preservation for non-`Str` node writes, `instantiate_levels`, and `subst_many` -/
@@ -1398,7 +1398,6 @@ private theorem DiagnosticExprLoopPhysPost.prepend {rows : U32 → Option env.De
   | inr p => exact ⟨h1.trans h2.1, h2.2⟩
 
 private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
     {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)}
     {en : nbe.Engine} {envId e len : U32} {vars : alloc.vec.Vec U32} {mentioned : Usize}
     {values : alloc.vec.Vec U32} {sn : Slice scope_backend.PackedNode}
@@ -1517,7 +1516,7 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
             exact ⟨legal, hpL, fun _ h => by cases h⟩
           | Ok val =>
             obtain ⟨⟨quoted, en'⟩, afterQ, quoteRun, inspect⟩ := bind_body_ok inspect
-            obtain ⟨hpQ, hbQ, legalQ⟩ := applyQuoteSpec (rows := rows) hQuote hpL.wf hpL.phys legal quoteRun
+            obtain ⟨hpQ, hbQ, legalQ⟩ := applyQuoteSpec (rows := rows) hpL.wf hpL.phys legal quoteRun
             obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
             cases quoted with
             | Ok v =>
@@ -1577,7 +1576,6 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
       exact ⟨hNext.prepend hp1, hRest⟩
 
 private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
     {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Fail}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
@@ -1609,7 +1607,7 @@ private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 �
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨loopOut, afterLoop, loopRun, run⟩ := body_bind_ok run
-    obtain ⟨hLoop, legalLoop⟩ := workerDiagnosticExprLoop_physP (rows := rows) hQuote
+    obtain ⟨hLoop, legalLoop⟩ := workerDiagnosticExprLoop_physP (rows := rows)
       hp1.wf hp1.phys (ht1.symm ▸ he) (by simp [alloc.vec.Vec.with_capacity]) legal1 loopRun
     obtain ⟨done, rfl⟩ := body_lift_ok run
     cases loopOut with
@@ -1621,7 +1619,6 @@ private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 �
       exact ⟨hp1.trans hLoop.1, hLoop.2, legalLoop⟩
 
 private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
     {en en' : nbe.Engine} {de : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Fail}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
@@ -1636,14 +1633,14 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
   rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_term.eq_body] at run
   cases de with
   | Value v =>
-    obtain ⟨hp1, hb1, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal run
+    obtain ⟨hp1, hb1, legal1⟩ := applyQuoteSpec (rows := rows) hwf hp legal run
     exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, hb1, legal1⟩
   | Source envId e =>
-    obtain ⟨hp1, hb1, legal1⟩ := workerDiagnosticExpr_physP (rows := rows) hQuote hwf hp hde legal run
+    obtain ⟨hp1, hb1, legal1⟩ := workerDiagnosticExpr_physP (rows := rows) hwf hp hde legal run
     exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, hb1, legal1⟩
   | Application fn arg =>
     obtain ⟨⟨r1, en1⟩, q1, qRun1, run⟩ := body_bind_ok run
-    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal qRun1
+    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hwf hp legal qRun1
     cases r1 with
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1651,7 +1648,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok f =>
       obtain ⟨⟨r2, en2⟩, q2, qRun2, run⟩ := body_bind_ok run
-      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 qRun2
+      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hp1.wf hp1.phys legal1 qRun2
       cases r2 with
       | Err _ =>
         obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1666,7 +1663,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
         exact ⟨hpAll.core, fun _ hW => hpAll.1.2.1 hW, (fun _ h => by cases h; exact hb3), legal3⟩
   | Projection v ctorName idx =>
     obtain ⟨⟨r1, en1⟩, q1, qRun1, run⟩ := body_bind_ok run
-    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal qRun1
+    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hwf hp legal qRun1
     cases r1 with
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1760,8 +1757,6 @@ private def BinderTermsIn (it : alloc.vec.into_iter.IntoIter
   ∀ b ∈ it.val, ∀ e, b.2.2 = some e → e.val < termLen t.scope
 
 private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
-    (hTyValue : EngineTyValueWorkerPhysRunSpec)
     {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind} {r : DiagnosticResult}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
@@ -1778,7 +1773,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
   cases kind with
   | Mismatch m =>
     obtain ⟨⟨r1, en1⟩, q1, run1, run⟩ := body_bind_ok run
-    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal run1
+    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hwf hp legal run1
     cases r1 with
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1786,7 +1781,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
-      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 run2
+      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hp1.wf hp1.phys legal1 run2
       have hp12 := hp1.trans hp2
       cases r2 with
       | Err _ =>
@@ -1795,7 +1790,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
         exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW, (fun _ h => by cases h), legal2⟩
       | Ok _ =>
         obtain ⟨⟨r3, en3⟩, q3, run3, run⟩ := body_bind_ok run
-        obtain ⟨hp3, legal3⟩ := applyTyValueSpec (rows := rows) hTyValue hp2.wf hp2.phys legal2 run3
+        obtain ⟨hp3, legal3⟩ := applyTyValueSpec (rows := rows) hp2.wf hp2.phys legal2 run3
         have hp13 := hp12.trans hp3
         cases r3 with
         | Err _ =>
@@ -1804,7 +1799,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
           exact ⟨hp13.core, fun _ hW => hp13.1.2.1 hW, (fun _ h => by cases h), legal3⟩
         | Ok _ =>
           obtain ⟨⟨r4, en4⟩, q4, run4, run⟩ := body_bind_ok run
-          obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hQuote hp3.wf hp3.phys legal3 run4
+          obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hp3.wf hp3.phys legal3 run4
           have hp14 := hp13.trans hp4
           cases r4 with
           | Err _ =>
@@ -1820,7 +1815,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
             obtain ⟨_, cut5⟩ := body_prefix _ _ prefixRun
             have legal5 := allReplies_suffix (cut5 ▸ legal4)
             obtain ⟨⟨r5, en5⟩, q6, exprRun, run⟩ := body_bind_ok run
-            obtain ⟨hp5, _, legal6⟩ := workerDiagnosticExpr_physP (rows := rows) hQuote
+            obtain ⟨hp5, _, legal6⟩ := workerDiagnosticExpr_physP (rows := rows)
               hp4.wf hp4.phys hbound legal5 exprRun
             have hp15 := hp14.trans hp5
             obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1836,7 +1831,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
                 fun _ h => core.result.Result.Ok.inj h ▸ hno, legal6⟩
   | FunExpected de err | InvalidProj de err =>
     obtain ⟨⟨r1, en1⟩, q1, termRun, run⟩ := body_bind_ok run
-    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hQuote hwf hp
+    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hwf hp
       hkindExpr.1 legal termRun
     obtain ⟨done, rfl⟩ := body_lift_ok run
     cases r1 with
@@ -1849,7 +1844,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       exact ⟨hc1, hW1, fun _ h => core.result.Result.Ok.inj h ▸ replaceExceptionNoStorage herr, legal1⟩
   | TypeExpected de =>
     obtain ⟨⟨r1, en1⟩, q1, termRun, run⟩ := body_bind_ok run
-    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hQuote hwf hp
+    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hwf hp
       hkindExpr legal termRun
     obtain ⟨done, rfl⟩ := body_lift_ok run
     cases r1 with
@@ -1863,7 +1858,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       exact ⟨hc1, hW1, fun _ h => core.result.Result.Ok.inj h ▸ hno, legal1⟩
   | ExprTypeMismatch _ _ | LetTypeMismatch _ _ _ =>
     obtain ⟨⟨r1, en1⟩, q1, run1, run⟩ := body_bind_ok run
-    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal run1
+    obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hwf hp legal run1
     cases r1 with
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1871,7 +1866,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
-      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 run2
+      obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hp1.wf hp1.phys legal1 run2
       have hp12 := hp1.trans hp2
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases r2 with
@@ -1886,7 +1881,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
           fun _ h => core.result.Result.Ok.inj h ▸ hno, legal2⟩
   | AppTypeMismatch de g1 g2 =>
     obtain ⟨⟨r1, en1⟩, q1, termRun, run⟩ := body_bind_ok run
-    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hQuote hwf hp
+    obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hwf hp
       hkindExpr legal termRun
     cases r1 with
     | Err _ =>
@@ -1895,7 +1890,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       exact ⟨hc1, hW1, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
-      obtain ⟨hp2, legal2⟩ := applyTyValueSpec (rows := rows) hTyValue hc1.2.2.2.2.1 hc1.1 legal1 run2
+      obtain ⟨hp2, legal2⟩ := applyTyValueSpec (rows := rows) hc1.2.2.2.2.1 hc1.1 legal1 run2
       have hc12 := hc1.trans hp2.core
       have hW12 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
           WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en2 :=
@@ -1907,7 +1902,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
         exact ⟨hc12, hW12, (fun _ h => by cases h), legal2⟩
       | Ok _ =>
         obtain ⟨⟨r3, en3⟩, q3, run3, run⟩ := body_bind_ok run
-        obtain ⟨hp3, _, legal3⟩ := applyQuoteSpec (rows := rows) hQuote hp2.wf hp2.phys legal2 run3
+        obtain ⟨hp3, _, legal3⟩ := applyQuoteSpec (rows := rows) hp2.wf hp2.phys legal2 run3
         have hc13 := hc12.trans hp3.core
         have hW13 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
             WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en3 :=
@@ -1919,7 +1914,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
           exact ⟨hc13, hW13, (fun _ h => by cases h), legal3⟩
         | Ok _ =>
           obtain ⟨⟨r4, en4⟩, q4, run4, run⟩ := body_bind_ok run
-          obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hQuote hp3.wf hp3.phys legal3 run4
+          obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hp3.wf hp3.phys legal3 run4
           have hc14 := hc13.trans hp4.core
           have hW14 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
               WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en4 :=
@@ -1936,7 +1931,6 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
             exact ⟨hc14, hW14, fun _ h => core.result.Result.Ok.inj h ▸ hno, legal4⟩
 
 private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
     {ds saved : nbe.diagnostic.DiagnosticState}
     {e : env.Environment} {c : synthetic.Context}
     {sn : Slice scope_backend.PackedNode} {sx : Slice (Array U32 2#usize)} {sm : Slice env.DeclMeta}
@@ -1984,7 +1978,7 @@ private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 
         by_cases present : core.option.Option.is_some0Mut1T0 localCtx = true
         · replace step := (evalWith_dite_pos present).symm.trans step
           obtain ⟨⟨quoted, enQ⟩, afterQ, quoteRun, step⟩ := bind_body_ok step
-          obtain ⟨hpQ, _, legalQ⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal quoteRun
+          obtain ⟨hpQ, _, legalQ⟩ := applyQuoteSpec (rows := rows) hp1.wf hp1.phys legal quoteRun
           obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok step
           cases quoted with
           | Err _ =>
@@ -2026,8 +2020,6 @@ private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 
     exact ⟨hp2.trans hp3, hNo3, legalRest⟩
 
 private theorem workerException_physP {own : Option InputId} {rows : U32 → Option env.Decl}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
-    (hTyValue : EngineTyValueWorkerPhysRunSpec)
     {en en' : nbe.Engine} {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
@@ -2078,7 +2070,7 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
       obtain ⟨en1, hrestore1, step⟩ := bind_lift_ok step
       obtain ⟨hp1, ht1⟩ := restoreDiagnostic_workerPost (rows := rows) hwf hp hrestore1
       obtain ⟨⟨r1, en2⟩, afterBuild, buildRun, step⟩ := bind_body_ok step
-      obtain ⟨hc2, hW2, hNo2, legalBuild⟩ := workerBuildDiagnostic_physP (rows := rows) hQuote hTyValue
+      obtain ⟨hc2, hW2, hNo2, legalBuild⟩ := workerBuildDiagnostic_physP (rows := rows)
         hp1.wf hp1.phys (ht1.symm ▸ hfExpr.1) legal buildRun
       have hc12 := hp1.core.trans hc2
       have hW12 : FailureNamesOK (.Diagnostic pending) engine.env.names →
@@ -2091,7 +2083,7 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
       have hBinders : BinderTermsIn iter en2.t := fun b hb eSrc heSrc =>
         Nat.lt_of_lt_of_le (hfExpr.2 b (hiterEq ▸ hb) eSrc heSrc) (hc12.termLenLe hp)
       obtain ⟨⟨en3, r3⟩, afterBind, bindRun, step⟩ := bind_body_ok step
-      obtain ⟨hp3, hNo3, legalBind⟩ := workerExceptionBinders_physP (rows := rows) hQuote
+      obtain ⟨hp3, hNo3, legalBind⟩ := workerExceptionBinders_physP (rows := rows)
         hc2.2.2.2.2.1 hc2.1 hBinders hNo2 legalBuild bindRun
       have hc13 := hc12.trans hp3.core
       have hW13 : FailureNamesOK (.Diagnostic pending) engine.env.names →
@@ -2166,8 +2158,6 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
     {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}
     {r' : core.result.Result α (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
-    (hTyValue : EngineTyValueWorkerPhysRunSpec)
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (workerVerdictBody en r).eval (workerVerdictBody en r).entry q = .ok ((r', en'), rest)) :
@@ -2212,7 +2202,7 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
         (fun _ _ hs => by rw [hno] at hs; cases hs)⟩
     · replace run := (body_dite_neg hw).symm.trans run
       obtain ⟨⟨err, en2⟩, afterExc, excRun, run⟩ := body_bind_ok run
-      obtain ⟨hc2, hW2, hNo2, legalExc⟩ := workerException_physP (rows := rows) hQuote hTyValue
+      obtain ⟨hc2, hW2, hNo2, legalExc⟩ := workerException_physP (rows := rows)
         hp1.wf hp1.phys hfExpr legal excRun
       have hp12 : WorkerVerdictPost rows en en2 :=
         (hp1.core.trans hc2).toVerdictPost (fun hW => hW2 (hfNames hW) (hp1.1.2.1 hW))
@@ -2263,8 +2253,6 @@ theorem diagnostic_verdict_infer_phys_frameP
     {en en' : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail}
     {r' : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (hQuote : EngineQuoteWorkerPhysRunSpec)
-    (hTyValue : EngineTyValueWorkerPhysRunSpec)
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1 en r).eval
@@ -2279,6 +2267,6 @@ theorem diagnostic_verdict_infer_phys_frameP
         (TermStringsUtf8 en.t → ∀ storage, errorStorage err = some storage →
           TermStringsUtf8 storage.terms)) := by
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at run
-  exact diagnostic_verdict_phys_frameP hQuote hTyValue hwf hp legal run
+  exact diagnostic_verdict_phys_frameP hwf hp legal run
 
 end Layered.Stateful
