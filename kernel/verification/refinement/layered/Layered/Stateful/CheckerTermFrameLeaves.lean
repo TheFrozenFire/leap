@@ -11,7 +11,8 @@ import LeapRefinement.Host.Twin.Bodies.L014_0
 `CheckerTermFrame keeps` bundles the four terms-store writes used during readback and diagnostics
 (`node`, `level`, `instantiate_levels`, `subst_many`) together with reflexivity on unchanged stores
 and transitivity. Each lemma below turns a *generated* worker run of one store write into its source
-equation (through the corresponding `_src` transfer) and hands that equation to the frame.
+equation (through the corresponding `_src` transfer) and hands that equation to the frame; the
+heartbeat, `charge_probe` and `ty_value (.Value _)` leaves need no store write at all.
 
 The two substitution leaves inherit the `HintBasesUnpacked` premise of their transfers and are named
 `..._unpackedHints` to keep that restriction visible: they do not cover an arbitrary
@@ -84,5 +85,33 @@ theorem terms_subst_many_frame_unpackedHints
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (out, rest)) :
     keeps t out.2 :=
   laws.substMany (Leap.Host.Transfer.term.Terms.subst_many_src terms hints legal run)
+
+/-! ### 2. Steps that leave the terms untouched -/
+
+/-- A returning generated run of `nbe.Engine.heartbeat` keeps the frame: it moves only the budget
+and the failure slot. -/
+theorem heartbeat_frame {c : PureClosures} {o : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (laws : CheckerTermFrame keeps)
+    (legal : AllReplies (LegalReply c o) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.heartbeat en).eval
+      (Twin.Body.Kernel.nbe.Engine.heartbeat en).entry q = Result.ok ((r, en'), rest)) :
+    keeps en.t en'.t := by
+  obtain ⟨same, _⟩ := Layered.Nbe.heartbeat_specP legal (bodyAt_of run)
+  have ht : en'.t = en.t := by rw [same]
+  exact laws.sameStores (a := en.t) (b := en'.t) (by rw [ht]) (by rw [ht])
+
+/-- A returning generated run of `nbe.Engine.charge_probe` keeps the frame, with no recursion-mode
+guard: it moves only the budget, probe, aborted and failure slots. -/
+theorem charge_probe_frame {c : PureClosures} {o : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (laws : CheckerTermFrame keeps)
+    (legal : AllReplies (LegalReply c o) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.charge_probe en).eval
+      (Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = Result.ok ((r, en'), rest)) :
+    keeps en.t en'.t := by
+  obtain same := Layered.Nbe.charge_probe_specP legal (bodyAt_of run)
+  have ht : en'.t = en.t := by rw [same]
+  exact laws.sameStores (a := en.t) (b := en'.t) (by rw [ht]) (by rw [ht])
 
 end Layered.Stateful
