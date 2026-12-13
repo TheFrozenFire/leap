@@ -2206,7 +2206,11 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
       refine ⟨hneA, ?_⟩
       rcases hrest with ⟨h1, h2⟩ | ⟨par, suf, hpar, hdn, hneP, hdp, h1, h2⟩
       · exact .inl ⟨h1, by rw [hVis]; exact h2⟩
-      · exact .inr ⟨par, suf, hpar, hdn, hneP, hdp.mono hext, h1, by rw [hVis]; exact h2⟩ }
+      · exact .inr ⟨par, suf, hpar, hdn, hneP, hdp.mono hext, h1, by rw [hVis]; exact h2⟩
+    fixedSupportCopyOwner := fun disp actual nm hco hne hden hmem => by
+      obtain ⟨v, cn, hkv, hcn, hown⟩ := hviews.fixedSupportCopyOwner disp actual nm
+        (by rwa [hCofGet] at hco) hne (hden.mono hext') hmem
+      exact ⟨v, cn, hkv, hcn.mono hext, hown⟩ }
 
 private theorem repViews_same_marks {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     {mks : List Model.Mark} (h : RepViews s k rows) :
@@ -3563,7 +3567,11 @@ private theorem repViews_commit_open
       refine ⟨hneA, ?_⟩
       rcases hrest with ⟨h1, h2⟩ | ⟨par, suf, hpar, hdn, hneP, hdp, h1, h2⟩
       · exact .inl ⟨h1, by dsimp only; rw [HvisEq]; exact h2⟩
-      · exact .inr ⟨par, suf, hpar, hdn, hneP, hdp.mono hExt2, h1, by dsimp only; rw [HvisEq]; exact h2⟩ }
+      · exact .inr ⟨par, suf, hpar, hdn, hneP, hdp.mono hExt2, h1, by dsimp only; rw [HvisEq]; exact h2⟩
+    fixedSupportCopyOwner := fun disp actual nm hco hne hden hmem => by
+      obtain ⟨v, cn, hkv, hcn, hown⟩ := hv.fixedSupportCopyOwner disp actual nm
+        (by dsimp only at hco; rwa [hlookCopOf] at hco) hne (hden.mono hExt2Back) hmem
+      exact ⟨v, cn, hkv, hcn.mono hExt2, hown⟩ }
 
 private theorem repMarks_commit_open
     {sFl : parse.Input} {e5 : env.Environment} {im im1 im2 : parse.IndexMap}

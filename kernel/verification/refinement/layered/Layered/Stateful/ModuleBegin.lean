@@ -5821,7 +5821,8 @@ private theorem repViews_replace_ord {s : parse.Input} {k : Model.KM}
       exact ⟨hnc, dnPar, (hrel par dnPar).mpr hrf, heq⟩
     nativesValid := fun idx raw hnat =>
       hv.nativesValid idx raw (by simpa only [parse.views.Input.native_module_name] using hnat)
-    fixedSupportLocal := hv.fixedSupportLocal }
+    fixedSupportLocal := hv.fixedSupportLocal
+    fixedSupportCopyOwner := hv.fixedSupportCopyOwner }
 
 private theorem fingerprintsAgree_replace_ord (s : parse.Input)
     (ord' : storage.Map (alloc.sync.Arc Str) U32) :

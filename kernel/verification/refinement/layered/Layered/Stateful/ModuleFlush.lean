@@ -107,7 +107,9 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
     maskOwners := ?_
     fixedUnrelocated := ?_
     writerDisplay := ?_
-    declarationCounts := by simpa only [effectiveRows_flushed] using h.declarationCounts }
+    declarationCounts := by simpa only [effectiveRows_flushed] using h.declarationCounts
+    fixedSupportCopyOwner := fun disp actual nm hco hne hdn hmem => by
+      simpa only [Model.KM.ownerOf_flushed] using h.fixedSupportCopyOwner disp actual nm hco hne hdn hmem }
   · refine ⟨h.ownersMatch.1.trans (noUnowned_flushed k).symm, ?_⟩
     simpa only [Model.KM.ownerOf_flushed] using h.ownersMatch.2
   · refine ⟨h.viewMatch.1, h.viewMatch.2.1, ?_, ?_⟩

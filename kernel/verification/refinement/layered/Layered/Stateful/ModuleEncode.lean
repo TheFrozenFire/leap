@@ -3959,9 +3959,45 @@ private theorem forall₂_trans_local {α β γ : Type} {R : α → β → Prop}
     cases h₂ with
     | cons hd2 tl2 => exact .cons (h _ _ _ hd1 hd2) (ih tl2)
 
-/-- Writer helper W5 (strong form with `level_parameters` closedness): extends
-`artifact_encode_sim` with the `level_parameters` closedness invariant maintained by
-`Encoder.level_loop` and required by `InstalledArtifactMatches` on the encoded artifact rows. -/
+private theorem fixedSupportNames_subset_fixedNames :
+    ∀ nm ∈ fixedSupportNames, nm ∈ Model.fixedNames := by
+  decide
+
+private theorem memberWrites_relocation_ok {s : parse.Input}
+    {earlier index enc dir pay members final outDir outPay}
+    (hw : MemberWrites s earlier index enc dir pay members final outDir outPay) :
+    ∀ h ∈ members, ∃ disp,
+      parse.views.Input.committed_display_name s h = Result.ok disp ∧
+      parse.artifact.decls.check_relocation s disp h = Result.ok (.Ok ()) := by
+  induction hw with
+  | nil => intro _ hm; cases hm
+  | cons _ hsp hrel _ _ _ _ _ _ _ _ ih =>
+    intro h hm
+    rcases List.mem_cons.mp hm with rfl | hrest
+    · exact ⟨_, hsp, hrel⟩
+    · exact ih h hrest
+
+private theorem blockWrites_relocation_ok {H : Type} {inst : parse.artifact.SectionHasher H}
+    {s : parse.Input} {rawMod : parse.artifact.Module} {hasher : H}
+    {enc dir pay known addrs blks final outDir outPay outAddrs}
+    (hw : BlockWrites inst s rawMod hasher enc dir pay known addrs blks final outDir outPay outAddrs) :
+    ∀ h ∈ blks.flatMap (·.val), ∃ disp,
+      parse.views.Input.committed_display_name s h = Result.ok disp ∧
+      parse.artifact.decls.check_relocation s disp h = Result.ok (.Ok ()) := by
+  induction hw with
+  | nil => intro _ hm; cases hm
+  | cons _ hwr _ _ ih =>
+    intro h hm
+    rcases List.mem_append.mp (by simpa only [List.flatMap_cons] using hm) with h1 | h2
+    · obtain ⟨_, _, _, hmemW⟩ := write_block_members hwr
+      exact memberWrites_relocation_ok hmemW h
+        (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using h1)
+    · exact ih h h2
+
+/-- Writer helper W5 (strong form with `level_parameters` closedness and fixed-support
+relocation exclusion): extends `artifact_encode_sim` with the `level_parameters` closedness
+invariant maintained by `Encoder.level_loop` and the per-declaration `check_relocation`
+exclusion of relocated fixed-support display names on encoded declarations. -/
 theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHasher H}
     {blake3 : List UInt8 → Model.Digest}
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -4014,7 +4050,13 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
       (∀ (i : Nat) (h : U32) (poly : Bool),
         rows.levels.val[i]? = some h →
         rows.level_parameters.val[i]? = some poly →
-        poly = false → Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) h) := by
+        poly = false → Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) h) ∧
+      (∀ (actual disp : U32) (nm : Model.Name),
+        actual ∈ rows.declarations.val →
+        lookupModU32 s.views.copy_of actual = .ok (some disp) →
+        DenotesName s disp nm →
+        nm ∈ fixedSupportNames →
+        actual = disp) := by
   let ownEntries := k.entries.filter (·.owner == some M.index)
   let ownRows := ownEntries.flatMap (·.wireRows)
   let ownFn : Nat → Model.Name := fun i => (ownRows[i]?.map (·.name)).getD .anonymous
@@ -4415,8 +4457,22 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     rw [congrArg (·.levels.val) hRowsEq] at hl
     rw [congrArg (·.level_parameters.val) hRowsEq] at hp
     simpa only [hFinalInS] using hFinalLC hInitLC i h poly hl hp hf
+  have hNoFixedReloc : ∀ (actual disp : U32) (nm : Model.Name),
+      actual ∈ rows.declarations.val →
+      lookupModU32 s.views.copy_of actual = .ok (some disp) →
+      DenotesName s disp nm →
+      nm ∈ fixedSupportNames →
+      actual = disp := by
+    intro actual disp nm hmem hco hdn hfs
+    obtain ⟨disp', hdisp', hrel'⟩ := blockWrites_relocation_ok hBlkWrites actual (hRowOrder0 ▸ hmem)
+    obtain ⟨o, ho, hgetD⟩ := committed_display_name_eq hdisp'
+    have hoEq : o = some disp := Result.ok_injective (ho.symm.trans hco)
+    subst hoEq
+    have hdispEq : disp' = disp := hgetD.symm
+    subst hdispEq
+    exact import_check_relocation_sim hrep.packed hdn hrel' (fixedSupportNames_subset_fixedNames nm hfs)
   exact ⟨σ, hSectionOf, hEncodes, hBlake3, hNoCopyAll, hOwnForall, hAddrsLen, hDeclsLt, hNamesLt,
-    hLevelsLt, hRowsParamLen, hRowsParamClosed⟩
+    hLevelsLt, hRowsParamLen, hRowsParamClosed, hNoFixedReloc⟩
 
 /-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
 `encoder_tables_self_only`, `write_block_encodes`, and `encoder_terms_self_only` into a
@@ -4471,7 +4527,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
       (∀ h ∈ rows.declarations.val, h.val < arenaLen s.env.names) ∧
       (∀ h ∈ rows.names.val, h.val < arenaLen s.env.names) ∧
       (∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels) := by
-  obtain ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9, _, _⟩ :=
+  obtain ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9, _, _, _⟩ :=
     artifact_encode_sim_strong hrep hinv hquot hidx hname htool hnat hview himps hblks hrecSuf hboot hhash hcall
   exact ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
 

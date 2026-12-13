@@ -1677,8 +1677,9 @@ private theorem repPacked_commit_close
 
 /-- Extra post-inner-commit view facts retained by `commit_module_inner_for_encode_sim_strong` so
 `commit_encodes_guarded` can rebuild full `RepM` on the published state without losing fields that
-`RepViewsPrePublish` omits. -/
-private structure InnerCommitPostExtra (s s' : parse.Input) (k' : Model.KM) (g' : RepGhost) : Prop where
+/-- Auxiliary post-inner-commit invariants preserved by `commit_module_inner_for_encode_sim_strong`
+and consumed by `commit_outer_publication_sim` to rebuild `RepViews` on the closed view. -/
+structure InnerCommitPostExtra (s s' : parse.Input) (k' : Model.KM) (g' : RepGhost) : Prop where
   rootViewEq : s'.root_view = s.root_view
   jobsEmpty : s'.jobs.val = []
   dirImportsEmpty : s'.views.direct_imports.val = []
@@ -1732,11 +1733,146 @@ private theorem repViews_same_marks_failed {s : parse.Input} {k : Model.KM} {row
     RepViews s { k with marks := mks, failed := fl } rows :=
   { h with rootEq := h.rootEq }
 
-private theorem repViewsPrePublish_commit_close
+/-- View-layer inputs consumed by the shared physical close proof `repViewsPrePublish_commit_close_core`.
+Omits `viewMatch`, `installed_blocks`, `rootQuotEqTether`, `rootEqCandidates`, and `fixedSupportLocal`,
+so both the writer (from `RepViews`) and the importer (on the real empty-block post-replay state)
+share one physical close proof. -/
+structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
+    (rows : U32 → Option env.Decl) : Prop where
+  rootEq : s.root = k.isRoot
+  nativesByIdx : ∀ idx : U32,
+    ∃ o, parse.views.Input.native_module_name s idx = .ok o ∧
+      o.bind strToUTF8? = k.nativeNameOf (UInt32.ofNat idx.val)
+  nativesValid : ∀ idx raw,
+    parse.views.Input.native_module_name s idx = .ok (some raw) → (strToUTF8? raw).isSome
+  nativesByName : ∀ (raw : Str) (nm : String), strToUTF8? raw = some nm →
+    ∃ o, parse.views.Input.native_module_index s raw = .ok o ∧
+      o.map (fun i => UInt32.ofNat i.val) = k.nativeIdxOf nm
+  artifactsMatch : ∀ idx : U32,
+    ∃ o, lookupArtifactMap s.views.artifacts idx = .ok o ∧
+      (o.isSome ↔ (k.artifactOf (UInt32.ofNat idx.val)).isSome) ∧
+      ∀ rawArt art, o = some rawArt → k.artifactOf (UInt32.ofNat idx.val) = some art →
+        InstalledArtifactMatches s rawArt art
+  registryMatch :
+    s.views.names.len = s.views.parents.len ∧
+    s.views.names.len = s.views.closures.len ∧
+    s.views.names.len = s.views.identities.len ∧
+    (∃ n, Layered.Session.mapLen s.views.artifacts = .ok n ∧ n.val = k.artifacts.length) ∧
+    (∃ n, Layered.Session.mapLen s.views.modules = .ok n ∧
+      n.val = k.artifacts.length + (if k.view.isSome then 1 else 0)) ∧
+    (∀ idx : U32,
+      (∃ ord, lookupModU32 s.views.modules idx = .ok (some ord)) ↔
+      ((k.artifactOf (UInt32.ofNat idx.val)).isSome ∨
+        ∃ v, k.view = some v ∧ v.module = UInt32.ofNat idx.val)) ∧
+    (∀ idx₁ idx₂ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      lookupModU32 s.views.modules idx₂ = .ok (some ord₂) →
+      (ord₁ = ord₂ → idx₁ = idx₂) ∧
+      (parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true ↔
+        UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val))) ∧
+    (∀ idx ord art,
+      lookupModU32 s.views.modules idx = .ok (some ord) →
+      k.artifactOf (UInt32.ofNat idx.val) = some art →
+      ∃ rawNm, storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+        s.views.names (UScalar.cast .Usize ord) = .ok (some rawNm) ∧
+        strToUTF8? rawNm = some art.name ∧
+        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord)) ∧
+    (∀ v nm idx ord,
+      k.view = some v → k.nativeNameOf v.module = some nm →
+      UInt32.ofNat idx.val = v.module →
+      lookupModU32 s.views.modules idx = .ok (some ord) →
+      ∃ rawNm, storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+        s.views.names (UScalar.cast .Usize ord) = .ok (some rawNm) ∧
+        strToUTF8? rawNm = some nm ∧
+        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord))
+  ownersMatch :
+    (parse.views.Input.has_unowned_declarations s = .ok false ↔ Model.NoUnowned k) ∧
+    (∀ h raw r, rows h = some raw → DenotesRow s raw r →
+      ∃ o, storage.packed.OwnerMap.owner s.views.owners h = .ok o ∧
+        (o = none → k.ownerOf r.name = none) ∧
+        (∀ ord, o = some ord →
+          ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+            k.ownerOf r.name = some (UInt32.ofNat idx.val)))
+  effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s raw r
+  effectiveBackward : ∀ h raw, rows h = some raw →
+    ∃ r ∈ k.effectiveRows, DenotesRow s raw r
+  maskedExact : List.Forall₂
+    (fun (raw : env.Decl) (m : Model.MaskedDef) =>
+      DenotesRow s raw m.original ∧
+      ∃ d', rows raw.«name» = some d' ∧ DenotesName s raw.«name» m.actualName ∧
+        d'.kind = .Axiom ∧ d'.unsafe_ = true ∧ raw.ty = d'.ty)
+    s.views.partial_definitions.val k.masked
+  maskedNodup : (s.views.partial_definitions.val.map (·.«name»)).Nodup
+  maskedDeclOK : ∀ d ∈ s.views.partial_definitions.val, MaskedDeclOK s d
+  maskOwners : ∀ m ∈ k.masked, k.ownerOf m.actualName ≠ some M.index
+  fixedUnrelocated : Model.FixedNamesUnrelocated k
+  writerDisplay : WriterFixedCopyDisplay s k M.index rows
+  viewsBases :
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
+    FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
+  copyOfFlatNone : s.views.copy_of.flat = none
+  nativeIndicesFlatNone : s.views.native_indices.flat = none
+  identitiesFlatOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities
+  closureSupport :
+    ∀ idx₁ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true →
+      ∃ idx₂ : U32, lookupModU32 s.views.modules idx₂ = .ok (some ord₂) ∧
+        UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val)
+  copyOfPlacement : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) →
+    c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names ∧
+    ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ ViewNamePlacement dn cn
+  copiesRouting : ∀ disp cs, lookupCopiesMap s.views.copies disp = .ok (some cs) →
+    ∀ c ∈ cs.val, c.val < arenaLen s.env.names ∧
+      (c = disp ∨ lookupModU32 s.views.copy_of c = .ok (some disp))
+  copyOfInstalled : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) → (rows c).isSome
+  quotientDisplay : ∀ h raw r qk fam eqName,
+    rows h = some raw → DenotesRow s raw r → r.kind = .quotient qk fam eqName → qk ≠ .type →
+    (DenotesName s h (Model.quotName qk) ∧ ∀ cs, lookupCopiesMap s.views.copies h ≠ .ok (some cs)) ∨
+      ∃ disp cs, DenotesName s disp (Model.quotName qk) ∧
+        lookupCopiesMap s.views.copies disp = .ok (some cs) ∧ h ∈ cs.val
+  quotientCopyOwners :
+    (∀ key cs, lookupCopiesMap s.views.copies key = .ok (some cs) →
+      key.val < arenaLen s.env.names ∧
+      ∃ dn, DenotesName s key dn ∧
+        (s.root = false → ∀ qk : Model.QuotKind, qk ≠ .type → dn = Model.quotName qk →
+          (rows key).isSome ∨ k.ownerOf `Quot ≠ none)) ∧
+    (s.root = false → ∀ disp actual qk,
+      lookupModU32 s.views.copy_of actual = .ok (some disp) →
+      actual ≠ disp → DenotesName s disp (Model.quotName qk) →
+      (rows disp).isSome ∨ (qk ≠ .type ∧ k.ownerOf `Quot ≠ none))
+  eqCopyIsEqName : ∀ c disp cn,
+    lookupModU32 s.views.copy_of c = .ok (some disp) →
+    DenotesName s disp `Eq → DenotesName s c cn → IsEqName cn
+  anonNotCopied : ∀ disp actual,
+    lookupModU32 s.views.copy_of actual = .ok (some disp) →
+    actual ≠ disp → ¬ DenotesName s disp .anonymous
+  repeatedFlatOK : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord s.views.repeated
+  copiesRepeated : ∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
+    ∃ idx : Nat, idx < s.views.repeated.len.val ∧
+      storage.Base.get U32.Insts.Leap_kernelStoragePageRecord s.views.repeated
+        ⟨BitVec.ofNat System.Platform.numBits idx⟩ = .ok (some d)
+  declarationCounts : ∃ nd no,
+    Layered.Session.mapLen s.env.decls = .ok nd ∧
+    storage.packed.OwnerMap.impl.len s.views.owners = .ok no ∧
+    nd.val = k.effectiveRows.length ∧ no.val ≤ nd.val
+  ownerSupport : ∀ h, rows h = none → s.views.owners.lookup_entry h = .ok none
+  copyRoutesDistinct : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) → c ≠ disp
+
+/-- Shared physical close proof for `commit_artifact_checkpoint` closing an active non-root
+module view: derives `RepViewsPrePublish` and `InnerCommitPostExtra` on the closed view without
+requiring `installed_blocks`, `viewMatch`, active root tether, or `KM.Inv`. Consumed by both the
+writer (`repViewsPrePublish_commit_close`) and the importer (`ModuleOpenImport`). -/
+theorem repViewsPrePublish_commit_close_core
     {sFl sOut : parse.Input} {kFl : Model.KM} {M : Model.ModuleArg}
     {v : Model.View} {mOut : Model.Mark} {ms : List Model.Mark}
-    {rows rows2 : U32 → Option env.Decl} {gMarks gMarks' : List SavedMark} {ctr : Nat}
-    (hrepFl : RepM sFl kFl ⟨rows, gMarks⟩ ctr) (hinvFl : Model.KM.Inv kFl)
+    {rows rows2 : U32 → Option env.Decl} {gMarks' : List SavedMark}
+    (hv : RepViewsCloseInput sFl kFl M rows)
+    (hrowNames : ∀ h raw, rows h = some raw → raw.«name» = h)
+    (hkeys : NameKeysOK sFl.env)
+    (hartNoneM : kFl.artifactOf M.index = none)
+    (hmaskedFind : ∀ m ∈ kFl.masked, ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original)
+    (hndAll : ((Model.allRows kFl.toK.entries).map (·.name)).Nodup)
     (hnative : kFl.nativeNameOf M.index = some M.name)
     (hview : kFl.view = some v ∧ v.module = M.index ∧ v.root = false ∧
       (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kFl M))
@@ -1778,25 +1914,11 @@ private theorem repViewsPrePublish_commit_close
     InnerCommitPostExtra sFl sOut k' ⟨rows2, gMarks'⟩ := by
   dsimp only
   let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
-  have hv := hrepFl.views
   obtain ⟨hkv, hvMod, hvRoot, hvClo⟩ := hview
   obtain ⟨hExtF, hExtB⟩ := arenasExtend_of_eq htEq hnamesEq hkeysEq
   have hincEq : ∀ o1 o2, parse.views.ModuleViews.includes sOut.views o1 o2 =
       parse.views.ModuleViews.includes sFl.views o1 o2 := fun o1 o2 => by
     unfold parse.views.ModuleViews.includes; rw [hviewsBase.2.1]
-  have hartNoneM : kFl.artifactOf M.index = none := by
-    cases ha : kFl.artifactOf M.index with
-    | none => rfl
-    | some art =>
-      have hvok := hinvFl.viewOK
-      rw [hkv] at hvok
-      unfold Model.KM.artifactOf at ha
-      cases hf : kFl.artifacts.find? (fun p => p.1 == M.index) with
-      | none => rw [hf] at ha; cases ha
-      | some p =>
-        have hmem := List.mem_of_find?_eq_some hf
-        have hp1 : p.1 = M.index := by simpa using List.find?_some hf
-        exact False.elim (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm))
   have hndPds : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup := hv.maskedNodup
   have hdomSame : ∀ h, (rows2 h).isSome ↔ (rows h).isSome := by
     rw [hrows2Def]
@@ -1805,7 +1927,6 @@ private theorem repViewsPrePublish_commit_close
     have hlt : i < kFl.masked.length := hv.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
     obtain ⟨_, d', hrow, _⟩ := forall₂_getElem? hv.maskedExact hi (List.getElem?_eq_getElem hlt)
     exact ⟨d', hrow⟩
-  have hrowNames : ∀ h raw, rows h = some raw → raw.«name» = h := hrepFl.packed.envRows.names
   -- Effective rows of `k'` (= `Model.allRows kFl.toK.entries`) correspond exactly to `rows2`!
   have hk'Eff : k'.effectiveRows = Model.allRows kFl.toK.entries := by
     simp only [k', Model.KM.effectiveRows, Model.KM.toK, Model.maskRow, List.any_nil, Bool.false_eq_true, ↓reduceIte]
@@ -1832,11 +1953,9 @@ private theorem repViewsPrePublish_commit_close
       let m := kFl.masked[i]'hlt
       have hmAt : kFl.masked[i]? = some m := List.getElem?_eq_getElem hlt
       obtain ⟨hdenD, _⟩ := forall₂_getElem? hv.maskedExact hi hmAt
-      have hvok := hinvFl.viewOK; rw [hkv] at hvok
-      obtain ⟨r, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m (List.getElem_mem hlt)
+      obtain ⟨r, hfind, hreq⟩ := hmaskedFind m (List.getElem_mem hlt)
       have hrMem : r ∈ Model.allRows kFl.toK.entries := by
         unfold Model.findRow at hfind
-        rw [List.take_length] at hfind
         exact List.mem_of_find?_eq_some hfind
       exact ⟨r, by rw [hk'Eff]; exact hrMem, (hreq ▸ hdenD).mono hExtF⟩
     · push_neg at hmem
@@ -1857,7 +1976,7 @@ private theorem repViewsPrePublish_commit_close
           rw [← hrMask]; unfold Model.maskRow; split <;> rfl
         have hdenRaw : DenotesName sFl h m.actualName := by
           rw [hnmEq, ← hrEffNm, ← hrawNm]; exact hdenEff.«name»
-        have heqH : d.«name» = h := DenotesName.inj hrepFl.packed.keys.keys hdenD hdenRaw
+        have heqH : d.«name» = h := DenotesName.inj hkeys hdenD hdenRaw
         exact hmem d (List.getElem_mem hlt) heqH
       have hmaskId : Model.maskRow kFl.masked r = r := by
         unfold Model.maskRow
@@ -1879,11 +1998,9 @@ private theorem repViewsPrePublish_commit_close
       let d := sFl.views.partial_definitions.val[i]'hlt
       have hdMem : d ∈ sFl.views.partial_definitions.val := List.getElem_mem hlt
       obtain ⟨hdenD, _, _, hdenNm, _⟩ := forall₂_getElem? hv.maskedExact (List.getElem?_eq_getElem hlt) hi
-      have hvok := hinvFl.viewOK; rw [hkv] at hvok
-      obtain ⟨r0, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m hm
-      rw [List.take_length] at hfind
+      obtain ⟨r0, hfind, hreq⟩ := hmaskedFind m hm
       have hfindR : Model.findRow kFl.toK.entries r.name = some r :=
-        findRow_of_mem_nodup (Model.KM.allRows_names_nodup hinvFl) hr
+        findRow_of_mem_nodup hndAll hr
       have hfindM : Model.findRow kFl.toK.entries m.actualName = some r := by
         rw [hnm]; exact hfindR
       have hrEq : r0 = r := Option.some.inj (hfind.symm.trans hfindM)
@@ -2033,17 +2150,16 @@ private theorem repViewsPrePublish_commit_close
         obtain ⟨_, _, _, hdenNm, _⟩ := forall₂_getElem? hv.maskedExact hi (List.getElem?_eq_getElem hlt)
         rw [heq] at hdenNm
         have hcnEq : m.actualName = cn := DenotesName.functional hdenNm (hden.mono hExtB)
-        have hneOwn := hv.maskOwners v hkv m (List.getElem_mem hlt)
-        rw [hcnEq, hvMod] at hneOwn
+        have hneOwn := hv.maskOwners m (List.getElem_mem hlt)
+        rw [hcnEq] at hneOwn
         exact hneOwn hown
       rw [hrows2Def, unmaskedRows_of_not_mem hout] at hr2
-      have hnatV : (kFl.nativeNameOf v.module).isSome := by rw [hvMod, hnative]; rfl
-      obtain ⟨disp, hcop, hdenD⟩ := hv.writerDisplay v hkv hnatV h d cn hr2 (hden.mono hExtB)
-        (by rw [hvMod]; exact hown) fn hfn hcopy
+      obtain ⟨disp, hcop, hdenD⟩ := hv.writerDisplay h d cn hr2 (hden.mono hExtB)
+        hown fn hfn hcopy
       exact ⟨disp, by rw [hlookCopOf]; exact hcop, hdenD.mono hExtF⟩
     viewsBases := ⟨by rw [hviewsBase.1]; exact hv.viewsBases.1, by rw [hviewsBase.2.1]; exact hv.viewsBases.2⟩
     localFlatNone := hlocFlat
-    copyMapsUnpacked := ⟨hmintFlat, hcopOfFlat.trans hv.copyMapsUnpacked.2⟩
+    copyMapsUnpacked := ⟨hmintFlat, hcopOfFlat.trans hv.copyOfFlatNone⟩
     nativeIndicesFlatNone := by rw [hviewsBase.2.2.2.2.2.1]; exact hv.nativeIndicesFlatNone
     identitiesFlatOK := by rw [hviewsBase.2.2.2.1]; exact hv.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 hinc => by
@@ -2052,7 +2168,7 @@ private theorem repViewsPrePublish_commit_close
       exact ⟨idx₂, by rw [hlookMod]; exact h2, (hcloAgree idx₁ idx₂).mp hclo⟩
     copyOfPlacement := fun c disp h => by
       rw [hlookCopOf] at h
-      obtain ⟨hc, hd, cn, dn, hcn, hdn, hp⟩ := hv.displayRouting.1 c disp h
+      obtain ⟨hc, hd, cn, dn, hcn, hdn, hp⟩ := hv.copyOfPlacement c disp h
       exact ⟨by rw [hnamesEq]; exact hc, by rw [hnamesEq]; exact hd, cn, dn, hcn.mono hExtF, hdn.mono hExtF, hp⟩
     copyOfInstalled := fun c disp h => by
       rw [hlookCopOf] at h
@@ -2071,7 +2187,7 @@ private theorem repViewsPrePublish_commit_close
     localEmpty := hlocEmpty
     copiesRouting := fun disp cs h c hc => by
       rw [hlookCop] at h
-      obtain ⟨hlt, hsrc⟩ := hv.displayRouting.2.2.2 disp cs h c hc
+      obtain ⟨hlt, hsrc⟩ := hv.copiesRouting disp cs h c hc
       exact ⟨by rw [hnamesEq]; exact hlt, hsrc.elim Or.inl (fun hco => Or.inr (by rw [hlookCopOf]; exact hco))⟩
     quotientDisplay := fun h raw r qk fam eqName hr2 hden hkind hne => by
       dsimp only at hr2
@@ -2104,16 +2220,16 @@ private theorem repViewsPrePublish_commit_close
         · exact Or.inr hown,
       fun hr disp actual qk hco hne hdn => by
         rw [hlookCopOf] at hco
-        rcases hv.quotientCopyOwners.2 (hrootEq ▸ hr) disp actual qk (Or.inr (Or.inr hco)) hne (hdn.mono hExtB) with
+        rcases hv.quotientCopyOwners.2 (hrootEq ▸ hr) disp actual qk hco hne (hdn.mono hExtB) with
           hdom | hown
         · exact Or.inl ((hdomSame disp).mpr hdom)
         · exact Or.inr hown⟩
     eqCopyIsEqName := fun c disp cn hco hdd hdc => by
       rw [hlookCopOf] at hco
-      exact hv.eqCopyIsEqName c disp cn (Or.inl hco) (hdd.mono hExtB) (hdc.mono hExtB)
+      exact hv.eqCopyIsEqName c disp cn hco (hdd.mono hExtB) (hdc.mono hExtB)
     anonNotCopied := fun disp actual hco hne hdn => by
       rw [hlookCopOf] at hco
-      exact hv.anonNotCopied disp actual (Or.inr (Or.inr hco)) hne (hdn.mono hExtB)
+      exact hv.anonNotCopied disp actual hco hne (hdn.mono hExtB)
     repeatedFlatOK := by rw [hviewsBase.2.2.2.2.2.2]; exact hv.repeatedFlatOK
     copiesRepeated := fun d cs hcs => by
       rw [hlookCop] at hcs
@@ -2136,13 +2252,118 @@ private theorem repViewsPrePublish_commit_close
         have hsome := (hdomSame h).mpr (by simp [h0])
         rw [hr2] at hsome; cases hsome
     copyRoutesDistinct := fun c disp h => by
-      rw [hlookCopOf] at h; exact hv.copyRoutesDistinct.1 c disp h
+      rw [hlookCopOf] at h; exact hv.copyRoutesDistinct c disp h
     modulesAgree := hlookMod
     ordinalsAgree := hlookOrd
     namesEq := hviewsBase.1
     copyOfAgree := hlookCopOf
     artifactsFlatEq := hartFlat
     arenasBack := hExtB }⟩
+
+private theorem repViewsPrePublish_commit_close
+    {sFl sOut : parse.Input} {kFl : Model.KM} {M : Model.ModuleArg}
+    {v : Model.View} {mOut : Model.Mark} {ms : List Model.Mark}
+    {rows rows2 : U32 → Option env.Decl} {gMarks gMarks' : List SavedMark} {ctr : Nat}
+    (hrepFl : RepM sFl kFl ⟨rows, gMarks⟩ ctr) (hinvFl : Model.KM.Inv kFl)
+    (hnative : kFl.nativeNameOf M.index = some M.name)
+    (hview : kFl.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kFl M))
+    (hrows2Def : rows2 = unmaskedRows sFl.views.partial_definitions.val rows)
+    (htEq : sOut.t = sFl.t) (hrootEq : sOut.root = sFl.root) (hrootViewEq : sOut.root_view = sFl.root_view)
+    (hnamesEq : sOut.env.names = sFl.env.names) (hkeysEq : sOut.env.name_keys = sFl.env.name_keys)
+    (hrowsOut : EnvRows sOut.env rows2)
+    (hlenDecls : Layered.Session.mapLen sOut.env.decls = Layered.Session.mapLen sFl.env.decls)
+    (hcurOut : sOut.views.current = none)
+    (hdirOut : sOut.views.direct_imports.val = [])
+    (hblkOut : sOut.views.installed_blocks.val = [])
+    (hpdsOut : sOut.views.partial_definitions.val = [])
+    (hlocFlat : sOut.views.«local».flat = none)
+    (hlocEmpty : ∀ x, lookupModU32 sOut.views.«local» x = .ok none)
+    (hmintFlat : sOut.views.minted.flat = none)
+    (hmintEmpty : ∀ x, lookupModU32 sOut.views.minted x = .ok none)
+    (hcopOfFlat : sOut.views.copy_of.flat = sFl.views.copy_of.flat)
+    (hartFlat : sOut.views.artifacts.flat = sFl.views.artifacts.flat)
+    (hviewsBase : sOut.views.names = sFl.views.names ∧ sOut.views.closures = sFl.views.closures ∧
+      sOut.views.parents = sFl.views.parents ∧ sOut.views.identities = sFl.views.identities ∧
+      sOut.views.native_modules = sFl.views.native_modules ∧
+      sOut.views.native_indices = sFl.views.native_indices ∧
+      sOut.views.repeated = sFl.views.repeated)
+    (hlookMod : ∀ x, lookupModU32 sOut.views.modules x = lookupModU32 sFl.views.modules x)
+    (hlookOrd : ∀ x, lookupStrU32 sOut.views.ordinals_by_name x = lookupStrU32 sFl.views.ordinals_by_name x)
+    (hlookArt : ∀ x, lookupArtifactMap sOut.views.artifacts x = lookupArtifactMap sFl.views.artifacts x)
+    (hlookCop : ∀ x, lookupCopiesMap sOut.views.copies x = lookupCopiesMap sFl.views.copies x)
+    (hlookCopOf : ∀ x, lookupModU32 sOut.views.copy_of x = lookupModU32 sFl.views.copy_of x)
+    (hlenMod : Layered.Session.mapLen sOut.views.modules = Layered.Session.mapLen sFl.views.modules)
+    (hlenArt : Layered.Session.mapLen sOut.views.artifacts = Layered.Session.mapLen sFl.views.artifacts)
+    (huOm : sOut.views.owners = { sFl.views.owners with undo := sOut.views.owners.undo })
+    (hlookOm : ∀ n, storage.packed.OwnerMap.owner sOut.views.owners n =
+        storage.packed.OwnerMap.owner sFl.views.owners n ∧
+      storage.packed.OwnerMap.declaration_row sOut.views.owners n =
+        storage.packed.OwnerMap.declaration_row sFl.views.owners n)
+    (hjobsEmpty : sOut.jobs.val = []) :
+    let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
+    RepViewsPrePublish sOut k' M rows2 ∧
+    InnerCommitPostExtra sFl sOut k' ⟨rows2, gMarks'⟩ := by
+  have hv := hrepFl.views
+  obtain ⟨hkv, hvMod, _, _⟩ := hview
+  have hartNoneM : kFl.artifactOf M.index = none := by
+    cases ha : kFl.artifactOf M.index with
+    | none => rfl
+    | some art =>
+      have hvok := hinvFl.viewOK
+      rw [hkv] at hvok
+      unfold Model.KM.artifactOf at ha
+      cases hf : kFl.artifacts.find? (fun p => p.1 == M.index) with
+      | none => rw [hf] at ha; cases ha
+      | some p =>
+        have hmem := List.mem_of_find?_eq_some hf
+        have hp1 : p.1 = M.index := by simpa using List.find?_some hf
+        exact False.elim (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm))
+  have hmaskedFind : ∀ m ∈ kFl.masked, ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original := by
+    intro m hm
+    have hvok := hinvFl.viewOK; rw [hkv] at hvok
+    obtain ⟨r, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m hm
+    rw [List.take_length] at hfind
+    exact ⟨r, hfind, hreq⟩
+  have hcloseIn : RepViewsCloseInput sFl kFl M rows :=
+    { rootEq := hv.rootEq
+      nativesByIdx := hv.nativesByIdx
+      nativesValid := hv.nativesValid
+      nativesByName := hv.nativesByName
+      artifactsMatch := hv.artifactsMatch
+      registryMatch := hv.registryMatch
+      ownersMatch := hv.ownersMatch
+      effectiveForward := hv.effectiveForward
+      effectiveBackward := hv.effectiveBackward
+      maskedExact := hv.maskedExact
+      maskedNodup := hv.maskedNodup
+      maskedDeclOK := hv.maskedDeclOK
+      maskOwners := fun m hm => hvMod ▸ hv.maskOwners v hkv m hm
+      fixedUnrelocated := hv.fixedUnrelocated
+      writerDisplay := hvMod ▸ hv.writerDisplay v hkv (by rw [hvMod, hnative]; rfl)
+      viewsBases := hv.viewsBases
+      copyOfFlatNone := hv.copyMapsUnpacked.2
+      nativeIndicesFlatNone := hv.nativeIndicesFlatNone
+      identitiesFlatOK := hv.identitiesFlatOK
+      closureSupport := hv.closureSupport
+      copyOfPlacement := hv.displayRouting.1
+      copiesRouting := hv.displayRouting.2.2.2
+      copyOfInstalled := hv.copyOfInstalled
+      quotientDisplay := hv.quotientDisplay
+      quotientCopyOwners := ⟨hv.quotientCopyOwners.1, fun hr disp actual qk hco =>
+        hv.quotientCopyOwners.2 hr disp actual qk (.inr (.inr hco))⟩
+      eqCopyIsEqName := fun c disp cn hco => hv.eqCopyIsEqName c disp cn (.inl hco)
+      anonNotCopied := fun disp actual hco => hv.anonNotCopied disp actual (.inr (.inr hco))
+      repeatedFlatOK := hv.repeatedFlatOK
+      copiesRepeated := hv.copiesRepeated
+      declarationCounts := hv.declarationCounts
+      ownerSupport := hv.ownerSupport
+      copyRoutesDistinct := hv.copyRoutesDistinct.1 }
+  exact repViewsPrePublish_commit_close_core hcloseIn hrepFl.packed.envRows.names hrepFl.packed.keys.keys
+    hartNoneM hmaskedFind (Model.KM.allRows_names_nodup hinvFl) hnative hview hrows2Def
+    htEq hrootEq hrootViewEq hnamesEq hkeysEq hrowsOut hlenDecls hcurOut hdirOut hblkOut hpdsOut
+    hlocFlat hlocEmpty hmintFlat hmintEmpty hcopOfFlat hartFlat hviewsBase
+    hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt huOm hlookOm hjobsEmpty
 
 private theorem repMarks_commit_close
     {sFl s2 sOut : parse.Input} {kFl : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -4580,7 +4801,7 @@ private theorem installedRows_from_owned_loop_twin_src {s : parse.Input}
   · rw [dif_neg hlt] at run; rw [if_neg hlt]
     exact (MBody.evalWith_lift_ok run).1
 
-private theorem installedRows_from_owned_twin_src {s : parse.Input}
+theorem installedRows_from_owned_twin_src {s : parse.Input}
     {rows : parse.artifact.arena.Rows} {addrs : Slice (Array Std.U8 32#usize × U32)}
     {used rest : Cursor pureSignature} {installed : parse.artifact.InstalledRows}
     (hflat : s.views.copy_of.flat = none)
@@ -5489,17 +5710,17 @@ private theorem mappedArtifactRows_encoded_tables_decode
     rw [Layered.Check.cursor_bind_some hRowsM]
     rfl
 
-private theorem installedRows_from_owned_matches
+theorem installedRows_from_owned_matches
     {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {rawProv : parse.artifact.manifest.Provenance}
-    {imports : parse.artifact.ResolvedImports} {sec : parse.artifact.Section}
+    {direct : alloc.vec.Vec U32} {rawHash : Array Std.U8 32#usize}
     {rows : parse.artifact.arena.Rows} {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
     {installed : parse.artifact.InstalledRows} {rawName : alloc.sync.Arc Str}
     (hrep : RepMPrePublish s k M g ctr)
     (hmodName : strToUTF8? rawMod.«name» = some M.name)
     (hmodTool : digestOfArray rawMod.toolchain = M.toolchain)
     (hrawName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from rawMod.«name» = .ok rawName)
-    (himpDir : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
+    (himpDir : direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
     (hpack : parse.artifact.InstalledRows.from_owned s rows (alloc.vec.Vec.deref addrs) = .ok installed)
     (hdeclsDen : List.Forall₂ (fun h r => DenotesName s h r.name) rows.declarations.val
       ((k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows)))
@@ -5510,9 +5731,9 @@ private theorem installedRows_from_owned_matches
       rows.levels.val[i]? = some h → rows.level_parameters.val[i]? = some poly →
       poly = false → Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) h) :
     InstalledArtifactMatches s
-      ({ «name» := rawName, hash := sec.hash, toolchain := rawMod.toolchain,
-         provenance := rawProv, direct := imports.direct, rows := installed } : parse.artifact.Installed)
-      ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw rawProv, M.imports.map Prod.fst,
+      ({ «name» := rawName, hash := rawHash, toolchain := rawMod.toolchain,
+         provenance := rawProv, direct := direct, rows := installed } : parse.artifact.Installed)
+      ⟨M.name, digestOfArray rawHash, M.toolchain, provenanceOfRaw rawProv, M.imports.map Prod.fst,
         Model.rowNamesOf (k.entries.filter (·.owner == some M.index))⟩ := by
   have hrawNameStr : strToUTF8? rawName = some M.name := by
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at hrawName
@@ -5661,7 +5882,7 @@ private theorem flush_when_failed_twin {s s' : parse.Input}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
   exact ⟨⟨e, rfl⟩, rfl⟩
 
-private theorem flush_when_empty_twin {s s' : parse.Input}
+theorem flush_when_empty_twin {s s' : parse.Input}
     {used rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hnotFail : s.transaction_failed = false)
@@ -5804,11 +6025,12 @@ private theorem rollback_module_artifact_twin_src {o : Option InputId}
     exact hfin
 
 private theorem closureOfAt_publish_eq {k : Model.KM} {M : Model.ModuleArg} {art : Model.Installed}
-    (hinv : Model.KM.Inv k) (hfresh : k.artifactOf M.index = none)
+    {artEntryLen : Nat}
+    (hArtClosed : Model.ArtifactsClosed k.artifacts) (hfresh : k.artifactOf M.index = none)
     (hdir : art.direct = M.imports.map Prod.fst)
     {kFinal : Model.KM}
     (hkView : kFinal.view = none)
-    (hkArts : kFinal.artifacts = (M.index, k.entries.length, art) :: k.artifacts) :
+    (hkArts : kFinal.artifacts = (M.index, artEntryLen, art) :: k.artifacts) :
     (∀ o, o ∈ Model.closureOfAt kFinal M.index ↔
       o = M.index ∨ o ∈ Model.closureOf' k (M.imports.map Prod.fst)) ∧
     (∀ idx, idx ≠ M.index →
@@ -5846,25 +6068,24 @@ private theorem closureOfAt_publish_eq {k : Model.KM} {M : Model.ModuleArg} {art
     unfold Model.closureOfAt
     rw [hkView, hkArts]
     refine Model.closureReach_cons_of_not_mem (fun hmem => ?_) o
-    rcases Model.mem_closureReach_seeds hinv.artifactsClosed hmem with hs | ⟨p, hp, hp1⟩
+    rcases Model.mem_closureReach_seeds hArtClosed hmem with hs | ⟨p, hp, hp1⟩
     · simp only [List.mem_singleton] at hs; exact hne hs.symm
     · exact hnotMem p hp hp1
 
 private theorem repViews_publish_open
-    {s s1 : parse.Input} {k k1 kFinal : Model.KM} {M : Model.ModuleArg}
-    {g1 : RepGhost} {ctr : Nat}
+    {s s1 : parse.Input} {k1 kFinal : Model.KM} {M : Model.ModuleArg}
+    {g1 : RepGhost} {ctr artEntryLen : Nat}
     {rawMod : parse.artifact.Module} {rawArt : parse.artifact.Installed}
     {mArt : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)}
     {newArt : Model.Installed}
     (hrep1 : RepMPrePublish s1 k1 M g1 ctr)
     (hextra : InnerCommitPostExtra s s1 k1 g1)
-    (hinvFl : Model.KM.Inv k.flushed)
-    (hs1RootFalse : s1.root = false)
+    (hArtClosed : Model.ArtifactsClosed k1.artifacts)
     (hmodIdx : UInt32.ofNat rawMod.index.val = M.index)
-    (hk1Def : k1 = { k.flushed with view := none, masked := [], marks := k1.marks })
-    (hkFinalDef : kFinal = { k.flushed with
-      marks := kFinal.marks, view := none, masked := [],
-      artifacts := (M.index, k.entries.length, newArt) :: k.artifacts })
+    (hk1Mask : k1.masked = [])
+    (hkFinalDef : kFinal = { k1 with
+      marks := kFinal.marks,
+      artifacts := (M.index, artEntryLen, newArt) :: k1.artifacts })
     (hnewArtName : newArt.name = M.name)
     (hnewArtDir : newArt.direct = M.imports.map Prod.fst)
     (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
@@ -5876,7 +6097,21 @@ private theorem repViews_publish_open
       ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name)
     (hNoFixedCopy : ∀ disp actual nm,
       lookupModU32 s1.views.copy_of actual = .ok (some disp) →
-      actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False) :
+      actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False)
+    (hRootTether : s1.root = true → ∀ fam eqName,
+      (∃ r ∈ Model.logical k1.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName) →
+      k1.ownerOf fam = none →
+      ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
+        parse.views.Input.visible_constant s1 disp = .ok key ∧
+        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        s1.views.visible key = .ok true ∧
+        (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
+    (hRootEqCand : s1.root = true → ∀ disp key,
+      DenotesName s1 disp `Eq →
+      (g1.rows key).isSome →
+      (key = disp ∨ lookupModU32 s1.views.copy_of key = .ok (some disp)) →
+      (key = disp ∧ ∀ cs, lookupCopiesMap s1.views.copies disp ≠ .ok (some cs)) ∨
+        ∃ cs, lookupCopiesMap s1.views.copies disp = .ok (some cs) ∧ key ∈ cs.val) :
     RepViews { s1 with views := { s1.views with artifacts := mArt } } kFinal g1.rows := by
   let sPub : parse.Input := { s1 with views := { s1.views with artifacts := mArt } }
   have hExt1Pub : ArenasExtend s1 sPub :=
@@ -5893,23 +6128,21 @@ private theorem repViews_publish_open
       fun i nm hi hnm => let ⟨h, hh, hd⟩ := c3 i nm hi hnm; ⟨h, hh, hd.mono hExt1Pub⟩,
       fun i h hh => let ⟨nm, hnm, hd, hlt⟩ := c4 i h hh; ⟨nm, hnm, hd.mono hExt1Pub, hlt⟩,
       c5, c6⟩, tbl, ns, ls, ts, br, b1, b2, b3, b4⟩
-  have hkArtsEq : k1.artifacts = k.artifacts := by rw [hk1Def]; rfl
-  have hkEntEq : k1.entries = k.flushed.entries := by rw [hk1Def]
-  have hkNatEq : k1.natives = k.flushed.natives := by rw [hk1Def]
-  have hkRootEq : k1.isRoot = k.flushed.isRoot := by rw [hk1Def]
-  have hfreshFl : k.flushed.artifactOf M.index = none := by
-    have := hrep1.views.pendingUnpublished
-    unfold Model.KM.artifactOf at this ⊢; rwa [hkArtsEq] at this
-  have hkfArt : kFinal.artifacts = (M.index, k.entries.length, newArt) :: k.flushed.artifacts := by
-    rw [hkFinalDef]; rfl
-  have hkfView : kFinal.view = none := by rw [hkFinalDef]
-  have hkfMask : kFinal.masked = [] := by rw [hkFinalDef]
-  have hkfEnt : kFinal.entries = k1.entries := by rw [hkFinalDef, hkEntEq]
-  have hkfNat : kFinal.natives = k1.natives := by rw [hkFinalDef, hkNatEq]
-  have hkfRoot : kFinal.isRoot = k1.isRoot := by rw [hkFinalDef, hkRootEq]
+  have hkArtsEq : k1.artifacts = k1.artifacts := rfl
+  have hkEntEq : k1.entries = k1.entries := rfl
+  have hkNatEq : k1.natives = k1.natives := rfl
+  have hkRootEq : k1.isRoot = k1.isRoot := rfl
+  have hfreshFl : k1.artifactOf M.index = none := hrep1.views.pendingUnpublished
+  have hkfArt : kFinal.artifacts = (M.index, artEntryLen, newArt) :: k1.artifacts := by
+    rw [hkFinalDef]
+  have hkfView : kFinal.view = none := by rw [hkFinalDef]; exact hrep1.views.viewClosed.2
+  have hkfMask : kFinal.masked = [] := by rw [hkFinalDef]; exact hk1Mask
+  have hkfEnt : kFinal.entries = k1.entries := by rw [hkFinalDef]
+  have hkfNat : kFinal.natives = k1.natives := by rw [hkFinalDef]
+  have hkfRoot : kFinal.isRoot = k1.isRoot := by rw [hkFinalDef]
   have hkfEff : kFinal.effectiveRows = k1.effectiveRows := by
     unfold Model.KM.effectiveRows Model.KM.toK
-    rw [hkfEnt, hkfMask, hk1Def]
+    rw [hkfEnt, hkfMask, hk1Mask]
   have hkfOwn : ∀ nm, kFinal.ownerOf nm = k1.ownerOf nm := fun nm => by
     unfold Model.KM.ownerOf; rw [hkfEnt]
   have hkfNoUn : Model.NoUnowned kFinal ↔ Model.NoUnowned k1 := by
@@ -5974,17 +6207,15 @@ private theorem repViews_publish_open
   obtain ⟨nArt', hnArt', hnArt'Val⟩ :=
     mapLen_insert_u32_fresh PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
       hartNone0 hnArt hltMax hins
-  obtain ⟨hcloM, hcloOther⟩ := closureOfAt_publish_eq hinvFl hfreshFl hnewArtDir hkfView
-    (by simpa [Model.KM.flushed] using hkfArt)
+  obtain ⟨hcloM, hcloOther⟩ := closureOfAt_publish_eq hArtClosed hfreshFl hnewArtDir hkfView hkfArt
   have hcloK1 : ∀ o, o ∈ Model.closureOf' k1 (M.imports.map Prod.fst) ↔
-      o ∈ Model.closureOf' k.flushed (M.imports.map Prod.fst) := fun o => by
-    unfold Model.closureOf'; rw [hkArtsEq]; rfl
+      o ∈ Model.closureOf' k1 (M.imports.map Prod.fst) := fun _ => Iff.rfl
   have hcloAtK1 : ∀ idx, idx ≠ M.index →
       ∀ o, o ∈ Model.closureOfAt kFinal idx ↔ o ∈ Model.closureOfAt k1 idx := by
     intro idx hne o
     rw [hcloOther idx hne o]
     unfold Model.closureOfAt
-    rw [hrep1.views.viewClosed.2, hkArtsEq]; rfl
+    rw [hrep1.views.viewClosed.2]; rfl
   have hUnownedEq : parse.views.Input.has_unowned_declarations sPub =
       parse.views.Input.has_unowned_declarations s1 := rfl
   refine {
@@ -6017,8 +6248,8 @@ private theorem repViews_publish_open
     registryMatch := by
       refine ⟨hrep1.views.registryMatch.1, hrep1.views.registryMatch.2.1,
         hrep1.views.registryMatch.2.2.1,
-        ⟨nArt', hnArt', by rw [hnArt'Val, hnArtVal, hkfArt, hkArtsEq]; rfl⟩,
-        ⟨nMod, hnMod, by rw [hnModVal, hkfView, hkfArt, hkArtsEq]; simp [Model.KM.flushed]⟩,
+        ⟨nArt', hnArt', by rw [hnArt'Val, hnArtVal, hkfArt]; rfl⟩,
+        ⟨nMod, hnMod, by rw [hnModVal, hkfView, hkfArt]; simp [hrep1.views.viewClosed.2]⟩,
         ?_, ?_, ?_, fun v _ _ _ hv => by rw [hkfView] at hv; cases hv⟩
       · intro idx
         rw [hrep1.views.registryMatch.2.2.2.2.2.1 idx, hkfArtOf idx, hkfView]
@@ -6087,12 +6318,20 @@ private theorem repViews_publish_open
       · rw [hextra.localEmpty] at h1; cases Result.ok_injective h1
       · rw [hrep1.views.mintedEmpty] at h2; cases Result.ok_injective h2
       · exact hextra.anonNotCopied disp actual h3 hne (hdn.mono hExtPub1)
-    rootQuotEqTether := fun hr => absurd (hr.symm.trans hs1RootFalse) (by decide)
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
+      have hlog1 : ∃ r ∈ Model.logical k1.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName := by
+        simpa only [Model.KM.toK, hkfEnt] using hlog
+      have hown1 : k1.ownerOf fam = none := by
+        rw [hkfView] at hown; simpa only [hkfOwn] using hown
+      obtain ⟨disp, key, dEq, hdd, hdk, hvc, hrow, hna, hno, hvis, hco⟩ :=
+        hRootTether hr fam eqName hlog1 hown1
+      exact ⟨disp, key, dEq, hdd.mono hExt1Pub, hdk.mono hExt1Pub, hvc, hrow, hna, hno, hvis, hco⟩
     eqMintedInstalledCopyOf := fun c disp h => by rw [hrep1.views.mintedEmpty] at h; cases Result.ok_injective h
     repeatedFlatOK := hextra.repeatedFlatOK
     copiesRepeated := hextra.copiesRepeated
     inactiveLocalEmpty := fun _ d => hextra.localEmpty d
-    rootEqCandidates := fun hr => absurd (hr.symm.trans hs1RootFalse) (by decide)
+    rootEqCandidates := fun hr disp key hdd hrow hrt =>
+      hRootEqCand hr disp key (hdd.mono hExtPub1) hrow hrt
     effectiveForward := fun r hr => by
       obtain ⟨h, raw, _, hrow, hd⟩ := hrep1.views.effectiveBackward r (hkfEff ▸ hr)
       exact ⟨h, raw, hrow, hd.mono hExt1Pub⟩
@@ -6158,7 +6397,9 @@ private theorem repViews_publish_open
       · rw [hrep1.views.mintedEmpty] at h2; cases Result.ok_injective h2
       · rcases List.mem_cons.mp hmem with rfl | hfs
         · exact hextra.anonNotCopied disp actual h3 hne (hdn.mono hExtPub1)
-        · exact hNoFixedCopy disp actual nm h3 hne (hdn.mono hExtPub1) hfs }
+        · exact hNoFixedCopy disp actual nm h3 hne (hdn.mono hExtPub1) hfs
+    fixedSupportCopyOwner := fun disp actual nm hco hne hdn hfs =>
+      False.elim (hNoFixedCopy disp actual nm hco hne (hdn.mono hExtPub1) hfs) }
 
 private theorem spelling_agree_checkpoint_local {a b : parse.Input} (hE : EnvAgrees b.env a.env)
     (hloc : b.views.local = a.views.local) (hcur : b.views.current = a.views.current)
@@ -6416,7 +6657,11 @@ private theorem repViews_commit_open_transport
           refine ⟨hneA, ?_⟩
           rcases hcases with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, h1, h2⟩
           · exact Or.inl ⟨h1.1, by rw [hsOutViews, HvisEq]; exact h1.2⟩
-          · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono hExtPubOut, h1, by rw [hsOutViews, HvisEq]; exact h2⟩⟩ }
+          · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono hExtPubOut, h1, by rw [hsOutViews, HvisEq]; exact h2⟩⟩
+    fixedSupportCopyOwner := fun disp actual nm hco hne hdn hfs => by
+      rw [hsOutViews, hlookCopOf] at hco
+      obtain ⟨v, cn, hkv, hcn, hown⟩ := hvPub.fixedSupportCopyOwner disp actual nm hco hne (hdn.mono hExtOutPub) hfs
+      exact ⟨v, cn, hkv, hcn.mono hExtPubOut, hown⟩ }
 
 private theorem repPacked_commit_open_transport
     {s1 : parse.Input} {rows : U32 → Option env.Decl}
@@ -6626,8 +6871,8 @@ private theorem repCaches_commit_open_transport
     constant := ⟨hc.constant.1, by dsimp only [sOut]; rw [he5Eq]; exact hc.constant.2⟩ }
 
 private theorem repMarksM_commit_open_transport
-    {s1 : parse.Input} {k k1 kFinal : Model.KM} {M : Model.ModuleArg}
-    {rows : U32 → Option env.Decl} {ctr : Nat}
+    {s1 : parse.Input} {k1 kFinal : Model.KM} {M : Model.ModuleArg}
+    {rows : U32 → Option env.Decl} {ctr artEntryLen : Nat}
     {mOut : Model.Mark} {ms : List Model.Mark}
     {smOut' : SavedMark} {srest' : List SavedMark}
     {rawMod : parse.artifact.Module} {rawArt : parse.artifact.Installed}
@@ -6643,10 +6888,10 @@ private theorem repMarksM_commit_open_transport
     {mCop : storage.Map U32 (alloc.vec.Vec U32)}
     {mCopOf : storage.Map U32 U32}
     {undo : alloc.vec.Vec Usize}
-    (hk1Def : k1 = { k.flushed with view := none, masked := [], marks := mOut :: ms })
-    (hkFinalDef : kFinal = { k.flushed with
-      marks := ms, view := none, masked := [],
-      artifacts := (M.index, k.entries.length, newArt) :: k.artifacts })
+    (hk1Marks : k1.marks = mOut :: ms)
+    (hkFinalDef : kFinal = { k1 with
+      marks := ms,
+      artifacts := (M.index, artEntryLen, newArt) :: k1.artifacts })
     (hsmOut'Cp : smOut'.cp = cp)
     (hvPubEq : vPub = { s1.views with artifacts := mArt })
     (hmvEq : mv = { vPub with
@@ -6720,38 +6965,37 @@ private theorem repMarksM_commit_open_transport
   have hmodelOut : RepMarksModelM kFinal ⟨rows, srest'⟩ := by
     have h0 := hm1.model
     have hlen : srest'.length = ms.length := by
-      have := h0.lenEq; rw [hk1Def] at this; exact Nat.succ.inj this
-    have hkFinalEnt : kFinal.entries = k1.entries := by rw [hkFinalDef, hk1Def]
+      have := h0.lenEq; rw [hk1Marks] at this; exact Nat.succ.inj this
+    have hkFinalEnt : kFinal.entries = k1.entries := by rw [hkFinalDef]
     have hkFinalToK : kFinal.toK.entries = k1.toK.entries := by
       unfold Model.KM.toK; rw [hkFinalEnt]
     refine {
       lenEq := by rw [hkFinalDef]; exact hlen
       markBounds := fun mk hmk => by
         rw [hkFinalDef] at hmk
-        rw [hkFinalEnt]; exact h0.markBounds mk (by rw [hk1Def]; exact List.mem_cons_of_mem _ hmk)
+        rw [hkFinalEnt]; exact h0.markBounds mk (by rw [hk1Marks]; exact List.mem_cons_of_mem _ hmk)
       markDesc := by
-        have := h0.markDesc; rw [hk1Def, List.map_cons, List.pairwise_cons] at this
+        have := h0.markDesc; rw [hk1Marks, List.map_cons, List.pairwise_cons] at this
         rw [hkFinalDef]; exact this.2
       markArtBounds := fun mk hmk => by
         rw [hkFinalDef] at hmk ⊢
-        have hle := h0.markArtBounds mk (by rw [hk1Def]; exact List.mem_cons_of_mem _ hmk)
-        rw [hk1Def] at hle
+        have hle := h0.markArtBounds mk (by rw [hk1Marks]; exact List.mem_cons_of_mem _ hmk)
         exact Nat.le_succ_of_le hle
       markArtDesc := by
-        have := h0.markArtDesc; rw [hk1Def, List.map_cons, List.pairwise_cons] at this
+        have := h0.markArtDesc; rw [hk1Marks, List.map_cons, List.pairwise_cons] at this
         rw [hkFinalDef]; exact this.2
       markIdentity := fun i hi => by
         have hi' : i + 1 < (smOut' :: srest').length := Nat.succ_lt_succ hi
         have hmi := h0.markIdentity (i + 1) hi'
         have hgGet : (smOut' :: srest')[i + 1]'hi' = srest'[i]'hi := rfl
-        have hkGet : k1.marks[i + 1]'(h0.lenEq ▸ hi') = ms[i]'(hlen ▸ hi) := by simp [hk1Def]
+        have hkGet : k1.marks[i + 1]'(h0.lenEq ▸ hi') = ms[i]'(hlen ▸ hi) := by simp [hk1Marks]
         have hkm : kFinal.marks = ms := by rw [hkFinalDef]
         rw [← hkFinalToK] at hmi
         simpa only [hgGet, hkGet, hkm] using hmi
       markChecked := fun i hi => by
         have hi' : i + 1 < (smOut' :: srest').length := Nat.succ_lt_succ hi
         have hmc := h0.markChecked (i + 1) hi'
-        have hkGet : k1.marks[i + 1]'(h0.lenEq ▸ hi') = ms[i]'(hlen ▸ hi) := by simp [hk1Def]
+        have hkGet : k1.marks[i + 1]'(h0.lenEq ▸ hi') = ms[i]'(hlen ▸ hi) := by simp [hk1Marks]
         have hkm : kFinal.marks = ms := by rw [hkFinalDef]
         rw [← hkFinalEnt] at hmc
         simpa only [hkGet, hkm] using hmc }
@@ -6810,14 +7054,13 @@ private theorem repMarksM_commit_open_transport
     model := hmodelOut
     markViews := fun i m' mk' hm' hmk' => by
       rw [hkFinalDef] at hmk'
-      obtain ⟨hiso, hrv⟩ := hm1.markViews (i + 1) m' mk' hm' (by rw [hk1Def]; exact hmk')
-      have hleArt : mk'.artLen ≤ k.artifacts.length := by
-        have h0 := hm1.model.markArtBounds mk' (by rw [hk1Def]; exact List.mem_cons_of_mem _ (List.mem_of_getElem? hmk'))
-        simpa only [hk1Def, Model.KM.flushed] using h0
+      obtain ⟨hiso, hrv⟩ := hm1.markViews (i + 1) m' mk' hm' (by rw [hk1Marks]; exact hmk')
+      have hleArt : mk'.artLen ≤ k1.artifacts.length :=
+        hm1.model.markArtBounds mk' (by rw [hk1Marks]; exact List.mem_cons_of_mem _ (List.mem_of_getElem? hmk'))
       have hfilt : kFinal.artifactsAt mk'.artLen = k1.artifactsAt mk'.artLen := by
-        rw [hkFinalDef, hk1Def]
+        rw [hkFinalDef]
         exact Model.KM.artifactsAt_cons_of_le hleArt
-      have hentEq : kFinal.entries.take mk'.len = k1.entries.take mk'.len := by rw [hkFinalDef, hk1Def]
+      have hentEq : kFinal.entries.take mk'.len = k1.entries.take mk'.len := by rw [hkFinalDef]
       have hkmEq : ({ kFinal with
           entries := kFinal.entries.take mk'.len
           artifacts := kFinal.artifactsAt mk'.artLen
@@ -6826,11 +7069,11 @@ private theorem repMarksM_commit_open_transport
           entries := k1.entries.take mk'.len
           artifacts := k1.artifactsAt mk'.artLen
           view := mk'.view, masked := mk'.masked, marks := kFinal.marks, failed := kFinal.failed } : Model.KM) := by
-        rw [hentEq, hfilt, hkFinalDef, hk1Def]
+        rw [hentEq, hfilt, hkFinalDef]
       exact ⟨hiso, hkmEq ▸ repViews_same_marks_failed hrv⟩
     rootView := fun i m' mk' hm' hmk' hv => by
       rw [hkFinalDef] at hmk'
-      exact hm1.rootView (i + 1) m' mk' hm' (by rw [hk1Def]; exact hmk') hv }
+      exact hm1.rootView (i + 1) m' mk' hm' (by rw [hk1Marks]; exact hmk') hv }
 
 private theorem commit_outer_publication_peel
     {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
@@ -6935,10 +7178,14 @@ private theorem commit_outer_publication_peel
   exact ⟨e5, im, im1, im2, mv, undo, rfl, hctSrc, him, him1, him2, hmv,
     hsFinalEq.symm.trans hsMidEq, hundoNone, hundoSome⟩
 
-private theorem commit_outer_publication_sim
+/-- Outer publication checkpoint commit for both non-root writers and root/non-root importers:
+inserts the installed artifact at `artEntryLen` and commits `mcp.publication`, rebuilding full
+`RepM` on `kFinal` from `RepMPrePublish`, `InnerCommitPostExtra`, `Model.ArtifactsClosed`,
+all-checked entries, fixed-support exclusion, and the root routing clauses. -/
+theorem commit_outer_publication_sim
     {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s1 sFinal : parse.Input} {k k1 kFinal : Model.KM} {M : Model.ModuleArg}
-    {g1 : RepGhost} {ctr : Nat}
+    {s s1 sFinal : parse.Input} {k1 kFinal : Model.KM} {M : Model.ModuleArg}
+    {g1 : RepGhost} {ctr artEntryLen : Nat}
     {mOut : Model.Mark} {ms : List Model.Mark}
     {smOut : SavedMark} {srest : List SavedMark}
     {rawMod : parse.artifact.Module} {rawArt : parse.artifact.Installed}
@@ -6948,15 +7195,16 @@ private theorem commit_outer_publication_sim
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep1 : RepMPrePublish s1 k1 M g1 ctr)
     (hextra : InnerCommitPostExtra s s1 k1 g1)
-    (hinvFl : Model.KM.Inv k.flushed)
-    (hs1RootFalse : s1.root = false)
+    (hArtClosed : Model.ArtifactsClosed k1.artifacts)
+    (hAllChecked : ∀ e ∈ k1.entries, e.checked = true)
     (hmodIdx : UInt32.ofNat rawMod.index.val = M.index)
-    (hk1Def : k1 = { k.flushed with view := none, masked := [], marks := mOut :: ms })
+    (hk1Marks : k1.marks = mOut :: ms)
+    (hk1Mask : k1.masked = [])
     (hg1Marks : g1.marks = (smOut :: srest).map EnterViewProof.clearMarkDeps)
     (hcpEq : smOut.cp = cp)
-    (hkFinalDef : kFinal = { k.flushed with
-      marks := ms, view := none, masked := [],
-      artifacts := (M.index, k.entries.length, newArt) :: k.artifacts })
+    (hkFinalDef : kFinal = { k1 with
+      marks := ms,
+      artifacts := (M.index, artEntryLen, newArt) :: k1.artifacts })
     (hnewArtName : newArt.name = M.name)
     (hnewArtDir : newArt.direct = M.imports.map Prod.fst)
     (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
@@ -6969,6 +7217,20 @@ private theorem commit_outer_publication_sim
     (hNoFixedCopy : ∀ disp actual nm,
       lookupModU32 s1.views.copy_of actual = .ok (some disp) →
       actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False)
+    (hRootTether : s1.root = true → ∀ fam eqName,
+      (∃ r ∈ Model.logical k1.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName) →
+      k1.ownerOf fam = none →
+      ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
+        parse.views.Input.visible_constant s1 disp = .ok key ∧
+        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        s1.views.visible key = .ok true ∧
+        (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
+    (hRootEqCand : s1.root = true → ∀ disp key,
+      DenotesName s1 disp `Eq →
+      (g1.rows key).isSome →
+      (key = disp ∨ lookupModU32 s1.views.copy_of key = .ok (some disp)) →
+      (key = disp ∧ ∀ cs, lookupCopiesMap s1.views.copies disp ≠ .ok (some cs)) ∨
+        ∃ cs, lookupCopiesMap s1.views.copies disp = .ok (some cs) ∧ key ∈ cs.val)
     (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hrun : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
       { s1 with views := { s1.views with artifacts := mArt } } cp) used rest (r, sFinal)) :
@@ -7036,8 +7298,8 @@ private theorem commit_outer_publication_sim
       (fun n => ⟨(hlookOm n).1, (hlookOm n).2.1⟩) hrep1.packed
   -- Build `RepViews sOut kFinal g1.rows` via `repViews_publish_open` + `repViews_commit_open_transport`
   have hvPub : RepViews sPub kFinal g1.rows :=
-    repViews_publish_open hrep1 hextra hinvFl hs1RootFalse hmodIdx (by rw [hk1Def]) (by rw [hkFinalDef])
-      hnewArtName hnewArtDir hins hmatch hnoCopyM hNoFixedCopy
+    repViews_publish_open hrep1 hextra hArtClosed hmodIdx hk1Mask (by rw [hkFinalDef])
+      hnewArtName hnewArtDir hins hmatch hnoCopyM hNoFixedCopy hRootTether hRootEqCand
   have hmvBase : mv.names = sPub.views.names ∧ mv.closures = sPub.views.closures ∧
       mv.parents = sPub.views.parents ∧ mv.identities = sPub.views.identities ∧
       mv.native_modules = sPub.views.native_modules ∧ mv.native_indices = sPub.views.native_indices ∧
@@ -7058,13 +7320,14 @@ private theorem commit_outer_publication_sim
       rfl rfl rfl rfl rfl
       (by rw [he5Eq]; rfl) (by rw [huOm]; rfl) hnames5
       hmvEq (by rw [huCopOf]) hExtPubOut hExtOutPub hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlookOm
-      hlenArt hlenMod (by rw [hkFinalDef]) (by rw [hkFinalDef]) hextra.partialEmpty hextra.blocksEmpty
+      hlenArt hlenMod (by rw [hkFinalDef]; exact hrep1.views.viewClosed.2) (by rw [hkFinalDef]; exact hk1Mask)
+      hextra.partialEmpty hextra.blocksEmpty
       hrep1.views.mintedEmpty hvPub
   -- Build `RepMarksM sOut kFinal ⟨g1.rows, srest'⟩ ctr`
   have hm1' : RepMarksM s1 k1 ⟨g1.rows, smOut' :: srest'⟩ ctr := by
     cases g1; dsimp only at hg1M'; rw [← hg1M']; exact hrep1.marks
   have hmarksOut : RepMarksM sOut kFinal ⟨g1.rows, srest'⟩ ctr :=
-    repMarksM_commit_open_transport hk1Def hkFinalDef hsmOut'Cp rfl hmvEq he5Eq hnames5 hkeys5
+    repMarksM_commit_open_transport hk1Marks hkFinalDef hsmOut'Cp rfl hmvEq he5Eq hnames5 hkeys5
       hjourEnv him him1 him2 hins hmMod hmOrd hmArt2 hom hmCop hmCopOf hundoNone hundoSome hm1'
   -- Build `RepCaches sOut ⟨g1.rows, srest'⟩`
   have hcachesOut : RepCaches sOut ⟨g1.rows, srest'⟩ :=
@@ -7076,22 +7339,22 @@ private theorem commit_outer_publication_sim
   have hjobsOut : RepJobs sOut kFinal.toK ⟨g1.rows, srest'⟩ := by
     refine RepJobs.of_empty hextra.jobsEmpty ⟨?_, fun j hj => by
       change j < s1.jobs.val.length at hj; rw [hextra.jobsEmpty] at hj; simp at hj⟩
-    have htoK : kFinal.toK.entries = k1.toK.entries := by unfold Model.KM.toK; rw [hkFinalDef, hk1Def]
+    have htoK : kFinal.toK.entries = k1.toK.entries := by unfold Model.KM.toK; rw [hkFinalDef]
     change s1.jobs.val.length = (deferredIndices kFinal.toK.entries).length
     rw [htoK]; exact hrep1.jobs.model.lenEq
   have hidOut : DeclIdentityOK sOut kFinal.toK.entries g1.rows := by
-    have htoK : kFinal.toK.entries = k1.toK.entries := by unfold Model.KM.toK; rw [hkFinalDef, hk1Def]
+    have htoK : kFinal.toK.entries = k1.toK.entries := by unfold Model.KM.toK; rw [hkFinalDef]
     rw [htoK]; exact DeclIdentityOK.of_arenasExtend hExt1Out hrep1.identityOK
   have hprefOut : PrefixSafeRowRefs kFinal.toK.entries :=
     PrefixSafeRowRefs.of_all_checked (fun e he => by
       rw [hkFinalDef] at he
-      simp only [Model.KM.toK, Model.KM.flushed, List.mem_map] at he
-      obtain ⟨me, ⟨me0, _, rfl⟩, rfl⟩ := he
-      rfl)
+      simp only [Model.KM.toK, List.mem_map] at he
+      obtain ⟨me, hme, rfl⟩ := he
+      exact hAllChecked me hme)
   have hsFinalOut : sFinal = sOut := hsFinalPub
   rw [hsFinalOut]
   exact ⟨rfl, hExt1Out,
-    ⟨⟨rfl, by rw [hkFinalDef]; have hnf := hrep1.notFailed.2; rw [hk1Def] at hnf; exact hnf⟩,
+    ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
       hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩⟩
 
 /-! #### 8C. Target 3 (`commit_encodes_guarded`) -/
@@ -7589,7 +7852,7 @@ theorem commit_encodes_guarded
                   rw [hblkSameRow blk hblk' h hh] at hd
                   exact hboot hne h (List.mem_flatMap.mpr ⟨blk, hblk', hh⟩) d hd
                 obtain ⟨σ, hsec1, henc1, hhash1, hnoCopy1, hdeclsDen, haddrsLen,
-                    hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed⟩ :=
+                    hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed, _⟩ :=
                   artifact_encode_sim_strong (blake3 := blake3M6) (blocks := alloc.vec.Vec.deref s.views.installed_blocks)
                     hrep1 hpreInv hquot1
                     hmod.indexEq hmod.nameEq hmod.toolchainEq
@@ -7646,8 +7909,15 @@ theorem commit_encodes_guarded
                   fun disp actual nm hco hne hdn hmem =>
                     hNoFixedCopy disp actual nm (hextra1.copyOfAgree actual ▸ hco) hne (hdn.mono hextra1.arenasBack) hmem
                 obtain ⟨hr4Ok, hExtOut, hrepFinal⟩ :=
-                  commit_outer_publication_sim hrep1 hextra1 hinvFl hs1RootFalse hmod.indexEq rfl hg1Marks hsmOutCp rfl
-                    rfl rfl hinsSrc hmatch hnoCopy1 hNoFixedCopy1 hqOut houtRun
+                  commit_outer_publication_sim hrep1 hextra1 hinvFl.artifactsClosed
+                    (fun e he => by
+                      simp only [k1, Model.KM.flushed, List.mem_map] at he
+                      obtain ⟨_, _, rfl⟩ := he; rfl)
+                    hmod.indexEq rfl rfl hg1Marks hsmOutCp rfl
+                    rfl rfl hinsSrc hmatch hnoCopy1 hNoFixedCopy1
+                    (fun hr => absurd (hr.symm.trans hs1RootFalse) (by decide))
+                    (fun hr => absurd (hr.symm.trans hs1RootFalse) (by decide))
+                    hqOut houtRun
                 subst hr4Ok
                 obtain ⟨hfin, -⟩ := BodyRun.lift hrun
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
