@@ -213,7 +213,7 @@ private theorem map_pages_mut_agree {K V : Type} (hArc : ArcGetMutLaw) (hTrim : 
         rw [hback]
         exact .inr ⟨fl, { fl with entries := pm (some p') }, hf, rfl, rfl, rfl, hTr p' budget htr⟩
 
-private theorem visit_arena_mapped {T : Type} (hArc : ArcGetMutLaw) (hTrim : PagesTrimLaw)
+private theorem visit_arena_mapped {T : Type} (hTrim : PagesTrimLaw)
     {b b' : parse.pages.Budget} {a a' : verified_arena.Arena T}
     (h : parse.pages.Budget.visit (verified_arena.Arena.Insts.Leap_kernelStoragePageCache T) b a =
       Result.ok (b', a')) :
@@ -224,7 +224,7 @@ private theorem visit_arena_mapped {T : Type} (hArc : ArcGetMutLaw) (hTrim : Pag
   unfold verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut at hpm
   obtain ⟨⟨o0, b0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
-  rcases arc_pages_mut_agree _ hArc hpm0 with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
+  rcases arc_pages_mut_agree _ hpm0 with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
   · refine ⟨fun _ => ?_, fun _ hc => by cases hc⟩
     simp only [hback]
   · obtain ⟨hN, hS⟩ := base_pages_mut_agree hTrim hpm1
@@ -247,7 +247,7 @@ private theorem visit_interner_mapped {K V : Type} (hArc : ArcGetMutLaw) (hTrim 
   unfold verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair.pages_mut at hpm
   obtain ⟨⟨o0, b0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
-  rcases arc_pages_mut_agree _ hArc hpm0 with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
+  rcases arc_pages_mut_agree _ hpm0 with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
   · exact ⟨fun _ => by simp only [hback], fun _ hc => by cases hc⟩
   · obtain ⟨hN, hS⟩ := map_pages_mut_agree hArc hTrim hpm1
     refine ⟨fun hn => by subst hn; simp only [hback, hN rfl], fun p hp => ?_⟩
@@ -271,7 +271,7 @@ private theorem visit_arc_map_mapped {K V : Type} (hArc : ArcGetMutLaw) (hTrim :
   refine visit_of_pages_mut_agree _ MapPagesAgree.refl (fun o back hpm => ?_) h
   unfold alloc.sync.Arc.Insts.Leap_kernelStoragePageCache at hpm
   dsimp only at hpm
-  rcases arc_pages_mut_agree _ hArc hpm with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
+  rcases arc_pages_mut_agree _ hpm with ⟨rfl, hback⟩ | ⟨b1, hpm1, hback⟩
   · exact ⟨fun _ => hback, fun _ hc => by cases hc⟩
   · obtain ⟨hN, hS⟩ := map_pages_mut_agree hArc hTrim hpm1
     refine ⟨fun hn => by subst hn; rw [hback, hN rfl], fun p hp => ?_⟩
