@@ -578,6 +578,119 @@ theorem check_block_literals_litAdmissionP {s s' : parse.Input} {rows : U32 → 
   · rw [hsp] at hdep hlt ⊢
     exact hadm.memo root nm hdep hlt
 
+set_option maxHeartbeats 1000000 in
+open Leap.Host.Occurrence Leap.Host.Accessors in
+theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Option env.Decl}
+    {iter : core.iter.adapters.chain.Chain
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.check_block_literals.closure)
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.check_block_literals.closure_1)}
+    {out : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hp : RepStoreCore inp rows) (hv : BlockViewReads inp)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.check_block_literals_loop0 iter inp).eval
+      (Twin.Body.Kernel.inductive.check_block_literals_loop0 iter inp).entry q = Result.ok (out, rest)) :
+    inductive.check_block_literals_loop0 iter inp = Result.ok out := by
+  rw [Twin.Body.Kernel.inductive.check_block_literals_loop0.eq_body] at run
+  let spec (_ : Unit)
+      (p : core.iter.adapters.chain.Chain
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.check_block_literals.closure)
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.check_block_literals.closure_1)
+        × parse.Input)
+      (cursor : Cursor pureSignature)
+      (out : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input))
+      (tail : Cursor pureSignature) :=
+    (∃ pre, cursor = pre ++ tail) ∧ (p.2.t = inp.t → p.2.env = inp.env → p.2.views = inp.views →
+      AllReplies (LegalReply pureClosures o) cursor →
+        inductive.check_block_literals_loop0 p.1 p.2 = Result.ok out)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, inp) q out rest run).2 rfl rfl rfl legal
+  intro _ ⟨iter, input⟩ calls ih cursor out tail run
+  refine ⟨member_prefix (fun i a b c d run => (ih i a b c d run).1) _ _ run, ?_⟩
+  intro ht henv hvw legal
+  rw [inductive.check_block_literals_loop0.eq_def]
+  obtain ⟨⟨o, iter1⟩, nextRun, run⟩ := bind_lift_ok run
+  rw [nextRun, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases o with
+  | none =>
+    exact (MBody.evalWith_lift_ok run).1
+  | some d =>
+    dsimp only
+    obtain ⟨⟨r, input1⟩, midB, bodyRun, run⟩ := Occurrence.MBody.evalWith_bind_ok run
+    have clRun := Occurrence.MBody.evalWith_ofBody_ok bodyRun
+    have hpk : ArenaWF input.t.scope.packed := by rw [ht]; exact hp.terms.store.terms.store.packed
+    have hex : ArenaWF input.t.scope.extra := by rw [ht]; exact hp.terms.store.terms.store.extra
+    have hla : ArenaWF input.t.scope.level_args := by rw [ht]; exact hp.terms.store.terms.store.level_args
+    have hlv : ArenaWF input.t.u.levels := by rw [ht]; exact hp.terms.store.terms.levelsWF
+    have hnm : ArenaWF input.env.names := by rw [henv]; exact hp.keys.tables.1
+    have hnm' : input.env.name_map = inp.env.name_map := by rw [henv]
+    have hdc' : input.env.decls = inp.env.decls := by rw [henv]
+    have hnmM : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      rw [hnm']; exact hp.nameMap
+    have hdcM : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      rw [hdc']; exact hp.declMap
+    have hlc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash input.views.«local» = Result.ok len → len ≠ 0#usize →
+        ∀ fm, input.views.«local».flat = some fm →
+          FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      rw [hvw]; exact hv.localMap
+    have hcl : ∀ current, input.views.current = some current →
+        FlatBaseOK GetKind.VecU64.kind.record input.views.closures := by
+      rw [hvw]; exact hv.closures
+    have srcEq := parse.Input.check_string_literals_src hpk hex hla hlv hnm hnmM hdcM hlc hcl legal clRun
+    obtain ⟨uB, preB⟩ := body_prefix _ _ clRun
+    have legalB := allReplies_suffix (preB ▸ legal)
+    rw [srcEq, bind_ok]
+    cases r with
+    | Ok u =>
+      obtain ⟨sp, hsp⟩ := check_string_literals_spk srcEq
+      have ht1 : input1.t = inp.t := by rw [hsp]; exact ht
+      have henv1 : input1.env = inp.env := by rw [hsp]; exact henv
+      have hvw1 : input1.views = inp.views := by rw [hsp]; exact hvw
+      exact (ih () (iter1, input1) _ _ _ (Occurrence.MBody.evalWith_call_ok run)).2 ht1 henv1 hvw1 legalB
+    | Err e =>
+      exact (MBody.evalWith_lift_ok run).1
+
+set_option maxHeartbeats 1000000 in
+open Leap.Host.Occurrence Leap.Host.Accessors in
+theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option env.Decl}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hp : RepStoreCore inp rows) (hv : BlockViewReads inp)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.check_block_literals inp inds ctors .Generated).eval
+      (Twin.Body.Kernel.inductive.check_block_literals inp inds ctors .Generated).entry q = Result.ok ((r, s'), rest)) :
+    inductive.check_block_literals inp inds ctors .Generated = Result.ok (r, s') := by
+  rw [Twin.Body.Kernel.inductive.check_block_literals.eq_body] at run
+  rw [inductive.check_block_literals.eq_def]
+  obtain ⟨iter1, run1, run⟩ := body_bind_lift_ok run
+  rw [run1, bind_ok]
+  obtain ⟨m, run2, run⟩ := body_bind_lift_ok run
+  rw [run2, bind_ok]
+  obtain ⟨iter2, run3, run⟩ := body_bind_lift_ok run
+  rw [run3, bind_ok]
+  obtain ⟨m1, run4, run⟩ := body_bind_lift_ok run
+  rw [run4, bind_ok]
+  obtain ⟨iter3, run5, run⟩ := body_bind_lift_ok run
+  rw [run5, bind_ok]
+  obtain ⟨lo, midL, loopRun, run⟩ := body_bind_ok run
+  have loopSrc := check_block_literals_loop0_src hp hv legal loopRun
+  rw [loopSrc, bind_ok]
+  cases lo with
+  | inl input1 =>
+    dsimp only
+    obtain ⟨h1, h2⟩ := body_lift_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
+    rfl
+  | inr p =>
+    dsimp only
+    obtain ⟨h1, h2⟩ := body_lift_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
+    rfl
+
 /-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
 the source call for the same result and input (so it changes only the string-package flag,
 `check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The common core and the
@@ -593,7 +706,9 @@ theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.I
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block_literals s inds ctors .Generated) q = .ok (r, s')) :
     inductive.check_block_literals s inds ctors .Generated = .ok (r, s') ∧
       (r = .Ok () → Layered.Session.LiteralAdmission s') := by
-  sorry
+  obtain ⟨rest, hrun'⟩ := of_bodyAt hrun
+  have hsrc := check_block_literals_src hp hviews hq hrun'
+  exact ⟨hsrc, fun hok => check_block_literals_litAdmissionP hp hadm hsrc hok⟩
 
 /-- S7 of m3-inductive §2.2 on the generated run (`validate_all`, `inductive.rs:1038-1055`, called at `:817-818`): the
 whole loop (`check_dependencies` on the type and every rule right-hand side, then `builtins::validate`) on a legal
