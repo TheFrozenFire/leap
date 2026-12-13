@@ -62,6 +62,45 @@ theorem RepPhysFailed.storeCore {s : parse.Input} {rows : U32 → Option env.Dec
       nameIntern := fun fm flat => by rw [internFlat] at flat; cases flat
       levelMap := fun fm flat => by rw [levelMapFlat] at flat; cases flat }
 
+/-- m3-inductive §1.8: the reads of the common core in either lease mode, `RepStoreCore` without `unleased`. -/
+structure RepStoreReads (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+  envRows : EnvRows s.env rows
+  keys : NameKeysOK s.env
+  terms : TermsPhysOK s.t
+  termNames : TermNamesIn s.t s.env.names
+  envNames : EnvNamesIn rows (arenaLen s.env.names)
+  envHandles : EnvHandlesIn s.t rows
+  quotValid : QuotKindValid rows
+  compactNone : s.env.compact_name_intern = none
+  depsTail : MemoTailClear s.dependencies
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
+  declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  nameIntern : ∀ fm, s.env.name_intern.flat = some fm →
+    FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  levelMap : ∀ fm, s.t.u.map.base.flat = some fm →
+    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+
+/-- The reads of the common core. -/
+theorem RepStoreCore.reads {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepStoreCore s rows) :
+    RepStoreReads s rows :=
+  { envRows := h.envRows, keys := h.keys, terms := h.terms, termNames := h.termNames, envNames := h.envNames,
+    envHandles := h.envHandles, quotValid := h.quotValid, compactNone := h.compactNone, depsTail := h.depsTail,
+    hintBasesUnpacked := h.hintBasesUnpacked, declMap := h.declMap, nameMap := h.nameMap,
+    nameIntern := h.nameIntern, levelMap := h.levelMap }
+
+/-- The reads and `Unleased` give the common core. -/
+theorem RepStoreCore.of_reads {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepStoreReads s rows)
+    (unleased : Unleased s) : RepStoreCore s rows :=
+  { envRows := h.envRows, keys := h.keys, terms := h.terms, termNames := h.termNames, envNames := h.envNames,
+    envHandles := h.envHandles, quotValid := h.quotValid, unleased := unleased, compactNone := h.compactNone,
+    depsTail := h.depsTail, hintBasesUnpacked := h.hintBasesUnpacked, declMap := h.declMap, nameMap := h.nameMap,
+    nameIntern := h.nameIntern, levelMap := h.levelMap }
+
 /-- Packed `TermHints` well-formedness (`hint_index.rs`): when `packed = some hi`, its node and
 name bounds fit inside `sc` and `names`, and its backing image has all 20 format-v10 sections. -/
 def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)

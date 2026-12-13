@@ -645,7 +645,7 @@ theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
   sorry
 
 private theorem termsMeta_of_backings {t t' : term.Terms}
-    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsBackingKept t t') :
+    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsFlatBasesKept t t') :
     TermsMetaKept t t' := by
   obtain ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap⟩ := bases
   obtain ⟨pL, eL, aL, wL, nL, sL, fL, _, _, _, _, _, _, _, heads, prev, hints, base, vL, _, mL, _, hintKeep⟩ :=
@@ -681,7 +681,7 @@ private theorem terms_subst_name_blind {t t' : term.Terms} {body arg out : U32}
      arenaVals_prefix_of_extends a.strs b.strs grow.strs,
      by rw [sameU]⟩
   obtain ⟨p, e, a, w, n, s, f, u⟩ := terms_subst_many_bases many
-  have exactBases : Layered.Session.TermsBackingKept t t' :=
+  have exactBases : Layered.Session.TermsFlatBasesKept t t' :=
     ⟨congrArg (·.flat) p, congrArg (·.flat) e, congrArg (·.flat) a, congrArg (·.flat) w,
      congrArg (·.flat) n, congrArg (·.flat) s, congrArg (·.flat) f,
      congrArg (fun u : term.Universes => u.levels.base.flat) u,
@@ -1212,7 +1212,7 @@ theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Op
     arenasExtend_terms_of_prefix (s := { s with t := t' }) terms hp.terms back
   exact ⟨terms, names, grow, back, hext.trans forward, forward, reverse,
     hp.of_terms_growth terms names grow kept bases.2.2.2.2.2.2.2.2,
-    BlockPackedFrame.of_terms_growth hp terms grow kept bases strs⟩
+    BlockPackedFrame.of_terms_growth (s := s) hp.terms terms grow kept bases strs⟩
 
 private theorem zero_rank_scan_fields (res : U32) :
     ∀ nst inp g out, inductive.Nested.check_zero_rank_loop nst inp res g = .ok out →
