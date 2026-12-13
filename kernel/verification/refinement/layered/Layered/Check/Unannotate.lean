@@ -178,7 +178,6 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = Result.ok (some n)) : GadgetOK t rows binary n := by
   delta inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
@@ -310,12 +309,12 @@ theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : ter
   refine ⟨fun n hn => ?_, fun n hn => ?_⟩
   · have hm : some n = o ∨ some n = o1 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho; exact gadget_find_call_ok hrows hwn hwl ho
-    · rw [← hm] at ho1; exact gadget_find_call_ok hrows hwn hwl ho1
+    · rw [← hm] at ho; exact gadget_find_call_ok hrows ho
+    · rw [← hm] at ho1; exact gadget_find_call_ok hrows ho1
   · have hm : some n = o2 ∨ some n = o3 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho2; exact gadget_find_call_ok hrows hwn hwl ho2
-    · rw [← hm] at ho3; exact gadget_find_call_ok hrows hwn hwl ho3
+    · rw [← hm] at ho2; exact gadget_find_call_ok hrows ho2
+    · rw [← hm] at ho3; exact gadget_find_call_ok hrows ho3
 
 #print axioms gadgets_find_ok
 
