@@ -32,7 +32,7 @@ theorem seed_eq : declaration.identical.SEED = ⟨BitVec.ofNat 128 specFpSeed⟩
   apply UScalar.eq_of_val_eq
   rw [seed_val, ofNat128_val seed_lt]
 
-theorem name_key_cell {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {k : env.NameKey}
+theorem name_key_cell {ev : env.Environment} {n : U32} {k : env.NameKey}
     (h : env.Environment.name_key ev n = Result.ok k) : arenaCell ev.name_keys n.val = some k := by
   unfold env.Environment.name_key at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -48,27 +48,27 @@ theorem nameFp_spec {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32
     rw [seed_eq, absorb_eq] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .root (name_key_cell hwf hk)
+    exact .root (name_key_cell hk)
   | str hk hp habs ih =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, lift, bind_ok, alloc.sync.Arc.deref, core.str.Str.as_bytes] at habs
     obtain ⟨s4, hs4, habs⟩ := bind_eq_ok habs
     cases Result.ok_injective hs4
     rw [absorb_bytes_val habs, ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _),
       ofNat128_val seed_lt]
-    exact .str (name_key_cell hwf hk) ih
+    exact .str (name_key_cell hk) ih
   | num hk hp habs ih =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     rw [absorb_nat_val habs, ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _),
       ofNat128_val seed_lt]
-    exact .num (name_key_cell hwf hk) ih
+    exact .num (name_key_cell hk) ih
 
-theorem level_cell {t : term.Terms} (hwf : ArenaWF t.u.levels) {l : U32} {x : level_ast.Univ}
+theorem level_cell {t : term.Terms} {l : U32} {x : level_ast.Univ}
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok x) :
     arenaCell t.u.levels l.val = some x := by
   rw [← cast_usize_val l]
   exact arenaCell_of_index h
 
-theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u.levels)
+theorem levelFp_spec {t : term.Terms} {ev : env.Environment}
     (hwfK : ArenaWF ev.name_keys) {l : U32} {h : U128} (hl : LevelFp t ev l h) :
     SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels) l h.val := by
   induction hl with
@@ -76,31 +76,31 @@ theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u
     rw [seed_eq, absorb_eq] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .zero (level_cell hwfL hx)
+    exact .zero (level_cell hx)
   | param hx hp habs =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .param (level_cell hwfL hx) (nameFp_spec hwfK hp)
+    exact .param (level_cell hx) (nameFp_spec hwfK hp)
   | succ hx _ habs ih =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .succ (level_cell hwfL hx) ih
+    exact .succ (level_cell hx) ih
   | max hx _ _ habs iha ihb =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .max (level_cell hwfL hx) iha ihb
+    exact .max (level_cell hx) iha ihb
   | imax hx _ _ habs iha ihb =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .imax (level_cell hwfL hx) iha ihb
+    exact .imax (level_cell hx) iha ihb
 
-theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u.levels)
+theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment}
     (hwfK : ArenaWF ev.name_keys) {L : List U32} {h0 h : U128} (hc : ConstArgsFp t ev L h0 h) :
     ∃ hls, List.Forall₂ (SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels)) L hls ∧
       h.val = hls.foldl specFpAbsorbWide h0.val := by
@@ -110,14 +110,9 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF
     obtain ⟨hls, hf, hv⟩ := ih
     rw [absorb_wide_eq] at habs
     cases Result.ok_injective habs
-    refine ⟨_ :: hls, .cons (levelFp_spec hwfL hwfK hu) hf, ?_⟩
+    refine ⟨_ :: hls, .cons (levelFp_spec hwfK hu) hf, ?_⟩
     rw [hv, ofNat128_val (specFpAbsorbWide_lt _ _)]
     rfl
-
-
-theorem node_cell {t : term.Terms} (hwf : TermStoreWF t.scope) {e : U32} {x : expr_ast.Node}
-    (h : termCell t.scope e.val = (some x)) :
-    termCell t.scope e.val = some x := h
 
 theorem as_slice_val {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
     (h : expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl) : sl.val = Leap.EndStatement.UniverseArgs.toList us := by
@@ -157,7 +152,6 @@ theorem strOfString_bytes {s : String} {x : Str} (h : StdModel.strOfString s = R
 
 /-- An expression's exact structural fingerprint is its independent one at the input's cells. -/
 theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : TermStoreWF inp.t.scope) (hwfL : ArenaWF inp.t.u.levels)
     (hwfK : ArenaWF inp.env.name_keys) {e : U32} {h : U128} (he : ExprFp inp e h) :
     SpecFpExpr inp e h.val := by
   induction he with
@@ -167,23 +161,23 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
     have hw : ({ toBitVec := (UScalar.cast UScalarTy.U64 idx).bv } : UInt64) = UInt64.ofNat idx.val :=
       UInt64.toBitVec_inj.mp (cast64_u32 idx)
     rw [ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt, hw]
-    exact .bound (node_cell hwfN hx)
+    exact .bound hx
   | @free _ idx _ hx habs =>
     simp only [seed_eq, absorb_eq, lift, bind_ok] at habs
     cases Result.ok_injective habs
     have hw : ({ toBitVec := (UScalar.cast UScalarTy.U64 idx).bv } : UInt64) = UInt64.ofNat idx.val :=
       UInt64.toBitVec_inj.mp (cast64_u32 idx)
     rw [ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt, hw]
-    exact .free (node_cell hwfN hx)
+    exact .free hx
   | sort hx hl habs =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .sort (node_cell hwfN hx) (levelFp_spec hwfL hwfK hl)
+    exact .sort hx (levelFp_spec hwfK hl)
   | @const _ _ us sl _ _ _ hx hsl hc h0 hargs =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, lift, bind_ok] at h0
     cases Result.ok_injective h0
-    obtain ⟨hls, hf, hval⟩ := constArgsFp_spec hwfL hwfK hargs
+    obtain ⟨hls, hf, hval⟩ := constArgsFp_spec hwfK hargs
     rw [as_slice_val hsl] at hf
     rw [hval, ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
@@ -195,31 +189,31 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
       rw [show (Slice.len sl).bv.toNat = sl.val.length from Slice.len_val sl, as_slice_val hsl]
       simp [UScalarTy.numBits]
     rw [hlen]
-    exact .const (node_cell hwfN hx) (constantFp_spec hv hc) hf
+    exact .const hx (constantFp_spec hv hc) hf
   | app hx _ _ habs iha ihb =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .app (node_cell hwfN hx) iha ihb
+    exact .app hx iha ihb
   | lam hx _ _ habs iha ihb =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .lam (node_cell hwfN hx) iha ihb
+    exact .lam hx iha ihb
   | pi hx _ _ habs iha ihb =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .pi (node_cell hwfN hx) iha ihb
+    exact .pi hx iha ihb
   | letE hx _ _ _ habs iha ihb ihc =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .letE (node_cell hwfN hx) iha ihb ihc
+    exact .letE hx iha ihb ihc
   | @proj _ _ idx _ _ _ _ hx hc _ habs iha =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, lift, bind_ok] at habs
     cases Result.ok_injective habs
@@ -227,11 +221,11 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
       UInt64.toBitVec_inj.mp (cast64_u32 idx)
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _),
       ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt, hw]
-    exact .proj (node_cell hwfN hx) (constantFp_spec hv hc) iha
+    exact .proj hx (constantFp_spec hv hc) iha
   | nat hx habs =>
     simp only [seed_eq, absorb_eq, lift, bind_ok, alloc.sync.Arc.deref] at habs
     rw [absorb_nat_val habs, ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .natLit (node_cell hwfN hx)
+    exact .natLit hx
   | str hx habs =>
     simp only [seed_eq, absorb_eq, lift, bind_ok, alloc.sync.Arc.deref, alloc.string.String.as_str] at habs
     obtain ⟨s5, hs5, habs⟩ := bind_eq_ok habs
@@ -239,17 +233,17 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
     obtain ⟨s6, hs6, habs⟩ := bind_eq_ok habs
     cases Result.ok_injective hs6
     rw [absorb_bytes_val habs, ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt, strOfString_bytes hs5]
-    exact .strLit (node_cell hwfN hx)
+    exact .strLit hx
 
 /-- A fingerprint `fingerprint_of` returns from a valid cache on an idle input is the end statement's fingerprint of the
 expression at that input. -/
 theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : TermStoreWF inp.t.scope) (hwfL : ArenaWF inp.t.u.levels)
+    (hwfN : TermStoreWF inp.t.scope)
     (hwfK : ArenaWF inp.env.name_keys) (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>
-  exprFp_spec hv hwfN hwfL hwfK (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
+  exprFp_spec hv hwfK (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
 
 #print axioms fingerprint_of_preInput
 
