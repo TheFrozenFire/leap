@@ -15656,7 +15656,7 @@ private theorem viewNameState_repCaches {s s' : parse.Input} {g : RepGhost} {n r
       exact hent.1.1.2.1
     · rw [show s'.exprs = s.exprs from congrArg (·.exprs) shape, ht]
       exact hent.1.1.2.2
-    · exact DepClosed.grow hent.1.2.2 hp.terms.phys.store grow.2.2.1 hdeclared
+    · exact DepClosed.grow hent.1.2.2 grow.2.2.1 hdeclared
         (congrArg (·.recording_deps) shape) (congrArg (·.stream_memo) shape)
         (congrArg (·.dependencies) shape)
 
@@ -21925,7 +21925,7 @@ theorem checked_single_install_frame {s checked inserted out : parse.Input}
     ce.symm ▸ (fun text => rep.packed.nameMapFlat.total text trivial)
   have caches := insert_decl_caches_of_routes
     (ce.symm ▸ rep.packed.envRows) (ce.symm ▸ rep.packed.keys.keys.tables)
-    (ct.symm ▸ rep.packed.terms.phys.store) checkedRoute namesTotal
+    checkedRoute namesTotal
     (rep.caches.of_repStep checkedRepStep) liveIns insertGrow put (termsInserted.symm ▸ decls)
   have jobShape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by
     simp [k', Model.KM.toK]
@@ -24408,7 +24408,7 @@ private theorem arenaFreezePages {T : Type} [ArenaRecord T] {a a' : verified_are
   split at call
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
   obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
   change basePages (back next) = basePages a.base
@@ -24437,7 +24437,7 @@ private theorem arenaTruncatePages {T : Type} {a a' : verified_arena.Arena T} {n
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨_, cut, call⟩ := bind_eq_ok call
@@ -24466,7 +24466,7 @@ private theorem arenaDrainPages {T : Type} {a a' : verified_arena.Arena T} {n : 
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨⟨_, _⟩, cut, call⟩ := bind_eq_ok call
@@ -24668,7 +24668,7 @@ private theorem packedRollbackCore {s out : parse.Input} {k : Model.KM} {ctr : N
   have oldNames := journal.2.2.2.1 m.e0 inJournal
   have oldIntern := journal.2.2.2.2.2.1 m.e0 inJournal
   obtain ⟨journal, snapshot, namesWF, keysWF, noCache⟩ :=
-    env_rollback_journaled arcGetMutLaw journal liveTables.1 liveTables.2.1 hNames hKeys rollbackEnv
+    env_rollback_journaled journal liveTables.1 liveTables.2.1 hNames hKeys rollbackEnv
   have envAgree := snapshot.trans saved.agrees.symm
   have levelLength : arenaLen out.t.u.levels = arenaLen m.inpC.t.u.levels :=
     arenaLen_agree old.levels.mem terms.levels.mem levels
@@ -24697,8 +24697,8 @@ private theorem rollbackPackedImage {s out : parse.Input} {k : Model.KM} {ctr : 
   have termPages := (termsFreezePages packed.terms.phys freeze).trans (termsRewindPages phys rewind)
   obtain ⟨namesPages, keysPages⟩ :=
     envRollbackPages packed.keys.keys.tables.1 packed.keys.keys.tables.2.1 envAt
-  have levelMap := (Layered.Session.terms_rewind_map_flat arcGetMutLaw rewind).trans
-    (Layered.Session.terms_freeze_map_flat arcGetMutLaw freeze)
+  have levelMap := (Layered.Session.terms_rewind_map_flat rewind).trans
+    (Layered.Session.terms_freeze_map_flat freeze)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, frozenHints, _⟩ :=
     terms_freeze_backing freeze
   have hintsAt := (terms_rewind_backing rewind).2.1.trans frozenHints
@@ -24748,8 +24748,8 @@ private theorem rollbackPackedInvariant {s out : parse.Input} {k : Model.KM} {ct
   have kept := frozenKept.trans rewoundKept
   have hintsAt := (terms_rewind_backing rewind).2.1.trans frozenHints
   have envKept := env_rollback_backing envAt
-  have levelMap := (Layered.Session.terms_rewind_map_flat arcGetMutLaw rewind).trans
-    (Layered.Session.terms_freeze_map_flat arcGetMutLaw freeze)
+  have levelMap := (Layered.Session.terms_rewind_map_flat rewind).trans
+    (Layered.Session.terms_freeze_map_flat freeze)
   have wf := core.terms.store.terms.store
   have savedWF := saved.terms.phys.store.terms.store
   have nameReads := arenaReadsOfValues saved.keys.keys.tables.1 core.namesWF core.envAgree.2.2.2.2.2.2.1
@@ -25913,7 +25913,7 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
     obtain ⟨j, h⟩ := List.mem_iff_getElem?.mp hn
     exact depUndoAt_rollback_outer (marks.depUndo n (List.mem_cons_of_mem _ hn)) (marks.depUndo m top)
       (declaredTail n hn) saved.memoLen saved.packed.depsTail
-      (marks.mark (j + 1) n h).packed.depsTail packed.depsTail drain replay truncate
+      packed.depsTail drain replay truncate
   · intro nil
     change rest = [] at nil
     subst rest
@@ -34073,7 +34073,7 @@ private theorem sealArenaFrame {T : Type} [ArenaRecord T] {a out : verified_aren
   rcases sealArenaParts call with ⟨impossible, _⟩ | ⟨mid, sealed, shared, froze, sealedCall, share, got, rfl, _⟩
   · cases impossible
   cases Option.some.inj got
-  obtain ⟨midWF, len, cells⟩ := arena_freeze_wf arcGetMutLaw wf froze
+  obtain ⟨midWF, len, cells⟩ := arena_freeze_wf wf froze
   obtain ⟨emptyMid, lease, midPages⟩ := arenaFreezeBase wf froze
   obtain ⟨_, _, _, ⟨f, flat, _, _, _⟩, _⟩ :=
     seal_get_with_prefix ArenaRecord.record (freezeBaseLayout midWF.base) sealedCall
@@ -35580,7 +35580,7 @@ private theorem frozenLevelMapOK {m m' : verified_interner.Interner level_ast.Un
     obtain ⟨shape, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     have eq := Option.some.inj shape
     subst f
-    exact ⟨freezeLevelInterner prior freeze, interner_freeze_flat arcGetMutLaw freeze, rfl, interner_freeze_leases freeze⟩
+    exact ⟨freezeLevelInterner prior freeze, interner_freeze_flat freeze, rfl, interner_freeze_leases freeze⟩
 
 private theorem freezeLevelMapRefused {m m' : verified_interner.Interner level_ast.Univ U32}
     (call : verified_interner.Interner.frozen_map
@@ -36962,7 +36962,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
           · rw [ctx]
             exact envOK _ _ env
           · rw [ctx]
-            exact storeInv_staticWorld_agree old.store frame.phys.store old.levels frame.phys.levels exactTerms
+            exact storeInv_staticWorld_agree old.store frame.phys.store exactTerms
               frame.levels.reads.cell agree (.inr cache) packed.envRows oldNames newNames oldKeys newKeys inv
           · exact locals
     · intro st mem
@@ -36986,7 +36986,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
         exact entry.1.1.2.1.mono fun _ ⟨u, h⟩ => ⟨u, hL _ _ h⟩
       · rw [show out.exprs = s.exprs from by rw [frame.shape]]
         exact entry.1.1.2.2.mono fun _ ⟨x, h, bound⟩ => ⟨x, h.mono hN.cells, bound⟩
-      · exact DepClosed.grow entry.1.2.2 old.store hN preserved
+      · exact DepClosed.grow entry.1.2.2 hN preserved
           (by rw [frame.shape]) (by rw [frame.shape]) (by rw [frame.shape])
     · intro rootNode nm marked literalRead
       have same : DepMarked out rootNode ↔ DepMarked s rootNode := by
