@@ -23,7 +23,7 @@ theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k 
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
     (hinst : InstOK t') (hcN : ∀ i, termCell t'.scope i = termCell inp.t.scope i)
     (hcL : ∀ i, arenaCell t'.u.levels i = arenaCell inp.t.u.levels i)
-    (hback : TermsBackingKept inp.t t') :
+    (hback : TermsFlatBasesKept inp.t t') :
     InputCore { inp with t := t' } rows k := by
   sorry
 
@@ -96,7 +96,7 @@ theorem settle_loop_terms (batch : parse.Batch) :
       StoreOK out.1.t.u.levels out.1.t.scope ∧ LevelArenaWF out.1.t.u.levels ∧ InstOK out.1.t ∧
       (∀ k, termCell out.1.t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell out.1.t.u.levels k = arenaCell inp.t.u.levels k) ∧
-      TermsBackingKept inp.t out.1.t := by
+      TermsFlatBasesKept inp.t out.1.t := by
   sorry
 
 /-! ### Steps of a settlement -/
@@ -111,7 +111,7 @@ structure SettleFrame (a b : parse.Input) : Prop where
   inst : InstOK b.t
   nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
   levelCells : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
-  termsBacking : TermsBackingKept a.t b.t
+  termsBacking : TermsFlatBasesKept a.t b.t
   env : EnvAgrees b.env a.env
   cache : b.env.checking_cache = a.env.checking_cache
   compact : b.env.compact_name_intern = a.env.compact_name_intern
@@ -136,7 +136,7 @@ theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
     (hcN : ∀ k, termCell b.t.scope k = termCell a.t.scope k)
     (hcL : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k)
-    (hback : TermsBackingKept a.t b.t) : SettleFrame a b := by
+    (hback : TermsFlatBasesKept a.t b.t) : SettleFrame a b := by
   sorry
 
 /-- Retiring the batch's environment snapshot is a settlement step. -/
