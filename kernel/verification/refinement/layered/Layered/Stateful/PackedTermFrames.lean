@@ -298,7 +298,8 @@ theorem displaysUtf8_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
       cases Option.some.inj (Result.ok_injective rest)
       exact formatNumDisplay_utf8 formatted
 
-private theorem terms_node_storage_call {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
+/-- A completed term-node write exposes the successful write to its scope storage. -/
+theorem terms_node_storage_call {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (call : term.Terms.node t node = .ok (out, t')) :
     ∃ leaf, t.scope.node node leaf true = .ok (some out, t'.scope) := by
   unfold term.Terms.node at call
@@ -396,5 +397,145 @@ theorem terms_apps_store_core {s : parse.Input} {t' : term.Terms} {f out : U32}
   unfold term.Terms.apps at call
   obtain ⟨iter, _, call⟩ := bind_eq_ok call
   exact terms_apps_loop_store_core iter s f (out, t') call core bound
+
+private theorem intern_name_store_core {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {key : env.NameKey} {buf buf' : String} {n : U32}
+    (phys : RepStoreCore s rows) (keysOK : NameKeysOK ev)
+    (names : ArenaExtends s.env.names ev.names) (keys : ArenaExtends s.env.name_keys ev.name_keys)
+    (nameBound : n.val < arenaLen ev.names) (nonroot : key ≠ .Root)
+    (run : env.Environment.intern_name_in s.env key buf true = .ok (n, ev, buf')) :
+    ArenasExtend s { s with env := ev } ∧ RepStoreCore { s with env := ev } rows ∧
+      BlockPackedFrame s { s with env := ev } ∧
+      arenaLen s.env.names ≤ arenaLen ev.names ∧ n.val < arenaLen ev.names := by
+  obtain ⟨names', keys', map', intern', cached, ledger, label, shape, cache, nameLeases, nameBase,
+    keyLeases, keyBase, nameMap, internMap, holders⟩ := intern_name_in_frame nonroot run
+  let nextEnv : env.Environment := { s.env with
+    names := names', name_keys := keys', name_map := map', name_intern := intern',
+    checking_cache := cached, names_ledger := ledger, last_label := label }
+  change ev = nextEnv at shape
+  subst ev
+  have decls : DeclsKept s.env nextEnv := ⟨rfl, cache⟩
+  have self := BlockPackedFrame.refl s
+  have backing : EnvBackingKept s.env nextEnv := ⟨rfl, holders, nameLeases, keyLeases,
+    congrArg (·.flat.isNone) nameBase, congrArg (·.flat.isNone) keyBase,
+    congrArg Option.isNone nameMap, congrArg Option.isNone internMap, rfl, rfl, rfl, rfl⟩
+  have namePrefix : NamesPrefix s.env nextEnv :=
+    ⟨arenaVals_prefix_of_extends phys.keys.tables.1 keysOK.tables.1 names,
+      arenaVals_prefix_of_extends phys.keys.tables.2.1 keysOK.tables.2.1 keys⟩
+  have namesLe := arenaLen_le_of_extends phys.keys.tables.1 keysOK.tables.1 names
+  refine ⟨⟨Layered.Check.TermsPrefix.refl _, namePrefix, (ArenasExtend.refl s).2.2.1, ArenaExtends.refl _, names, keys⟩, {
+    envRows := phys.envRows.kept decls
+    keys := keysOK
+    terms := phys.terms
+    termNames := termNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.termNames namePrefix
+    envNames := envNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.envNames namePrefix
+    envHandles := phys.envHandles
+    quotValid := phys.quotValid
+    unleased := phys.unleased.of_backing backing self.terms
+    compactNone := phys.compactNone
+    depsTail := phys.depsTail
+    hintBasesUnpacked := phys.hintBasesUnpacked
+    declMap := phys.declMap
+    nameMap := fun map flat => phys.nameMap map (nameMap.symm.trans flat)
+    nameIntern := fun map flat => phys.nameIntern map (internMap.symm.trans flat)
+    levelMap := phys.levelMap
+    }, ?_, namesLe, nameBound⟩
+  refine ⟨self.terms, self.termBases, ⟨congrArg (·.flat) nameBase, congrArg (·.flat) keyBase,
+    nameMap, internMap, rfl⟩, id, fun _ => displaysUtf8_of_keys keysOK, ?_, id, ?_⟩
+  · intro valid hi hit
+    obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
+    exact ⟨nodesIn, namesIn.trans namesLe, sections⟩
+  · intro img
+    exact extendingBase_of_arena_growth phys.terms.store.terms.store phys.terms.store.terms.store
+      (ArenasExtend.refl s).2.2.1 (ArenaExtends.refl _) names keys le_rfl namesLe rfl
+
+theorem str_name_store_core {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {parent n : U32} {part : Str}
+    (phys : RepStoreCore s rows) (parentBound : parent.val < arenaLen s.env.names)
+    (utf8 : ∃ str, strToUTF8? part = some str)
+    (call : env.Environment.str_name s.env parent part = .ok (n, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepStoreCore { s with env := ev } rows ∧
+      BlockPackedFrame s { s with env := ev } ∧
+      arenaLen s.env.names ≤ arenaLen ev.names ∧ n.val < arenaLen ev.names := by
+  obtain ⟨keysOK, names, keys, _, nameBound, _⟩ :=
+    str_name_keys phys.keys phys.compactNone parentBound utf8 call
+  obtain ⟨_, _, run⟩ := str_name_intern phys.compactNone call
+  exact intern_name_store_core phys keysOK names keys nameBound (by intro eq; cases eq) run
+
+private theorem num_name_store_core {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {parent n : U32} {part : num_bigint.biguint.BigUint}
+    (phys : RepStoreCore s rows) (parentBound : parent.val < arenaLen s.env.names)
+    (call : env.Environment.num_name s.env parent part = .ok (n, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepStoreCore { s with env := ev } rows ∧
+      BlockPackedFrame s { s with env := ev } ∧
+      arenaLen s.env.names ≤ arenaLen ev.names ∧ n.val < arenaLen ev.names := by
+  obtain ⟨keysOK, names, keys, _, nameBound, _⟩ :=
+    num_name_keys phys.keys phys.compactNone parentBound call
+  obtain ⟨_, _, run⟩ := num_name_intern phys.compactNone call
+  exact intern_name_store_core phys keysOK names keys nameBound (by intro eq; cases eq) run
+
+private theorem replacePrefixStoreCore (rows : U32 → Option env.Decl) (ev : env.Environment)
+    (old new : U32) :
+    ∀ n (out : Option U32 × env.Environment), env.Environment.replace_prefix ev n old new = .ok out →
+    ∀ s : parse.Input, s.env = ev → RepStoreCore s rows → new.val < arenaLen ev.names →
+      let next := { s with env := out.2 }
+      ArenasExtend s next ∧ RepStoreCore next rows ∧ BlockPackedFrame s next ∧
+        ∀ ans, out.1 = some ans → ans.val < arenaLen next.env.names := by
+  partial_induct env.Environment.replace_prefix
+  intro loop ih n out run s envEq core target
+  dsimp only at run
+  split at run
+  · cases Result.ok_injective run
+    cases envEq
+    exact ⟨ArenasExtend.refl _, core, BlockPackedFrame.refl _, fun _ accepted => by cases accepted; exact target⟩
+  · obtain ⟨idx, cast, run⟩ := bind_eq_ok run
+    obtain ⟨key, read, run⟩ := bind_eq_ok run
+    obtain ⟨cloned, clone, run⟩ := bind_eq_ok run
+    rw [nameKey_clone] at clone
+    cases Result.ok_injective clone
+    cases key with
+    | Root =>
+      cases Result.ok_injective run
+      cases envEq
+      exact ⟨ArenasExtend.refl _, core, BlockPackedFrame.refl _, fun _ impossible => by cases impossible⟩
+    | Str pre part =>
+      obtain ⟨⟨head, mid⟩, replace, run⟩ := bind_eq_ok run
+      obtain ⟨grow, phys, frame, prefixIn⟩ := ih _ _ replace s envEq core target
+      cases head with
+      | none =>
+        cases Result.ok_injective run
+        exact ⟨grow, phys, frame, fun _ impossible => by cases impossible⟩
+      | some head =>
+        obtain ⟨suffix, deref, run⟩ := bind_eq_ok run
+        change Result.ok part = Result.ok suffix at deref
+        cases Result.ok_injective deref
+        obtain ⟨⟨ans, next⟩, intern, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        have keyCell := arenaCell_of_index read
+        have valid := core.keys.utf8 idx.val pre part (envEq.symm ▸ keyCell)
+        obtain ⟨step, post, kept, _, ansIn⟩ := str_name_store_core phys (prefixIn head rfl) valid intern
+        exact ⟨grow.trans step, post, frame.trans kept, fun _ accepted => by cases accepted; exact ansIn⟩
+    | Num pre digit =>
+      obtain ⟨⟨head, mid⟩, replace, run⟩ := bind_eq_ok run
+      obtain ⟨grow, phys, frame, prefixIn⟩ := ih _ _ replace s envEq core target
+      cases head with
+      | none =>
+        cases Result.ok_injective run
+        exact ⟨grow, phys, frame, fun _ impossible => by cases impossible⟩
+      | some head =>
+        obtain ⟨⟨ans, next⟩, intern, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨step, post, kept, _, ansIn⟩ := num_name_store_core phys (prefixIn head rfl) intern
+        exact ⟨grow.trans step, post, frame.trans kept, fun _ accepted => by cases accepted; exact ansIn⟩
+
+/-- Prefix replacement preserves the packed name backing and returns a live name when it succeeds. -/
+theorem replace_prefix_store_core {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {n old new : U32} {ans : Option U32}
+    (phys : RepStoreCore s rows) (target : new.val < arenaLen s.env.names)
+    (run : env.Environment.replace_prefix s.env n old new = .ok (ans, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepStoreCore { s with env := ev } rows ∧
+      BlockPackedFrame s { s with env := ev } ∧
+      ∀ value, ans = some value → value.val < arenaLen ev.names :=
+  replacePrefixStoreCore rows s.env old new n (ans, ev) run s rfl phys target
 
 end Layered.Stateful
