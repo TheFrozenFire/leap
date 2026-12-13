@@ -1796,7 +1796,7 @@ private theorem repViewsPrePublish_commit_close
       | some p =>
         have hmem := List.mem_of_find?_eq_some hf
         have hp1 : p.1 = M.index := by simpa using List.find?_some hf
-        exact hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm)
+        exact False.elim (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm))
   have hndPds : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup := hv.maskedNodup
   have hdomSame : ∀ h, (rows2 h).isSome ↔ (rows h).isSome := by
     rw [hrows2Def]
