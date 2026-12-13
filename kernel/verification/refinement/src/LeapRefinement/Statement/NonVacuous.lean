@@ -5,6 +5,7 @@ public import LeapRefinement.Statement.Soundness
 public import LeapRefinement.EndStatement.Statement
 public import Model.Host
 public import LeapRefinement.Host.WorkerProgram
+public import LeapRefinement.Host.RunBridge
 
 /-!
 # Concrete non-vacuity witness decomposition (`NonVacuous (Runs b)`, `kernel-end-statement-leap.md` §1.4 item 0)
@@ -745,7 +746,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
     (e₅.mono fun q h => f₅ q (f₄ q (f₃ q (f₂ q (f₁ q h)))))
   obtain ⟨inp₆, post, -, hexec⟩ := step_flush_good host hs₆ rfl hs₀.tls₀Init reach e₅ c₅ j₅
     ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₅ (u₅.resolve_left hl1) p₅ t₅
-  exact ⟨threads, 0, nD, l1, eProp, eType, _, hexec, by simp [serialEvent]⟩
+  exact ⟨threads, 0, nD, l1, eProp, eType, by simpa [serialEvent] using runs_of_execPinnedConcurrent hexec⟩
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
 `callerSerial_nil`, four `callerSerial_snoc_entry` steps, and the flush step `step_flush_bad`. -/
@@ -792,7 +793,7 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (e₃.mono fun q h => f₃ q (f₂ q (f₁ q h)))
   obtain ⟨err, inp₄, post, -, hexec⟩ := step_flush_bad host hs₄ rfl hs₀.tls₀Init reach e₃ c₃ j₃
     ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₃ p₃
-  exact ⟨threads, 0, nD, eProp, err, _, hexec, by simp [serialEvent]⟩
+  exact ⟨threads, 0, nD, eProp, err, by simpa [serialEvent] using runs_of_execPinnedConcurrent hexec⟩
 
 /-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
 theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremises b) :

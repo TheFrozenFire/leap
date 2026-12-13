@@ -3029,7 +3029,7 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
     exact ih (prior ++ [ev]) (by simpa [List.append_assoc] using split) (by simpa using extended)
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
-`pure_kernel_sound` assembles into `SoundTranscript tr` (the simple-host counterpart of `execToConcurrent_trace_sim`). -/
+`pure_kernel_sound` assembles into `SoundTranscript tr`. -/
 theorem pure_session_trace_sim (lib : StdLibraryLaws) {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
     ∃ ms : Nat → InputId → Meaning,
