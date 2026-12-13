@@ -74,7 +74,9 @@ pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope:
 
 fn select<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: Selection) -> Result<(), String> {
     // A selection of some of the layers leaves the others as they were.
-    rt.host.exts.record_layers.selected = matches!(scope, Selection::After(0)).then_some(seen);
+    let selected = &mut rt.host.exts.record_layers.selected;
+    selected.clear();
+    if matches!(scope, Selection::After(0)) { selected.push(seen); }
     let layers = env::select_record_layers(rt, seen, scope);
     apply_selection(rt, &layers)
 }
@@ -115,8 +117,11 @@ fn apply_selection<C: Core>(rt: &mut Rt<H<C>>, layers: &[(RecordLayer, usize, bo
 pub(super) fn selects_for_read<C: Core>(rt: &Rt<H<C>>, env: env::Env<'_>) -> bool {
     let exts = &rt.host.exts;
     !exts.record_layers_empty() && !exts.live_reads && (rt.host.command || rt.host.core_state.borrow().is_some())
-        && env.engine() && exts.record_layers.selected != Some(env.epoch())
+        && env.engine() && !exts.record_layers.selected.contains(&env.epoch())
 }
+
+/// How many epochs that see the visible layers a read remembers ([`RecordLayers::selected`](env::RecordLayers)).
+const SELECTED_EPOCHS: usize = 8;
 
 /// Before Lean code reads the extension states of environment `env`: the record layers its constants epoch sees, as a
 /// frame that enters that environment selects them. Lean code switches environments without entering native work
@@ -124,11 +129,24 @@ pub(super) fn selects_for_read<C: Core>(rt: &Rt<H<C>>, env: env::Env<'_>) -> boo
 /// layers its epoch sees, as Lean's environments are values.
 pub(super) fn select_for_read<C: Core>(rt: &mut Rt<H<C>>, env: env::Env<'_>) -> Result<(), String> {
     if !selects_for_read(rt, env) { return Ok(()); }
-    if rt.host.exts.record_layers.frame_selection.is_none() {
-        let frames = (rt.host.exts.record_layers.selected, env::record_layer_visibility(rt));
-        rt.host.exts.record_layers.frame_selection = Some(frames);
+    let layers = env::select_record_layers(rt, env.epoch(), Selection::After(0));
+    let selected = &mut rt.host.exts.record_layers.selected;
+    // Lean code that alternates between environments that see the same layers reads each on the fast path.
+    if layers.is_empty() {
+        if selected.len() < SELECTED_EPOCHS { selected.push(env.epoch()); }
+        return Ok(());
     }
-    select(rt, env.epoch(), Selection::After(0))
+    let frames = std::mem::replace(selected, vec![env.epoch()]);
+    if rt.host.exts.record_layers.frame_selection.is_none() {
+        // The frames' selection is the one before these changes.
+        let mut visibility = env::record_layer_visibility(rt);
+        for (layer, visible) in &mut visibility {
+            if layers.iter().any(|&(l, _, _)| l == *layer) { *visible = !*visible; }
+        }
+        rt.host.exts.record_layers.frame_selection = Some((frames, visibility));
+        rt.elab().read_selected = true;
+    }
+    apply_selection(rt, &layers)
 }
 
 /// The selection of the frames, which reads of other environments' states ([`select_for_read`]) changed: before a
@@ -137,8 +155,10 @@ pub(super) fn select_for_read<C: Core>(rt: &mut Rt<H<C>>, env: env::Env<'_>) -> 
 pub(super) fn restore_frame_selection<C: Core>(rt: &mut Rt<H<C>>) -> Result<(), String> {
     let Some((selected, visibility)) = rt.host.exts.record_layers.frame_selection.take() else { return Ok(()) };
     let layers = env::reselect_record_layers(rt, &visibility);
-    // A layer bound since keeps its visibility, which the frames' epoch need not have.
+    // A layer bound since keeps its visibility, which the frames' epoch need not have. Layers are only appended
+    // (`RecordLayers::bind`) and settling replaces the whole `RecordLayers`, so a longer list is one with layers bound
+    // since.
     let bound_since = env::record_layer_visibility(rt).len() != visibility.len();
-    rt.host.exts.record_layers.selected = selected.filter(|_| !bound_since);
+    rt.host.exts.record_layers.selected = if bound_since { Vec::new() } else { selected };
     apply_selection(rt, &layers)
 }

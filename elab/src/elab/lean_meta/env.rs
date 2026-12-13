@@ -3588,21 +3588,21 @@ pub(super) fn bind_record_layer_at<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLaye
 #[derive(Clone, Default)]
 pub(super) struct RecordLayers {
     bound: Vec<BoundRecordLayer>,
-    /// The constants epoch whose environment sees exactly the visible layers (`layers::select_environment` of all
-    /// of them), if one does: a read of another engine environment's states selects that one's first
-    /// (`layers::select_for_read`).
-    pub(super) selected: Option<usize>,
+    /// Constants epochs whose environments see exactly the visible layers: the one `layers::select_environment`
+    /// selected all of them for, and those whose reads found nothing to change (`layers::select_for_read`). A read of
+    /// another engine environment's states selects that one's first.
+    pub(super) selected: Vec<usize>,
     /// While reads of other environments' states have changed the selection (`layers::select_for_read`), the
     /// selection the frames made, which the module's records take at the end of the command
     /// (`layers::restore_frame_selection`).
-    pub(super) frame_selection: Option<(Option<usize>, Vec<(RecordLayer, bool)>)>,
+    pub(super) frame_selection: Option<(Vec<usize>, Vec<(RecordLayer, bool)>)>,
 }
 
 impl RecordLayers {
-    /// A layer visible from now on, which the selected epoch does not see.
+    /// A layer visible from now on, which the selected epochs do not see.
     fn bind(&mut self, layer: BoundRecordLayer) {
         self.bound.push(layer);
-        self.selected = None;
+        self.selected.clear();
     }
 }
 

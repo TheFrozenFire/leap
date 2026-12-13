@@ -4956,7 +4956,6 @@ impl<C: Core> Elab<C> {
     /// At the end of a command, before its records are the module's: the record layers its frames selected
     /// (`layers::restore_frame_selection`).
     pub(super) fn restore_frame_selection(&mut self) {
-        if !Meta::<C>::loaded() { return; }
         let Some(mut meta) = Meta::enter(self) else { return };
         layers::restore_frame_selection(&mut meta.rt).expect("the frames' record layers are selected again");
     }

@@ -319,3 +319,13 @@ fn extra_mod_uses_of_a_restored_environment() {
     let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
     assert_eq!(messages, include_str!("../fixtures/extra_mod_uses_restored_environment.messages"));
 }
+
+/// A Lean elaborator the native elaborator calls back, in a Core run on an environment the command went back to, reads
+/// that environment as stock does: it lacks the extra module use an earlier Core run of the command recorded in the
+/// environment it went back from, whose layer is another Core state's.
+#[test]
+fn extra_mod_uses_of_a_callback_environment() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/extra_mod_uses_callback_environment.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/extra_mod_uses_callback_environment.messages"));
+}
