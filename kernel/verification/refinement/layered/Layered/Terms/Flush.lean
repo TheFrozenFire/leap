@@ -539,7 +539,7 @@ private theorem freezeFlushLoopReturns (s : scope_backend.Storage) (first stop i
     obtain ⟨p, found⟩ := packed.cells i.val (by change stop.val ≤ arenaLen s.packed at hiPacked; omega)
     have read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = .ok p :=
-      arena_index_of_cell packed found
+      arena_index_of_cell found
     rw [scope_backend.Storage.flush_free_tail_loop.eq_def, ite_eq_left before, read]
     simp only [bind_ok, inline_free_eq]
     let next := Usize.wrapping_add i 1#usize

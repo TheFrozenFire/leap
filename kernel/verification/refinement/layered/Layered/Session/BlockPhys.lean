@@ -312,7 +312,7 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
         by rw [b5]; exact u5, by rw [b6]; exact u6, by rw [b7]; exact u7, by rw [b8]; exact u8,
         by rw [b9]; exact u9, u10, u11, u12, u13, u14⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) }
 
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →

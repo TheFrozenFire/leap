@@ -201,7 +201,7 @@ theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl}
       have hne : n ≠ d.name := fun hEq => by rw [hEq, habs] at hr; cases hr
       exact ⟨d', by rw [hrows'.map n, Function.update_of_ne hne, hr]⟩⟩
   exact ⟨hrows', hps, hkeys', hcomp.trans hc.compactNone, hc.store, hc.levels, hc.inst, hunp,
-    hc.views.congr rfl rfl, hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1⟩
+    hc.views.congr rfl rfl, hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl)⟩
 
 /-! ### Validation of a flagged row -/
 

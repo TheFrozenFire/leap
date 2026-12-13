@@ -99,6 +99,17 @@ theorem strToUTF8_of_bytes {s : Str} {str : String} (h : bv s = sbv str) : strTo
   rw [hb, String.fromUTF8?]
   simp [str.isValidUTF8]
 
+theorem rec_ascii : ∀ c ∈ "rec".toList, c.toNat < 128 := by
+  intro c hc
+  have h : ("rec".toList.all fun c => decide (c.toNat < 128)) = true := by decide
+  simp only [List.all_eq_true, decide_eq_true_eq] at h
+  exact h c hc
+
+theorem rec_utf8 : strToUTF8? (toStr "rec") = some "rec" := by
+  apply strToUTF8_of_bytes
+  unfold bv
+  rw [toStr_ascii (s := "rec") (lit_fits _ (by decide)) rec_ascii, sbv_ascii rec_ascii]
+
 /-! ### The escape scan -/
 
 /-- A scan that finds nothing has seen no dot from its start on. -/

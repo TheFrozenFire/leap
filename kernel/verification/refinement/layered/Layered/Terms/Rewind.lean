@@ -141,7 +141,7 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_
       have hmid : (Usize.wrapping_add lo q).val = lo.val + (hi.val - lo.val) / 2 := by
         rw [usize_wrapping_add_val _ _ (by have := hi.hBounds; scalar_tac), hq2]
       obtain ⟨b, hb⟩ := cell_of_lt_rw hw (show lo.val + (hi.val - lo.val) / 2 < arenaLen s.free_bounds by omega)
-      erw [arena_index_of_cell hw (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
+      erw [arena_index_of_cell (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
         rw [hmid]; exact hb), bind_ok]
       rw [pair_index_rw (show (0#usize : Usize).val < 2 by decide), bind_ok]
       by_cases hc : UScalar.cast .Usize (b.val.getD (0#usize : Usize).val 0#u32) < limit
@@ -544,10 +544,6 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
           subst hth1
           let sMid : scope_backend.Storage :=
             { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
-          have hwMid : TermStoreWF sMid :=
-            ⟨hw.packed, hw.extra, hw.level_args, hw.wide_masks, hw.nats, hw.strs,
-              hw.free_bounds, hw.packedBound, hw.extraLe, hw.natsLe, hw.strsLe,
-              hw.levelArgsBound, hw.wideMasksBound⟩
           have hxSMid : TermArenasExtend s sMid :=
             ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
           have hxMidS : TermArenasExtend sMid s :=
@@ -556,7 +552,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
               (fun h w => scope_backend.Storage.fingerprint_packed sMid h = .ok w)
               s.hints.min_id (internerLookup s.hints.heads) (internerLookup s.hints.previous) := by
             rw [hid0v]
-            exact hc.maps.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hxSMid hwMid hf) le_rfl
+            exact hc.maps.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hxSMid hf) le_rfl
           have hbound : termLen sMid ≤ U32.max := hw.packedBound
           obtain ⟨hfH, huH, hfP, huP, hmin, hpriv, hprH, hprP, hbH, hbP, hmaps⟩ :=
             rewind_loop_hints_spec cp keep sMid
@@ -571,7 +567,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
             maps := by
               rw [hHintsEq]
               exact hmaps.mono (by omega)
-                (fun x w hxlt hfp => hfpBack x w (by omega) (fingerprint_packed_mono hxMidS hw hfp)) le_rfl
+                (fun x w hxlt hfp => hfpBack x w (by omega) (fingerprint_packed_mono hxMidS hfp)) le_rfl
             baseChains := fun hpos => by
               rw [hBaseEq] at hpos ⊢
               rw [hHintsEq]

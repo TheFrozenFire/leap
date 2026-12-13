@@ -333,6 +333,12 @@ private theorem repM_of_views_change_marks {s : parse.Input} {mv' : parse.views.
           obtain ⟨text, h, d, hst, hcell, hsp1, hdecl, huns, hpart0, hdn⟩ := hrep.caches.stringPackageSafe.1 hsp0 nm hnm
           exact ⟨text, h, d, hst, hcell, (hspell text).trans hsp1, hdecl, huns, hpart0, hdn.mono hExtF⟩,
          fun e x hdm htc => hrep.caches.stringPackageSafe.2 e x hdm htc⟩
+      natLitVisible := hrep.caches.natLitVisible.of_transport (ArenaExtends.refl _) (fun _ h => h)
+        (fun _ _ _ hc => hc) (fun _ d hd => ⟨d, hd⟩)
+        (fun x _ _ hv => by
+          unfold parse.views.ModuleViews.visible at hv ⊢
+          simp only [s', hcur, hown, hinc]
+          exact hv)
       declsClosed := hrep.caches.declsClosed
       fingerprints := hfp
       constant := hrep.caches.constant }
@@ -3489,7 +3495,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
      hmarksNew,
      ⟨hrepOut.caches.cached, hrepOut.caches.packageHolder, hrepOut.caches.baseHolder,
       hrepOut.caches.pool, hrepOut.caches.poolPhys, hrepOut.caches.entry, hrepOut.caches.literals,
-      hrepOut.caches.stringPackageSafe, hrepOut.caches.declsClosed, hrepOut.caches.fingerprints,
+      hrepOut.caches.stringPackageSafe, hrepOut.caches.natLitVisible, hrepOut.caches.declsClosed, hrepOut.caches.fingerprints,
       hrepOut.caches.constant⟩,
      ⟨fun job hj => by simp [hjobs] at hj, hrepOut.jobs.gens, hrepOut.jobs.gensCached,
       ⟨by simpa [hjobs] using hrepOut.jobs.model.lenEq, fun j hj => by simp [hjobs] at hj⟩⟩,
@@ -6236,6 +6242,7 @@ private theorem repM_build_ghost {s : parse.Input} {k : Model.KM} {g : RepGhost}
                   parse.views.ModuleViews.visible, parse.views.ModuleViews.includes] using hsp1,
                 hdecl, huns, hpart0, hdn⟩,
              hok0.stringPackageSafe.2⟩
+          natLitVisible := hok0.natLitVisible
           idle := hok0.idle
           declsClosed := hok0.declsClosed
           baseHolder := hok0.baseHolder

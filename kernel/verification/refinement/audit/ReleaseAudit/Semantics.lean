@@ -36,12 +36,22 @@ private partial def encode (e : Expr) : StateM Terms Nat := do
   modify fun s => { ids := s.ids.insert e i, nodes := s.nodes.push node }
   return i
 
-private def infoTerms (ci : ConstantInfo) : List Expr :=
+/-- Terms belonging to `ci`'s semantic contract (type, value for defs/opaques, recursor rules — never proof bodies). -/
+def contractInfoTerms (ci : ConstantInfo) : List Expr :=
   ci.type :: match ci with
   | .defnInfo d => [d.value]
   | .opaqueInfo d => [d.value]
   | .recInfo r => r.rules.map (·.rhs)
   | _ => []
+
+/-- Direct constant dependencies of `ci`'s semantic contract (terms plus inductive/recursor family members). -/
+def contractDirectDeps (ci : ConstantInfo) : NameSet := Id.run do
+  let mut deps := (contractInfoTerms ci).foldl (fun ds e => e.foldConsts ds fun n s => s.insert n) ({} : NameSet)
+  match ci with
+  | .inductInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.ctors)
+  | .recInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.rules.map (·.ctor))
+  | _ => pure ()
+  return deps
 
 private def shape (ci : ConstantInfo) : Json := match ci with
   | .inductInfo v => toJson ("inductive", v.all, v.ctors, v.numParams, v.numIndices)
@@ -54,32 +64,43 @@ private def shape (ci : ConstantInfo) : Json := match ci with
   | .opaqueInfo _ => "opaque"
   | .quotInfo v => toJson ("quotient", reprStr v.kind)
 
+/-- BFS over the semantic contract dependency graph starting from `roots` (following types,
+definition/opaque bodies, recursor rules, inductive families and constructors — never proof bodies).
+Returns `(visitedInOrder, missingNames)` so both `#audit_contracts` and `#audit_reached_declarations`
+share the exact same traversal and fail closed on missing constants. -/
+def contractReachable (env : Environment) (roots : Array Name) : Array Name × Array Name := Id.run do
+  let mut queue := roots
+  let mut seen := NameSet.ofList roots.toList
+  let mut visited : Array Name := #[]
+  let mut missing : Array Name := #[]
+  let mut i := 0
+  while h : i < queue.size do
+    let name := queue[i]
+    i := i + 1
+    let some ci := env.find? name
+      | missing := missing.push name; continue
+    visited := visited.push name
+    for d in contractDirectDeps ci do
+      unless seen.contains d do
+        seen := seen.insert d
+        queue := queue.push d
+  return (visited, missing)
+
 /-- Start from claim types, following definitions, nested type arguments and each constructor.
 Proof bodies have a separate transitive axiom check. -/
 def writeContracts (env : Environment) (roots : Array Name) (out : IO.FS.Handle) : IO Unit := do
   let conditional := conditionalRoots.getState env
   out.putStrLn (toJson (roots.map fun n => (toString n, conditional.contains n))).compress
-  let mut queue := roots
-  let mut seen := NameSet.ofList roots.toList
-  let mut i := 0
-  while h : i < queue.size do
-    let name := queue[i]
-    i := i + 1
+  let (visited, missing) := contractReachable env roots
+  if let some name := missing[0]? then
+    throw (IO.userError s!"missing contract dependency {name}")
+  for name in visited do
     let some ci := env.find? name | throw (IO.userError s!"missing contract dependency {name}")
-    let terms := infoTerms ci
-    let mut deps := terms.foldl (fun ds e => e.foldConsts ds fun n s => s.insert n) ({} : NameSet)
-    match ci with
-    | .inductInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.ctors)
-    | .recInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.rules.map (·.ctor))
-    | _ => pure ()
+    let terms := contractInfoTerms ci
     let (indices, dag) := (terms.mapM encode).run {}
     let row := toJson (toString (modNameOf env name), toString name, ci.levelParams.map toString,
       shape ci, indices, dag.nodes)
     out.putStrLn row.compress
-    for d in deps do
-      unless seen.contains d do
-        seen := seen.insert d
-        queue := queue.push d
   out.flush
 
 /-- The expected manifest is an input to Lake. A mismatch leaves the candidate beside

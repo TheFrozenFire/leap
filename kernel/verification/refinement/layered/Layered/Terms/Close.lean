@@ -138,7 +138,7 @@ theorem save_abstract_ok {s s' : scope_backend.Storage} {e target d r v : U32} {
   cases Result.ok_injective h
   refine ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
     ⟨hok.freeNames.sound, hok.freeNames.complete⟩, ?_, hok.substs, hok.blocks, hok.values,
-    hok.hints.of_arenas_extend (hok.terms.congr (s' := { s with abstract_cache := c }) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl).store ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩, rfl,
+    hok.hints.of_arenas_extend ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩, rfl,
     ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩⟩
   intro e' t' d' r' hh
   rcases cache_insert_has hc hh with ⟨rfl, rfl, rfl, rfl⟩ | hold

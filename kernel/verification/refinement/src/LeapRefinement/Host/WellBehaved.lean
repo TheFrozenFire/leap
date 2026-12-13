@@ -41,7 +41,7 @@ inductive LawGroup where
   | limits
   /-- `File`, `BufWriter`, `fs::rename`/`remove_file`, `process::id`. -/
   | files
-  /-- `Arc::get_mut`. -/
+  /-- `Arc::get_mut`, `Arc::strong_count` and `Arc::ptr_eq`. -/
   | refcount
   /-- Public entries, returns, caller drops and site entries. -/
   | boundary
@@ -60,7 +60,7 @@ def _root_.Leap.Host.Generated.Site.group : Site → LawGroup
   | .localKeyGet | .atomicBoolLoad => .limits
   | .processId | .fileOpen | .fileSyncAll | .fsRename | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
   | .bufStreamPosition | .bufIntoInner | .removeFile => .files
-  | .exclusive _ => .refcount
+  | .exclusive _ | .arcStrongCount _ | .arcPtrEqImage => .refcount
 
 /-- The law group of a label. -/
 def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) : LawGroup :=

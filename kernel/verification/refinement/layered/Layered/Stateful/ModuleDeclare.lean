@@ -1595,8 +1595,9 @@ private theorem mutual_declaration_inner_success {blake3 : List UInt8 → Model.
   obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
   obtain ⟨next, nextCount, length⟩ : ∃ next, mapLen before.env.decls = .ok next ∧
         next.val = k.effectiveRows.length + modelRows.length := by
-    have fits := effectiveRows_room_at_fresh_keys rep inv unique
+    have fits := effectiveRows_room_at_fresh_keys rep (Model.KM.allRows_names_nodup inv) unique
       (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (valid q found).1)
+      le_rfl rep.packed.bounded.names
       (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (members q found).1.names.1)
     rcases mutual_scan_start arenas.terms arenas.keys.tables flagged inserted with ⟨_, impossible, _⟩ |
       ⟨names0, scope, mid, iter, outcome, _, _, frame, atMembers, insertion, returned⟩
@@ -4711,20 +4712,6 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
 
 /-! ### Active-view inductive block registration helpers -/
 
-/-- Exact byte table of `"0123456789"` used by `env.push_digit`. -/
-private theorem digit_table_bytes :
-    (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57] := by
-  have hsz : "0123456789".toByteArray.size = 10 := rfl
-  have hfit : "0123456789".toByteArray.size ≤ U32.max := by rw [hsz, U32.max_eq]; omega
-  have hlist : "0123456789".toList = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] := rfl
-  have hascii : ∀ c ∈ "0123456789".toList, c.toNat < 128 := by
-    rw [hlist]
-    intro c hc
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-  rw [Layered.Check.toStr_ascii hfit hascii, hlist]
-  rfl
-
 private theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : digit.val < 10)
     (run : env.push_digit text digit = Result.ok out) :
     out = text ++ String.singleton (Nat.digitChar digit.val) := by
@@ -4746,7 +4733,7 @@ private theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : 
     have hRs := strOfString_stringOfStr hR
     have hutfR := RegisterInstalledProof.registration_text hRs
     have hmap : (((toStr "0123456789").val.take i.val).drop digit.val).map (·.val) = [48 + digit.val] := by
-      simp only [List.map_drop, List.map_take, digit_table_bytes, hiv]
+      simp only [List.map_drop, List.map_take, Layered.Check.digit_table, hiv]
       have hc : digit.val = 0 ∨ digit.val = 1 ∨ digit.val = 2 ∨ digit.val = 3 ∨ digit.val = 4 ∨
           digit.val = 5 ∨ digit.val = 6 ∨ digit.val = 7 ∨ digit.val = 8 ∨ digit.val = 9 := by omega
       rcases hc with h | h | h | h | h | h | h | h | h | h <;> rw [h] <;> rfl
@@ -4933,9 +4920,6 @@ private theorem IsRecSuffix.not_isCopyOf {cn fn : Model.Name} {suf : String} :
     ¬ Model.IsCopyOf fn (.str cn suf) := by
   rintro ⟨i, heq⟩; cases heq
 
-private theorem rec_str_utf8 : strToUTF8? (toStr "rec") = some "rec" :=
-  RegisterInstalledProof.registration_text (strOfString_toStr (by rw [U32.max_eq]; decide))
-
 /-- Unified structural extraction of formers, constructors, primary recursors, and auxiliary
 recursors from `Model.RowsOf es (.inductive b.params b.types) rs` (covering both safe
 `BlockLayoutPos` and unsafe `BlockUnsafeLayout`). -/
@@ -4993,108 +4977,46 @@ private theorem inductive_rowsOf_structure {es : List Model.Entry} {b : Model.Bl
       obtain ⟨r, hr, hnm, np, ni, nm, nmin, rules, kf, hk⟩ := hprim s
       exact ⟨r, hr, hnm, np, ni, nm, nmin, rules, kf, _, hk⟩
   · obtain ⟨syn, hbl⟩ := hlay
-    have hne : b.types ≠ [] := hbl.1
+    have hshape := Model.blockLayoutPos_shape hbl
+    have hne : b.types ≠ [] := hshape.ne
+    have hpos : 0 < b.types.length := List.length_pos_iff.mpr hne
     have hnodup : (rs.map (·.name)).Nodup := hbl.2.2.2.2.2.2.2.1
     have hlen : rs.length = b.types.length + Model.totalCtorsT b + Model.memberCountT b syn.registry :=
       hbl.2.2.2.2.2.2.2.2.2.1
-    have hform := hbl.2.2.2.2.2.2.2.2.2.2.1
-    have hctors := hbl.2.2.2.2.2.2.2.2.2.2.2.1
-    have hgen : Model.GenRestoreOK (Model.logical es) b syn rs :=
-      hbl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    obtain ⟨ctorNames, _, hgenSorts, _, pkg, hrestPkg, htoMem, hinst⟩ := hgen
-    let M := Model.restoreMaps b syn ctorNames
-    let G := Model.GenerateViewsT syn.genP syn.genSorts (syn.universes.map Model.ULevel.param)
-      (syn.recUniverses.map Model.ULevel.param) syn.recUniverses syn.elim syn.kFlag
-    have hGlen : G.length = Model.memberCountT b syn.registry := by simp [G, Model.GenerateViewsT]
-    have hpkgLen : pkg.length = Model.memberCountT b syn.registry := by
-      unfold Model.RestoreViewsT at hrestPkg
-      by_cases hemp : syn.registry.isEmpty = true
-      · simp only [hemp, ↓reduceIte, Option.some.injEq] at hrestPkg
-        rw [← hrestPkg, hGlen]
-      · simp only [hemp] at hrestPkg
-        exact (Model.list_mapM_getElem hrestPkg).1.symm.trans hGlen
-    have hpkgName : ∀ t : Fin (Model.memberCountT b syn.registry),
-        (pkg[t.val]'(by rw [hpkgLen]; exact t.isLt)).name =
-          (if syn.registry.isEmpty then (syn.genSorts t).recName
-           else (M.recName (syn.genSorts t).recName).getD (syn.genSorts t).recName) := by
-      intro t
-      unfold Model.RestoreViewsT at hrestPkg
-      by_cases hemp : syn.registry.isEmpty = true
-      · simp only [hemp, ↓reduceIte, Option.some.injEq] at hrestPkg
-        subst hrestPkg
-        simp only [Model.GenerateViewsT, List.getElem_map, List.getElem_ofFn, Fin.eta, hemp, ↓reduceIte]
-      · simp only [hemp] at hrestPkg
-        obtain ⟨hpl, hpget⟩ := Model.list_mapM_getElem hrestPkg
-        have hgt := hpget t.val (by rw [hGlen]; exact t.isLt) (by rw [← hpl, hGlen]; exact t.isLt)
-        simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hgt
-        obtain ⟨_, _, _, _, hEq⟩ := hgt
-        have hgm : (G[t.val]'(by rw [hGlen]; exact t.isLt)).name = (syn.genSorts t).recName := by
-          simp only [G, Model.GenerateViewsT, List.getElem_map, List.getElem_ofFn, Fin.eta]
-        simp only [hemp]
-        rw [← hEq]
-        exact congrArg (fun x => (M.recName x).getD x) hgm
-    obtain ⟨hmemLen, hmemGet⟩ := Model.list_mapM_getElem htoMem
-    have hrecAt : ∀ t : Fin (Model.memberCountT b syn.registry),
-        ∃ r, rs[b.types.length + Model.totalCtorsT b + t.val]? = some r ∧
-          Model.GenHead.name r.name =
-            (if syn.registry.isEmpty then (syn.genSorts t).recName
-             else (M.recName (syn.genSorts t).recName).getD (syn.genSorts t).recName) ∧
-          ∃ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind := by
-      intro t
-      have htR : t.val < syn.restored.length := by rw [← hmemLen, hpkgLen]; exact t.isLt
-      obtain ⟨r, hr, hrName, _, _, _, _, _, rules, hk, _⟩ := hinst.2 ⟨t.val, htR⟩
-      have hmt := hmemGet t.val (by rw [hpkgLen]; exact t.isLt) htR
-      unfold Model.GeneratedMemberG.toMemberT? at hmt
-      cases hpmN : (pkg[t.val]'(by rw [hpkgLen]; exact t.isLt)).name with
-      | privFam _ | privCtor _ _ | privRec _ => simp [hpmN] at hmt
-      | «name» pmName =>
-        cases hpmO : (pkg[t.val]'(by rw [hpkgLen]; exact t.isLt)).owner with
-        | privFam _ | privCtor _ _ | privRec _ => simp [hpmN, hpmO] at hmt
-        | «name» pmOwner =>
-          simp only [hpmN, hpmO, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hmt
-          obtain ⟨_, _, _, _, hrmEq⟩ := hmt
-          have hrN : r.name = pmName := by
-            simp only [Fin.getElem_fin] at hrName
-            rw [hrName, ← hrmEq]
-          refine ⟨r, hr, ?_, _, _, _, _, _, _, _, hk⟩
-          rw [hrN, ← hpmN, hpkgName t]
-    refine ⟨syn.registry.length, hne, hnodup, hfresh, by simp [Model.memberCountT] at hlen; omega, ?_, ?_, ?_, ?_⟩
+    have hlen' : rs.length = b.types.length + Model.totalCtorsT b + b.types.length + syn.registry.length := by
+      simp [Model.memberCountT] at hlen; omega
+    have hrecNames := Model.blockLayoutPos_recNames hbl hpos
+    refine ⟨syn.registry.length, hne, hnodup, hfresh, hlen', ?_, ?_, ?_, ?_⟩
     · intro s
-      obtain ⟨r, hr, hsig, idxL, _, hk⟩ := hform s
+      obtain ⟨r, hr, hsig, rec_, refl_, res, idxL, hk⟩ := hshape.formers s
       exact ⟨r, hr, hsig.1.symm, _, _, _, _, _, _, hk⟩
-    · exact hctors.imp fun _ _ ⟨hsig, hk⟩ => ⟨hsig.1.symm, hk⟩
+    · exact hshape.ctors.imp fun _ _ ⟨hsig, hk⟩ => ⟨hsig.1.symm, hk⟩
     · intro s
-      have hsLt : s.val < Model.memberCountT b syn.registry := by simp [Model.memberCountT]; omega
-      obtain ⟨r, hr, hnm, hrec⟩ := hrecAt ⟨s.val, hsLt⟩
-      have hrh := (hgenSorts ⟨s.val, hsLt⟩).2.1
-      simp only [Model.recHead, s.isLt, ↓reduceDIte, Option.some.injEq] at hrh
-      rw [hrh] at hnm
-      have hres : r.name = .str (b.types[s]).sig.name "rec" := by
-        cases hsp : syn.registry.isEmpty <;> simp only [hsp, ↓reduceIte, M, Model.restoreMaps, Option.getD_none] at hnm
-        · exact Model.GenHead.name.inj hnm
-        · exact Model.GenHead.name.inj hnm
-      exact ⟨r, hr, hres, hrec⟩
+      have hidx : b.types.length + Model.totalCtorsT b + s.val < rs.length := by omega
+      refine ⟨rs[b.types.length + Model.totalCtorsT b + s.val]'hidx, List.getElem?_eq_getElem hidx, ?_, ?_⟩
+      · have hg := congrArg (·[s.val]?) hrecNames
+        simp only [List.getElem?_map, List.getElem?_drop, List.getElem?_eq_getElem hidx, Option.map_some,
+          List.getElem?_append_left (by simp only [List.length_ofFn]; exact s.isLt),
+          List.getElem?_ofFn, s.isLt, ↓reduceDIte] at hg
+        exact Option.some.inj hg
+      · exact hshape.recKinds _ (Model.mem_drop_iff_getElem.mpr ⟨s.val, hidx, rfl⟩)
     · intro a
-      have haLt : b.types.length + a.val < Model.memberCountT b syn.registry := by
-        simp [Model.memberCountT]
-      obtain ⟨r, hr, hnm, hrec⟩ := hrecAt ⟨b.types.length + a.val, haLt⟩
-      have hnotEmp : syn.registry.isEmpty = false := by
-        cases hr0 : syn.registry with
-        | nil => rw [hr0] at a; exact (Nat.not_lt_zero _ a.isLt).elim
-        | cons _ _ => rfl
-      have hrh := (hgenSorts ⟨b.types.length + a.val, haLt⟩).2.1
-      have hnotLt : ¬ b.types.length + a.val < b.types.length := by omega
-      have hsub : b.types.length + a.val - b.types.length = a.val := by omega
-      simp only [Model.recHead, hnotLt, ↓reduceDIte, hsub, a.isLt] at hrh
-      have hrhEq : (syn.genSorts ⟨b.types.length + a.val, haLt⟩).recName = Model.GenHead.privRec a.val :=
-        Option.some.inj hrh
-      have hpos : 0 < b.types.length := List.length_pos_iff.mpr hne
+      have hidx : b.types.length + Model.totalCtorsT b + b.types.length + a.val < rs.length := by omega
       have hb0 : b.types[0]? = some (b.types[0]'hpos) := List.getElem?_eq_getElem hpos
-      rw [hrhEq] at hnm
-      simp only [hnotEmp, Bool.false_eq_true, ↓reduceIte, M, Model.restoreMaps, hb0,
-        Option.map_some, Option.getD_some] at hnm
-      exact ⟨r, b.types[0]'hpos, hb0, by simpa only [Nat.add_assoc] using hr,
-        Model.GenHead.name.inj hnm, hrec⟩
+      refine ⟨rs[b.types.length + Model.totalCtorsT b + b.types.length + a.val]'hidx,
+        b.types[0]'hpos, hb0, List.getElem?_eq_getElem hidx, ?_, ?_⟩
+      · have hg := congrArg (·[b.types.length + a.val]?) hrecNames
+        have hlenL : (List.ofFn fun s : Fin b.types.length => Lean.Name.str (b.types[s]).sig.name "rec").length =
+            b.types.length := by simp
+        simp only [List.getElem?_map, List.getElem?_drop,
+          show b.types.length + Model.totalCtorsT b + (b.types.length + a.val) =
+            b.types.length + Model.totalCtorsT b + b.types.length + a.val by omega,
+          List.getElem?_eq_getElem hidx, Option.map_some,
+          List.getElem?_append_right (by omega : hlenL ▸ Nat.le_add_right _ _),
+          hlenL, Nat.add_sub_cancel_left, List.getElem?_ofFn, a.isLt, ↓reduceDIte] at hg
+        exact Option.some.inj hg
+      · exact hshape.recKinds _ (Model.mem_drop_iff_getElem.mpr ⟨b.types.length + a.val, by omega, by
+          simp only [Nat.add_assoc]⟩)
 
 private theorem interleaveByCounts_flatMap {α : Type}
     (ts : List Model.IndDecl) (f : Model.IndDecl → α) (g : Model.CtorDecl → α) (tail : List α) :
@@ -5405,17 +5327,17 @@ private theorem primaryRecursorNames_facts {parents keys : List U32} {input afte
     intro rows parNms hp hpar
     cases hpar with
     | cons hparDen hpsDen =>
-      obtain ⟨grow₁, hp₁⟩ := RegisterInstalledProof.str_name_packed hp ⟨"rec", rec_str_utf8⟩ alloc
+      obtain ⟨grow₁, hp₁⟩ := RegisterInstalledProof.str_name_packed hp ⟨"rec", rec_utf8⟩ alloc
       have hpreLt : par.val < arenaLen inp.env.names := display_parent_bound hp.keys.keys hparDen
-      obtain ⟨_, _, _, hcell, _, _⟩ := str_name_keys hp.keys.keys hp.compactNone hpreLt ⟨"rec", rec_str_utf8⟩ alloc
+      obtain ⟨_, _, _, hcell, _, _⟩ := str_name_keys hp.keys.keys hp.compactNone hpreLt ⟨"rec", rec_utf8⟩ alloc
       obtain ⟨hshape, grow₂, hp₂, hfor2, hrec⟩ :=
         ih hp₁ (hpsDen.imp fun _ _ h => h.mono grow₁)
       have hkeyDen1 : DenotesName { inp with env := env' } key (.str _ "rec") :=
-        .str hcell rec_str_utf8 (hparDen.mono grow₁)
+        .str hcell rec_utf8 (hparDen.mono grow₁)
       refine ⟨by rw [hshape], grow₁.trans grow₂, hp₂, .cons (hkeyDen1.mono grow₂) hfor2, ?_⟩
       intro pk hpk
       rcases List.mem_cons.mp hpk with rfl | htail
-      · exact ⟨par, List.mem_cons_self, toStr "rec", grow₂.2.2.2.2.2 pk.val _ hcell, rec_str_utf8⟩
+      · exact ⟨par, List.mem_cons_self, toStr "rec", grow₂.2.2.2.2.2 pk.val _ hcell, rec_utf8⟩
       · obtain ⟨p', hp', suf, hc', hs'⟩ := hrec pk htail
         exact ⟨p', List.mem_cons_of_mem _ hp', suf, hc', hs'⟩
 
@@ -6655,7 +6577,7 @@ through the `before → mid → out` split (`mid := { before with env := registe
 - `before → mid` transports `RepPacked`, `RepMarksM`, `EnvOK`, `RepCaches`, `RepJobs`, `DeclIdentityOK`
   across the `DecoderNameSteps` generated by recursor interning and minted-former recursor `display_name`;
 - `mid → out` installs owners, routes, native block records, refreshed context, and `FingerprintsValidFor`
-  (via `FingerprintsAgree.of_arenaExtends` + `fresh_block_identity_agree` + `hbf.2.2.2.2`). -/
+  (via `FingerprintsAgree.of_arenaExtends` + `declaration_identity_of_fresh_keys` + `hbf.2.2.2.2`). -/
 private theorem register_checked_inductive_block {s before out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {v : Model.View}
     {block : declaration.InductiveBlock} {b : Model.BlockDecl}
@@ -6970,8 +6892,10 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
     exact (hviewOK.2.2.1 p (by simpa [Model.KM.artifactsAt_self] using hpm)) hnm
   have houtDecls : mapLen out.env.decls = .ok nd := by rw [houtEnv, hdkAll.1]; exact decls
   obtain ⟨hownersMatch, ⟨no, hownerLen, hbound⟩, hownerSup⟩ :=
-    append_active_block_owners (entry := entry) rep.views view hownerTrace hpermKeys houtViews hgrowOut
-      hnodupKeys fresh horderedOut hmodelFreshOut lookup rfl houtDecls declCount
+    append_active_block_owners (entries := [entry]) rep.views view hownerTrace hpermKeys rfl rfl
+      (by rw [houtViews]) (by rw [houtViews]; exact congrArg (·.2.1) hownerTrace.moduleIdentity)
+      hgrowOut hnodupKeys fresh horderedOut (by simp) hmodelFreshOut lookup
+      (by intro e he; cases List.mem_singleton.mp he; rfl) houtDecls declCount
   have heqPres : EqRoutePreserved s out g.rows := by
     apply eq_route_preserved_by_registration rep.views.localFlatNone hlocalFlat
     intro d hdn
@@ -7199,7 +7123,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
       unfold Model.KM.artifactOf at hasArt
       obtain ⟨⟨i, ts, oldArt⟩, hfound, hres⟩ := Option.map_eq_some_iff.mp hasArt
       cases hres
-      exact artifactMatches_after_fresh_block rep inv (List.mem_of_find?_eq_some hfound)
+      exact artifactMatches_after_fresh_rows rep (Model.KM.artifact_rows_mem inv (List.mem_of_find?_eq_some hfound))
         (hrel raw oldArt hread haveArt) hgrowOut hnamesLeOut hlevelsLeOut habsent hcopyKept
     · -- viewMatch
       refine ⟨by simp [hcurrent', current, k', view], by simp [k', view], ?_, hvisModel⟩
@@ -7833,10 +7757,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
     rw [houtFp]
     apply rep.caches.fingerprints.mono
     apply FingerprintsAgree.of_arenaExtends hgrowOut.2.2.1 hgrowOut.2.2.2.1 hgrowOut.2.2.2.2.2
-      rep.packed.terms.phys.store.terms.store hpackedOut.terms.phys.store.terms.store
-      rep.packed.terms.phys.store.terms.levelsWF hpackedOut.terms.phys.store.terms.levelsWF
-      rep.packed.keys.keys.tables.2.1 hpackedOut.keys.keys.tables.2.1
-    exact fresh_block_identity_agree hbase' hids'
+    exact Layered.Check.declaration_identity_of_fresh_keys hbase' hids'
       (fun h hm => by rw [rep.packed.envRows.map, habsent h hm])
       (fun h hm => rep.views.ownerSupport h (habsent h hm))
       (fun h hout => by

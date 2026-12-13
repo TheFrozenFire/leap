@@ -82,7 +82,19 @@ theorem check_dependencies_monotonic_loop_install_core :
     ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
       parse.Input.check_dependencies_monotonic_loop self todo = Result.ok res →
       InputInstallCoreEq res.2.1 self := by
-  sorry
+  have loopCore : ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
+      parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res →
+      InputInstallCoreEq res.2.1 self := by
+    partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+    intro loop ih todo self res h
+    unwind h
+    all_goals first
+      | (cases Result.ok_injective h; first | exact InputInstallCoreEq.refl _ | exact string_literal_support_install_core ‹_›)
+      | (have tail := ih _ _ _ h
+         first
+           | exact tail
+           | exact tail.trans (string_literal_support_install_core ‹_›))
+  exact fun self todo res h => loopCore todo self res h
 
 theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
@@ -90,17 +102,46 @@ theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self :
     InputInstallCoreEq res.2.1 self :=
   check_dependencies_loop_install_core _ _ _ h
 
-theorem check_dependencies_install_core {self self' : parse.Input} {e : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
-    InputInstallCoreEq self' self := by
-  sorry
-
 theorem check_dependencies_monotonic_install_core {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) :
     InputInstallCoreEq self' self := by
-  sorry
+  unfold parse.Input.check_dependencies_monotonic at h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨res, checked, todo⟩, loop, h⟩ := bind_eq_ok h
+  have core := check_dependencies_monotonic_loop_install_core _ _ _ loop
+  obtain ⟨flag, _, h⟩ := bind_eq_ok h
+  cases flag
+  · cases Result.ok_injective h
+    exact core
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact core
+
+theorem check_dependencies_install_core {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
+    InputInstallCoreEq self' self := by
+  unfold parse.Input.check_dependencies at h
+  by_cases recording : self.recording_deps = true
+  · rw [ite_eq_left recording] at h
+    obtain ⟨hit, _, h⟩ := bind_eq_ok h
+    cases hit
+    · exact check_dependencies_monotonic_install_core h
+    · cases Result.ok_injective h
+      exact InputInstallCoreEq.refl _
+  · rw [ite_eq_right recording] at h
+    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨flag, marked⟩, mark, h⟩ := bind_eq_ok h
+    have core := mark_dependency_install_core mark
+    cases flag
+    · iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, checked, _⟩, loop, h⟩ := bind_eq_ok h
+      have tail := check_dependencies_loop_install_core' loop
+      cases Result.ok_injective h
+      exact tail.trans core
+    · cases Result.ok_injective h
+      exact core
 
 abbrev ueOut (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)) :
     parse.Input :=

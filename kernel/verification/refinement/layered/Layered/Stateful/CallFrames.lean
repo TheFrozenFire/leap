@@ -400,46 +400,6 @@ private theorem intern_name_in_keep {ev ev' : env.Environment} {key : env.NameKe
         n = found ∧ ev' = self1 ∧ buf' = buf1)
       exact record_new_name_keep hrec q m hq
 
-/-- `str_name` without a compact interning table is `intern_name_in` at the structural key. -/
-theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.str_name at h
-  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.str_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
-  obtain ⟨a, ha, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
-  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str,
-    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
-  cases Result.ok_injective ha
-  rw [hev] at hin
-  exact ⟨buf, buf', hin⟩
-
-/-- `num_name` without a compact interning table is `intern_name_in` at the structural key. -/
-theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.num_name at h
-  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.num_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
-  rw [hev] at hin
-  exact ⟨buf, buf', hin⟩
-
 /-- `intern_name_in` at a fresh-or-existing structural key under a live parent keeps the name keys
 consistent, extends both arenas, and keeps every resolved name. -/
 private theorem intern_name_in_keys {ev ev' : env.Environment} {key : env.NameKey} {n : U32}

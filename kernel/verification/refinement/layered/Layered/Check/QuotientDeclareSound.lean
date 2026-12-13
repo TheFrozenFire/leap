@@ -262,7 +262,7 @@ private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World
     have hp : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord ck.en.t.scope.packed
         (UScalar.cast .Usize e) = .ok p :=
-      arena_index_of_cell storeOK.terms.store.packed (by rwa [cast_usize_val])
+      arena_index_of_cell (by rwa [cast_usize_val])
     let vw : nbe.View := ⟨ck.en.t, ck.en.s, ck.en.packed, ck.en.extra, ck.en.decl_meta, ck.en.env, ck.en.known⟩
     have readPacked : nbe.View.impl.packed vw e = .ok p := by
       unfold nbe.View.impl.packed scope_backend.Storage.packed_ref
@@ -442,7 +442,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   have checkedEnv : checked.env = e3 := by rw [keepsFields]
   have envIndex : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord e3.names (UScalar.cast .Usize d.name) = .ok nm :=
-    arena_index_of_cell hE3.namesWF (by rw [cast_usize_val]; exact kept _ _ nameCell)
+    arena_index_of_cell (by rw [cast_usize_val]; exact kept _ _ nameCell)
   have safe : d.unsafe_ = false ∧ d.«partial» = false := by
     unfold builtins.validate at validated
     rw [checkedEnv] at validated

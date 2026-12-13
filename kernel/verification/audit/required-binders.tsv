@@ -1,0 +1,3 @@
+file	declaration	variable	count
+audit/ReleaseAudit/Statement.lean	#audit_export Leap.Statement.kernel_sound	host	1
+audit/ReleaseAudit/DagStatement.lean	#audit_export Layered.Stateful.kernel_sound_dag	host	1

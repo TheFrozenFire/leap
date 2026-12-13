@@ -61,7 +61,7 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
       (by rw [hE.2.2.2.1]; exact u12), (by rw [hE.2.2.2.2.2.1]; exact u13), (by rw [hE.2.1]; exact u14)⟩,
     hv,
     hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x hx => (by rw [hcellK]; exact hx),
-      fun n d hd => ⟨d, (lookupDeclInMap_agree hE n).trans hd⟩⟩ rfl hv hc.store hc.levels hwK⟩
+      fun n d hd => ⟨d, (lookupDeclInMap_agree hE n).trans hd⟩⟩ rfl hv⟩
 
 /-! ### Freezing the term arenas -/
 
@@ -464,7 +464,7 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
       keep fM u9, u10, u11, u12, u13, u14⟩,
     hv,
     hc.fingerprintsTo ⟨fun i x hx => (by rw [hcellN]; exact hx), fun i x hx => (by rw [hcellL]; exact hx),
-      fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv hok hlw hc.keys.tables.2.1⟩
+      fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv⟩
 
 /-! ### Journaling the module views -/
 
@@ -622,8 +622,8 @@ theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl}
     InputCore { inp with views := mv } rows k' :=
   { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, compactNone := hc.compactNone,
     store := hc.store, levels := hc.levels, inst := hc.inst, unpacked := hc.unpacked, views := hv,
-    fingerprints := hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv hc.store hc.levels
-      hc.keys.tables.2.1 }
+    fingerprints := hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv
+      }
 
 /-- A refused journal start only clears the checking cache. -/
 theorem begin_transaction_err {ev ev' : env.Environment} {e : error_ast.Error error.Diagnostic}

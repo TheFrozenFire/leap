@@ -1016,21 +1016,6 @@ theorem abi_strToUTF8_eq (s : String) (hs : s.toUTF8.size ≤ Usize.max) :
     List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
   exact List.map_congr_left (fun _ _ => rfl)
 
-private theorem num_name_intern_local {ev ev' : env.Environment} {pre n : U32}
-    {num : num_bigint.biguint.BigUint} (hc : ev.compact_name_intern = none)
-    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
-  unfold env.Environment.num_name env.Environment.num_name_in at h
-  obtain ⟨buf, -, h⟩ := bind_eq_ok h
-  cases ev with
-  | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 =>
-    dsimp only at hc
-    subst hc
-    simp only [core.option.Option.as_mut, lift, bind_ok] at h
-    obtain ⟨⟨n1, e1, b1⟩, hint, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨buf, b1, hint⟩
-
 private theorem intern_name_in_prefix_lt {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
     {buf buf' : String} (hk : NameKeysOK ev)
     (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
@@ -1450,7 +1435,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
     unfold parse.Input.str_name at hhop
     obtain ⟨⟨i0, ev'⟩, hsn, hhop⟩ := bind_eq_ok hhop
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhop)
-    obtain ⟨buf, buf', hint⟩ := str_name_intern_local hp.compactNone hsn
+    obtain ⟨buf, buf', hint⟩ := str_name_intern hp.compactNone hsn
     have hpfxLt : pfx.val < arenaLen inp.env.names :=
       (intern_name_in_prefix_lt hp.keys hint).1 pfx _ rfl
     obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hpfxLt)
@@ -1468,7 +1453,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
       (s := inp) (s' := { inp with env := ev' }) rfl hpf' hext hdecls hcache' hwritten
       (fun hj => str_name_journaled hj hp.keys.tables.1 hp.keys.tables.2.1 hsn)
       hrepPhys hgrow hkeys'.2.2.2.2.2
-      (fun rows ctx hE => (input_str_name_sound hp.keys.tables hE hop).2.2.2.2.2.2.2.1)
+      (fun rows ctx hE => (input_str_name_sound hp.keys.tables hp.compactNone hE hop).2.2.2.2.2.2.2.1)
     have hlive' : if (k iid).failed then RepFailed { inp with env := ev' } (k iid) (g iid) (ctr iid)
                   else Rep { inp with env := ev' } (k iid) (g iid) (ctr iid) := by
       cases hfk : (k iid).failed with
@@ -1495,7 +1480,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
     unfold parse.Input.num_name at hhop
     obtain ⟨⟨i0, ev'⟩, hnn, hhop⟩ := bind_eq_ok hhop
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhop)
-    obtain ⟨buf, buf', hint⟩ := num_name_intern_local hp.compactNone hnn
+    obtain ⟨buf, buf', hint⟩ := num_name_intern hp.compactNone hnn
     have hpfxLt : pfx.val < arenaLen inp.env.names :=
       (intern_name_in_prefix_lt hp.keys hint).2 pfx num rfl
     obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hpfxLt)
@@ -1512,7 +1497,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
       (s := inp) (s' := { inp with env := ev' }) rfl hpf' hext hdecls hcache' hwritten
       (fun hj => num_name_journaled hj hp.keys.tables.1 hp.keys.tables.2.1 hnn)
       hrepPhys hgrow hkeys'.2.2.2.2.2
-      (fun rows ctx hE => (input_num_name_sound hp.keys.tables hE hop).2.2.2.2.2.2.2.1)
+      (fun rows ctx hE => (input_num_name_sound hp.keys.tables hp.compactNone hE hop).2.2.2.2.2.2.2.1)
     have hlive' : if (k iid).failed then RepFailed { inp with env := ev' } (k iid) (g iid) (ctr iid)
                   else Rep { inp with env := ev' } (k iid) (g iid) (ctr iid) := by
       cases hfk : (k iid).failed with
