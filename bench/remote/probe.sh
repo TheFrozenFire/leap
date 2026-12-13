@@ -27,7 +27,9 @@ if [ "${1:-}" = --performance-base ]; then
   performance_base=$(git -C "$repo" rev-parse --verify "$2^{commit}")
   measurements=$3
   for part in ${measurements//,/ }; do
-    case $part in perf-comppoly|perf-compstark|perf-aeneas|full-memory-comppoly|full-memory-compstark|full-memory-aeneas) ;; *) exit 2 ;; esac
+    case $part in perf-comppoly|perf-compstark|perf-aeneas|full-memory-aeneas|full-memory-comppoly|full-memory-compstark|full-memory-strata|full-memory-veil) ;;
+      *) echo "probe.sh: no such measurement: $part" >&2; exit 2 ;;
+    esac
   done
   rm -rf "$out/reference" "$out/performance"
   shift 3

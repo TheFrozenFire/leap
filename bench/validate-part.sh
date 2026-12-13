@@ -64,6 +64,9 @@ case $part in
     p=${part#full-memory-}
     mkdir -p "$out/files"
     dest=$out/files/$p
+    # Strata's and Veil's stock builds, which their stock environment reads, are this VM's own (as files_part's).
+    case $p in strata|veil) bash "$(dirname "$0")/stock-deps.sh" "$p" > "$out/files/$p.stock-deps.log" 2>&1 ||
+      { echo "build failed: stock's build of $p failed (files/$p.stock-deps.log)" > "$dest.log"; exit 1; } ;; esac
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
     file_build "$bin" "$p" "$warm/$p" --startup-only
