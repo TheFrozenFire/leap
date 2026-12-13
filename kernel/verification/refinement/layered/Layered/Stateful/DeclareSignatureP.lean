@@ -233,25 +233,6 @@ private theorem check_signature_for_budget_of_expected_post {ck : check.Checker}
         cases Result.ok_injective finish
         exact resultPost
 
-/-- Replay signature comparison under the budget used by the source checker. -/
-theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : Str} {u ty : U32}
-    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
-    {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
-    (expectedSrc : ∀ {q rest : Cursor pureSignature} {r : core.result.Result U32
-        (error_ast.Error error.Diagnostic)} {next : check.Checker},
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
-        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok ((r, next), rest) →
-      builtins.expected_type (withBudget ck budget) nm u = Result.ok (r, withBudget next budget) ∧
-        (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.builtins.check_signature ck nm u ty).eval
-      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = Result.ok (out, rest)) :
-    builtins.check_signature (withBudget ck budget) nm u ty = Result.ok (out.1, withBudget out.2 budget) :=
-  (check_signature_for_budget_of_expected_post (fun _ => True) (fun legal expected =>
-    let ⟨equation, wf⟩ := expectedSrc legal expected
-    ⟨equation, wf, trivial⟩) legal run).1
-
 theorem term.Terms.Insts.CoreDefaultDefault.default_src {o : Option InputId}
     {out : term.Terms} {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -804,11 +785,11 @@ theorem builtins.validate_axiom_unpacked_src {t : term.Terms} {ev : env.Environm
     builtins.validate t ev ctx row = Result.ok out := by
   refine builtins.validate_axiom_of_signature_src isAxiom names unpackedNames pre ?_ legal run
   intro ck nm u out q rest shape wf sameEnv legal signature
-  refine check_signature_for_budget_of_expected_src (budget := sourceBudget) ?_ legal signature
+  refine (check_signature_for_budget_of_expected_post (budget := sourceBudget) (fun _ => True) ?_ legal signature).1
   intro q rest r next legal expected
   have ⟨eq, post⟩ := expected_reserved_axiom_src (budget := sourceBudget) shape TermReplayOK.abstract_free_src
     (sameEnv.symm ▸ names) (sameEnv.symm ▸ unpackedNames) (sameEnv.symm ▸ unpackedDecls) wf legal expected
-  exact ⟨eq, fun _ _ => post.phys.store.terms.store⟩
+  exact ⟨eq, fun _ _ => post.phys.store.terms.store, trivial⟩
 
 
 section MappedInductiveSignature
@@ -1129,7 +1110,10 @@ theorem builtins.validate_inductive_flat_run {t : term.Terms} {ev : env.Environm
     refine ⟨returned, ?_⟩
     cases Result.ok_injective returned
     unwind fromShape
-    all_goals cases Result.ok_injective fromShape <;> exact levelMap
+    all_goals first
+      | exact (congrArg (fun p : ReservedVerdict × term.Terms => p.2.u)
+          (Sum.inr.inj (Result.ok_injective fromShape))) ▸ levelMap
+      | cases Result.ok_injective fromShape
   | inl shape =>
     dsimp only at run ⊢
     by_cases unsafeFlag : row.unsafe_ = true
@@ -1199,7 +1183,9 @@ theorem builtins.validate_inductive_flat_run {t : term.Terms} {ev : env.Environm
             refine reserved_inductive_name_of_shape (shape := shape) (arity := arity) ?_ nonAxiom
             have eq : shapeFound = some (arity, shape) := by
               unwind fromShape
-              all_goals cases Result.ok_injective fromShape <;> rfl
+              all_goals first
+                | exact Sum.inl.inj (Result.ok_injective fromShape)
+                | cases Result.ok_injective fromShape
             exact shapeRun.trans (congrArg Result.ok eq)
           obtain ⟨⟨t', u⟩, _, build, run⟩ := body_bind_ok run
           have ⟨universeSource, scope, nextLevels, nextMap⟩ :
