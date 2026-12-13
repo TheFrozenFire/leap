@@ -133,8 +133,7 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
 /-- The walk of `inductive::has_occ`. Every handle still to visit denotes a term: `view_node` reads a
 `Const`/`Nat`/`Str` tag without decoding its payload, so a `TermStoreWF` store alone does not make each
 visited leaf a `termCell`. The root's denotation supplies it, and each child's comes from its parent's. -/
-private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool}
-    (hw : TermStoreWF t.scope) :
+private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool} :
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (out : Bool × alloc.vec.Vec U32 ×
@@ -265,7 +264,7 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
   simp only [lift, bind_ok] at h
   peel h as ⟨natLit, hnat⟩
   peel h as ⟨strLit, hstr⟩
-  obtain ⟨F, _, hF, hclean⟩ := has_occ_loop_ok hw _ _ _ h hb hden (fun x hx => absurd hx (hnone x))
+  obtain ⟨F, _, hF, hclean⟩ := has_occ_loop_ok _ _ _ h hb hden (fun x hx => absurd hx (hnone x))
   exact fun hoc => closedClean_no_occ hclean hr (hF e he) (by simpa only [hnat, hstr, Result.ok.injEq] using hoc)
 
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
