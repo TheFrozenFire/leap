@@ -182,7 +182,7 @@ theorem inductive.install_rules_loop_src {iter : core.slice.iter.Iter env.Decl} 
     obtain ⟨inp1, mid1, replaceRun, run0⟩ := bind_body_ok run0
     have replaceEq := inductive.replace_src flat legal0 replaceRun
     have replaceEq' : inductive.replace inp d1 = .ok inp1 := replaceEq
-    show Aeneas.Std.bind (env.Decl.Insts.CoreCloneClone.clone d) (fun x =>
+    change Aeneas.Std.bind (env.Decl.Insts.CoreCloneClone.clone d) (fun x =>
       Aeneas.Std.bind (inductive.replace inp x) (fun i =>
         inductive.install_rules_loop it1 i)) = .ok out0
     rw [cloneRun, bind_ok, replaceEq', bind_ok]
