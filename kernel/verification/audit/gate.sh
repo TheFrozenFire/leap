@@ -1,89 +1,178 @@
 #!/usr/bin/env bash
 # Gate one checked-out integration round with stock Lean on a Boat proof VM. Usage: gate.sh OUT PREV
 #
-# OUT receives the logs, `status` (one `step-exit=` line per step), `open-names.txt` and `verdict`. PREV is the
-# previous round's OUT; its `open-names.txt` and `imports.log` are the baseline. LEANCHECK lists the modules replayed
-# by stock `leanchecker`. The exit status is 0 only when every blocking check passes, and `verdict` names each failed
-# check. Open names that enter or leave are reported in `open-added.txt` and `open-removed.txt` for review.
+# PREV is the previous round's OUT: its `status` names its HEAD and open count, and its `open-names.txt`,
+# `axioms.txt`, `warnings.txt`, `sorry.txt`, `imports.log` and `inventory.tsv` are the baseline. OUT receives the logs, `status` (an `-exit=` and a `-time=` line
+# per step, or a `=not-run:` line with the reason), the review files `open-added.txt`, `open-removed.txt`,
+# `sorry-new.txt`, `warnings-new.txt`, `binders-new.txt` and `unreached-proofs-new.txt`, and `verdict`. The checks before the build are
+# prebuild.sh's, as in run.sh. A round's build is complete except for TransferImports, which fails with the count of
+# theorems that reach `sorryAx`; every other step must end with its recognised outcome. The exit status is 0 only when
+# every check passes, and `verdict` names each failed check.
 set -uo pipefail
+export LC_ALL=C
 
 [[ $# == 2 && -n $1 && -n $2 ]] || exit 2
-mkdir -p "$1" || exit 2
+mkdir -p "$1/build" || exit 2
 out=$(realpath "$1") || exit 2
 prev=$(realpath -e "$2") || exit 2
-[[ $out != "$prev" && -s $prev/open-names.txt && -f $prev/imports.log ]] || exit 2
-[[ -n ${LEANCHECK:-} ]] || exit 2
+[[ $out != "$prev" ]] || exit 2
+for file in open-names.txt axioms.txt warnings.txt sorry.txt imports.log inventory.tsv; do [[ -f $prev/$file ]] || exit 2; done
+prev_head=$(sed -n 's/^HEAD //p' "$prev/status")
+prev_count=$(sed -n 's/^open-count=//p' "$prev/status")
+[[ $prev_head =~ ^[0-9a-f]{40}$ && $prev_count =~ ^[0-9]+$ && $prev_count == $(wc -l <"$prev/open-names.txt") ]] ||
+  exit 2
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root/kernel/verification/refinement" || exit 2
+rm -f -- "$out/verdict" "$out/status" || exit 2
 head=$(git rev-parse HEAD) || exit 2
+{
+  echo "HEAD $head"
+  echo "PREV $prev_head"
+} >"$out/status"
 
-EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.TransferImports TransferProofs
-  Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
-# Axioms a theorem may depend on besides `sorryAx`, which the open-name list accounts for.
-ALLOWED_AXIOMS="propext Classical.choice Quot.sound core.mem.size_of"
-
-echo "HEAD $head" >"$out/status"
 failed=()
 record() { echo "$1-exit=$2" >>"$out/status"; }
-check() {
-  local name=$1 log=$2
-  shift 2
-  "$@" >"$out/$log" 2>&1
+timed() {
+  local name=$1
+  shift
+  /usr/bin/time -a -o "$out/status" -f "$name-time=%e s, peak %M KiB" "$@"
+}
+clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
+COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
+BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
+EXPORTS='Checked the semantic contracts of [1-9][0-9]* registered exports\.'
+# The modules the build never produces.
+NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
+EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.TransferImports TransferProofs
+  Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
+
+clean before
+message=$(timed prebuild bash ../audit/prebuild.sh "$out/build")
+status=$?
+record prebuild "$status"
+if [[ $status != 0 ]]; then
+  echo "$message" >"$out/prebuild-failure.txt"
+  failed+=(prebuild)
+fi
+
+# A build passes when it reports TransferImports' count exactly once and both release-audit checks, its only errors
+# are a nonzero count and Lake's summary, and it exits 0 with a zero count or 1 with a nonzero one.
+build() {
+  local name=$1
+  shift
+  timed "$name" lake build "$@" >"$out/$name.log" 2>&1
   local status=$?
   record "$name" "$status"
-  [[ $status == 0 ]] || failed+=("$name")
+  grep '^error' "$out/$name.log" | grep -vE -e "${COUNT/(error|info)/error}" -e '^error: build failed$' \
+    >"$out/$name-errors.txt"
+  local counts
+  counts=$(grep -cE "$COUNT" "$out/$name.log")
+  if [[ -s $out/$name-errors.txt ]]; then
+    failed+=("$name-errors")
+  elif [[ $counts != 1 ]]; then
+    failed+=("$name-count")
+  elif ! { { [[ $status == 0 ]] && grep -qE "${COUNT/(error|info)/info}" "$out/$name.log"; } ||
+    { [[ $status == 1 ]] && grep -qE "${COUNT/(error|info)/error}" "$out/$name.log"; }; }; then
+    failed+=("$name")
+  fi
+  grep -qE "$BOUNDARY" "$out/$name.log" && grep -qE "$EXPORTS" "$out/$name.log" || failed+=("$name-audit-lines")
 }
-
-check stamp-control stamp-control.log python3 -I ../audit/fixtures/closure-stamp.py
-check stamp stamp.log python3 -I ../audit/check-closure-stamp.py HEAD
-check source-imports source-imports.log python3 -I ../audit/check-imports.py HEAD
-check setup setup.log bash ../aeneas/extract-refinement.sh --setup-only
-
-lake build >"$out/default.log" 2>&1
-record default $?
+build default
 # shellcheck disable=SC2086
-lake build $EXTRA >"$out/extra.log" 2>&1
-record extra $?
-# The only build error allowed is TransferImports' count of theorems reaching `sorryAx`.
-grep -h '^error' "$out/default.log" "$out/extra.log" |
-  grep -v -e 'refinement theorems reach sorryAx\.$' -e '^error: build failed$' >"$out/build-errors.txt"
-if [[ -s $out/build-errors.txt ]]; then failed+=(build-errors); fi
-grep -h 'reaches sorryAx' "$out/default.log" "$out/extra.log" |
-  sed -E 's/.*: (.*) reaches sorryAx.*/\1/' | sort -u >"$out/open-names.txt"
-[[ -s $out/open-names.txt ]] || failed+=(open-names)
-comm -13 "$prev/open-names.txt" "$out/open-names.txt" >"$out/open-added.txt"
-comm -23 "$prev/open-names.txt" "$out/open-names.txt" >"$out/open-removed.txt"
-grep -h 'depends on axioms' "$out/default.log" "$out/extra.log" | sed -E 's/.*axioms: \[(.*)\].*/\1/' |
-  tr ',' '\n' | tr -d ' ' | grep -v '^$' | sort -u >"$out/axioms.txt"
-grep -vxF -e sorryAx $(printf -- '-e %s ' $ALLOWED_AXIOMS) "$out/axioms.txt" >"$out/unlisted-axioms.txt"
-if [[ -s $out/unlisted-axioms.txt ]]; then failed+=(unlisted-axioms); fi
+build extra $EXTRA
 
-lake env lean scripts/end_walk.lean >"$out/endwalk.tsv" 2>"$out/endwalk.err"
-record endwalk $?
-python3 scripts/other_site_contracts.py >"$out/othersite.tsv" 2>"$out/othersite.err"
-record othersite $?
-python3 scripts/transfer_inventory.py --check >"$out/inventory.tsv" 2>"$out/inventory.err"
+bash ../audit/gate-baseline.sh "$out" 2>"$out/baseline.err"
+record baseline $?
+count=$(sort -u "$out/open-counts.txt")
+if [[ $(wc -l <"$out/open-counts.txt") == 2 && $count =~ ^[0-9]+$ && $count == $(wc -l <"$out/open-names.txt") ]] &&
+  cmp -s "$out/open-names.txt" "$out/open-names-extra.txt"; then
+  echo "open-count=$count" >>"$out/status"
+else
+  failed+=(open-names)
+fi
+sort -u "$prev/open-names.txt" | comm -13 - "$out/open-names.txt" >"$out/open-added.txt"
+sort -u "$prev/open-names.txt" | comm -23 - "$out/open-names.txt" >"$out/open-removed.txt"
+
+[[ -s $out/axioms.txt ]] || failed+=(axioms)
+# An axiom outside the previous round's parsed set blocks until it is reviewed.
+sort -u "$prev/axioms.txt" | comm -13 - "$out/axioms.txt" >"$out/axioms-new.txt"
+if [[ -s $out/axioms-new.txt ]]; then failed+=(axioms-new); fi
+
+# Warnings by file and message. A new one in a release-audit or statement file, or any unused variable, blocks; new
+# `sorry` declarations and the other new warnings are listed for review.
+sort -u "$prev/warnings.txt" | comm -13 - "$out/warnings.txt" >"$out/warnings-new.txt"
+statement_files=$(tail -n +2 ../audit/statement-files.tsv | cut -f1 | sort -u)
+grep -E '^audit/' "$out/warnings-new.txt" >"$out/warnings-blocking.txt"
+grep -F -f <(printf '%s: \n' $statement_files) "$out/warnings-new.txt" >>"$out/warnings-blocking.txt"
+grep -E ': unused variable ' "$out/warnings.txt" >>"$out/warnings-blocking.txt"
+if [[ -s $out/warnings-blocking.txt ]]; then failed+=(warnings); fi
+# Every `sorry` declaration of a file that has more of them than in the previous round.
+python3 -I -c '
+import collections, sys
+count = lambda path: collections.Counter(l.rsplit(":", 1)[0] for l in open(path).read().split())
+old, new = count(sys.argv[1]), count(sys.argv[2])
+grown = {f for f in new if new[f] > old[f]}
+print("\n".join(l for l in open(sys.argv[2]).read().split() if l.rsplit(":", 1)[0] in grown))
+' "$prev/sorry.txt" "$out/sorry.txt" | grep . >"$out/sorry-new.txt"
+echo "warnings=$(wc -l <"$out/warnings.txt") new=$(wc -l <"$out/warnings-new.txt")" >>"$out/status"
+# Underscore premises in declaration headers and discarded `let _ :=` bindings added since the previous round.
+git diff -U0 "$prev_head" HEAD -- '*.lean' |
+  grep -E '^(\+\+\+ |\+.*(\(_[A-Za-z0-9_]* *:|let _ :=))' | grep -B1 -E '^\+[^+]' | grep -v '^--$' >"$out/binders-new.txt"
+
+timed fixtures lake env python3 ../audit/fixtures/check.py "$out/build/fixtures" >"$out/fixtures.log" 2>&1
+status=$?
+record fixtures "$status"
+[[ $status == 0 ]] || failed+=(fixtures)
+echo "premises=not-run: premises.py reads a complete build's contracts, and the round's TransferImports fails" \
+  >>"$out/status"
+
+# A report passes with an allowed exit status, its marker row and nothing on stderr.
+report() {
+  local name=$1 allowed=$2 marker=$3
+  shift 3
+  timed "$name" "$@" >"$out/$name.tsv" 2>"$out/$name.err"
+  local status=$?
+  record "$name" "$status"
+  [[ " $allowed " == *" $status "* ]] && grep -qE "$marker" "$out/$name.tsv" && ! [[ -s $out/$name.err ]] ||
+    failed+=("$name")
+}
+report endwalk 0 $'^UNREACHED_SORRIES\t' lake env lean scripts/end_walk.lean
+report othersite 0 $'^SUMMARY\tstatements_by_source\t' python3 scripts/other_site_contracts.py
+# The inventory check's exit must be the one its report gives (gate-reports.py).
+timed inventory python3 scripts/transfer_inventory.py --check >"$out/inventory.tsv" 2>"$out/inventory.err"
 record inventory $?
-python3 scripts/transfer_obligations.py >"$out/obligations.tsv" 2>"$out/obligations.err"
-record obligations $?
-grep -hE '^(BAD|RUN_MISMATCH|BAD_DECLARATION|STALE_KEY)' "$out"/{endwalk,othersite,inventory,obligations}.{tsv,err} \
+python3 -I ../audit/gate-reports.py inventory "$out" "$prev" >"$out/inventory-check.txt" || failed+=(inventory)
+report obligations 0 $'^SUMMARY\tsources_with_unresolved_shapes\t' python3 scripts/transfer_obligations.py
+grep -hE '^(BAD|RUN_MISMATCH|BAD_DECLARATION|STALE_KEY)' "$out"/{endwalk,othersite,inventory,obligations}.tsv \
   >"$out/contract-failures.txt"
 if [[ -s $out/contract-failures.txt ]]; then failed+=(contracts); fi
 
-python3 -I ../audit/check-imports.py HEAD --oleans .lake/build/lib/lean >"$out/imports.log" 2>&1
-record imports $?
-# Build outputs missing because TransferImports fails on `sorryAx` are the baseline; a new one blocks.
-grep -h '^missing build output' "$out/imports.log" | sort >"$out/imports-missing.txt"
-grep -h '^missing build output' "$prev/imports.log" | sort | comm -13 - "$out/imports-missing.txt" \
-  >"$out/imports-new-missing.txt"
-if [[ -s $out/imports-new-missing.txt ]]; then failed+=(imports); fi
+timed imports python3 -I ../audit/check-imports.py HEAD --oleans .lake/build/lib/lean >"$out/imports.log" 2>&1
+status=$?
+record imports "$status"
+python3 -I ../audit/gate-reports.py imports "$out" "$prev" >"$out/imports-check.txt" || failed+=(imports)
 
+# Replay every built Lean module changed since the previous round, and the release-audit roots, with stock leanchecker.
+git diff --name-only "$prev_head" HEAD -- . >"$out/changed.txt" || failed+=(changed-files)
+modules=$(python3 -I -c '
+import posixpath, sys, tomllib
+libs = tomllib.load(open("lakefile.toml", "rb"))["lean_lib"]
+names = {"ReleaseAudit.Statement", "ReleaseAudit.Claims"}
+for line in open(sys.argv[1]):
+    path = posixpath.relpath(line.strip(), "kernel/verification/refinement")
+    for lib in libs:
+        rel = posixpath.relpath(path, lib.get("srcDir", "."))
+        if path.endswith(".lean") and posixpath.exists(path) and (
+                rel == lib["name"] + ".lean" or rel.startswith(lib["name"] + "/")):
+            names.add(rel[:-5].replace("/", "."))
+print("\n".join(sorted(names)))' "$out/changed.txt") || failed+=(leanchecker-list)
 ulimit -s 65536
 echo "leanchecker-stack=64MiB" >>"$out/status"
 : >"$out/leanchecker.log"
-for module in $LEANCHECK; do
+for module in $modules; do
+  [[ " $NOT_BUILT " == *" $module "* ]] && continue
   echo "Checking $module..." >>"$out/leanchecker.log"
-  if lake env leanchecker "$module" >>"$out/leanchecker.log" 2>&1; then
+  if timed "leanchecker:$module" lake env leanchecker "$module" >>"$out/leanchecker.log" 2>&1; then
     echo "OK $module" >>"$out/leanchecker.log"
   else
     echo "FAIL $module" >>"$out/leanchecker.log"
@@ -92,6 +181,18 @@ for module in $LEANCHECK; do
 done
 
 [[ $(git rev-parse HEAD) == "$head" ]] || failed+=(head-changed)
+# The recorded results at verdict time: each step exactly once with a recognised exit, and the stamp check's message.
+for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 fixtures:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
+  imports:0,1; do
+  step=${expected%%:*}
+  lines=$(grep -E "^$step-exit=" "$out/status")
+  [[ $(grep -c . <<<"$lines") == 1 && ",${expected#*:}," == *",${lines#*=},"* ]] || failed+=("status:$step")
+done
+[[ $(cat "$out/build/closure-stamp.log" 2>/dev/null) == "closure stamp current" ]] || failed+=(stamp)
+for kind in imports inventory; do
+  python3 -I ../audit/gate-reports.py "$kind" "$out" "$prev" >"$out/$kind-verdict-check.txt" || failed+=("verdict:$kind")
+done
+clean after
 {
   echo "lean-toolchain $(cat lean-toolchain)"
   echo "lean $(lake env lean --version)"
