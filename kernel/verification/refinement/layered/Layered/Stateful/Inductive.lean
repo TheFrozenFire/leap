@@ -1035,6 +1035,39 @@ structure RepStoreCoreDuringSave (s : parse.Input) (saved : env.SavedDecls)
   levelMap : ∀ fm, s₂.t.u.map.base.flat = some fm →
     FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
 
+/-- A terms-only edit keeps the during-save declaration mode and name backing. -/
+theorem RepStoreCoreDuringSave.of_terms_growth {entry cur : parse.Input} {saved : env.SavedDecls}
+    {t : term.Terms} {rows : U32 → Option env.Decl} (core : RepStoreCoreDuringSave entry saved cur rows)
+    (terms : TermsPhysOK t) (names : TermNamesIn t cur.env.names)
+    (termPrefix : TermsPrefix cur.t t) (backing : TermsBackingKept cur.t t)
+    (levelMap : t.u.map.base.flat = cur.t.u.map.base.flat) :
+    RepStoreCoreDuringSave entry saved { cur with t } rows := by
+  obtain ⟨packed, extra, args, masks, nats, strs, bounds, -, -, -, -, -, -, -, heads, prev, -, -,
+    levels, -, map, -, keepHints⟩ := backing
+  obtain ⟨packedFree, extraFree, argsFree, masksFree, natsFree, strsFree, boundsFree, headsFree, prevFree,
+    levelsFree, mapFree⟩ := core.termsUnleased
+  exact
+    { envRows := core.envRows
+      keys := core.keys
+      terms := terms
+      termNames := names
+      envNames := core.envNames
+      envHandles := envHandlesIn_mono_terms core.terms.store.terms.store terms.store.terms.store
+        core.terms.levels.mem terms.levels.mem core.envHandles termPrefix
+      quotValid := core.quotValid
+      compactNone := core.compactNone
+      depsTail := core.depsTail
+      saveMode := core.saveMode
+      namesUnleased := core.namesUnleased
+      termsUnleased := ⟨packed.trans packedFree, extra.trans extraFree, args.trans argsFree,
+        masks.trans masksFree, nats.trans natsFree, strs.trans strsFree, bounds.trans boundsFree,
+        heads.trans headsFree, prev.trans prevFree, levels.trans levelsFree, map.trans mapFree⟩
+      hintBasesUnpacked := keepHints core.hintBasesUnpacked
+      declMap := core.declMap
+      nameMap := core.nameMap
+      nameIntern := core.nameIntern
+      levelMap := fun fm flat => core.levelMap fm (levelMap.symm.trans flat) }
+
 /-- A session input's unpacked storage during a save gives the during-save core: every map is unpacked. -/
 theorem RepPhysFailedDuringSave.storeCore {s s₂ : parse.Input} {saved : env.SavedDecls}
     {rows₂ : U32 → Option env.Decl} (h : RepPhysFailedDuringSave s saved s₂ rows₂) :
@@ -5590,7 +5623,7 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
   have hphys : RepStoreCore out rows :=
     hp.of_terms_growth finalPhys.terms.terms (finalEnv ▸ finalPhys.names.tNames) pre backing bases.2.2.2.2.2.2.2.2
   have grow := arenasExtend_terms_of_prefix hp.terms finalPhys.terms.terms pre
-  have packed := BlockPackedFrame.of_terms_growth hp finalPhys.terms.terms pre backing bases strings
+  have packed := BlockPackedFrame.of_terms_growth (s := s) hp.terms finalPhys.terms.terms pre backing bases strings
   have st : StorePhysOK finish.en.s out.t.scope out.env.names :=
     ⟨finalPhys.terms.storeTerms, finalEnv ▸ finalPhys.names.storeNames⟩
   refine ⟨grow, rfl, hphys, packed, st, ?_⟩
@@ -6318,7 +6351,7 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
     hp.of_terms_growth step.1.terms.terms (envEq ▸ step.1.names.tNames) termPrefix backing
       bases.2.2.2.2.2.2.2.2
   have grow := arenasExtend_terms_of_prefix hp.terms step.1.terms.terms termPrefix
-  have frame := BlockPackedFrame.of_terms_growth hp step.1.terms.terms termPrefix backing bases strings
+  have frame := BlockPackedFrame.of_terms_growth (s := s) hp.terms step.1.terms.terms termPrefix backing bases strings
   have storeOut : StorePhysOK finish.en.s out.t.scope out.env.names :=
     ⟨step.1.terms.storeTerms, envEq ▸ step.1.names.storeNames⟩
   have holderOut (hold : HolderOK s.t s.env checks.verdict_known checks.native)
@@ -7507,20 +7540,131 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
   · simp at tailCall
 
 
-/-- N3.1 `Nested.check_container_levels`: checks container universe-level constraints (allocating
-substituted level terms in `s.t`), leaving all non-`t` fields unchanged and preserving
-`TermsOnlyPhys` and `ArenasExtend` (works identically inside and outside `with_saved_decls`). -/
-theorem nested_check_container_levels_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {result : U32} {indexLevels : Slice U32}
+private def ContainerLevelBacking (names : Nat) (a b : term.Terms) : Prop :=
+  b.scope = a.scope ∧ TermsBackingKept a b ∧ Layered.Session.TermsBackingKept a b ∧
+  LevelArenaWF b.u.levels ∧ LevelNamesIn names b.u.levels
+
+private theorem ContainerLevelBacking.refl {names : Nat} {t : term.Terms}
+    (phys : LevelArenaWF t.u.levels) (bounded : LevelNamesIn names t.u.levels) :
+    ContainerLevelBacking names t t :=
+  ⟨rfl, by simp [TermsBackingKept], Layered.Session.TermsBackingKept.refl _, phys, bounded⟩
+
+private theorem ContainerLevelBacking.trans {names : Nat} {a b c : term.Terms}
+    (ab : ContainerLevelBacking names a b) (bc : ContainerLevelBacking names b c) :
+    ContainerLevelBacking names a c := by
+  obtain ⟨scopeAB, keptAB, flatAB, _, _⟩ := ab
+  obtain ⟨scopeBC, keptBC, flatBC, phys, bounded⟩ := bc
+  exact ⟨scopeBC.trans scopeAB, keptAB.trans keptBC, flatAB.trans flatBC, phys, bounded⟩
+
+private theorem ContainerLevelBacking.subst {names : Nat} {t t' : term.Terms} {l out : U32}
+    {ps us : Slice U32} (phys : LevelArenaWF t.u.levels) (bounded : LevelNamesIn names t.u.levels)
+    (call : term.Terms.subst_level t l ps us = .ok (out, t')) :
+    ContainerLevelBacking names t t' := by
+  obtain ⟨scope, kept, flat⟩ := terms_subst_level_packed_backing call
+  obtain ⟨_, post, bounded'⟩ := terms_subst_level_names phys bounded call
+  exact ⟨scope, kept, flat, post, bounded'⟩
+
+private theorem checkContainerLevelsBacking (indexLevels : Slice U32) (nst : inductive.Nested)
+    (result : U32) (names : Nat) :
+    ∀ (it : core.slice.iter.Iter (U32 × U32)) (s : parse.Input)
+      (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.Nested.check_container_levels_loop0 indexLevels it nst s result = .ok out →
+      LevelArenaWF s.t.u.levels → LevelNamesIn names s.t.u.levels →
+      ContainerLevelBacking names s.t out.2.t := by
+  partial_induct inductive.Nested.check_container_levels_loop0
+  intro loop ih it s out call phys bounded
+  obtain ⟨⟨entry, next⟩, _, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  cases entry with
+  | none =>
+    cases Result.ok_injective call
+    exact ContainerLevelBacking.refl phys bounded
+  | some entry =>
+    obtain ⟨aux, occ⟩ := entry
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+    obtain ⟨head, _, call⟩ := bind_eq_ok call
+    obtain ⟨view, _, call⟩ := bind_eq_ok call
+    cases view with
+    | Const container empty =>
+      obtain ⟨args, _, call⟩ := bind_eq_ok call
+      obtain ⟨read, _, call⟩ := bind_eq_ok call
+      cases read with
+      | Err _ =>
+        cases Result.ok_injective call
+        exact ContainerLevelBacking.refl phys bounded
+      | Ok d =>
+        simp only at call
+        split at call
+        · obtain ⟨params, _, call⟩ := bind_eq_ok call
+          obtain ⟨us, _, call⟩ := bind_eq_ok call
+          obtain ⟨⟨level, first⟩, sub, call⟩ := bind_eq_ok call
+          have firstKept := ContainerLevelBacking.subst phys bounded sub
+          obtain ⟨equal, _, call⟩ := bind_eq_ok call
+          split at call
+          · obtain ⟨itInds, _, call⟩ := bind_eq_ok call
+            obtain ⟨⟨pos, rest⟩, _, call⟩ := bind_eq_ok call
+            try simp only [Aeneas.Std.uncurry_apply_pair] at call
+            obtain ⟨lookup, _, call⟩ := bind_eq_ok call
+            cases lookup with
+            | Err _ =>
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
+              cases Result.ok_injective call
+              exact firstKept
+            | Ok i =>
+              obtain ⟨us', _, call⟩ := bind_eq_ok call
+              obtain ⟨⟨idx, second⟩, sub', call⟩ := bind_eq_ok call
+              have secondKept := ContainerLevelBacking.subst firstKept.2.2.2.1 firstKept.2.2.2.2 sub'
+              obtain ⟨wanted, _, call⟩ := bind_eq_ok call
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
+              split at call
+              · exact firstKept.trans (secondKept.trans (ih _ _ _ call secondKept.2.2.2.1 secondKept.2.2.2.2))
+              · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                cases Result.ok_injective call
+                exact firstKept.trans secondKept
+          · obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+            exact firstKept
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact ContainerLevelBacking.refl phys bounded
+    | _ =>
+      all_goals
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact ContainerLevelBacking.refl phys bounded
+
+/-- N3.1: comparing container levels preserves the during-save core and exact packed backing. -/
+theorem nested_check_container_levels_sim {entry s s' : parse.Input} {saved : env.SavedDecls}
+    {nst : inductive.Nested} {rows : U32 → Option env.Decl} {result : U32} {indexLevels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (ht : TermsOnlyPhys s) (hrows : EnvRows s.env rows)
-    (henvH : EnvHandlesIn s.t rows) (henvN : EnvNamesIn rows (arenaLen s.env.names))
-    (hnst : NestedWF nst s)
-    (hres : result.val < arenaLen s.t.u.levels)
-    (hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
+    (hp : RepStoreCoreDuringSave entry saved s rows) (_hnst : NestedWF nst s)
+    (_hres : result.val < arenaLen s.t.u.levels)
+    (_hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
     (hcall : inductive.Nested.check_container_levels nst s result indexLevels = .ok (r, s')) :
-    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' := by
-  sorry
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧
+      RepStoreCoreDuringSave entry saved s' rows ∧ BlockPackedFrame s s' := by
+  obtain ⟨shape, grow⟩ := check_container_levels_ok hcall
+  obtain ⟨store, levels, inst, _, levelExt⟩ := grow hp.terms.store hp.terms.levels hp.terms.inst
+  unfold inductive.Nested.check_container_levels at hcall
+  obtain ⟨iter, _, call⟩ := bind_eq_ok hcall
+  obtain ⟨scope, kept, bases, _, levelNames⟩ :=
+    checkContainerLevelsBacking indexLevels nst result (arenaLen s.env.names) iter s (r, s')
+      call hp.terms.levels hp.termNames.levels
+  have terms : TermsPhysOK s'.t := ⟨store, levels, inst⟩
+  have pre : TermsPrefix s.t s'.t :=
+    ⟨by rw [scope], by rw [scope], by rw [scope], by rw [scope], by rw [scope], by rw [scope],
+      arenaVals_prefix_of_extends hp.terms.levels.mem levels.mem levelExt⟩
+  have names : TermNamesIn s'.t s.env.names :=
+    ⟨levelNames, fun i node read => hp.termNames.nodes i node (by rw [← scope]; exact read)⟩
+  have strings : StrsUtf8 s.t → StrsUtf8 s'.t := by
+    intro strs i value read
+    apply strs i value
+    rwa [scope] at read
+  have arenas := arenasExtend_terms_of_prefix (s := s) hp.terms terms pre
+  have core := hp.of_terms_growth terms names pre kept bases.2.2.2.2.2.2.2.2
+  have frame := BlockPackedFrame.of_terms_growth (s := s) hp.terms terms pre kept bases strings
+  rw [← shape] at arenas core frame
+  exact ⟨shape, arenas, core, frame⟩
 
 /-- N3.2 `Nested.restore`: replaces auxiliary type, constructor, and recursor heads by their
 nested occurrences via `Nested.bind` + `Terms::subst`, leaving all non-`t` fields unchanged and
@@ -9497,9 +9641,9 @@ private theorem generate_auxiliary_existing_lookup {s₀ s s₁ s₂ : parse.Inp
     have nameLe := arenaLen_le_of_extends phys.keys.tables.1 midPhys.keys.tables.1 grow.2.2.2.2.1
     have nestedMid := hnst.grow_bounds termLe levelLe nameLe
     obtain ⟨⟨container, checked⟩, hlevels, run⟩ := bind_eq_ok run
-    obtain ⟨shape, hx, checkPhys⟩ := nested_check_container_levels_sim
-      midPhys.termsOnly midPhys.envRows midPhys.envHandles midPhys.envNames nestedMid resIn
-      (by simpa only [vec_deref_val] using idxIn) hlevels
+    obtain ⟨shape, hx, checkedCore, checkedFrame⟩ := nested_check_container_levels_sim
+      midPhys.storeCore nestedMid resIn (by simpa only [vec_deref_val] using idxIn) hlevels
+    have checkPhys := (midPhys.of_core_frame checkedCore checkedFrame).termsOnly
     have sameEnv : checked.env = mid.env := by rw [shape]
     cases container with
     | Err e =>
@@ -10536,9 +10680,9 @@ private theorem generate_auxiliary_success_effects {s₀ s entry mid : parse.Inp
     have nameLe := arenaLen_le_of_extends phys.keys.tables.1 levelPhys.keys.tables.1 grow.2.2.2.2.1
     have nestedLevels := hnst.grow_bounds termLe levelLe nameLe
     obtain ⟨⟨container, checked⟩, hlevels, run⟩ := bind_eq_ok run
-    obtain ⟨shape, hx, checkPhys⟩ := nested_check_container_levels_sim
-      levelPhys.termsOnly levelPhys.envRows levelPhys.envHandles levelPhys.envNames nestedLevels resIn
-      (by simpa only [vec_deref_val] using idxIn) hlevels
+    obtain ⟨shape, hx, checkedCore, checkedFrame⟩ := nested_check_container_levels_sim
+      levelPhys.storeCore nestedLevels resIn (by simpa only [vec_deref_val] using idxIn) hlevels
+    have checkPhys := (levelPhys.of_core_frame checkedCore checkedFrame).termsOnly
     cases container with
     | Err e => cases Result.ok_injective run
     | Ok value =>
