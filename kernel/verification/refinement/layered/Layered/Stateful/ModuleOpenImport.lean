@@ -1852,6 +1852,39 @@ theorem import_realizes
   obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
     replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
   have encoded : Model.Encodes σ (wirePrefix ++ bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
+  have replaySource :=
+    import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
+  obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
+    denotes, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
+    levelBounds, call, fixedDisplays⟩ :=
+    import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.nameEq hmod.toolchainEq
+      encoded manifest provEq replaySource
+  have refsFlushed : Model.RefsInstalled k.flushed M σ := by
+    rw [openedInv.2.2.2.2.2.2.2] at references
+    exact references
+  have realizedFlushed : Model.Realized k.flushed M σ ν new := by
+    rw [openedInv.2.2.2.2.2.2.2] at realized
+    exact realized
+  let postGhost : RepGhost :=
+    ⟨unmaskedRows run.replayed.views.partial_definitions.val replayRows,
+      g.marks.map EnterViewProof.clearMarkDeps⟩
+  have ⟨_, transaction, _, _, _, rollbackMarks, rollbackCaches⟩ :=
+    import_replay_success_frame openedRep openedInv replaySource
+  suffices post : ArenasExtend s s' ∧
+      (∀ installed : List Model.MEntry,
+        Model.Realized k.flushed M σ ν installed →
+        σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
+        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+          r.unsafeFlag = false ∧ r.partialFlag = false) →
+        RepM s'
+          { k.flushed with
+            entries := k.flushed.entries ++ installed
+            artifacts := (M.index, k.flushed.entries.length + installed.length,
+              ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+                M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
+          postGhost ctr) from
+    ⟨ν, new, postGhost, provEq, openedInv.2.2.2.2.2.2.1, refsFlushed, realizedFlushed,
+      noncopy, post.1, rfl, post.2⟩
   sorry
 
 private abbrev ImportError := error_ast.Error error.Diagnostic
