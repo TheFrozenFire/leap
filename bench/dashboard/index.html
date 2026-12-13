@@ -500,7 +500,9 @@ function render() {
 
   // The memory milestone.
   const msg = document.getElementById('milestone-grid'); msg.replaceChildren();
-  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it (against stock\'s on the same chip: VMs of one type run on chips up to 2x apart); below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs of the same shape: solid, Mathlib built as a fresh project\'s dependency, as users build it (the headline); dashed, Mathlib built as the workspace; dotted, the dependency lane\'s daily build of all of Mathlib\'s modules over a dependency set (peak RAM and Pss only), against stock\'s workspace runs. The marker shows how a run was made, the tooltip what set it apart.', true);
+  const history = (DATA.milestone || []).filter(r => r.leap.exit === 0 && inRange(Date.parse(r.time)));
+  const matched = history.filter(r => r.stock).length;
+  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', `Matched ${matched} of ${history.length} runs in this range. Ratios require the same Linux kernel, Lean version, Mathlib revision and build shape. Wall time also requires the same CPU model. Below 1× means less memory or time. Solid lines show Mathlib as a dependency, dashed lines as the workspace. The chart below includes runs without a match.`, true);
   const MS = [{ key: 'uanon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'upss', name: 'total Pss at the peak', color: '--s2' },
     { key: 'uwall', name: 'wall time', color: '--s3' },
     { key: 'anon', name: 'peak RAM, as the workspace', color: '--s1', dash: '5 4' }, { key: 'pss', name: 'Pss, as the workspace', color: '--s2', dash: '5 4' },
@@ -528,6 +530,19 @@ function render() {
     marker(svg, shape, 6, 6.5, css('--ink-2'));
     item.append(`${name} (${n})`);
   }
+
+  c = card(msg, 'Mathlib memory history in GiB', 'All successful cold builds, including runs where the Linux kernel version was unrecorded. Blue shows peak anonymous memory. Orange shows total process memory with shared pages counted proportionally (PSS) at that peak. Solid lines show Mathlib as a dependency, dashed as the workspace, dotted as the daily dependency build. Versions and machines can differ between runs.', true);
+  lineChart(c, history.map(r => ({
+    ...at(r), method: r.method,
+    detail: [r.note || METHODS[r.method][1], 'Mathlib ' + r.mathlib.slice(0, 9), r.kernel || 'Linux version unrecorded'].join(' · '),
+    values: Object.fromEntries(MS_KEYS[r.shape].slice(0, 2).map((key, i) => {
+      const bytes = i ? r.leap.peakPss : r.leap.peakCgroup;
+      return [key, bytes == null ? null : bytes / 2 ** 30];
+    }))
+  })), MS.filter(s => !s.key.endsWith('wall')), {
+    min: 0, height: 280, value: v => fmt(v, 2) + ' GiB', label: 'Mathlib memory in GiB',
+    marks: Object.fromEntries(Object.entries(METHODS).map(([k, v]) => [k, v[0]]))
+  });
 
   // Heartbeats: the nightly's per-command report against stock (G2 of ideas/heartbeats.md), and its determinism check (G3).
   const hbg = document.getElementById('heartbeats-grid'); hbg.replaceChildren();
@@ -665,9 +680,11 @@ function render() {
   more(sp, 'Kernel: check speed and the Kernel Arena', kbox => {
   const kg = el('div', { class: 'grid' }, kbox);
   let c;
-  c = card(kg, 'Kernel check, stock ÷ leap', 'Instructions of stock\'s kernel replaying each module\'s constants over leap-kernel\'s check of them; higher is faster.');
+  const latestCheck = DATA.validate.filter(r => inRange(Date.parse(r.time)) && PS.some(s => r.kernel?.[s.key]?.ours)).at(-1);
+  c = card(kg, 'Project modules · stock replay ÷ Leap check', 'For each project, stock replays the declarations added by each module with imports already loaded. Leap counts its in-build check stage, including setup and commit. We sum instructions on each side over the same compatible modules, then divide. Higher means fewer Leap instructions. This excludes elaboration and dependency builds.' +
+    (latestCheck ? ' Last measurement ' + fmtTime(Date.parse(latestCheck.time)) + '.' : ''));
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? k.stock / k.ours : null]; })),
-    note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules` : '']; })) })), PS, ratio);
+    note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules · stock ${fmt(k.stock / 1e9, 1)} vs Leap ${fmt(k.ours / 1e9, 1)} billion instructions` : '']; })) })), PS, ratio);
 
   // Lean Kernel Arena, Mathlib: leap-kernel's daily run against the arena leaderboard's published figures, each
   // leaderboard figure holding until the leaderboard changes it.
@@ -693,7 +710,7 @@ function render() {
     }
     arenaRows.push(row);
   }
-  c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the arena leaderboard over each checker\'s; higher is faster.');
+  c = card(kg, 'Mathlib export · official checker ÷ standalone checker', 'The Kernel Arena compares whole programs reading and checking one Mathlib export from scratch, including parsing. We divide the official leaderboard instruction count by each checker’s count. Leap runs locally on the Arena input. These ratios measure instructions, not elapsed time or project build speed.');
   lineChart(c, arenaRows, AC, ratio);
   });
 
