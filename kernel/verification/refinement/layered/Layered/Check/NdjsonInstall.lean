@@ -1,3 +1,4 @@
+import Layered.Check.ValidateFrameProof
 import Layered.Check.CommitRewind
 import Layered.Check.NdjsonFootprint
 import Layered.Check.DeclInsertDeps
@@ -103,7 +104,7 @@ def TailFrame (a b : parse.Input) : Prop :=
 
 /-- `install` (`parse.rs`) keeps the dependency table in use closed; when the declaration's type and value decode in an arena the input extends, it marks nothing
 outside it. -/
-theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
+theorem install_depClosed {inp inp' : parse.Input} {d : env.Decl}
     {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl} {a : scope_backend.Storage}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
@@ -120,7 +121,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
 
 /-- A constant record keeps the dependency table in use closed and marks nothing outside the input's
 expressions: its type and value are expressions of the index map, and a mutual block leaves the tables. -/
-theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {v : json.Value}
+theorem constantArm_depClosed {inp inp' : parse.Input} {v : json.Value}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp) (hdc : DepClosed inp)
