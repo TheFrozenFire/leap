@@ -8974,15 +8974,6 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
       · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2.1.mono hgrow1, hqDen.2.2.2⟩
     exact hnext.answer a ha mq ma hqDen1 haDen
 
-private theorem enginePhysOK_of_eqModToken {rows : U32 → Option env.Decl}
-    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
-    (hp : EnginePhysOK rows en₂) : EnginePhysOK rows en₁ := by
-  unfold EvalPollSim.EngineEqModToken at heq
-  rw [heq]
-  exact ⟨⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen, hp.terms.failureExpr⟩,
-    ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
-     hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
-
 /-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
@@ -9150,7 +9141,7 @@ theorem query_loop_simP
      ⟨hck₀Phys.names.tNames, hck₀Phys.names.storeNames, hck₀Phys.names.envRows,
       hck₀Phys.names.envNames, hck₀Phys.names.keys, hck₀Phys.names.known,
       hck₀Phys.names.ctxNames, hck₀Phys.names.params, hck₀Phys.names.failureNames⟩⟩
-  have hck1Phys : EnginePhysOK g.rows ck1.en := enginePhysOK_of_eqModToken hMod1.1 hck1₀Phys
+  have hck1Phys : EnginePhysOK g.rows ck1.en := hck1₀Phys.of_eqModToken hMod1.1
   have hck1WF : EvalPollSim.EvalTransferWF ck1.en :=
     { storeWF := hck1T ▸ hrep.phys.terms.store.terms.store
       termLevelsWF := hck1T ▸ hrep.phys.terms.levels.mem

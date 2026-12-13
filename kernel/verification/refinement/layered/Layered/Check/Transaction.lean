@@ -599,6 +599,19 @@ theorem bind_ok_of {α β : Type} {x : Result α} {f : α → Result β} {a : α
   subst hx
   simpa using hf
 
+/-- `bind_ok_of` with a fact about the intermediate value handed to the continuation. -/
+theorem bind_ok_step {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β} {P : α → Prop}
+    (read : x = Result.ok a ∧ P a) (rest : P a → f a = Result.ok b) :
+    Aeneas.Std.bind x f = Result.ok b :=
+  bind_ok_of read.1 (rest read.2)
+
+/-- `bind_ok_step` carrying a fact about the final value as well. -/
+theorem bind_ok_path {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
+    {P : α → Prop} {Q : β → Prop}
+    (read : x = Result.ok a ∧ P a) (tail : P a → f a = Result.ok b ∧ Q b) :
+    Aeneas.Std.bind x f = Result.ok b ∧ Q b :=
+  ⟨bind_ok_of read.1 (tail read.2).1, (tail read.2).2⟩
+
 open Classical in
 theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔ Q a) (f : α → β) :
     (if h : ∃ a, P a then some (f h.choose) else none) = (if h : ∃ a, Q a then some (f h.choose) else none) := by

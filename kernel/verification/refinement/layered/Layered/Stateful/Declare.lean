@@ -5976,7 +5976,7 @@ structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) 
   backing : TermsBackingKept start.en.t ck.en.t
   inRange : ∀ root ∈ roots, root.val < termLen ck.en.t.scope
 
-theorem QuotBuild.add {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+private theorem QuotBuild.add {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
     {root : U32} (pre : QuotBuild rows start ck roots) (phys : EnginePhysOK rows next.en)
     (pref : TermsPrefix ck.en.t next.en.t) (env : next.en.env = ck.en.env)
     (keep : TermsBackingKept ck.en.t next.en.t) (bound : root.val < termLen next.en.t.scope) : QuotBuild rows start next (root :: roots) := by
@@ -5987,7 +5987,7 @@ theorem QuotBuild.add {rows : U32 → Option env.Decl} {start ck next : check.Ch
   · exact (pre.inRange x prior).trans_le (termLen_le_of_prefix pre.phys.terms.terms.store.terms.store
         phys.terms.terms.store.terms.store pref)
 
-theorem QuotBuild.write {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+private theorem QuotBuild.write {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {root : U32} (pre : QuotBuild rows start ck roots)
     (phys : TermsPhysOK t ∧ TermNamesIn t ck.en.env.names ∧ TermsPrefix ck.en.t t ∧ root.val < termLen t.scope)
     (backing : TermsBackingKept ck.en.t t) :
@@ -6580,7 +6580,7 @@ theorem QuotTerms.advance {s : parse.Input} {t out : term.Terms} (state : QuotTe
     (pref : TermsPrefix t out) (backing : TermsBackingKept t out) : QuotTerms s out :=
   ⟨phys, names, state.pref.trans pref, state.backing.trans backing⟩
 
-theorem QuotTerms.param {s : parse.Input} {t out : term.Terms} {p l : U32} {nm : Model.Name}
+private theorem QuotTerms.param {s : parse.Input} {t out : term.Terms} {p l : U32} {nm : Model.Name}
     (keys : NameKeysOK s.env) (state : QuotTerms s t) (denName : DenotesName s p nm)
     (run : term.Terms.level t (.Param p) = .ok (l, out)) :
     QuotTerms s out ∧ DenotesLevel { s with t := out } l (.param nm) := by
@@ -6661,7 +6661,7 @@ private theorem quotientLevelMonotone {s : parse.Input} {t₀ t₁ : term.Terms}
   | max cell _ _ ihL ihR => exact .max (cells _ _ cell) ihL ihR
   | imax cell _ _ ihL ihR => exact .imax (cells _ _ cell) ihL ihR
 
-theorem quotientParams {s : parse.Input} {d : env.Decl} {sig : Model.Signature}
+private theorem quotientParams {s : parse.Input} {d : env.Decl} {sig : Model.Signature}
     {qk : Model.QuotKind} {count : Usize} {u v first : U32} {t t1 : term.Terms}
     (base : QuotTerms s s.t) (keys : NameKeysOK s.env) (den : DenotesSig s d sig)
     (arity : d.params.val.length = count.val) (countVal : count = if qk = .lift then 2#usize else 1#usize)
