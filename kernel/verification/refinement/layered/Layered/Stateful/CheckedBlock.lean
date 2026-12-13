@@ -399,7 +399,7 @@ theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepG
 private theorem BlockInputNeutral.failCore {s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     (hin : BlockInputNeutral s k g rows) : NeutralFailCore s s g rows :=
   ⟨hin.unpoisoned, ArenasExtend.refl _, ⟨g.rows, hin.store, hin.forward⟩,
-    ⟨hin.caches.baseHolder, hin.caches.constant⟩, hin.marks, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl⟩⟩
+    ⟨hin.caches.baseHolder, hin.caches.constant⟩, hin.marks, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- m3-inductive §1.7, §1.8: the lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
 `check_block`, with the failed core, or it reaches `check_block` on a legal suffix of the cursor at the lowered input
