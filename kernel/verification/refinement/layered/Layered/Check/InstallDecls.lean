@@ -393,7 +393,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
 a member of the scope, every literal below it has its support spelled, and only the string-package flag changes,
 set only after the string support was checked. -/
 theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-    {rej : Bool} (hnt : NameTablesOK self.env) (hwf : TermStoreWF self.t.scope)
+    {rej : Bool} (hnt : NameTablesOK self.env)
     (hc : self.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm)
     (h : parse.Input.check_uninterpreted_expr self root params scope rej = Result.ok (.Ok (), self')) :
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
@@ -516,7 +516,7 @@ theorem IChecked.uninterp {inp s s' : parse.Input} {root : U32} {params : Slice 
       ∀ nm, LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm := by
   have ht := hk.t
   have he := hk.env
-  obtain ⟨⟨sp, hsp⟩, hc', hreach, hlits⟩ := uninterp_ok (he ▸ hnt) (ht ▸ hwf) hk.literals.cached h
+  obtain ⟨⟨sp, hsp⟩, hc', hreach, hlits⟩ := uninterp_ok (he ▸ hnt) hk.literals.cached h
   have core' := check_uninterpreted_expr_install_core h
   subst hsp
   refine ⟨⟨core'.trans hk.core, hk.mode, hk.closed.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩,
