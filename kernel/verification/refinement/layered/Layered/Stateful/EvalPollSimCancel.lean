@@ -190,4 +190,10 @@ theorem charge_probe_true_poll
     exact ⟨⟨⟨[], _, _, _, [], rfl, fun _ h => nomatch h⟩, fun _ h => nomatch h⟩,
       beatErr, aborted.trans notAborted, reached, plain⟩
 
+theorem engine_infer_cancel_control : EngineInferCancelControlSpec := by
+  sorry
+
+theorem checker_infer_sort_cancel_control : CheckerInferSortCancelControlSpec := by
+  sorry
+
 end Layered.Stateful.EvalPollSim
