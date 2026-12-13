@@ -430,7 +430,7 @@ theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     obtain ⟨seen, hs, h⟩ := bind_eq_ok h
     obtain ⟨⟨b, todo', seen'⟩, hwalk, h⟩ := bind_eq_ok h
     have hb : b = false := Result.ok_injective h
-    exact has_occ_walk_false hw hs hwalk hb den he hre
+    exact has_occ_walk_false hs hwalk hb den he hre
   · have hn : todo.val = [] := by
       unfold alloc.vec.Vec.is_empty at hempty
       simpa using Result.ok_injective hempty
