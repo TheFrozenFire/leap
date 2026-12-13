@@ -36,14 +36,14 @@ theorem TermsRun.trans {a b c : term.Terms} (h₁ : TermsRun a b) (h₂ : TermsR
   map := h₁.map.trans h₂.map
   backing := h₁.backing.trans h₂.backing
 
-theorem TermsRun.of_levelSteps (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : LevelSteps t t')
+theorem TermsRun.of_levelSteps {t t' : term.Terms} (h : LevelSteps t t')
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hinst : InstOK t) : TermsRun t t' := by
   obtain ⟨hs, hok', hw', hi', hxL⟩ := h.ok hok hw hinst
   have hg : TermArenaGrowth t t' := LevelSteps.arena_growth h
-  refine ⟨hok', hw', hi', ?_, hxL, LevelSteps.mapKeep hArc h, ?_⟩
+  refine ⟨hok', hw', hi', ?_, hxL, LevelSteps.mapKeep h, ?_⟩
   · rw [hs]; exact TermArenasExtend.refl _
   · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
       by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-      by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
+      by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep h⟩
 
 end Layered.Session
