@@ -13,7 +13,6 @@ open Classical KernelModel
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
-open Leap.Refinement.Models (vec_push_val vec_index_val slice_index_val usize_wrapping_succ_val)
 
 namespace Layered.Stateful
 
@@ -228,375 +227,76 @@ theorem BlockPackedFrame.of_scope_growth {s : parse.Input} {sc : scope_backend.S
   obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
   exact ⟨nodesIn.trans bound, namesIn, sections⟩
 
-private theorem recordFree_hints {s s' : scope_backend.Storage} {index free : U32}
-    (call : s.record_free_bound index free = .ok s') : s'.hints = s.hints := by
-  unfold scope_backend.Storage.record_free_bound at call
-  unwind call
-  all_goals first
-    | (cases Result.ok_injective call; rfl)
-    | (unfold scope_backend.Storage.record_free_bound_grow at call
-       unwind call
-       all_goals (cases Result.ok_injective call; rfl))
-
-set_option maxHeartbeats 4000000 in
-theorem binaryInline_hints {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
-    (call : s.push_binary_inline kind binder a b = .ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.push_binary_inline at call
-  wind_using call [recordFree_hints]
-  all_goals (cases Result.ok_injective call; first | rfl | assumption)
-
-set_option maxHeartbeats 5000000 in
-private theorem tryPushInline_hints {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
-    {r : Option (Option U32) × scope_backend.Storage}
-    (call : s.try_push_inline node leaf = .ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.try_push_inline at call
-  wind_using call [recordFree_hints, binaryInline_hints]
-  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
-
-set_option maxHeartbeats 5000000 in
-private theorem packPush_hints {s : scope_backend.Storage} {node : expr_ast.Node}
-    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
-    (call : s.pack_and_push node mt = .ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.pack_and_push at call
-  wind_using call [recordFree_hints]
-  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
-
-private theorem freeVariable_hints {s : scope_backend.Storage} {var : U32}
-    {r : Option U32 × scope_backend.Storage}
-    (call : s.free_variable var = .ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.free_variable at call
-  wind_using call [recordFree_hints]
-  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
-
-theorem pushSlow_fresh_hints {s st : scope_backend.Storage} {node : expr_ast.Node}
-    {poly : Bool} {id : U32} (wf : TermStoreWF s)
-    (call : s.push_node_slow node poly = .ok (some id, st)) :
-    id.val = termLen s ∧ st.hints = s.hints := by
-  unfold scope_backend.Storage.push_node_slow at call
-  obtain ⟨metadata, _, call⟩ := bind_eq_ok call
-  cases metadata with
-  | none => cases Result.ok_injective call
-  | some => exact ⟨(pack_and_push_spec wf call).2.2.2.2.1, packPush_hints call⟩
-
-private theorem newHint {st output : scope_backend.Storage} {hash : U64} {key id : U32}
-    (call : (do
-      let tag ← lift (UScalar.cast .U32 hash)
-      let hints ← st.hints.insert tag id
-      .ok (some id, { st with hints := hints })) = Result.ok (some key, output)) :
-    key = id ∧ ∃ tag, st.hints.insert tag key = .ok output.hints := by
-  simp only [lift, bind_ok] at call
-  obtain ⟨hints, written, call⟩ := bind_eq_ok call
-  obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-  cases Option.some.inj same
-  exact ⟨rfl, _, written⟩
-
-theorem storage_node_hint_update {s s' : scope_backend.Storage} {node : expr_ast.Node}
-    {poly : Bool} {key : U32} (wf : TermStoreWF s)
-    (call : s.node node poly true = .ok (some key, s')) :
-    s'.hints = s.hints ∨ (key.val = termLen s ∧ ∃ tag, s.hints.insert tag key = .ok s'.hints) := by
-  unfold scope_backend.Storage.node at call
+private theorem formatStrDisplay_utf8 {ev : env.Environment} {pre : U32}
+    {part : alloc.sync.Arc Str} {out : alloc.sync.Arc Str} {buf buf' : String}
+    (utf : (strToUTF8? part).isSome)
+    (call : env.format_str_display ev.names pre part buf = .ok (out, buf')) :
+    (strToUTF8? out).isSome := by
+  unfold env.format_str_display at call
+  simp only [lift, bind_ok, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
   split at call
-  · exact .inl (freeVariable_hints call)
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨valid, _, call⟩ := bind_eq_ok call
-    by_cases okChildren : valid = true
-    · simp only [okChildren, ↓reduceIte] at call
-      obtain ⟨hash, _, call⟩ := bind_eq_ok call
-      obtain ⟨found, foundAt, call⟩ := bind_eq_ok call
-      cases found with
-      | inr pair =>
-        obtain ⟨_, _, foundAt⟩ := bind_eq_ok foundAt
-        obtain ⟨hit, _, foundAt⟩ := bind_eq_ok foundAt
-        cases hit with
-        | none => cases Result.ok_injective foundAt
-        | some =>
-          cases Sum.inr.inj (Result.ok_injective foundAt)
-          cases Result.ok_injective call
-          exact .inl rfl
-      | inl _ =>
-        obtain ⟨⟨inlineResult, inline⟩, inlineAt, call⟩ := bind_eq_ok call
-        obtain ⟨selected, selectedAt, call⟩ := bind_eq_ok call
-        cases inlineResult with
-        | none =>
-          cases (try_push_inline_spec wf inlineAt : inline = s)
-          obtain ⟨⟨slowResult, slow⟩, slowAt, selectedAt⟩ := bind_eq_ok selectedAt
-          cases slowResult with
-          | none =>
-            cases Result.ok_injective selectedAt
-            cases Result.ok_injective call
-          | some id =>
-            cases Result.ok_injective selectedAt
-            obtain ⟨position, start⟩ := pushSlow_fresh_hints wf slowAt
-            obtain ⟨rfl, tag, written⟩ := newHint call
-            exact .inr ⟨position, tag, by rwa [start] at written⟩
-        | some inlineKey =>
-          cases inlineKey with
-          | none =>
-            cases Result.ok_injective selectedAt
-            cases Result.ok_injective call
-          | some id =>
-            cases Result.ok_injective selectedAt
-            obtain ⟨rfl, tag, written⟩ := newHint call
-            have position := (try_push_inline_spec wf inlineAt).2.2.2.2.1
-            have start := tryPushInline_hints inlineAt
-            exact .inr ⟨position, tag, by rwa [start] at written⟩
-    · simp only [Bool.eq_false_iff.mpr okChildren, Bool.false_eq_true, ↓reduceIte] at call
+  · peel call as ⟨escaped, escapedCall⟩
+    split at call
+    · iterate 4 obtain ⟨_, -, call⟩ := bind_eq_ok call
+      peel call as ⟨display, converted⟩
       cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+    · cases Result.ok_injective call
+      exact utf
+  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 3 obtain ⟨_, -, call⟩ := bind_eq_ok call
+      peel call as ⟨display, converted⟩
+      cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+    · peel call as ⟨suffix, suffixCall⟩
+      peel call as ⟨display, converted⟩
+      cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
 
-
-private abbrev HintTable := verified_interner.Interner U32 U32
-
-private noncomputable def hintBaseGet (m : storage.Map U32 U32) (key : U32) : Result (Option U32) :=
-  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-    (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key
-
-private theorem hintGet_tail (m : HintTable) (key : U32) :
-    Layered.Check.hintGet m key = match fmLook m.tail.contents key with
-      | none => hintBaseGet m.base key
-      | some found => .ok (some found) := by
-  unfold Layered.Check.hintGet verified_interner.Interner.get
-  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32, bind_ok]
-  simp only [fmLook, id_eq, lift, bind_ok, alloc.sync.Arc.deref, hintBaseGet]
-  cases (m.tail.contents.entries.find? (fun p => decide (p.1 = key))) <;> rfl
-
-private theorem hintPutGet {before after : HintTable} {key value : U32}
-    (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord before key value = .ok after)
-    (q : U32) :
-    Layered.Check.hintGet after q = if q = key then .ok (some value) else Layered.Check.hintGet before q := by
-  have tailCase (after : HintTable) (baseEq : after.base = before.base)
-      (contents : after.tail.contents = before.tail.contents.put key value) :
-      Layered.Check.hintGet after q = if q = key then .ok (some value) else Layered.Check.hintGet before q := by
-    rw [hintGet_tail after, hintGet_tail before, baseEq, contents, fmLook_put]
-    by_cases same : q = key
-    · simp [same]
-    · simp [same, Function.update_of_ne]
-  unfold verified_interner.Interner.insert at call
+private theorem formatNumDisplay_utf8 {ev : env.Environment} {pre : U32}
+    {part : num_bigint.biguint.BigUint} {out : alloc.sync.Arc Str} {buf buf' : String}
+    (call : env.format_num_display ev.names pre part buf = .ok (out, buf')) :
+    (strToUTF8? out).isSome := by
+  unfold env.format_num_display at call
+  simp only [lift, bind_ok, alloc.sync.Arc.deref,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
+  peel call as ⟨scratch, scratchCall⟩
   split at call
-  · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
+  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    peel call as ⟨display, converted⟩
     cases Result.ok_injective call
-    exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
-  · obtain ⟨empty, measured, call⟩ := bind_eq_ok call
-    split at call
-    · rename_i isEmpty
-      split at call
-      · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
-      · obtain ⟨⟨base, back⟩, opened, call⟩ := bind_eq_ok call
-        obtain ⟨rfl, related⟩ := Layered.Stateful.arc_exclusive_mut_eq opened
-        obtain ⟨newBase, put, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        have noTail : before.tail.contents.entries = [] := by
-          apply List.isEmpty_iff.mp
-          exact (Result.ok_injective measured).trans isEmpty
-        rw [hintGet_tail, hintGet_tail before]
-        simp only [fmLook, noTail, List.find?_nil, Option.map_none, related]
-        simpa only [hintBaseGet, id_eq] using
-          (map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-            (f := id) (fun _ => rfl) lawfulEq_u32 put q)
-    · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
-      cases Result.ok_injective call
-      exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
-
-theorem hintInsertLookup {before after : scope_backend.TermHints} {tag key : U32}
-    (call : before.insert tag key = .ok after) :
-    ∃ oldHead,
-      Layered.Check.hintGet before.heads tag = .ok oldHead ∧
-      (∀ q, Layered.Check.hintGet after.heads q =
-        if q = tag then .ok (some key) else Layered.Check.hintGet before.heads q) ∧
-      (∀ q, Layered.Check.hintGet after.previous q =
-        if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.previous q) ∧
-      after.packed = before.packed ∧
-      after.heads.leases = before.heads.leases ∧ after.previous.leases = before.previous.leases := by
-  have leases {before after : HintTable} {k v : U32}
-      (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-        PairU32U32.Insts.Leap_kernelStoragePageRecord before k v = .ok after) :
-      after.leases = before.leases := by
-    unfold verified_interner.Interner.insert at call
-    split at call
-    · obtain ⟨_, _, call⟩ := bind_eq_ok call
-      cases Result.ok_injective call
-      rfl
-    · obtain ⟨_, _, call⟩ := bind_eq_ok call
-      split at call
-      · split at call
-        · obtain ⟨_, _, call⟩ := bind_eq_ok call
-          cases Result.ok_injective call
-          rfl
-        · obtain ⟨_, _, call⟩ := bind_eq_ok call
-          obtain ⟨_, _, call⟩ := bind_eq_ok call
-          cases Result.ok_injective call
-          rfl
-      · obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        rfl
-  unfold scope_backend.TermHints.insert at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨head, read, call⟩ := bind_eq_ok call
-  cases head with
-  | none =>
-    obtain ⟨heads, put, call⟩ := bind_eq_ok call
+    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+  · iterate 2 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    peel call as ⟨display, converted⟩
     cases Result.ok_injective call
-    exact ⟨none, read, hintPutGet put, fun _ => by simp, rfl, leases put, rfl⟩
-  | some old =>
-    obtain ⟨previous, putPrev, call⟩ := bind_eq_ok call
-    obtain ⟨heads, putHeads, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    refine ⟨some old, read, hintPutGet putHeads, ?_, rfl, leases putHeads, leases putPrev⟩
-    intro q
-    simpa only [Option.isSome_some, and_true] using hintPutGet putPrev q
+    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
 
-
-theorem hintChains_after_insert {before after : scope_backend.Storage} {tag key : U32}
-    {oldHead : Option U32} (prior : Layered.Check.HintChainsOK before)
-    (fresh : termLen before = key.val) (inserted : key.val < termLen after)
-    (grow : termLen before ≤ termLen after)
-    (headAt : Layered.Check.hintGet before.hints.heads tag = .ok oldHead)
-    (heads : ∀ q, Layered.Check.hintGet after.hints.heads q =
-      if q = tag then .ok (some key) else Layered.Check.hintGet before.hints.heads q)
-    (previous : ∀ q, Layered.Check.hintGet after.hints.previous q =
-      if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.hints.previous q)
-    (listed : ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord after.hints.heads = Result.ok v →
-      (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, Layered.Check.hintGet after.hints.heads e.1 = Result.ok (some e.2)) :
-    Layered.Check.HintChainsOK after := by
-  have headCases : ∀ q n, Layered.Check.hintGet after.hints.heads q = .ok (some n) →
-      (q = tag ∧ n = key) ∨ (q ≠ tag ∧ Layered.Check.hintGet before.hints.heads q = .ok (some n)) := by
-    intro q n read
-    rw [heads] at read
-    by_cases same : q = tag
-    · simp only [same, ↓reduceIte] at read
-      exact .inl ⟨same, (Option.some.inj (Result.ok_injective read)).symm⟩
-    · exact .inr ⟨same, by simpa only [same, ↓reduceIte] using read⟩
-  have previousCases : ∀ q n, Layered.Check.hintGet after.hints.previous q = .ok (some n) →
-      (q = key ∧ oldHead = some n) ∨ Layered.Check.hintGet before.hints.previous q = .ok (some n) := by
-    intro q n read
-    rw [previous] at read
-    split at read
-    · rename_i wrote
-      exact .inl ⟨wrote.1, Result.ok_injective read⟩
-    · exact .inr read
-  have oldHeadSmall {n : U32} (found : oldHead = some n) : n.val < key.val := by
-    rw [← fresh]
-    exact prior.headsIn tag n (headAt.trans (congrArg Result.ok found))
-  have oldPreviousSmall {q n : U32} (found : Layered.Check.hintGet before.hints.previous q = .ok (some n)) :
-      n.val < key.val :=
-    (prior.prevDown q n found).trans (fresh ▸ prior.prevKeysIn q n found)
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, listed⟩
-  · intro q n read
-    rcases headCases q n read with ⟨_, rfl⟩ | ⟨_, old⟩
-    · exact inserted
-    · exact (prior.headsIn q n old).trans_le grow
-  · intro q n read
-    rcases previousCases q n read with ⟨rfl, written⟩ | old
-    · exact oldHeadSmall written
-    · exact prior.prevDown q n old
-  · intro q n read
-    rcases previousCases q n read with ⟨rfl, _⟩ | old
-    · exact inserted
-    · exact (prior.prevKeysIn q n old).trans_le grow
-  · intro q q' n read read'
-    rcases previousCases q n read with ⟨rfl, wrote⟩ | old <;>
-      rcases previousCases q' n read' with ⟨rfl, wrote'⟩ | old'
-    · rfl
-    · exact (prior.headNotPrev tag n q' (headAt.trans (congrArg Result.ok wrote)) old').elim
-    · exact (prior.headNotPrev tag n q (headAt.trans (congrArg Result.ok wrote')) old).elim
-    · exact prior.prevInj q q' n old old'
-  · intro q h n newHead newPrev
-    rcases headCases q h newHead with ⟨rfl, rfl⟩ | ⟨other, oldHeadAt⟩ <;>
-      rcases previousCases n h newPrev with ⟨rfl, wrote⟩ | oldPrev
-    · exact (Nat.lt_irrefl _ (oldHeadSmall wrote))
-    · exact (Nat.lt_irrefl _ (oldPreviousSmall oldPrev))
-    · exact other (prior.headsInj q tag h oldHeadAt (headAt.trans (congrArg Result.ok wrote)))
-    · exact prior.headNotPrev q h n oldHeadAt oldPrev
-  · intro q q' n read read'
-    rcases headCases q n read with ⟨rfl, rfl⟩ | ⟨_, old⟩ <;>
-      rcases headCases q' n read' with ⟨rfl, same⟩ | ⟨_, old'⟩
-    · rfl
-    · have bound := prior.headsIn q' _ old'
-      omega
-    · subst n
-      exact (Nat.lt_irrefl _ (fresh ▸ prior.headsIn q key old)).elim
-    · exact prior.headsInj q q' n old old'
-
-
-private theorem hintInterner_flat {before after : HintTable} {k v : U32}
-    (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord before k v = .ok after) :
-    after.base.flat = before.base.flat := by
-  unfold verified_interner.Interner.insert at call
-  split at call
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    rfl
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call
-    split at call
-    · split at call
-      · obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        rfl
-      · obtain ⟨⟨base, back⟩, opened, call⟩ := bind_eq_ok call
-        obtain ⟨rfl, related⟩ := Layered.Stateful.arc_exclusive_mut_eq opened
-        obtain ⟨_, put, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        simp only [related]
-        exact map_insert_flat put
-    · obtain ⟨_, _, call⟩ := bind_eq_ok call
-      cases Result.ok_injective call
-      rfl
-
-theorem hintInsert_flats {before after : scope_backend.TermHints} {tag key : U32}
-    (call : before.insert tag key = .ok after) :
-    after.heads.base.flat = before.heads.base.flat ∧ after.previous.base.flat = before.previous.base.flat := by
-  unfold scope_backend.TermHints.insert at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨head, _, call⟩ := bind_eq_ok call
-  cases head with
-  | none =>
-    obtain ⟨_, inserted, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    exact ⟨hintInterner_flat inserted, rfl⟩
-  | some old =>
-    obtain ⟨_, insertedPrev, call⟩ := bind_eq_ok call
-    obtain ⟨_, insertedHead, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    exact ⟨hintInterner_flat insertedHead, hintInterner_flat insertedPrev⟩
-
-theorem storage_node_hint_chains {s sc : scope_backend.Storage} {node : expr_ast.Node}
-    {poly : Bool} {key : U32}
-    (wf : TermStoreWF s) (prior : Layered.Check.HintChainsOK s)
-    (headsFlat : s.hints.heads.base.flat = none) (prevFlat : s.hints.previous.base.flat = none)
-    (call : s.node node poly true = .ok (some key, sc)) :
-    Layered.Check.HintChainsOK sc ∧ sc.hints.heads.base.flat = none ∧ sc.hints.previous.base.flat = none := by
-  have nodeSpec := storage_node_spec wf call
-  have wf' := nodeSpec.1
-  have grow := arenaLen_le_of_extends wf.packed wf'.packed nodeSpec.2.1.packed
-  rcases storage_node_hint_update wf call with same | ⟨fresh, tag, inserted⟩
-  · refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
-    · intro k n read
-      exact Nat.lt_of_lt_of_le (prior.headsIn k n (by rwa [same] at read)) grow
-    · simpa only [same] using prior.prevDown
-    · intro n p read
-      exact Nat.lt_of_lt_of_le (prior.prevKeysIn n p (by rwa [same] at read)) grow
-    · simpa only [same] using prior.prevInj
-    · simpa only [same] using prior.headNotPrev
-    · simpa only [same] using prior.headsInj
-    · simpa only [same] using prior.headsListed
-  · obtain ⟨head, atHead, heads, prev, _⟩ := hintInsertLookup inserted
-    obtain ⟨headsBase, prevBase⟩ := hintInsert_flats inserted
-    have headsNone := headsBase.trans headsFlat
-    have prevNone := prevBase.trans prevFlat
-    obtain ⟨stored, atKey, _⟩ := nodeSpec.2.2.1
-    have bound := termCell_some_lt wf'.packed atKey
-    exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev
-      (fun _ listed => Layered.Terms.interner_entries_spec headsNone listed), headsNone, prevNone⟩
+/-- Consistent structural/display name tables contain only UTF-8 display cells. -/
+theorem displaysUtf8_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
+    DisplaysUtf8 ev := by
+  intro i display cell
+  by_cases root : i = 0
+  · subst i
+    rw [keys.tables.2.2.2.2.1] at cell
+    cases Option.some.inj cell
+    exact Option.isSome_iff_exists.mpr ⟨"", strToUTF8_of_bytes (by rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp), sbv_empty]; rfl)⟩
+  · have inside := keys.tables.1.some_lt cell
+    obtain ⟨key, atKey⟩ := keys.tables.2.1.cells i (keys.tables.2.2.1 ▸ inside)
+    obtain ⟨expect, built, eq⟩ := keys.tables.2.2.2.2.2.2.2.2 i key (Nat.pos_of_ne_zero root) atKey
+    rw [cell] at eq
+    cases Option.some.inj eq
+    cases key with
+    | Root => cases Result.ok_injective built
+    | Str pre part =>
+      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
+      cases Option.some.inj (Result.ok_injective rest)
+      exact formatStrDisplay_utf8 (Option.isSome_iff_exists.mpr (keys.utf8 _ _ _ atKey)) formatted
+    | Num pre part =>
+      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
+      cases Option.some.inj (Result.ok_injective rest)
+      exact formatNumDisplay_utf8 formatted
 
 private theorem terms_node_storage_call {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (call : term.Terms.node t node = .ok (out, t')) :
@@ -630,16 +330,18 @@ theorem terms_node_store_core {s : parse.Input} {t' : term.Terms} {node : expr_a
   have grow := arenasExtend_terms_of_prefix core.terms terms termPrefix
   have scope : t' = { s.t with scope := t'.scope } := terms_node_scope call
   have bases := terms_node_page_bases call
-  obtain ⟨leaf, made⟩ := terms_node_storage_call call
+  obtain ⟨_, made⟩ := terms_node_storage_call call
   have wf := core.terms.store.terms.store
   have utf8 : StrsUtf8 s.t → StrsUtf8 { s.t with scope := t'.scope } := by
     intro prior
     exact Layered.Check.ModuleCodec.storage_node_strs_utf8 wf prior made
-  have chains (prior : Layered.Check.HintChainsOK s.t.scope) : Layered.Check.HintChainsOK t'.scope :=
-    (storage_node_hint_chains wf prior core.hintBasesUnpacked.1 core.hintBasesUnpacked.2 made).1
+  have hints := terms.store.hints
+  have chains : Layered.Check.HintChainsOK t'.scope :=
+    ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
+      hints.headsInj, hints.headsListed⟩
   refine ⟨grow, post, ?_, resultBound⟩
   have keep : BlockPackedFrame s { s with t := { s.t with scope := t'.scope } } :=
-    BlockPackedFrame.of_scope_growth core (scope ▸ terms) (scope ▸ termPrefix) (scope ▸ backing) bases utf8 chains
+    BlockPackedFrame.of_scope_growth core (scope ▸ terms) (scope ▸ termPrefix) (scope ▸ backing) bases utf8 (fun _ => chains)
   change BlockPackedFrame s { s with t := { s.t with scope := t'.scope } } at keep
   rw [← scope] at keep
   exact keep
