@@ -1,5 +1,4 @@
-import Layered.Stateful.DeclareInstallP
-import Layered.Stateful.NativeBackingP
+import Layered.Stateful.CheckedBlock
 
 /-!
 # The inductive arm on the generated run (m3-inductive §1.4, §1.7)
@@ -368,6 +367,60 @@ theorem package_store_split_runP {s₀ s₁ s : parse.Input} {k : Model.K} {g : 
     package_store_tagP legal run,
     grow, rewind, store, storeInv, core⟩
 
+/-- m3-inductive §1.8: the marks of a session input stay valid after one more checked entry: the saved cuts are
+bounded by the old entries, so the prefix each mark records is unchanged. -/
+theorem RepMarks.append_entry {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : RepMarks s k g ctr) (e : Model.Entry) : RepMarks s { k with entries := k.entries ++ [e] } g ctr := by
+  have take : ∀ (i : Nat) (hi : i < k.marks.length),
+      (k.entries ++ [e]).take (k.marks[i]'hi) = k.entries.take (k.marks[i]'hi) := fun i hi =>
+    List.take_append_of_le_length (h.model.markBounds _ (List.getElem_mem hi))
+  refine
+    { mark := h.mark, views := h.views, readers := h.readers, transaction := h.transaction, parents := h.parents,
+      owners := h.owners, journaled := h.journaled, chain := h.chain, nameChain := h.nameChain,
+      depUndo := h.depUndo, outermost := h.outermost, depUndoDesc := h.depUndoDesc,
+      outermostUndo := h.outermostUndo, constant := h.constant,
+      model :=
+        { lenEq := h.model.lenEq,
+          markBounds := fun c hc => (h.model.markBounds c hc).trans (by simp),
+          markDesc := h.model.markDesc, markRows := ?_, markChecked := ?_ } }
+  · intro i hi
+    have rows := h.model.markRows i hi
+    simp only at rows ⊢
+    rw [take]
+    exact rows
+  · intro i hi
+    have checked := h.model.markChecked i hi
+    simp only at checked ⊢
+    rw [take]
+    exact checked
+
+/-- m3-inductive §1.8: on refusal, the neutral failed core of the checked block and the session's physical frame give
+the session failed core. -/
+theorem IndFailCore.of_neutral_fail {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) (fail : NeutralFailCore s s' g (Model.allRows k.entries))
+    (phys : RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
+      ∀ r ∈ Model.allRows k.entries, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r) :
+    IndFailCore s k g ctr s' := by
+  obtain ⟨rows', physFailed, forward⟩ := phys hrep.2.2.1
+  exact ⟨fail.unpoisoned, fail.grow, rows', physFailed, forward,
+    hrep.2.2.2.2.1.of_block_frame fail.grow fail.frame fail.kept fail.marks rows', fail.caches⟩
+
+/-- m3-inductive §1.8: the row representation of a session input after an accepted checked block. The old rows are kept
+in the new table and denote at the output by growth, the block rows denote by the block's row equation, and the
+identity, reference and literal clauses come from the block's conclusions. -/
+theorem RepRows.of_checked_block {s s' : parse.Input} {k : Model.K} {g : RepGhost} {b : Model.BlockDecl}
+    {sp : List Model.Name} {rs : List Model.Row} {raws : List env.Decl} {rows' : U32 → Option env.Decl}
+    (rows : RepRows s k g) (grow : ArenasExtend s s') (store : RepStoreCore s' rows')
+    (denote : List.Forall₂ (DenotesRow s') raws rs)
+    (table : ∀ h d, rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.«name» = h))
+    (mentions : ∀ d ∈ raws, d.unsafe_ = false → (isInductiveKind d.kind ∨ isConstructorKind d.kind) →
+      ∀ m, MentionsName s'.t d.ty m → ∃ d', rows' m = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false)
+    (witness : BlockResolutionWitness s s' g.rows b sp rs)
+    (identity : DeclIdentityOK s' (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) rows') :
+    RepRows s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] }
+      { g with rows := rows' } := by
+  sorry
+
 /-- §1.7: a generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
 with the failed core, cancellation included. The lowering is followed by `check_block_safe_runP`,
 `check_block_unsafe_runP` or `check_block_frame_runP`. -/
@@ -389,7 +442,17 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s') := by
-  sorry
+  have post := inductive_checked_block_runP (BlockInputNeutral.of_rep hrep) hinv hq hrun
+  refine ⟨fun accepted => ?_, fun err refused => ?_⟩
+  · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, -, table, -, rowsOf, checks, cone, -,
+      mentions, witness, store, -, -, caches, jobs, identity, -, -, grow, frame, reads, kept, -, physKeep⟩ :=
+      post.1 accepted
+    refine ⟨b, sp, rs, { g with rows := rows' }, den, spelled, rowsOf, checks, cone, grow, rfl, ?_⟩
+    exact ⟨unpoisoned, hrep.2.1, physKeep hrep.2.2.1,
+      RepRows.of_checked_block hrep.2.2.2.1 grow store denote table mentions witness identity,
+      (hrep.2.2.2.2.1.of_block_frame grow frame kept reads rows').append_entry _, caches, jobs⟩
+  · obtain ⟨fail, -, phys⟩ := post.2 err refused
+    exact IndFailCore.of_neutral_fail hrep fail phys
 
 /-- §1.4 and §1.7: a safe block accepted by the generated `check_block` run on a legal cursor. Composed from
 `package_store_split_runP`, the continuation bridge and `check_block_split_safe`. -/

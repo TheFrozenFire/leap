@@ -8441,33 +8441,41 @@ structure BlockStageNeutral (s₀ : parse.Input) (g : RepGhost) (rows : List Mod
         Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
   progress : ContextProgress cur s₀
 
-/-- m3-inductive §2.4: the marks of a session entry, carried to a physical stage. -/
-theorem BlockStageCore.repMarks {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
-    (h : BlockStageCore s₀ g rows ds cur checks) (marks : RepMarks s₀ k g ctr) (rows' : U32 → Option env.Decl) :
-    RepMarks cur k { g with rows := rows' } ctr := by
-  obtain ⟨viewsEq, rootEq, -, -⟩ := h.frame
-  obtain ⟨baseEq, threadsEq⟩ := h.kept
+/-- m3-inductive §1.8, §2.4: the marks of a session input carry to a later state that grew its arenas, kept the block
+frame and the marks' constants, and reads the marks. -/
+theorem RepMarks.of_block_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (marks : RepMarks s k g ctr) (grow : ArenasExtend s s') (frame : BlockFrame s s') (kept : BlockMarksKept s s')
+    (reads : BlockMarksReads s' g) (rows' : U32 → Option env.Decl) :
+    RepMarks s' k { g with rows := rows' } ctr := by
+  obtain ⟨viewsEq, rootEq, -, -⟩ := frame
+  obtain ⟨baseEq, threadsEq⟩ := kept
   have old := marks.chain
   rw [List.pairwise_append] at old
-  have chain : (g.marks.reverse.map (·.inpC.t) ++ [cur.t]).Pairwise TermsPrefix := by
+  have chain : (g.marks.reverse.map (·.inpC.t) ++ [s'.t]).Pairwise TermsPrefix := by
     rw [List.pairwise_append]
     refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
     intro x hx y hy
     rw [List.mem_singleton] at hy
     subst y
-    exact (old.2.2 x hx s₀.t (List.mem_singleton_self _)).trans h.arenas.1
+    exact (old.2.2 x hx s.t (List.mem_singleton_self _)).trans grow.1
   exact
-    { mark := marks.mark, views := marks.views.congr viewsEq rootEq, readers := h.marks.readers,
-      transaction := h.marks.transaction, parents := marks.parents, owners := marks.owners,
-      journaled := h.marks.journaled, chain := chain,
-      nameChain := pairwise_snoc_extend marks.nameChain h.arenas.2.1, depUndo := h.marks.depUndo,
-      outermost := h.marks.outermost, depUndoDesc := marks.depUndoDesc, outermostUndo := marks.outermostUndo,
+    { mark := marks.mark, views := marks.views.congr viewsEq rootEq, readers := reads.readers,
+      transaction := reads.transaction, parents := marks.parents, owners := marks.owners,
+      journaled := reads.journaled, chain := chain,
+      nameChain := pairwise_snoc_extend marks.nameChain grow.2.1, depUndo := reads.depUndo,
+      outermost := reads.outermost, depUndoDesc := marks.depUndoDesc, outermostUndo := marks.outermostUndo,
       constant := fun m hm => by
         obtain ⟨b, r, t⟩ := marks.constant m hm
         exact ⟨b.trans baseEq.symm, r.trans rootEq.symm, t.trans threadsEq.symm⟩,
       model := ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows,
         marks.model.markChecked⟩ }
+
+/-- m3-inductive §2.4: the marks of a session entry, carried to a physical stage. -/
+theorem BlockStageCore.repMarks {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCore s₀ g rows ds cur checks) (marks : RepMarks s₀ k g ctr) (rows' : U32 → Option env.Decl) :
+    RepMarks cur k { g with rows := rows' } ctr :=
+  marks.of_block_frame h.arenas h.frame h.kept h.marks rows'
 
 /-- m3-inductive §2.4: in the session specialization a physical stage gives the failed core a refusing stage hands to
 the frames. -/

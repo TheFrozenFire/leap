@@ -1,4 +1,5 @@
-import Layered.Stateful.InductiveRunP
+import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.NativeBackingP
 import Layered.Stateful.PackedPhys
 
 /-!
@@ -6,8 +7,8 @@ import Layered.Stateful.PackedPhys
 
 `inductive::add_typed` writes none of `views`, `root`, `root_view` and `transaction`. The checker proof is stated once,
 over the generated run of `add_typed`, from an input that admits both storage representations and takes the reads of
-the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`; the module declaration consumes it
-under `RepM`.
+the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`;
+the module declaration consumes it under `RepM`.
 -/
 
 set_option autoImplicit false
@@ -56,6 +57,30 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   nameMapTotal : NameMapTotal s.env
   spellingRoute : SpellingRouteTotal s
 
+/-- The reserved spellings the checkers resolve are fixed spellings. -/
+private theorem reservedSpellingText {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
+  simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl
+  · refine ⟨11, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨13, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨12, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨3, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+
+/-- The environment invariant at the cached context: the live invariant, with each reserved name resolved through the
+cached spelling of the total name map and spelling route. -/
+theorem EnvOK.of_live_cached {s : parse.Input} {rows : U32 → Option env.Decl}
+    (live : EnvOK s.t s.env synthetic.Context.LIVE rows) (cached : CachedContextOK s)
+    (names : NameMapTotal s.env) (route : SpellingRouteTotal s) : EnvOK s.t s.env s.context rows := by
+  refine { live with reservedNamed := ?_ }
+  intro text n member resolves
+  have fixed := reservedSpellingText member
+  obtain ⟨o, spelled⟩ := spelling_returns live.table names route fixed
+  have out := Result.ok_injective ((cached.2.2.2 text fixed o spelled).symm.trans resolves)
+  have read := (spelling_positive live.table (out ▸ spelled)).1
+  apply live.reservedNamed text n member
+  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
+
 /-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
 kept. -/
 structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model.Row) : Prop where
@@ -66,6 +91,33 @@ structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model
   marks : BlockMarksReads s' g
   kept : BlockMarksKept s s'
   frame : BlockFrame s s'
+
+/-- m3-inductive §1.8: a session input gives the neutral block input at its model rows. The views are idle, so the view
+reads hold vacuously, the name map is unpacked and total, and the spelling route is the idle one. -/
+theorem BlockInputNeutral.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) : BlockInputNeutral s k g (Model.allRows k.entries) := by
+  obtain ⟨unfailed, -, phys, rows, marks, caches, jobs⟩ := id hrep
+  have unleased := phys.core.unleased
+  have idle := marks.views
+  have total : NameMapTotal s.env := NameMapTotal.of_unpacked phys.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have route : SpellingRouteTotal s := SpellingRouteTotal.idle idle.current idle.localMap.1
+  exact
+    { store := phys.core.storeCore, partialShape := phys.partialShape, live := phys.live,
+      checkers := EnvOK.of_live_cached phys.live caches.cached total route,
+      identity := rows.identityOK, unpoisoned := unfailed, forward := rows.complete, backward := rows.sound,
+      rowsSafe := rfl, rowNames := fun _ => Iff.rfl,
+      safeRefs := rep_safe_row_refs hrep,
+      strLitSafe := rows.strLitSafe, caches := caches, jobs := jobs,
+      marks :=
+        { holders := unleased.1, savedUndo := unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
+          journaled := marks.journaled, readers := marks.readers, transaction := marks.transaction,
+          depUndo := marks.depUndo, outermost := marks.outermost },
+      context := ContextWellFormed.of_cached caches.cached,
+      views :=
+        { localMap := fun len hlen hne => absurd (Result.ok_injective (hlen.symm.trans idle.localMap.1)) hne
+          closures := fun current hc => by rw [idle.current] at hc; cases hc
+          copyMapsUnpacked := idle.copyMapsUnpacked },
+      nameMapTotal := total, spellingRoute := route }
 
 /-- m3-inductive §1.8: a generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
 block or refuses with the failed core without the views, cancellation included. On a session input (`RepPhys`) the
