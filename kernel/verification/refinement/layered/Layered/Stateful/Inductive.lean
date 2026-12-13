@@ -19206,86 +19206,6 @@ private def LoweredCtor (s : parse.Input) (np parent : U32)
   ctor.induct = parent ∧ ctor.index.val = raw.2 ∧ ctor.params.val = np.val ∧
   ctor.fields.val = raw.1.fields.val
 
-private theorem enumerate_ctor_next
-    {iter iter' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter declaration.Constructor)}
-    {o : Option (Usize × declaration.Constructor)}
-    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorVecIntoIter declaration.Constructor) iter = .ok (o, iter')) :
-    (o = none ∧ iter.iter.val = []) ∨
-      ∃ c, o = some (iter.count, c) ∧ iter.iter.val = c :: iter'.iter.val ∧
-        iter'.count.val = iter.count.val + 1 := by
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
-  obtain ⟨⟨o, rem⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases intoIter_next next with ⟨rfl, empty⟩ | ⟨c, rfl, rest⟩
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    exact .inl ⟨rfl, empty⟩
-  · obtain ⟨count, add, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    have sum := UScalar.add_equiv iter.count 1#usize
-    rw [add] at sum
-    simp only [Result.match.ok] at sum
-    have one : (1#usize).val = 1 := rfl
-    refine .inr ⟨c, rfl, rest, ?_⟩
-    change count.val = iter.count.val + 1
-    omega
-
-private theorem add_typed_ctor_rows (input : parse.Input) (np : U32) (names : alloc.vec.Vec U32)
-    (inds : alloc.vec.Vec inductive.Ind) (tail : alloc.vec.into_iter.IntoIter declaration.Inductive)
-    (indices : U32) (unsafeFlag : Bool) (parent : U32) :
-    ∀ iter (ctors out : alloc.vec.Vec inductive.Ctor),
-      inductive.add_typed_loop0_loop0 iter input np names inds ctors tail indices unsafeFlag parent =
-        .ok (.inl out) →
-      ∃ added, out.val = ctors.val ++ added ∧
-        List.Forall₂ (LoweredCtor input np parent) (iter.iter.val.zipIdx iter.count.val) added := by
-  partial_induct inductive.add_typed_loop0_loop0
-  intro loop ih iter ctors out call
-  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases enumerate_ctor_next next with ⟨rfl, empty⟩ | ⟨raw, rfl, order, count⟩
-  · cases Result.ok_injective call
-    exact ⟨[], by simp, by simp [empty]⟩
-  · obtain ⟨r, cast, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨r', hmap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨s, branch, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases r with
-    | Err _ =>
-      unfold core.result.Result.map_err at hmap
-      obtain ⟨_, _, hmap⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmap
-      cases Result.ok_injective hmap
-      obtain ⟨_, _, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases Result.ok_injective branch
-      cases Result.ok_injective call
-    | Ok index =>
-      unfold core.result.Result.map_err at hmap
-      cases Result.ok_injective hmap
-      obtain ⟨checked, lower, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases checked with
-      | Err _ =>
-        cases Result.ok_injective branch
-        cases Result.ok_injective call
-      | Ok d =>
-        obtain ⟨i, hi, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨n, hn, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨f, hf, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨ctors', push, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        cases Result.ok_injective branch
-        obtain ⟨added, addedEq, rows⟩ := ih iter' ctors' out call
-        simp only [lift] at hi hn hf
-        cases Result.ok_injective hi
-        cases Result.ok_injective hn
-        cases Result.ok_injective hf
-        let ctor : inductive.Ctor := {
-          d := d
-          induct := parent
-          index := UScalar.cast .Usize index
-          params := UScalar.cast .Usize np
-          fields := UScalar.cast .Usize raw.fields }
-        refine ⟨ctor :: added, ?_, ?_⟩
-        · rw [addedEq, Layered.Nbe.vec_push push, List.append_assoc]
-          rfl
-        · rw [order, List.zipIdx_cons, ← count]
-          exact .cons ⟨lower, rfl, (cast_usize_val index).trans (try_from_ok cast).1,
-            cast_usize_val np, cast_usize_val raw.fields⟩ rows
-
 /-- One former and its own constructors before the final ordering step. -/
 private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
     (raw : declaration.Inductive) (group : inductive.Ind × List inductive.Ctor) : Prop :=
@@ -19294,19 +19214,6 @@ private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
   group.1.all.val = names ∧
   group.1.ctors.val = raw.constructors.val.map (·.signature.name) ∧
   List.Forall₂ (LoweredCtor s np raw.signature.name) raw.constructors.val.zipIdx group.2
-
-private theorem block_header_err_state {s s' : parse.Input} {inds : Slice inductive.Ind}
-    {err : error_ast.Error error.Diagnostic}
-    (call : inductive.block_header s inds = .ok (.Err err, s')) : s' = s := by
-  unfold inductive.block_header at call
-  obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  split at call
-  · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
-  · iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases (Prod.mk.inj (Result.ok_injective call)).1
 
 private theorem lowered_axiom_bounds {s : parse.Input} {rows : U32 → Option env.Decl}
     {raw : declaration.Signature} {u : Bool} {d : env.Decl}
