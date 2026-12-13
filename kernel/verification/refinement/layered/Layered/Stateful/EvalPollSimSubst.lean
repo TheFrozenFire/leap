@@ -1843,7 +1843,7 @@ private theorem diagnostic_attach_flat_src
       · intro fm hfm; dsimp only [alloc.sync.Arc.deref] at hfm; rw [hNewPhys.1.store.hints.prevFlat] at hfm; cases hfm
       · intro fm hfm
         dsimp only [alloc.sync.Arc.deref] at hfm
-        rw [Layered.Session.terms_new_map_flat arcGetMutLaw newSrc] at hfm
+        rw [Layered.Session.terms_new_map_flat newSrc] at hfm
         cases hfm
     obtain ⟨hm, hhm, run⟩ := body_bind_lift_ok run
     obtain ⟨hm1, hhm1, run⟩ := body_bind_lift_ok run
