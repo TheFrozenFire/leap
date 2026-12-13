@@ -41,7 +41,7 @@ theorem name_key_cell {ev : env.Environment} {n : U32} {k : env.NameKey}
   rw [← hiv]
   exact arenaCell_of_index h
 
-theorem nameFp_spec {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {h : U128}
+theorem nameFp_spec {ev : env.Environment} {n : U32} {h : U128}
     (hn : NameFp ev n h) : SpecFpName (arenaCell ev.name_keys) n h.val := by
   induction hn with
   | root hk habs =>
@@ -81,7 +81,7 @@ theorem levelFp_spec {t : term.Terms} {ev : env.Environment}
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .param (level_cell hx) (nameFp_spec hwfK hp)
+    exact .param (level_cell hx) (nameFp_spec hp)
   | succ hx _ habs ih =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
