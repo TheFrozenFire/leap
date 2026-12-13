@@ -2,9 +2,12 @@
 # Gate one checked-out integration round with stock Lean on a Boat proof VM. Usage: gate.sh OUT PREV
 #
 # PREV is the previous round's OUT: its `status` names its HEAD and open count, and its `open-names.txt`,
-# `axioms.txt`, `warnings.txt`, `sorry.txt`, `imports.log` and `inventory.tsv` are the baseline. OUT receives the logs, `status` (an `-exit=` and a `-time=` line
-# per step, or a `=not-run:` line with the reason), the review files `open-added.txt`, `open-removed.txt`,
-# `sorry-new.txt`, `warnings-new.txt`, `binders-new.txt` and `unreached-proofs-new.txt`, and `verdict`. The checks before the build are
+# `axioms.txt`, `warnings.txt`, `sorry.txt`, `imports.log`, `inventory.tsv`, and `unused-variables.txt`,
+# `discarded-bindings.txt` and `premises.txt` (each headed by that HEAD) are the baseline. OUT receives the logs,
+# `status` (an `-exit=` and a `-time=` line per step, or a `=not-run:` line with the reason), the review files
+# `open-added.txt`, `open-removed.txt`, `sorry-new.txt`, `warnings-new.txt`, `binders-new.txt`,
+# `binders-required.txt`, `unused-variables-new.txt`, `discarded-bindings-new.txt`, `premises-new.txt` and
+# `unreached-proofs-new.txt`, and `verdict`. The checks before the build are
 # prebuild.sh's, as in run.sh. A round's build is complete except for TransferImports, which fails with the count of
 # theorems that reach `sorryAx`; every other step must end with its recognised outcome. The exit status is 0 only when
 # every check passes, and `verdict` names each failed check.
@@ -16,11 +19,13 @@ mkdir -p "$1/build" || exit 2
 out=$(realpath "$1") || exit 2
 prev=$(realpath -e "$2") || exit 2
 [[ $out != "$prev" ]] || exit 2
+SITES="unused-variables discarded-bindings premises"
 for file in open-names.txt axioms.txt warnings.txt sorry.txt imports.log inventory.tsv; do [[ -f $prev/$file ]] || exit 2; done
 prev_head=$(sed -n 's/^HEAD //p' "$prev/status")
 prev_count=$(sed -n 's/^open-count=//p' "$prev/status")
 [[ $prev_head =~ ^[0-9a-f]{40}$ && $prev_count =~ ^[0-9]+$ && $prev_count == $(wc -l <"$prev/open-names.txt") ]] ||
   exit 2
+for list in $SITES; do [[ -f $prev/$list.txt && $(head -n 1 "$prev/$list.txt") == "HEAD $prev_head" ]] || exit 2; done
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root/kernel/verification/refinement" || exit 2
 rm -f -- "$out/verdict" "$out/status" || exit 2
@@ -104,13 +109,16 @@ sort -u "$prev/open-names.txt" | comm -23 - "$out/open-names.txt" >"$out/open-re
 sort -u "$prev/axioms.txt" | comm -13 - "$out/axioms.txt" >"$out/axioms-new.txt"
 if [[ -s $out/axioms-new.txt ]]; then failed+=(axioms-new); fi
 
-# Warnings by file and message. A new one in a release-audit or statement file, or any unused variable, blocks; new
-# `sorry` declarations and the other new warnings are listed for review.
+# Warnings by file and message. A new one in a release-audit or statement file blocks, except the unused-variable
+# warning of a required binder (required-binders.tsv), which the binder lists count; new `sorry` declarations and the
+# other new warnings are listed for review.
 sort -u "$prev/warnings.txt" | comm -13 - "$out/warnings.txt" >"$out/warnings-new.txt"
 statement_files=$(tail -n +2 ../audit/statement-files.tsv | cut -f1 | sort -u)
-grep -E '^audit/' "$out/warnings-new.txt" >"$out/warnings-blocking.txt"
-grep -F -f <(printf '%s: \n' $statement_files) "$out/warnings-new.txt" >>"$out/warnings-blocking.txt"
-grep -E ': unused variable ' "$out/warnings.txt" >>"$out/warnings-blocking.txt"
+{
+  grep -E '^audit/' "$out/warnings-new.txt"
+  grep -F -f <(printf '%s: \n' $statement_files) "$out/warnings-new.txt"
+} | grep -vxF -f <(tail -n +2 ../audit/required-binders.tsv | cut -f1,3 |
+  sed -E 's/^([^\t]*)\t(.*)$/\1: Variable name `\2` is not explicitly referenced./') >"$out/warnings-blocking.txt"
 if [[ -s $out/warnings-blocking.txt ]]; then failed+=(warnings); fi
 # Every `sorry` declaration of a file that has more of them than in the previous round.
 python3 -I -c '
@@ -121,9 +129,15 @@ grown = {f for f in new if new[f] > old[f]}
 print("\n".join(l for l in open(sys.argv[2]).read().split() if l.rsplit(":", 1)[0] in grown))
 ' "$prev/sorry.txt" "$out/sorry.txt" | grep . >"$out/sorry-new.txt"
 echo "warnings=$(wc -l <"$out/warnings.txt") new=$(wc -l <"$out/warnings-new.txt")" >>"$out/status"
-# Underscore premises in declaration headers and discarded `let _ :=` bindings added since the previous round.
+# Unused variables, discarded bindings and direct-rule premises, counted by file, declaration and name: a new unused
+# variable or discarded binding blocks, and new premises are listed (gate-reports.py).
+for list in $SITES; do
+  python3 -I ../audit/gate-reports.py "$list" "$out" "$prev" >"$out/$list-check.txt" || failed+=("$list")
+  echo "$list=$(tail -n +2 "$out/$list.txt" | wc -l) new=$(wc -l <"$out/$list-new.txt")" >>"$out/status"
+done
+# Underscore premises in declaration headers added since the previous round.
 git diff -U0 "$prev_head" HEAD -- '*.lean' |
-  grep -E '^(\+\+\+ |\+.*(\(_[A-Za-z0-9_]* *:|let _ :=))' | grep -B1 -E '^\+[^+]' | grep -v '^--$' >"$out/binders-new.txt"
+  grep -E '^(\+\+\+ |\+.*\(_[A-Za-z0-9_]* *:)' | grep -B1 -E '^\+[^+]' | grep -v '^--$' >"$out/binders-new.txt"
 
 timed fixtures lake env python3 ../audit/fixtures/check.py "$out/build/fixtures" >"$out/fixtures.log" 2>&1
 status=$?
