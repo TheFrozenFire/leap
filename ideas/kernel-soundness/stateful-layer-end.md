@@ -37,7 +37,7 @@ The simple `pagesIsShared` rule admits either Boolean. The Rust call to `Arc::st
 
 **Witnesses.** `non_vacuous_of_host host` supplies the first conjunct separately. In both examples `callerSerial_nil` uses `host.kernelImage : b.kernel = extractedImage`. Build the caller prefix with the replay lemmas, then extend it with the caller’s flush and the worker’s check. Apply the inclusion above to each completed witness prefix to obtain a run on the reference host. The existential host quantifier in each witness allows both examples to use this one host.
 
-**Several processes.** In `KernelSoundDagConclusion b`, the first conjunct `NonVacuous (Runs b)` holds independently of the collision alternative. `kernel_sound_dag` proves it by `non_vacuous_of_host host`. For the second conjunct it applies `pure_kernel_sound_multi_process host.toStdLibraryLaws W` to `runsM6_to_simpleSystem host W hruns`, where `hruns` supplies the concurrent run of each process.
+**Several processes.** In `KernelSoundDagConclusion b`, the first conjunct `NonVacuous (Runs b)` holds independently of the collision alternative. `kernel_sound_dag` proves it by `non_vacuous_of_host host`. For the second conjunct it applies `pure_kernel_sound_multi_process host.toStdLibraryLaws W` to `runsM6_to_simpleSystem W hruns`, where `hruns` supplies the concurrent run of each process.
 
 ## 2. Proof structure
 
@@ -93,9 +93,9 @@ Both exports use `non_vacuous_of_host` in `Statement/NonVacuous.lean`. It calls 
 
 ## 4. The multi-process export
 
-`kernel_sound_dag` applies `pure_kernel_sound_multi_process` to `runsM6_to_simpleSystem host W hruns`. It uses `CallM6` and a `RunsM6` proof for each process. Its simulation is independent of the session export. See [milestone 6](stateful-layer-m6.md) §§4–5 and 8.
+`kernel_sound_dag` applies `pure_kernel_sound_multi_process` to `runsM6_to_simpleSystem W hruns`. It uses `CallM6` and a `RunsM6` proof for each process. Its simulation is independent of the session export. See [milestone 6](stateful-layer-m6.md) §§4–5 and 8.
 
-**Host refinement (B).** For each process `k`, the open `runsM6_to_simpleHost` must preserve the transcript and `ReliedWrite W k`. The ordinary `SimpleStepM6.intro` needs a complete entry run with empty remainder, legal replies from the preceding draws to the next draws with no outstanding work handles at either end, and the matching writeback. Page replies require ownership and cell contents at the reached prefix, including suspended work. On a relied write the publication must equal `ev.published`. Reliance comes from a successful snapshot load, independently of module import wiring.
+**Host refinement (B).** For each process `k`, `runsM6_to_simpleHost` applies `execToConcurrentM6_to_simpleHost` to the concurrent execution at `ReliedWrite W k`. The proof folds the calls in return order and depends on the reply and draw proofs in [M6 §8](stateful-layer-m6.md#8-steps). The ordinary `SimpleStepM6.intro` needs a complete entry run with empty remainder, legal replies from the preceding draws to the next draws with no outstanding work handles at either end, and the matching writeback. Page replies require ownership and cell contents at the reached prefix, including suspended work. On a relied write the publication must equal `ev.published`. Reliance comes from a successful snapshot load, independently of module import wiring.
 
 `writeBootstrapUnrelied` permits a separate step when the write is unrelied or the event publishes nothing. It needs a live input and leaves the state and draws unchanged. If the event publishes bytes, the input must also be unfailed with no queued jobs. This rule cannot justify a relied success. A decoder proof alone cannot establish publication.
 
