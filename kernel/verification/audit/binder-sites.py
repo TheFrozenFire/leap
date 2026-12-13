@@ -11,7 +11,9 @@ unused-variables: a site is one `Variable name `x` is not explicitly referenced.
 linter in the logs, identified by file, line, column and variable; a site both logs report counts once. The token at
 its position must be the variable. Its row is `file <TAB> declaration <TAB> variable <TAB> kind:part`, where kind is
 the enclosing command's keyword and part is `signature` for a position before the command's `:=`, `where` or first `|`
-alternative (a `let` or `have` in the statement keeps its own `:=`) and `body` after it.
+alternative (a `let` or `have` in the statement keeps its own `:=`) and `body` after it. In an `#audit_export` or
+`#audit_conditional` statement, part is `outer` for a binder name of the statement's leading `∀`, up to its top-level
+`,`, and `nested` for any other position.
 
 discarded-bindings: a site is a `have _ := x`, `have _ : T := x`, `let _ := x` or `let _ : T := x` binding whose
 right-hand side is the single name `x`, which keeps a hypothesis referenced without using it, in any Lean file of the
@@ -22,15 +24,16 @@ whose type is an application headed by a family F of premise-families.txt (named
 names, numerals, literals, projections and bracketed terms. Its row is `file <TAB> declaration <TAB> x <TAB> F:part`.
 
 The declaration is the full name of a theorem, lemma, def, abbrev, instance, structure, class, inductive, opaque or
-axiom, qualified by the enclosing namespaces, `#audit_export NAME` or `check_definition_pinned NAME` for those
-commands, or `variable` for a `variable` command. Each list is the line `HEAD <sha>` followed by its rows, sorted, one
+axiom, qualified by the enclosing namespaces, `#audit_export NAME`, `#audit_conditional NAME` or
+`check_definition_pinned NAME` for those commands, with a NAME without a dot qualified by the enclosing namespaces, or
+`variable` for a `variable` command. Each list is the line `HEAD <sha>` followed by its rows, sorted, one
 row per site: a declaration with the same name at two sites has two equal rows. A site in any other command, in an
 anonymous instance or example, or at a position that does not hold its variable fails: the problems are printed to
 stderr, no list is written and the exit status is 1.
 
 A site's key (file, declaration, name) does not tell an outer binder from a nested one of the same name in the same
-declaration; the advisory scan of elaborated proofs (unused-premises.lean) keys sites by binder position and covers
-that case.
+declaration, except in the two audit commands, whose part records it; elsewhere the advisory scan of elaborated proofs
+(unused-premises.lean) keys sites by binder position and covers that case.
 """
 import bisect
 import posixpath
@@ -47,7 +50,9 @@ FAMILIES = {l for l in (AUDIT / "premise-families.txt").read_text().splitlines()
 BINDER_OPEN = {"(", "{", "⦃", "["}
 DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "instance", "structure", "class", "inductive", "opaque", "axiom",
                 "example"}
-NAMED_COMMANDS = {"#audit_export", "check_definition_pinned"}
+NAMED_COMMANDS = {"#audit_export", "#audit_conditional", "check_definition_pinned"}
+# The commands that state a contract whose outer binder names are checked against the theorem.
+AUDIT_COMMANDS = {"#audit_export", "#audit_conditional"}
 MODIFIERS = {"private", "protected", "noncomputable", "partial", "unsafe", "nonrec", "public", "meta", "scoped",
              "local"}
 # Column-0 words that continue the command before them.
@@ -156,6 +161,29 @@ def part(tokens, k, site):
     return "signature"
 
 
+def outer_binders(tokens, k):
+    """The token indices of the binder names of the leading `∀` of the statement whose name ends at token k."""
+    if k >= len(tokens) or tokens[k].text != ":":
+        return set()
+    depth, j = tokens[k].depth, k + 1
+    if j >= len(tokens) or tokens[j].text not in ("∀", "forall"):
+        return set()
+    names, j = set(), j + 1
+    while j < len(tokens) and tokens[j].depth >= depth and not (tokens[j].text == "," and tokens[j].depth == depth):
+        t = tokens[j]
+        if t.text in BINDER_OPEN and t.depth == depth:
+            j += 1
+            while j < len(tokens) and tokens[j].word and tokens[j].depth == depth + 1:
+                names.add(j)
+                j += 1
+            while j < len(tokens) and not (tokens[j].text in CLOSE and tokens[j].depth == depth):
+                j += 1
+        elif t.word and t.depth == depth:
+            names.add(j)
+        j += 1
+    return names
+
+
 def commands(path, tokens):
     """Each top-level command as (first token, keyword, declaration or None, end of its name), and scope problems."""
     starts = [k for k, t in enumerate(tokens) if t.col == 0 and t.depth == 0 and (t.word or t.text == "@[")
@@ -178,7 +206,8 @@ def commands(path, tokens):
                     break
                 scopes.pop()
         elif keyword in NAMED_COMMANDS and name:
-            qualified = f"{keyword} {name}"
+            namespace = ".".join(n for kind, n in scopes if kind == "namespace")
+            qualified = f"{keyword} {namespace}.{name}" if namespace and "." not in name else f"{keyword} {name}"
         elif keyword == "variable":
             qualified = keyword
         elif keyword in DECLARATIONS and name:
@@ -224,7 +253,9 @@ def unused(source, sites):
             problems.append(command)
             continue
         keyword, qualified, after = command
-        rows.append(f"{path}\t{qualified}\t{variable}\t{keyword}:{part(tokens, after, k)}")
+        where = ("outer" if k in outer_binders(tokens, after) else "nested") if keyword in AUDIT_COMMANDS else \
+            part(tokens, after, k)
+        rows.append(f"{path}\t{qualified}\t{variable}\t{keyword}:{where}")
     return rows, problems
 
 

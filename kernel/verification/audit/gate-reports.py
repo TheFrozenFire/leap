@@ -17,10 +17,10 @@ unused-variables, discarded-bindings, premises: the list LIST.txt (binder-sites.
 gate-baseline.sh) of OUT and of PREV must each start with its round's HEAD. Sites are counted by file, declaration and
 name, and premises also by family; each count above PREV's is a new site, written to LIST-new.txt. A new unused variable or discarded binding
 fails; new premises are listed for review. The unused variables of required-binders.tsv are the binder names a
-release-audit command checks: each must occur exactly its listed count of times, they are written to
-binders-required.txt, and they are outside the comparison with PREV. A binder of a Claims declaration is not one of
-them: listing one needs a check of its outer position, recognition of `#audit_conditional` and a control that a nested
-binder of the same name is not taken for it.
+release-audit command (`#audit_export` or `#audit_conditional`) checks: a site matches a row only as an outer binder of
+the command's statement (part `outer`), each row must be matched exactly its listed count of times, they are written to
+binders-required.txt, and they are outside the comparison with PREV. A nested site with a required binder's name is an
+ordinary site.
 """
 import collections
 from pathlib import Path
@@ -118,6 +118,11 @@ def site_rows(directory, name, errors):
     return [r for r in rows if len(r) == 4]
 
 
+def outer(row):
+    """Whether an unused-variable row is an outer binder of a release-audit command's statement."""
+    return row[3] in ("#audit_export:outer", "#audit_conditional:outer")
+
+
 def sites(name, out, prev):
     errors = []
     # A row's key: file, declaration and name, and a premise's family.
@@ -128,14 +133,14 @@ def sites(name, out, prev):
         table = [l.split("\t") for l in (Path(__file__).resolve().parent / "required-binders.tsv")
                  .read_text().splitlines()[1:]]
         required = {tuple(r[:3]): int(r[3]) for r in table}
-        found = collections.Counter(tuple(r[:3]) for r in new_rows)
+        found = collections.Counter(tuple(r[:3]) for r in new_rows if outer(r))
         (out / "binders-required.txt").write_text(
             "".join("\t".join([*site, str(found[site])]) + "\n" for site in sorted(required)))
         for site, count in sorted(required.items()):
             if found[site] != count:
                 errors.append(f"required binder {' '.join(site)} occurs {found[site]} times, not {count}")
-    new = [r for r in new_rows if tuple(r[:3]) not in required]
-    old = collections.Counter(key(r) for r in old_rows if tuple(r[:3]) not in required)
+    new = [r for r in new_rows if not (tuple(r[:3]) in required and outer(r))]
+    old = collections.Counter(key(r) for r in old_rows if not (tuple(r[:3]) in required and outer(r)))
     added = []
     for row in new:
         if old[key(row)]:
