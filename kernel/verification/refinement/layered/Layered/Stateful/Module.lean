@@ -37229,28 +37229,15 @@ private theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
   have hf1 := h1.2.2
   have hf2 := h2.2.2
   cases ha : a.flat <;> cases hb : b.flat <;> cases hc : c.flat <;>
-    simp only [ha, hb, hc] at hf1 hf2 ⊢
-  · trivial
-  · exact hf2.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf2.elim
-  · obtain ⟨hpre1, hch1, hse1, ht1, hpg1⟩ := hf1
-    obtain ⟨hpre2, hch2, hse2, ht2, hpg2⟩ := hf2
-    refine ⟨hpre2.trans hpre1, hch2.trans hch1, hse2.trans hse1, ht2.trans ht1, ?_⟩
-    rename_i fa fb fc
-    cases hpa : fa.pages <;> cases hpb : fb.pages <;> cases hpc : fc.pages <;>
-      simp only [hpa, hpb, hpc] at hpg1 hpg2 ⊢
-    · trivial
-    · exact hpg2.elim
-    · exact hpg1.elim
-    · exact hpg1.elim
-    · exact hpg1.elim
-    · exact hpg1.elim
-    · exact hpg2.elim
-    · exact samePages_trans hpg1 hpg2
+    simp only [ha, hb, hc] at hf1 hf2 ⊢ <;>
+    first | trivial | exact hf1.elim | exact hf2.elim |
+    (obtain ⟨hpre1, hch1, hse1, ht1, hpg1⟩ := hf1
+     obtain ⟨hpre2, hch2, hse2, ht2, hpg2⟩ := hf2
+     refine ⟨hpre2.trans hpre1, hch2.trans hch1, hse2.trans hse1, ht2.trans ht1, ?_⟩
+     rename_i fa fb fc
+     cases hpa : fa.pages <;> cases hpb : fb.pages <;> cases hpc : fc.pages <;>
+       simp only [hpa, hpb, hpc] at hpg1 hpg2 ⊢ <;>
+       first | trivial | exact hpg1.elim | exact hpg2.elim | exact samePages_trans hpg1 hpg2)
 
 private theorem BaseSamePages.flatBaseOK {T : Type} {R : storage.PageRecord T}
     {b b' : storage.Base T} (valid : FlatBaseOK R b) (same : BaseSamePages b b') :
@@ -37316,12 +37303,10 @@ private theorem BaseSamePages.baseLenWF {T : Type} {b b' : storage.Base T}
     (wf : BaseLenWF b) (same : BaseSamePages b b') : BaseLenWF b' := by
   obtain ⟨hvals, hlen, hflat⟩ := same
   unfold BaseLenWF at wf ⊢
-  cases hb : b.flat <;> cases hb' : b'.flat <;> simp only [hb, hb'] at wf hflat ⊢
-  · rw [hvals, hlen]; exact wf
-  · exact hflat.elim
-  · exact hflat.elim
-  · obtain ⟨_, _, hse, htail, _⟩ := hflat
-    exact ⟨hvals.symm ▸ wf.1, by rw [hlen, hse, htail]; exact wf.2⟩
+  cases hb : b.flat <;> cases hb' : b'.flat <;> simp only [hb, hb'] at wf hflat ⊢ <;>
+    first | (rw [hvals, hlen]; exact wf) | exact hflat.elim |
+    (obtain ⟨_, _, hse, htail, _⟩ := hflat
+     exact ⟨hvals.symm ▸ wf.1, by rw [hlen, hse, htail]; exact wf.2⟩)
 
 private theorem BaseSamePages.matchesArena {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
     {b b' : storage.Base T} {a : verified_arena.Arena T}
@@ -37487,15 +37472,8 @@ private theorem MapSamePages.trans {K V : Type} {a b c : storage.Map K V}
   have hf1 := h1.2.2.2.2
   have hf2 := h2.2.2.2.2
   cases ha : a.flat <;> cases hb : b.flat <;> cases hc : c.flat <;>
-    simp only [ha, hb, hc] at hf1 hf2 ⊢
-  · trivial
-  · exact hf2.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf1.elim
-  · exact hf2.elim
-  · exact ⟨hf2.1.trans hf1.1, hf1.2.trans hf2.2⟩
+    simp only [ha, hb, hc] at hf1 hf2 ⊢ <;>
+    first | trivial | exact hf1.elim | exact hf2.elim | exact ⟨hf2.1.trans hf1.1, hf1.2.trans hf2.2⟩
 
 private theorem MapSamePages.mapImage {K V : Type} {m m' : storage.Map K V}
     {baseImg : Option (alloc.sync.Arc flat.Image)}
@@ -37619,19 +37597,20 @@ private theorem ViewsSamePages.share_self {v v' : parse.views.ModuleViews}
   have veq := Result.ok_injective hcall
   have hnmSelf : storage.Base.share v.names = .ok v.names := by
     have e : nm = v.names := congrArg parse.views.ModuleViews.names veq
-    rw [← e]; exact hnm1
+    rwa [e] at hnm1
   have hpaSelf : storage.Base.share v.parents = .ok v.parents := by
     have e : pa = v.parents := congrArg parse.views.ModuleViews.parents veq
-    rw [← e]; exact hpa1
+    rwa [e] at hpa1
   have hclSelf : storage.Base.share v.closures = .ok v.closures := by
     have e : cl = v.closures := congrArg parse.views.ModuleViews.closures veq
-    rw [← e]; exact hcl1
+    rwa [e] at hcl1
   have hidSelf : storage.Base.share v.identities = .ok v.identities := by
     have e : id = v.identities := congrArg parse.views.ModuleViews.identities veq
-    rw [← e]; exact hid1
+    rwa [e] at hid1
   have hrpSelf : storage.Base.share v.repeated = .ok v.repeated := by
     have e : rp = v.repeated := congrArg parse.views.ModuleViews.repeated veq
-    rw [← e]; exact hrp1
+    rwa [e] at hrp1
+  dsimp only
   rw [hcur, hassert, bind_ok, hmod, hm1, bind_ok, hord, hm2, bind_ok,
     same.names.share_self hnmSelf, bind_ok, same.parents.share_self hpaSelf, bind_ok,
     same.closures.share_self hclSelf, bind_ok, hown, how1, bind_ok, hnm, hnmo1, bind_ok,
@@ -37736,7 +37715,7 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have hni : v'.native_indices = v.native_indices := by rw [same.shape]
       have ha : v'.artifacts = v.artifacts := by rw [same.shape]
       simpa only [hm, ho, hb, hnm, hni, ha, hnames.2.1, same.parents.2.1, hclos.2.1, hids.2.1,
-        hnames.2.2] using h1
+        hnames.2.2, hinc] using h1
     ownersMatch := by
       have ho : v'.owners = v.owners := by rw [same.shape]
       have hm : v'.modules = v.modules := by rw [same.shape]
@@ -37746,7 +37725,7 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have hcur : v'.current = v.current := by rw [same.shape]
       have hdi : v'.direct_imports = v.direct_imports := by rw [same.shape]
       have hib : v'.installed_blocks = v.installed_blocks := by rw [same.shape]
-      refine ⟨by rw [hcur]; exact hv.viewMatch.1, by rw [hdi, hib]; exact hv.viewMatch.2.1,
+      exact ⟨by rw [hcur]; exact hv.viewMatch.1, by rw [hdi, hib]; exact hv.viewMatch.2.1,
         fun v0 h => by rw [quiet] at h; cases h,
         fun h nm hr hd => by rw [hvis]; exact hv.viewMatch.2.2.2 h nm hr (hd.mono hExtBwd)⟩
     displayRouting := by
@@ -37886,17 +37865,17 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have h : v'.native_modules = v.native_modules := by rw [same.shape]
       simpa only [parse.views.Input.native_module_name, h] using hv.nativesValid
     fixedSupportLocal := fun disp actual nm hrt hne hdn hmem => by
-      have h1 : v'.«local» = v.«local» := by rw [same.shape]
-      have h2 : v'.minted = v.minted := by rw [same.shape]
-      have h3 : v'.copy_of = v.copy_of := by rw [same.shape]
-      have h4 : v'.current = v.current := by rw [same.shape]
+      have hlocEq : v'.«local» = v.«local» := by rw [same.shape]
+      have hmiEq : v'.minted = v.minted := by rw [same.shape]
+      have hcoEq : v'.copy_of = v.copy_of := by rw [same.shape]
+      have hcurEq : v'.current = v.current := by rw [same.shape]
       obtain ⟨hcs, hr1, hr0⟩ := hv.fixedSupportLocal disp actual nm
-        (by simpa only [h1, h2, h3, h4, hvis] using hrt) hne (hdn.mono hExtBwd) hmem
-      refine ⟨by rwa [h4], fun hr => by simpa only [hvis] using hr1 hr, fun hr => ?_⟩
+        (by simpa only [hlocEq, hmiEq, hcoEq, hcurEq, hvis] using hrt) hne (hdn.mono hExtBwd) hmem
+      refine ⟨by rwa [hcurEq], fun hr => by simpa only [hvis] using hr1 hr, fun hr => ?_⟩
       obtain ⟨hneA, hcases⟩ := hr0 hr
       refine ⟨hneA, ?_⟩
-      rcases hcases with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, hrowP, hvisP⟩
-      · exact .inl (by simpa only [hvis] using h1)
+      rcases hcases with hcase1 | ⟨par, suf, hPar, heq, hparNe, hdp, hrowP, hvisP⟩
+      · exact .inl (by simpa only [hvis] using hcase1)
       · exact .inr ⟨par, suf, hPar, heq, hparNe, hdp.mono hExtFwd, hrowP, by rwa [hvis]⟩
   }
 
@@ -38178,9 +38157,11 @@ local macro "freeze_replay_base_share" " using " baseEq:ident " and " pagesEq:id
     cases hflat : b.flat with
     | none =>
       rw [hflat] at run
+      dsimp only at run ⊢
       exact ⟨out, (body_lift_ok run).1, BaseSamePages.refl out⟩
     | some val =>
       rw [hflat] at run
+      dsimp only at run ⊢
       obtain ⟨a1, ha1, run⟩ := body_bind_lift_ok run
       rw [ha1, bind_ok]
       obtain ⟨u1, hu1, run⟩ := body_bind_lift_ok run
@@ -38200,11 +38181,13 @@ local macro "freeze_replay_base_share" " using " baseEq:ident " and " pagesEq:id
       cases hpg : val.pages with
       | none =>
         rw [hpg] at hpgs
+        dsimp only at hpgs ⊢
         cases Result.ok_injective (body_lift_ok hpgs).1
         refine ⟨_, ?_, BaseSamePages.refl _⟩
         simp [core.option.Option.map]
       | some pg =>
         rw [hpg] at hpgs
+        dsimp only at hpgs ⊢
         obtain ⟨pg', _, hread, hpgs⟩ := body_bind_ok hpgs
         rw [$pagesEq:ident] at hread
         cases Result.ok_injective (body_lift_ok hpgs).1
@@ -38227,17 +38210,21 @@ local macro "freeze_replay_base_renew" " using " renewEq:ident : tactic =>
     cases hflat : b.flat with
     | none =>
       rw [hflat] at run
+      dsimp only at run
       cases Result.ok_injective (body_lift_ok run).1
       exact BaseSamePages.refl b
     | some val =>
       rw [hflat] at run
+      dsimp only at run
       cases hpg : val.pages with
       | none =>
         rw [hpg] at run
+        dsimp only at run
         cases Result.ok_injective (body_lift_ok run).1
         exact BaseSamePages.refl b
       | some pg =>
         rw [hpg] at run
+        dsimp only at run
         obtain ⟨pg', _, hread, run⟩ := body_bind_ok run
         cases Result.ok_injective (body_lift_ok run).1
         obtain ⟨t, rfl⟩ := body_read_ok hread
@@ -38268,6 +38255,7 @@ local macro "freeze_replay_arena_seal" kind:term " with " freezeSrc:ident " and 
         replace run := (body_dite_neg leased).symm.trans run
         obtain ⟨⟨flag, mid⟩, _, hfr, run⟩ := body_bind_ok run
         rw [$freezeSrc:ident legal hfr, bind_ok]
+        dsimp only
         have legal := freeze_cursor_after legal hfr
         by_cases hf : flag = true
         · rw [ite_eq_left hf]
@@ -38318,7 +38306,7 @@ local macro "freeze_replay_map_renew" " with " shareSrc:ident " and " renewSrc:i
           unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages at hpgs
           cases hfe : val.entries.flat with
           | none =>
-            simp only [hfe, core.option.Option.as_ref, bind_ok] at hpgs
+            simp only [alloc.sync.Arc.deref, hfe, core.option.Option.as_ref, bind_ok] at hpgs
             cases Result.ok_injective hpgs
             simp [core.option.Option.is_some] at hsome
           | some fl => exact ⟨fl, rfl⟩
@@ -38617,7 +38605,8 @@ private theorem freeze_arena_seal_pair {o : Option InputId} {a : verified_arena.
     {q rest : Cursor pureSignature} {out : Option (storage.Base (Array U32 2#usize)) × verified_arena.Arena (Array U32 2#usize)}
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : FreezeCall (Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i1299870773.LeapRefinement.Host.Twin.Bodies.L002_6 a) q out rest) :
-    ∃ oSrc, verified_arena.Arena.seal_shared a = .ok (oSrc, out.2) ∧
+    ∃ oSrc : Option (storage.Base (Array U32 2#usize)),
+      verified_arena.Arena.seal_shared a = .ok (oSrc, out.2) ∧
       match oSrc, out.1 with | none, none => True | some b, some b' => BaseSamePages b b' | _, _ => False := by
   freeze_replay_arena_seal .pairBase with freeze_arena_freeze_pair and freeze_base_share_pair using
     Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i1299870773.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
@@ -39260,7 +39249,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
     exact (ready.packed.levelMapFlat.flatOK fm (hflat.symm.trans hfm)).1
   cases run with
   | scope sealScope =>
-    refine ⟨fun _ h => by cases h, fun _ _ h => ?_⟩
+    refine ⟨(fun _ h => by cases h), fun _ _ h => ?_⟩
     cases h
     obtain ⟨oS, hSc, hrel⟩ := freeze_storage_seal_shared hPackedBase legal sealScope
     cases oS with
@@ -39268,7 +39257,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
     | none =>
       exact (freezeRefusalFrame ready record (.scope hSc)).toRep ready quiet marks jobs
   | levels sealScope sealLevels =>
-    refine ⟨fun _ h => by cases h, fun _ _ h => ?_⟩
+    refine ⟨(fun _ h => by cases h), fun _ _ h => ?_⟩
     cases h
     obtain ⟨oS, hSc, hrel⟩ := freeze_storage_seal_shared hPackedBase legal sealScope
     have legal := freeze_cursor_after legal sealScope
@@ -39281,7 +39270,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
       | none =>
         exact (freezeRefusalFrame ready record (.levels hSc hLv)).toRep ready quiet marks jobs
   | levelMap sealScope sealLevels sealMap =>
-    refine ⟨fun _ h => by cases h, fun _ _ h => ?_⟩
+    refine ⟨(fun _ h => by cases h), fun _ _ h => ?_⟩
     cases h
     obtain ⟨oS, hSc, hrel⟩ := freeze_storage_seal_shared hPackedBase legal sealScope
     have legal := freeze_cursor_after legal sealScope
@@ -39296,7 +39285,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
       | some _ =>
         exact (freezeRefusalFrame ready record (.levelMap hSc hLv hMap)).toRep ready quiet marks jobs
   | env sealScope sealLevels sealMap sealEnv =>
-    refine ⟨fun _ h => by cases h, fun _ _ h => ?_⟩
+    refine ⟨(fun _ h => by cases h), fun _ _ h => ?_⟩
     cases h
     obtain ⟨oS, hSc, hrel⟩ := freeze_storage_seal_shared hPackedBase legal sealScope
     have legal := freeze_cursor_after legal sealScope
@@ -39317,7 +39306,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
           exact (freezeRefusalFrame ready record (.env hSc hLv hMap hEv)).toRep ready quiet marks jobs
   | @frozen scope levels map ev raw fr viewOut _ _ _ _ _ _ _
       sealScope sealLevels sealMap sealEnv views count key size renew =>
-    refine ⟨fun _ h => ?_, fun _ _ h => by cases h⟩
+    refine ⟨fun _ h => ?_, (fun _ _ h => by cases h)⟩
     cases h
     obtain ⟨oS, hSc, hrelS⟩ := freeze_storage_seal_shared hPackedBase legal sealScope
     have legal := freeze_cursor_after legal sealScope
