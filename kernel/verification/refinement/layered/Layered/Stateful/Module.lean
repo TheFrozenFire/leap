@@ -21602,7 +21602,7 @@ private theorem flagged_install_success {s s' : parse.Input}
     have terms : a.t = s.t := congrArg (·.t) shape
     have env : a.env = s.env := congrArg (·.env) shape
     have views : a.views = s.views := congrArg (·.views) shape
-    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (terms.symm ▸ store) (prior.2.lit mode literals).cached call
+    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (prior.2.lit mode literals).cached call
     refine ⟨fun n reach => ?_, fun nm appears => env ▸ literal nm (terms.symm ▸ appears)⟩
     rcases reaches n (terms.symm ▸ reach) with declared | ⟨p, mem, named⟩
     · exact .inl ((declared_congr (inp := s) (inp' := a) views env).mp declared)
