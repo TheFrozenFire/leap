@@ -200,21 +200,12 @@ theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : Re
     refine nativeRecord_frameP (P := fun next _ => Layered.Stateful.TermsBackingKept s₁.t next)
       (fun first legal call => first.trans (native_authorized_backingP legal call).1)
       (by simp [Layered.Stateful.TermsBackingKept]) recordLegal recorded
-  have envKept : EnvBackingKept s₁.env changed.env := by
-    simp [changed, EnvBackingKept]
   have oldPhys := hrep.2.2.1.core
   have names : TermNamesIn s.t s₁.env.names := by
     exact ⟨fun i u read => oldPhys.termNames.levels i u (post.levelCells ▸ read),
       fun i node read => oldPhys.termNames.nodes i node (post.nodes ▸ read)⟩
-  have freshTerms : changed.t.scope.hints.packed = none ∧ changed.t.scope.base_len = 0#usize := by
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, packed, len, _, _, _, _, _⟩ := kept
-    exact ⟨packed.trans oldPhys.freshBase.1, len.trans oldPhys.freshBase.2⟩
   have phys : RepPhysFailed changed g.rows :=
-    ⟨oldPhys.envRows, oldPhys.keys, ⟨post.store, post.levels, post.inst⟩, names, oldPhys.envNames,
-      envHandlesIn_mono_terms hs.terms.store post.store.terms.store hl.mem post.levels.mem
-        oldPhys.envHandles grow.1,
-      oldPhys.quotValid, InputUnpacked.of_backing oldPhys.unpacked envKept kept, freshTerms, oldPhys.compactNone,
-      Unleased.of_backing oldPhys.unleased envKept kept, oldPhys.depsTail, kept.hintBasesUnpacked oldPhys.hintBasesUnpacked⟩
+    oldPhys.of_terms_backing ⟨post.store, post.levels, post.inst⟩ names grow.1 kept
   have framed := (IndFailCore.of_rep_extend hext₀ hrep).of_terms_growth phys rfl rfl grow
   refine ⟨?_, ?_, physStore, ⟨world, Layered.Nbe.Physical.Ghost.init, storeInv, ?_⟩, ?_⟩
   · rw [shape]
