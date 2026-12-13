@@ -1,6 +1,7 @@
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
+import Layered.Host.M6Refinement
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleDeclare
 import Layered.Stateful.ModuleOpenImport
@@ -7225,21 +7226,22 @@ theorem pure_kernel_sound_multi_process (lib : StdLibraryLaws)
   · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim hk (hsim k tr hk)⟩
 
 /-- Layer (B) per-process fine-host refinement (`stateful-layer-end.md` §1.3, `stateful-layer-m6.md` §8):
-every concurrent M6 run of build `b` under `ExtractionAndHostPremises b` refines a simple-host run
-of `pureM6Program` under the same `relied` write predicate (supplying `relied → published = ev.published`,
-page-cache / reference-count / file reply rules, and draw freshness). Owned by HostRef. -/
-theorem runsM6_to_simpleHost {b : BuildIdentity} (host : ExtractionAndHostPremises b)
+every concurrent M6 run of build `b` refines a simple-host run of `pureM6Program` under the same
+`relied` write predicate (supplying `relied → published = ev.published`, page-cache / reference-count /
+file reply rules, and draw freshness). -/
+theorem runsM6_to_simpleHost {b : BuildIdentity}
     {relied : Nat → Prop} {tr : TranscriptM6}
     (hrun : RunsM6 b relied tr) :
     Layered.Host.SimpleHost.RunsM6Of pureM6Program relied tr := by
-  sorry
+  obtain ⟨pref, ⟨σ, hconc⟩, rfl⟩ := hrun
+  exact Layered.Host.M6Refinement.execToConcurrentM6_to_simpleHost hconc
 
 /-- Family-level Layer (B) seam specializing `runsM6_to_simpleHost` at `relied := ReliedWrite W k`. -/
-theorem runsM6_to_simpleSystem {b : BuildIdentity} (host : ExtractionAndHostPremises b)
+theorem runsM6_to_simpleSystem {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
     (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) :
     Layered.Host.SimpleSystem.RunsOf pureM6Program F W :=
-  fun k tr hk => runsM6_to_simpleHost host (hruns k tr hk)
+  fun k tr hk => runsM6_to_simpleHost (hruns k tr hk)
 
 /-- Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
 `DagWiring`, composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A)
@@ -7247,6 +7249,6 @@ theorem runsM6_to_simpleSystem {b : BuildIdentity} (host : ExtractionAndHostPrem
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b :=
   ⟨non_vacuous_of_host host, fun F W hruns =>
-    pure_kernel_sound_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem host W hruns)⟩
+    pure_kernel_sound_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem W hruns)⟩
 
 end Layered.Stateful

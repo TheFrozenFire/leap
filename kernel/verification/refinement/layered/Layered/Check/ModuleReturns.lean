@@ -104,7 +104,7 @@ theorem flush_success_frame {before after : parse.Input}
   obtain ⟨_, _, _, _, _, _, budgets, hcheck, _⟩ := flush_ok call
   rcases check_queued_ok hcheck with ⟨_, rfl⟩ | ⟨_, _, dispatched, batch, inp1, inp2, hdisp, hset, rfl⟩
   · exact SettleFrame.ofTerms names rfl rfl rfl rfl store levels inst
-      (fun _ => rfl) (fun _ => rfl) (Layered.Session.TermsBackingKept.refl _)
+      (fun _ => rfl) (fun _ => rfl) (Layered.Session.TermsFlatBasesKept.refl _)
   · obtain ⟨frameD, namesD⟩ := dispatch_batch_frame arc
       (a := { before with transaction_failed := true }) store levels inst names hdisp
     obtain ⟨mid, verdict, frameS, _, mapped, outEq⟩ :=

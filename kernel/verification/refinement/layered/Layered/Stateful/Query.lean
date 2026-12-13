@@ -3466,7 +3466,7 @@ private theorem UniverseBacking.trans {a b c : verified_arena.Arena level_ast.Un
 private theorem terms_backing_of_universes {t t' : term.Terms}
     (keep : UniverseBacking t.u.levels t.u.map t'.u.levels t'.u.map)
     (scope : t'.scope = t.scope) :
-    TermsBackingKept t t' ∧ Layered.Session.TermsBackingKept t t' := by
+    TermsBackingKept t t' ∧ Layered.Session.TermsFlatBasesKept t t' := by
   obtain ⟨levelLease, levelBase, mapLease, mapFlat⟩ := keep
   refine ⟨?_, ?_⟩
   · simp [TermsBackingKept, scope, levelLease, levelBase, mapLease, mapFlat]
@@ -3590,7 +3590,7 @@ private theorem level_substitute_backing (ps us : Slice U32) : ∀ a h i out,
 /-- Substituting a level preserves the term scope, leases and exact flat bases. -/
 theorem terms_subst_level_packed_backing {t b : term.Terms} {e i : U32} {ps us : Slice U32}
     (call : term.Terms.subst_level t e ps us = .ok (i, b)) :
-    b.scope = t.scope ∧ TermsBackingKept t b ∧ Layered.Session.TermsBackingKept t b := by
+    b.scope = t.scope ∧ TermsBackingKept t b ∧ Layered.Session.TermsFlatBasesKept t b := by
   unfold term.Terms.subst_level at call
   obtain ⟨⟨_, _⟩, sub, call⟩ := bind_eq_ok call
   unfold term.Universes.subst_level at sub

@@ -1110,6 +1110,113 @@ theorem RepPhysFailedDuringSave.of_core_frame {s s₁ s₂ : parse.Input} {saved
       namesUnleased := core.namesUnleased, termsUnleased := core.termsUnleased,
       hintBasesUnpacked := core.hintBasesUnpacked }
 
+/-- m3-inductive §1.5, §1.8: the lease state of the checked block's input: ordinary, or inside `with_saved_decls`
+entered from the pre-save input `s` with the token `saved`. -/
+inductive LeaseMode where
+  | ordinary
+  | saved (s : parse.Input) (saved : env.SavedDecls)
+
+/-- The name arena, its key arena and the name ledger hold no lease. -/
+def NamesUnleased (x : parse.Input) : Prop :=
+  x.env.names_ledger.holders.val = [] ∧ x.env.names.leases = 0#usize ∧ x.env.name_keys.leases = 0#usize
+
+/-- The eleven term-store arenas hold no lease. -/
+def TermsUnleased (x : parse.Input) : Prop :=
+  x.t.scope.packed.leases = 0#usize ∧
+  x.t.scope.extra.leases = 0#usize ∧
+  x.t.scope.level_args.leases = 0#usize ∧
+  x.t.scope.wide_masks.leases = 0#usize ∧
+  x.t.scope.nats.leases = 0#usize ∧
+  x.t.scope.strs.leases = 0#usize ∧
+  x.t.scope.free_bounds.leases = 0#usize ∧
+  x.t.scope.hints.heads.leases = 0#usize ∧
+  x.t.scope.hints.previous.leases = 0#usize ∧
+  x.t.u.levels.leases = 0#usize ∧
+  x.t.u.map.leases = 0#usize
+
+/-- The leases an input holds in the mode `m`: `Unleased` in ordinary mode; inside a save, the declaration holders
+and undo counter as `SavedDeclsMode` records them, with the name and term arenas clear. -/
+def LeaseMode.holds : LeaseMode → parse.Input → Prop
+  | .ordinary, x => Unleased x
+  | .saved s token, x => SavedDeclsMode s token x.env ∧ NamesUnleased x ∧ TermsUnleased x
+
+/-- m3-inductive §1.8: the common storage core in the lease mode `m`. It is the definition that survives the S2–S7
+port, where `RepStoreCore` and `RepStoreCoreDuringSave` become abbreviations of `RepStoreCoreIn .ordinary` and
+`RepStoreCoreIn (.saved s saved)` and the two bridges below are removed. A step that runs inside the save states its
+frame over `RepStoreCoreIn m` on the actual environment. `BlockPackedFrame.trans` composes the frames the steps supply;
+it does not supply any of them, so it does not discharge preservation of the core by the callback inside the save. -/
+structure RepStoreCoreIn (m : LeaseMode) (x : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+  reads : RepStoreReads x rows
+  lease : m.holds x
+
+/-- A step keeps every lease field: both ledgers' holders, the saved-declaration undo counter and the thirteen arena
+lease counts, which are the sixteen fields `Unleased` constrains. -/
+structure LeasesKept (x y : parse.Input) : Prop where
+  declHolders : y.env.decls_ledger.holders = x.env.decls_ledger.holders
+  nameHolders : y.env.names_ledger.holders = x.env.names_ledger.holders
+  undo : y.env.saved_decls_undo = x.env.saved_decls_undo
+  names : y.env.names.leases = x.env.names.leases ∧ y.env.name_keys.leases = x.env.name_keys.leases
+  terms :
+    y.t.scope.packed.leases = x.t.scope.packed.leases ∧
+    y.t.scope.extra.leases = x.t.scope.extra.leases ∧
+    y.t.scope.level_args.leases = x.t.scope.level_args.leases ∧
+    y.t.scope.wide_masks.leases = x.t.scope.wide_masks.leases ∧
+    y.t.scope.nats.leases = x.t.scope.nats.leases ∧
+    y.t.scope.strs.leases = x.t.scope.strs.leases ∧
+    y.t.scope.free_bounds.leases = x.t.scope.free_bounds.leases ∧
+    y.t.scope.hints.heads.leases = x.t.scope.hints.heads.leases ∧
+    y.t.scope.hints.previous.leases = x.t.scope.hints.previous.leases ∧
+    y.t.u.levels.leases = x.t.u.levels.leases ∧
+    y.t.u.map.leases = x.t.u.map.leases
+
+/-- Kept leases keep the mode's lease facts. In saved mode, `SavedDeclsMode` compares the token's label and map with
+the pre-save input, so only the current holders and undo counter move. -/
+theorem LeaseMode.holds_of_kept {m : LeaseMode} {x y : parse.Input} (kept : LeasesKept x y) (h : m.holds x) :
+    m.holds y := by
+  obtain ⟨t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11⟩ := kept.terms
+  cases m with
+  | ordinary =>
+    simp only [LeaseMode.holds, Unleased] at h ⊢
+    simpa only [kept.declHolders, kept.nameHolders, kept.undo, kept.names.1, kept.names.2, t1, t2, t3, t4, t5, t6,
+      t7, t8, t9, t10, t11] using h
+  | saved s token =>
+    simp only [LeaseMode.holds, SavedDeclsMode, NamesUnleased, TermsUnleased] at h ⊢
+    simpa only [kept.declHolders, kept.nameHolders, kept.undo, kept.names.1, kept.names.2, t1, t2, t3, t4, t5, t6,
+      t7, t8, t9, t10, t11] using h
+
+/-- A step that keeps the leases and re-establishes the reads keeps the core in its mode. -/
+theorem RepStoreCoreIn.of_kept {m : LeaseMode} {x y : parse.Input} {rows rows' : U32 → Option env.Decl}
+    (h : RepStoreCoreIn m x rows) (reads : RepStoreReads y rows') (kept : LeasesKept x y) :
+    RepStoreCoreIn m y rows' :=
+  ⟨reads, m.holds_of_kept kept h.lease⟩
+
+/-- Bridge for the S2–S7 port: the ordinary common core is the core in ordinary mode. -/
+theorem repStoreCore_iff_in {x : parse.Input} {rows : U32 → Option env.Decl} :
+    RepStoreCore x rows ↔ RepStoreCoreIn .ordinary x rows :=
+  ⟨fun h => ⟨h.reads, h.unleased⟩, fun h => RepStoreCore.of_reads h.reads h.lease⟩
+
+/-- Bridge for the S2–S7 port: the during-save core is the core in the saved mode of its pre-save input and token. -/
+theorem repStoreCoreDuringSave_iff_in {s x : parse.Input} {saved : env.SavedDecls} {rows : U32 → Option env.Decl} :
+    RepStoreCoreDuringSave s saved x rows ↔ RepStoreCoreIn (.saved s saved) x rows := by
+  constructor
+  · intro h
+    refine
+      ⟨{ envRows := h.envRows, keys := h.keys, terms := h.terms, termNames := h.termNames,
+          envNames := h.envNames, envHandles := h.envHandles, quotValid := h.quotValid,
+          compactNone := h.compactNone, depsTail := h.depsTail, hintBasesUnpacked := h.hintBasesUnpacked,
+          declMap := h.declMap, nameMap := h.nameMap, nameIntern := h.nameIntern, levelMap := h.levelMap }, ?_⟩
+    change SavedDeclsMode s saved x.env ∧ NamesUnleased x ∧ TermsUnleased x
+    exact ⟨h.saveMode, h.namesUnleased, h.termsUnleased⟩
+  · intro h
+    obtain ⟨mode, names, terms⟩ := h.lease
+    exact
+      { envRows := h.reads.envRows, keys := h.reads.keys, terms := h.reads.terms, termNames := h.reads.termNames,
+        envNames := h.reads.envNames, envHandles := h.reads.envHandles, quotValid := h.reads.quotValid,
+        compactNone := h.reads.compactNone, depsTail := h.reads.depsTail, saveMode := mode,
+        namesUnleased := names, termsUnleased := terms, hintBasesUnpacked := h.reads.hintBasesUnpacked,
+        declMap := h.reads.declMap, nameMap := h.reads.nameMap, nameIntern := h.reads.nameIntern,
+        levelMap := h.reads.levelMap }
+
 /-- Failed core preserved by the callback inside `with_saved_decls` on `Err`, ready for
 `env.Environment.discard_decls`. -/
 def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
@@ -5617,7 +5724,7 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
   have pre : TermsPrefix s.t finish.en.t := sameTerms ▸ extended
   have backing : TermsBackingKept s.t finish.en.t := sameTerms ▸ recursorRulesPreserveTypesBacking checked
   let out : parse.Input := { s with t := finish.en.t }
-  obtain ⟨bases, strings⟩ : Layered.Session.TermsBackingKept s.t finish.en.t ∧
+  obtain ⟨bases, strings⟩ : Layered.Session.TermsFlatBasesKept s.t finish.en.t ∧
       (StrsUtf8 s.t → StrsUtf8 finish.en.t) :=
     sameTerms ▸ recursorRulesPackedBacking checked
   have hphys : RepStoreCore out rows :=
@@ -7545,13 +7652,13 @@ section
 open Leap.Refinement.Fixpoint
 
 private def ContainerLevelBacking (names : Nat) (a b : term.Terms) : Prop :=
-  b.scope = a.scope ∧ TermsBackingKept a b ∧ Layered.Session.TermsBackingKept a b ∧
+  b.scope = a.scope ∧ TermsBackingKept a b ∧ Layered.Session.TermsFlatBasesKept a b ∧
   LevelArenaWF b.u.levels ∧ LevelNamesIn names b.u.levels
 
 private theorem ContainerLevelBacking.refl {names : Nat} {t : term.Terms}
     (phys : LevelArenaWF t.u.levels) (bounded : LevelNamesIn names t.u.levels) :
     ContainerLevelBacking names t t :=
-  ⟨rfl, by simp [TermsBackingKept], Layered.Session.TermsBackingKept.refl _, phys, bounded⟩
+  ⟨rfl, by simp [TermsBackingKept], Layered.Session.TermsFlatBasesKept.refl _, phys, bounded⟩
 
 private theorem ContainerLevelBacking.trans {names : Nat} {a b c : term.Terms}
     (ab : ContainerLevelBacking names a b) (bc : ContainerLevelBacking names b c) :
@@ -7694,7 +7801,7 @@ private theorem RestoreStorage.trans {entry a b c : parse.Input} {saved : env.Sa
 private theorem RestoreStorage.of_terms_growth {entry s : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} {t : term.Terms} (core : RepStoreCoreDuringSave entry saved s rows)
     (terms : TermsPhysOK t) (pre : TermsPrefix s.t t) (kept : TermsBackingKept s.t t)
-    (bases : Layered.Session.TermsBackingKept s.t t) (utf8 : StrsUtf8 s.t → StrsUtf8 t)
+    (bases : Layered.Session.TermsFlatBasesKept s.t t) (utf8 : StrsUtf8 s.t → StrsUtf8 t)
     (names : TermNamesIn t s.env.names) : RestoreStorage entry saved rows s { s with t } :=
   ⟨rfl, arenasExtend_terms_of_prefix core.terms terms pre,
     core.of_terms_growth terms names pre kept bases.2.2.2.2.2.2.2.2,
@@ -9296,33 +9403,41 @@ structure BlockStageNeutral (s₀ : parse.Input) (g : RepGhost) (rows : List Mod
         Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
   progress : ContextProgress cur s₀
 
-/-- m3-inductive §2.4: the marks of a session entry, carried to a physical stage. -/
-theorem BlockStageCore.repMarks {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
-    (h : BlockStageCore s₀ g rows ds cur checks) (marks : RepMarks s₀ k g ctr) (rows' : U32 → Option env.Decl) :
-    RepMarks cur k { g with rows := rows' } ctr := by
-  obtain ⟨viewsEq, rootEq, -, -⟩ := h.frame
-  obtain ⟨baseEq, threadsEq⟩ := h.kept
+/-- m3-inductive §1.8, §2.4: the marks of a session input carry to a later state that grew its arenas, kept the block
+frame and the marks' constants, and reads the marks. -/
+theorem RepMarks.of_block_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (marks : RepMarks s k g ctr) (grow : ArenasExtend s s') (frame : BlockFrame s s') (kept : BlockMarksKept s s')
+    (reads : BlockMarksReads s' g) (rows' : U32 → Option env.Decl) :
+    RepMarks s' k { g with rows := rows' } ctr := by
+  obtain ⟨viewsEq, rootEq, -, -⟩ := frame
+  obtain ⟨baseEq, threadsEq⟩ := kept
   have old := marks.chain
   rw [List.pairwise_append] at old
-  have chain : (g.marks.reverse.map (·.inpC.t) ++ [cur.t]).Pairwise TermsPrefix := by
+  have chain : (g.marks.reverse.map (·.inpC.t) ++ [s'.t]).Pairwise TermsPrefix := by
     rw [List.pairwise_append]
     refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
     intro x hx y hy
     rw [List.mem_singleton] at hy
     subst y
-    exact (old.2.2 x hx s₀.t (List.mem_singleton_self _)).trans h.arenas.1
+    exact (old.2.2 x hx s.t (List.mem_singleton_self _)).trans grow.1
   exact
-    { mark := marks.mark, views := marks.views.congr viewsEq rootEq, readers := h.marks.readers,
-      transaction := h.marks.transaction, parents := marks.parents, owners := marks.owners,
-      journaled := h.marks.journaled, chain := chain,
-      nameChain := pairwise_snoc_extend marks.nameChain h.arenas.2.1, depUndo := h.marks.depUndo,
-      outermost := h.marks.outermost, depUndoDesc := marks.depUndoDesc, outermostUndo := marks.outermostUndo,
+    { mark := marks.mark, views := marks.views.congr viewsEq rootEq, readers := reads.readers,
+      transaction := reads.transaction, parents := marks.parents, owners := marks.owners,
+      journaled := reads.journaled, chain := chain,
+      nameChain := pairwise_snoc_extend marks.nameChain grow.2.1, depUndo := reads.depUndo,
+      outermost := reads.outermost, depUndoDesc := marks.depUndoDesc, outermostUndo := marks.outermostUndo,
       constant := fun m hm => by
         obtain ⟨b, r, t⟩ := marks.constant m hm
         exact ⟨b.trans baseEq.symm, r.trans rootEq.symm, t.trans threadsEq.symm⟩,
       model := ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows,
         marks.model.markChecked⟩ }
+
+/-- m3-inductive §2.4: the marks of a session entry, carried to a physical stage. -/
+theorem BlockStageCore.repMarks {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCore s₀ g rows ds cur checks) (marks : RepMarks s₀ k g ctr) (rows' : U32 → Option env.Decl) :
+    RepMarks cur k { g with rows := rows' } ctr :=
+  marks.of_block_frame h.arenas h.frame h.kept h.marks rows'
 
 /-- m3-inductive §2.4: in the session specialization a physical stage gives the failed core a refusing stage hands to
 the frames. -/
@@ -9368,6 +9483,43 @@ theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved 
     (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks) :
     IndFailCoreDuringSave s₀ s saved k g ctr s₁ cur :=
   ⟨h.arenas₀, h.arenas₁, h.outer, rowsAfter g.rows ds, h.phys, h.rowsForward, h.journal, h.caches⟩
+
+/-- m3-inductive §1.5, §2.4: the physical stage inside `with_saved_decls`, in either storage representation. The
+save was entered at `s₁` from the stage input `s` of the block started at `s₀`, with the token `saved`. The core is
+the one of the saved lease mode on the actual environment, the declaration journal is the during-save one over the
+same snapshots, and the outer marks are those of the save entry. `OuterMarksUntouched` omits `root_view`, so the
+block frame is kept separately. Ordinary `BlockMarksReads` is absent: it requires empty declaration holders and a
+zero undo counter, which the save does not have. -/
+structure BlockStageCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (g : RepGhost)
+    (rows : List Model.Row) (s₁ : parse.Input) (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) :
+    Prop where
+  arenas₀ : ArenasExtend s₀ cur
+  arenas₁ : ArenasExtend s₁ cur
+  store : RepStoreCoreIn (.saved s saved) cur (rowsAfter g.rows ds)
+  packed : BlockPackedFrame s₀ cur
+  forward : ∀ r ∈ rows, ∃ h raw, rowsAfter g.rows ds h = some raw ∧ DenotesRow cur raw r
+  caches : RepCachesFailed cur
+  frame : BlockFrame s₀ cur
+  outer : OuterMarksUntouched s₁ cur
+  journal : EnvJournaledDuringSave s saved g cur.env
+  views : BlockViewReads cur
+  context : ContextWellFormed cur
+  checksPhys : StorePhysOK checks cur.t.scope cur.env.names
+
+/-- m3-inductive §1.5, §2.4: a stage of the expanded block inside the save, in either storage representation: the
+physical stage together with the semantic handoff of `BlockStageInvDuringSave`. -/
+structure BlockStageNeutralDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (g : RepGhost)
+    (rows : List Model.Row) (s₁ : parse.Input) (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) :
+    Prop extends BlockStageCoreDuringSave s₀ s saved g rows s₁ ds cur checks where
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
+  stageLive : EnvOK cur.t cur.env synthetic.Context.LIVE (rowsAfter g.rows ds)
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+    Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+    ((checks.generation = none ∨ checks.generation = some cur.context.generation) →
+      ∀ kn, nbe.Known.new cur.env cur.context = .ok kn →
+        Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
 
 /-- Saving only changes the declaration-map journal and its lease bookkeeping. -/
 private theorem save_decls_reply_environment {ev ev' : env.Environment} {reply : DeclMapReply}
@@ -9968,27 +10120,8 @@ theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : 
     have mem' : c ∈ ctors.val := by simpa [sliceRest] using mem
     exact ⟨(hctors c mem').1, (hctors c mem').2.1⟩)
 
-/-- S7.3b `generate_inner`: chains S2–S6 (`check_type_formers`, `declare_checked_inductives`,
-`check_ctors`, `eliminates_only_into_prop`, `recursor_declarations`) for an ordinary block. -/
-theorem generate_inner_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
-      (error_ast.Error error.Diagnostic)}
-    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hfresh : ∀ ind ∈ inds.val, FreshOfAccepted k s ind.d.«name»)
-    (hcall : inductive.generate_inner s checks inds ctors recnames = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names ∧
-    ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-      (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
-      res.val < arenaLen s'.t.u.levels ∧
-      ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels := by
-  sorry
-
 /-- Flat recursor generation (`inductive.generate`, S2–S6, pure source via `HasTransfer`): wraps
-`generate_inner_phys_frame`, `declare_constructors_frame`, `without_rules_spec`,
+`generate_inner`, `declare_constructors_frame`, `without_rules_spec`,
 `check_computation_rules_phys_frame`, and `install_rules_frame`, preserving `ArenasExtend` and
 `IndFailCore`. -/
 theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
@@ -10008,30 +10141,6 @@ theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' 
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧
       ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
-  sorry
-
-/-- During-save variant of `generate_inner_phys_frame` under `SavedDeclsActive` (reused by
-`generate_auxiliary_sim` inside `with_saved_decls`). -/
-theorem generate_inner_during_save_phys_frame {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
-    {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
-      (error_ast.Error error.Diagnostic)}
-    (hact : SavedDeclsActive s saved s₁)
-    (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
-    (hctx : ContextWellFormed s₁)
-    (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
-    (hwf : BlockInputsWF s₁ inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s₁.env.names)
-    (hfresh : ∀ ind ∈ inds.val, FreshOfAccepted k s₁ ind.d.«name»)
-    (hcall : inductive.generate_inner s₁ checks inds ctors recnames = .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
-    ContextWellFormed s₂ ∧
-    StorePhysOK checks' s₂.t.scope s₂.env.names ∧
-    ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-      (∀ d ∈ recs.val, DeclNamesIn (arenaLen s₂.env.names) d ∧ DeclHandlesIn s₂.t d) ∧
-      res.val < arenaLen s₂.t.u.levels ∧
-      ∀ lv ∈ idx.val, lv.val < arenaLen s₂.t.u.levels := by
   sorry
 
 /-- During-save variant of `inductive_generate_phys_frame` under `SavedDeclsActive` (reused by
@@ -13080,8 +13189,8 @@ theorem check_block_with_store_body_frame {reply : env.Environment → DeclMapRe
 /-- m3-inductive §1.6, the split form of the `check_block` frame (`.Generated` route, both `Arc::get_mut`
 branches): from the split of the recorded prefix, the continuation's equation at the recorded store and
 `return_package_verdicts`, `check_block_with_store_body_frame` and `return_package_verdicts_frame` give the arenas
-and the failed core on every result. `check_block_frame_runP` is composed from `package_store_split_runP`, the
-continuation bridge and this lemma. -/
+and the failed core on every result. It is stated over the session representation `Rep`, while
+`check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
     {s₀ s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {rows : U32 → Option env.Decl} {inds : alloc.vec.Vec inductive.Ind}
@@ -13132,8 +13241,8 @@ theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
 /-- §2.6, the split form for unsafe inductive blocks (`.Generated` route, both `Arc::get_mut` branches): from the
 split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`,
 produces `Model.RowsOf` (via `BlockUnsafeLayout`, with `ReservedOK`, row flags, `nst`, and recursor names `T.rec` /
-`T₀.rec_{a+1}`) and vacuous `Model.Checks` without constructing `BlockSyn`. `check_block_unsafe_runP` is composed
-from `package_store_split_runP`, the continuation bridge and this lemma. -/
+`T₀.rec_{a+1}`) and vacuous `Model.Checks` without constructing `BlockSyn`. It is stated over the session
+representation `Rep`, while `check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_unsafe {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
@@ -15209,7 +15318,7 @@ end BlockStages
 
 /-! ### Front, routing and finish of an accepted safe block, and the witness assembly (m3-inductive §2.1–2.3, §2.5)
 
-S0, S1 and S7 of §2.2 and the composition of the stages into the conclusions of `check_block_safe_runP`. -/
+S0, S1 and S7 of §2.2 and the composition of the stages into the accepting conclusions of the check-block run. -/
 
 section BlockAssembly
 
@@ -18900,9 +19009,9 @@ theorem return_package_verdicts_eq {s s' : parse.Input} {checks : nbe.Store}
 
 /-- m3-inductive §2.1–2.5, the witness assembly in split form: from the split of the recorded prefix, the accepted
 continuation at the recorded store and `return_package_verdicts`, S0 (`block_stage_front`), the routes
-(`block_route_ok`), S7 (`block_stage_finish`) and `return_package_verdicts_rep` give the conclusions of
-`check_block_safe_runP` at the spelled list `sp` of the names resolving in `logical k.entries`. `check_block_safe_runP`
-is composed from `package_store_split_runP`, the continuation bridge and this lemma. -/
+(`block_route_ok`), S7 (`block_stage_finish`) and `return_package_verdicts_rep` give the accepting conclusions of the
+session check-block run at the spelled list `sp` of the names resolving in `logical k.entries`. It is stated over
+the session representation `Rep`, while `check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
@@ -18957,8 +19066,8 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
 `cur` carries the stage invariant over the provisional rows, the denotation `rsR` of the final rows, and the safe-row
 references of the final former and constructor types and of the generated recursors' types and rule right-hand
 sides; S7 installs the metadata rows, validates, and returns the checker store's verdicts. This is the split form, from
-the split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`;
-`check_block_route_runP` is composed from `package_store_split_runP`, the continuation bridge and this lemma. -/
+the split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`,
+stated over the session representation `Rep`. -/
 theorem check_block_split_safe_route {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
