@@ -700,7 +700,6 @@ theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.I
     {rows : U32 → Option env.Decl} {o : Option InputId} {q : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepStoreCore s rows) (hviews : BlockViewReads s)
-    (htotal : NameMapTotal s.env) (hroute : SpellingRouteTotal s)
     (hadm : Layered.Session.LiteralAdmission s)
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block_literals s inds ctors .Generated) q = .ok (r, s')) :
