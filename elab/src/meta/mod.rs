@@ -4973,4 +4973,51 @@ mod fvars_in_context_incremental_tests {
         assert_eq!(m.fvars_in_context(ctx3, x1_alt2), x1);
         m.lctx = m_saved;
     }
+
+    /// Contexts on sibling branches of one prefix, each with its own declarations of the same variables, read in
+    /// turn: the remap of each context is the one of its own last declarations, whichever context was read before,
+    /// and stays so after the remap caches are dropped.
+    #[test]
+    fn fvars_in_context_switches_between_sibling_alias_contexts() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let (a_n, b_n) = (m.n("a"), m.n("b"));
+        let x1 = m.push_local(a_n, ty, None, BI::Default, false);
+        let x2 = m.push_local(b_n, ty, None, BI::Default, false);
+        let (id1, id2) = (m.fvar_id(x1), m.fvar_id(x2));
+        let base = m.lctx;
+        // Branch a: both variables declared again, in order.
+        let a1 = m.push_local_alias(base, id1, ty, None, false);
+        let a2 = m.push_local_alias(base, id2, ty, None, false);
+        let ctx_a = m.lctx;
+        // Branch b, from the same prefix: only the second, declared twice.
+        m.lctx = base;
+        let b2 = m.push_local_alias(base, id2, ty, None, false);
+        let ctx_b1 = m.lctx;
+        let b2_again = m.push_local_alias(ctx_b1, id2, ty, None, false);
+        let ctx_b2 = m.lctx;
+        let term = m.st.app(x1, x2);
+        let shared = m.st.app(term, term);
+        let mixed = m.st.app(a1, b2);
+        let expect = |m: &mut Meta, ctx: Ctx, f: Expr, g: Expr| {
+            let t = m.st.app(f, g);
+            (ctx, m.st.app(t, t), m.st.app(f, g))
+        };
+        let cases = [
+            expect(&mut m, ctx_a, a1, a2),
+            expect(&mut m, ctx_b1, x1, b2),
+            expect(&mut m, ctx_b2, x1, b2_again),
+            expect(&mut m, base, x1, x2),
+        ];
+        for round in 0..2 {
+            // Deep to shallow, sibling to sibling, and back, so the active remap is undone and redone across branches.
+            for &i in &[0, 1, 2, 0, 3, 2, 1, 3, 0] {
+                let (ctx, want_shared, want_mixed) = cases[i];
+                assert_eq!(m.fvars_in_context(ctx, shared), want_shared, "round {round}, context {i}");
+                assert_eq!(m.fvars_in_context(ctx, mixed), want_mixed, "round {round}, context {i}");
+            }
+            m.clear_ctx_membership();
+        }
+    }
 }
