@@ -52,125 +52,9 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     | leaveUnwoundSite notLeaf => simp [isResourceSite, DrawSite] at notLeaf
   · exact .inl ⟨f, by rw [step.otherLanes lane (Ne.symm hl), htop]⟩
 
-/-- ABI-polymorphic activation and draw replay trace, shared by single-process (`Run.toDrawTrace`) and
-M6 multi-process draw-order proofs. -/
-structure DrawTrace (A : ABI) where
-  p : Nat
-  code : CodeTable A
-  log : List (Label A p)
-  activations : Nat → Activations code p
-  draws : Nat → DrawState p
-  startAct : activations 0 = Activations.empty code
-  startDraws : draws 0 = DrawState.initial p
-  stepAct : ∀ i (hi : i < log.length), ActivationStep (activations i) log[i] (activations (i + 1))
-  stepDraw : ∀ i (hi : i < log.length), DrawAt (draws i) log[i] (draws (i + 1))
-  history : ∀ i, i ≤ log.length → ActivationHistory (log.take i) (activations i)
-
-theorem DrawTrace.drawReplayFrom {A : ABI} (r : DrawTrace A) (i : Nat) (hi : i ≤ r.log.length) :
-    DrawReplay (r.draws i) ((r.log.drop i).map Label.drawEvent) (r.draws r.log.length) := by
-  have aux : ∀ n (hn : n ≤ r.log.length),
-      DrawReplay (r.draws (r.log.length - n))
-        ((r.log.drop (r.log.length - n)).map Label.drawEvent) (r.draws r.log.length) := by
-    intro n
-    induction n with
-    | zero =>
-      intro _
-      simp only [Nat.sub_zero, List.drop_length, List.map_nil]
-      exact .nil _
-    | succ n ih =>
-      intro hn
-      have hlt : r.log.length - (n + 1) < r.log.length := by omega
-      have hstep := r.stepDraw (r.log.length - (n + 1)) hlt
-      have hsub : r.log.length - (n + 1) + 1 = r.log.length - n := by omega
-      rw [hsub] at hstep
-      rw [List.drop_eq_getElem_cons hlt, List.map_cons, hsub]
-      have htail := ih (by omega)
-      cases hev : r.log[r.log.length - (n + 1)].drawEvent with
-      | none =>
-        have hEq : r.draws (r.log.length - n) = r.draws (r.log.length - (n + 1)) := by
-          simpa [DrawAt, hev] using hstep
-        rw [hEq] at htail
-        exact .skip htail
-      | some e =>
-        have hd : DrawStep (r.draws (r.log.length - (n + 1))) e (r.draws (r.log.length - n)) := by
-          simpa [DrawAt, hev] using hstep
-        exact .cons hd htail
-  simpa [Nat.sub_sub_self hi] using aux (r.log.length - i) (Nat.sub_le _ _)
-
-theorem DrawTrace.drawReplay {A : ABI} (r : DrawTrace A) :
-    DrawReplay (DrawState.initial r.p) (r.log.map Label.drawEvent) (r.draws r.log.length) := by
-  simpa [r.startDraws] using r.drawReplayFrom 0 (Nat.zero_le _)
-
-theorem DrawTrace.ticketsBelow {A : ABI} (r : DrawTrace A) :
-    ∀ j, j ≤ r.log.length → TicketsBelow (r.activations j) := by
-  intro j hj
-  induction j with
-  | zero =>
-    rw [r.startAct]
-    exact ticketsBelow_empty _
-  | succ j ih =>
-    exact (r.stepAct j (by omega)).ticketsBelow (ih (by omega))
-
-theorem DrawTrace.nextTicket_mono {A : ABI} (r : DrawTrace A) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length) :
-    (r.activations i).nextTicket ≤ (r.activations j).nextTicket := by
-  induction j, hij using Nat.le_induction with
-  | base => exact Nat.le_refl _
-  | succ j _ ih =>
-    exact Nat.le_trans (ih (by omega)) (r.stepAct j (by omega)).current.monotone
-
-theorem DrawTrace.returned_owner_pos {A : ABI} (r : DrawTrace A) {d : Nat} {rec : DrawRecord r.p} {o : UInt64}
-    (h : (r.log.map Label.drawEvent)[d]? = some (some (.returned rec))) (ho : rec.answer = some o) :
-    0 < o.toNat := by
-  have run := r.drawReplay
-  obtain ⟨L, -, hL⟩ := run.returned_has_linearization h
-  exact ((run.checkpointDraws 0).bounds.2 _ (drawProjection_mem hL 0) o ho).1
-
-theorem DrawTrace.returned_owners_ne {A : ABI} (r : DrawTrace A) {d₁ d₂ : Nat} (hne : d₁ ≠ d₂)
-    {rec₁ rec₂ : DrawRecord r.p} {o₁ o₂ : UInt64}
-    (h₁ : (r.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
-    (h₂ : (r.log.map Label.drawEvent)[d₂]? = some (some (.returned rec₂)))
-    (ho₁ : rec₁.answer = some o₁) (ho₂ : rec₂.answer = some o₂) : o₁ ≠ o₂ := by
-  have run := r.drawReplay
-  rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
-  · exact run.returned_owners_ne h₁ h₂ (run.return_positions_distinct hlt h₁ h₂) ho₁ ho₂
-  · exact (run.returned_owners_ne h₂ h₁ (run.return_positions_distinct hgt h₂ h₁) ho₂ ho₁).symm
-
-theorem DrawTrace.linearize_after_enter {A : ABI} (r : DrawTrace A) {e L : Nat} {owner : Activation r.p}
-    {c : A.Call} {args : A.Args c} {rec : DrawRecord r.p}
-    (he : r.log[e]? = some ⟨owner, .enterABI c args⟩)
-    (hL : (r.log.map Label.drawEvent)[L]? = some (some (.linearize rec)))
-    (hpar : rec.call.parent = owner.ticket) : e < L := by
-  obtain ⟨hle, hlabel⟩ := List.getElem?_eq_some_iff.mp he
-  rw [List.getElem?_map] at hL
-  obtain ⟨l, hl, hev⟩ := Option.map_eq_some_iff.mp hL
-  obtain ⟨hLt, hlL⟩ := List.getElem?_eq_some_iff.mp hl
-  obtain ⟨ticket, arg, answer, hobs, rfl⟩ := drawEvent_linearize hev
-  have live : l.activation.ticket.serial < (r.activations L).nextTicket := by
-    have step := r.stepAct L hLt
-    rw [hlL] at step
-    obtain ⟨act, obs⟩ := l
-    simp only at hobs
-    subst hobs
-    obtain ⟨_, _, _, hs⟩ := step.draw_is_live
-    exact (r.ticketsBelow L (by omega) act.lane _ (by rw [hs]; exact List.mem_cons_self ..)).2 act rfl
-  have fresh : owner.ticket.serial = (r.activations e).nextTicket := by
-    have step := (r.stepAct e hle).current
-    rw [hlabel] at step
-    simp only [Label.bracket] at step
-    generalize (r.activations e).stack owner.lane = s₁ at step
-    generalize (r.activations (e + 1)).stack owner.lane = s₂ at step
-    generalize (r.activations (e + 1)).nextTicket = n₂ at step
-    cases step with
-    | enter hf => exact hf
-  have hparent : l.activation.ticket = owner.ticket := hpar
-  by_contra hnot
-  have hLe : L ≤ e := Nat.le_of_not_lt hnot
-  have hmono := r.nextTicket_mono hLe (Nat.le_of_lt hle)
-  have : l.activation.ticket.serial = owner.ticket.serial := congrArg ResourceId.serial hparent
-  omega
-
 /-- No draw state entry exists for a ticket not yet issued. -/
-theorem DrawTrace.unissued {A : ABI} (r : DrawTrace A) : ∀ x, x ≤ r.log.length →
+theorem DrawTrace.unissued {A : ABI} (r : DrawTrace A)
+    (hhist : ∀ i, i ≤ r.log.length → ActivationHistory (r.log.take i) (r.activations i)) : ∀ x, x ≤ r.log.length →
     ∀ t : ResourceId r.p .invocation, (r.activations x).nextTicket ≤ t.serial →
       (r.draws x).issued t = none := by
   intro x
@@ -182,7 +66,7 @@ theorem DrawTrace.unissued {A : ABI} (r : DrawTrace A) : ∀ x, x ≤ r.log.leng
   | succ x ih =>
     intro hx t ht
     have hxl : x < r.log.length := by omega
-    have prev := r.history x (Nat.le_of_lt hxl)
+    have prev := hhist x (Nat.le_of_lt hxl)
     have hact := r.stepAct x hxl
     have mono : (r.activations x).nextTicket ≤ (r.activations (x + 1)).nextTicket :=
       hact.current.monotone
@@ -238,7 +122,8 @@ theorem ActivationStep.begin_fresh {A : ABI} {p : Nat} {code : CodeTable A} {s t
   | beginSite _ fresh _ => exact fresh
 
 /-- A draw begun at `b'` and returned at `d` was linearized strictly between the two. -/
-theorem DrawTrace.linearize_between {A : ABI} (r : DrawTrace A) {b' d : Nat} (hbd : b' < d)
+theorem DrawTrace.linearize_between {A : ABI} (r : DrawTrace A)
+    (hhist : ∀ i, i ≤ r.log.length → ActivationHistory (r.log.take i) (r.activations i)) {b' d : Nat} (hbd : b' < d)
     (hd : d < r.log.length) {P : Activation r.p} {tk : ResourceId r.p .invocation} {a : Generated.Arg DrawSite}
     (hb : r.log[b']? = some ⟨P, .beginSite tk DrawSite a⟩) {rec : DrawRecord r.p}
     (hret : (r.log.map Label.drawEvent)[d]? = some (some (.returned rec))) (htk : rec.call.ticket = tk) :
@@ -250,7 +135,7 @@ theorem DrawTrace.linearize_between {A : ABI} (r : DrawTrace A) {b' d : Nat} (hb
     have hs := r.stepAct b' hbl
     rw [hlb] at hs
     exact ActivationStep.begin_fresh hs
-  have absent := r.unissued b' (Nat.le_of_lt hbl) tk (Nat.le_of_eq fresh.symm)
+  have absent := r.unissued hhist b' (Nat.le_of_lt hbl) tk (Nat.le_of_eq fresh.symm)
   have same : r.draws (b' + 1) = r.draws b' := by
     have d0 := r.stepDraw b' hbl
     rw [hlb] at d0
@@ -500,7 +385,8 @@ theorem DrawTrace.noOtherReturn {A : ABI} (r : DrawTrace A) {d : Nat} {rec : Dra
   exact r.drawReturn_unique hyd hy' h (resourceId_ext rfl)
 
 /-- Two draws returned to one activation: the one returned first was linearized first. -/
-theorem DrawTrace.ownerDraws_ordered {A : ABI} (r : DrawTrace A) {d₁ d₂ : Nat} (h12 : d₁ < d₂)
+theorem DrawTrace.ownerDraws_ordered {A : ABI} (r : DrawTrace A)
+    (hhist : ∀ i, i ≤ r.log.length → ActivationHistory (r.log.take i) (r.activations i)) {d₁ d₂ : Nat} (h12 : d₁ < d₂)
     (hd₂ : d₂ < r.log.length) {rec₁ rec₂ : DrawRecord r.p}
     (h₁ : (r.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
     (h₂ : (r.log.map Label.drawEvent)[d₂]? = some (some (.returned rec₂)))
@@ -547,23 +433,10 @@ theorem DrawTrace.ownerDraws_ordered {A : ABI} (r : DrawTrace A) {d₁ d₂ : Na
         rw [hlb₁'] at hlb₂'
         simp only [Label.mk.injEq, Observation.beginSite.injEq] at hlb₂'
         exact htk hlb₂'.2.1
-  obtain ⟨L₂, hL₂b, -, hL₂⟩ := r.linearize_between hb₂ hd₂ (by rw [List.getElem?_eq_getElem hb₂l, hlb₂']) h₂ rfl
+  obtain ⟨L₂, hL₂b, -, hL₂⟩ := r.linearize_between hhist hb₂ hd₂ (by rw [List.getElem?_eq_getElem hb₂l, hlb₂']) h₂ rfl
   exact ⟨L₁, L₂, by omega, hL₁, hL₂⟩
 
 variable {b : BuildIdentity} {H : Host sessionABI}
-
-/-- Instantiate `DrawTrace` on a well-behaved session run. -/
-@[reducible] def Run.toDrawTrace (hH : WellBehavedHost H) (r : Run b H) : DrawTrace sessionABI where
-  p := r.p
-  code := r.code
-  log := r.log
-  activations := fun i => (r.states i).activations
-  draws := fun i => (r.states i).cells.draws
-  startAct := r.start.act
-  startDraws := r.start.draws
-  stepAct := fun i hi => (r.step i hi).stack
-  stepDraw := fun i hi => (hH.refStep (r.step i hi).cells).draw
-  history := r.history
 
 /-- Every frame with a parent on a run's stacks was pushed by a `beginSite` of that parent at an earlier position. -/
 theorem Run.siteFrame_begun (r : Run b H) : ∀ x, x ≤ r.log.length → ∀ lane (sv : Saved r.code r.p),
@@ -581,7 +454,7 @@ theorem Run.ownerDraws_ordered (hH : WellBehavedHost H) (r : Run b H) {d₁ d₂
     (hlane : rec₁.call.lane = rec₂.call.lane) (hpar : rec₁.call.parent = rec₂.call.parent) :
     ∃ L₁ L₂ : Nat, L₁ < L₂ ∧ (r.log.map Label.drawEvent)[L₁]? = some (some (DrawEvent.linearize rec₁)) ∧
       (r.log.map Label.drawEvent)[L₂]? = some (some (DrawEvent.linearize rec₂)) :=
-  (r.toDrawTrace hH).ownerDraws_ordered h12 hd₂ h₁ h₂ hlane hpar
+  (r.toDrawTrace hH).ownerDraws_ordered r.history h12 hd₂ h₁ h₂ hlane hpar
 
 /-- The draw one label contributes to a call's draws. -/
 def callDrawOf {A : ABI} {p : Nat} (owner : Activation p) (iid : InputId) (l : Label A p) :

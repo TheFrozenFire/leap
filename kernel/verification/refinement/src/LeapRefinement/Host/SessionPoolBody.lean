@@ -1552,12 +1552,6 @@ theorem Run.abi_entry_at_enter (r : Run b H) :
       obtain ⟨e, he, hle⟩ := ih (by omega) hmem
       exact ⟨e, Nat.lt_succ_of_lt he, hle⟩
 
-private theorem nextTicket_mono_aux (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length) :
-    (r.states i).activations.nextTicket ≤ (r.states j).activations.nextTicket := by
-  induction j, hij using Nat.le_induction with
-  | base => exact Nat.le_refl _
-  | succ j _ ih => exact Nat.le_trans (ih (by omega)) (r.step j (by omega)).stack.current.monotone
-
 private theorem Run.enterABI_nextTicket (r : Run b H) {e : Nat} (he : e < r.log.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c}
     (hl : r.log[e] = ⟨owner, .enterABI c a⟩) :
@@ -1590,9 +1584,9 @@ theorem Run.abi_entry_unique (r : Run b H) {i₁ i₂ : Nat} (hi₁ : i₁ ≤ r
   obtain ⟨hfr₂, hnx₂⟩ := r.enterABI_nextTicket (by omega) hle₂
   have heq : e₁ = e₂ := by
     rcases Nat.lt_trichotomy e₁ e₂ with hlt | rfl | hgt
-    · have := nextTicket_mono_aux r (show e₁ + 1 ≤ e₂ by omega) (by omega); omega
+    · have := r.nextTicket_mono (show e₁ + 1 ≤ e₂ by omega) (by omega); omega
     · rfl
-    · have := nextTicket_mono_aux r (show e₂ + 1 ≤ e₁ by omega) (by omega); omega
+    · have := r.nextTicket_mono (show e₂ + 1 ≤ e₁ by omega) (by omega); omega
   subst heq
   rw [hle₁] at hle₂
   cases hle₂
@@ -1802,14 +1796,6 @@ private theorem abi_sendTask_origin (hH : WellBehavedHost H) (r : Run b H)
         rw [hpre_eq]
         exact hpre_steps
     · cases hc
-
-theorem cursorEvents_replies (q : Cursor Generated.signature) :
-    (cursorEvents q).filterMap BindEvent.reply = q := by
-  induction q with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [cursorEvents, List.flatMap_cons, List.cons_append, List.nil_append, List.filterMap_cons, BindEvent.reply]
-    exact congrArg (r :: ·) ih
 
 /-- End-to-end worker delivery: when `handleWait h` returns `.Ok res` on a live handle `lh` created before `p_cur`,
 the worker thread ran `pureSessionProgram.closures.workRun work` on some coarse cursor `cs_work` obeying

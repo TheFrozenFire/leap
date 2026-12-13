@@ -1183,36 +1183,6 @@ theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ 
   startDraws := by rw [m6States_zero, σ.start.draws]
   stepAct := fun i hi => (m6States_step σ hi).stack
   stepDraw := fun i hi => (m6States_step σ hi).cells.draw
-  history := fun i hi => m6History σ i hi
-
-private theorem m6ActivationsFrom (σ : ConcurrentRuntimeM6) :
-    ∀ (i : Nat), i ≤ σ.log.length →
-      ActivationReplay (m6States σ i).activations (σ.log.drop i) (m6States σ σ.log.length).activations := by
-  have aux : ∀ n (hn : n ≤ σ.log.length),
-      ActivationReplay (m6States σ (σ.log.length - n)).activations (σ.log.drop (σ.log.length - n))
-        (m6States σ σ.log.length).activations := by
-    intro n
-    induction n with
-    | zero =>
-      intro _
-      simp only [Nat.sub_zero, List.drop_length]
-      exact .nil _
-    | succ n ih =>
-      intro hn
-      have hlt : σ.log.length - (n + 1) < σ.log.length := by omega
-      have hstep := (m6States_step σ hlt).stack
-      have hsub : σ.log.length - (n + 1) + 1 = σ.log.length - n := by omega
-      rw [hsub] at hstep
-      rw [List.drop_eq_getElem_cons hlt, hsub]
-      exact .cons hstep (ih (by omega))
-  intro i hi
-  simpa [Nat.sub_sub_self hi] using aux (σ.log.length - i) (Nat.sub_le _ _)
-
-private theorem m6Activations (σ : ConcurrentRuntimeM6) :
-    ActivationReplay (Activations.empty σ.code) σ.log (m6States σ σ.log.length).activations := by
-  have h := m6ActivationsFrom σ 0 (Nat.zero_le _)
-  rw [m6States_zero, σ.start.act, List.drop_zero] at h
-  exact h
 
 private theorem openPublicM6_append {p : Nat} (xs ys : List (Label m6ABI p)) :
     OpenPublicM6 (xs ++ ys) = ys.foldl openPublicStepM6 (OpenPublicM6 xs) :=
@@ -1262,7 +1232,9 @@ private theorem m6Inner_no_owner_abi (σ : ConcurrentRuntimeM6)
       (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: σ.log := by
     rw [hlog]; refine ⟨later, ?_⟩; simp [List.append_assoc]
   obtain ⟨_, prior', inner', heq, hno'⟩ := σ.bracketed.1 _ _ hLeavePref c args ret out rfl
-  have hact := hlog ▸ m6Activations σ
+  have hact0 : ActivationReplay (Activations.empty σ.code) σ.log (m6States σ σ.log.length).activations :=
+    (m6ToDrawTrace σ).activationsReplay
+  have hact := hlog ▸ hact0
   by_cases hlen : prior'.length ≤ prior.length
   · intro l' hl' hown
     have hmem : l' ∈ inner' := by
@@ -2039,7 +2011,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
       obtain ⟨rec', o'', he'd', hd'j', hd'_ret, hlane', ho'', rfl⟩ := m6CallDraw_at σ hj hi'_span hcd'
       obtain ⟨hpar', -⟩ := m6DrawsByCaller σ hj hl he'd' hd'j' hd'_ret hlane'
       obtain ⟨L₁, L₂, hL12, hL₁, hL₂⟩ :=
-        (m6ToDrawTrace σ).ownerDraws_ordered (show m6EnterPos σ j + 1 + i' < d by omega) (show d < σ.log.length by omega) hd'_ret hd_ret
+        (m6ToDrawTrace σ).ownerDraws_ordered (m6History σ) (show m6EnterPos σ j + 1 + i' < d by omega) (show d < σ.log.length by omega) hd'_ret hd_ret
           (hlane'.trans hlane.symm) (hpar'.trans hpar.symm)
       exact ((m6ToDrawTrace σ).drawReplay).linearize_owner_lt hL12 hL₁ hL₂ ho'' ho'
     · obtain ⟨k', hk', hp'⟩ := (m6Mem_drawsBefore σ).mp hbef
