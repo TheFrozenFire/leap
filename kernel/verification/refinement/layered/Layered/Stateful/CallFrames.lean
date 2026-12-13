@@ -401,7 +401,7 @@ private theorem intern_name_in_keep {ev ev' : env.Environment} {key : env.NameKe
       exact record_new_name_keep hrec q m hq
 
 /-- `str_name` without a compact interning table is `intern_name_in` at the structural key. -/
-private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
+theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
   have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
@@ -423,7 +423,7 @@ private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part :
   exact ⟨buf, buf', hin⟩
 
 /-- `num_name` without a compact interning table is `intern_name_in` at the structural key. -/
-private theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
     ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
   have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
