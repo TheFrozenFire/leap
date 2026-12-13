@@ -229,9 +229,50 @@ theorem declaration.Signature.into_decl_loop_flat_src {s : parse.Input} {sig : d
       (Twin.Body.Kernel.declaration.Signature.into_decl_loop iter sig s unsafety partialFlag).entry q =
         .ok (out, rest)) :
     declaration.Signature.into_decl_loop iter sig s unsafety partialFlag = .ok out := by
-  -- Follow into_decl_loop_src and use valid_expr_flat_src in the nonduplicate branch.
-  -- Reuse valid_name_src and duplicate_universe_src for the name reads.
-  sorry
+  rw [Twin.Body.Kernel.declaration.Signature.into_decl_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : core.slice.iter.Iter U32 × declaration.Signature × parse.Input × Bool × Bool)
+      q (out : DeclLowerResult) (_ : Cursor pureSignature) =>
+      ArenaWF p.2.2.1.env.names →
+      FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord p.2.2.1.t.scope.packed.base →
+      FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record p.2.2.1.t.scope.extra.base →
+      FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord p.2.2.1.t.scope.wide_masks.base →
+      FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record p.2.2.1.t.scope.free_bounds.base →
+      AllReplies (LegalReply pureClosures own) q →
+      declaration.Signature.into_decl_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out)
+    _ ?_ () (iter, sig, s, unsafety, partialFlag) q out rest run names packed extra wide free legal
+  intro _ ⟨iter, sig, s, unsafety, partialFlag⟩ cc ih cursor out tail run
+    names packed extra wide free legal
+  obtain ⟨⟨item, it⟩, iterRun, afterIter⟩ := bind_lift_ok run
+  rw [declaration.Signature.into_decl_loop.eq_def, iterRun, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases item with
+  | none =>
+    obtain ⟨duplicates, dupRun, afterDup⟩ := bind_lift_ok afterIter
+    dsimp only at dupRun ⊢
+    rw [dupRun, bind_ok]
+    by_cases duplicate : duplicates = true
+    · replace afterDup := (evalWith_dite_pos duplicate).symm.trans afterDup
+      obtain ⟨_, _, diagnostic, finish⟩ := bind_body_ok afterDup
+      rw [ite_eq_left duplicate, duplicate_universe_src names legal diagnostic, bind_ok]
+      exact (MBody.evalWith_lift_ok finish).1
+    · replace afterDup := (evalWith_dite_neg duplicate).symm.trans afterDup
+      obtain ⟨_, _, valid, finish⟩ := bind_body_ok afterDup
+      rw [ite_eq_right duplicate,
+        declaration.Input.valid_expr_flat_src packed extra wide free legal valid, bind_ok]
+      exact (MBody.evalWith_lift_ok finish).1
+  | some param =>
+    obtain ⟨valid, mid, validRun, finish⟩ := bind_body_ok afterIter
+    dsimp only
+    rw [declaration.Input.valid_name_src names legal validRun, bind_ok]
+    cases valid with
+    | Err _ => exact (MBody.evalWith_lift_ok finish).1
+    | Ok _ =>
+      have legalMid : AllReplies (LegalReply pureClosures own) mid := by
+        obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
+        exact allReplies_suffix legal
+      exact ih () (it, sig, s, unsafety, partialFlag) _ _ _ (MBody.evalWith_call_ok finish)
+        names packed extra wide free legalMid
 
 /-- Replay signature lowering from the backing of the arenas it reads. -/
 theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declaration.Signature}
