@@ -3194,14 +3194,13 @@ private theorem empty_isRoot_pU :
   · subst h; simp [Lvl.param]
   · simp [Ne.symm h]
 
-private theorem infer_relPi_ctx (W : World) (ps : List U32) (hU : pU ∈ ps)
+private theorem infer_relPi_ctx (W : World) (ps : List U32)
     (hNode : ∀ e, W.node e = wNodes e.val)
     (hSrcLvl : ∀ l, W.srcLevel l = wSrcLevels l.val) (hLvl : ∀ l, W.level l = wLevel l)
     (ePi : U32) (hePi : wNodes ePi.val = some (.Pi eB0 eEqPi2)) :
     let Δ := emptyCtx ps
     let σ₁ := CEnv.empty.push (.rigidVar 0 (.sort (Lvl.param pU)))
     Derives W Δ (.infer .full σ₁ ePi (.sort ((Lvl.param pU).imax ((Lvl.param pU).imax Lvl.zero.succ)))) := by
-  let _ := hU
   intro Δ σ₁
   have hEvB0 : Derives W Δ (.eval σ₁ eB0 (.rigidVar 0 (.sort (Lvl.param pU)))) :=
     .bound (hNode eB0) rfl
@@ -3235,7 +3234,7 @@ private theorem infer_relPi (W : World) (hNode : ∀ e, W.node e = wNodes e.val)
     let Δ := emptyCtx [pU]
     let σ₁ := CEnv.empty.push (.rigidVar 0 (.sort (Lvl.param pU)))
     Derives W Δ (.infer .full σ₁ ePi (.sort ((Lvl.param pU).imax ((Lvl.param pU).imax Lvl.zero.succ)))) :=
-  infer_relPi_ctx W (List.cons pU List.nil) (List.mem_singleton.mpr rfl) hNode hSrcLvl hLvl ePi hePi
+  infer_relPi_ctx W (List.cons pU List.nil) hNode hSrcLvl hLvl ePi hePi
 
 private theorem infer_eqTy :
     Derives S0n.W (emptyCtx [pU])
@@ -3608,7 +3607,7 @@ private theorem infer_quotLiftTy :
       (.inferSort (hNode eSortV) (hLvl lParamV) (fun _ => ⟨allows_mem hMemV, fun _ => .param rfl hMemV⟩))
       .whnfRefl (.sort (hNode eSortV) (hLvl lParamV) rfl) hB2 .sort hPi3 .whnfRefl
   have hPi1 : Derives S3.W Δ (.infer .full σ₁ eLiftPi1 _) :=
-    .inferPi (hNode eLiftPi1) (infer_relPi_ctx S3.W (List.cons pU (List.cons pV List.nil)) hMemU hNode hSrcLvl hLvl eRelPi rfl)
+    .inferPi (hNode eLiftPi1) (infer_relPi_ctx S3.W (List.cons pU (List.cons pV List.nil)) hNode hSrcLvl hLvl eRelPi rfl)
       .whnfRefl (.pi (hNode eRelPi) ⟨rfl, fun _ _ => rfl⟩ ⟨rfl, fun _ _ h => h⟩) hB1 (.pi hB1) hPi2 .whnfRefl
   exact .inferPi (hNode eQuotLiftTy)
     (.inferSort (hNode eSortU) (hLvl lParamU) (fun _ => ⟨allows_mem hMemU, fun _ => .param rfl hMemU⟩))
