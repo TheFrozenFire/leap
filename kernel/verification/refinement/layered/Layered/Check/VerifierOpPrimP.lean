@@ -58,7 +58,7 @@ private theorem term_apps_loop_srcP {t : term.Terms} {f : U32}
     exact ih () (tail, t', f') mid out rest (MBody.evalWith_call_ok run)
       store' (hu'.symm ▸ levels) (allReplies_suffix (cut ▸ legal))
 
-private theorem term_apps_srcP {t : term.Terms} {f : U32} {args : Slice U32}
+theorem term_apps_srcP {t : term.Terms} {f : U32} {args : Slice U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -71,7 +71,7 @@ private theorem term_apps_srcP {t : term.Terms} {f : U32} {args : Slice U32}
   rw [iter, bind_ok]
   exact term_apps_loop_srcP store levels legal run
 
-private theorem term_spine_srcP {t : term.Terms} {e : U32}
+theorem term_spine_srcP {t : term.Terms} {e : U32}
     {out : U32 × small_args.Arguments} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF t.scope) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.spine t e).eval
@@ -81,7 +81,7 @@ private theorem term_spine_srcP {t : term.Terms} {e : U32}
   unfold term.Terms.spine
   exact Leap.Host.Transfer.verified_structural.spine_src wf.packed.base wf.extra.base legal run
 
-private theorem native_bitwise_function_srcP {rows : U32 → Option env.Decl}
+theorem native_bitwise_function_srcP {rows : U32 → Option env.Decl}
     {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {op b : U32}
     {out : Option U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF t.scope) (envOK : EnvOK t ev ctx rows)
@@ -140,7 +140,7 @@ private theorem native_bitwise_function_srcP {rows : U32 → Option env.Decl}
     | Axiom | Opaque | Quot _ | Inductive _ _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ =>
       exact (body_lift_ok run).1
 
-private theorem native_fix_functional_srcP {rows : U32 → Option env.Decl}
+theorem native_fix_functional_srcP {rows : U32 → Option env.Decl}
     {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {u : U32} {over : Bool}
     {out : Option (Option U32 × U32)} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF t.scope) (envOK : EnvOK t ev ctx rows)
