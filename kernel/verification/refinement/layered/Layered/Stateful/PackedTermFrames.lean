@@ -127,6 +127,81 @@ theorem extendingBase_of_arena_growth {s s' : parse.Input} {img : alloc.sync.Arc
     exact old.prefixStrs i bound p
       (arenaCell_of_extension_read ht.strs nodes.strs (bound.trans_le old.strsLe) read)
 
+/-- Updating the declaration table preserves the terms and name storage and keeps the declaration base. -/
+theorem RepStoreCore.of_decl_update {inp inp' : parse.Input}
+    {rows : U32 → Option env.Decl} {d : env.Decl} (phys : RepStoreCore inp rows)
+    (envRows : EnvRows inp'.env (Function.update rows d.name (some d)))
+    (terms : inp'.t = inp.t) (names : inp'.env.names = inp.env.names)
+    (nameMap : inp'.env.name_map = inp.env.name_map) (nameKeys : inp'.env.name_keys = inp.env.name_keys)
+    (intern : inp'.env.name_intern = inp.env.name_intern) (declFlat : inp'.env.decls.flat = inp.env.decls.flat)
+    (compact : inp'.env.compact_name_intern = inp.env.compact_name_intern)
+    (deps : inp'.dependencies = inp.dependencies) (unleased : Unleased inp')
+    (hd : DeclHandlesIn inp.t d) (hn : DeclNamesIn (arenaLen inp.env.names) d)
+    (quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome) :
+    ArenasExtend inp inp' ∧ RepStoreCore inp' (Function.update rows d.name (some d)) ∧
+      BlockPackedFrame inp inp' := by
+  have grow : ArenasExtend inp inp' := by
+    refine ⟨terms.symm ▸ Check.TermsPrefix.refl inp.t, ⟨by rw [names], by rw [nameKeys]⟩, ?_⟩
+    rw [terms, names, nameKeys]
+    exact (ArenasExtend.refl inp).2.2
+  have packed : BlockPackedFrame inp inp' := by
+    have same := BlockPackedFrame.refl inp
+    refine ⟨terms.symm ▸ same.terms, terms.symm ▸ same.termBases, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact ⟨by rw [names], by rw [nameKeys], by rw [nameMap], by rw [intern], declFlat⟩
+    · rw [terms]; exact id
+    · unfold DisplaysUtf8
+      rw [names]
+      exact id
+    · rw [terms, names]; exact id
+    · rw [terms]; exact id
+    · intro img
+      exact extendingBase_of_arena_growth phys.terms.store.terms.store (terms.symm ▸ phys.terms.store.terms.store)
+        grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.1 grow.2.2.2.2.2
+        (by rw [terms]) (by rw [names]) declFlat
+  refine ⟨grow, {
+    envRows := envRows
+    keys := Layered.Session.NameKeysOK.congr_names phys.keys names nameMap nameKeys intern
+    terms := terms.symm ▸ phys.terms
+    termNames := by rw [terms, names]; exact phys.termNames
+    envNames := ?_
+    envHandles := ?_
+    quotValid := ?_
+    unleased := unleased
+    compactNone := compact.symm ▸ phys.compactNone
+    depsTail := deps.symm ▸ phys.depsTail
+    hintBasesUnpacked := terms.symm ▸ phys.hintBasesUnpacked
+    declMap := fun map flat => phys.declMap map (declFlat.symm.trans flat)
+    nameMap := by rw [nameMap]; exact phys.nameMap
+    nameIntern := by rw [intern]; exact phys.nameIntern
+    levelMap := by rw [terms]; exact phys.levelMap
+    }, packed⟩
+  · rw [names]
+    intro n raw hit
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact hn
+    · rw [Function.update_of_ne atNew] at hit
+      exact phys.envNames n raw hit
+  · rw [terms]
+    intro n raw hit
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact hd
+    · rw [Function.update_of_ne atNew] at hit
+      exact phys.envHandles n raw hit
+  · intro n raw str hit kind
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact quotValid str kind
+    · rw [Function.update_of_ne atNew] at hit
+      exact phys.quotValid n raw str hit kind
+
 /-- A scope-only term extension preserves the storage representation and the base image. -/
 theorem BlockPackedFrame.of_scope_growth {s : parse.Input} {sc : scope_backend.Storage}
     {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
