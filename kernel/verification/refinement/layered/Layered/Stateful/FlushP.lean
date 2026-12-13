@@ -5346,7 +5346,7 @@ theorem flush_with_order_simP
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {useNsLex : Bool}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : FlushInput s k g) (safe : SafeRowsFor s k g) (inv : Model.Inv k)
-    (handles : σ.handles = []) (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
     (run : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order s useNsLex) used rest (r, out)) :
     FlushPost s out k g r := by
   rw [Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.eq_body] at run
@@ -7865,7 +7865,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
       have hflushOrd : BodyRun (Twin.Body.Kernel.parse.Input.flush_with_order s false) uFlush qFlush (rFlush, self1) := by
         dsimp only [BodyRun] at hflushRunBody ⊢
         rwa [Twin.Body.Kernel.parse.Input.flush.eq_body] at hflushRunBody
-      have fpost := flush_with_order_simP hrep hsafe hinv rfl hflushLegal hflushOrd
+      have fpost := flush_with_order_simP hrep hsafe hinv hflushLegal hflushOrd
       cases rFlush with
       | Err err =>
         dsimp only at run3
