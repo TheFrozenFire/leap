@@ -36,7 +36,7 @@ quotient primitive is declared (`quotient_declsClosed`) and its package finished
 changes nothing. A session input is not an import root: only `Input::new_root` and `load_bootstrap_mapped_root` make
 one (`parse.rs:354-359`), whose quotient primitives are read through display names. At an idle input `declare`
 registers nothing; a declaration inside a current module view registers its names, on the module line. -/
-theorem declare_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d : declaration.Declaration}
+theorem declare_declsClosed {inp out : parse.Input} {d : declaration.Declaration}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
@@ -46,7 +46,7 @@ theorem declare_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
   obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
-  have hv := (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
+  have hv := (declare_inner_views_frame inner).1
   have hout : out = checked := by
     rcases registration with rfl | ⟨_, _, -, hin, -⟩
     · rfl
@@ -59,19 +59,19 @@ theorem declare_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d
   · cases d with
     | Axiom sig uns =>
       obtain ⟨decl, hdecl, hi⟩ := arm
-      exact install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+      exact install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
         (.inl (signature_into_decl_ok hdecl).2.2.2.1) hi
     | Definition sig val hints safety =>
       obtain ⟨-, decl, hdecl, hi⟩ := arm
-      exact install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+      exact install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
         (.inr (.inl ⟨val, hints, (signature_into_decl_ok hdecl).2.2.2.1, rfl⟩)) hi
     | Theorem sig val =>
       obtain ⟨-, decl, hdecl, hi⟩ := arm
-      exact install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+      exact install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
         (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
     | Opaque sig val uns =>
       obtain ⟨-, decl, hdecl, hi⟩ := arm
-      exact install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+      exact install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
         (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
     | Inductive block => exact absurd rfl (hnotInd block)
     | Quotient sig kind =>
@@ -93,7 +93,7 @@ theorem declare_nameMapFlat {inp out : parse.Input} {d : declaration.Declaration
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), out)) :
     out.env.name_map.flat = inp.env.name_map.flat := by
   obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
-  have hv := (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
+  have hv := (declare_inner_views_frame inner).1
   have hout : out = checked := by
     rcases registration with rfl | ⟨_, _, -, hin, -⟩
     · rfl
@@ -120,7 +120,7 @@ theorem declare_nameMapFlat {inp out : parse.Input} {d : declaration.Declaration
     | Quotient sig kind =>
       obtain ⟨kindStr, s, decl, inp1, -, -, -, hq, hf⟩ := arm
       rw [(finish_package_ok hf).2.2.1]
-      exact quotient_nameMapFlat hnt hroot hq
+      exact quotient_nameMapFlat hroot hq
     | MutualDefinitions defs safety => exact absurd rfl (hnotMut defs safety)
 
 end Layered.Check
