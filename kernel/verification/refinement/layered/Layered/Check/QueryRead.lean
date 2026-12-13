@@ -166,7 +166,7 @@ theorem QueryChecker.d {ev : env.Environment} {params : alloc.vec.Vec U32} {t : 
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final whnf pass over the checker's input world. -/
-theorem whnf_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : n.val = 0) (pass : QueryPass ev params (.Whnf e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -200,7 +200,7 @@ theorem whnf_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {row
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, -, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   have he : e.val < termLen ck.en.t.scope := by rw [ht]; exact hev
-  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hF hinv ho he hred
+  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hinv ho he hred
   have hd : ck.en.d.val = 0 := by rw [hq.d]; rfl
   refine ⟨hqp.env.trans henv, hqp.context.trans hctx, hqp.known.trans hkn, ht ▸ hqp.xN, ht ▸ hqp.xL,
     hqp.outer.store, hqp.outer.levels, hqp.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
@@ -238,7 +238,7 @@ pass's environment, context and known constants and extends its terms, which the
 invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck' : check.Checker),
@@ -269,7 +269,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
                 L.E[.nil] ⊢ w' ≡ w₂ : T) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (whnf_under_query h)
-  obtain ⟨checkCall, sound⟩ := whnf_zero_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨checkCall, sound⟩ := whnf_zero_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck', start, passes, pass.1, checkCall, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
@@ -410,7 +410,7 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final infer pass over the checker's input world. -/
-theorem infer_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : n.val = 0) (pass : QueryPass ev params (.Infer e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -445,7 +445,7 @@ theorem infer_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   intro G hok hlw hinst hE hK hNat hst _
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus0 hinf
+  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hinv ho hus0 hinf
   have hd : ck.en.d.val = 0 := by rw [hq.d]; rfl
   refine ⟨hqp.env.trans henv, hqp.context.trans hctx, hqp.known.trans hkn, ht ▸ hqp.xN, ht ▸ hqp.xL,
     hqp.outer.store, hqp.outer.levels, hqp.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
@@ -493,7 +493,7 @@ of the returned term, which is a type, and all readings of either agree. The che
 context and known constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck' : check.Checker),
@@ -526,7 +526,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
               L.E[.nil] ⊢ T ≡ T₂ : .sort u) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (infer_under_query h)
-  obtain ⟨checkCall, sound⟩ := infer_zero_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨checkCall, sound⟩ := infer_zero_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck', start, passes, pass.1, checkCall, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
@@ -577,7 +577,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final whnf pass over the checker's input world. -/
-theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (pass : QueryPass ev params (.Whnf e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -634,13 +634,13 @@ theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   -- the opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hF hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -650,7 +650,7 @@ theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U
   have hzsn : zs.length = n.val := by rw [(hob.length).2, ← (hob.length).1, hidsn]
   -- the reduct
   have hrl : r.val < termLen t1.scope := rawTermDenotes_lt hqA.outer.store.terms.store hrawA
-  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hF hqA.inv hqA.outer hrl hred
+  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hqA.inv hqA.outer hrl hred
   obtain ⟨rw0, hrw0⟩ := hqp2.outer.decodes hwl
   -- the reclosing bind
   have hloc2 : ck2.en.locals.val = zs := by rw [hlocs2]; exact hloc1
@@ -709,7 +709,7 @@ theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U
   -- the reduct reads back
   have hauth : NativeAuthorizedPersists ck2.en ck'.en := fun nn hnn => by
     rw [hqp3.env, hqp3.context]
-    exact (hF ck2.en.t ck'.en.t ck2.en.env ck2.en.context rows nn hqp2.outer.store hqp2.outer.levels
+    exact (nativeAuthorizedFrame ck2.en.t ck'.en.t ck2.en.env ck2.en.context rows nn hqp2.outer.store hqp2.outer.levels
       hqp2.outer.env hqp3.xN hqp3.xL).2 hnn
   have hWX : WorldExtends (engineWorld ck2.en) (engineWorld ck'.en) :=
     engineWorld_extends hqp3.xN hqp3.xL hqp3.env hqp3.known hauth
@@ -757,7 +757,7 @@ pass's environment, context and known constants and extends its terms, which the
 invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_under_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck2 ck' : check.Checker) (ls bs : alloc.vec.Vec U32) (r w0 : U32),
@@ -797,7 +797,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
               (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ w'.subst Ξ.letSubst : T)) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (whnf_under_query h)
-  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := whnf_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := whnf_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck1, ck2, ck', ls, bs, r, w0, start, passes, pass.1, openRun, bodies, checkCall, reclose, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
@@ -870,7 +870,7 @@ private theorem maxBound_le_of_substBlock_free (ids : List U32) :
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final infer pass over the checker's input world. -/
-theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (pass : QueryPass ev params (.Infer e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -929,13 +929,13 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   -- the opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hF hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -945,7 +945,7 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   have hzsn : zs.length = n.val := by rw [(hob.length).2, ← (hob.length).1, hidsn]
   -- the reduct
   have hrl : r.val < termLen t1.scope := rawTermDenotes_lt hqA.outer.store.terms.store hrawA
-  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hF hqA.inv hqA.outer hus0 hred
+  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hqA.inv hqA.outer hus0 hred
   obtain ⟨rw0, hrw0⟩ := hqp2.outer.decodes hwl
   -- the reclosing bind
   have hloc2 : ck2.en.locals.val = zs := by rw [hlocs2]; exact hloc1
@@ -1011,7 +1011,7 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   -- the inferred type reads back
   have hauth : NativeAuthorizedPersists ck2.en ck'.en := fun nn hnn => by
     rw [hqp3.env, hqp3.context]
-    exact (hF ck2.en.t ck'.en.t ck2.en.env ck2.en.context rows nn hqp2.outer.store hqp2.outer.levels
+    exact (nativeAuthorizedFrame ck2.en.t ck'.en.t ck2.en.env ck2.en.context rows nn hqp2.outer.store hqp2.outer.levels
       hqp2.outer.env hqp3.xN hqp3.xL).2 hnn
   have hWX : WorldExtends (engineWorld ck2.en) (engineWorld ck'.en) :=
     engineWorld_extends hqp3.xN hqp3.xL hqp3.env hqp3.known hauth
@@ -1063,7 +1063,7 @@ telescope as a type of a reading of the peeled body. The checker keeps the pass'
 constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_under_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck2 ck' : check.Checker) (ls bs : alloc.vec.Vec U32) (r w0 : U32),
@@ -1106,7 +1106,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
               (L.E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst : T.subst Ξ.letSubst)) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (infer_under_query h)
-  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := infer_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := infer_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck1, ck2, ck', ls, bs, r, w0, start, passes, pass.1, openRun, bodies, checkCall, reclose, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, Δfin, semantics⟩ :=
