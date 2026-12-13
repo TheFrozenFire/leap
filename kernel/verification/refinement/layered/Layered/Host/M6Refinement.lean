@@ -15,29 +15,27 @@ import LeapRefinement.Host.ReadsCores
 /-!
 # Multi-process host refinement (`Layered.Host.M6Refinement`)
 
-Top-down Layer (B) refinement spine for the multi-process M6 call surface (`stateful-layer-m6.md` §8):
-connects `RunsM6 b relied tr` directly to `SimpleHost.RunsM6Of pureM6Program relied tr`
+Layer (B) refinement for the multi-process M6 call surface (`stateful-layer-m6.md` §8):
+connects `RunsM6 b relied tr` to `SimpleHost.RunsM6Of pureM6Program relied tr`
 (`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `kernel_sound_dag`).
 
-Proved here:
+Components:
 - Public-state, argument, writeback, leave-state, and caller-drop bridge (`HostStateM6.toSimple`,
-  `HostObsM6.apply_afterCallerOps`, `m6ArgsAt_toSimple`, `m6LeaveState_toSimple`).
+  `hostObsM6_apply_afterCallerOps`, `m6ArgsAt_toSimple`, `m6LeaveState_toSimple`).
 - Coarse M6 entry bodies (`m6CoarseBody`), `SameHistories` across all 13 `CallM6` arms
   (`m6Entry_sameHistories`), non-file and no-draw read-site bounds (`m6CoarseBody_nonFile`,
   `m6CoarseBody_noTarget_noDraw`, `writeBootstrap_coarseSites`, `writeBootstrap_noAtomicUpdate`),
   and the `write_bootstrap` quiescence guard (`writeBootstrap_ok_quiescent`).
-- Replayed `ConcurrentRuntimeM6` states, activation history, realized coarse cursor, and
-  `FineRowOK` (`m6CoarseCursor`, `m6Cursor_fineRowOK`).
-- Full `SimpleStepsM6` trace fold (`execToConcurrentM6_runsOf_of_steps`), the unrelied/error
-  `writeBootstrap` step (`SimpleStepM6.writeBootstrapUnrelied`), stateless reply rules
-  (`fineOp_replyOK_stateless`), and the per-call cursor walk (`execToConcurrentM6_simpleStep`).
-
-Open Layer (B) obligations called directly by the spine:
-- `m6_pagesGet_replyOK` (§8.1 page-cache read rule at the actual log prefix, including suspended workers);
-- `m6_writeBootstrap_relied_replies` (§4.1 relied `writeBootstrap` file-step & publication rule);
-- `m6_writeBootstrap_noDraws`, `m6_fineDraws_cursorFor`, `m6_callDraws_fresh` (M6 checkpoint draws);
-- `m6_catchWorker_replyOK` (M6 `catch_worker` unwinding rule);
-- `m6_coarseEntry_handlesBalanced`, `m6_pool_step_replyOK` (M6 worker pool handle balance & reply rules).
+- Replayed `ConcurrentRuntimeM6` states, activation history, realized coarse cursor, `FineRowOK`,
+  mutex-cell monotonicity (`m6Handle_cells_ne`), and live-handle provenance (`M6LiveHandle`,
+  `m6CheckersRun_replyOK`).
+- Trace fold (`execToConcurrentM6_runsOf_of_steps`), unrelied/error `writeBootstrap` step
+  (`SimpleStepM6.writeBootstrapUnrelied`), stateless reply rules (`fineOp_replyOK_stateless`),
+  and the per-call lockstep cursor walk (`execToConcurrentM6_simpleStep`).
+- Open obligations called directly by the walk: `m6_pagesGet_replyOK` (§8.1),
+  `m6_writeBootstrap_relied_replies` (§4.1), `m6_writeBootstrap_noDraws`,
+  `m6_fineDraws_cursorFor`, `m6_callDraws_fresh`, `m6_catchWorker_replyOK`,
+  `m6_coarseEntry_handlesBalanced`, and `m6_handleWait_replyOK`.
 -/
 
 set_option autoImplicit false
@@ -735,22 +733,160 @@ private theorem m6StepsTo_expand_op_done {σ τ : Signature} {α : Type} {b : Bo
   refine h1.trans (.step ?_ (.refl _ _))
   unfold Body.step; simp [Body.expand, hdone, pureCore]
 
-/-! ### 6. Open M6 Layer (B) obligations called directly by the spine -/
+/-! ### 6. Live worker-handle provenance (`M6LiveHandle`) and `.checkersRun` -/
 
-/-- **M6 §8.1 consumer seam** (`stateful-layer-m6.md` §8.1): at any realized `.pagesGet k` step
-along a live activation `owner` (public call, worker thread, or catch closure) at log prefix
+/-- The mutex cell counter never decreases along a `ConcurrentRuntimeM6` replay. -/
+theorem m6MutexNext_mono (σ : ConcurrentRuntimeM6) {i j : Nat} (hij : i ≤ j) (hj : j ≤ σ.log.length) :
+    (m6States σ i).cells.stdMutexes.nextId ≤ (m6States σ j).cells.stdMutexes.nextId := by
+  induction j, hij using Nat.le_induction with
+  | base => exact Nat.le_refl _
+  | succ j _ ih =>
+    obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := (m6States_step σ (j := j) (by omega)).cells
+    exact Nat.le_trans (ih (by omega)) (cellEffect_mutexNext_le heff)
+
+private theorem cellStep_mutexNew_handle {A : ABI} {p : Nat} {atom : AtomicExecution p}
+    {pos : Nat} {s t : CellState p} {act : Activation p}
+    {a : Arg (.mutexNew .handle)} {m : Reply (.mutexNew .handle)} {tk : Nat}
+    (h : CellStep (A := A) atom pos s ⟨act, .returnSite ⟨.mutexNew .handle, a, m, tk⟩⟩ t) :
+    m.cell = s.stdMutexes.nextId ∧ t.stdMutexes.nextId = s.stdMutexes.nextId + 1 := by
+  obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := h
+  obtain ⟨tls, -, hse⟩ := heff
+  unfold SiteEffect at hse
+  obtain ⟨hm, ht, -⟩ := hse
+  refine ⟨by rw [hm], ?_⟩
+  have := congrArg (fun c : CellState p => c.stdMutexes.nextId) ht
+  simpa [StdMutexState.alloc, StdMutexState.set] using this
+
+/-- Two pool handles created at different log positions in `σ` hold distinct mutex cells. -/
+theorem m6Handle_cells_ne (σ : ConcurrentRuntimeM6) {i j : Nat} (hij : i < j)
+    {act₁ act₂ : Activation σ.p} {a₁ a₂ : Arg (.mutexNew .handle)}
+    {m₁ m₂ : Reply (.mutexNew .handle)} {tk₁ tk₂ : Nat}
+    (h₁ : σ.log[i]? = some ⟨act₁, .returnSite ⟨.mutexNew .handle, a₁, m₁, tk₁⟩⟩)
+    (h₂ : σ.log[j]? = some ⟨act₂, .returnSite ⟨.mutexNew .handle, a₂, m₂, tk₂⟩⟩) :
+    m₁.cell ≠ m₂.cell := by
+  obtain ⟨hi, hl₁⟩ := List.getElem?_eq_some_iff.mp h₁
+  obtain ⟨hjl, hl₂⟩ := List.getElem?_eq_some_iff.mp h₂
+  have s₁ := (m6States_step σ hi).cells
+  rw [hl₁] at s₁
+  have s₂ := (m6States_step σ hjl).cells
+  rw [hl₂] at s₂
+  obtain ⟨c₁, n₁⟩ := cellStep_mutexNew_handle s₁
+  obtain ⟨c₂, -⟩ := cellStep_mutexNew_handle s₂
+  have mono := m6MutexNext_mono σ (show i + 1 ≤ j by omega) (by omega)
+  omega
+
+/-- Provenance witness for a live worker handle `(h, work)` created by `owner`'s `.checkersRun`
+inside `(m6CoarseBody c0 a0).expand Twin.fineOp`. -/
+structure M6LiveHandle (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (c0 : CallM6) (a0 : ArgsM6 c0)
+    (h : WorkHandle) (work : parse.Work) where
+  channelPos : Nat
+  mutexPos : Nat
+  channelPos_lt_mutexPos : channelPos < mutexPos
+  mutexPos_lt_log : mutexPos < σ.log.length
+  resultTx : std.sync.mpsc.Sender WorkerValue
+  resultRx : std.sync.mpsc.Receiver WorkerValue
+  channelTicket : Nat
+  mutexTicket : Nat
+  log_channelNew :
+    σ.log[channelPos]'(by omega) =
+      ⟨owner, .returnSite ⟨.channelNew .result, (), (resultTx, resultRx), channelTicket⟩⟩
+  log_mutexNew :
+    σ.log[mutexPos]'mutexPos_lt_log =
+      ⟨owner, .returnSite ⟨.mutexNew .handle, resultRx, h, mutexTicket⟩⟩
+  checkers : parse.checkers.Checkers
+  cont : PureSite.Reply .checkersRun → (m6CoarseBody c0 a0).Frame
+  stepsTo_checkersRun : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step
+    (.caller (m6CoarseBody c0 a0).entry)
+    (cursorFor owner (σ.log.take channelPos))
+    (.inOp .checkersRun (checkers, work) cont (Twin.fineOp .checkersRun (checkers, work)).entry) List.nil
+
+/-- Construct an `M6LiveHandle` witness and advance `p_cur` at a `.checkersRun` returning `.Ok h`. -/
+theorem m6CheckersRun_liveHandle (σ : ConcurrentRuntimeM6)
+    {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ σ.log.length)
+    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {c : parse.checkers.Checkers} {work : parse.Work}
+    {res : PureSite.Reply .checkersRun → (m6CoarseBody c0 a0).Frame}
+    (hsteps_cur : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step
+      (.caller (m6CoarseBody c0 a0).entry)
+      (cursorFor owner (σ.log.take p_cur))
+      (.inOp .checkersRun (c, work) res (Twin.fineOp .checkersRun (c, work)).entry) List.nil)
+    {q mid : Cursor Generated.signature} {h : WorkHandle}
+    (hrun : (Twin.fineOp .checkersRun (c, work)).eval (Twin.fineOp .checkersRun (c, work)).entry q = .ok (.Ok h, mid))
+    (hcur : cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_cur) ++ q) :
+    ∃ (p_next : Nat) (lh : M6LiveHandle σ owner c0 a0 h work),
+      p_cur ≤ lh.mutexPos ∧ lh.mutexPos < p_next ∧ p_next ≤ j ∧
+      cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_next) ++ mid := by
+  obtain ⟨tx, rx, t_ch, q1, startRes, q2, rfl, hstart, hcases⟩ := checkersRun_fine hrun
+  rcases hcases with ⟨_, _, hcontra, _⟩ | ⟨rfl, h', t_mx, rfl, hh⟩
+  · cases hcontra
+  cases hh
+  obtain ⟨p_ch, hpch_ge, hpch_lt, hlog_ch, hcur_ch, hrem_ch⟩ := cursorFor_split_head owner σ.log hpj hj hcur
+  obtain ⟨pre_st, hq1_eq, -⟩ := Body.eval_truncate _ hstart
+  rw [hq1_eq] at hrem_ch
+  obtain ⟨p_st, hpst_ge, hpst_le, -, hrem_st⟩ := cursorFor_advance owner σ.log pre_st (by omega) hj hrem_ch
+  obtain ⟨p_mx, hpmx_ge, hpmx_lt, hlog_mx, -, hrem_mx⟩ := cursorFor_split_head owner σ.log hpst_le hj hrem_st
+  refine ⟨p_mx + 1,
+    ⟨p_ch, p_mx, by omega, by omega, tx, rx, t_ch, t_mx, hlog_ch, hlog_mx, c, res, by rw [hcur_ch]; exact hsteps_cur⟩,
+    show p_cur ≤ p_mx by omega, Nat.lt_succ_self p_mx, by omega, hrem_mx⟩
+
+/-- M6 `(B)` at `.checkersRun`: `ReplyOK.runOk` (handle freshness via `m6Handle_cells_ne`) and `ReplyOK.runErr`. -/
+theorem m6CheckersRun_replyOK (σ : ConcurrentRuntimeM6)
+    {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ σ.log.length)
+    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {c : parse.checkers.Checkers} {work : parse.Work}
+    {res : PureSite.Reply .checkersRun → (m6CoarseBody c0 a0).Frame}
+    (hsteps_cur : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step
+      (.caller (m6CoarseBody c0 a0).entry)
+      (cursorFor owner (σ.log.take p_cur))
+      (.inOp .checkersRun (c, work) res (Twin.fineOp .checkersRun (c, work)).entry) List.nil)
+    {q mid : Cursor Generated.signature} {ret : PureSite.Reply .checkersRun}
+    (hrun : (Twin.fineOp .checkersRun (c, work)).eval (Twin.fineOp .checkersRun (c, work)).entry q = .ok (ret, mid))
+    (hcur : cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_cur) ++ q)
+    (own : Option InputId) (s : ReplyState)
+    (hlives : ∀ hw ∈ s.handles, ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) (tk : Nat) :
+    match ret with
+    | .Ok h =>
+        ∃ (p_next : Nat) (lh : M6LiveHandle σ owner c0 a0 h work),
+          p_cur ≤ p_next ∧ p_next ≤ j ∧ lh.mutexPos < p_next ∧
+          cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_next) ++ mid ∧
+          ReplyOK pureM6Program.closures own s ⟨.checkersRun, (c, work), .Ok h, tk⟩
+            { s with handles := (h, work) :: s.handles }
+    | .Err e =>
+        ∃ p_next, p_cur ≤ p_next ∧ p_next ≤ j ∧
+          cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_next) ++ mid ∧
+          ReplyOK pureM6Program.closures own s ⟨.checkersRun, (c, work), .Err e, tk⟩ s := by
+  cases ret with
+  | Err e =>
+    obtain ⟨pre, hq_eq, -⟩ := Body.eval_truncate _ hrun
+    rw [hq_eq] at hcur
+    obtain ⟨p_next, h1, h2, -, hrem⟩ := cursorFor_advance owner σ.log pre hpj hj hcur
+    exact ⟨p_next, h1, h2, hrem, .runErr⟩
+  | Ok h =>
+    obtain ⟨p_next, lh, hpmx_ge, hpmx_lt, hpnext_le, hrem⟩ :=
+      m6CheckersRun_liveHandle σ hpj hj hsteps_cur hrun hcur
+    have hfresh : ∀ hw ∈ s.handles, hw.1 ≠ h := by
+      intro hw hhw_mem hhw_eq
+      obtain ⟨lh', hlh'_lt⟩ := hlives hw hhw_mem
+      have hne := m6Handle_cells_ne σ (show lh'.mutexPos < lh.mutexPos by omega)
+        (by rw [List.getElem?_eq_getElem lh'.mutexPos_lt_log]; exact congrArg some lh'.log_mutexNew)
+        (by rw [List.getElem?_eq_getElem lh.mutexPos_lt_log]; exact congrArg some lh.log_mutexNew)
+      exact hne (by rw [hhw_eq])
+    exact ⟨p_next, lh, by omega, hpnext_le, hpmx_lt, hrem, .runOk hfresh⟩
+
+/-! ### 7. Open M6 Layer (B) obligations called directly by the spine -/
+
+/-- M6 §8.1 page-cache reply rule (`stateful-layer-m6.md` §8.1): at any realized `.pagesGet k` step
+along a returning M6 ABI activation `owner` running `m6CoarseBody c0 a0` at log prefix
 `σ.log.take p_start .. σ.log.take p_end` (including any suspended workers in the concurrent prefix),
 the returned value satisfies `ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s`. -/
 theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end j : Nat}
     (hle : p_start ≤ p_end) (hp : p_end ≤ j) (hj : j < σ.log.length)
-    {owner : Activation σ.p} {e : Entry m6ABI}
-    (hact : ∃ anc f u drops, ⟨owner, anc, e, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
-    {E : EntryCode e} (hcode : σ.code e = E)
-    {b : Body pureSignature E.Output} {k : PageRecordKind}
-    {arg : PureSite.Arg (.pagesGet k)} {res : PureSite.Reply (.pagesGet k) → b.Frame}
+    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
+    {k : PageRecordKind}
+    {arg : PureSite.Arg (.pagesGet k)} {res : PureSite.Reply (.pagesGet k) → (m6CoarseBody c0 a0).Frame}
     {reply : PureSite.Reply (.pagesGet k)} {tk : Nat} {pre_op : Cursor Generated.signature}
-    (hsame : Body.SameHistories E.body (b.expand Twin.fineOp))
-    (hexp : StepsTo (b.expand Twin.fineOp).step (.caller b.entry)
+    (hexp : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step (.caller (m6CoarseBody c0 a0).entry)
       (cursorFor owner (σ.log.take p_start))
       (.inOp (.pagesGet k) arg res (Twin.fineOp (.pagesGet k) arg).entry) List.nil)
     (hcur : cursorFor owner (σ.log.take p_end) = cursorFor owner (σ.log.take p_start) ++ pre_op)
@@ -760,9 +896,9 @@ theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end j : Nat}
   sorry
 
 /-- M6 §4.1 relied `writeBootstrap` publication (`stateful-layer-m6.md` §4.1):
-given `StagingUnmodifiedM6` and `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call,
-its realized coarse cursor obeys `SimpleReplies` from `⟨draws, [], none, none⟩` to a state whose
-`published = some (bytes.map u8OfUInt8)` (`= ev.published`). -/
+given the coarse evaluation `hcs`, fine realization `hreal`, site bound `hsites`, and
+`RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
+`SimpleReplies` from `⟨draws, [], none, none⟩` to a state with `published = some (bytes.map u8OfUInt8)`. -/
 theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
     {owner : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
     {iid : InputId} {path : String} {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
@@ -772,6 +908,9 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
     {cs : Cursor pureSignature} (draws : Draws)
     (hsplit : σ.log = prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ ::
       (inner ++ ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later))
+    (hcs : (m6CoarseBody (.writeBootstrap iid path secs tc) args).eval
+      (m6CoarseBody (.writeBootstrap iid path secs tc) args).entry cs =
+      .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
     (hreal : RealizedBy Twin.fineOp
       (cursorFor owner (σ.log.take (prior.length + 1 + inner.length))) cs List.nil)
     (hsites : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs)
@@ -840,64 +979,62 @@ theorem m6_coarseEntry_handlesBalanced (c : CallM6) (a : ArgsM6 c)
   | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
   | _ => sorry
 
-/-- M6 counterpart of `Run.checkersRun_replyOK` and `Run.handleWait_replyOK`
-(`Host/SessionPoolBody.lean`): a realized `.checkersRun` or `.handleWait` step along a handle-balanced
-M6 entry satisfies `ReplyOK` updating only `handles` from `hs` to `hs'`. -/
-theorem m6_pool_step_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end j : Nat}
-    (hle : p_start ≤ p_end) (hp : p_end ≤ j) (hj : j < σ.log.length)
+/-- M6 counterpart of `Run.handleWait_replyOK` (`Host/SessionPoolBody.lean`): both `waitOk` and
+`waitLost` at a realized `.handleWait` step whose handle `(h, work)` carries an `M6LiveHandle`
+registered strictly before `p_cur`. -/
+theorem m6_handleWait_replyOK (σ : ConcurrentRuntimeM6) {p_cur j : Nat}
+    (hpj : p_cur ≤ j) (hj : j < σ.log.length)
     {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
-    {key : PureSite} (hkey : key = .checkersRun ∨ key = .handleWait)
-    {arg : PureSite.Arg key} {reply : PureSite.Reply key} {tk : Nat}
-    {res : PureSite.Reply key → (m6CoarseBody c0 a0).Frame}
-    {pre_op : Cursor Generated.signature}
-    (hexp : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step (.caller (m6CoarseBody c0 a0).entry)
-      (cursorFor owner (σ.log.take p_start))
-      (.inOp key arg res (Twin.fineOp key arg).entry) List.nil)
-    (hcur : cursorFor owner (σ.log.take p_end) = cursorFor owner (σ.log.take p_start) ++ pre_op)
-    (hrun : (Twin.fineOp key arg).eval (Twin.fineOp key arg).entry pre_op = .ok (reply, List.nil))
-    {hs hs' : List (WorkHandle × parse.Work)}
-    (hps : PoolStep hs ⟨key, arg, reply, tk⟩ hs')
-    (own : Option InputId) (base : Draws) :
-    ReplyOK pureM6Program.closures own ⟨base, hs, none, none⟩ ⟨key, arg, reply, tk⟩
-      ⟨base, hs', none, none⟩ := by
+    {h : WorkHandle} {work : parse.Work}
+    (lh : M6LiveHandle σ owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
+    {q mid : Cursor Generated.signature} {ret : PureSite.Reply .handleWait}
+    (hrun : (Twin.fineOp .handleWait h).eval (Twin.fineOp .handleWait h).entry q = .ok (ret, mid))
+    (hcur : cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_cur) ++ q)
+    (own : Option InputId) {s : ReplyState} {hs' : List (WorkHandle × parse.Work)}
+    (hperm : List.Perm s.handles ((h, work) :: hs')) (tk : Nat) :
+    ReplyOK pureM6Program.closures own s ⟨.handleWait, h, ret, tk⟩ { s with handles := hs' } := by
   sorry
 
-/-! ### 7. Per-step non-draw dispatch and cursor walk (100% proved from §§1–6) -/
+/-! ### 8. Per-step non-draw dispatch and cursor walk -/
 
 /-- One non-draw, non-file coarse reply along a non-`writeBootstrap` M6 entry satisfies `ReplyOK`,
-advancing the log prefix `p_cur → p_next` and the pool-handle list `hs → hs'`. -/
+advancing the log prefix `p_cur → p_next`, the pool-handle list `hs → hs'`, and the live-handle
+provenance invariant. -/
 private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj : p_cur ≤ j)
     (hj : j < σ.log.length) {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {key : PureSite} (hne : key ≠ .nextCheckpoint) (hsite : m6NonFileSite key = true)
     {arg : PureSite.Arg key} {reply : PureSite.Reply key} {tk : Nat}
     {res : PureSite.Reply key → (m6CoarseBody c0 a0).Frame}
-    {pre_op mid : Cursor Generated.signature}
+    {q mid : Cursor Generated.signature}
     (hexp : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step (.caller (m6CoarseBody c0 a0).entry)
       (cursorFor owner (σ.log.take p_cur))
       (.inOp key arg res (Twin.fineOp key arg).entry) List.nil)
-    (hrun : (Twin.fineOp key arg).eval (Twin.fineOp key arg).entry pre_op = .ok (reply, List.nil))
-    (hcur : cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_cur) ++ (pre_op ++ mid))
+    (hrun : (Twin.fineOp key arg).eval (Twin.fineOp key arg).entry q = .ok (reply, mid))
+    (hcur : cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_cur) ++ q)
     {hs hs' : List (WorkHandle × parse.Work)}
     (hps : PoolStep hs ⟨key, arg, reply, tk⟩ hs')
+    (hlives : ∀ hw ∈ hs, ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur)
     (own : Option InputId) :
     ∃ p_next, p_cur ≤ p_next ∧ p_next ≤ j ∧
       cursorFor owner (σ.log.take j) = cursorFor owner (σ.log.take p_next) ++ mid ∧
+      (∀ hw ∈ hs', ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_next) ∧
       ∀ base, ReplyOK pureM6Program.closures own ⟨base, hs, none, none⟩ ⟨key, arg, reply, tk⟩
         ⟨base, hs', none, none⟩ := by
-  obtain ⟨p_next, h1, h2, -, hrem⟩ := cursorFor_advance owner σ.log pre_op hpj (Nat.le_of_lt hj) hcur
-  have hcur_next : cursorFor owner (σ.log.take p_next) = cursorFor owner (σ.log.take p_cur) ++ pre_op := by
-    have hEq : cursorFor owner (σ.log.take p_next) ++ mid =
+  obtain ⟨pre_op, hq_eq, hrun_pre⟩ := Body.eval_truncate _ hrun
+  obtain ⟨p_adv, h1, h2, -, hrem_adv⟩ :=
+    cursorFor_advance owner σ.log pre_op hpj (Nat.le_of_lt hj) (hq_eq ▸ hcur)
+  have hcur_adv : cursorFor owner (σ.log.take p_adv) = cursorFor owner (σ.log.take p_cur) ++ pre_op := by
+    have hEq : cursorFor owner (σ.log.take p_adv) ++ mid =
         (cursorFor owner (σ.log.take p_cur) ++ pre_op) ++ mid := by
-      rw [← hrem, hcur, List.append_assoc]
+      rw [← hrem_adv, hcur, hq_eq, List.append_assoc]
     exact List.append_cancel_right hEq
   have hpre_ok : AllReplies FineRowOK pre_op := by
     have hall := m6Cursor_fineRowOK σ (Nat.le_of_lt hj) owner
-    rw [hcur] at hall
+    rw [hcur, hq_eq] at hall
     intro r hr
     exact hall r (List.mem_append_right _ (List.mem_append_left _ hr))
-  refine ⟨p_next, h1, h2, hrem, fun base => ?_⟩
   cases hks : keepsReplyState key with
   | true =>
     have hhs : hs' = hs := by
@@ -907,7 +1044,11 @@ private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj :
       | wait _ => cases hks
       | other _ => rfl
     subst hs'
-    exact fineOp_replyOK_stateless pureM6Program.closures own hks hrun hpre_ok ⟨base, hs, none, none⟩ tk
+    refine ⟨p_adv, h1, h2, hrem_adv, ?_, fun base =>
+      fineOp_replyOK_stateless pureM6Program.closures own hks hrun_pre hpre_ok ⟨base, hs, none, none⟩ tk⟩
+    intro hw hhw
+    obtain ⟨lh, hlt⟩ := hlives hw hhw
+    exact ⟨lh, by omega⟩
   | false =>
     cases key with
     | nextCheckpoint => exact absurd rfl hne
@@ -917,16 +1058,60 @@ private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj :
     | pagesGet rk =>
       have hhs : hs' = hs := by cases hps; rfl
       subst hs'
-      exact m6_pagesGet_replyOK σ h1 h2 hj habi (σ.pinned.abi c0 a0) (m6Entry_sameHistories c0 a0)
-        hexp hcur_next hrun own ⟨base, hs, none, none⟩
+      refine ⟨p_adv, h1, h2, hrem_adv, ?_, fun base =>
+        m6_pagesGet_replyOK σ h1 h2 hj habi hexp hcur_adv hrun_pre own ⟨base, hs, none, none⟩⟩
+      intro hw hhw
+      obtain ⟨lh, hlt⟩ := hlives hw hhw
+      exact ⟨lh, by omega⟩
     | catchWorker ck =>
       have hhs : hs' = hs := by cases hps; rfl
       subst hs'
-      exact m6_catchWorker_replyOK σ h1 h2 hj hcur_next hrun own ⟨base, hs, none, none⟩
+      refine ⟨p_adv, h1, h2, hrem_adv, ?_, fun base =>
+        m6_catchWorker_replyOK σ h1 h2 hj hcur_adv hrun_pre own ⟨base, hs, none, none⟩⟩
+      intro hw hhw
+      obtain ⟨lh, hlt⟩ := hlives hw hhw
+      exact ⟨lh, by omega⟩
     | checkersRun =>
-      exact m6_pool_step_replyOK σ h1 h2 hj habi (Or.inl rfl) hexp hcur_next hrun hps own base
+      obtain ⟨c_ch, work⟩ := arg
+      have hcr := m6CheckersRun_replyOK σ hpj (Nat.le_of_lt hj) hexp hrun hcur own ⟨[], hs, none, none⟩ hlives tk
+      cases reply with
+      | Ok h =>
+        obtain ⟨p_next, lh, hp1, hp2, hpmx_lt, hrem, hrok⟩ := hcr
+        have hhs : hs' = (h, work) :: hs := by
+          cases hps with
+          | runOk => rfl
+          | other hnp => simp [noPoolSite] at hnp
+        subst hhs
+        have hfresh : ∀ p ∈ hs, p.1 ≠ h := by
+          cases hrok with
+          | runOk hf => exact hf
+        refine ⟨p_next, hp1, hp2, hrem, ?_, fun base => .runOk hfresh⟩
+        intro hw hhw
+        rcases List.mem_cons.mp hhw with rfl | htail
+        · exact ⟨lh, hpmx_lt⟩
+        · obtain ⟨lh', hlt'⟩ := hlives hw htail
+          exact ⟨lh', by omega⟩
+      | Err e =>
+        obtain ⟨p_next, hp1, hp2, hrem, -⟩ := hcr
+        have hhs : hs' = hs := by
+          cases hps with
+          | runErr => rfl
+          | other hnp => simp [noPoolSite] at hnp
+        subst hhs
+        refine ⟨p_next, hp1, hp2, hrem, ?_, fun base => .runErr⟩
+        intro hw hhw
+        obtain ⟨lh', hlt'⟩ := hlives hw hhw
+        exact ⟨lh', by omega⟩
     | handleWait =>
-      exact m6_pool_step_replyOK σ h1 h2 hj habi (Or.inr rfl) hexp hcur_next hrun hps own base
+      cases hps with
+      | other hnp => simp [noPoolSite] at hnp
+      | wait hperm =>
+        obtain ⟨lh, hlh_lt⟩ := hlives _ (hperm.symm.subset List.mem_cons_self)
+        refine ⟨p_adv, h1, h2, hrem_adv, ?_, fun base =>
+          m6_handleWait_replyOK σ hpj hj habi lh hlh_lt hrun hcur own hperm tk⟩
+        intro hw hhw
+        obtain ⟨lh', hlt'⟩ := hlives hw (hperm.symm.subset (List.mem_cons_of_mem _ hhw))
+        exact ⟨lh', by omega⟩
     | _ => simp [keepsReplyState] at hks
 
 /-- Cursor walk for non-`writeBootstrap` calls with no target input (hence no `.nextCheckpoint` reads). -/
@@ -944,7 +1129,8 @@ private theorem m6SimpleReplies_of_noTarget (σ : ConcurrentRuntimeM6) {j : Nat}
     (hcoarse : StepsTo (m6CoarseBody c0 a0).step f cs f_end List.nil)
     (hexp : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step (.caller (m6CoarseBody c0 a0).entry)
       (cursorFor owner (σ.log.take p_cur)) (.caller f) List.nil)
-    {hs : List (WorkHandle × parse.Work)} (hpool : PoolSteps hs cs List.nil) :
+    {hs : List (WorkHandle × parse.Work)} (hpool : PoolSteps hs cs List.nil)
+    (hlives : ∀ hw ∈ hs, ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) :
     SimpleReplies pureM6Program.closures none ⟨base, hs, none, none⟩ cs ⟨base, List.nil, none, none⟩ := by
   generalize hrest : (List.nil : Cursor Generated.signature) = rest at hreal
   induction hreal generalizing p_cur f hs with
@@ -965,9 +1151,9 @@ private theorem m6SimpleReplies_of_noTarget (σ : ConcurrentRuntimeM6) {j : Nat}
       unfold Body.step; simp [Body.expand, hread, pureCore]
     cases hpool with
     | @cons _ hs₁ _ _ _ hps hpool_tail =>
-      obtain ⟨p_next, h1, h2, hrem, hrok⟩ :=
+      obtain ⟨p_next, _, h2, hrem, hlives_next, hrok⟩ :=
         m6NonDraw_step σ hpj hj habi (hnodraw _ List.mem_cons_self) (hsites _ List.mem_cons_self)
-          hexp_inOp hrun_pre (hq_eq ▸ hcur) hps none
+          hexp_inOp run hcur hps hlives none
       have hcur_next : cursorFor owner (σ.log.take p_next) = cursorFor owner (σ.log.take p_cur) ++ pre_op := by
         have hEq : cursorFor owner (σ.log.take p_next) ++ mid =
             (cursorFor owner (σ.log.take p_cur) ++ pre_op) ++ mid := by
@@ -981,7 +1167,7 @@ private theorem m6SimpleReplies_of_noTarget (σ : ConcurrentRuntimeM6) {j : Nat}
       exact .cons (hrok base)
         (ih (fun y hy => hsites y (List.mem_cons_of_mem _ hy))
           (fun y hy => hnodraw y (List.mem_cons_of_mem _ hy))
-          h2 hrem hcoarse_next hexp_next hpool_tail rfl)
+          h2 hrem hcoarse_next hexp_next hpool_tail hlives_next rfl)
 
 /-- Cursor walk for non-`writeBootstrap` calls targeting input `iid` (tracking draws and pool handles). -/
 private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
@@ -998,7 +1184,8 @@ private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (h
     (hcoarse : StepsTo (m6CoarseBody c0 a0).step f cs f_end List.nil)
     (hexp : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step (.caller (m6CoarseBody c0 a0).entry)
       (cursorFor owner (σ.log.take p_cur)) (.caller f) List.nil)
-    {hs : List (WorkHandle × parse.Work)} (hpool : PoolSteps hs cs List.nil) :
+    {hs : List (WorkHandle × parse.Work)} (hpool : PoolSteps hs cs List.nil)
+    (hlives : ∀ hw ∈ hs, ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) :
     SimpleReplies pureM6Program.closures (some iid) ⟨base, hs, none, none⟩ cs
       ⟨draws.reverse ++ base, List.nil, none, none⟩ := by
   generalize hrest : (List.nil : Cursor Generated.signature) = rest at hreal
@@ -1042,13 +1229,17 @@ private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (h
           | other _ => rfl
         subst hs₁
         obtain ⟨ans, t', rfl, rfl⟩ := nextCheckpoint_fine run
-        obtain ⟨p_next, _, h2, -, hrem⟩ := cursorFor_advance owner σ.log pre_op hpj (Nat.le_of_lt hj) (hq_eq ▸ hcur)
+        obtain ⟨p_next, h1, h2, -, hrem⟩ := cursorFor_advance owner σ.log pre_op hpj (Nat.le_of_lt hj) (hq_eq ▸ hcur)
+        have hlives_next : ∀ hw ∈ hs, ∃ lh : M6LiveHandle σ owner c0 a0 hw.1 hw.2, lh.mutexPos < p_next := by
+          intro hw hhw
+          obtain ⟨lh, hlt⟩ := hlives hw hhw
+          exact ⟨lh, by omega⟩
         cases hans : replyDraw ans with
         | none =>
           have hfd' : fineDraws iid mid = draws := by simpa [fineDraws, hans] using hfd
           refine .cons (by simpa [hans] using ReplyOK.drawNone)
             (ih (fun y hy => hsites y (List.mem_cons_of_mem _ hy)) base hfd' hfresh h2 hrem
-              hcoarse_next (hexp_step hrem) hpool_tail rfl)
+              hcoarse_next (hexp_step hrem) hpool_tail hlives_next rfl)
         | some o' =>
           have hfd_cons : (iid, (⟨o'.toBitVec⟩ : U64)) :: fineDraws iid mid = draws := by
             simpa [fineDraws, hans] using hfd
@@ -1067,18 +1258,18 @@ private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (h
             ReplyOK.drawSome rfl h0
           have htail := ih (fun y hy => hsites y (List.mem_cons_of_mem _ hy))
             ((iid, (⟨o'.toBitVec⟩ : U64)) :: base) rfl hfresh_tail h2 hrem hcoarse_next
-            (hexp_step hrem) hpool_tail rfl
+            (hexp_step hrem) hpool_tail hlives_next rfl
           rw [← hfd_cons, List.reverse_cons, List.append_assoc, List.singleton_append]
           exact .cons (by simpa [hans] using hstep) htail
       · have hfd' : fineDraws iid mid = draws := (fineOp_preserves_fineDraws hk run iid).symm.trans hfd
-        obtain ⟨p_next, _, h2, hrem, hrok⟩ :=
+        obtain ⟨p_next, _, h2, hrem, hlives_next, hrok⟩ :=
           m6NonDraw_step σ hpj hj habi hk (hsites _ List.mem_cons_self)
-            hexp_inOp hrun_pre (hq_eq ▸ hcur) hps (some iid)
+            hexp_inOp run hcur hps hlives (some iid)
         exact .cons (hrok base)
           (ih (fun y hy => hsites y (List.mem_cons_of_mem _ hy)) base hfd' hfresh h2 hrem
-            hcoarse_next (hexp_step hrem) hpool_tail rfl)
+            hcoarse_next (hexp_step hrem) hpool_tail hlives_next rfl)
 
-/-! ### 8. Per-event M6 simple step and top-level `runsM6_to_simpleHost` -/
+/-! ### 9. Per-event M6 simple step and top-level `runsM6_to_simpleHost` -/
 
 /-- Every event `pref[k]` of `ExecToConcurrentM6 b relied pref σ` is a `SimpleStepM6` of `pureM6Program`. -/
 theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop}
@@ -1138,7 +1329,7 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
           (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc)).eval_consumed hcs
         rw [List.append_nil] at hpre_r_eq; subst hpre_r_eq; exact hpre_r
       obtain ⟨staged', hreplies⟩ :=
-        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hreal hsites hrenTrue
+        m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hsites hrenTrue
       exact SimpleStepM6.intro (argsM6ToSimple _ args) cs (writebackM6ToSimple _ args _ out)
         staged' (some (bytes.map u8OfUInt8)) hargs hpure hreplies (fun _ => rfl) hleave
     · have hcase : ¬ relied k ∨ (⟨.writeBootstrap iid path secs tc, ret⟩ : EventM6).published = none := by
@@ -1186,6 +1377,8 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
         (.caller (m6CoarseBody ev.call args).entry) List.nil := by
       simp only [List.take_zero, cursorFor, List.filterMap_nil]
       exact .refl _ _
+    have hlives0 : ∀ hw ∈ (List.nil : List (WorkHandle × parse.Work)),
+        ∃ lh : M6LiveHandle σ owner ev.call args hw.1 hw.2, lh.mutexPos < 0 := fun _ h => by cases h
     have hpubNone : (⟨ev.call, ev.ret⟩ : EventM6).published = none := by
       have : ∀ (c : CallM6) (ret : CallReturnM6 c),
           (∀ iid path secs tc, c ≠ .writeBootstrap iid path secs tc) →
@@ -1208,11 +1401,11 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
         obtain ⟨pre_d, hpre_d_eq, hpre_d⟩ := (m6CoarseBody_noTarget_noDraw ev.call args hti).eval_consumed hcs
         rw [List.append_nil] at hpre_d_eq; subst hpre_d_eq; exact hpre_d
       exact m6SimpleReplies_of_noTarget σ hj habi hreal hsites hnodraw (m6DrawsBefore σ k)
-        (Nat.zero_le j) hcur0 hcoarse hexp0 hpool
+        (Nat.zero_le j) hcur0 hcoarse hexp0 hpool hlives0
     | some iid =>
       have hfd := m6_fineDraws_cursorFor σ hj hl hti
       refine m6SimpleReplies_of_draws σ hj habi hreal hsites (m6DrawsBefore σ k) hfd ?_
-        (Nat.zero_le j) hcur0 hcoarse hexp0 hpool
+        (Nat.zero_le j) hcur0 hcoarse hexp0 hpool hlives0
       intro m o hm
       exact m6_callDraws_fresh σ hj hjk.symm hl hti hm
 
