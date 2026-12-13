@@ -623,6 +623,50 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
       refine ⟨same.symm ▸ rep_string_flag _ hrep ready admitted mono, ht, henv, fun hr _ => ?_⟩
       exact accepted hr
 
+/-- `check_string_literals` mutates at most `s.string_package` (flipping `false → true` only when
+the string literal package is admitted in `s.env`), leaving all other fields of `s` unchanged, and
+on `.Ok ()` ensuring any string literal in `e` implies `s'.string_package = true`. -/
+theorem check_string_literals_flag {s s' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env) (terms : TermStoreOK s.t.u.levels s.t.scope)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : s.string_package = true → StringPackageAdmitted s)
+    (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+    (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+    (s'.string_package = true → StringPackageAdmitted s) ∧
+    (s.string_package = true → s'.string_package = true) ∧
+    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+      s'.string_package = true) := by
+  unfold parse.Input.check_string_literals at hcall
+  by_cases hs : s.string_package = true
+  · simp only [hs, ↓reduceIte] at hcall
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨rfl, cached, admitted, fun _ => hs, fun _ _ => hs⟩
+  · simp only [ite_eq_right hs, lift, bind_ok] at hcall
+    obtain ⟨seen, hseen, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨out, hout, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨same, ready, adm, mono, accepted⟩ :=
+      check_string_walk s tables cached admitted _ _ _ hout
+    cases out with
+    | inl input =>
+      simp only [litOut] at same ready adm mono
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      refine ⟨same, ready, adm, mono, fun _ hasStr => ?_⟩
+      have empty : ∀ x, ¬ SetMem seen x := by
+        simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+          std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
+        unwind hseen
+        all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+      obtain ⟨F, _, pending, closed⟩ := check_string_walk_clean terms _ _ hout
+        (fun x hx => absurd hx (empty x))
+      exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
+    | inr result =>
+      obtain ⟨verdict, input⟩ := result
+      simp only [litOut] at same ready adm mono
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨same, ready, adm, mono, fun hr _ => accepted hr⟩
+
 end
 
 /-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
