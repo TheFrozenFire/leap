@@ -10,6 +10,8 @@ Twin-to-source rollback and active-view entry transfers and the simulation proof
 
 namespace Layered.Stateful
 
+open ModuleRollbackProof (basePages rollbackModel)
+
 section
 
 set_option autoImplicit false
@@ -2367,14 +2369,6 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     (fun fm hfm => (hp.nameMapFlat.flatOK fm (hNameMapFlat1 ▸ hfm)).1)
     hjOut hmkOut hCloExtOut hCloOKOut hIdleOut hlocFlat1 hq hrun2
 
-def rollbackModelLocal (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark) : Model.KM :=
-  { k with
-    entries := k.entries.take mk.len
-    marks := ms
-    artifacts := k.artifactsAt mk.artLen
-    failed := false
-    view := mk.view
-    masked := mk.masked }
 
 private theorem repMFailed_rekind_marks {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mks : List Model.Mark}
@@ -2464,39 +2458,37 @@ private theorem repMFailed_rekind_marks {s : parse.Input} {k : Model.KM} {g : Re
   exact ⟨hrep.failed, hrep.packed, hrep.effectiveForward, hrep.routingBounds, hmarks, hrep.caches,
     hrep.localFlatNone⟩
 
-def basePagesLocal {T : Type} (b : storage.Base T) : Option (storage.page_cache.Pages T) :=
-  b.flat.bind (·.pages)
 
 theorem basePagesMatch_congr {T : Type} {b b' : storage.Base T}
-    {img : Option (alloc.sync.Arc flat.Image)} (pages : basePagesLocal b' = basePagesLocal b)
+    {img : Option (alloc.sync.Arc flat.Image)} (pages : basePages b' = basePages b)
     (prior : ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → img = some pg.cache.image) :
     ∀ fl, b'.flat = some fl → ∀ pg, fl.pages = some pg → img = some pg.cache.image := by
   intro fl flatAt pg pageAt
-  have found : basePagesLocal b = some pg := pages ▸ (by simp [basePagesLocal, flatAt, pageAt])
+  have found : basePages b = some pg := pages ▸ (by simp [basePages, flatAt, pageAt])
   cases backing : b.flat with
-  | none => simp [basePagesLocal, backing] at found
-  | some original => exact prior original backing pg (by simpa [basePagesLocal, backing] using found)
+  | none => simp [basePages, backing] at found
+  | some original => exact prior original backing pg (by simpa [basePages, backing] using found)
 
 private theorem truncateBasePages_local {T : Type} {b b' : storage.Base T} {n : Usize}
-    (call : b.truncate n = .ok b') : basePagesLocal b' = basePagesLocal b := by
+    (call : b.truncate n = .ok b') : basePages b' = basePages b := by
   unfold storage.Base.truncate at call
   cases h : b.flat <;> simp only [h, lift, bind_ok] at call
-  · obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call; simp [basePagesLocal, h]
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call; simp [basePages, h]
   · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call; simp [basePagesLocal, h]
+    cases Result.ok_injective call; simp [basePages, h]
 
 private theorem splitBasePages_local {T : Type} {b b' : storage.Base T} {v : alloc.vec.Vec T} {n : Usize}
-    (call : b.split_off n = .ok (v, b')) : basePagesLocal b' = basePagesLocal b := by
+    (call : b.split_off n = .ok (v, b')) : basePages b' = basePages b := by
   unfold storage.Base.split_off at call
   cases h : b.flat <;> simp only [h, lift, bind_ok] at call
-  · obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call; simp [basePagesLocal, h]
+  · obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call; simp [basePages, h]
   · obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call; simp [basePagesLocal, h]
+    cases Result.ok_injective call; simp [basePages, h]
 
 theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verified_arena.Arena T}
     (wf : ArenaWF a) {flag : Bool} (call : a.freeze = .ok (flag, a')) :
-    basePagesLocal a'.base = basePagesLocal a.base := by
+    basePages a'.base = basePages a.base := by
   unfold verified_arena.Arena.freeze at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
@@ -2509,15 +2501,15 @@ theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verified_arena
   obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
-  change basePagesLocal (back next) = basePagesLocal a.base
+  change basePages (back next) = basePages a.base
   rw [restore]
   have shape := (base_append wf.bounded append).2.2
   split at shape
-  · rename_i h; simp [basePagesLocal, h, shape.1]
-  · rename_i h; obtain ⟨_, _, made, _⟩ := shape; simp [basePagesLocal, h, made]
+  · rename_i h; simp [basePages, h, shape.1]
+  · rename_i h; obtain ⟨_, _, made, _⟩ := shape; simp [basePages, h, made]
 
 theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
-    {flag : Bool} (call : a.truncate n = .ok (flag, a')) : basePagesLocal a'.base = basePagesLocal a.base := by
+    {flag : Bool} (call : a.truncate n = .ok (flag, a')) : basePages a'.base = basePages a.base := by
   unfold verified_arena.Arena.truncate at call
   simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at call
   split at call
@@ -2540,7 +2532,7 @@ theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena T} {n :
 
 theorem arenaDrainPages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
     {removed : Option (alloc.vec.Vec T)} (call : a.drain_from n = .ok (removed, a')) :
-    basePagesLocal a'.base = basePagesLocal a.base := by
+    basePages a'.base = basePages a.base := by
   unfold verified_arena.Arena.drain_from at call
   simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at call
   split at call
@@ -2570,14 +2562,14 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
   obtain ⟨⟨tf, hfz, hrw⟩, henv, _⟩ := rollback_fields hcall
   have hfzPhys := (terms_freeze_phys_frame hp.terms.phys hp.termNames hfz).1
   -- Term freeze pages
-  have htfPages : basePagesLocal tf.scope.packed.base = basePagesLocal s.t.scope.packed.base ∧
-      basePagesLocal tf.scope.extra.base = basePagesLocal s.t.scope.extra.base ∧
-      basePagesLocal tf.scope.level_args.base = basePagesLocal s.t.scope.level_args.base ∧
-      basePagesLocal tf.scope.wide_masks.base = basePagesLocal s.t.scope.wide_masks.base ∧
-      basePagesLocal tf.scope.nats.base = basePagesLocal s.t.scope.nats.base ∧
-      basePagesLocal tf.scope.strs.base = basePagesLocal s.t.scope.strs.base ∧
-      basePagesLocal tf.scope.free_bounds.base = basePagesLocal s.t.scope.free_bounds.base ∧
-      basePagesLocal tf.u.levels.base = basePagesLocal s.t.u.levels.base := by
+  have htfPages : basePages tf.scope.packed.base = basePages s.t.scope.packed.base ∧
+      basePages tf.scope.extra.base = basePages s.t.scope.extra.base ∧
+      basePages tf.scope.level_args.base = basePages s.t.scope.level_args.base ∧
+      basePages tf.scope.wide_masks.base = basePages s.t.scope.wide_masks.base ∧
+      basePages tf.scope.nats.base = basePages s.t.scope.nats.base ∧
+      basePages tf.scope.strs.base = basePages s.t.scope.strs.base ∧
+      basePages tf.scope.free_bounds.base = basePages s.t.scope.free_bounds.base ∧
+      basePages tf.u.levels.base = basePages s.t.u.levels.base := by
     have hfz0 := hfz
     unfold term.Terms.freeze at hfz0
     obtain ⟨⟨flag, sc⟩, storage, hfz0⟩ := bind_eq_ok hfz0
@@ -2603,14 +2595,14 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective storage)
     obtain ⟨⟨fb, ft, ftb, rfl⟩, _, afterFlush⟩ := flush_free_tail_spec hp.terms.phys.store.terms flush
     have flushBase := (flush_free_tail_backing flush).2.1
-    have packedPages : basePagesLocal packed.base = basePagesLocal s.t.scope.packed.base :=
+    have packedPages : basePages packed.base = basePages s.t.scope.packed.base :=
       arenaFreezePages_local wf.packed freezePacked
-    have aux : basePagesLocal extra.base = basePagesLocal s.t.scope.extra.base ∧
-        basePagesLocal args.base = basePagesLocal s.t.scope.level_args.base ∧
-        basePagesLocal masks.base = basePagesLocal s.t.scope.wide_masks.base ∧
-        basePagesLocal nats.base = basePagesLocal s.t.scope.nats.base ∧
-        basePagesLocal strs.base = basePagesLocal s.t.scope.strs.base ∧
-        basePagesLocal bounds.base = basePagesLocal s.t.scope.free_bounds.base := by
+    have aux : basePages extra.base = basePages s.t.scope.extra.base ∧
+        basePages args.base = basePages s.t.scope.level_args.base ∧
+        basePages masks.base = basePages s.t.scope.wide_masks.base ∧
+        basePages nats.base = basePages s.t.scope.nats.base ∧
+        basePages strs.base = basePages s.t.scope.strs.base ∧
+        basePages bounds.base = basePages s.t.scope.free_bounds.base := by
       unwind rest
       all_goals
         first
@@ -2621,17 +2613,17 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
              arenaFreezePages_local wf.wide_masks (by assumption),
              arenaFreezePages_local wf.nats (by assumption),
              arenaFreezePages_local wf.strs (by assumption),
-             (arenaFreezePages_local afterFlush.store.free_bounds (by assumption)).trans (congrArg basePagesLocal flushBase)⟩)
+             (arenaFreezePages_local afterFlush.store.free_bounds (by assumption)).trans (congrArg basePages flushBase)⟩)
     exact ⟨packedPages, aux.1, aux.2.1, aux.2.2.1, aux.2.2.2.1, aux.2.2.2.2.1, aux.2.2.2.2.2, levelPages⟩
   -- Term rewind pages
-  have hrwPages : basePagesLocal out.t.scope.packed.base = basePagesLocal tf.scope.packed.base ∧
-      basePagesLocal out.t.scope.extra.base = basePagesLocal tf.scope.extra.base ∧
-      basePagesLocal out.t.scope.level_args.base = basePagesLocal tf.scope.level_args.base ∧
-      basePagesLocal out.t.scope.wide_masks.base = basePagesLocal tf.scope.wide_masks.base ∧
-      basePagesLocal out.t.scope.nats.base = basePagesLocal tf.scope.nats.base ∧
-      basePagesLocal out.t.scope.strs.base = basePagesLocal tf.scope.strs.base ∧
-      basePagesLocal out.t.scope.free_bounds.base = basePagesLocal tf.scope.free_bounds.base ∧
-      basePagesLocal out.t.u.levels.base = basePagesLocal tf.u.levels.base := by
+  have hrwPages : basePages out.t.scope.packed.base = basePages tf.scope.packed.base ∧
+      basePages out.t.scope.extra.base = basePages tf.scope.extra.base ∧
+      basePages out.t.scope.level_args.base = basePages tf.scope.level_args.base ∧
+      basePages out.t.scope.wide_masks.base = basePages tf.scope.wide_masks.base ∧
+      basePages out.t.scope.nats.base = basePages tf.scope.nats.base ∧
+      basePages out.t.scope.strs.base = basePages tf.scope.strs.base ∧
+      basePages out.t.scope.free_bounds.base = basePages tf.scope.free_bounds.base ∧
+      basePages out.t.u.levels.base = basePages tf.u.levels.base := by
     have hrw0 := hrw
     unfold term.Terms.rewind at hrw0
     obtain ⟨mid, nodeCall, hrw0⟩ := bind_eq_ok hrw0
@@ -2652,7 +2644,7 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
     cases Result.ok_injective levelCall
     unfold verified_level_store.rewind at rewound
     obtain ⟨⟨removed, a'⟩, drained, rewound⟩ := bind_eq_ok rewound
-    have levelPages : basePagesLocal a.base = basePagesLocal tf.u.levels.base := by
+    have levelPages : basePages a.base = basePages tf.u.levels.base := by
       cases removed with
       | none => cases Result.ok_injective rewound; exact arenaDrainPages_local drained
       | some _ => obtain ⟨_, _, rewound⟩ := bind_eq_ok rewound; cases Result.ok_injective rewound; exact arenaDrainPages_local drained
@@ -2660,8 +2652,8 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
       arenaTruncatePages_local masks, arenaTruncatePages_local nats, arenaTruncatePages_local strs,
       arenaTruncatePages_local bounds, levelPages⟩
   -- Env rollback pages
-  have henvPages : basePagesLocal out.env.names.base = basePagesLocal s.env.names.base ∧
-      basePagesLocal out.env.name_keys.base = basePagesLocal s.env.name_keys.base := by
+  have henvPages : basePages out.env.names.base = basePages s.env.names.base ∧
+      basePages out.env.name_keys.base = basePages s.env.name_keys.base := by
     have he := henv
     unfold env.Environment.rollback_transaction at he
     iterate 11 obtain ⟨_, _, he⟩ := bind_eq_ok he
@@ -2943,7 +2935,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
     (hctrNew : ∀ m ∈ srest, m.cp.owner.val ≤ ctrNew)
     (hcall : parse.transaction.Input.rollback s sm.cp = .ok (.Ok (), out)) :
     ∃ rows',
-      RepM out (rollbackModelLocal k mk ms) ⟨rows', srest⟩ ctrNew ∧
+      RepM out (rollbackModel k mk ms) ⟨rows', srest⟩ ctrNew ∧
       ArenasExtend sm.inpC out ∧ ArenasExtend out sm.inpC ∧
       out.root_view = s.root_view := by
   have hpm : RepPacked s rows ∧ RepMarksM s k ⟨rows, sm :: srest⟩ ctr := by
@@ -2955,7 +2947,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
   obtain ⟨k', g', hok, _⟩ := rollback_repM_sim (blake3 := blake3) hrep hinv
     (fun _ => ⟨mk, ms, sm, srest, hkm, rfl, hkind, rfl⟩) hcall
   obtain ⟨hstep, hrepOut⟩ := hok rfl
-  have hkEq : k' = rollbackModelLocal k mk ms := by
+  have hkEq : k' = rollbackModel k mk ms := by
     cases hstep with
     | rollback hm' _ =>
       rw [hkm] at hm'; cases hm'; rfl
@@ -2987,19 +2979,19 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
     exact (List.pairwise_cons.mp hdesc).1 _ (List.mem_map_of_mem hn)
   have hmkArtLe : mk.artLen ≤ k.artifacts.length :=
     hm.model.markArtBounds mk (by rw [hkm]; exact List.mem_cons_self)
-  have hmarksModel : RepMarksModelM (rollbackModelLocal k mk ms) ⟨g'.rows, srest⟩ :=
+  have hmarksModel : RepMarksModelM (rollbackModel k mk ms) ⟨g'.rows, srest⟩ :=
     { lenEq := hlenMs
       markBounds := fun n hn => by
         have hle := horder n hn
         have hmkle := hm.model.markBounds mk (by rw [hkm]; exact List.mem_cons_self)
-        simp only [rollbackModelLocal, List.length_take]; omega
+        simp only [rollbackModel, List.length_take]; omega
       markDesc := by
         have hd := hm.model.markDesc
         simp only [hkm, List.map_cons] at hd
         exact (List.pairwise_cons.mp hd).2
       markArtBounds := fun n hn => by
         have hle := horderArt n hn
-        simp only [rollbackModelLocal, Model.KM.artifactsAt_length hmkArtLe]
+        simp only [rollbackModel, Model.KM.artifactsAt_length hmkArtLe]
         exact hle
       markArtDesc := by
         have hd := hm.model.markArtDesc
@@ -3010,20 +3002,20 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
         have h0 := hm.model.markIdentity (i + 1) hi'
         have hmsI : i < ms.length := hlenMs ▸ hi
         have hle0 := horder (ms[i]'hmsI) (List.getElem_mem hmsI)
-        simpa [rollbackModelLocal, Model.KM.toK, hkm, List.map_take, List.take_take, Nat.min_eq_left hle0] using h0
+        simpa [rollbackModel, Model.KM.toK, hkm, List.map_take, List.take_take, Nat.min_eq_left hle0] using h0
       markChecked := fun i hi => by
         have hi' : i + 1 < (sm :: srest).length := Nat.succ_lt_succ hi
         have h0 := hm.model.markChecked (i + 1) hi'
         have hmsI : i < ms.length := hlenMs ▸ hi
         have hle0 := horder (ms[i]'hmsI) (List.getElem_mem hmsI)
-        simpa [rollbackModelLocal, hkm, List.take_take, Nat.min_eq_left hle0] using h0 }
+        simpa [rollbackModel, hkm, List.take_take, Nat.min_eq_left hle0] using h0 }
   have htermBase : out.t.scope.base_len = s.t.scope.base_len :=
     (terms_rewind_backing hrw).1.trans (by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, len, _⟩ := terms_freeze_backing hfz; exact len)
   have htermHints : out.t.scope.hints.packed = s.t.scope.hints.packed :=
     (terms_rewind_backing hrw).2.1.trans (by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hints, _⟩ := terms_freeze_backing hfz; exact hints)
-  have hmarksNew : RepMarksM out (rollbackModelLocal k mk ms) ⟨g'.rows, srest⟩ ctrNew :=
+  have hmarksNew : RepMarksM out (rollbackModel k mk ms) ⟨g'.rows, srest⟩ ctrNew :=
     { mark := fun i m hget => by
         have h0 := hm.mark (i + 1) m hget
         have hidx : (sm :: srest).length - 1 - (i + 1) = srest.length - 1 - i := by simp; omega
@@ -3138,12 +3130,12 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
         have htake : (k.entries.take mk.len).take mk0.len = k.entries.take mk0.len := by
           rw [List.take_take, Nat.min_eq_left hle0]
         have hrv0 := h0.2
-        have hArtEq : (rollbackModelLocal k mk ms).artifactsAt mk0.artLen = k.artifactsAt mk0.artLen := by
-          simpa only [rollbackModelLocal, Model.KM.artifactsAt] using hartDrop
-        simp only [rollbackModelLocal, htake]
+        have hArtEq : (rollbackModel k mk ms).artifactsAt mk0.artLen = k.artifactsAt mk0.artLen := by
+          simpa only [rollbackModel, Model.KM.artifactsAt] using hartDrop
+        simp only [rollbackModel, htake]
         change RepViews m.inpC { k with
             entries := k.entries.take mk0.len
-            artifacts := (rollbackModelLocal k mk ms).artifactsAt mk0.artLen
+            artifacts := (rollbackModel k mk ms).artifactsAt mk0.artLen
             marks := ms
             failed := false
             view := mk0.view
@@ -3152,7 +3144,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
         exact { hrv0 with rootEq := hrv0.rootEq }
       rootView := fun i m mk0 hm0 hmk0 hsome =>
         hrv.trans (hm.rootView (i + 1) m mk0 hm0 (by rw [hkm]; exact hmk0) hsome) }
-  have hrepFinal : RepM out (rollbackModelLocal k mk ms) ⟨g'.rows, srest⟩ ctrNew :=
+  have hrepFinal : RepM out (rollbackModel k mk ms) ⟨g'.rows, srest⟩ ctrNew :=
     ⟨hrepOut.notFailed, hrepOut.packed, hrepOut.partialShape, hrepOut.live, hrepOut.views,
      hmarksNew,
      ⟨hrepOut.caches.cached, hrepOut.caches.packageHolder, hrepOut.caches.baseHolder,
@@ -7595,7 +7587,7 @@ private theorem rollback_module_artifact_body_packed_src
       .rollback hkm hmInK
     exact Model.KM.inv_step hinv hstep
   obtain ⟨rows2, hrep2, hExt2, _, _⟩ := rollback_session_exact (blake3 := fun _ => default)
-    (by simp only [rollbackModelLocal, Bool.false_eq_true, ↓reduceIte]; exact hrep1)
+    (by simp only [rollbackModel, Bool.false_eq_true, ↓reduceIte]; exact hrep1)
     hinv1 rfl hmOutK hIdleOut
     (fun m hm => hrep.marks.owners.2 m (by rw [hgm]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm)))
     (hsmOutCp ▸ hrb2Src)
@@ -7610,7 +7602,7 @@ private theorem rollback_module_artifact_body_packed_src
   have hmInArtLe : mIn.artLen ≤ k.artifacts.length :=
     hrep.marks.model.markArtBounds mIn (by rw [hkm]; exact List.mem_cons_self)
   have hkEq :
-      rollbackModelLocal (rollbackModelLocal k mIn (mOut :: ms)) mOut ms =
+      rollbackModel (rollbackModel k mIn (mOut :: ms)) mOut ms =
       { k with
         entries := k.entries.take mOut.len
         marks := ms
@@ -7619,9 +7611,9 @@ private theorem rollback_module_artifact_body_packed_src
         view := mOut.view
         masked := mOut.masked } := by
     have hdrop := Model.KM.artifactsAt_drop_of_le hmInArtLe hmArtLe
-    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, Model.KM.mk.injEq, true_and, and_true]
+    simp only [rollbackModel, List.take_take, Nat.min_eq_left hmLe, Model.KM.mk.injEq, true_and, and_true]
     simpa only [Model.KM.artifactsAt] using hdrop
-  change RepM s' (rollbackModelLocal (rollbackModelLocal k mIn (mOut :: ms)) mOut ms) { rows := rows2, marks := srest } ctr at hrep2
+  change RepM s' (rollbackModel (rollbackModel k mIn (mOut :: ms)) mOut ms) { rows := rows2, marks := srest } ctr at hrep2
   rw [hkEq] at hrep2
   exact ⟨rfl, hExt2, rows2, hrep2⟩
 
@@ -7923,7 +7915,7 @@ theorem begin_module_artifact_sim
                     obtain ⟨_, he, ha, hn, hr0, hv, hm⟩ := hk2Marks
                     simp only [Model.KM.mk.injEq, he, ha, hn, hr0, hv, hm, hkf0, true_and, and_true]
                     exact ⟨List.take_of_length_le (by simp), by simp⟩
-                  unfold rollbackModelLocal at hrep3
+                  unfold rollbackModel at hrep3
                   rw [hk3Eq] at hrep3
                   exact ⟨k.flushed, ⟨rows3, g.marks⟩, ctr, Nat.le_refl _, Layered.Sim.ArenasExtend.trans hExtSmOut hExt3,
                     (fun _ h => by cases h),

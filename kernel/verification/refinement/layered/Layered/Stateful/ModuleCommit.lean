@@ -13,6 +13,8 @@ encoding + publishing a module artifact (`commit_module_artifact`) (`stateful-la
 
 namespace Layered.Stateful
 
+open ModuleRollbackProof (basePages rollbackModel)
+
 section
 
 set_option autoImplicit false
@@ -1868,9 +1870,8 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
   copyRoutesDistinct : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) → c ≠ disp
 
 /-- Shared physical close proof for `commit_artifact_checkpoint` closing an active non-root
-module view: derives `RepViewsPrePublish` and `InnerCommitPostExtra` on the closed view without
-requiring `installed_blocks`, `viewMatch`, active root tether, or `KM.Inv`. Consumed by both the
-writer (`repViewsPrePublish_commit_close`) and the importer (`ModuleOpenImport`). -/
+module view. It derives `RepViewsPrePublish` and `InnerCommitPostExtra` on the closed view.
+The writer and importer both use this proof to reconstruct the view state before artifact publication. -/
 theorem repViewsPrePublish_commit_close_core
     {sFl sOut : parse.Input} {kFl : Model.KM} {M : Model.ModuleArg}
     {v : Model.View} {mOut : Model.Mark} {ms : List Model.Mark}
@@ -3155,27 +3156,27 @@ private theorem rollback_prepublish_outer
     (rows := g'.rows) (mk := { mOut with kind := .session }) (ms := ms)
     (by simp only [kDummy, ↓reduceIte]; cases g'; cases hgMarks; exact hrepDummy)
     hinvDummy rfl rfl hsmOutIdle hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
-  have hkOutEq : rollbackModelLocal kDummy { mOut with kind := .session } ms = kBase := by
+  have hkOutEq : rollbackModel kDummy { mOut with kind := .session } ms = kBase := by
     have hdrop := Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen (Nat.le_refl _)
-    simp only [rollbackModelLocal, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
+    simp only [rollbackModel, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
     simpa only [Model.KM.artifactsAt] using hdrop
   rw [hkOutEq] at hrepOut
   exact ⟨rfl, ⟨rowsF, srest.map EnterViewProof.clearMarkDeps⟩, rfl, hrepOut⟩
 
-/-! ### Section 7D: Theorem 2 (`commit_module_inner_for_encode_sim_strong` & `commit_module_inner_for_encode_sim_guarded`) -/
+/-! ### Section 7D: Inner module commit and freeze frames -/
 
 private theorem terms_freeze_basePages_local {t tf : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hphys : TermsPhysOK t) (hnames : TermNamesIn t names)
     (hfz : term.Terms.freeze t = .ok tf) :
-    basePagesLocal tf.scope.packed.base = basePagesLocal t.scope.packed.base ∧
-    basePagesLocal tf.scope.extra.base = basePagesLocal t.scope.extra.base ∧
-    basePagesLocal tf.scope.level_args.base = basePagesLocal t.scope.level_args.base ∧
-    basePagesLocal tf.scope.wide_masks.base = basePagesLocal t.scope.wide_masks.base ∧
-    basePagesLocal tf.scope.nats.base = basePagesLocal t.scope.nats.base ∧
-    basePagesLocal tf.scope.strs.base = basePagesLocal t.scope.strs.base ∧
-    basePagesLocal tf.scope.free_bounds.base = basePagesLocal t.scope.free_bounds.base ∧
-    basePagesLocal tf.u.levels.base = basePagesLocal t.u.levels.base := by
+    basePages tf.scope.packed.base = basePages t.scope.packed.base ∧
+    basePages tf.scope.extra.base = basePages t.scope.extra.base ∧
+    basePages tf.scope.level_args.base = basePages t.scope.level_args.base ∧
+    basePages tf.scope.wide_masks.base = basePages t.scope.wide_masks.base ∧
+    basePages tf.scope.nats.base = basePages t.scope.nats.base ∧
+    basePages tf.scope.strs.base = basePages t.scope.strs.base ∧
+    basePages tf.scope.free_bounds.base = basePages t.scope.free_bounds.base ∧
+    basePages tf.u.levels.base = basePages t.u.levels.base := by
   have hfz0 := hfz
   unfold term.Terms.freeze at hfz0
   obtain ⟨⟨b, sc⟩, scCall, hfz0⟩ := bind_eq_ok hfz0
@@ -3185,7 +3186,7 @@ private theorem terms_freeze_basePages_local {t tf : term.Terms}
   rw [htEq]
   have hbTrue : b = true := massert_ok hassert
   subst hbTrue
-  have levelPages : basePagesLocal u.levels.base = basePagesLocal t.u.levels.base := by
+  have levelPages : basePages u.levels.base = basePages t.u.levels.base := by
     unfold term.Universes.freeze at uCall
     obtain ⟨⟨b0, l0⟩, hl0, uCall⟩ := bind_eq_ok uCall
     obtain ⟨_, _, uCall⟩ := bind_eq_ok uCall
@@ -3217,12 +3218,12 @@ private theorem terms_freeze_basePages_local {t tf : term.Terms}
         have flushBase := (Layered.Stateful.flush_free_tail_backing hflush).2.1
         have wf := hphys.store.terms.store
         have packedPages := arenaFreezePages_local wf.packed hp
-        have aux : basePagesLocal extra.base = basePagesLocal t.scope.extra.base ∧
-            basePagesLocal args.base = basePagesLocal t.scope.level_args.base ∧
-            basePagesLocal masks.base = basePagesLocal t.scope.wide_masks.base ∧
-            basePagesLocal nats.base = basePagesLocal t.scope.nats.base ∧
-            basePagesLocal strs.base = basePagesLocal t.scope.strs.base ∧
-            basePagesLocal bounds.base = basePagesLocal t.scope.free_bounds.base := by
+        have aux : basePages extra.base = basePages t.scope.extra.base ∧
+            basePages args.base = basePages t.scope.level_args.base ∧
+            basePages masks.base = basePages t.scope.wide_masks.base ∧
+            basePages nats.base = basePages t.scope.nats.base ∧
+            basePages strs.base = basePages t.scope.strs.base ∧
+            basePages bounds.base = basePages t.scope.free_bounds.base := by
           unwind rest
           all_goals
             first
@@ -3233,19 +3234,19 @@ private theorem terms_freeze_basePages_local {t tf : term.Terms}
                  arenaFreezePages_local wf.wide_masks (by assumption),
                  arenaFreezePages_local wf.nats (by assumption),
                  arenaFreezePages_local wf.strs (by assumption),
-                 (arenaFreezePages_local afterFlush.store.free_bounds (by assumption)).trans (congrArg basePagesLocal flushBase)⟩)
+                 (arenaFreezePages_local afterFlush.store.free_bounds (by assumption)).trans (congrArg basePages flushBase)⟩)
         exact ⟨packedPages, aux.1, aux.2.1, aux.2.2.1, aux.2.2.2.1, aux.2.2.2.2.1, aux.2.2.2.2.2, levelPages⟩
 
 private theorem terms_rewind_basePages_local {tf tout : term.Terms} {cp : term.TermsCheckpoint}
     (hfzPhys : TermsPhysOK tf) (hrw : term.Terms.rewind tf cp = .ok tout) :
-    basePagesLocal tout.scope.packed.base = basePagesLocal tf.scope.packed.base ∧
-    basePagesLocal tout.scope.extra.base = basePagesLocal tf.scope.extra.base ∧
-    basePagesLocal tout.scope.level_args.base = basePagesLocal tf.scope.level_args.base ∧
-    basePagesLocal tout.scope.wide_masks.base = basePagesLocal tf.scope.wide_masks.base ∧
-    basePagesLocal tout.scope.nats.base = basePagesLocal tf.scope.nats.base ∧
-    basePagesLocal tout.scope.strs.base = basePagesLocal tf.scope.strs.base ∧
-    basePagesLocal tout.scope.free_bounds.base = basePagesLocal tf.scope.free_bounds.base ∧
-    basePagesLocal tout.u.levels.base = basePagesLocal tf.u.levels.base := by
+    basePages tout.scope.packed.base = basePages tf.scope.packed.base ∧
+    basePages tout.scope.extra.base = basePages tf.scope.extra.base ∧
+    basePages tout.scope.level_args.base = basePages tf.scope.level_args.base ∧
+    basePages tout.scope.wide_masks.base = basePages tf.scope.wide_masks.base ∧
+    basePages tout.scope.nats.base = basePages tf.scope.nats.base ∧
+    basePages tout.scope.strs.base = basePages tf.scope.strs.base ∧
+    basePages tout.scope.free_bounds.base = basePages tf.scope.free_bounds.base ∧
+    basePages tout.u.levels.base = basePages tf.u.levels.base := by
   have hrw0 := hrw
   unfold term.Terms.rewind at hrw0
   obtain ⟨mid, nodeCall, hrw0⟩ := bind_eq_ok hrw0
@@ -3266,7 +3267,7 @@ private theorem terms_rewind_basePages_local {tf tout : term.Terms} {cp : term.T
   cases Result.ok_injective levelCall
   unfold verified_level_store.rewind at rewound
   obtain ⟨⟨removed, a'⟩, drained, rewound⟩ := bind_eq_ok rewound
-  have levelPages : basePagesLocal a.base = basePagesLocal tf.u.levels.base := by
+  have levelPages : basePages a.base = basePages tf.u.levels.base := by
     cases removed with
     | none => cases Result.ok_injective rewound; exact arenaDrainPages_local drained
     | some _ => obtain ⟨_, _, rewound⟩ := bind_eq_ok rewound; cases Result.ok_injective rewound; exact arenaDrainPages_local drained
@@ -3277,8 +3278,8 @@ private theorem terms_rewind_basePages_local {tf tout : term.Terms} {cp : term.T
 private theorem env_rollback_basePages_local {e eout : env.Environment} {nmLen : Usize}
     (hwNm : ArenaWF e.names) (hwNk : ArenaWF e.name_keys)
     (henv : env.Environment.rollback_transaction e nmLen = .ok eout) :
-    basePagesLocal eout.names.base = basePagesLocal e.names.base ∧
-    basePagesLocal eout.name_keys.base = basePagesLocal e.name_keys.base := by
+    basePages eout.names.base = basePages e.names.base ∧
+    basePages eout.name_keys.base = basePages e.name_keys.base := by
   unfold env.Environment.rollback_transaction at henv
   iterate 11 obtain ⟨_, _, henv⟩ := bind_eq_ok henv
   obtain ⟨⟨_, _⟩, freezeNames, henv⟩ := bind_eq_ok henv
@@ -7948,7 +7949,7 @@ theorem commit_encodes
               obtain ⟨g1, hFlushOK, hExt1, _, _, hblkSameRow, hg1Marks, hlookArt1,
                 hpreInv, hrep1, hextra1, hblksForall, hrecSuf, hrbOut1⟩ := hInOk rfl
               let k1 : Model.KM := { k.flushed with view := none, masked := [], marks := mOut :: ms }
-              -- Step 6: `parse.artifact.encode` (supplying `hrecSuf` INTERNALLY from `commit_module_inner_for_encode_sim_strong`!)
+              -- The encoder checks relocation after the inner close and before outer publication.
               obtain ⟨rEnc, uEnc, uAfterEnc, rfl, hencRun, hrun⟩ := BodyRun.bind hrun
               obtain ⟨rsEnc, hqEnc, hqAfterEnc⟩ := SimpleReplies.split hqAfterIn
               have hencSrc : parse.artifact.encode
