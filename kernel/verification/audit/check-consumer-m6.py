@@ -1007,15 +1007,43 @@ EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
     "leap_call_export",
 )
 
-# Manually reconciled unmatched worker leaf pinned to AUDITED_KERNEL_TREE (Astra, 2026-12-13):
+# Manually reconciled unmatched worker leaf pinned to the EXACT reviewed 4.36-0.6 capture & cross/
+# digests AND all six node identity fields (Astra, 2026-12-13):
 # leap-elab 459014 <-> leap-kernel 11051 (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
-# modulo term.rs:22 re-export of level_ast::Univ). Valid ONLY for AUDITED_KERNEL_TREE; does NOT
-# certify the normalizer or full reach.
-MANUALLY_RECONCILED_UNMATCHED_WORKER_NODES: dict[str, set[tuple[str, str]]] = {
-    AUDITED_KERNEL_TREE: {
-        ("leap-elab", "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}"),
-    },
+# modulo term.rs:22 re-export of level_ast::Univ). Any other capture, cross/ file digest, or mutated
+# node field stays unreviewed/unexplained. Does NOT certify the normalizer or full reach.
+REVIEWED_CROSS_DISPOSITION_PIN: dict = {
+    "kernelTree": AUDITED_KERNEL_TREE,
+    "kernel_worker_json_sha256": "2c534eb7cb2f45985f613284bb179d207ce8b22769027a4f41f427ebd1d25381",
+    "summary_json_sha256": "3f88682803b23f08505746e6795f0193ea849b56671d239ca7aa7f235e5ec629",
+    "worker_jsonl_sha256": "2a73af825df6e96ff44a6b6103712d9076752619f68ff2a495c33fe954124983",
+    "worker_nodes_tsv_sha256": "4c7affbac8c48ff3705ea90289bced3a0007b952139966eadd8db12f85c2569f",
+    "reconciled_nodes": [
+        {
+            "crate": "leap-elab",
+            "index": 459014,
+            "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}",
+            "path": "leap_kernel::storage::Base::<T>::get_packed::{closure#0}",
+            "span": "/home/agent/scratch/release-4.36-0.6/kernel/src/storage.rs:200:46: 200:49",
+            "instance": (
+                "Fn(Instance { def: Item(DefId(59:3882 ~ leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0})), "
+                "args: [leap_kernel::term::Univ, i16, Binder { value: extern \"RustCall\" fn((&'^0 leap_kernel::storage::Chunk<leap_kernel::term::Univ>,)) -> bool, "
+                "bound_vars: [Region(BrAnon)] }, (&'{erased} usize,)] })"
+            ),
+        },
+    ],
 }
+
+
+def _require_nonneg_int(obj: dict, key: str, ctx: str, errs: list[str]) -> int | None:
+    if key not in obj:
+        errs.append(f"{ctx}: missing required integer field {key!r}")
+        return None
+    val = obj[key]
+    if type(val) is not int or val < 0:
+        errs.append(f"{ctx}: field {key!r} must be a non-negative int (got {val!r} of type {type(val).__name__})")
+        return None
+    return val
 
 
 def load_cross_crate_evidence(
@@ -1036,51 +1064,130 @@ def load_cross_crate_evidence(
     if errs:
         return None, errs
 
+    kw_sha = sha256_file(kw_path)
+    sum_sha = sha256_file(sum_path)
+    jsonl_sha = sha256_file(kw_jsonl)
+    nodes_sha = sha256_file(kw_nodes)
+
     kw = json.loads(kw_path.read_text())
     sm = json.loads(sum_path.read_text())
+    if not isinstance(kw, dict):
+        return None, ["kernel-worker.json is not a JSON object"]
+    if not isinstance(sm, dict):
+        return None, ["summary.json is not a JSON object"]
     if kw.get("root") != 'Some("kernel-worker")':
         errs.append(f"kernel-worker.json root {kw.get('root')!r} != 'Some(\"kernel-worker\")'")
 
-    ks = kw.get("summary") or {}
-    watched = ks.get("watched") or {}
+    ks = kw.get("summary")
+    if not isinstance(ks, dict) or not ks:
+        errs.append("kernel-worker.json missing or empty 'summary' object")
+        ks = {}
+    sm_kw = sm.get('Some("kernel-worker")')
+    if not isinstance(sm_kw, dict) or not sm_kw:
+        errs.append('summary.json missing or empty \'Some("kernel-worker")\' entry')
+    elif ks and sm_kw != ks:
+        errs.append('summary.json \'Some("kernel-worker")\' contradicts kernel-worker.json summary')
+
+    seeds = _require_nonneg_int(ks, "seeds", "kernel-worker.summary", errs)
+    reached_nodes = _require_nonneg_int(ks, "reachedNodes", "kernel-worker.summary", errs)
+    indirect_sites = _require_nonneg_int(ks, "indirectSites", "kernel-worker.summary", errs)
+    open_sites = _require_nonneg_int(ks, "sitesWithoutCandidates", "kernel-worker.summary", errs)
+    unadmitted_sites = _require_nonneg_int(ks, "sitesWithoutAdmittedCandidates", "kernel-worker.summary", errs)
+    cross_joins = _require_nonneg_int(kw, "crossCrateJoins", "kernel-worker", errs)
+
+    nwr = ks.get("nodesWithoutRows")
+    if not isinstance(nwr, dict):
+        errs.append("kernel-worker.summary: missing 'nodesWithoutRows' object")
+        nwr = {}
+    nwr_unmatched = _require_nonneg_int(nwr, "unmatched", "kernel-worker.summary.nodesWithoutRows", errs)
+    _require_nonneg_int(nwr, "external", "kernel-worker.summary.nodesWithoutRows", errs)
+
+    # Validate non-empty JSONL and TSV and cross-check exact row counts against summary.
+    jsonl_lines = [ln for ln in kw_jsonl.read_text().splitlines() if ln.strip()]
+    if not jsonl_lines:
+        errs.append(f"{kw_jsonl.name}: empty file (must list reached indirect/virtual sites)")
+    elif indirect_sites is not None and len(jsonl_lines) != indirect_sites:
+        errs.append(f"{kw_jsonl.name}: {len(jsonl_lines)} lines != summary.indirectSites ({indirect_sites})")
+
+    tsv_lines = kw_nodes.read_text().splitlines()
+    if len(tsv_lines) < 2:
+        errs.append(f"{kw_nodes.name}: empty or header-only file (must list reached worker nodes)")
+    else:
+        if tsv_lines[0] != "crate\tindex\trows\tclass\tsymbol\tpath\tspan":
+            errs.append(f"{kw_nodes.name}: unexpected header {tsv_lines[0]!r}")
+        if reached_nodes is not None and (len(tsv_lines) - 1) != reached_nodes:
+            errs.append(f"{kw_nodes.name}: {len(tsv_lines) - 1} node rows != summary.reachedNodes ({reached_nodes})")
+
+    watched = ks.get("watched")
+    if not isinstance(watched, dict):
+        errs.append("kernel-worker.summary: missing 'watched' object")
+        watched = {}
     watched_report: dict[str, dict] = {}
     for label in EXPECTED_CROSS_WATCHED_LABELS:
         entry = watched.get(label)
         if not isinstance(entry, dict):
             errs.append(f"cross-crate kernel-worker.json missing watched entry {label!r}")
             continue
-        ident = entry.get("identified") or []
-        if not ident:
+        ident = entry.get("identified")
+        if not isinstance(ident, list) or not ident:
             errs.append(f"cross-crate positive identification failed (0 matches) for watched function {label!r}")
+            ident = []
+        w_reached = _require_nonneg_int(entry, "reached", f"watched[{label}]", errs)
+        w_open = _require_nonneg_int(entry, "reachedSitesWithoutCandidates", f"watched[{label}]", errs)
+        w_unadm = _require_nonneg_int(entry, "reachedSitesWithoutAdmittedCandidates", f"watched[{label}]", errs)
+        w_unm = _require_nonneg_int(entry, "reachedUnmatchedNodes", f"watched[{label}]", errs)
         watched_report[label] = {
             "identified_count": len(ident),
-            "reached": entry.get("reached"),
+            "reached": w_reached,
             "witness": entry.get("witness"),
-            "reachedSitesWithoutCandidates": entry.get("reachedSitesWithoutCandidates"),
-            "reachedSitesWithoutAdmittedCandidates": entry.get("reachedSitesWithoutAdmittedCandidates"),
-            "reachedUnmatchedNodes": entry.get("reachedUnmatchedNodes"),
+            "reachedSitesWithoutCandidates": w_open,
+            "reachedSitesWithoutAdmittedCandidates": w_unadm,
+            "reachedUnmatchedNodes": w_unm,
         }
-        if entry.get("reached", 0) != 0:
-            errs.append(f"cross-crate worker reached watched function {label!r} (reached={entry.get('reached')})")
+        if w_reached is not None and w_reached != 0:
+            errs.append(f"cross-crate worker reached watched function {label!r} (reached={w_reached})")
 
-    unmatched_nodes = kw.get("unmatchedNodes") or []
-    reconciled_set = MANUALLY_RECONCILED_UNMATCHED_WORKER_NODES.get(kernel_tree or "", set())
+    if "unmatchedNodes" not in kw or not isinstance(kw.get("unmatchedNodes"), list):
+        errs.append("kernel-worker.json missing required 'unmatchedNodes' list")
+        unmatched_nodes: list = []
+    else:
+        unmatched_nodes = kw["unmatchedNodes"]
+        if nwr_unmatched is not None and len(unmatched_nodes) != nwr_unmatched:
+            errs.append(
+                f"kernel-worker.json unmatchedNodes count ({len(unmatched_nodes)}) != "
+                f"summary.nodesWithoutRows.unmatched ({nwr_unmatched})"
+            )
+
+    pin = REVIEWED_CROSS_DISPOSITION_PIN
+    pin_matches = (
+        kernel_tree == pin["kernelTree"]
+        and kw_sha == pin["kernel_worker_json_sha256"]
+        and sum_sha == pin["summary_json_sha256"]
+        and jsonl_sha == pin["worker_jsonl_sha256"]
+        and nodes_sha == pin["worker_nodes_tsv_sha256"]
+    )
+    reconciled_records = pin["reconciled_nodes"] if pin_matches else []
     manually_explained = []
     unexplained = []
     for node in unmatched_nodes:
-        key = (str(node.get("crate", "")), str(node.get("symbol", "")))
-        if key in reconciled_set:
-            manually_explained.append(f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}")
+        if not isinstance(node, dict):
+            unexplained.append(f"malformed unmatched node entry: {node!r}")
+            continue
+        exact_match = any(
+            all(node.get(k) == rec[k] and type(node.get(k)) is type(rec[k]) for k in rec)
+            for rec in reconciled_records
+        )
+        desc = f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}"
+        if exact_match:
+            manually_explained.append(desc)
         else:
-            unexplained.append(f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}")
+            unexplained.append(desc)
     if unexplained:
         errs.append(f"cross-crate worker has {len(unexplained)} unexplained unmatched node(s): {unexplained[:5]}")
 
-    open_sites = ks.get("sitesWithoutCandidates", -1)
-    unadmitted_sites = ks.get("sitesWithoutAdmittedCandidates", -1)
-    if open_sites != 0:
+    if open_sites is not None and open_sites != 0:
         errs.append(f"cross-crate worker has {open_sites} indirect/virtual site(s) without candidates")
-    if unadmitted_sites != 0:
+    if unadmitted_sites is not None and unadmitted_sites != 0:
         errs.append(f"cross-crate worker has {unadmitted_sites} indirect/virtual site(s) without admitted candidates")
 
     bodies_not_examined = kw.get("bodiesNotExamined") or {}
@@ -1099,7 +1206,7 @@ def load_cross_crate_evidence(
 
     client_roots_summary = {}
     for cr in ("leap", "lake", "lean", 'Some("build")', 'Some("build-worker")', 'Some("lsp-worker")'):
-        if cr in sm:
+        if cr in sm and isinstance(sm[cr], dict):
             cs = sm[cr]
             client_roots_summary[cr] = {
                 "reachedNodes": cs.get("reachedNodes"),
@@ -1112,22 +1219,25 @@ def load_cross_crate_evidence(
 
     return {
         "cross_dir": str(cross_dir),
-        "kernel_worker_json_sha256": sha256_file(kw_path),
-        "summary_json_sha256": sha256_file(sum_path),
+        "kernel_worker_json_sha256": kw_sha,
+        "summary_json_sha256": sum_sha,
+        "worker_jsonl_sha256": jsonl_sha,
+        "worker_nodes_tsv_sha256": nodes_sha,
+        "reviewed_disposition_pin_matched": pin_matches,
         "graph_diagnostic_only_note": (
             "Graph diagnostic only: RTA's reachedNodesWithoutForeignCandidates comparison is redundant "
             "(every reached address-taker already has an unconditional traversal edge to its target); "
             "neither this diagnostic nor manual leaf reconciliation certifies the normalizer or full reach."
         ),
         "processRoot": kw.get("processRoot"),
-        "seeds": ks.get("seeds"),
-        "reachedNodes": ks.get("reachedNodes"),
-        "indirectSites": ks.get("indirectSites"),
+        "seeds": seeds,
+        "reachedNodes": reached_nodes,
+        "indirectSites": indirect_sites,
         "byCrate": ks.get("byCrate"),
         "sitesWithoutCandidates": open_sites,
         "sitesWithoutAdmittedCandidates": unadmitted_sites,
-        "crossCrateJoins": kw.get("crossCrateJoins"),
-        "nodesWithoutRows": ks.get("nodesWithoutRows"),
+        "crossCrateJoins": cross_joins,
+        "nodesWithoutRows": nwr,
         "raw_unmatched_count": len(unmatched_nodes),
         "manually_explained_unmatched": manually_explained,
         "unexplained_unmatched": unexplained,
@@ -2165,44 +2275,81 @@ def run_self_test(repo: Path) -> int:
                 raised = True
             assert raised, f"9/{label} failed: load_lean_abi_mapping did not reject tampered TSV"
 
-        # 10. LP cross-crate evidence loader fails closed on missing files, empty watched identification,
-        #     unexplained unmatched node (or wrong kernelTree), open sites, or positive watched hit.
+        # 10. LP cross-crate evidence loader fails closed on missing files, empty TSV/JSONL,
+        #     missing/contradictory summary.json, missing/bool counts, unpinned manual disposition,
+        #     deleted unmatchedNodes or watched.reached, empty watched identification, and open sites.
         _, c_errs = load_cross_crate_evidence(None, AUDITED_KERNEL_TREE)
         assert any("no --cross-dir" in x for x in c_errs), f"10a failed: {c_errs}"
         cdir = root / "cross_test"
         cdir.mkdir()
-        (cdir / "summary.json").write_text(json.dumps({}))
-        (cdir / 'Some("kernel-worker").jsonl').write_text("")
-        (cdir / "kernel-worker-nodes.tsv").write_text("")
         good_watched = {
             lbl: {"identified": [{"crate": "lean-rt", "index": 1}], "reached": 0, "witness": None,
-                  "reachedSitesWithoutCandidates": 0, "reachedSitesWithoutAdmittedCandidates": 0, "reachedUnmatchedNodes": 1}
+                  "reachedSitesWithoutCandidates": 0, "reachedSitesWithoutAdmittedCandidates": 0, "reachedUnmatchedNodes": 0}
             for lbl in EXPECTED_CROSS_WATCHED_LABELS
+        }
+        good_summary = {
+            "seeds": 16, "reachedNodes": 2, "indirectSites": 1, "byCrate": {},
+            "sitesWithoutCandidates": 0, "sitesWithoutAdmittedCandidates": 0,
+            "nodesWithoutRows": {"external": 10, "unmatched": 0},
+            "spawnsProcesses": [], "watched": good_watched,
         }
         good_kw = {
             "root": 'Some("kernel-worker")',
             "processRoot": {"programNameBranches": "excluded"},
-            "summary": {
-                "seeds": 16, "reachedNodes": 100, "indirectSites": 5, "byCrate": {},
-                "sitesWithoutCandidates": 0, "sitesWithoutAdmittedCandidates": 0,
-                "nodesWithoutRows": {"external": 10, "unmatched": 1},
-                "spawnsProcesses": [], "watched": good_watched,
-            },
-            "unmatchedNodes": [{"crate": "leap-elab", "index": 459014, "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}", "span": "storage.rs:200"}],
+            "summary": good_summary,
+            "unmatchedNodes": [],
             "inHouseC": {"reached": []}, "unsafe": {}, "foreignItemsReached": {},
             "reachedByDefiningCrate": {}, "bodiesNotExamined": {"leap-elab": ["a"]}, "limits": [], "crossCrateJoins": 1,
         }
         (cdir / "kernel-worker.json").write_text(json.dumps(good_kw))
+        (cdir / "summary.json").write_text(json.dumps({'Some("kernel-worker")': good_summary}))
+        (cdir / 'Some("kernel-worker").jsonl').write_text('{"crate":"leap-elab","owner":1,"kind":"indirect"}\n')
+        (cdir / "kernel-worker-nodes.tsv").write_text(
+            "crate\tindex\trows\tclass\tsymbol\tpath\tspan\n"
+            "leap-elab\t0\t1\tlocal\tmain\tmain\tmain.rs:1\n"
+            "leap-elab\t1\t1\tlocal\tserve\tserve\tworker.rs:1\n"
+        )
         rep_ok, errs_ok = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
-        assert rep_ok is not None and not errs_ok and rep_ok["raw_unmatched_count"] == 1 and len(rep_ok["manually_explained_unmatched"]) == 1, f"10b failed: {errs_ok}"
-        _, errs_wrong_tree = load_cross_crate_evidence(cdir, "0000000000")
-        assert any("unexplained unmatched" in x for x in errs_wrong_tree), f"10c failed: {errs_wrong_tree}"
+        assert rep_ok is not None and not errs_ok and not rep_ok["reviewed_disposition_pin_matched"], f"10b failed: {errs_ok}"
+
+        # 10c: Mutated unmatched node (index=1234, different span/instance, same symbol) is NOT manually explained
+        mut1 = copy.deepcopy(good_kw)
+        mut1["summary"]["nodesWithoutRows"]["unmatched"] = 1
+        mut1["unmatchedNodes"] = [{"crate": "leap-elab", "index": 1234, "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}", "path": "different", "span": "different", "instance": "different"}]
+        (cdir / "kernel-worker.json").write_text(json.dumps(mut1))
+        (cdir / "summary.json").write_text(json.dumps({'Some("kernel-worker")': mut1["summary"]}))
+        rep1, errs1 = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
+        assert rep1 is not None and len(rep1["manually_explained_unmatched"]) == 0 and any("unexplained unmatched" in x for x in errs1), f"10c failed: {errs1}"
+
+        # 10d: Deleted unmatchedNodes, deleted n_apply.reached, and bool count (False) all fail closed
+        mut2 = copy.deepcopy(good_kw)
+        mut2["summary"]["nodesWithoutRows"]["unmatched"] = 1
+        mut2.pop("unmatchedNodes")
+        mut2["summary"]["watched"]["n_apply"].pop("reached")
+        mut2["summary"]["sitesWithoutCandidates"] = False
+        (cdir / "kernel-worker.json").write_text(json.dumps(mut2))
+        (cdir / "summary.json").write_text(json.dumps({'Some("kernel-worker")': mut2["summary"]}))
+        _, errs2 = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
+        assert any("unmatchedNodes" in x for x in errs2) and any("n_apply" in x and "reached" in x for x in errs2) and any("non-negative int" in x for x in errs2), f"10d failed: {errs2}"
+
+        # 10e: Empty TSV/JSONL and empty summary.json {} all fail closed
+        (cdir / "kernel-worker.json").write_text(json.dumps(good_kw))
+        (cdir / "summary.json").write_text(json.dumps({}))
+        (cdir / 'Some("kernel-worker").jsonl').write_text("")
+        (cdir / "kernel-worker-nodes.tsv").write_text("")
+        _, errs3 = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
+        assert any("summary.json missing" in x for x in errs3) and any("empty file" in x for x in errs3) and any("header-only" in x for x in errs3), f"10e failed: {errs3}"
+
+        # 10f: Empty watched identification & nonzero open sites fail closed
+        (cdir / 'Some("kernel-worker").jsonl').write_text('{"crate":"leap-elab"}\n')
+        (cdir / "kernel-worker-nodes.tsv").write_text("crate\tindex\trows\tclass\tsymbol\tpath\tspan\na\t0\t1\tlocal\ts\tp\tx\nb\t1\t1\tlocal\ts\tp\tx\n")
         bad_kw = copy.deepcopy(good_kw)
         bad_kw["summary"]["watched"]["Rt::call (interpreter entry)"]["identified"] = []
         bad_kw["summary"]["sitesWithoutCandidates"] = 2
         (cdir / "kernel-worker.json").write_text(json.dumps(bad_kw))
+        (cdir / "summary.json").write_text(json.dumps({'Some("kernel-worker")': bad_kw["summary"]}))
         _, errs_bad = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
-        assert any("positive identification failed" in x for x in errs_bad) and any("without candidates" in x for x in errs_bad), f"10d failed: {errs_bad}"
+        assert any("positive identification failed" in x for x in errs_bad) and any("without candidates" in x for x in errs_bad), f"10f failed: {errs_bad}"
 
     print("check-consumer-m6.py --self-test: ALL END-TO-END POSITIVE & CORRUPTED-EVIDENCE CHECKS PASSED")
     return 0
