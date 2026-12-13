@@ -298,7 +298,6 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
 /-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
 theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find t e ctx = Result.ok g) : GadgetsOK t rows g := by
   unfold inductive.Gadgets.find at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -348,7 +347,7 @@ theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 �
     GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
   cases Option.some.inj hg'
   cases hgs : ck.gadgets with
-  | none => exact gadgets_find_ok hrows hwn hwl (hnone hgs)
+  | none => exact gadgets_find_ok hrows (hnone hgs)
   | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
 
 /-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
