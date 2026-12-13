@@ -854,70 +854,6 @@ private theorem repPacked_congr_other {s s' : parse.Input} {rows : U32 → Optio
     hintBasesUnpacked := by rw [ht]; exact p.hintBasesUnpacked
     depsTail := by rw [hdep]; exact p.depsTail }
 
-private theorem rollback_ok_iff_owner_local {s out : parse.Input} {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcall : parse.transaction.Input.rollback s cp = .ok (r, out)) :
-    r = .Ok () ↔ s.transaction = some cp.owner := by
-  unfold parse.transaction.Input.rollback at hcall
-  obtain ⟨rOwn, hOwn, hcall⟩ := bind_eq_ok hcall
-  have hOwnIff : rOwn = .Ok () ↔ s.transaction = some cp.owner := by
-    unfold parse.transaction.Input.owns_checkpoint at hOwn
-    obtain ⟨b, hb, hOwn⟩ := bind_eq_ok hOwn
-    have hbEq : b = decide (s.transaction = some cp.owner) := by
-      cases htx : s.transaction with
-      | none =>
-        rw [htx] at hb
-        have := Result.ok_injective hb
-        simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at this
-        simp [← this]
-      | some v =>
-        rw [htx] at hb
-        have := Result.ok_injective hb
-        simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqU64.eq] at this
-        simp [← this]
-    cases hbVal : b with
-    | true =>
-      rw [hbVal] at hbEq hOwn
-      have htx : s.transaction = some cp.owner := of_decide_eq_true hbEq.symm
-      simp only [↓reduceIte] at hOwn
-      exact ⟨fun _ => htx, fun _ => (Result.ok_injective hOwn).symm⟩
-    | false =>
-      rw [hbVal] at hbEq hOwn
-      have htx : s.transaction ≠ some cp.owner := of_decide_eq_false hbEq.symm
-      simp only [Bool.false_eq_true, ↓reduceIte] at hOwn
-      obtain ⟨_, _, hOwn⟩ := bind_eq_ok hOwn
-      have hr := Result.ok_injective hOwn
-      exact ⟨fun h => (by rw [h] at hr; cases hr), fun h => absurd h htx⟩
-  cases rOwn with
-  | Ok u =>
-    cases u
-    have htx : s.transaction = some cp.owner := hOwnIff.mp rfl
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨hr, _⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨fun _ => htx, fun _ => hr.symm⟩
-  | Err e =>
-    have htx : s.transaction ≠ some cp.owner := fun h => by
-      have := hOwnIff.mpr h; cases this
-    obtain ⟨hr, _⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨fun h => (by rw [h] at hr; cases hr), fun h => absurd h htx⟩
-
 private theorem rollback_congr_installed_blocks {s : parse.Input}
     {cp : parse.transaction.Checkpoint} {blks : alloc.vec.Vec (alloc.vec.Vec U32)}
     (hown : s.transaction = some cp.owner) (hblks0 : cp.views.blocks = 0#usize) :
@@ -3142,7 +3078,7 @@ private theorem rollback_prepublish_outer
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
   have hcall' : parse.transaction.Input.rollback { s' with transaction_failed := true } mcp.publication = .ok (rr, sf) :=
     rollback_congr_failed_ok true htx hcall
-  have hrrOk : rr = .Ok () := (rollback_ok_iff_owner_local hcall').mpr htx
+  have hrrOk : rr = .Ok () := (ModuleRollbackProof.rollback_ok_iff_owner hcall').mpr htx
   subst hrrOk
   have hsmOutIdle : (EnterViewProof.clearMarkDeps smOut).cp.views.current = none := by
     have hmv := (hrep'.marks.markViews 0 (EnterViewProof.clearMarkDeps smOut) mOut (by rw [hgMarks]; rfl) rfl).1
@@ -3667,7 +3603,7 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
       rw [hgMarks] at hpar
       have htxOut := (rollback_fields hinner).2.2.2.2.2.1
       rw [htxOut, ← hsmInCp, hpar]; simp [hsmOutCp]
-    exact (rollback_ok_iff_owner_local houter).mpr htx2
+    exact (ModuleRollbackProof.rollback_ok_iff_owner houter).mpr htx2
   subst hrrOk
   obtain ⟨kOut, gOut, hok, _⟩ := rollback_module_artifact_sim (blake3 := blake3) hrep hinv
     (fun _ => ⟨mIn, mOut, ms, smIn, smOut, srest, hkMarks, hgMarks, hmInKind, hmOutKind, hsmInCp, hsmOutCp⟩) hcomb
@@ -4389,7 +4325,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       rw [rollback_congr_installed_blocks (blks := alloc.vec.Vec.new _) htxMid hmInCpBlks0, ← hsame]
       exact hrbSrc0
     -- Show `rRb = .Ok ()` via `owns_checkpoint`
-    have hrRbOk : rRb = .Ok () := (rollback_ok_iff_owner_local hrbSrc).mpr htxMid
+    have hrRbOk : rRb = .Ok () := (ModuleRollbackProof.rollback_ok_iff_owner hrbSrc).mpr htxMid
     subst hrRbOk
     obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective hfin)
     subst hrEq; subst hs'Eq

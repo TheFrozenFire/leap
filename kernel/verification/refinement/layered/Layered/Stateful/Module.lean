@@ -26915,7 +26915,7 @@ private theorem ownsCheckpointTransaction {s : parse.Input} {cp : parse.transact
     cases Result.ok_injective call
     exact iff_of_false (by simp) (fun tx => no (ownedIff.mpr tx))
 
-private theorem rollback_ok_iff_owner {s out : parse.Input} {cp : parse.transaction.Checkpoint}
+theorem rollback_ok_iff_owner {s out : parse.Input} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (call : parse.transaction.Input.rollback s cp = .ok (r, out)) :
     r = .Ok () ↔ s.transaction = some cp.owner := by
@@ -26932,7 +26932,7 @@ private theorem rollback_ok_iff_owner {s out : parse.Input} {cp : parse.transact
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     exact ownedIff
 
-private theorem rollback_module_calls {s out : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
+theorem rollback_module_calls {s out : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (call : parse.artifact.Input.rollback_module_artifact s cp = .ok (r, out)) :
     (∃ err, r = .Err err ∧ out = s) ∨ ∃ mid,

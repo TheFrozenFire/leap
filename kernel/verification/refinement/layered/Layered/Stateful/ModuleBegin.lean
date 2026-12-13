@@ -7945,10 +7945,10 @@ private theorem bodyRun_dite_neg {α : Type} {P : Prop} [Decidable P] (h : ¬ P)
   simp [h]
 
 set_option maxHeartbeats 4500000 in
-/-- Strengthened `open_module_artifact_checked` additionally exposing reverse arena preservation
-for both newly pushed `(modInner, modOuter)` saved marks so callers can equate their meanings with
-the pre-step input. -/
-theorem open_module_artifact_checked_exact
+/-- Enter a native module view after opening the paired checkpoints, exposing exact `g'.marks`
+and bidirectional arena preservation for the two newly pushed `(modInner, modOuter)` saved marks.
+The open invariant also applies to an incoming artifact on an import root. -/
+theorem open_module_artifact_checked
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
@@ -8344,50 +8344,12 @@ theorem open_module_artifact_checked_exact
                   (fun _ _ => ⟨rfl, .inl rfl, .inr (.inr ⟨hFlushOK, rfl⟩),
                     by rw [show k.flushed.failed = false from hrep.notFailed.2]; exact hrep4Low⟩)⟩
 
-/-- Enter a native module view after opening the paired checkpoints. The open
-invariant also applies to an incoming artifact on an import root. -/
-theorem open_module_artifact_checked
-    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {imports : parse.artifact.ResolvedImports}
-    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hmod : DenotesModuleArg s rawMod M)
-    (direct : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
-    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
-    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s rawMod imports)
-      used rest (r, s')) :
-    ∃ k' g' ctr',
-      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
-      (∀ mcp, r = .Ok mcp →
-        FreshDraw rs.draws iid mcp.publication.owner ∧
-        FreshDraw rs.draws iid mcp.module.owner ∧
-        mcp.publication.owner.val < mcp.module.owner.val ∧
-        (iid, mcp.publication.owner) ∈ rs'.draws ∧
-        (iid, mcp.module.owner) ∈ rs'.draws ∧
-        ctr' = mcp.module.owner.val ∧
-        OpenImportInv k k' M ∧
-        (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks.map EnterViewProof.clearMarkDeps ∧
-          smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
-          ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
-        Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms ∧
-        RepM s' k' g' ctr') ∧
-      (∀ err, r = .Err err →
-        ctr' = ctr ∧
-        (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
-        (k' = k ∨ k' = { k with failed := true } ∨ (k.toK.FlushOK ∧ k' = k.flushed)) ∧
-        if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
-  obtain ⟨k', g', ctr', hle, hext, hok, herr⟩ :=
-    open_module_artifact_checked_exact hrep hinv hmod direct hctr hq hrun
-  exact ⟨k', g', ctr', hle, hext, fun mcp h => by
-    obtain ⟨a1, a2, a3, a4, a5, a6, a7, ⟨smIn, smOut, m1, m2, m3, m4, _, _, _, m8⟩, a9, a10⟩ := hok mcp h
-    exact ⟨a1, a2, a3, a4, a5, a6, a7, ⟨smIn, smOut, m1, m2, m3, m4, m8⟩, a9, a10⟩, herr⟩
-
-/-- Strengthened `begin_module_artifact_sim` exposing exact `g'.marks` and bidirectional arena
-preservation for the two newly opened marks. -/
-theorem begin_module_artifact_sim_marks
+/-- Simulation of `begin_module_artifact` over `BodyRun` and `SimpleReplies` (`stateful-layer-m6.md`
+§5.2): flushes pending jobs, opens the paired `(modOuter, modInner)` checkpoints with fresh drawn
+owners (`publication` then `module`), enters `M`'s view, exposes exact `g'.marks` and bidirectional
+arena preservation for the two newly opened marks, and simulates `KM.Step.beginModule` /
+`beginModuleRefused*`. -/
+theorem begin_module_artifact_sim
     {blake3 : List UInt8 → Model.Digest}
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -8468,7 +8430,7 @@ theorem begin_module_artifact_sim_marks
       have counter : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs1.draws ∧ ctr ≤ v.val :=
         hctr.imp id fun ⟨v, mem, bound⟩ => ⟨v, priorDraws _ mem, bound⟩
       obtain ⟨k', g', ctr', bound, growth, opened, refused⟩ :=
-        open_module_artifact_checked_exact hrep hinv hmod direct counter hqOpen hopenRun
+        open_module_artifact_checked hrep hinv hmod direct counter hqOpen hopenRun
       refine ⟨k', g', ctr', bound, growth, ?_, ?_⟩
       · intro mcp returned
         obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counterEq, openInv,
@@ -8528,48 +8490,6 @@ theorem begin_module_artifact_failed_twin
       obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
       obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨e, hr.symm⟩, hs'.symm⟩
-
-/-- Simulation of `begin_module_artifact` over `BodyRun` and `SimpleReplies` (`stateful-layer-m6.md`
-§5.2): flushes pending jobs, opens the paired `(modOuter, modInner)` checkpoints with fresh drawn
-owners (`publication` then `module`), enters `M`'s view, and simulates `KM.Step.beginModule` /
-`beginModuleRefused*`. -/
-theorem begin_module_artifact_sim
-    {blake3 : List UInt8 → Model.Digest}
-    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
-    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod)
-      used rest (r, s')) :
-    ∃ k' g' ctr',
-      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
-      (∀ mcp, r = .Ok mcp →
-        FreshDraw rs.draws iid mcp.publication.owner ∧
-        FreshDraw rs.draws iid mcp.module.owner ∧
-        mcp.publication.owner.val < mcp.module.owner.val ∧
-        (iid, mcp.publication.owner) ∈ rs'.draws ∧
-        (iid, mcp.module.owner) ∈ rs'.draws ∧
-        ctr' = mcp.module.owner.val ∧
-        Model.KM.Step blake3 k (.beginModule M) .ok k' ∧
-        RepM s' k' g' ctr') ∧
-      (∀ err, r = .Err err →
-        ctr' = ctr ∧
-        Model.KM.Step blake3 k (.beginModule M) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr') ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr')) := by
-  obtain ⟨k', g', ctr', hle, hext, hok, herr⟩ :=
-    begin_module_artifact_sim_marks (blake3 := blake3) hrep hinv hmod hctr hq hrun
-  exact ⟨k', g', ctr', hle, hext,
-    fun mcp h => by
-      obtain ⟨a1, a2, a3, a4, a5, a6, _, a8, a9⟩ := hok mcp h
-      exact ⟨a1, a2, a3, a4, a5, a6, a8, a9⟩,
-    fun err h => by
-      obtain ⟨b1, _, b3, b4, b5⟩ := herr err h
-      exact ⟨b1, b3, b4, b5⟩⟩
 
 /-- Composes `thaw_body_before_refresh` with `refresh_context_packed_src` so a generated
 `snapshot.thaw.thaw` run yields a page-equivalent `frOut` satisfying `RepFrozen frOut k s₀`

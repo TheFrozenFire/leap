@@ -19,7 +19,8 @@ import LeapRefinement.Host.Concurrent
 # Milestone 6d multi-process DAG simulation outline (`Layered.Stateful.DagSim`)
 
 Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the rank-based site order
-`InvImage (· < ·) W.rank` over `Model.Module.Dag` (`DagTransition`, `dag_model_sound`):
+`InvImage (· < ·) W.rank`, establishing settled-prefix soundness across the DAG directly through
+`HostSimM6`, `CertReg`, `dag_trace_sim`, and `soundDagTranscript_of_traceSim`:
 1. The serial step graph (`StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `held_owners_distinct`), `RunsM6`
    over the concurrent host `ExecToConcurrentM6` (`Layered.Stateful.DagHost`), `thaw_in_run`, `CallM6.entry`,
    `InventoryModeledM6`. The call surface is in `Layered.Stateful.DagTypes`.
@@ -30,11 +31,13 @@ Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the rank-based site 
    `DepClosedM6`, `QuotEqNameM6`, and `AnswerHoldsM6`.
 3. Certified product registry (`CertSection`, `CertSnapshot`, `CertFrozen`, `CertReg`) and
    process-wide M6 host simulation invariant (`HostSimM6`).
-4. Single-site DAG simulation lemmas (`dag_step_local`, `dag_step_import`,
-   `dag_step_loadBootstrap`, `dag_step_thaw`) connecting `Layered.Stateful.Module` to
-   `Model.DagTransition` and `Model.dag_transition_preserves`.
-5. Well-founded strong induction along `W.wf` (`dag_trace_sim`), proved per-part consistency
-   (`m6_depClosed_consistent`), and top-level assembly (`kernel_sound_dag`).
+4. Single-site DAG simulation lemmas (`dag_step_import`, `dag_step_loadBootstrap`, `dag_step_thaw`)
+   and simple-host step leaves (`dag_step_local_simple`, `dag_step_import_simple`,
+   `dag_step_loadBootstrap_simple`, `dag_step_thaw_simple`) connecting `Layered.Stateful.Module*`
+   to `Model.KM.Inv`, `QuotEqNameM6`, `Model.ArtifactsCertified`, and `AcceptedSyncM6`.
+5. Well-founded strong induction along `W.wf` (`dag_trace_sim`), settled-prefix soundness
+   (`soundDagTranscript_of_traceSim`, `m6_depClosed_consistent`), and top-level assembly
+   (`pure_kernel_sound_multi_process`, `kernel_sound_dag`).
 -/
 
 namespace Layered.Stateful
@@ -3675,12 +3678,12 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
     fid < st.nextFrozenId ∧ CertFrozen emitted (frozenModel fid) (frozenMeaning fid) fr
   tokens : HostTokensM6OK st draws g cpStack ctr
 
-/-! ### 4. Single-site DAG simulation lemmas (connecting `Module.lean` and `Model.DagTransition`) -/
+/-! ### 4. Single-site DAG simulation lemmas -/
 
-/-- Certified module import step (`import_realizes` + `CertReg.sections` + `Model.Module.ImportSound`):
-from an earlier commit at `src` (`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`,
-produces `φ : Model.Renaming`, steps `Model.DagTransition.importFrom` with the exact renamed
-writer entries, and preserves `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, and `RepM`. -/
+/-- Certified module import step (`import_realizes` + `certified_import_entries` + `CertReg.sections`):
+from an earlier commit at `src` (`W.lt src cur`), produces `φ : Model.Renaming` with the exact
+renamed writer entries and preserves `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, `ArenasExtend`,
+`g'.marks`, and `RepM`. -/
 theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
@@ -3691,14 +3694,12 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {prov : parse.artifact.manifest.Provenance}
-    {stateAt : Model.DagSite → Model.KM}
     (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
     (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
     (hFsrc : F[src.run]? = some trJ)
     (hevSrc : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
       .Ok (bytesOfU8List rawBytes.val, digestOfArray rawHash)⟩ : EventM6))
-    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
     (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
     (hmod : DenotesModuleArg s rawMod M)
@@ -3718,7 +3719,6 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
             M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
       new.map (·.decl) = (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map
         (·.rename φ) ∧
-      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur k k' ∧
       Model.KM.Inv k' ∧
       QuotEqNameM6 k' ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
@@ -3755,7 +3755,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
   have owned : Model.NoUnowned k := hrep.views.ownersMatch.1.mp hnoUn
   obtain ⟨ν, decoded, g', _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
     import_realizes hrep hinv hmod hctr hq hencW hrun
-  obtain ⟨φ, extending, installed, identities, safe, hquot', hstep⟩ :=
+  obtain ⟨φ, installed, identities, safe, hquot', hstep⟩ :=
     certified_import_entries hinv hinvWF hquot hquotWF hnotRootWF hcert hcertWF
       hcheckedWF hclosWF hsecW healthy inactive owned flushed hcertS.hashEq hencW
       refs realized noncopy
@@ -3772,12 +3772,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     dsimp only [new]
     rw [List.map_map, List.map_map]
     exact List.map_congr_left fun _ _ => rfl
-  have htr : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur k k' :=
-    Model.DagTransition.importFrom hlt hcertS.mem (hstateSrc ▸ hcertS.flushOK)
-      (hstateSrc ▸ hclosW) (hstateSrc ▸ hsecW) hencW hcertS.hashEq
-      inactive owned flushed refs realized noncopy
-      ⟨φ, hstateSrc ▸ extending, by rw [hstateSrc]⟩
-  refine ⟨φ, MW, σ, k', g', rfl, hdecls, htr, Model.KM.inv_step hinv hstep, hquot',
+  refine ⟨φ, MW, σ, k', g', rfl, hdecls, Model.KM.inv_step hinv hstep, hquot',
     Model.ArtifactsCertified.of_importModule hinv inactive hcert refs installed hsecHash,
     growth, marks, publish new installed identities safe⟩
 
@@ -4007,37 +4002,24 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
   · exact QuotEqNameM6.of_loadBootstrap hcert.quiescent hcert.quotW isRoot
   · exact Model.ArtifactsCertified.of_loadBootstrap isRoot hcert.certW
 
-/-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
-from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`)
-with `stateAt ⟨runIdx, j⟩ = kF`, produces a fresh input at `kF.thaw` with `meaningOfInput s' = mF`
-(for `ReadableDag.thawInherits`). -/
-theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Nat}
+/-- Certified in-run `thaw` step (`thaw_sim` + `CertFrozen`): produces a fresh input at `kF.thaw`
+preserving quiescence, `meaningOfInput s' = mF`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`,
+and `RepM`. -/
+theorem dag_step_thaw {emitted : List (List UInt8)}
     {kF : Model.FrozenK} {mF : Meaning}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
-    {stateAt : Model.DagSite → Model.KM}
-    (hj : j < i)
-    (hstateSrc : stateAt ⟨runIdx, j⟩ = kF)
-    (hcertF : CertFrozen (emittedSectionsM6 F) kF mF fr)
+    (hcertF : CertFrozen emitted kF mF fr)
     (hcall : snapshot.thaw.thaw fr threads = .ok s') :
-    W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩ ∧
     ∃ (g' : RepGhost),
       kF.Quiescent ∧
       meaningOfInput s' = mF ∧
-      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt ⟨runIdx, i⟩
-        (Model.KM.init false) kF.thaw ∧
       Model.KM.Inv kF.thaw ∧
       QuotEqNameM6 kF.thaw ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kF.thaw ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF.thaw ∧
       RepM s' kF.thaw g' 0 := by
   obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
   obtain ⟨g', hcells, hnames, hrepM⟩ := thaw_sim hfrF hcall
-  have hlt := W.runMono runIdx j i hj
-  have hq : (stateAt ⟨runIdx, j⟩).Quiescent := by rw [hstateSrc]; exact hcertF.quiescent
-  have hstep : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt ⟨runIdx, i⟩
-      (Model.KM.init false) (stateAt ⟨runIdx, j⟩).thaw :=
-    Model.DagTransition.thawFrom hlt hq
-  rw [hstateSrc] at hstep
-  refine ⟨hlt, g', hcertF.quiescent, ?_, hstep, ?_, ?_, ?_, hrepM⟩
+  refine ⟨g', hcertF.quiescent, ?_, ?_, ?_, ?_, hrepM⟩
   · rw [← hmeanF]
     exact meaningOfInput_cellsEq (fun i => termCell_termsCellsEq hcells i)
       (fun i => arenaCell_of_arenaVals_eq (m6_levelsWF hrepM) (m6_levelsWF hrepF) hcells.2.2.2 i)
@@ -4335,24 +4317,6 @@ private theorem denotesModuleArg_of_atABI {s : parse.Input} {k : Model.KM} {g : 
         subst hm'
         exact Classical.choose_spec (denotesPartialAxiom_exists hrep rawPair) }
 
-private theorem settledCount_of_all_true (l : List (Model.Decl × Bool))
-    (h : ∀ p ∈ l, p.2 = true) : settledCount l = l.length := by
-  induction l with
-  | nil => rfl
-  | cons a t ih =>
-    have ha : a.2 = true := h a List.mem_cons_self
-    simp only [settledCount, List.takeWhile_cons, ha, ↓reduceIte, List.length_cons]
-    exact congrArg Nat.succ (ih fun p hp => h p (List.mem_cons_of_mem _ hp))
-
-private theorem checkedPrefix_all_checked (l : List Model.Entry)
-    (h : ∀ e ∈ l, e.checked = true) : Model.checkedPrefix l = l := by
-  induction l with
-  | nil => rfl
-  | cons a t ih =>
-    have ha : a.checked = true := h a List.mem_cons_self
-    simp only [Model.checkedPrefix, List.takeWhile_cons, ha, ↓reduceIte]
-    exact congrArg (a :: ·) (ih fun e he => h e (List.mem_cons_of_mem _ he))
-
 private theorem clearMarkDeps_meaning (m : SavedMark) :
     meaningOfInput (EnterViewProof.clearMarkDeps m).inpC = meaningOfInput m.inpC := by
   have h1 : ArenasExtend (EnterViewProof.clearMarkDeps m).inpC m.inpC := by
@@ -4371,7 +4335,7 @@ private theorem acceptedSyncM6_of_flushed {k : Model.KM} {st : AcceptedStateM6}
     obtain ⟨e0, ⟨e1, _, rfl⟩, rfl⟩ := he
     rfl
   have hcp : Model.checkedPrefix k.flushed.toK.entries = k.flushed.toK.entries :=
-    checkedPrefix_all_checked _ hallChecked
+    Leap.Statement.takeWhile_eq_self_of_all hallChecked
   have hdecls : st.decls.map Prod.fst = k.flushed.toK.entries.map (·.decl) := by
     simpa only [Model.KM.toK, Model.KM.flushed, List.map_map, Function.comp_def] using hsync.declsEq
   have hlenEq : k.flushed.toK.entries.length = k.toK.entries.length := by
@@ -4417,10 +4381,10 @@ private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6
     · rfl
     · exact hnewChecked e0 he0
   have hcp : Model.checkedPrefix k'.toK.entries = k'.toK.entries :=
-    checkedPrefix_all_checked _ hallChecked
+    Leap.Statement.takeWhile_eq_self_of_all hallChecked
   have hsc : settledCount (st.settle.decls ++ newDecls.map (·, true)) =
       (st.settle.decls ++ newDecls.map (·, true)).length :=
-    settledCount_of_all_true _ hallTrue
+    Leap.Statement.settledCount_of_all hallTrue
   have hdeclsEq : (st.settle.decls ++ newDecls.map (·, true)).map Prod.fst =
       k'.toK.entries.map (·.decl) := by
     rw [hk']
@@ -5273,13 +5237,13 @@ private theorem acceptedSyncM6_of_thaw {kF : Model.FrozenK} {st : AcceptedStateM
     obtain ⟨e0, he0, rfl⟩ := he
     exact hq.2.2.2.2 e0 he0
   have hcp : Model.checkedPrefix kF.thaw.toK.entries = kF.thaw.toK.entries :=
-    checkedPrefix_all_checked _ hallChecked
+    Leap.Statement.takeWhile_eq_self_of_all hallChecked
   have hallTrue : ∀ p ∈ st.inherit.decls, p.2 = true := by
     intro p hp
     simp only [AcceptedStateM6.inherit, AcceptedStateM6.settle, List.mem_map] at hp
     obtain ⟨q, _, rfl⟩ := hp; rfl
   have hsc : settledCount st.inherit.decls = st.inherit.decls.length :=
-    settledCount_of_all_true _ hallTrue
+    Leap.Statement.settledCount_of_all hallTrue
   have hdecls : st.inherit.decls.map Prod.fst = kF.thaw.toK.entries.map (·.decl) := by
     simpa only [AcceptedStateM6.inherit, AcceptedStateM6.settle, Model.KM.thaw, Model.KM.toK,
       List.map_map, Function.comp_def] using hsync.declsEq
@@ -5825,38 +5789,15 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
       · intro _ _ _ _ _ h; cases h
     | Ok u =>
       cases u
-      -- Extract the two sequential `rollback` calls from `hcall`
-      have hcallUnf := hcall
-      unfold parse.artifact.Input.rollback_module_artifact at hcallUnf
-      obtain ⟨⟨r1, s2⟩, hrb1, hcall2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcallUnf
-      have hr1Ok : r1 = .Ok () := by
-        cases r1 with
-        | Ok u1 => cases u1; rfl
-        | Err e1 => cases (Prod.mk.inj (Result.ok_injective hcall2)).1
-      subst hr1Ok
-      have htx : s.transaction = some mcp.module.owner := by
-        unfold parse.transaction.Input.rollback at hrb1
-        obtain ⟨rOwn, hOwn, hrb1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrb1
-        cases rOwn with
-        | Err _ => cases (Prod.mk.inj (Result.ok_injective hrb1)).1
-        | Ok _ =>
-          unfold parse.transaction.Input.owns_checkpoint at hOwn
-          cases hst : s.transaction with
-          | none =>
-            rw [hst] at hOwn
-            simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-              Bool.false_eq_true, ↓reduceIte, bind_ok] at hOwn
-            obtain ⟨_, _, hOwn⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hOwn
-            cases Result.ok_injective hOwn
-          | some w =>
-            rw [hst] at hOwn
-            simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-              core.cmp.impls.PartialEqU64.eq, liftFun2, bind_ok] at hOwn
-            by_cases hw : w = mcp.module.owner
-            · subst hw; rfl
-            · simp only [hw, decide_false, Bool.false_eq_true, ↓reduceIte] at hOwn
-              obtain ⟨_, _, hOwn⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hOwn
-              cases Result.ok_injective hOwn
+      -- Extract the two sequential `rollback` calls and ownership via `Module` helpers
+      obtain ⟨s2, hrb1, hcall2⟩ : ∃ s2,
+          parse.transaction.Input.rollback s mcp.module = .ok (.Ok (), s2) ∧
+          parse.transaction.Input.rollback s2 mcp.publication = .ok (.Ok (), out) := by
+        rcases ModuleRollbackProof.rollback_module_calls hcall with ⟨_, h, _⟩ | h
+        · cases h
+        · exact h
+      have htx : s.transaction = some mcp.module.owner :=
+        (ModuleRollbackProof.rollback_ok_iff_owner hrb1).mp rfl
       obtain ⟨mIn, mOut, ms0, smIn, smOut, srest, cpRest, hkm, hgm, hcpList, hmInK, hmOutK, hsmInCp, hsmOutCp⟩ :=
         mod_tx_owner_implies_top_pair hFk hsim (hsync j) (hcp j) live hmodTok htx
       obtain ⟨_, hExtFwd, hExtBwd, g', hg'Marks, hrep'⟩ :=
@@ -5933,7 +5874,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
             have hcpK' : Model.checkedPrefix k'.toK.entries = k'.toK.entries := by
               simpa only [k', Model.KM.toK, List.map_take] using
                 Leap.Statement.checkedPrefix_take hmOutLe
-            have hsc : settledCount sv1.2 = sv1.2.length := settledCount_of_all_true _ hsv1True
+            have hsc : settledCount sv1.2 = sv1.2.length := Leap.Statement.settledCount_of_all hsv1True
             have hdecls' : sv1.2.map Prod.fst = k'.toK.entries.map (·.decl) := by
               simpa only [k', Model.KM.toK, List.map_take] using hsv1Decls
             have hlenSv1 : sv1.2.length = k'.toK.entries.length := by
@@ -6220,7 +6161,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
               simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
               obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hl hat
               obtain ⟨k', g', ctr', _, hExt, _, herr⟩ :=
-                begin_module_artifact_sim_marks (blake3 := blake3M6) hl (hsim.allModelInv j).1 hmod
+                begin_module_artifact_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 hmod
                   (hsim.tokens.ctrDrawn j) replies hrun'
               obtain ⟨hctrEq, hgm, hstepK, hokRep, hfailRep⟩ := herr e rfl
               subst hctrEq
@@ -6437,7 +6378,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             simpa only [hnotFailed, Bool.false_eq_true, ↓reduceIte] using hl
           obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hrep hat
           obtain ⟨k', g', ctr', _, hExt, hok, _⟩ :=
-            begin_module_artifact_sim_marks (blake3 := blake3M6) hrep (hsim.allModelInv j).1 hmod
+            begin_module_artifact_sim (blake3 := blake3M6) hrep (hsim.allModelInv j).1 hmod
               (hsim.tokens.ctrDrawn j) replies hrun'
           obtain ⟨hfreshOut, hfreshIn, hltOwn, hinOut, hinIn, hctr'Eq,
             ⟨smIn, smOut, hg'Marks, hsmInCp, hsmOutCp, hExtOutF, hExtOutB, hExtInF, hExtInB⟩,
@@ -6514,14 +6455,14 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                 simp only [kNew, Model.KM.toK, Model.KM.flushed, List.mem_map] at he
                 obtain ⟨_, ⟨_, _, rfl⟩, rfl⟩ := he; rfl
               have hcpNew : Model.checkedPrefix kNew.toK.entries = kNew.toK.entries :=
-                checkedPrefix_all_checked _ hallChecked
+                Leap.Statement.takeWhile_eq_self_of_all hallChecked
               have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
                 intro p hp
                 simp only [AcceptedStateM6.settle, List.mem_map] at hp
                 obtain ⟨_, _, rfl⟩ := hp; rfl
               have hsc : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
                   (acceptedDagState F W ms ren k i j).settle.decls.length :=
-                settledCount_of_all_true _ hallTrue
+                Leap.Statement.settledCount_of_all hallTrue
               have hdecls' : (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
                   kNew.toK.entries.map (·.decl) := by
                 simpa only [kNew, AcceptedStateM6.settle, Model.KM.toK, Model.KM.flushed,
@@ -6884,7 +6825,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   obtain ⟨_, _, rfl⟩ := hp; rfl
                 have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
                     (acceptedDagState F W ms ren k i j).decls.length := by
-                  rw [settledCount_of_all_true _ hallTrue]; simp [AcceptedStateM6.settle]
+                  rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
                 have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
                     (acceptedDagState F W ms ren k i j).decls.length :=
                   List.Sublist.length_le (List.takeWhile_sublist _)
@@ -7288,9 +7229,8 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
   have hevSrc' : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
       .Ok (bytesOfU8List (abiBytes bs hbs).val, digestOfArray (abiDigest h))⟩ : EventM6) := by
     simpa only [bytesOfU8List_abiBytes, digestOfArray_abiDigest] using hevSrc
-  let stateAt : Model.DagSite → Model.KM := fun site => kAt site.run site.step iidJ
-  obtain ⟨φ, MW, σ, k', g', hk', hdecls, _, hinv', hquot', hcert', hgrow, hmarks', hrep'⟩ :=
-    dag_step_import (stateAt := stateAt) hnc hreg hlt hFsrc hevSrc' rfl
+  obtain ⟨φ, MW, σ, k', g', hk', hdecls, hinv', hquot', hcert', hgrow, hmarks', hrep'⟩ :=
+    dag_step_import hnc hreg hlt hFsrc hevSrc'
       hrep (hsim.allModelInv j).1 (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2
       hmod (hsim.tokens.ctrDrawn j) replies run
   have hk'Failed : k'.failed = false := by
@@ -7547,7 +7487,7 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
           (moduleDecls (acceptedDagState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)) =
           ((acceptedDagState F W ms ren k i j).settle.decls ++
             (moduleDecls (acceptedDagState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)).length :=
-        settledCount_of_all_true _ hallTrue
+        Leap.Statement.settledCount_of_all hallTrue
       refine ⟨?_, ?_⟩
       · rw [hscPost, List.length_append]
         simp only [AcceptedStateM6.settle, List.length_map]
@@ -7643,8 +7583,8 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
       obtain ⟨frOut, hfrOut, hcall⟩ := thaw_body_to_src hfrF (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
       let hcertOut : CertFrozen (emittedSectionsM6 F) (fmPre fid) (fmsPre fid) frOut :=
         { hcertF with witness := ⟨sF, gF, ctrF, hrepF, hmeanF, hfrOut⟩ }
-      obtain ⟨_, g', hqF, hmean', _, hinv', hquot', hcert', hrep'⟩ :=
-        dag_step_thaw W (runIdx := k) (stateAt := fun _ => fmPre fid) hjF rfl hcertOut hcall
+      obtain ⟨g', hqF, hmean', hinv', hquot', hcert', hrep'⟩ :=
+        dag_step_thaw hcertOut hcall
       have hmodB' : ModOuterBoundsArtifacts (fmPre fid).thaw := by
         intro m hm; simp [Model.KM.thaw, hqF.2.2.1] at hm
       have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
@@ -10045,20 +9985,6 @@ private theorem AcceptedSyncM6.accepted_eq {k : Model.KM} {st : AcceptedStateM6}
   rw [filter_snd_eq_take_of_prefix st.decls (settledCount st.decls) hs.settledPrefix,
     List.map_take, hs.declsEq, ← List.map_take]
 
-private theorem settledCount_eq_length_of_all {l : List (Model.Decl × Bool)}
-    (h : ∀ p ∈ l, p.2 = true) : settledCount l = l.length := by
-  induction l with
-  | nil => rfl
-  | cons a t ih =>
-    have ha : a.2 = true := h a (List.mem_cons_self ..)
-    have ht := ih (fun p hp => h p (List.mem_cons_of_mem _ hp))
-    simp only [settledCount, List.takeWhile_cons, ha, ↓reduceIte, List.length_cons] at ht ⊢
-    omega
-
-private theorem allRows_flushed (k : Model.KM) :
-    Model.allRows k.flushed.toK.entries = Model.allRows k.toK.entries := by
-  simp only [Model.allRows, Model.KM.flushed, Model.KM.toK, List.flatMap_map]
-
 private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
     {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
     {ev : EventM6} {k k' : Model.KM}
@@ -10118,13 +10044,13 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .nameNativeModule .., _ | .enterRootView .., _ =>
       rw [hsim.1]; exact fun _ h => h
     | .beginModuleArtifact .., .Ok _ =>
-      rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
+      rw [hsim.2.2, Model.allRows_flushed]; exact fun _ h => h
     | .beginModuleArtifact .., .Err _ =>
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
-      · rw [h, allRows_flushed]; exact fun _ h => h
+      · rw [h, Model.allRows_flushed]; exact fun _ h => h
     | .commitModuleArtifact iid' cp M prov, .Ok (bytes, hash) =>
-      rw [hsim.2.2.2, allRows_flushed]; exact fun _ h => h
+      rw [hsim.2.2.2, Model.allRows_flushed]; exact fun _ h => h
     | .commitModuleArtifact iid' cp M prov, .Err e =>
       have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
       subst hiid
@@ -10134,7 +10060,7 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       rw [if_neg hnoOwn] at hsim
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
-      · rw [h, allRows_flushed]; exact fun _ h => h
+      · rw [h, Model.allRows_flushed]; exact fun _ h => h
     | .rollbackModuleArtifact iid' cp, .Ok () =>
       exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
     | .rollbackModuleArtifact iid' cp, .Err _ =>
@@ -10143,13 +10069,13 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       obtain ⟨_, _, new, hnew⟩ := hsim
       intro r hr
       rw [hnew, Model.allRows, List.flatMap_append]
-      exact List.mem_append_left _ (by rw [← Model.allRows, allRows_flushed]; exact hr)
+      exact List.mem_append_left _ (by rw [← Model.allRows, Model.allRows_flushed]; exact hr)
     | .importModuleArtifact .., .Err _ =>
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
-      · rw [h, allRows_flushed]; exact fun _ h => h
+      · rw [h, Model.allRows_flushed]; exact fun _ h => h
     | .writeBootstrap .., .Ok _ =>
-      rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
+      rw [hsim.2.2, Model.allRows_flushed]; exact fun _ h => h
     | .writeBootstrap .., .Err _ =>
       subst hsim; exact fun _ h => h
     | .freeze _, .Ok _ =>
@@ -10157,7 +10083,7 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .freeze _, .Err _ =>
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
-      · rw [h, allRows_flushed]; exact fun _ h => h
+      · rw [h, Model.allRows_flushed]; exact fun _ h => h
 
 private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
     {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
@@ -10494,7 +10420,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
       intro hall
       have hsc_len : scAt (j + 1) iid = (kAt k (j + 1) iid).toK.entries.length := by
         dsimp only [scAt]
-        rw [settledCount_eq_length_of_all hall]
+        rw [Leap.Statement.settledCount_of_all hall]
         have hlen := congrArg List.length hSync1.declsEq
         simpa using hlen
       rw [hProws1]
