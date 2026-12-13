@@ -178,7 +178,7 @@ LeapRefinement.Statement.Realizes	import	LeapRefinement.Statement.Reads	-
 LeapRefinement.Statement.Realizes	inductive	Leap.Statement.Realizes	public
 LeapRefinement.Statement.Runs	def	Leap.Statement.Runs	public
 LeapRefinement.Statement.Runs	import	Init	-
-LeapRefinement.Statement.Runs	import	LeapRefinement.Host.Concurrent	-
+LeapRefinement.Statement.Runs	import	LeapRefinement.Host.WellBehaved	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.Host	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.KernelAPI	-
 LeapRefinement.Statement.Soundness	constructor	Leap.Statement.AcceptedState.mk	public

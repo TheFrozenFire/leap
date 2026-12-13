@@ -33,7 +33,7 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
       (Twin.Body.Kernel.nbe.Engine.new t none ev ctx store params false false).entry q =
         Result.ok (out, rest)) :
     nbe.Engine.new t none ev ctx store params false false =
-      Result.ok { out with budget := sourceBudget } ∧ out.t = t ∧ out.env = ev := by
+      Result.ok { out with budget := sourceBudget } ∧ out.t = t ∧ out.env = ev ∧ out.s.u = store.u := by
   rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
   rw [nbe.Engine.new.eq_def]
   obtain ⟨choice, choose, afterChoice⟩ := body_bind_lift_ok run
@@ -42,12 +42,12 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
     exact (Result.ok_injective choose).symm
   subst choice
   obtain ⟨⟨frozen, env', ctx', store', scope⟩, create, afterScope⟩ := body_bind_lift_ok afterChoice
-  have same : frozen = none ∧ env' = ev ∧ ctx' = ctx := by
+  have same : frozen = none ∧ env' = ev ∧ ctx' = ctx ∧ store'.u = store.u := by
     dsimp only at create
     unwind create
     cases Result.ok_injective create
-    exact ⟨rfl, rfl, rfl⟩
-  obtain ⟨rfl, rfl, rfl⟩ := same
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨rfl, rfl, rfl, universes⟩ := same
   change (Aeneas.Std.bind
     (if (store.last_scope.2.2.2 != 0#u32) = true then _ else Result.ok (Sum.inl ())) _) = _ ∧ _
   have zeroTest : ¬ (store.last_scope.2.2.2 != 0#u32) = true := by rw [fresh]; decide
@@ -56,7 +56,13 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
   simp only [Aeneas.Std.uncurry_apply_pair]
   obtain ⟨_, _, known, run⟩ := body_bind_ok afterScope
   rw [Leap.Host.Transfer.nbe.Known.new_src flat legal known, bind_ok]
-  iterate 10
+  obtain ⟨retained, keep, run⟩ := body_bind_lift_ok run
+  have keptUniverses : retained.u = store'.u := by
+    unfold nbe.Store.keep_verdicts_for at keep
+    unwind keep
+    all_goals cases Result.ok_injective keep <;> rfl
+  rw [keep, bind_ok]
+  iterate 9
     obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
     rw [lifted, bind_ok]
   obtain ⟨infer, mkInfer, run⟩ := body_bind_lift_ok run
@@ -68,7 +74,7 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
   erw [sourceBudget_eq]
   have finish := (body_lift_ok run).1
   cases Result.ok_injective finish
-  refine ⟨?_, rfl, rfl⟩
+  refine ⟨?_, rfl, rfl, keptUniverses.trans universes⟩
   erw [bind_ok, bind_ok]
 
 private def verifierBudget (hb : U64) : limits.Budget := {sourceBudget with left := hb}

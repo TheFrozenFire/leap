@@ -623,6 +623,50 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
       refine ⟨same.symm ▸ rep_string_flag _ hrep ready admitted mono, ht, henv, fun hr _ => ?_⟩
       exact accepted hr
 
+/-- `check_string_literals` mutates at most `s.string_package` (flipping `false → true` only when
+the string literal package is admitted in `s.env`), leaving all other fields of `s` unchanged, and
+on `.Ok ()` ensuring any string literal in `e` implies `s'.string_package = true`. -/
+theorem check_string_literals_flag {s s' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env) (terms : TermStoreOK s.t.u.levels s.t.scope)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : s.string_package = true → StringPackageAdmitted s)
+    (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+    (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+    (s'.string_package = true → StringPackageAdmitted s) ∧
+    (s.string_package = true → s'.string_package = true) ∧
+    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+      s'.string_package = true) := by
+  unfold parse.Input.check_string_literals at hcall
+  by_cases hs : s.string_package = true
+  · simp only [hs, ↓reduceIte] at hcall
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨rfl, cached, admitted, fun _ => hs, fun _ _ => hs⟩
+  · simp only [ite_eq_right hs, lift, bind_ok] at hcall
+    obtain ⟨seen, hseen, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨out, hout, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨same, ready, adm, mono, accepted⟩ :=
+      check_string_walk s tables cached admitted _ _ _ hout
+    cases out with
+    | inl input =>
+      simp only [litOut] at same ready adm mono
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      refine ⟨same, ready, adm, mono, fun _ hasStr => ?_⟩
+      have empty : ∀ x, ¬ SetMem seen x := by
+        simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+          std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
+        unwind hseen
+        all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+      obtain ⟨F, _, pending, closed⟩ := check_string_walk_clean terms _ _ hout
+        (fun x hx => absurd hx (empty x))
+      exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
+    | inr result =>
+      obtain ⟨verdict, input⟩ := result
+      simp only [litOut] at same ready adm mono
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨same, ready, adm, mono, fun hr _ => accepted hr⟩
+
 end
 
 /-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
@@ -3406,7 +3450,7 @@ private theorem queryBackingRefl (t : term.Terms) : TermsBackingKept t t := by
 private def UniverseBacking (a : verified_arena.Arena level_ast.Univ)
     (h : verified_interner.Interner level_ast.Univ U32) (b : verified_arena.Arena level_ast.Univ)
     (k : verified_interner.Interner level_ast.Univ U32) : Prop :=
-  b.leases = a.leases ∧ b.base = a.base ∧ k.leases = h.leases ∧ k.base.flat.isNone = h.base.flat.isNone
+  b.leases = a.leases ∧ b.base = a.base ∧ k.leases = h.leases ∧ k.base.flat = h.base.flat
 
 private theorem UniverseBacking.refl (a : verified_arena.Arena level_ast.Univ)
     (h : verified_interner.Interner level_ast.Univ U32) : UniverseBacking a h a h :=
@@ -3421,10 +3465,22 @@ private theorem UniverseBacking.trans {a b c : verified_arena.Arena level_ast.Un
 
 private theorem terms_backing_of_universes {t t' : term.Terms}
     (keep : UniverseBacking t.u.levels t.u.map t'.u.levels t'.u.map)
-    (scope : t'.scope = t.scope) : TermsBackingKept t t' := by
+    (scope : t'.scope = t.scope) :
+    TermsBackingKept t t' ∧ Layered.Session.TermsBackingKept t t' := by
   obtain ⟨levelLease, levelBase, mapLease, mapFlat⟩ := keep
-  unfold TermsBackingKept
-  simp [scope, levelLease, levelBase, mapLease, mapFlat]
+  refine ⟨?_, ?_⟩
+  · simp [TermsBackingKept, scope, levelLease, levelBase, mapLease, mapFlat]
+  · exact ⟨congrArg (·.packed.base.flat) scope, congrArg (·.extra.base.flat) scope,
+      congrArg (·.level_args.base.flat) scope, congrArg (·.wide_masks.base.flat) scope,
+      congrArg (·.nats.base.flat) scope, congrArg (·.strs.base.flat) scope,
+      congrArg (·.free_bounds.base.flat) scope, congrArg storage.Base.flat levelBase, mapFlat⟩
+
+private theorem level_intern_universe_backing {a a' : verified_arena.Arena level_ast.Univ}
+    {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
+    (call : verified_level_store.intern a m n = .ok (o, a', m')) :
+    UniverseBacking a m a' m' := by
+  obtain ⟨aLeases, aBase, mLeases, _⟩ := level_intern_backing call
+  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat arcGetMutLaw call⟩
 
 private theorem backing_of_store_eq {a b : term.Terms}
     (scope : b.scope = a.scope) (levels : b.u = a.u) : TermsBackingKept a b := by
@@ -3484,7 +3540,7 @@ private theorem max_level_backing {a h x y o b k} (call : verified_level_store.m
     UniverseBacking a h b k := by
   unfold verified_level_store.make_max at call
   repeat' split at call
-  all_goals first | exact level_intern_backing call | cases Result.ok_injective call; exact UniverseBacking.refl _ _
+  all_goals first | exact level_intern_universe_backing call | cases Result.ok_injective call; exact UniverseBacking.refl _ _
 
 private theorem imax_level_backing {a h x y o b k} (call : verified_level_store.make_imax a h x y = Result.ok (o, b, k)) :
     UniverseBacking a h b k := by
@@ -3494,7 +3550,7 @@ private theorem imax_level_backing {a h x y o b k} (call : verified_level_store.
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   split at call
   · exact max_level_backing call
-  · exact level_intern_backing call
+  · exact level_intern_universe_backing call
 
 private theorem level_substitute_backing (ps us : Slice U32) : ∀ a h i out,
     verified_level_subst.substitute a h i ps us = Result.ok out → UniverseBacking a h out.2.1 out.2.2 := by
@@ -3517,7 +3573,7 @@ private theorem level_substitute_backing (ps us : Slice U32) : ∀ a h i out,
       obtain ⟨⟨_, _, _⟩, intern, choose⟩ := bind_eq_ok choose
       cases Result.ok_injective choose
       cases Result.ok_injective call
-      exact (ih _ _ _ _ left).trans (level_intern_backing intern)
+      exact (ih _ _ _ _ left).trans (level_intern_universe_backing intern)
   | Max x y | IMax x y =>
     cases Result.ok_injective choose
     obtain ⟨⟨v, a1, h1⟩, left, call⟩ := bind_eq_ok call
@@ -3531,8 +3587,10 @@ private theorem level_substitute_backing (ps us : Slice U32) : ∀ a h i out,
       | none => cases Result.ok_injective call; exact both
       | some v => first | exact both.trans (max_level_backing call) | exact both.trans (imax_level_backing call)
 
-private theorem subst_level_backing {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
-    TermsBackingKept t b := by
+/-- Substituting a level preserves the term scope, leases and exact flat bases. -/
+theorem terms_subst_level_packed_backing {t b : term.Terms} {e i : U32} {ps us : Slice U32}
+    (call : term.Terms.subst_level t e ps us = .ok (i, b)) :
+    b.scope = t.scope ∧ TermsBackingKept t b ∧ Layered.Session.TermsBackingKept t b := by
   unfold term.Terms.subst_level at call
   obtain ⟨⟨_, _⟩, sub, call⟩ := bind_eq_ok call
   unfold term.Universes.subst_level at sub
@@ -3542,13 +3600,13 @@ private theorem subst_level_backing {t b e ps us i} (call : term.Terms.subst_lev
     obtain ⟨_, _, sub⟩ := bind_eq_ok sub
     cases Result.ok_injective sub
     cases Result.ok_injective call
-    exact terms_backing_of_universes (level_substitute_backing _ _ _ _ _ _ run) rfl
+    exact ⟨rfl, terms_backing_of_universes (level_substitute_backing _ _ _ _ _ _ run) rfl⟩
   · obtain ⟨_, _, sub⟩ := bind_eq_ok sub
     exact (fail_not_ok sub).elim
 
 private theorem subst_level_backing' {t : term.Terms} {e : U32} {ps us : Slice U32} {r : U32 × term.Terms}
     (call : term.Terms.subst_level t e ps us = Result.ok r) : TermsBackingKept t r.2 :=
-  subst_level_backing (i := r.1) call
+  (terms_subst_level_packed_backing (i := r.1) call).2.1
 
 private theorem subst_levels_loop_backing (ps us : Slice U32) :
     ∀ iter t v (out : term.Terms × alloc.vec.Vec U32),
@@ -3562,7 +3620,7 @@ private theorem subst_levels_loop_backing (ps us : Slice U32) :
   | some l =>
     obtain ⟨⟨i, t'⟩, sub, call⟩ := bind_eq_ok call
     obtain ⟨v', _, call⟩ := bind_eq_ok call
-    exact (subst_level_backing sub).trans (ih next t' v' out call)
+    exact (terms_subst_level_packed_backing sub).2.1.trans (ih next t' v' out call)
 
 private theorem subst_levels_backing {t : term.Terms} {ls ps us : Slice U32}
     {r : expr_ast.universe_args.UniverseArgs × term.Terms}

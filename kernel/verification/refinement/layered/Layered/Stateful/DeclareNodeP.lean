@@ -318,47 +318,6 @@ theorem term.Terms.constant_unpacked_src {t : term.Terms} {nm : U32} {us : Slice
     t.constant nm us = Result.ok out :=
   term.Terms.constant_src terms levels bases legal run
 
-/-- Resolve a name, read its row, and replay the resulting constant write. -/
-theorem check.Checker.named_const_unpacked_src {ck : check.Checker} {nm : Str} {us : Slice U32}
-    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (names : ArenaWF ck.en.env.names) (unpackedNames : ck.en.env.name_map.flat = none)
-    (unpackedDecls : ck.en.env.decls.flat = none)
-    (terms : TermStoreWF ck.en.t.scope) (levels : ArenaWF ck.en.t.u.levels)
-    (packed : ck.en.t.scope.hints.packed = none) (bases : HintBasesUnpacked ck.en.t.scope.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.check.Checker.named_const ck nm us).eval
-      (Twin.Body.Kernel.check.Checker.named_const ck nm us).entry q = Result.ok (out, rest)) :
-    ck.named_const nm us = Result.ok out := by
-  rw [Twin.Body.Kernel.check.Checker.named_const.eq_body] at run
-  rw [check.Checker.named_const.eq_def]
-  obtain ⟨resolved, _, resolve, run⟩ := body_bind_ok run
-  rw [synthetic.require_src (fun m get fm flat => by
-    have eq : m = ck.en.env.name_map := (Result.ok_injective get).symm
-    subst m
-    rw [unpackedNames] at flat
-    cases flat) names legal resolve, bind_ok]
-  cases resolved with
-  | Err err => exact (body_lift_ok run).1
-  | Ok resolved =>
-    dsimp only
-    obtain ⟨_, pre⟩ := body_prefix _ _ resolve
-    have legalResolve := allReplies_suffix (pre ▸ legal)
-    obtain ⟨decl, _, lookup, run⟩ := body_bind_ok run
-    rw [env.Environment.get_src (fun fm flat => by
-      change ck.en.env.decls.flat = some fm at flat
-      rw [unpackedDecls] at flat
-      cases flat) names legalResolve lookup, bind_ok]
-    cases decl with
-    | Err err => exact (body_lift_ok run).1
-    | Ok decl =>
-      dsimp only
-      obtain ⟨_, preDecl⟩ := body_prefix _ _ lookup
-      obtain ⟨⟨_, _⟩, _, constant, run⟩ := body_bind_ok run
-      rw [term.Terms.constant_unpacked_src terms levels packed bases
-        (allReplies_suffix (preDecl ▸ legalResolve)) constant, bind_ok]
-      exact (body_lift_ok run).1
-
 set_option hygiene false in
 local macro "read_bound_lift" : tactic => `(tactic| (
   obtain ⟨_, source, run⟩ := bind_lift_ok run
