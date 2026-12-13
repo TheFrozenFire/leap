@@ -642,3 +642,19 @@ fn exporting_lean_callback_hides_definitions() {
 fn let_have_chains() {
     check_project(&[("CompPoly", include_str!("../fixtures/let_have_chains.lean"))]);
 }
+
+/// Errors and postponement in `let` and `have` chains a macro makes, which elaborate as one chain: the module fails with
+/// stock's messages, an error inside a value or a type and one outside its elaboration, which makes the rest of its
+/// chain `sorry`, each at its macro's call.
+#[test]
+fn let_have_chain_errors() {
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/let_have_chain_errors.lean"))], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/let_have_chain_errors.messages"));
+}

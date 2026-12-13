@@ -1,7 +1,8 @@
 /-! Consecutive `let` and `have` declarations whose syntax a macro made elaborate as one chain (binders.rs, `elab_let`):
 their bodies, binder kinds, anonymous and inaccessible names, local functions and dependent types are stock's, and so
-is the term where a chain stops (a pattern `have`, a configured `let`) and goes on. Chains written in the source, which
-the info trees see declaration by declaration, elaborate one at a time and are here for comparison. -/
+are the term where a chain stops (a pattern `have`, a configured `let`) and goes on, and a value whose type a later
+declaration of the chain fixes. Chains written in the source, which the info trees see declaration by declaration,
+elaborate one at a time and are here for comparison. -/
 
 macro "chain%" n:term : term => `(
   let a := $n + 1
@@ -54,3 +55,20 @@ def chainSource (n : Nat) : Nat :=
   have := a + b
   let f (x : Nat) (y : Nat := 1) : Nat := x + y + this
   f b a
+
+macro "chainPostponed%" : term => `(
+  let p := ⟨1, 2⟩
+  have q : Nat × Nat := p
+  let r := q.1
+  r)
+
+macro "chainPostponedBinder%" : term => `(
+  let a := 1
+  let f (x : _) := ⟨x, x⟩
+  have g : Nat → Nat × Nat := f
+  let b := (g a).2
+  b)
+
+def chainPostponedMacro : Nat := chainPostponed%
+
+def chainPostponedBinderMacro : Nat := chainPostponedBinder%
