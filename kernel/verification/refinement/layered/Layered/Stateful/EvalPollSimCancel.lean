@@ -400,21 +400,6 @@ private theorem infer_term_after_cancel
   obtain ⟨⟨tail, tailCut, noPoll⟩, refusal⟩ := verdict_cancelled_failure_no_poll stopped verdict
   exact ⟨tail, tailCut, cut.append_no_poll noPoll, refusal⟩
 
-/-- The checker refusal control postcondition after diagnostic extraction.
-The diagnostic may be replaced by the native-verdict error. -/
-theorem checker_infer_sort_cancel_control :
-  ∀ {own : Option InputId} {q rest : Cursor pureSignature}
-    {ck ck' : check.Checker} {e : U32} {check₁ : Bool}
-    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
-    EvalTransferWF ck.en → ck.en.aborted = false →
-    AllReplies (LegalReply pureClosures own) q →
-    (Twin.Body.Kernel.check.Checker.infer_sort ck e check₁).eval
-      (Twin.Body.Kernel.check.Checker.infer_sort ck e check₁).entry q = .ok ((res, ck'), rest) →
-    ∀ used, q = used ++ rest → HasTruePoll used →
-      TerminalTruePoll used ∧ (∃ err, res = .Err err) ∧ ck'.en.aborted = false ∧
-        ck'.en.budget.reached = some .Cancelled ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
-  sorry
-
 open Layered.Stateful.EvalPollSim.L014
 private structure CancelMemberExit where
   refused : Bool
@@ -2031,6 +2016,35 @@ private theorem exception_after_binder_quote_cancelled
   apply exception_binders_interrupted_suffix interrupted
   rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0.eq_body]
   exact actual _ _ _ _ _ (MBody.evalWith_call_ok run)
+
+
+/-- The checker refusal control postcondition after diagnostic extraction.
+The diagnostic may be replaced by the native-verdict error. -/
+theorem checker_infer_sort_cancel_control :
+  ∀ {own : Option InputId} {q rest : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {check₁ : Bool}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → ck.en.aborted = false →
+    AllReplies (LegalReply pureClosures own) q →
+    (Twin.Body.Kernel.check.Checker.infer_sort ck e check₁).eval
+      (Twin.Body.Kernel.check.Checker.infer_sort ck e check₁).entry q = .ok ((res, ck'), rest) →
+    ∀ used, q = used ++ rest → HasTruePoll used →
+      TerminalTruePoll used ∧ (∃ err, res = .Err err) ∧ ck'.en.aborted = false ∧
+        ck'.en.budget.reached = some .Cancelled ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
+  intro own q rest ck ck' e check₁ res wf ready legal run used cut polled
+  have checkerRun := run
+  rw [Twin.Body.Kernel.check.Checker.infer_sort.eq_body] at checkerRun
+  obtain ⟨⟨result, inferred⟩, middle, inferTerm, finish⟩ := body_bind_ok checkerRun
+  rw [Twin.Body.Kernel.nbe.Engine.infer_term.eq_body] at inferTerm
+  obtain ⟨⟨status, stopped⟩, afterInfer, infer, verdict⟩ := body_bind_ok inferTerm
+  obtain ⟨usedVerdict, verdictCut⟩ := body_prefix _ _ verdict
+  obtain ⟨usedFinish, finishCut⟩ := body_prefix _ _ finish
+  have suffix : ∃ tail, afterInfer = tail ++ rest :=
+    ⟨usedVerdict ++ usedFinish, by rw [verdictCut, finishCut, List.append_assoc]⟩
+  obtain ⟨usedInfer, _, inferCut, _, split⟩ := split_consumed_true_poll (body_prefix _ _ infer) suffix
+  rcases split used cut polled with inferPolled | ⟨inferFalse, laterPolled⟩
+  · exact checker_refusal_of_infer_cancelled wf ready legal infer inferCut inferPolled run cut
+  · sorry
 
 
 end Layered.Stateful.EvalPollSim
