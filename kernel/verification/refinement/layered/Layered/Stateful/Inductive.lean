@@ -7540,6 +7540,10 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
   · simp at tailCall
 
 
+section
+
+open Leap.Refinement.Fixpoint
+
 private def ContainerLevelBacking (names : Nat) (a b : term.Terms) : Prop :=
   b.scope = a.scope ∧ TermsBackingKept a b ∧ Layered.Session.TermsBackingKept a b ∧
   LevelArenaWF b.u.levels ∧ LevelNamesIn names b.u.levels
@@ -7666,6 +7670,7 @@ theorem nested_check_container_levels_sim {entry s s' : parse.Input} {saved : en
   rw [← shape] at arenas core frame
   exact ⟨shape, arenas, core, frame⟩
 
+end
 section
 
 open Leap.Refinement.Fixpoint
