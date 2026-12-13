@@ -22,7 +22,7 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Nbe Layered
 open Leap.Statement Leap.Host Leap.Host.PureRun
 open Leap.Host.Occurrence (Body MBody)
 open Leap.Host.Accessors (GetKind)
-open EnterViewProof (EnvNonDeclEq arenasExtend_of_eq mapLen_insert_u32_fresh)
+open EnterViewProof (EnvNonDeclEq arenasExtend_of_eq mapLen_insert_u32_fresh findRow_of_mem_nodup)
 
 private theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
     {i : Nat} {a : α} {b : β}
@@ -1193,7 +1193,7 @@ private theorem restore_partial_definitions_unmask_full
         rw [hkv] at hvok
         obtain ⟨r, _, hreq, hp, hu⟩ := hvok.2.2.2.2 m hmMem
         exact ⟨hreq ▸ hp, hreq ▸ hu⟩
-    exact ⟨m, d', hmMem, hdenD, hrowD', hdenNm, hkD', huD', hpartFlag.1, hpartFlag.2,
+    exact ⟨m, d', hmMem, hdenD, hrowD', hdenNm, hkD', huD'.1, hpartFlag.1, hpartFlag.2,
       hdenD.partialEq.trans hpartFlag.1, hdenD.unsafeEq.trans hpartFlag.2⟩
   have hdomSame : ∀ h, (rows2 h).isSome ↔ (g.rows h).isSome :=
     unmaskedRows_same_dom hndPds (fun d hd => let ⟨_, d', _, _, hrow, _⟩ := hpdsInfo d hd; ⟨d', hrow⟩)
@@ -1797,7 +1797,7 @@ private theorem repViewsPrePublish_commit_close
         have hmem := List.mem_of_find?_eq_some hf
         have hp1 : p.1 = M.index := by simpa using List.find?_some hf
         have hle := hinvFl.artifactsMono.2 p hmem
-        exact absurd (hp1.trans hvMod.symm) (hvok.2.2.1 p hmem hle)
+        exact absurd (hp1.trans hvMod.symm) (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) hle)
   have hndPds : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup := hv.maskedNodup
   have hdomSame : ∀ h, (rows2 h).isSome ↔ (rows h).isSome := by
     rw [hrows2Def]
@@ -2930,7 +2930,7 @@ private theorem rollback_prepublish_outer
         exact hflSub.symm
       have hartEq : kDummy.artifactsAt mk'.artLen = k'.artifactsAt mk0.artLen := by
         rw [← hart0]
-        simpa only [kDummy, kBase, k', Model.KM.artifactsAt] using
+        simpa only [kDummy, kBase, k', Model.KM.artifactsAt, Model.KM.flushed] using
           Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen hleArt0
       have hkmEq : ({ kDummy with
             entries := kDummy.entries.take mk'.len
@@ -4338,7 +4338,8 @@ private theorem commit_module_inner_for_encode_sim_strong
           obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hh
           have hltR : j < e.wireRows.length := hfl.length_eq ▸ (List.getElem?_eq_some_iff.mp hj).1
           let r := e.wireRows[j]'hltR
-          have hdnR : DenotesName sOut h r.name := forall₂_getElem? hfl hj (List.getElem?_eq_getElem hltR)
+          have hdnR : DenotesName sOut h r.name :=
+            forall₂_getElem? (R := fun h r => DenotesName sOut h r.name) hfl hj (List.getElem?_eq_getElem hltR)
           have heMem : e ∈ k.flushed.entries ∧ e.owner = some M.index := by
             have := List.mem_filter.mp (List.getElem_mem hltE)
             exact ⟨this.1, by simpa using this.2⟩
@@ -6813,7 +6814,7 @@ private theorem repMarksM_commit_open_transport
       obtain ⟨hiso, hrv⟩ := hm1.markViews (i + 1) m' mk' hm' (by rw [hk1Def]; exact hmk')
       have hleArt : mk'.artLen ≤ k.artifacts.length := by
         have h0 := hm1.model.markArtBounds mk' (by rw [hk1Def]; exact List.mem_cons_of_mem _ (List.mem_of_getElem? hmk'))
-        simpa only [hk1Def] using h0
+        simpa only [hk1Def, Model.KM.flushed] using h0
       have hfilt : kFinal.artifactsAt mk'.artLen = k1.artifactsAt mk'.artLen := by
         rw [hkFinalDef, hk1Def]
         exact Model.KM.artifactsAt_cons_of_le hleArt
