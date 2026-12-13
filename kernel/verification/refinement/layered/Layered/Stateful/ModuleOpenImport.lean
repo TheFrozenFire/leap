@@ -949,22 +949,6 @@ private theorem import_resolved_matches {s : parse.Input} {k : Model.KM}
 section
 open Layered.Check.ModuleCodec ModuleWire
 
-private theorem import_close_writer_display {s : parse.Input} {k : Model.KM}
-    {M : Model.ModuleArg} {rows : U32 → Option env.Decl} {new : List Model.MEntry}
-    (moduleEntries : k.entries.filter (·.owner == some M.index) = new)
-    (noCopy : ∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) :
-    WriterFixedCopyDisplay s k M.index rows := by
-  intro key raw nm _ _ owned fn fixed copied
-  obtain ⟨entry, found, owner⟩ := Option.bind_eq_some_iff.mp owned
-  have installed : entry ∈ k.entries.filter (·.owner == some M.index) :=
-    List.mem_filter.mpr ⟨List.mem_of_find?_eq_some found, by simp [owner]⟩
-  have inNew : entry ∈ new := moduleEntries ▸ installed
-  have selected : entry.rows.any (fun row => row.name == nm) = true :=
-    List.find?_some (p := fun e : Model.MEntry => e.rows.any (fun row => row.name == nm)) found
-  obtain ⟨row, inRows, rowName⟩ := List.any_eq_true.mp selected
-  have equal : row.name = nm := by simpa using rowName
-  exact False.elim (noCopy entry inNew row inRows fn fixed (equal.symm ▸ copied))
-
 private theorem import_artifact_wire_handles {s : parse.Input} {k : Model.KM}
     {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name}
     {new : List Model.MEntry} {keys : List U32}
