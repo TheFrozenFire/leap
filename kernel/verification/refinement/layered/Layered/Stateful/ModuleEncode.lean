@@ -1037,7 +1037,10 @@ private theorem levelChildFlag_closed {enc : parse.artifact.arena.Encoder} {chil
   obtain ⟨row, hrow, hcall⟩ := bind_eq_ok hcall
   simp only [lift, bind_ok] at hcall
   have hlev : enc.rows.levels.val[row.val]? = some child := memo.selected hrow
-  have hpar := vec_index_val hcall
+  simp only [alloc.vec.Vec.index_slice_index] at hcall
+  obtain ⟨hbound, hval⟩ := Leap.Refinement.Models.vec_index_val hcall
+  have hpar : enc.rows.level_parameters.val[(UScalar.cast .Usize row).val]? = some false := by
+    rw [List.getElem?_eq_getElem hbound, hval]
   have hcast : (UScalar.cast .Usize row).val = row.val := by scalar_tac
   rw [hcast] at hpar
   exact hclosed row.val child false hlev hpar rfl
@@ -1074,7 +1077,6 @@ private theorem levelWriteSteps_levelParamsClosed {before final : parse.artifact
       | Param _ => simp [bind_ok] at paramAt
       | Succ child =>
         obtain ⟨b, hb, paramAt⟩ := bind_eq_ok paramAt
-        simp only [bind_ok] at paramAt
         cases Result.ok_injective paramAt
         exact .succ cell (levelChildFlag_closed memoW hclosedW hb)
       | Max left right =>
@@ -2692,10 +2694,10 @@ private theorem decode_one_row
     (EncGrow.of_payloadKindWritten hkdW).trans hgKind
   have hgNames : EncGrow k M g ctr ownNames ownFn namesEnc finalEnc :=
     (EncGrow.of_term hty).trans hgType
-  obtain ⟨hinNames, _, _, _, _, depsNames, _, hencNames⟩ :=
+  obtain ⟨hinNames, _, _, _, _, depsNames, _, hencNames, _⟩ :=
     EncGrow.of_payloadNameWrites hpw deps hencNamed
   obtain ⟨hinType, _, depsType, _, hencType, _⟩ := encoder_term_self_only hencNames hty
-  obtain ⟨hinKind, _, _, _, _, depsKind, _, hencKind⟩ :=
+  obtain ⟨hinKind, _, _, _, _, depsKind, _, hencKind, _⟩ :=
     EncGrow.of_payloadKindWritten hkdW depsType hencType
   obtain ⟨_, _, _, _, hpreTypeT, _, _, _⟩ := hgType depsType hencType
   have hmapParams : pl.params.mapM (Model.lookupSelf decNames) = some r.params := by

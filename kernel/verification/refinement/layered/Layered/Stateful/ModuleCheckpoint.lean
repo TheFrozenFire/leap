@@ -10,8 +10,17 @@ open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Nbe Layered.Nbe.Physical
 open Leap.Statement Leap.Host Leap.Host.PureRun
+open Leap.Host.Occurrence (Body MBody)
 
 attribute [local instance] Classical.propDecidable
+
+private theorem cursor_after {α : Type} {own : Option InputId} {b : Body pureSignature α}
+    {q mid : Cursor pureSignature} {r : α}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : b.eval b.entry q = .ok (r, mid)) :
+    AllReplies (LegalReply pureClosures own) mid := by
+  obtain ⟨u, hu⟩ := body_prefix _ _ h
+  exact allReplies_suffix (hu ▸ hq)
 
 private theorem bodyRun_of_evalWith_ofBody_local {I : Type} {In Out : I → Type} {α : Type}
     {cc : ∀ i, In i → Cursor pureSignature → Result (Out i × Cursor pureSignature)}
@@ -1962,7 +1971,7 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
       exact ⟨o0, by rw [hArtGet]; exact hget, hiff, fun rawArt art ho hart =>
         hArtMatch rawArt art (hcoupled rawArt art ho hart)⟩
     registryMatch := by
-      obtain ⟨r1, r2, r3, r4, r5, r6, r7, r8⟩ := hviews.registryMatch
+      obtain ⟨r1, r2, r3, r4, r5, r6, r7, r8, r9⟩ := hviews.registryMatch
       have hnames : mv.names = s.views.names := by rw [hvbS.shape]
       have hclos : mv.closures = s.views.closures := by rw [hvbS.shape]
       have hpars : mv.parents = s.views.parents := by rw [hvbS.shape]
@@ -1976,7 +1985,11 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
         fun idx ord art h1 h2 => by
           rw [hModGet] at h1
           simp only [hnames, hOrdGet]
-          exact r8 idx ord art h1 h2⟩
+          exact r8 idx ord art h1 h2,
+        fun v nm idx curOrd hv hnat hidx hmod => by
+          rw [hModGet] at hmod
+          simp only [hnames, hOrdGet]
+          exact r9 v nm idx curOrd hv hnat hidx hmod⟩
     ownersMatch := ⟨by rw [hUnowned]; exact hviews.ownersMatch.1,
       fun hd raw r hrow hdr => by
         obtain ⟨o0, ho, hnone, hsome⟩ := hviews.ownersMatch.2 hd raw r hrow (hdr.mono hext')
@@ -2135,7 +2148,7 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
       (fun x d h => by dsimp only [sOut]; rw [hCofGet]; exact h)
       (fun x d h => by dsimp only [sOut] at h; rwa [hmintEq] at h)
       (fun x d h => by dsimp only [sOut]; rwa [hmintEq])
-    mintedDirtyDirect := hviews.mintedDirtyDirect_transport (s' := sOut) hext hext'
+    mintedDirtyDirect := hviews.mintedDirtyDirect_transport (s' := sOut) hext
       (fun c d h => by dsimp only [sOut] at h; rwa [hmintEq] at h)
     recDisplaySuffix := hviews.recDisplaySuffix_transport (s' := sOut) hext
       (fun x hx => by dsimp only [sOut] at hx; rwa [hblksEq] at hx)
@@ -2196,7 +2209,7 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
           · exact .inl (by rwa [hcurEq] at hc)
           · exact .inr (by rwa [hVis] at hv)
       obtain ⟨hcs, hrt1, hnr1⟩ := hviews.fixedSupportLocal disp actual nm hrt0 hne (hden.mono hext') hmem
-      refine ⟨by rw [hcurEq]; exact hcs, fun hr hvis => hrt1 hr ⟨hvis.1, by rwa [hVis] at hvis.2⟩, fun hr => ?_⟩
+      refine ⟨by rw [hcurEq]; exact hcs, fun hr hvis => hrt1 hr ⟨hvis.1, by have h2 := hvis.2; rwa [hVis] at h2⟩, fun hr => ?_⟩
       obtain ⟨hneA, hrest⟩ := hnr1 hr
       refine ⟨hneA, ?_⟩
       rcases hrest with ⟨h1, h2⟩ | ⟨par, suf, hpar, hdn, hneP, hdp, h1, h2⟩
@@ -2384,7 +2397,8 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
         · exact hdn.mono ⟨⟨by simp [hTE.packed], by simp [hTE.extra], by simp [hTE.level_args],
               by simp [hTE.wide_masks], by simp [hTE.nats], by simp [hTE.strs], by simp [hLV]⟩,
             ⟨by simp [hag.2.2.2.2.2.2.1], by simp [hag.2.2.2.2.2.2.2]⟩,
-            hxN, hxL, fun i v hv => by dsimp only; rw [hnamesCell]; exact hv, hxK⟩,
+            fun i v hv => by dsimp only; rw [hcells]; exact hv, hxL,
+            fun i v hv => by dsimp only; rw [hnamesCell]; exact hv, hxK⟩,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm (by rw [← hcells]; exact htc)⟩
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
@@ -3487,7 +3501,7 @@ private theorem repViews_commit_open
       (fun x d h => by dsimp only [sOut]; rw [hlookCopOf]; exact h)
       (fun x d h => by dsimp only [sOut] at h; rwa [hmvBase.2.2.2.2.2.2.2.2.2.2.1] at h)
       (fun x d h => by dsimp only [sOut]; rwa [hmvBase.2.2.2.2.2.2.2.2.2.2.1])
-    mintedDirtyDirect := hv.mintedDirtyDirect_transport (s' := sOut) hExt2 hExt2Back
+    mintedDirtyDirect := hv.mintedDirtyDirect_transport (s' := sOut) hExt2
       (fun c d h => by dsimp only [sOut] at h; rwa [hmvBase.2.2.2.2.2.2.2.2.2.2.1] at h)
     recDisplaySuffix := hv.recDisplaySuffix_transport (s' := sOut) hExt2
       (fun x hx => by dsimp only [sOut] at hx; rwa [hmvBase.2.2.2.2.2.2.2.2.1] at hx)
@@ -3554,7 +3568,7 @@ private theorem repViews_commit_open
           · exact .inr (by dsimp only at hv'; rwa [HvisEq] at hv')
       obtain ⟨hcs, hrt1, hnr1⟩ := hv.fixedSupportLocal disp actual nm hrt0 hne (hden.mono hExt2Back) hmem
       refine ⟨by dsimp only; rw [hmvBase.2.2.2.2.2.2.1]; exact hcs,
-        fun hr hvis => hrt1 hr ⟨hvis.1, by dsimp only at hvis; rwa [HvisEq] at hvis.2⟩, fun hr => ?_⟩
+        fun hr hvis => hrt1 hr ⟨hvis.1, by have h2 := hvis.2; dsimp only at h2; rwa [HvisEq] at h2⟩, fun hr => ?_⟩
       obtain ⟨hneA, hrest⟩ := hnr1 hr
       refine ⟨hneA, ?_⟩
       rcases hrest with ⟨h1, h2⟩ | ⟨par, suf, hpar, hdn, hneP, hdp, h1, h2⟩
@@ -3866,9 +3880,9 @@ private theorem repCaches_commit_open
         · rw [hspell]; exact hsp1
         · dsimp only; rw [lookupDeclInMap_agree hagEnv]; exact hdecl
         · exact hdn.mono ⟨Layered.Check.TermsPrefix.refl _, ⟨by simp [hnamesEq], by simp [hkeysEq]⟩,
-            TermArenasExtend.refl _, ArenaExtends.refl _,
-            fun i v hv => by dsimp only; rw [hnamesEq]; exact hv,
-            fun i v hv => by dsimp only; rw [hkeysEq]; exact hv⟩,
+            fun _ _ hv => hv, ArenaExtends.refl _,
+            fun i v hv => by rw [hnamesEq]; exact hv,
+            fun i v hv => by rw [hkeysEq]; exact hv⟩,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm htc⟩
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv) hspelled hpsE
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
