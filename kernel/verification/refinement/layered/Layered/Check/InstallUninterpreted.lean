@@ -72,13 +72,13 @@ theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value 
 
 /-- `validate` accepts a row with a reserved name only when it is safe. -/
 theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
-    (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
   intro text hc ht
   obtain ⟨p, hp⟩ := reserved_shape_reserved ht
   refine validate_shape_safe (nm := text) ?_ hp hv
-  exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
+  exact Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
 /-! ### Mutual definition blocks -/
 
@@ -395,7 +395,7 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       have row : RowOK t0 env0 d := by
         refine ⟨ht ▸ check_closed_ok hsok hc1, fun val hints' hk' => ?_, fun _ _ _ _ _ _ _ _ hk' => ?_,
           fun _ _ _ _ _ _ _ _ _ hk' => ?_, fun _ _ _ hk' => ?_,
-          fun text hc' hr => validate_reserved_row hw' hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
+          fun text hc' hr => validate_reserved_row hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
         · rw [hk] at hk'
           cases hk'
           exact ht ▸ check_closed_ok hsok hc2

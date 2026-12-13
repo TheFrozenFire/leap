@@ -675,7 +675,7 @@ private theorem workerDeclsMapAgree {ev : env.Environment} {rows : U32 → Optio
 
 private theorem workerNatFreeEq {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (table : EnvRows ev rows) (wf : ArenaWF ev.names) :
+    (table : EnvRows ev rows) :
     natFreeWorld t ev kn = { staticWorld t ev ctx kn with authorized := fun _ => False } := by
   have decl (n : U32) (d : env.Decl) :
       env.Environment.get ev n = Result.ok (.Ok d) ↔ ev.get_opt n = Result.ok (some d) := by
@@ -698,7 +698,7 @@ private theorem workerNatFreeEq {t : term.Terms} {ev : env.Environment}
       cases Result.ok_injective h
       simpa only [cast_usize_val] using arenaCell_of_index (α := alloc.sync.Arc Str) read
     · intro h
-      have read := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+      have read := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
       change (do
         let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
           ev.names (UScalar.cast .Usize n)
@@ -738,7 +738,6 @@ private theorem workerStringOfStr {bytes : Str} {text : String}
   simp only [StdModel.stringOfStr, ba, utf]
 
 private theorem workerSpellingTwoStrings {ev : env.Environment} {n : U32} {label : String}
-    (wf : ArenaWF ev.name_keys)
     (denotes : NameKeyDenotes (arenaCell ev.name_keys) n (.str (.str .anonymous "Nat") label)) :
     native.spelling ev n = .ok ("Nat." ++ label) := by
   cases denotes with
@@ -749,9 +748,9 @@ private theorem workerSpellingTwoStrings {ev : env.Environment} {n : U32} {label
       rename_i rootId natPart
       cases root with
       | root rootCell =>
-        have readOuter := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
-        have readInner := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
-        have readRoot := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
+        have readOuter := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+        have readInner := Terms.arena_index_of_cell (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
+        have readRoot := Terms.arena_index_of_cell (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
         have fp : alloc.string.String.Insts.CoreConvertFromShared0Str.from piece = .ok label :=
           workerStringOfStr bytes
         have fn : alloc.string.String.Insts.CoreConvertFromShared0Str.from natPart = .ok "Nat" :=
@@ -963,7 +962,7 @@ private theorem staticWorld_natOp_to_opOfSpelling {t : term.Terms} {ev ev₀ : e
       arenaCell_agree keys₀.tables.2.1 keys.tables.2.1 snap.2.2.2
     have den : NameKeyDenotes (arenaCell ev.name_keys) n (.str (.str .anonymous "Nat") (workerOpSuffix h.choose)) :=
       hkc.symm ▸ den₀
-    exact ⟨_, workerSpellingTwoStrings keys.tables.2.1 den, txt ▸ readOp⟩
+    exact ⟨_, workerSpellingTwoStrings den, txt ▸ readOp⟩
   · cases read
 
 private theorem workerExprDenotesLevels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
@@ -1383,7 +1382,7 @@ theorem worker_declDerivesCert_sound
   have hNatVer : ConeNativeVerified P ν W gen decodeName C hc := by
     let W₀ := natFreeWorld s.t ev job.context.known
     have hW₀Eq : W₀ = { W with authorized := fun _ => False } :=
-      workerNatFreeEq hsnapE.1 hEnvOK.namesWF
+      workerNatFreeEq hsnapE.1
     let L := predLogicalWorld P ν W gen decodeName C hDecodeInj List.nil List.nodup_nil false false
     let N := { L with srcLevels := arenaCell s.t.u.levels }
     let keep (m : U32) : Bool := keepOfCone C decodeName m || (W₀.decl m).isNone

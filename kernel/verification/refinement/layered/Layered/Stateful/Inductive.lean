@@ -15895,7 +15895,7 @@ private theorem block_flat_params_mono {a z : parse.Input} {params : alloc.vec.V
   h.imp fun _ _ hp => ⟨hp.1.mono hx, hp.2.imp (fun _ ht => ⟨ht.1, ht.2.mono hx⟩)⟩
 
 private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
-    {node : expr_ast.Node} (hw : TermStoreWF sc) (cell : termCell sc e.val = some node) :
+    {node : expr_ast.Node} (cell : termCell sc e.val = some node) :
     ∃ view, scope_backend.Storage.view_node sc e = .ok view := by
   rw [termCell_eq, Option.bind_eq_some_iff] at cell
   obtain ⟨p, hp, hn⟩ := cell
@@ -15903,7 +15903,7 @@ private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
     rwa [cast_usize_val]
   have read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord sc.packed
-      (UScalar.cast .Usize e) = .ok p := arena_index_of_cell hw.packed packed
+      (UScalar.cast .Usize e) = .ok p := arena_index_of_cell packed
   simp only [scope_backend.Storage.view_node.eq_def, lift, bind_ok, read,
     scope_backend.Storage.view_packed.eq_def, scope_backend.PackedNode.decode_view.eq_def]
   cases kind : p.kind <;> simp only [kind] <;> try exact ⟨_, rfl⟩
@@ -15914,7 +15914,7 @@ private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
       rwa [cast_usize_val]
     have readExtra : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         ArrayU322.Insts.Leap_kernelStoragePageRecord sc.extra
-        (UScalar.cast .Usize p.b) = .ok data := arena_index_of_cell hw.extra extra'
+        (UScalar.cast .Usize p.b) = .ok data := arena_index_of_cell extra'
     simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322,
       scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
       lift, bind_ok, readExtra, Std.Array.index_usize,
@@ -15928,7 +15928,7 @@ private theorem gadget_value_returns {cur : parse.Input} {root : U32}
   obtain ⟨raw, read⟩ := phys.store.terms.decodes root hroot
   obtain ⟨_, cell⟩ : ∃ n, termCell cur.t.scope root.val = some n := by
     cases read <;> exact ⟨_, ‹_›⟩
-  exact view_node_returns_of_cell phys.store.terms.store cell
+  exact view_node_returns_of_cell cell
 
 private theorem gadget_resolve_returns {cur : parse.Input} {rows : U32 → Option env.Decl} {text : Str}
     (phys : RepPhysFailed cur rows) (cached : CachedContextOK cur) (idle : cur.views.current = none)
@@ -16000,7 +16000,7 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
       obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
       have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
           level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
-          .ok level := arena_index_of_cell phys.terms.levels.mem (by rwa [cast_usize_val])
+          .ok level := arena_index_of_cell (by rwa [cast_usize_val])
       simp only [lift, bind_ok, levelRead]
       cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
       rename_i p
@@ -18385,7 +18385,7 @@ private theorem arena_index_same {α : Type} [ArenaRecord α] {a b : verified_ar
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record b i := by
   by_cases hi : i.val < arenaLen a
   · obtain ⟨x, hx⟩ := ha.cells _ hi
-    rw [arena_index_of_cell ha hx, arena_index_of_cell hb (h _ _ hx)]
+    rw [arena_index_of_cell hx, arena_index_of_cell (h _ _ hx)]
   · have hl := arenaLen_le_of_extends hb ha back
     have atA := arena_try_get_past ha.base (Nat.le_of_not_gt hi)
     have atB := arena_try_get_past hb.base (hl.trans (Nat.le_of_not_gt hi))

@@ -12434,7 +12434,7 @@ theorem quotient_primitive_live_repM {s s' : parse.Input}
     replayMarks_store rep.marks grow rfl backing (ReplayEnvBacking.refl _)
       rep.marks.journaled
   have ⟨caches, jobs⟩ :=
-    term_growth_caches_jobs rep.live rep.packed.keys.keys.tables.2.1 rep.packed.terms.phys packed.terms.phys rep.caches rep.jobs grow
+    term_growth_caches_jobs rep.live rep.packed.terms.phys packed.terms.phys rep.caches rep.jobs grow
   have oldLevels := rep.packed.terms.phys.store.terms.levelsWF
   have newLevels := packed.terms.phys.store.terms.levelsWF
   have levels := arenaLen_le_of_extends oldLevels newLevels grow.2.2.2.1

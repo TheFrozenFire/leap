@@ -180,7 +180,7 @@ theorem InputCore.envStrName {inp : parse.Input} {rows : U32 → Option env.Decl
       inst := hc.inst
       unpacked := hun
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store }
 
 /-- Interning a numeric component under a live parent keeps the physical core. -/
 theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
@@ -211,7 +211,7 @@ theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl
       inst := hc.inst
       unpacked := hun
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store }
 
 theorem input_str_name_call {inp inp' : parse.Input} {pre n : U32} {part : Str}
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :

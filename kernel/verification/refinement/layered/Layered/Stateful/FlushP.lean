@@ -4916,8 +4916,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
     rw [sameFingerprints]
     refine preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
       forward.2.2.1 forward.2.2.2.1 forward.2.2.2.2.2
-      pre.terms.store.terms.store act.termsPhys.store.terms.store
-      pre.terms.levels.mem act.termsPhys.levels.mem pre.keys.tables.2.1 keys.tables.2.1 ?_)
+      ?_)
     intro n d hit
     rwa [declaration_identity_congr (a := cleared) (b := s₀) n maps.1
       (congrArg (·.owners) sameView) (congrArg (·.base) sameView) (congrArg (·.identities) sameView)]

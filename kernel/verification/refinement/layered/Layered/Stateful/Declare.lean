@@ -4051,7 +4051,7 @@ private theorem reserved_read_name {s : parse.Input} {nameKey : U32} {nm : Model
       simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
     exact Slice.ext _ _ (List.map_injective_iff.mpr (fun x y h => UScalar.eq_of_val_eq h) eqBytes)
   subst str
-  apply arena_index_of_cell namesOK.1
+  apply arena_index_of_cell
   simpa only [cast_usize_val] using atName
 
 private theorem reserved_resolved_name {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -7900,7 +7900,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   have readChecked : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord checked.env.names
       (UScalar.cast .Usize rawRow.name) = .ok display :=
-    arena_index_of_cell checkedPhys.keys.tables.1 (by rw [cast_usize_val]; exact keptDisplay)
+    arena_index_of_cell (by rw [cast_usize_val]; exact keptDisplay)
   have validated := builtins_validate_quotient (t := checked.t) readChecked displaySpelling hrowKind hrowSafe
   simp only [validated, bind_ok] at hcall
   change parse.Input.insert_decl checked rawRow = .ok (r, s') at hcall

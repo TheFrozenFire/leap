@@ -842,7 +842,7 @@ theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : 
 theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
     {k : Model.K} {g : RepGhost}
     (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
-    (keysWF : ArenaWF s.env.name_keys) (old : TermsPhysOK s.t) (new : TermsPhysOK t')
+    (old : TermsPhysOK s.t) (new : TermsPhysOK t')
     (hc : RepCaches s g) (hj : RepJobs s k g)
     (hext : ArenasExtend s { s with t := t' }) :
     RepCaches { s with t := t' } g ∧ RepJobs { s with t := t' } k g := by
@@ -852,8 +852,7 @@ theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
   have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hext.1
   have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
   have hFpa : FingerprintsAgree s s' :=
-    FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2 hwS.store hwT.store hwS.levelsWF
-      hwT.levelsWF keysWF keysWF
+    FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2
       (fun n d hd => by rw [declaration_identity_congr (a := s') (b := s) n rfl rfl rfl rfl]; exact hd)
   have hcells' : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x := hcells
   have hlenL : arenaLen s.t.u.levels ≤ arenaLen t'.u.levels := by
@@ -987,7 +986,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
   have hLv : ∀ {r : Nat}, r < arenaLen s.t.u.levels → r < arenaLen s'.t.u.levels :=
     fun h => Nat.lt_of_lt_of_le h hlenL
   obtain ⟨caches, jobs⟩ :=
-    term_growth_caches_jobs hp.live hp.core.keys.tables.2.1 hp.core.terms ht' hc hj hext
+    term_growth_caches_jobs hp.live hp.core.terms ht' hc hj hext
   refine ⟨?_, ?_, caches, jobs⟩
   · reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono, @hLv] with [hpf, hlen, hcells, hcells']
   · reframe hm using [] with [hchain]
@@ -1367,7 +1366,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
       hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hv, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun i x h => by rw [hcells]; exact h, fun i x h => by rw [hcL]; exact h,
       fun i x h => by rw [hkeys]; exact h, fun m d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl
-      ((hv.begin hvb).congr rfl rfl) htP.store htP.levels hwK
+      ((hv.begin hvb).congr rfl rfl) htP.store
 
 /-- The input `checkpoint_after_flush` returns, with the checkpoint it records and the environment
 before the call, is a well-formed mark `n` frames deep. -/
@@ -1785,7 +1784,6 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       hp.core.compactNone, hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x h => by rw [hkeys]; exact h,
       fun n d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl hv' hp.core.terms.store
-      hp.core.terms.levels hwK
 
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
