@@ -402,21 +402,25 @@ theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Dec
     ∃ t, DenotesTerm s e t :=
   denotesTerm_total_of_arenas hp.denotationArenas he
 
-/-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`.
-Proof idea: `DeclNamesIn`, `DeclHandlesIn`, `QuotKindValid`, and `denotes{Name,Level,Term}_total_of_wf`. -/
-theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {h : U32} {raw : env.Decl}
-    (hrow : rows h = some raw) :
+/-- Every installed row in a well-formed input (packed or unpacked, even failed) denotes some
+`Model.Row`. Proof idea: `DeclNamesIn`, `DeclHandlesIn`, `QuotKindValid`, and
+`denotes{Name,Level,Term}_total_of_arenas`. -/
+theorem denotesRow_total_of_arenas {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : DenotationArenasOK s)
+    (henvNames : EnvNamesIn rows (arenaLen s.env.names))
+    (henvHandles : EnvHandlesIn s.t rows)
+    (hquotValid : QuotKindValid rows)
+    {h : U32} {raw : env.Decl} (hrow : rows h = some raw) :
     ∃ r, DenotesRow s raw r := by
   have hnameK : ∀ n : U32, n.val < arenaLen s.env.names → ∃ nm, DenotesName s n nm := fun n hn =>
     denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hn)
-  have hnames := hp.envNames h raw hrow
-  have hhand := hp.envHandles h raw hrow
+  have hnames := henvNames h raw hrow
+  have hhand := henvHandles h raw hrow
   obtain ⟨hnm, hps, hkn⟩ := hnames
   obtain ⟨hty, hkh⟩ := hhand
   obtain ⟨nm, dnm⟩ := hnameK _ hnm
   obtain ⟨ps, dps⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hps x hx))
-  obtain ⟨ty, dty⟩ := denotesTerm_total_of_wf hp hty
+  obtain ⟨ty, dty⟩ := denotesTerm_total_of_arenas hp hty
   have hkind : ∃ k, DenotesKind s raw.kind k := by
     revert hkn hkh
     cases hk : raw.kind with
@@ -424,14 +428,14 @@ theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl
     | Opaque => intro _ _; exact ⟨.opaque, trivial⟩
     | Definition vh hints =>
       intro _ hv
-      obtain ⟨v, dv⟩ := denotesTerm_total_of_wf hp hv
+      obtain ⟨v, dv⟩ := denotesTerm_total_of_arenas hp hv
       exact ⟨.definition v (hintsOfRaw hints), dv, rfl⟩
     | Inductive np ni ctors rec refl nst all res idx =>
       intro hn hh
       obtain ⟨cs, dcs⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hn.1 x hx))
       obtain ⟨als, das⟩ := forall₂_of_forall_ph _ (fun x hx => hnameK x (hn.2 x hx))
-      obtain ⟨ur, dur⟩ := denotesLevel_total_of_wf hp hh.1
-      obtain ⟨ui, dui⟩ := denotesLevel_total_of_wf hp hh.2
+      obtain ⟨ur, dur⟩ := denotesLevel_total_of_arenas hp hh.1
+      obtain ⟨ui, dui⟩ := denotesLevel_total_of_arenas hp hh.2
       exact ⟨.former np.val ni.val cs rec refl nst.val als ur ui,
         rfl, rfl, dcs, rfl, rfl, rfl, das, dur, dui⟩
     | Constructor ind np nf =>
@@ -443,15 +447,22 @@ theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl
       obtain ⟨ni', dni⟩ := hnameK _ hn.1
       obtain ⟨rs, drs⟩ := forall₂_of_forall_ph (R := DenotesRule s) _ (fun r hr => by
         obtain ⟨c, dc⟩ := hnameK _ (hn.2 r hr)
-        obtain ⟨t, dt⟩ := denotesTerm_total_of_wf hp (hh r hr)
+        obtain ⟨t, dt⟩ := denotesTerm_total_of_arenas hp (hh r hr)
         exact ⟨⟨c, r.nfields.val, t⟩, dc, rfl, dt⟩)
       exact ⟨.recursor np.val ni.val nm'.val nmin.val rs kf ni', rfl, rfl, rfl, rfl, drs, rfl, dni⟩
     | Quot str =>
       intro _ _
-      obtain ⟨qk, hqk⟩ := Option.isSome_iff_exists.mp (hp.quotValid h raw str hrow hk)
+      obtain ⟨qk, hqk⟩ := Option.isSome_iff_exists.mp (hquotValid h raw str hrow hk)
       exact ⟨.quotient qk nm nm, hqk⟩
   obtain ⟨k, dk⟩ := hkind
   exact ⟨⟨nm, ps, ty, k, raw.unsafe_, raw.«partial»⟩, dnm, dps, dty, dk, rfl, rfl⟩
+
+/-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`. -/
+theorem denotesRow_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) {h : U32} {raw : env.Decl}
+    (hrow : rows h = some raw) :
+    ∃ r, DenotesRow s raw r :=
+  denotesRow_total_of_arenas hp.denotationArenas hp.envNames hp.envHandles hp.quotValid hrow
 
 /-- Rollback/rewind reflection: any handle already in range at `s₀` denotes the same `Model.Name`,
 `Model.ULevel`, or `Model.Term` in `s₀` as in any extension `s`.
