@@ -665,14 +665,14 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
+    (_ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -707,14 +707,14 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
+    (_ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -749,7 +749,7 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
+    (_ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest
       (r, s')) :
@@ -757,7 +757,7 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
