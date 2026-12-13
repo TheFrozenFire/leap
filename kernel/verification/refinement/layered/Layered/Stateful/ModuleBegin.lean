@@ -182,6 +182,7 @@ private theorem repM_replace_view_closure {s : parse.Input} {k : Model.KM} {g : 
     | some o => exact hcl o
   have hviews : RepViews s k' g.rows :=
     { hrep.views with
+      rootQuotEqTether := by simpa [k', hv] using hrep.views.rootQuotEqTether
       registryMatch := by
         obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := hrep.views.registryMatch
         refine ⟨a1, a2, a3, a4, ?_, ?_, ?_, a8, ?_⟩
@@ -337,7 +338,7 @@ private theorem repM_of_views_change_marks {s : parse.Input} {mv' : parse.views.
         lenEq := hrep.jobs.model.lenEq
         entries := fun j hj => by
           obtain ⟨e, he, hchk, ⟨r, her, hgr, hden⟩, hbody, hment, hres, hsp⟩ := hrep.jobs.model.entries j hj
-          refine ⟨e, he, hchk, ⟨r, her, hgr, hden.mono hExtF⟩, ?_, hment, ?_, ?_⟩
+          refine ⟨e, he, hchk, ⟨r, her, hgr, hden.mono hExtF⟩, ?_, hment, hres, hsp⟩
           · cases hd : e.decl with
             | «axiom» sig u => rw [hd] at hbody; cases u <;> exact hbody
             | definition sig v hs sf =>
@@ -355,15 +356,7 @@ private theorem repM_of_views_change_marks {s : parse.Input} {mv' : parse.views.
               · exact hbody
             | quotient sig qk => rw [hd] at hbody; exact hbody
             | «inductive» np types => rw [hd] at hbody; exact hbody
-            | mutualDefs defs sf => rw [hd] at hbody; exact hbody
-          · intro text ht' h
-            rw [hres text ht' h]
-            exact ⟨fun ⟨nm, hdn, hc, hm⟩ => ⟨nm, hdn.mono hExtF, hc, hm⟩,
-                   fun ⟨nm, hdn, hc, hm⟩ => ⟨nm, hdn.mono hExtB, hc, hm⟩⟩
-          · intro nm
-            rw [hsp nm]
-            exact ⟨fun ⟨text, h, ht', hr, hdn⟩ => ⟨text, h, ht', hr, hdn.mono hExtF⟩,
-                   fun ⟨text, h, ht', hr, hdn⟩ => ⟨text, h, ht', hr, hdn.mono hExtB⟩⟩ } }
+            | mutualDefs defs sf => rw [hd] at hbody; exact hbody } }
   exact ⟨hrep.notFailed, hpacked, hrep.partialShape, hrep.live, hviews, hmarks, hcaches, hjobs,
     DeclIdentityOK.of_arenasExtend hExtF hrep.identityOK, hrep.prefixSafeRowRefs⟩
 
@@ -1896,7 +1889,7 @@ private theorem refresh_context_loop_packed_src {self : parse.Input}
     obtain ⟨idx, text⟩ := p
     dsimp only at run ⊢
     obtain ⟨nm, mid, hsp, run⟩ := bind_body_ok run
-    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN hfmL hfmD hfmC hq hsp
+    have hsp' := Leap.Host.Transfer.parse.views.Input.spelling_src hfmN (fun _ _ => hfmL) hfmD hfmC hq hsp
     change Std.bind (parse.views.Input.spelling s0 text) (fun o1 =>
       Std.bind (hs.update idx o1) (fun a =>
       parse.views.Input.refresh_context_loop it' s0 a)) = Result.ok out
@@ -4282,7 +4275,7 @@ private theorem select_loop_packed_src
     obtain ⟨b, mid1, hvis, hrun⟩ := bind_body_ok hrun
     have hvis' : parse.views.ModuleViews.visible mv' c = .ok b := by
       rw [visible_congr_fields hcur hown hclo]
-      exact Leap.Host.Transfer.parse.views.ModuleViews.visible_src hc hq0 hvis
+      exact Leap.Host.Transfer.parse.views.ModuleViews.visible_src (fun _ _ => hc) hq0 hvis
     have hq1 := cursor_after hq0 hvis
     rw [hc0, bind_ok, hi2, bind_ok, hvis', bind_ok]
     by_cases hb : b = true
@@ -5827,14 +5820,7 @@ private theorem repViews_replace_ord {s : parse.Input} {k : Model.KM}
       exact ⟨hnc, dnPar, (hrel par dnPar).mpr hrf, heq⟩
     nativesValid := fun idx raw hnat =>
       hv.nativesValid idx raw (by simpa only [parse.views.Input.native_module_name] using hnat)
-    fixedSupportLocal := fun disp actual nm hor hne hdn hmem => by
-      have hor' : lookupModU32 s.views.«local» disp = .ok (some actual) ∨
-          lookupModU32 s.views.minted actual = .ok (some disp) ∨
-          (lookupModU32 s.views.copy_of actual = .ok (some disp) ∧
-            (s.views.current = none ∨ parse.views.ModuleViews.visible s.views actual = .ok true)) := by
-        simpa only [s', parse.views.ModuleViews.visible, parse.views.ModuleViews.includes] using hor
-      simpa only [s', parse.views.ModuleViews.visible, parse.views.ModuleViews.includes] using
-        hv.fixedSupportLocal disp actual nm hor' hne hdn hmem }
+    fixedSupportLocal := hv.fixedSupportLocal }
 
 private theorem fingerprintsAgree_replace_ord (s : parse.Input)
     (ord' : storage.Map (alloc.sync.Arc Str) U32) :
@@ -6107,7 +6093,7 @@ private theorem repM_build_ghost {s : parse.Input} {k : Model.KM} {g : RepGhost}
       | some m0 =>
         rw [h0] at hm; cases Option.some.inj hm
         exact hrep.marks.rootView i m0 mk h0 hmk hv }
-  exact repM_of_views_change_marks (mv' := sG.views) hrep rfl rfl rfl rfl rfl rfl hviewsG hmarksG
+  exact repM_of_views_change_marks (mv' := sG.views) (g' := gG) hrep rfl rfl rfl rfl rfl rfl hviewsG hmarksG
     (hrep.caches.fingerprints.mono (fingerprintsAgree_replace_ord s _))
     (hrep.caches.fingerprints.mono (fingerprintsAgree_replace_ord_rep s _ _))
 
@@ -7007,7 +6993,8 @@ private theorem enter_module_view_twin_sim
                             parse.views.Input.enter_module_view.closure_1)) := handG
                       have hmv1RepEq : { mv1 with ordinals_by_name := mOrdG, repeated := s.views.repeated } =
                           { mv1 with ordinals_by_name := mOrdG } := by
-                        cases mv1; simp only [parse.views.ModuleViews.mk.injEq] at hmv1Eq ⊢; simp [hmv1Eq]
+                        have hmv1Rep : mv1.repeated = s.views.repeated := by rw [hmv1Eq]
+                        cases mv1; dsimp only at hmv1Rep; simp [hmv1Rep]
                       rw [hmv1RepEq]
                       simp only [handG', bind_ok, Std.uncurry_apply_pair,
                         parse.views.Input.enter_module_view.closure_1]
@@ -7234,28 +7221,29 @@ private theorem enter_module_view_twin_sim
                           lawfulEq_str (B := core.borrow.BorrowArc Str) (f := id) (fun _ => rfl) lawfulEq_str
                           hmOrdG rawNm
                         change lookupStrU32 mOrdG rawNm = _ at hgetG
+                        simp only [id_eq] at hgetG
                         rw [hs'OrdRep.1]
-                        by_cases heq : rawNm = modName
+                        by_cases heq : modName = rawNm
                         · subst heq
                           simp only [↓reduceIte] at hgetG
                           rw [hgetG] at hlookG'
                           cases Option.some.inj (Result.ok_injective hlookG')
                           unfold lookupStrU32 storage.Map.get std.collections.hash.map.HashMap.get
-                          have hfl : fmLook mOrd1.local.contents rawNm = some curOrd := by
+                          have hfl : fmLook mOrd1.local.contents modName = some curOrd := by
                             rw [hmOrd1Loc]; simp
-                          have hfind : KernelModel.FiniteMap.find? mOrd1.local.contents rawNm = some curOrd := by
+                          have hfind : KernelModel.FiniteMap.find? mOrd1.local.contents modName = some curOrd := by
                             rw [find_eq_fmLook, hfl]
                           simp only [hfind, bind_ok]
                         · simp only [heq, ↓reduceIte] at hgetG
                           rw [hgetG] at hlookG'
-                          rw [hmOrd1Ne rawNm heq]
+                          rw [hmOrd1Ne rawNm (Ne.symm heq)]
                           have hhide : lookupStrU32 (hideKey s.views.ordinals_by_name modName) rawNm =
                               lookupStrU32 s.views.ordinals_by_name rawNm := by
                             refine lookupStrU32_of_eq_fields (by simp [hideKey]) (by simp [hideKey]) ?_
                             simp only [hideKey]
                             by_cases hf : s.views.ordinals_by_name.flat = none
                             · simp [hf]
-                            · simp only [hf, fmLook_onlyRemoved, decide_eq_false heq]
+                            · simp only [hf, fmLook_onlyRemoved, decide_eq_false (Ne.symm heq)]
                               cases hr : (fmLook s.views.ordinals_by_name.removed.map.contents rawNm).isSome <;> rfl
                           exact hhide.symm.trans hlookG'
                     have hmarksReal : RepMarksM { sG' with views := s'.views } k' g' ctr := {
@@ -7624,9 +7612,8 @@ private theorem rollback_module_artifact_body_packed_src
         view := mOut.view
         masked := mOut.masked } := by
     have hdrop := Model.KM.artifactsAt_drop_of_le hmInArtLe hmArtLe
-    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe]
-    congr 1
-    simpa only [Model.KM.artifactsAt] using hdrop
+    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, hdrop]
+  change RepM s' (rollbackModelLocal (rollbackModelLocal k mIn (mOut :: ms)) mOut ms) { rows := rows2, marks := srest } ctr at hrep2
   rw [hkEq] at hrep2
   exact ⟨rfl, hExt2, rows2, hrep2⟩
 
@@ -8085,6 +8072,8 @@ theorem begin_module_artifact_sim
                       (fun _ h => by cases h),
                       (fun _ _ => ⟨rfl, .beginModuleRefusedAfter hrep.notFailed.2 hFlushOK,
                         fun _ => hrep4Low, fun hf => by simp [Model.KM.flushed, hrep.notFailed.2] at hf⟩)⟩
+
+end
 
 end
 
