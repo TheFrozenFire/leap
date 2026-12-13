@@ -456,6 +456,31 @@ theorem declaration_identity_congr {a b : parse.Input} (n : U32)
   unfold parse.views.Input.declaration_identity env.Environment.impl.decls
   rw [hd, how, hba, hid]
 
+/-- Successful declaration identities survive insertion and owner registration at vacant keys. -/
+theorem declaration_identity_of_fresh_keys {s out : parse.Input} {keys : List U32}
+    (base : out.views.base = s.views.base) (identities : out.views.identities = s.views.identities)
+    (absent : ∀ h ∈ keys, lookupDeclInMap s.env.decls h = .ok none)
+    (ownerAbsent : ∀ h ∈ keys, s.views.owners.lookup_entry h = .ok none)
+    (decls : ∀ h, h ∉ keys → lookupDeclInMap out.env.decls h = lookupDeclInMap s.env.decls h)
+    (owners : ∀ h, h ∉ keys → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h)
+    (n : U32) (id : parse.DeclarationIdentity)
+    (read : parse.views.Input.declaration_identity s n = .ok (some id)) :
+    parse.views.Input.declaration_identity out n = .ok (some id) := by
+  by_cases atNew : n ∈ keys
+  · have atDecl := absent n atNew
+    unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
+      storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read
+    unfold lookupDeclInMap at atDecl
+    simp only [ownerAbsent n atNew, alloc.sync.Arc.deref, atDecl, lift, bind_ok, core.option.Option.and_then,
+      core.option.Option.map, core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at read
+    cases Result.ok_injective read
+  · unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
+      storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read ⊢
+    have atDecl := decls n atNew
+    unfold lookupDeclInMap at atDecl
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, owners n atNew, atDecl, base, identities] at read ⊢
+    exact read
+
 /-! ### 5. Structural Fingerprint Soundness (`fingerprint_of` and `forget_fingerprints`) -/
 
 private theorem fx_get_eq (m : std.collections.hash.map.HashMap U32 U128 rustc_hash.FxBuildHasher alloc.alloc.Global)

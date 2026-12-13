@@ -215,11 +215,6 @@ private theorem free_variable_hints_eq {s s' : scope_backend.Storage} {var : U32
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     first | rfl | assumption
 
-private theorem sourceBind {A B : Type} {step : Result A} {next : A → Result B} {a : A} {b : B}
-    (hStep : step = Result.ok a) (hNext : next a = Result.ok b) :
-    Aeneas.Std.bind step next = Result.ok b := by
-  rw [hStep, bind_ok]; exact hNext
-
 private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
     {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
     Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by

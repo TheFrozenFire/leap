@@ -1,5 +1,5 @@
 import Layered.Check.MapJournal
-import Layered.Check.EnvInsert
+import Layered.Check.DeclarationCount
 import Layered.Check.ModulePublicationCursor
 import Layered.Check.ModulePayloadReads
 import Layered.Check.ModuleClosure
@@ -62,6 +62,34 @@ private theorem register_artifact_keeps_env {before after : parse.Input} {key di
     after.env = before.env := by
   rw [register_artifact_keeps_input call]
 
+private noncomputable abbrev declCount (env : env.Environment) : Result Usize :=
+  storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash env.decls
+
+/-- Each declaration admitted by the run adds one binding while the final count fits in a word. -/
+def DeclCountGrowth (before after : env.Environment) (added : Nat) : Prop :=
+  ∀ size, declCount before = .ok size → size.val + added ≤ Usize.max →
+    ∃ size', declCount after = .ok size' ∧ size'.val = size.val + added
+
+private theorem DeclCountGrowth.empty (ev : env.Environment) : DeclCountGrowth ev ev 0 := by
+  intro size read _
+  exact ⟨size, read, (Nat.add_zero _).symm⟩
+
+private theorem DeclCountGrowth.trans {before middle after : env.Environment} {a b : Nat}
+    (first : DeclCountGrowth before middle a) (rest : DeclCountGrowth middle after b) :
+    DeclCountGrowth before after (a + b) := by
+  intro size read bound
+  obtain ⟨mid, midRead, midCount⟩ := first size read (by omega)
+  obtain ⟨final, finalRead, finalCount⟩ := rest mid midRead (by omega)
+  exact ⟨final, finalRead, by omega⟩
+
+private theorem DeclCountGrowth.insert {before after : env.Environment} {row : env.Decl}
+    {prior : U32 → Option env.Decl} (table : EnvRows before prior)
+    (fresh : prior row.name = none)
+    (inserted : before.insert row = .ok (.Ok (), after)) :
+    DeclCountGrowth before after 1 := by
+  intro size read bound
+  exact env_insert_count read ((table.map _).trans (congrArg Result.ok fresh)) (by omega) inserted
+
 private abbrev InsertReturn :=
   (parse.Input × parse.artifact.wire.Reader) ⊕
     (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × parse.artifact.wire.Reader)
@@ -71,7 +99,8 @@ private def insertRowsResult (input : parse.Input) (prior : U32 → Option env.D
   | .inl (out, _) =>
       EnvRows out.env (installedByKey declarations prior) ∧
       (∀ row ∈ declarations, prior row.name = none) ∧
-      moduleViewFields out.views = moduleViewFields input.views ∧ envNameFields out.env = envNameFields input.env
+      moduleViewFields out.views = moduleViewFields input.views ∧ envNameFields out.env = envNameFields input.env ∧
+      DeclCountGrowth input.env out.env declarations.length
   | .inr _ => True
 
 private theorem register_decoded_rows {directory : parse.artifact.decls.Directory}
@@ -91,7 +120,7 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
     cases Result.ok_injective call
     have empty := List.getLast?_eq_none_iff.mp itemEq.symm
     simp only [insertRowsResult, empty]
-    exact ⟨before, by simp⟩
+    exact ⟨before, by simp, trivial, trivial, DeclCountGrowth.empty input.env⟩
   | some row =>
     obtain ⟨⟨status, insertedInput⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
@@ -117,12 +146,12 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       | inr _ => trivial
       | inl complete =>
         rcases complete with ⟨out, tail⟩
-        obtain ⟨post, fresh, maskKept, namesKept⟩ := following
+        obtain ⟨post, fresh, maskKept, namesKept, countGrowth⟩ := following
         have registeredMask : moduleViewFields next.views = moduleViewFields input.views := by
           rw [register_artifact_keeps_view_fields (before := insertedInput) registered, hrec]
         obtain ⟨preceding, listEq⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
         have restList : rest.val = preceding := by simp [restEq, listEq]
-        refine ⟨?_, ?_, maskKept.trans registeredMask, namesKept.trans namesAt⟩
+        refine ⟨?_, ?_, maskKept.trans registeredMask, namesKept.trans namesAt, ?_⟩
         · rw [restList] at post
           rw [listEq, installedByKey_append, installedByKey_singleton]
           exact post
@@ -136,6 +165,11 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
           · have : member = row := by simpa using last
             subst member
             exact keyFree
+        · have first : DeclCountGrowth input.env next.env 1 := by
+            rw [register_artifact_keeps_env registered]
+            exact DeclCountGrowth.insert before keyFree (insert_decl_env inserted)
+          rw [listEq, List.length_append, ← restList, List.length_singleton, Nat.add_comm]
+          exact first.trans countGrowth
 
 /-- The ordinary publication loop preserves all earlier declaration lookups and
 installs the decoded rows at their reserved keys. -/
@@ -147,7 +181,8 @@ theorem insert_registration_rows {directory : parse.artifact.decls.Directory}
       Result.ok (.inl (output, tail))) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     (∀ row ∈ declarations.val, prior row.name = none) ∧
-    moduleViewFields output.views = moduleViewFields input.views ∧ envNameFields output.env = envNameFields input.env :=
+    moduleViewFields output.views = moduleViewFields input.views ∧ envNameFields output.env = envNameFields input.env ∧
+      DeclCountGrowth input.env output.env declarations.val.length :=
   register_decoded_rows declarations input index _ prior before call
 
 private theorem installedByKey_reverse_fold (rows : List env.Decl) (prior : U32 → Option env.Decl) :
@@ -177,28 +212,31 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
       parse.Input.mutual_definitions_loop0_loop0 iter input names scope = Result.ok (.inl output) →
       EnvRows input.env prior →
       EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env ∧
+      DeclCountGrowth input.env output.env iter.val.length := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter input output prior call rows
   obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
   rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, _⟩, rfl, order⟩
   · cases Result.ok_injective call
     rw [empty]
-    exact ⟨rows, rfl, rfl, rfl, rfl⟩
+    exact ⟨rows, rfl, rfl, rfl, rfl, DeclCountGrowth.empty input.env⟩
   · obtain ⟨⟨status, insertedInput⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err _ => cases Result.ok_injective call
     | Ok _ =>
       simp only [lift, bind_ok] at call
-      obtain ⟨_, next, names, nameMap, nameKeys, nameIntern⟩ :=
+      obtain ⟨fresh, next, names, nameMap, nameKeys, nameIntern⟩ :=
         env_insert_rows rows (insert_decl_env inserted)
       obtain ⟨hrec, _⟩ := insert_decl_frame inserted
-      obtain ⟨final, kept, terms, work, finalNames⟩ := ih rest _ output _ call next
+      obtain ⟨final, kept, terms, work, finalNames, countGrowth⟩ := ih rest _ output _ call next
       have namesAt : envNameFields insertedInput.env = envNameFields input.env := by
         simp only [envNameFields, names, nameMap, nameKeys, nameIntern]
       rw [order, List.map_cons, List.reverse_cons, installedByKey_append, installedByKey_singleton]
-      exact ⟨final, kept.trans (by rw [hrec]), terms.trans (by rw [hrec]),
-        work.trans (by rw [hrec]), finalNames.trans namesAt⟩
+      refine ⟨final, kept.trans (by rw [hrec]), terms.trans (by rw [hrec]),
+        work.trans (by rw [hrec]), finalNames.trans namesAt, ?_⟩
+      rw [List.length_cons, Nat.add_comm _ 1]
+      exact (DeclCountGrowth.insert rows fresh (insert_decl_env inserted)).trans countGrowth
 
 private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -208,7 +246,8 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
       EnvRows input.env prior →
       (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
       EnvRows output.env (installedByKey (decls.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env ∧
+      DeclCountGrowth input.env output.env decls.val.length := by
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter output prior result call success rows definitions
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
@@ -284,16 +323,17 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         obtain ⟨sameEnv, sameViews, sameTerms, sameWork, declsEq, namesEq, scopeEq, iterEq⟩ := same
         have nextRows : EnvRows next.env prior := sameEnv.symm ▸ rows
         simp only [declsEq, namesEq, scopeEq, iterEq] at call
-        obtain ⟨outRows, views, terms, work, names⟩ := ih _ _ _ _ _ call success nextRows restDefs
+        obtain ⟨outRows, views, terms, work, names, countGrowth⟩ := ih _ _ _ _ _ call success nextRows restDefs
         exact ⟨outRows, views.trans sameViews, terms.trans sameTerms, work.trans sameWork,
-          names.trans (congrArg envNameFields sameEnv)⟩
+          names.trans (congrArg envNameFields sameEnv), sameEnv ▸ countGrowth⟩
 
 private theorem mutual_definitions_rows {input output : parse.Input} {defs : alloc.vec.Vec (env.Decl × U32)}
     {prior : U32 → Option env.Decl} (before : EnvRows input.env prior)
     (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
     (call : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), output)) :
     EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env ∧
+      DeclCountGrowth input.env output.env defs.val.length := by
   have atEntry : ∀ it, SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
       alloc.alloc.Global defs = Result.ok it →
       ∀ pair ∈ sliceRest it, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
@@ -324,11 +364,12 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
     checked.views = input.views ∧ checked.t = input.t ∧ replayControlFields checked = replayControlFields input ∧
-      envNameFields output.env = envNameFields input.env := by
+      envNameFields output.env = envNameFields input.env ∧
+      DeclCountGrowth input.env output.env declarations.val.length := by
   obtain ⟨keys, definitions⟩ := rechecked_definitions operands
-  obtain ⟨rows, views, terms, work, names⟩ := mutual_definitions_rows before definitions check
-  rw [← keys, published]
-  exact ⟨rows, views, terms, work, names⟩
+  obtain ⟨rows, views, terms, work, names, countGrowth⟩ := mutual_definitions_rows before definitions check
+  rw [← keys, List.length_map, published]
+  exact ⟨rows, views, terms, work, names, countGrowth⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
 the saved partial definitions and replay controls through registration. -/
@@ -341,16 +382,19 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     EnvRows output.env (installedByKey declarations.val prior) ∧
     moduleViewFields output.views = moduleViewFields input.views ∧
       OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views ∧
-      replayControlFields output = replayControlFields input := by
+      replayControlFields output = replayControlFields input ∧
+      DeclCountGrowth input.env output.env declarations.val.length := by
   cases publication with
   | @inserted directory checked count reversed order kept saved _ _ work owners call =>
-    obtain ⟨rows, _, mask, _⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
+    obtain ⟨rows, _, mask, _, countGrowth⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners, work⟩
+    change DeclCountGrowth checked.env output.env reversed.val.length at countGrowth
+    simp only [DeclCountGrowth, declCount, kept.1, order, List.length_reverse] at countGrowth
+    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners, work, countGrowth⟩
   | rechecked _ _ operands check post saved owners _ work =>
-    obtain ⟨rows, kept, _, controls, _⟩ := rechecked_registration_rows before operands check post
+    obtain ⟨rows, kept, _, controls, _, countGrowth⟩ := rechecked_registration_rows before operands check post
     rw [installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners, work.trans controls⟩
+    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners, work.trans controls, countGrowth⟩
 
 /-- The stored terms through a payload block are unchanged unless the actual
 first declaration is checked as a quotient primitive. -/
@@ -371,25 +415,6 @@ theorem BlockPublication.preserves_terms {input output : parse.Input}
     obtain ⟨_, _, checkedTerms, _⟩ := rechecked_registration_rows before operands check post
     rwa [terms, checkedTerms]
 
-/-- Publication changes the name tables only through the actual quotient
-precheck, when that branch was selected. -/
-theorem BlockPublication.name_fields {input output : parse.Input}
-    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
-    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
-    (publication : BlockPublication input output group declarations reader tail start)
-    (before : EnvRows input.env prior) :
-    ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
-      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
-  cases publication with
-  | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
-    obtain ⟨_, _, _, names⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) publish
-    refine ⟨checked, names, ?_⟩
-    rcases checking with same | ⟨row, display, _, check⟩
-    · exact .inl same
-    · exact .inr ⟨row, display, check⟩
-  | rechecked _ _ operands check post _ _ _ _ =>
-    exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2, .inl rfl⟩
-
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
 theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block input reader
@@ -399,23 +424,26 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
     EnvRows output.env (installedByKey declarations.flatten prior) ∧
       moduleViewFields output.views = moduleViewFields input.views ∧
       OwnerRegistrations (declarations.flatten.map env.Decl.name) input.views output.views ∧
-      replayControlFields output = replayControlFields input := by
+      replayControlFields output = replayControlFields input ∧
+      DeclCountGrowth input.env output.env declarations.flatten.length := by
   induction trace generalizing prior with
-  | nil => exact ⟨before, rfl, .nil, rfl⟩
+  | nil => exact ⟨before, rfl, .nil, rfl, DeclCountGrowth.empty _⟩
   | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ _ ih =>
     have parts : (decoded.map (·.name) ++ rest.flatten.map (·.name)).Nodup := by
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
-    obtain ⟨afterHead, headMask, headOwners, headWork⟩ :=
+    obtain ⟨afterHead, headMask, headOwners, headWork, headCount⟩ :=
       published.rows_frame before (by simpa only [decodedAt] using headKeys)
-    rw [decodedAt] at afterHead headOwners
-    obtain ⟨afterRest, restMask, restOwners, restWork⟩ := ih afterHead restKeys
-    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans headWork⟩
+    rw [decodedAt] at afterHead headOwners headCount
+    obtain ⟨afterRest, restMask, restOwners, restWork, restCount⟩ := ih afterHead restKeys
+    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans headWork, ?_⟩
     · rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
         installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
       exact afterRest
     · simpa only [List.flatten_cons, List.map_append] using headOwners.append restOwners
+
+    · simpa only [List.flatten_cons, List.length_append] using headCount.trans restCount
 
 /-- Replay appends the payload rows, retaining the open view and the host job queue. -/
 theorem ReplayBinds.registration_frame
@@ -431,14 +459,21 @@ theorem ReplayBinds.registration_frame
       EnvRows after.env (installedByKey declarations.flatten prior) ∧
       moduleViewFields after.views = moduleViewFields before.views ∧
       OwnerRegistrations rows.declarations.val call.afterTerms.views after.views ∧
-      replayControlFields after = replayControlFields before := by
+      replayControlFields after = replayControlFields before ∧
+      DeclCountGrowth before.env after.env rows.declarations.val.length := by
   obtain ⟨decls, trace, order⟩ := call.payload_order
   obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
-  obtain ⟨installed, viewFields, registrations, work⟩ :=
+  obtain ⟨installed, viewFields, registrations, work, countGrowth⟩ :=
     trace.rows_frame (table.kept prepared.1.1) (order.symm ▸ distinct)
   rw [order] at registrations
+  have length := congrArg List.length order
+  rw [List.length_map] at length
+  have count : DeclCountGrowth before.env after.env rows.declarations.val.length := by
+    intro size read bound
+    rw [← length] at bound ⊢
+    exact countGrowth size (by simpa only [declCount, prepared.1.1.1] using read) bound
   exact ⟨decls, trace, order, installed, viewFields.trans prepared.1.views, registrations,
-    work.trans prepared.1.2.2.2.1⟩
+    work.trans prepared.1.2.2.2.1, count⟩
 
 /-- The replay's local declaration table is numbered in declaration-directory order.
 The row counter advances by the number of registered keys, including on the masked partial path. -/
@@ -459,7 +494,7 @@ theorem ReplayBinds.replay_native_owners
           slot.val = before.views.next_row.val + i ∧ slot.val < U32.max) ∧
       (∀ key ∉ rows.declarations.val, storage.packed.OwnerMap.lookup_entry after.views.owners key =
         storage.packed.OwnerMap.lookup_entry before.views.owners key) := by
-  obtain ⟨_, _, _, _, _, registrations, _⟩ := call.registration_frame openedRows
+  obtain ⟨_, _, _, _, _, registrations, _, _⟩ := call.registration_frame openedRows
   obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
   have atPayload : call.afterTerms.views.current = some ordinal :=
     (congrArg (fun f => f.2.1) prepared.1.views).trans active
@@ -509,7 +544,7 @@ theorem ReaderBinds.replayed_rows {H : Type} {inst : parse.artifact.SectionHashe
       declarations.flatten.map (·.name) = call.rows.declarations.val ∧
       EnvRows call.replayed.env (installedByKey declarations.flatten effective) ∧
       moduleViewFields call.replayed.views = moduleViewFields call.opened.views := by
-  obtain ⟨decoded, trace, keyOrder, installed, saved, _, _⟩ :=
+  obtain ⟨decoded, trace, keyOrder, installed, saved, _, _, _⟩ :=
     call.replay.registration_frame openedRows
   exact ⟨decoded, trace, keyOrder, installed, saved⟩
 
