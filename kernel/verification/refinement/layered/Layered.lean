@@ -213,6 +213,7 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
+import Layered.Host.M6Refinement
 import Layered.Stateful.DagSim
 import Layered.Stateful.UnwindWitnessesM6
 import Layered.Stateful.DeclareInstallP
@@ -283,11 +284,16 @@ import Layered.Stateful.ModuleEncode
 import Layered.Stateful.ModuleBegin
 import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
+import Layered.Stateful.WorkerVerdictPhysP
+import Layered.Stateful.WorkerPhysWiringP
+import Layered.Stateful.ModuleOpenImport
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.EvalPollSimChecker
 import Layered.Stateful.EvalPollSimSubst
 import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Stateful.EvalPollSimTelescope
+import Layered.Stateful.EvalPollSimTermFrame
+import Layered.Stateful.EvalPollSimRun
 
 /-!
 # Layered Verification Root Target

@@ -2,11 +2,18 @@ import Layered.Stateful.StepSim
 import Layered.Host.Refinement
 import Layered.Stateful.Flush
 import Layered.Stateful.FlushP
+import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.DeclareMutualP
+import Layered.Stateful.InductiveRunP
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Accessors
 import LeapRefinement.Host.Transfer.Initialization
+import LeapRefinement.Transfer.Twin.Parse
+import LeapRefinement.Transfer.Twin.ParseViews
+import LeapRefinement.Transfer.Twin.ParseViewNames
+import Layered.Stateful.DeclareExpectedP
 import LeapRefinement.Statement.AnswerSim
 
 /-!
@@ -205,6 +212,49 @@ theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' 
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
+/-- Dispatches `declare_inner` across identical redeclaration and the seven declaration arms. -/
+private theorem declare_inner_simP {o : Option InputId} {q : Cursor pureSignature}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : Leap.Statement.StandardQuots k.entries)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare_inner s raw) q = .ok (result, s₁)) :
+    DeclareInnerPost s k g ctr raw result s₁ := by
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.declaration.Input.declare_inner.eq_body] at run
+  obtain ⟨answer, _, duplicate, run⟩ := body_bind_ok run
+  have hid := identical_redeclaration_src hrep hq duplicate
+  cases answer with
+  | Err err =>
+    dsimp only at run
+    obtain ⟨eq, _⟩ := Leap.Host.PureRun.body_lift_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+    exact ⟨ArenasExtend.refl s, (fun bad => by cases bad), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok same =>
+    dsimp only at run
+    cases same with
+    | true =>
+      replace run := (body_dite_pos (show (true : Bool) = true from rfl)).symm.trans run
+      obtain ⟨eq, _⟩ := Leap.Host.PureRun.body_lift_ok run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+      obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
+      exact ⟨ArenasExtend.refl s,
+        fun _ => ⟨d, k, g, hden,
+          fun sig qk hd => identical_quotient_name hinv hstdQuot (hd ▸ hident),
+          .declareIdentical hrep.2.1 hident, rfl, hrep⟩,
+        fun _ bad => by cases bad⟩
+    | false =>
+      cases raw with
+      | Axiom signature unsafe_ => exact declare_axiom_armP hrep hinv hid hq hrun
+      | Definition signature value hints safety => exact declare_definition_armP hrep hinv hid hq hrun
+      | Theorem signature value => exact declare_theorem_armP hrep hinv hid hq hrun
+      | Opaque signature value unsafe_ => exact declare_opaque_armP hrep hinv hid hq hrun
+      | Quotient sig qk => exact declare_quotient_armP hrep hinv hstdQuot hid hq hrun
+      | MutualDefinitions defs safety => exact declare_mutual_armP hrep hinv hid hq hrun
+      | Inductive block => exact declare_inductive_armP hrep hinv hid hq hrun
+
 /-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
 generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
 theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
@@ -216,7 +266,35 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
     DeclareSimPost s k g ctr raw r s' := by
-  sorry
+  obtain ⟨result, s₁, hinner, hfinish⟩ := declare_wrapperP hrep hrun
+  have hpost : DeclareInnerPost s k g ctr raw result s₁ := by
+    rcases hinner with ⟨err, hres, hs1⟩ | ⟨pre, q₁, hqeq, hinnerRun⟩
+    · rw [hres, hs1]
+      exact ⟨ArenasExtend.refl s, (fun bad => by cases bad), fun _ _ => IndFailCore.of_rep hrep⟩
+    · exact declare_inner_simP hrep hinv hstdQuot (allReplies_suffix (hqeq ▸ hq)) hinnerRun
+  cases result with
+  | Ok u =>
+    cases u
+    obtain ⟨d, k', g', hden, hquot, hstep, hmarks, hrep'⟩ := hpost.2.1 rfl
+    have hnoMod : parse.views.Input.in_module s₁ = .ok false := by
+      simp [parse.views.Input.in_module, core.option.Option.is_some, hrep'.2.2.2.2.1.views.current]
+    have htr := hfinish hnoMod
+    simp only [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at htr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htr)
+    exact ⟨k', g', hmarks, hpost.1, fun _ => ⟨d, hden, hquot, hstep, hrep'⟩,
+      fun _ bad => by cases bad⟩
+  | Err err =>
+    have hcore := hpost.2.2 err rfl
+    have hnoMod : parse.views.Input.in_module s₁ = .ok false := by
+      obtain ⟨_, _, _, _, _, hmarks, _⟩ := hcore
+      simp [parse.views.Input.in_module, core.option.Option.is_some, hmarks.views.current]
+    have htr := hfinish hnoMod
+    simp only [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at htr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htr)
+    obtain ⟨g', hmarks, hfail⟩ := repFailed_of_indFailCore hcore
+    exact ⟨{ k with failed := true }, g', hmarks, ArenasExtend.failOn hpost.1,
+      (fun bad => by cases bad),
+      fun _ _ => ⟨⟨.axiom ⟨.anonymous, [], .sort .zero⟩ false, .declareRefused⟩, rfl, hfail⟩⟩
 
 theorem session_flush_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -654,21 +732,19 @@ theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation from a
-state without outstanding handles (the query's flush reaches the pool and a catch site). -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation. -/
 theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -696,21 +772,19 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation from a
-state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation. -/
 theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -738,14 +812,12 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation
-from a state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation. -/
 theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest
       (r, s')) :
@@ -753,7 +825,7 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -2096,7 +2168,7 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2177,7 +2249,7 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2258,7 +2330,7 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2361,6 +2433,37 @@ private def OtherSourceArm : Call → Prop
   | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .takeRelease _ => True
   | _ => False
 
+/-- An unpacked closure table whose length is its number of values is a well-formed flat base. -/
+private theorem flatBaseOK_of_unpacked {T : Type} {inst : storage.PageRecord T}
+    {b : storage.Base T} (hf : b.flat = none) (hl : b.values.val.length = b.len.val) :
+    Leap.Refinement.Terms.FlatBaseOK inst b where
+  valuesLe := by omega
+  memLen := fun _ => hl
+  flatOK := fun _ h => by rw [hf] at h; cases h
+
+/-- The closure table of an idle input is a well-formed flat base. -/
+private theorem views_idle_closures_flatBaseOK {inp : parse.Input} {k : Nat} (h : ViewsIdle inp k) :
+    Leap.Refinement.Terms.FlatBaseOK Accessors.GetKind.VecU64.kind.record inp.views.closures :=
+  flatBaseOK_of_unpacked h.closuresUnpacked.1 h.closuresUnpacked.2
+
+/-- The physical backing and idle views of a live (or failed) input of `HostSim`. -/
+private theorem hostSim_input {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hsim : HostSim hst k g tids ownerOf ctr) {iid : InputId} {inp : parse.Input}
+    (hin : hst.inputs iid = some inp) :
+    RepPhysFailed inp (g iid).rows ∧ ViewsIdle inp (g iid).marks.length := by
+  have hinv := hsim.liveInv iid inp hin
+  split at hinv
+  · exact ⟨hinv.2.2.1, hinv.2.2.2.2.1.views⟩
+  · exact ⟨hinv.2.2.1.core, hinv.2.2.2.2.1.views⟩
+
+/-- The three environment maps have no flat backing. -/
+private theorem mapsFlat {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) :
+    s.env.name_map.flat = none ∧ s.env.name_intern.flat = none ∧ s.env.decls.flat = none := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, map, intern, decls⟩ := hp.unpacked
+  exact ⟨map, intern, decls⟩
+
 /-- The nontrivial source equations for the ordinary public entries, on legal replies and represented inputs. -/
 private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : SimpleOutput c}
     {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost} {tids : InputId → List TokenId}
@@ -2370,7 +2473,185 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
     (hq : AllReplies (LegalReply pureSessionProgram.closures (Call.targetInput c)) q)
     (hrun : pureSessionProgram.entry c args q = .ok (out, [])) :
     sessionSourceCall c args = .ok out := by
-  sorry
+  cases c <;> try exact hcall.elim
+  case strName iid pfx text =>
+    obtain ⟨inp, hsize⟩ := args
+    have hin : hst.inputs iid = some inp := by
+      change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
+        then some (⟨x, ht⟩ : Subtype (fun _ : parse.Input => text.toUTF8.size ≤ Usize.max)) else none) =
+        some ⟨inp, hsize⟩ at hresolve
+      obtain ⟨found, hf, he⟩ := Option.bind_eq_some_iff.mp hresolve
+      simp only [dite_eq_left hsize, Option.some.injEq, Subtype.mk.injEq] at he
+      simpa only [he] using hf
+    obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hmap, hintern, -⟩ := hphys.unpacked
+    obtain ⟨-, -, -, -, -, -, -, _, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
+    have hrun' : (Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice text hsize)).eval
+        (Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice text hsize)).entry q = Result.ok (out, []) := by
+      simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+        simplePack, SimpleOutput] using hrun
+    exact Leap.Host.Transfer.parse.Input.str_name_src hnamesWF.base hkeysWF.base
+      (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
+      (fun fm hf => by
+        rw [show inp.env.name_map.deref.flat = none from hmap] at hf; exact nomatch hf) hq hrun'
+  case numName iid pfx k =>
+    have hin : hst.inputs iid = some args := hresolve
+    obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hmap, hintern, -⟩ := hphys.unpacked
+    obtain ⟨-, -, -, -, -, -, -, _, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
+    have hrun' : (Twin.Body.Kernel.parse.Input.num_name args pfx k).eval
+        (Twin.Body.Kernel.parse.Input.num_name args pfx k).entry q = Result.ok (out, []) := by
+      simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+        simplePack, SimpleOutput] using hrun
+    exact Leap.Host.Transfer.parse.Input.num_name_src hnamesWF.base hkeysWF.base
+      (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
+      (fun fm hf => by
+        rw [show args.env.name_map.deref.flat = none from hmap] at hf; exact nomatch hf) hq hrun'
+  case level iid u =>
+    have hin : hst.inputs iid = some args := hresolve
+    obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+    have hrun' : (Twin.Body.Kernel.parse.Input.level args u).eval
+        (Twin.Body.Kernel.parse.Input.level args u).entry q = Result.ok (out, []) := by
+      simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+        simplePack, SimpleOutput] using hrun
+    exact Leap.Host.Transfer.parse.Input.level_src (Leap.Host.Transfer.TermReplayOK.fromPhys hphys) hq hrun'
+  case node iid e =>
+    have hin : hst.inputs iid = some args := hresolve
+    obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+    have hrun' : (Twin.Body.Kernel.parse.Input.node args e).eval
+        (Twin.Body.Kernel.parse.Input.node args e).entry q = Result.ok (out, []) := by
+      simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+        simplePack, SimpleOutput] using hrun
+    exact Leap.Host.Transfer.parse.Input.node_src (Leap.Host.Transfer.TermReplayOK.fromPhys hphys) hq hrun'
+  case inspect iid op =>
+    cases op <;> try exact hcall.elim
+    case nameKey n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, _, -, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
+      have hrun' : (Twin.Body.Kernel.parse.Input.name_key args n).eval
+          (Twin.Body.Kernel.parse.Input.name_key args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.Input.name_key_src hkeysWF hq hrun'
+    case nameText n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, -⟩ := repPhysFailed_arenas_wf hphys
+      have hrun' : (Twin.Body.Kernel.parse.Input.name_text args n).eval
+          (Twin.Body.Kernel.parse.Input.name_text args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.Input.name_text_src hnamesWF hq hrun'
+    case getLevel l =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, hlevelsWF, -, -⟩ := repPhysFailed_arenas_wf hphys
+      have hrun' : (Twin.Body.Kernel.parse.Input.get_level args l).eval
+          (Twin.Body.Kernel.parse.Input.get_level args l).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.Input.get_level_src hlevelsWF hq hrun'
+    case getNode e =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+      obtain ⟨hpacked, hextra, hlevelArgs, hwide, hnats, hstrs, -, -, -, -, -⟩ :=
+        repPhysFailed_arenas_wf hphys
+      have hrun' : (Twin.Body.Kernel.parse.Input.get_node args e).eval
+          (Twin.Body.Kernel.parse.Input.get_node args e).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.Input.get_node_src
+        (fun s hs => by
+          cases Result.ok_injective hs
+          exact ⟨hpacked, hextra, hlevelArgs, hnats, hstrs⟩) hq hrun'
+    case getDecl n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, _⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, -⟩ := repPhysFailed_arenas_wf hphys
+      obtain ⟨-, -, hdecls⟩ := mapsFlat hphys
+      have hrun' : (Twin.Body.Kernel.parse.Input.get_decl args n).eval
+          (Twin.Body.Kernel.parse.Input.get_decl args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.Input.get_decl_src
+        (fun fm hf => by
+          rw [show args.env.decls.deref.flat = none from hdecls] at hf; exact nomatch hf)
+        hnamesWF hq hrun'
+    case visibleConstant n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      have hrun' : (Twin.Body.Kernel.parse.views.Input.visible_constant args n).eval
+          (Twin.Body.Kernel.parse.views.Input.visible_constant args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.views.Input.visible_constant_src
+        (fun len hlen hne _ _ =>
+          absurd (Result.ok_injective (hlen.symm.trans hidle.localMap.1)) hne) hq hrun'
+    case declared n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, hdecls⟩ := mapsFlat hphys
+      have hrun' : (Twin.Body.Kernel.parse.views.Input.declared args n).eval
+          (Twin.Body.Kernel.parse.views.Input.declared args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.views.Input.declared_src
+        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf)
+        (fun m hm fm hf => by
+          have hsame : m = args.env.decls.deref :=
+            Result.ok_injective (by simpa only [Kernel.env.Environment.impl.decls] using hm.symm)
+          subst hsame
+          rw [show args.env.decls.deref.flat = none from hdecls] at hf; exact nomatch hf)
+        (views_idle_closures_flatBaseOK hidle) hq hrun'
+    case repeated n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      have hrun' : (Twin.Body.Kernel.parse.views.Input.repeated args n).eval
+          (Twin.Body.Kernel.parse.views.Input.repeated args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.views.Input.repeated_src
+        (fun fm hf => by rw [hidle.copiesFlatNone] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf) hq hrun'
+  case viewOp iid op =>
+    cases op
+    case declarationName n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
+      obtain ⟨hmap, hintern, hdecls⟩ := mapsFlat hphys
+      have hrun' : (Twin.Body.Kernel.parse.views.Input.declaration_name args n).eval
+          (Twin.Body.Kernel.parse.views.Input.declaration_name args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.views.Input.declaration_name_src
+        (fun fm hf => by rw [hidle.localFlatNone] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hidle.copyMapsUnpacked.2] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hidle.copyMapsUnpacked.1] at hf; exact nomatch hf)
+        (fun fm hf => by
+          rw [hdecls] at hf; exact nomatch hf)
+        (views_idle_closures_flatBaseOK hidle)
+        hnamesWF.base hkeysWF.base
+        (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hmap] at hf; exact nomatch hf)
+        hq hrun'
+    case displayName n =>
+      have hin : hst.inputs iid = some args := hresolve
+      obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
+      obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
+      obtain ⟨hmap, hintern, -⟩ := mapsFlat hphys
+      have hrun' : (Twin.Body.Kernel.parse.views.Input.display_name args n).eval
+          (Twin.Body.Kernel.parse.views.Input.display_name args n).entry q = Result.ok (out, []) := by
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using hrun
+      exact Leap.Host.Transfer.parse.views.Input.display_name_src
+        (fun fm hf => by rw [hidle.copyMapsUnpacked.2] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hidle.copyMapsUnpacked.1] at hf; exact nomatch hf)
+        hnamesWF.base hkeysWF.base
+        (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
+        (fun fm hf => by rw [hmap] at hf; exact nomatch hf)
+        hq hrun'
 
 private theorem pureLiftSource {α : Type} {source : Result α} {out : α} {q rest : Cursor pureSignature}
     (h : liftCore (σ := pureSignature) source q = .ok (out, rest)) :
@@ -2816,7 +3097,7 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
     exact ih (prior ++ [ev]) (by simpa [List.append_assoc] using split) (by simpa using extended)
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
-`pure_kernel_sound` assembles into `SoundTranscript tr` (the simple-host counterpart of `execToConcurrent_trace_sim`). -/
+`pure_kernel_sound` assembles into `SoundTranscript tr`. -/
 theorem pure_session_trace_sim (lib : StdLibraryLaws) {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
     ∃ ms : Nat → InputId → Meaning,

@@ -143,8 +143,8 @@ private theorem declare_dispatch_runP
 /-- m3-inductive §1.2. The public wrapper either refuses before mutation or reaches the inner
 declaration on a cursor suffix. Idle views reduce its final action to transaction_result. -/
 theorem declare_wrapperP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {o : Option InputId} {q : Cursor pureSignature} {raw : declaration.Declaration} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (_hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    {q : Cursor pureSignature} {raw : declaration.Declaration} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr)
     (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare s raw) q = Result.ok (r, s')) :
     ∃ result s₁,
       ((∃ err, result = .Err err ∧ s₁ = s) ∨

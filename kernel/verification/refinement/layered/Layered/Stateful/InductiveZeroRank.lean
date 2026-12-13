@@ -1212,7 +1212,7 @@ theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Op
     arenasExtend_terms_of_prefix (s := { s with t := t' }) terms hp.terms back
   exact ⟨terms, names, grow, back, hext.trans forward, forward, reverse,
     hp.of_terms_growth terms names grow kept bases.2.2.2.2.2.2.2.2,
-    BlockPackedFrame.of_terms_growth hp terms grow kept bases strs⟩
+    BlockPackedFrame.of_terms_growth (s := s) hp.terms terms grow kept bases strs⟩
 
 private theorem zero_rank_scan_fields (res : U32) :
     ∀ nst inp g out, inductive.Nested.check_zero_rank_loop nst inp res g = .ok out →

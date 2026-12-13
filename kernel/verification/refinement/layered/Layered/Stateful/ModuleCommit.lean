@@ -462,7 +462,8 @@ private theorem flushPhysical_congr_blocks {s : parse.Input} {blks : alloc.vec.V
     {rows : U32 → Option env.Decl} (h : FlushPhysical s rows) :
     FlushPhysical { s with views := { s.views with installed_blocks := blks } } rows :=
   ⟨h.terms, h.termNames, h.envRows, h.keys, h.envNames, h.envHandles, h.quotValid,
-    h.unleased, h.compactNone, h.levelMapBase, h.hintIndex, h.depsTail⟩
+    h.unleased, h.compactNone, h.levelMapBase, h.hintIndex, h.depsTail,
+    h.nameMapFlat, h.declsFlat, h.localFlatNone, h.closuresFlat⟩
 
 private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec (alloc.vec.Vec U32)}
     {k : Model.K} {g : RepGhost}

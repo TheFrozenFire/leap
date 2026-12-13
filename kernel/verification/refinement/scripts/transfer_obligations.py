@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""On Boat, run lake build TransferProofs && python3 scripts/transfer_obligations.py.
+"""On Boat, run lake build TransferProofs Layered.Stateful.EvalPollSimBind before
+python3 scripts/transfer_obligations.py.
 
 The report traces input and return projections in elaborated Twin bodies.
 INPUT rows give body argument numbers and field paths, starting at zero.
