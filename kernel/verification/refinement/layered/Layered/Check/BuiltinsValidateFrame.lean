@@ -1373,7 +1373,8 @@ def FormOutInBase (N : Nat) : Form → Prop
   | .projFields _ _ _ _ _ _ R => InBaseVal N R
   | _ => True
 
-private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
+/-- Every child of a decoded node has a handle in the term store. -/
+theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
     {e : U32} {nd : expr_ast.Node} (hc : termCell t.scope e.val = some nd) :
     match nd with
     | .App f a => f.val < termLen t.scope ∧ a.val < termLen t.scope

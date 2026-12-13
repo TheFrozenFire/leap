@@ -1,3 +1,4 @@
+import Layered.Stateful.PackedTermFrames
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.ParseInstallM4
 import Layered.Check.EnvGrow
@@ -1115,56 +1116,26 @@ theorem insert_decl_arc_idle_src {s out : parse.Input} {rows : U32 → Option en
     · rw [ite_eq_right refresh]
       exact (body_lift_ok ((body_dite_neg refresh).symm.trans run)).1
 
-/-- Installing an absent row preserves the physical invariants for either written-list mode. -/
+/-- Installing an absent row preserves the common reads and the packed-storage frame. -/
 theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (phys : RepPhysFailed s rows)
+    (phys : RepStoreCore s rows)
     (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
     (quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
     let rows' := Function.update rows d.name (some d)
-    RepPhysFailed s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
+    RepStoreCore s' rows' ∧ ArenasExtend s s' ∧ BlockPackedFrame s s' ∧ rows d.name = none := by
   intro rows'
   have ins := insert_decl_env call
-  obtain ⟨record, progress⟩ := insert_decl_frame call
+  obtain ⟨record, _⟩ := insert_decl_frame call
   have terms : s'.t = s.t := by rw [record]
   have deps : s'.dependencies = s.dependencies := by rw [record]
   obtain ⟨absent, table, names, nameMap, keys, intern⟩ := env_insert_rows phys.envRows ins
   obtain ⟨flat, holders, ledger, undo, compact, _⟩ := env_insert_backing ins
-  have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
-    change Function.update rows d.name (some d) n = some x at hit
-    by_cases atNew : n = d.name
-    · subst n
-      simp only [Function.update_self, Option.some.injEq] at hit
-      exact .inl hit.symm
-    · rw [Function.update_of_ne atNew] at hit
-      exact .inr hit
-  have core : RepPhysFailed s' rows' := by
-    refine ⟨table, NameKeysOK.congr_names phys.keys names nameMap keys intern,
-      terms.symm ▸ phys.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.freshBase,
-      compact.symm ▸ phys.compactNone, ?_, deps.symm ▸ phys.depsTail, terms.symm ▸ phys.hintBasesUnpacked⟩
-    · rw [terms, names]
-      exact phys.termNames
-    · rw [names]
-      intro n x hit
-      rcases origin hit with rfl | old
-      · exact namesOK
-      · exact phys.envNames n x old
-    · rw [terms]
-      intro n x hit
-      rcases origin hit with rfl | old
-      · exact handlesOK
-      · exact phys.envHandles n x old
-    · intro n x q hit kind
-      rcases origin hit with rfl | old
-      · exact quotValid q kind
-      · exact phys.quotValid n x q old kind
-    · unfold InputUnpacked
-      rw [terms, names, nameMap, keys, intern, flat]
-      exact phys.unpacked
-    · simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.unleased
-  have grow : ArenasExtend s s' := arenasExtend_of_prefix_wf phys core (terms.symm ▸ Layered.Check.TermsPrefix.refl s.t)
-    ⟨by rw [names], by rw [keys]⟩
-  exact ⟨core, grow, absent⟩
+  have unleased : Unleased s' := by
+    simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.unleased
+  obtain ⟨extend, core, frame⟩ := phys.of_decl_update table terms names nameMap keys intern flat
+    compact deps unleased handlesOK namesOK quotValid
+  exact ⟨core, extend, frame, absent⟩
 
 private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (phys : RepPhys s rows) (plain : s.env.written = none)
@@ -1178,7 +1149,8 @@ private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option e
   have ins := insert_decl_env call
   obtain ⟨record, _⟩ := insert_decl_frame call
   have terms : s'.t = s.t := by rw [record]
-  obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys.core namesOK handlesOK quotValid call
+  obtain ⟨storage, grow, frame, absent⟩ := insert_decl_core_phys phys.core.storeCore namesOK handlesOK quotValid call
+  have core := phys.core.of_core_frame storage frame
   have table := core.envRows
   have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
     change Function.update rows d.name (some d) n = some x at hit
@@ -2080,7 +2052,9 @@ theorem IndFailCore.insert_decl {s₀ s s' : parse.Input} {k : Model.K} {g : Rep
   | Ok u =>
     cases u
     obtain ⟨unpoisoned, prior, rows, phys, forward, marks, caches⟩ := h
-    obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys namesOK handlesOK (fun q h => (notSpecial q h).elim) call
+    obtain ⟨storage, grow, frame, absent⟩ :=
+      insert_decl_core_phys phys.storeCore namesOK handlesOK (fun q h => (notSpecial q h).elim) call
+    have core := phys.of_core_frame storage frame
     obtain ⟨record, _⟩ := insert_decl_frame call
     have ins := insert_decl_env call
     obtain ⟨_, map, names, _, _, _⟩ := env_insert_rows phys.envRows ins
