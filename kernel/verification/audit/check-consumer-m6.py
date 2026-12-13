@@ -294,6 +294,7 @@ def load_lean_abi_mapping(repo: Path) -> tuple[dict[str, tuple[str, str]], froze
     if not lines or lines[0] != "abi_entry\tkernel_decl\tstatus":
         raise RuntimeError(f"malformed header in {tsv}")
     decl_to_info: dict[str, tuple[str, str]] = {}
+    seen_abi: set[str] = set()
     modeled_m6: set[str] = set()
     for ln in lines[1:]:
         parts = ln.split("\t")
@@ -304,11 +305,27 @@ def load_lean_abi_mapping(repo: Path) -> tuple[dict[str, tuple[str, str]], froze
             raise RuntimeError(f"unexpected status {status!r} in {tsv}")
         if decl in decl_to_info:
             raise RuntimeError(f"duplicate kernel_decl {decl} in {tsv}")
+        if abi in seen_abi:
+            raise RuntimeError(f"duplicate abi_entry {abi} in {tsv}")
+        seen_abi.add(abi)
         decl_to_info[decl] = (abi, status)
         if status in ("modeled", "exempt"):
             modeled_m6.add(abi)
-    if len(decl_to_info) != 42 or "count" in modeled_m6:
-        raise RuntimeError(f"unexpected abi-m6-mapping.tsv contents: total={len(decl_to_info)}, modeled_m6={len(modeled_m6)}")
+    if (
+        len(decl_to_info) != 42
+        or len(seen_abi) != 42
+        or len(modeled_m6) != 41
+        or decl_to_info.get("snapshot.path") != ("snapshotPath", "exempt")
+        or decl_to_info.get("parse.Input.impl.count") != ("count", "rejected")
+        or sum(1 for _, st in decl_to_info.values() if st == "modeled") != 40
+        or sum(1 for _, st in decl_to_info.values() if st == "exempt") != 1
+        or sum(1 for _, st in decl_to_info.values() if st == "rejected") != 1
+        or "count" in modeled_m6
+    ):
+        raise RuntimeError(
+            f"unexpected abi-m6-mapping.tsv contents: total={len(decl_to_info)}, "
+            f"unique_abi={len(seen_abi)}, modeled_m6={len(modeled_m6)}"
+        )
     return decl_to_info, frozenset(modeled_m6), sha256_file(tsv)
 
 
@@ -1902,6 +1919,23 @@ def run_self_test(repo: Path) -> int:
         ok_eval, eval_res = evaluate_capture(root, repo, emit_lean_path=bad_emit, emit_diagnostic_lean=False)
         assert (not ok_eval) and (not bad_emit.exists()), f"8 failed: ok={ok_eval} exists={bad_emit.exists()}"
         assert any("refusing positive --emit-lean" in x for x in eval_res["blockers"]), f"8b failed: {eval_res['blockers']}"
+
+        # 9. load_lean_abi_mapping rejects duplicate ABI entries or mutated exempt/rejected tuples
+        fake_repo = root / "fake_repo"
+        fake_tsv = fake_repo / "kernel/verification/refinement/audit/contracts/abi-m6-mapping.tsv"
+        fake_tsv.parent.mkdir(parents=True, exist_ok=True)
+        real_tsv_text = (repo / "kernel/verification/refinement/audit/contracts/abi-m6-mapping.tsv").read_text()
+        for label, bad_text in [
+            ("dup_abi_count_as_snapshotPath", real_tsv_text.replace("count\tparse.Input.impl.count\trejected", "snapshotPath\tparse.Input.impl.count\texempt")),
+            ("snapshotPath_as_modeled", real_tsv_text.replace("snapshotPath\tsnapshot.path\texempt", "snapshotPath\tsnapshot.path\tmodeled")),
+        ]:
+            fake_tsv.write_text(bad_text)
+            raised = False
+            try:
+                load_lean_abi_mapping(fake_repo)
+            except RuntimeError:
+                raised = True
+            assert raised, f"9/{label} failed: load_lean_abi_mapping did not reject tampered TSV"
 
     print("check-consumer-m6.py --self-test: ALL END-TO-END POSITIVE & CORRUPTED-EVIDENCE CHECKS PASSED")
     return 0
