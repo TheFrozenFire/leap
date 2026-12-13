@@ -7159,7 +7159,7 @@ theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
     {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {result : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hctx : ContextNamesIn s.context s.env.names) (hnst : NestedWF nst s)
     (hwf : BlockInputsWF s inds.val ctors.val) (hres : result.val < arenaLen s.t.u.levels)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.check_original_ctors nst s checks inds ctors result =
@@ -7176,7 +7176,7 @@ parameters (`EntryEv`), preserving `RepStoreCore` with the packed-storage frame,
 theorem check_occurrences_sim {nst : inductive.Nested} {s s' : parse.Input}
     {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hctx : ContextNamesIn s.context s.env.names) (hnst : NestedWF nst s)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.check_occurrences nst s checks = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
@@ -7192,7 +7192,7 @@ restored recursor types/rules, preserving `RepStoreCore` with the packed-storage
 theorem check_all_restored_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows)
+    (hp : RepStoreCore s rows) (hctx : ContextNamesIn s.context s.env.names)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_all_restored s checks recs = .ok (r, s', checks')) :
@@ -11058,8 +11058,14 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                     have levels46 := arenaLen_le_of_extends stage4.phys.terms.levels.mem phys6.terms.levels.mem grow46.2.2.2.1
                     have names46 := arenaLen_le_of_extends stage4.phys.keys.tables.1 phys6.keys.tables.1 grow46.2.2.2.2.1
                     have nst6 := nst4.grow_bounds terms46 levels46 names46
+                    have track5 : CacheTracked input5 := by
+                      let route := SpellingRouteTotal.idle stage5.marks.views.current stage5.marks.views.localMap.1
+                      let total := NameMapTotal.of_unpacked stage5.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+                      exact ⟨input5, CacheTrack.start stage5.context route total stage5.phys.envRows stage5.phys.keys.tables⟩
+                    have track6 := (declareInductivesFrame declareFormers track5).1
+                    have ctx6 := cached_context_names_in track6.cached phys6.envRows phys6.keys.tables track6.total track6.route
                     obtain ⟨⟨original, input7, store7⟩, originalCtors, hcall⟩ := bind_eq_ok hcall
-                    obtain ⟨grow7, env7, sc7, pf7, store7OK, _⟩ := check_original_ctors_sim phys6.storeCore nst6
+                    obtain ⟨grow7, env7, sc7, pf7, store7OK, _⟩ := check_original_ctors_sim phys6.storeCore ctx6 nst6
                       (hwf.extend hinv.phys phys6 growTo6) (res4.trans_le levels46) store6 originalCtors
                     have phys7 := phys6.of_core_frame sc7 pf7
                     have core7 := core6.of_terms_growth phys7 env7 (check_original_ctors_terms_only originalCtors) grow7
@@ -11079,7 +11085,8 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                         (arenaLen_le_of_extends phys6.terms.levels.mem phys7.terms.levels.mem grow7.2.2.2.1)
                         (by rw [env7])
                       obtain ⟨⟨occurrence, input8, store8⟩, occurrences, hcall⟩ := bind_eq_ok hcall
-                      obtain ⟨grow8, env8, sc8, pf8, store8OK, _⟩ := check_occurrences_sim phys7.storeCore nst7 store7OK occurrences
+                      obtain ⟨grow8, env8, sc8, pf8, store8OK, _⟩ := check_occurrences_sim phys7.storeCore
+                        (by rw [check_original_ctors_terms_only originalCtors]; exact ctx6) nst7 store7OK occurrences
                       have phys8 := phys7.of_core_frame sc8 pf8
                       have core8 := core7.of_terms_growth phys8 env8 (check_occurrences_terms_only occurrences) grow8
                       have growTo8 := growTo7.trans grow8
@@ -11172,8 +11179,17 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                               obtain ⟨_, phys10, _, _, _⟩ := core10.2.2
                               have grow410 := grow49.trans grow10
                               obtain ⟨⟨typeChecked, input11, store11⟩, checkTypes, hcall⟩ := bind_eq_ok hcall
+                              have shape7 := check_original_ctors_terms_only originalCtors
+                              have shape8 := check_occurrences_terms_only occurrences
+                              have track8 : CacheTracked input8 := track6.congr
+                                (by rw [shape8, shape7]) (by rw [shape8, shape7])
+                                (by rw [shape8, shape7]) (by rw [shape8, shape7])
+                              have track9 := declare_constructors_trackP cacheTracked_trackPred declareCtors track8
+                              have track10 := declare_trackP cacheTracked_trackPred declareRecs track9
+                              have ctx10 := cached_context_names_in track10.cached phys10.envRows phys10.keys.tables
+                                track10.total track10.route
                               obtain ⟨grow11, env11, sc11, pf11, store11OK, _⟩ := check_all_restored_phys_frame
-                                phys10.storeCore (fun d hd => ⟨(bounds input10 phys10 grow410 d hd).2.1,
+                                phys10.storeCore ctx10 (fun d hd => ⟨(bounds input10 phys10 grow410 d hd).2.1,
                                   (bounds input10 phys10 grow410 d hd).1⟩) store10OK checkTypes
                               have phys11 := phys10.of_core_frame sc11 pf11
                               have shape11 := check_all_restored_terms_only checkTypes
@@ -11190,18 +11206,6 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                                 cases Result.ok_injective map
                                 have grow411 := grow410.trans grow11
                                 obtain ⟨⟨rulesChecked, input12, store12⟩, checkRules, hcall⟩ := bind_eq_ok hcall
-                                have track5 : CacheTracked input5 := by
-                                  let route := SpellingRouteTotal.idle stage5.marks.views.current stage5.marks.views.localMap.1
-                                  let total := NameMapTotal.of_unpacked stage5.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
-                                  exact ⟨input5, CacheTrack.start stage5.context route total stage5.phys.envRows stage5.phys.keys.tables⟩
-                                have track6 := (declareInductivesFrame declareFormers track5).1
-                                have shape7 := check_original_ctors_terms_only originalCtors
-                                have shape8 := check_occurrences_terms_only occurrences
-                                have track8 : CacheTracked input8 := track6.congr
-                                  (by rw [shape8, shape7]) (by rw [shape8, shape7])
-                                  (by rw [shape8, shape7]) (by rw [shape8, shape7])
-                                have track9 := declare_constructors_trackP cacheTracked_trackPred declareCtors track8
-                                have track10 := declare_trackP cacheTracked_trackPred declareRecs track9
                                 have track11 : CacheTracked input11 := track10.congr env11
                                   (by rw [shape11]) (by rw [shape11]) (by rw [shape11])
                                 have ctx11 := cached_context_names_in track11.cached phys11.envRows phys11.keys.tables track11.total track11.route
