@@ -221,6 +221,7 @@ import Layered.Stateful.InductiveRunP
 import Layered.Stateful.PackedPhys
 import Layered.Stateful.CheckedBlock
 import Layered.Stateful.EvalPollSim
+import Layered.Stateful.EvalPollSimWorkerSpecs
 import Layered.Stateful.PureSim
 import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached

@@ -7,6 +7,7 @@ import Layered.Nbe.Physical.Knot
 import Layered.Stateful.EnginePhysFrame
 import Layered.Stateful.EngineVerdictKeyP
 import Layered.Check.WorkerDiagnostic
+import Layered.Check.CheckTyped
 import LeapRefinement.Transfer.Twin.NbeEngine
 
 /-! The readback frame of a returning worker check (§4 of the frame paper). -/
@@ -20,6 +21,20 @@ open Leap.Host Leap.Host.PureRun Leap.Statement Leap.EndStatement
 
 namespace Layered.Stateful
 
+private theorem workerEngine_is_level_zero_soundP
+    {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {n : U32}
+    {level : Lvl} {b : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
+    (inv : Inv W G Δ en) (atLevel : (EngineRd en).LvlReads n level)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let body := Twin.Body.Kernel.nbe.Engine.is_level_zero en n
+      body.eval body.entry q = .ok ((b, out), rest)) :
+    EnginePost W G Δ en out G ∧ (b = true → level = Lvl.zero) := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.Engine.is_level_zero.eq_body] at run
+  have source := Leap.Host.Transfer.nbe.Engine.level_eq_src inv.levels.mem legal run
+  obtain ⟨post, eqZero, _⟩ := Inv.of_level_eq inv atLevel (LvlEval.zero_of_wf inv.levels) source
+  exact ⟨post, eqZero⟩
+
 private theorem workerEngine_is_level_zero_postP
     {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {n : U32}
     {level : Lvl} {b : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -27,11 +42,8 @@ private theorem workerEngine_is_level_zero_postP
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.is_level_zero en n
       body.eval body.entry q = .ok ((b, out), rest)) :
-    EnginePost W G Δ en out G := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Engine.is_level_zero.eq_body] at run
-  have source := Leap.Host.Transfer.nbe.Engine.level_eq_src inv.levels.mem legal run
-  exact (Inv.of_level_eq inv atLevel (LvlEval.zero_of_wf inv.levels) source).1
+    EnginePost W G Δ en out G :=
+  (workerEngine_is_level_zero_soundP inv atLevel legal run).1
 
 open Layered.Check Layered.Session
 open Leap.Host.Occurrence (Body)
@@ -2256,35 +2268,64 @@ private theorem scopedEvidence_to_anyScope' {W : Layered.Nbe.World} {G : Ghost} 
     cases Δ'; rfl
   rwa [hEq] at hres
 
+private theorem worker_packed_lam_node {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    {vw : nbe.View} {e : U32} {p : scope_backend.PackedNode} (hinv : Inv W G Δ en)
+    (hvw : nbe.Engine.view en = Result.ok vw) (hp : nbe.View.impl.packed vw e = Result.ok p)
+    (hk : p.kind = .Lam) : W.node e = some (.Lam p.a p.b) := by
+  obtain ⟨nd, hW, -, -, -, -, -, hL, -⟩ := hinv.world.packed vw e p hvw hp
+  rw [hL hk] at hW; exact hW
+
+private theorem worker_replay_mono {W : Layered.Nbe.World} {T T' : LocalTable} {Δ : Ctx} {f : Form}
+    (hg : LocalTable.Grows T T') (h : ∀ Δ', ScopeFrame T Δ Δ' → Derives W Δ' f) :
+    ∀ Δ', ScopeFrame T' Δ Δ' → Derives W Δ' f := fun _ hf =>
+  let ⟨hs, he⟩ := ScopeFrame.shrink hg hf
+  (h _ hs).mono_locals he
+
+private theorem worker_replay_conv_mono {W : Layered.Nbe.World} {T T' : LocalTable} {Δ : Ctx} {a b : CVal}
+    (hg : LocalTable.Grows T T')
+    (h : ∀ Δ', ScopeFrame T Δ Δ' → Derives W Δ' (.conv a b) ∨ Derives W Δ' (.conv b a)) :
+    ∀ Δ', ScopeFrame T' Δ Δ' → Derives W Δ' (.conv a b) ∨ Derives W Δ' (.conv b a) := fun _ hf =>
+  let ⟨hs, he⟩ := ScopeFrame.shrink hg hf
+  (h _ hs).imp (fun h1 => h1.mono_locals he) (fun h1 => h1.mono_locals he)
+
+private theorem worker_evidence_mono_origin {W : Layered.Nbe.World} {T : LocalTable}
+    {o1 o2 : LocalOrigin} {f : Form} (hr : o1.Refines o2) (h : Evidence W T o1 f) :
+    Evidence W T o2 f :=
+  fun Δ' hcur h2 => h Δ' hcur (hr Δ' h2)
+
 private theorem workerSortLevel_postP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine}
-    {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
-    (inv : Inv W G Δ en) (atValue : ValAt G Δ (EngineRd en) en.d v)
+    {v : nbe.V} {a : CVal} {r : core.result.Result U32 nbe.Fail}
+    (inv : Inv W G Δ en) (read : ReadsVal (EngineRd en) v a)
+    (bound : a.Below en.d.val) (allows : (G.handles.val v).Allows Δ)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.sort_level en v
       body.eval body.entry q = .ok ((r, out), rest)) :
     ∃ G', EnginePost W G Δ en out G' ∧
-      (∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u) ∧
+      (∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u ∧
+        Evidence W G'.locals (G.handles.val v) (.whnf a (.sort u))) ∧
       ∀ f, r = .Err f → FailureIn W G' Δ out f := by
-  obtain ⟨a, read, bound, allows⟩ := atValue
   obtain ⟨G', frame, result⟩ := Knot.engine_sort_level_soundP W o q legal inv read bound allows (bodyAt_of run)
   refine ⟨G', frame, ?_, ?_⟩
   · intro l hit
     rw [hit] at result
-    obtain ⟨u, read, _⟩ := result
-    exact ⟨u, read⟩
+    obtain ⟨u, readL, wh⟩ := result
+    exact ⟨u, readL, wh⟩
   · intro f hit
     rwa [hit] at result
 
 set_option maxHeartbeats 4200000 in
-private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option InputId}
+theorem workerTelescope_soundP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {ty : U32}
     {r : core.result.Result U32 nbe.Fail}
     (inv : Inv W G Δ en) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.check_telescope en ty
       body.eval body.entry q = .ok ((r, out), rest)) :
     ∃ G', EnginePost W G Δ en out G' ∧
-      (∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u) ∧
+      (∀ l, r = .Ok l → ∃ τ u, (EngineRd out).LvlReads l u ∧
+        ScopedEvidence W G' (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
+          (.infer .full CEnv.empty ty τ) ∧
+        Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u))) ∧
       ∀ f, r = .Err f → FailureIn W G' Δ out f := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.check_telescope.eq_body] at run
@@ -2310,7 +2351,10 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
   have fastPost : match fast with
     | .inl _ => True
     | .inr (r, out) => ∃ G', EnginePost W G Δ en out G' ∧
-        (∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u) ∧
+        (∀ l, r = .Ok l → ∃ τ u, (EngineRd out).LvlReads l u ∧
+          ScopedEvidence W G' (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
+            (.infer .full CEnv.empty ty τ) ∧
+          Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u))) ∧
         ∀ f, r = .Err f → FailureIn W G' Δ out f := by
     by_cases notP : notPi = true
     · replace fastRun := (body_dite_pos notP).symm.trans fastRun
@@ -2370,7 +2414,10 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
         have hitPost : match hit with
           | .inl _ => True
           | .inr (r, out) => ∃ G', EnginePost W G Δ en out G' ∧
-              (∀ l, r = .Ok l → ∃ u, (EngineRd out).LvlReads l u) ∧
+              (∀ l, r = .Ok l → ∃ τ u, (EngineRd out).LvlReads l u ∧
+                ScopedEvidence W G' (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
+                  (.infer .full CEnv.empty ty τ) ∧
+                Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u))) ∧
               ∀ f, r = .Err f → FailureIn W G' Δ out f := by
           cases cached with
           | none =>
@@ -2386,7 +2433,7 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
               obtain ⟨finish, _⟩ := body_lift_ok hitRun
               cases Result.ok_injective finish
               have has := table_get_has (pack_ne_empty keyEq rootLt) cachedEq
-              obtain ⟨env₀, e₀, σ₀, τ, matched, envRep, read, bound, use, _⟩ :=
+              obtain ⟨env₀, e₀, σ₀, τ, matched, envRep, read, bound, use, infEv⟩ :=
                 inv.cache.infer key (v, scope) has
               have keyVal := pack_val keyEq
               have eBound := e₀.hBounds
@@ -2397,9 +2444,30 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
                 have zero : nbe.ROOT.val = 0 := by unfold nbe.ROOT; rfl
                 rw [zero] at keyVal ⊢
                 omega
-              subst env₀
+              have eEq : e₀ = ty := by
+                apply UScalar.eq_of_val_eq
+                have zero : nbe.ROOT.val = 0 := by unfold nbe.ROOT; rfl
+                rw [zero] at keyVal
+                rw [envEq, zero] at matched
+                omega
+              subst env₀; subst e₀
               obtain rfl : σ₀ = CEnv.empty := Reads.functional envRep root
-              exact workerSortLevel_postP inv ⟨τ, read, bound _ CEnv.Below.root, use Δ rootA⟩ legal sort
+              rw [rootI] at use infEv
+              obtain ⟨G₂, second, outL, refused⟩ := workerSortLevel_postP inv read
+                (bound _ CEnv.Below.root) (use Δ trivial) legal sort
+              refine ⟨G₂, second, fun l hl => ?_, refused⟩
+              obtain ⟨u, readL, wh⟩ := outL l hl
+              have hsev : ScopedEvidence W G .independent Δ.scope (.infer .full CEnv.empty ty τ) := by
+                by_cases hany : scope = nbe.ANY_SCOPE
+                · have hev := infEv.2.1 (by rw [hany]; rfl)
+                  exact ⟨_, inv.frame.scopeEntry, fun Δ' hcur _ _ _ _ _ => hev Δ' hcur trivial⟩
+                · have hev := infEv.2.2 (fun h0 => scopeNeZero (UScalar.eq_of_val_eq h0))
+                    (fun ha => hany (UScalar.eq_of_val_eq ha))
+                  rw [scopeVal hany] at hev
+                  exact hev
+              refine ⟨τ, u, readL, ?_, worker_evidence_mono_origin (refines_trans use (fun _ _ => trivial)) wh⟩
+              rw [origin]
+              exact hsev.mono second.ghost.locals second.ghost.scopes
             · replace hitRun := (body_dite_neg same).symm.trans hitRun
               obtain ⟨finish, _⟩ := body_lift_ok hitRun
               cases Result.ok_injective finish
@@ -2448,8 +2516,10 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
             have last := second.inv.setInfer write (pack_val newKeyEq)
               (root.mono (first.ext.trans second.ext)) readVal (fun _ _ => .sort)
               (by rw [valOrigin]; exact fun _ _ => trivial) evidence
-            exact ⟨G₂, first.trans (second.trans last),
-              (fun _ hit => by cases hit; exact ⟨u, (second.ext.trans last.ext).lvl readLevel⟩), fun _ no => by cases no⟩
+            refine ⟨G₂, first.trans (second.trans last), fun _ hit => ?_, fun _ no => by cases no⟩
+            cases hit
+            refine ⟨.sort u, u, (second.ext.trans last.ext).lvl readLevel, ?_, fun _ _ _ => .whnfRefl⟩
+            rw [origin]; exact scopedInfer
           | Err f =>
             obtain ⟨⟨failureValue, cleared⟩, taken, fastRun⟩ := body_bind_lift_ok fastRun
             obtain ⟨knownFailure, rfl⟩ := take_failure_ok taken
@@ -2483,16 +2553,24 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
                 cases Result.ok_injective finish
                 exact ⟨G₂, frame, (fun _ no => by cases no), fun _ _ => reply⟩
               | Ok v =>
-                obtain ⟨τ, read, bound, use, _⟩ := reply
+                obtain ⟨τ, read, bound, use, ev⟩ := reply
+                have hoEq : evalOrigin W Δ G₁.handles nbe.ROOT ty = evalOrigin W Δ G.handles nbe.ROOT ty :=
+                  evalOrigin_post prior root
+                rw [hoEq] at use ev
+                have hoA : (evalOrigin W Δ G.handles nbe.ROOT ty).Allows Δ := evalOrigin_allows_of_env rootA
                 obtain ⟨⟨res, e₂⟩, _, sort, fastRun⟩ := body_bind_ok fastRun
                 obtain ⟨G₃, third, readLevel, failure⟩ := workerSortLevel_postP second.inv
-                  ⟨τ, read, bound _ CEnv.Below.root, use Δ (evalOrigin_allows_of_env rootA₁)⟩ legal sort
+                  read (bound _ CEnv.Below.root) (use Δ hoA) legal sort
                 have frame := frame.trans third
                 obtain ⟨finish, _⟩ := body_lift_ok fastRun
                 cases res with
                 | Ok level =>
                   cases Result.ok_injective finish
-                  exact ⟨G₃, frame, readLevel, failure⟩
+                  refine ⟨G₃, frame, fun _ hit => ?_, failure⟩
+                  cases hit
+                  obtain ⟨u, readL, wh⟩ := readLevel level rfl
+                  exact ⟨τ, u, readL, ev.mono third.ghost.locals third.ghost.scopes,
+                    worker_evidence_mono_origin use wh⟩
                 | Err f =>
                   cases Result.ok_injective finish
                   refine ⟨G₃, frame.trans (EnginePost.of_failure frame.inv), (fun _ no => by cases no), ?_⟩
@@ -2518,71 +2596,97 @@ private theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option Input
       cases Result.ok_injective finish
       exact ⟨G₁, frame, (fun _ no => by cases no), fun _ _ => result⟩
     | Ok val =>
-      obtain ⟨a, read, bound, use, _⟩ := result
+      obtain ⟨a, read, bound, use, ev⟩ := result
+      have hoA : (evalOrigin W Δ G.handles nbe.ROOT ty).Allows Δ := evalOrigin_allows_of_env rootA
       obtain ⟨G₂, sorted, output, failure⟩ := workerSortLevel_postP frame.inv
-        ⟨a, read, bound _ CEnv.Below.root, use Δ (evalOrigin_allows_of_env rootA)⟩ legal run
-      exact ⟨G₂, frame.trans sorted, output, failure⟩
+        read (bound _ CEnv.Below.root) (use Δ hoA) legal run
+      refine ⟨G₂, frame.trans sorted, fun l hl => ?_, failure⟩
+      obtain ⟨u, readL, wh⟩ := output l hl
+      exact ⟨a, u, readL, ev.mono sorted.ghost.locals sorted.ghost.scopes,
+        worker_evidence_mono_origin use wh⟩
 
 private theorem workerEvalCore_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {env : nbe.EnvId} {e : U32}
-    {r : core.result.Result nbe.V nbe.Fail}
-    (inv : Inv W G Δ en) (atEnv : EnvAt G Δ (EngineRd en) en.d env)
+    {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail}
+    (inv : Inv W G Δ en) (envRep : EnvRep (EngineRd en) env σ) (bound : σ.Below en.d.val)
+    (allows : (G.handles.env env).Allows Δ)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.eval en env e
       body.eval body.entry q = .ok ((r, out), rest)) :
     ∃ G', EnginePost W G Δ en out G' ∧
-      (∀ v, r = .Ok v → ValAt G' Δ (EngineRd out) out.d v) ∧
+      (∀ v, r = .Ok v → ∃ a, ReadsVal (EngineRd out) v a ∧ a.Below out.d.val ∧
+        (G'.handles.val v).Allows Δ ∧
+        Evidence W G'.locals (evalOrigin W Δ G'.handles env e) (.eval σ e a)) ∧
       ∀ f, r = .Err f → FailureIn W G' Δ out f := by
-  obtain ⟨σ, envRep, bound, allows⟩ := atEnv
   obtain ⟨G', frame, result⟩ := Knot.engine_eval_soundP W o q legal inv envRep bound allows (bodyAt_of run)
   refine ⟨G', frame, ?_, ?_⟩
   · intro v hit
     rw [hit] at result
-    obtain ⟨a, read, scopedVal, use, _⟩ := result
+    obtain ⟨a, read, scopedVal, use, ev⟩ := result
     have allowed : (G'.handles.env env).Allows Δ := by rw [frame.ghost.envOrigin envRep]; exact allows
-    exact ⟨a, read, by rw [frame.sameD]; exact scopedVal _ bound, use Δ (evalOrigin_allows_of_env allowed)⟩
+    have origEq : evalOrigin W Δ G'.handles env e = evalOrigin W Δ G.handles env e :=
+      evalOrigin_post frame envRep
+    exact ⟨a, read, by rw [frame.sameD]; exact scopedVal _ bound,
+      use Δ (evalOrigin_allows_of_env allowed), origEq ▸ ev⟩
   · intro f hit
     rwa [hit] at result
 
 private theorem workerConvCore_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {x y : nbe.V}
-    {r : core.result.Result Bool nbe.Fail}
-    (inv : Inv W G Δ en) (xAt : ValAt G Δ (EngineRd en) en.d x) (yAt : ValAt G Δ (EngineRd en) en.d y)
+    {a b : CVal} {r : core.result.Result Bool nbe.Fail}
+    (inv : Inv W G Δ en) (xRead : ReadsVal (EngineRd en) x a) (yRead : ReadsVal (EngineRd en) y b)
+    (xBound : a.Below en.d.val) (yBound : b.Below en.d.val)
+    (xAllows : (G.handles.val x).Allows Δ) (yAllows : (G.handles.val y).Allows Δ)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.conv_types en x y
       body.eval body.entry q = .ok ((r, out), rest)) :
-    ∃ G', EnginePost W G Δ en out G' ∧ ∀ f, r = .Err f → FailureIn W G' Δ out f := by
-  obtain ⟨a, xRead, xBound, xAllows⟩ := xAt
-  obtain ⟨b, yRead, yBound, yAllows⟩ := yAt
+    ∃ G', EnginePost W G Δ en out G' ∧
+      (r = .Ok true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) a b) ∧
+      ∀ f, r = .Err f → FailureIn W G' Δ out f := by
   obtain ⟨G', frame, result⟩ :=
     Knot.engine_conv_types_soundP W o q legal inv xRead yRead xBound yBound xAllows yAllows (bodyAt_of run)
-  exact ⟨G', frame, fun _ hit => by rwa [hit] at result⟩
+  refine ⟨G', frame, ?_, ?_⟩
+  · intro hit; rw [hit] at result; exact result rfl
+  · intro f hit; rwa [hit] at result
 
 private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {iter : core.slice.iter.Iter (nbe.V × nbe.EnvId × U32)} {ty : U32} {env : nbe.EnvId} {v : nbe.V}
+    {σ : CEnv} {τ : CVal}
     {out : (core.result.Result Bool nbe.Fail × nbe.Engine) ⊕ (core.result.Result Bool nbe.Fail × nbe.Engine)}
-    (inv : Inv W G Δ en) (atEnv : EnvAt G Δ (EngineRd en) en.d env)
-    (atValue : ValAt G Δ (EngineRd en) en.d v)
+    (inv : Inv W G Δ en) (envRep : EnvRep (EngineRd en) env σ) (envBound : σ.Below en.d.val)
+    (envAllows : (G.handles.env env).Allows Δ)
+    (vRead : ReadsVal (EngineRd en) v τ) (vBound : τ.Below en.d.val) (vAllows : (G.handles.val v).Allows Δ)
     (pending : PendingOK G Δ (EngineRd en) en.d.val (iter.slice.val.drop iter.i))
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.check_value_binders_loop0_loop0 iter en ty env v
       body.eval body.entry q = .ok (out, rest)) :
     ∃ G', EnginePost W G Δ en (out.elim id id).2 G' ∧
+      ((out.elim id id).1 = .Ok true →
+        PendingDone W G'.locals Δ (EngineRd (out.elim id id).2) (iter.slice.val.drop iter.i) ∧
+        ∃ tv, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
+          Derives W Δ' (.eval σ ty tv) ∧
+            (Derives W Δ' (.conv τ tv) ∨ Derives W Δ' (.conv tv τ))) ∧
       ∀ f, (out.elim id id).1 = .Err f → FailureIn W G' Δ (out.elim id id).2 f := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.check_value_binders_loop0_loop0.eq_body] at run
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : core.slice.iter.Iter (nbe.V × nbe.EnvId × U32) × nbe.Engine × U32 × nbe.EnvId × nbe.V)
       qc (out : (core.result.Result Bool nbe.Fail × nbe.Engine) ⊕ (core.result.Result Bool nbe.Fail × nbe.Engine)) _ =>
-      ∀ G, Inv W G Δ p.2.1 → EnvAt G Δ (EngineRd p.2.1) p.2.1.d p.2.2.2.1 →
-        ValAt G Δ (EngineRd p.2.1) p.2.1.d p.2.2.2.2 →
+      ∀ G σ τ, Inv W G Δ p.2.1 →
+        EnvRep (EngineRd p.2.1) p.2.2.2.1 σ → σ.Below p.2.1.d.val → (G.handles.env p.2.2.2.1).Allows Δ →
+        ReadsVal (EngineRd p.2.1) p.2.2.2.2 τ → τ.Below p.2.1.d.val → (G.handles.val p.2.2.2.2).Allows Δ →
         PendingOK G Δ (EngineRd p.2.1) p.2.1.d.val (p.1.slice.val.drop p.1.i) →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
         ∃ G', EnginePost W G Δ p.2.1 (out.elim id id).2 G' ∧
+          ((out.elim id id).1 = .Ok true →
+            PendingDone W G'.locals Δ (EngineRd (out.elim id id).2) (p.1.slice.val.drop p.1.i) ∧
+            ∃ tv, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
+              Derives W Δ' (.eval σ p.2.2.1 tv) ∧
+                (Derives W Δ' (.conv τ tv) ∨ Derives W Δ' (.conv tv τ))) ∧
           ∀ f, (out.elim id id).1 = .Err f → FailureIn W G' Δ (out.elim id id).2 f)
-    _ ?_ () _ q out rest run G inv atEnv atValue pending legal
-  intro _ ⟨iter, en, ty, env, v⟩ calls ih q out rest run G inv atEnv atValue pending legal
+    _ ?_ () _ q out rest run G σ τ inv envRep envBound envAllows vRead vBound vAllows pending legal
+  intro _ ⟨iter, en, ty, env, v⟩ calls ih q out rest run G σ τ inv envRep envBound envAllows vRead vBound vAllows pending legal
   obtain ⟨⟨next, iter'⟩, step, run⟩ := bind_lift_ok run
   unfold core.slice.iter.IteratorSliceIter.next at step
   split at step
@@ -2596,24 +2700,24 @@ private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option In
     have entry' : iter.slice[iter.i]'hi = (v₀, env₀, ty₀) := entry
     rw [entry'] at run
     rw [entry] at drop
-    obtain ⟨d, σ, valueRead, envRead, valueBound, envBound, valueAllowed, envAllowed⟩ :=
+    obtain ⟨d, σd, valueRead, envRead, valueBound, envBound₀, valueAllowed, envAllowed⟩ :=
       pending (v₀, env₀, ty₀) (by rw [drop]; exact List.mem_cons_self ..)
-    have valueAt : ValAt G Δ (EngineRd en) en.d v₀ := ⟨d, valueRead, valueBound, valueAllowed⟩
     obtain ⟨⟨ev, e₁⟩, q₁, evalRun, run⟩ := bind_body_ok run
-    obtain ⟨G₁, first, evaluated, failed⟩ := workerEvalCore_frameP inv ⟨σ, envRead, envBound, envAllowed⟩ legal evalRun
+    obtain ⟨G₁, first, evaluated, failed⟩ := workerEvalCore_frameP inv envRead envBound₀ envAllowed legal evalRun
     obtain ⟨_, cut⟩ := body_prefix _ _ evalRun
     have legal := allReplies_suffix (cut ▸ legal)
     cases ev with
     | Err f =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨G₁, first, fun _ _ => failed f rfl⟩
+      exact ⟨G₁, first, (fun no => by cases no), fun _ _ => failed f rfl⟩
     | Ok val =>
+      obtain ⟨bv, bvRead, bvBound, bvAllows, bvEv⟩ := evaluated val rfl
       obtain ⟨⟨agree, e₂⟩, q₂, convRun, run⟩ := bind_body_ok run
-      have atV₀ : ValAt G₁ Δ (EngineRd e₁) e₁.d v₀ := by
-        rw [first.sameD]
-        exact ValAt.mono first.ext first.ghost valueAt
-      obtain ⟨G₂, second, refused⟩ := workerConvCore_frameP first.inv atV₀ (evaluated val rfl) legal convRun
+      have v₀Allows₁ : (G₁.handles.val v₀).Allows Δ := by rw [first.ghost.valOrigin valueRead]; exact valueAllowed
+      obtain ⟨G₂, second, convOk, refused⟩ := workerConvCore_frameP first.inv
+        (valueRead.mono first.ext) bvRead (by rw [first.sameD]; exact valueBound) bvBound
+        v₀Allows₁ bvAllows legal convRun
       obtain ⟨_, cut⟩ := body_prefix _ _ convRun
       have legal := allReplies_suffix (cut ▸ legal)
       have frame := first.trans second
@@ -2621,41 +2725,68 @@ private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option In
       | Err f =>
         obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
         cases Result.ok_injective finish
-        exact ⟨G₂, frame, fun _ _ => refused f rfl⟩
+        exact ⟨G₂, frame, (fun no => by cases no), fun _ _ => refused f rfl⟩
       | Ok pass =>
         cases pass with
         | false =>
           obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
           cases Result.ok_injective finish
-          exact ⟨G₂, frame, fun _ no => by cases no⟩
+          exact ⟨G₂, frame, (fun no => by cases no), fun _ no => by cases no⟩
         | true =>
-          have vNext : ValAt G₂ Δ (EngineRd e₂) e₂.d v := by
-            rw [frame.sameD]
-            exact ValAt.mono frame.ext frame.ghost atValue
-          have pendingNext : PendingOK G₂ Δ (EngineRd e₂) e₂.d.val (iter.slice.val.drop (iter.i + 1)) := (pending.sub (fun p mem => by rw [drop]; exact List.mem_cons_of_mem _ mem)).mono
-            frame.ext frame.ghost (by rw [frame.sameD])
-          obtain ⟨G₃, tail, refused⟩ := ih () _ q₂ out rest (MBody.evalWith_call_ok run)
-            G₂ frame.inv (EnvAt.post frame atEnv) vNext pendingNext legal
-          exact ⟨G₃, frame.trans tail, refused⟩
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+          have pendingNext : PendingOK G₂ Δ (EngineRd e₂) e₂.d.val (iter.slice.val.drop (iter.i + 1)) :=
+            (pending.sub (fun p mem => by rw [drop]; exact List.mem_cons_of_mem _ mem)).mono
+              frame.ext frame.ghost (by rw [frame.sameD])
+          obtain ⟨G₃, tail, tailOk, refused⟩ := ih () _ q₂ out rest (MBody.evalWith_call_ok run)
+            G₂ σ τ frame.inv (envRep.mono frame.ext) (by rw [frame.sameD]; exact envBound)
+            (by rw [frame.ghost.envOrigin envRep]; exact envAllows)
+            (vRead.mono frame.ext) (by rw [frame.sameD]; exact vBound)
+            (by rw [frame.ghost.valOrigin vRead]; exact vAllows) pendingNext legal
+          refine ⟨G₃, frame.trans tail, fun hOk => ?_, refused⟩
+          obtain ⟨hdone, tv, htv⟩ := tailOk hOk
+          refine ⟨?_, tv, htv⟩
+          rw [drop]
+          intro p hm
+          rcases List.mem_cons.mp hm with rfl | hm
+          · have hgrow : LocalTable.Grows G₁.locals G₃.locals :=
+              fun c' i' l' hl => tail.ghost.locals c' i' l' (second.ghost.locals c' i' l' hl)
+            have hdA₁ : (evalOrigin W Δ G₁.handles env₀ ty₀).Allows Δ :=
+              evalOrigin_allows_of_env (by rw [first.ghost.envOrigin envRead]; exact envAllowed)
+            have hjoin : ((G₁.handles.val v₀).join (G₁.handles.val val)).Allows Δ :=
+              (LocalOrigin.join_allows_refines v₀Allows₁ bvAllows).1
+            have hcvEv := ConversionEvidence.replay (convOk rfl) hjoin
+            refine ⟨d, σd, bv, valueRead.mono (frame.ext.trans tail.ext),
+              envRead.mono (frame.ext.trans tail.ext), fun Δ' hf => ⟨?_, ?_⟩⟩
+            · exact worker_replay_mono hgrow (Evidence.replay bvEv hdA₁) Δ' hf
+            · exact worker_replay_conv_mono tail.ghost.locals hcvEv Δ' hf
+          · exact hdone p hm
+  · rename_i hnlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    have hdropNil : iter.slice.val.drop iter.i = [] :=
+      List.drop_eq_nil_of_le (by simp [Slice.len] at hnlt; omega)
     obtain ⟨⟨ev, e₁⟩, q₁, evalRun, run⟩ := bind_body_ok run
-    obtain ⟨G₁, first, evaluated, failed⟩ := workerEvalCore_frameP inv atEnv legal evalRun
+    obtain ⟨G₁, first, evaluated, failed⟩ := workerEvalCore_frameP inv envRep envBound envAllows legal evalRun
     obtain ⟨_, cut⟩ := body_prefix _ _ evalRun
     have legal := allReplies_suffix (cut ▸ legal)
     cases ev with
     | Err f =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨G₁, first, fun _ _ => failed f rfl⟩
+      exact ⟨G₁, first, (fun no => by cases no), fun _ _ => failed f rfl⟩
     | Ok val =>
+      obtain ⟨tv, tvRead, tvBound, tvAllows, tvEv⟩ := evaluated val rfl
       obtain ⟨⟨agree, e₂⟩, _, convRun, run⟩ := bind_body_ok run
-      have atV : ValAt G₁ Δ (EngineRd e₁) e₁.d v := by
-        rw [first.sameD]
-        exact ValAt.mono first.ext first.ghost atValue
-      obtain ⟨G₂, second, refused⟩ := workerConvCore_frameP first.inv atV (evaluated val rfl) legal convRun
+      have vAllows₁ : (G₁.handles.val v).Allows Δ := by rw [first.ghost.valOrigin vRead]; exact vAllows
+      obtain ⟨G₂, second, convOk, refused⟩ := workerConvCore_frameP first.inv
+        (vRead.mono first.ext) tvRead (by rw [first.sameD]; exact vBound) tvBound
+        vAllows₁ tvAllows legal convRun
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨G₂, first.trans second, refused⟩
+      refine ⟨G₂, first.trans second, fun hOk => ?_, refused⟩
+      have hiA : (evalOrigin W Δ G₁.handles env ty).Allows Δ :=
+        evalOrigin_allows_of_env (by rw [first.ghost.envOrigin envRep]; exact envAllows)
+      refine ⟨(by rw [hdropNil]; intro p hm; cases hm), tv, fun Δ' hf => ⟨?_, ?_⟩⟩
+      · exact worker_replay_mono second.ghost.locals (Evidence.replay tvEv hiA) Δ' hf
+      · exact ConversionEvidence.replay (convOk hOk) (LocalOrigin.join_allows_refines vAllows₁ tvAllows).1 Δ' hf
 
 private abbrev PendingDomains := smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)
 
@@ -2663,13 +2794,17 @@ set_option maxHeartbeats 4200000 in
 private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v ty saved : U32}
     {env env' : nbe.EnvId} {same : Bool} {doms : PendingDomains} {ev : Kernel.env.Environment} {ctx : synthetic.Context}
-    {out : core.result.Result Bool nbe.Fail × nbe.Engine}
-    (inv : Inv W G Δ en) (atEnv : EnvAt G Δ (EngineRd en) en.d env)
+    {σ : CEnv} {out : core.result.Result Bool nbe.Fail × nbe.Engine}
+    (inv : Inv W G Δ en) (envRep : EnvRep (EngineRd en) env σ) (envBound : σ.Below en.d.val)
+    (envAllows : (G.handles.env env).Allows Δ)
     (pending : PendingOK G Δ (EngineRd en) en.d.val doms.data.val)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := (Twin.Body.Kernel.nbe.Engine.check_value_binders_loop0 en v ty saved env same doms env' ev ctx)
       body.eval body.entry q = .ok (out, rest)) :
     ∃ G', EnginePost W G Δ en {out.2 with d := en.d} G' ∧
+      (out.1 = .Ok true →
+        PendingDone W G'.locals Δ (EngineRd out.2) doms.data.val ∧
+        ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue same σ v ty)) ∧
       ∀ f, out.1 = .Err f → FailureIn W G' Δ {out.2 with d := en.d} f := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.check_value_binders_loop0.eq_body] at run
@@ -2678,34 +2813,52 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
         nbe.EnvId × Kernel.env.Environment × synthetic.Context)
       qc (out : core.result.Result Bool nbe.Fail × nbe.Engine) tail =>
       (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
-      (∀ G, Inv W G Δ p.1 → EnvAt G Δ (EngineRd p.1) p.1.d p.2.2.2.2.1 →
+      (∀ G σ, Inv W G Δ p.1 →
+        EnvRep (EngineRd p.1) p.2.2.2.2.1 σ → σ.Below p.1.d.val → (G.handles.env p.2.2.2.2.1).Allows Δ →
         PendingOK G Δ (EngineRd p.1) p.1.d.val p.2.2.2.2.2.2.1.data.val →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
         ∃ G', EnginePost W G Δ p.1 {out.2 with d := p.1.d} G' ∧
+          (out.1 = .Ok true →
+            PendingDone W G'.locals Δ (EngineRd out.2) p.2.2.2.2.2.2.1.data.val ∧
+            ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue p.2.2.2.2.2.1 σ p.2.1 p.2.2.1)) ∧
           ∀ f, out.1 = .Err f → FailureIn W G' Δ {out.2 with d := p.1.d} f))
-    _ ?_ () _ q out rest run |>.2 G inv atEnv pending legal
+    _ ?_ () _ q out rest run |>.2 G σ inv envRep envBound envAllows pending legal
   intro _ ⟨en, v, ty, saved, env, same, doms, env', ev, ctx⟩ calls ih q out rest run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro G inv atEnv pending legal
-  obtain ⟨σ, envRep, envBound, envAllows⟩ := atEnv
-  obtain ⟨_, _, run⟩ := bind_lift_ok run
-  obtain ⟨_, q₁, packed, run⟩ := bind_body_ok run
-  obtain ⟨_, cut⟩ := body_prefix _ _ packed
+  intro G σ inv envRep envBound envAllows pending legal
+  obtain ⟨vw1, vw1Eq, run⟩ := bind_lift_ok run
+  obtain ⟨pv, q₁, packed₁, run⟩ := bind_body_ok run
+  have pvEq := KnotSrc.view_packed_src inv vw1Eq legal packed₁
+  obtain ⟨_, cut⟩ := body_prefix _ _ packed₁
   have legal := allReplies_suffix (cut ▸ legal)
-  obtain ⟨_, _, run⟩ := bind_lift_ok run
-  obtain ⟨_, q₂, packed, run⟩ := bind_body_ok run
-  obtain ⟨_, cut⟩ := body_prefix _ _ packed
+  obtain ⟨vw2, vw2Eq, run⟩ := bind_lift_ok run
+  obtain ⟨pt, q₂, packed₂, run⟩ := bind_body_ok run
+  have ptEq := KnotSrc.view_packed_src inv vw2Eq legal packed₂
+  obtain ⟨_, cut⟩ := body_prefix _ _ packed₂
   have legal := allReplies_suffix (cut ▸ legal)
-  obtain ⟨_, _, run⟩ := bind_lift_ok run
-  obtain ⟨notLam, _, run⟩ := bind_lift_ok run
+  obtain ⟨pk1, pk1Eq, run⟩ := bind_lift_ok run
+  obtain ⟨notLam, notLamEq, run⟩ := bind_lift_ok run
   obtain ⟨next, q₃, phase, run⟩ := MBody.evalWith_bind_ok run
   have phasePost : (∃ pre : Cursor pureSignature, q₂ = pre ++ q₃) ∧
       (match next with
       | .inl _ => True
-      | .inr (.inl (e₅, _, _, _, env₅, _, doms₅, _, _, _)) =>
-        ∃ G', EnginePost W G Δ en {e₅ with d := en.d} G' ∧ Inv W G' Δ e₅ ∧
-          EnvAt G' Δ (EngineRd e₅) e₅.d env₅ ∧ PendingOK G' Δ (EngineRd e₅) e₅.d.val doms₅.data.val
+      | .inr (.inl (e₅, body, tyBody, _, env₅, same', doms₅, _, _, _)) =>
+        ∃ G' dom expected d val,
+          W.node v = some (.Lam dom body) ∧ W.node ty = some (.Pi expected tyBody) ∧
+          EnginePost W G Δ en {e₅ with d := en.d} G' ∧ Inv W G' Δ e₅ ∧
+          EnvRep (EngineRd e₅) env₅ (σ.push (CVal.rigidVar en.d.val d)) ∧
+          (σ.push (CVal.rigidVar en.d.val d)).Below e₅.d.val ∧
+          (G'.handles.env env₅).Allows Δ ∧
+          PendingOK G' Δ (EngineRd e₅) e₅.d.val doms₅.data.val ∧
+          ReadsVal (EngineRd e₅) val d ∧ d.Below en.d.val ∧
+          (∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.eval σ dom d)) ∧
+          ((same = true ∧ dom = expected) ∨
+            (¬ (same = true ∧ dom = expected) ∧ ∃ dt u, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
+              Derives W Δ' (.infer .full σ dom dt) ∧ Derives W Δ' (.whnf dt (.sort u)))) ∧
+          ((dom ≠ expected ∧ same' = false ∧ doms₅.data.val = doms.data.val ++ [(val, env, expected)]) ∨
+            (dom = expected ∧ same' = same ∧ doms₅.data.val = doms.data.val))
       | .inr (.inr (r, e₅)) => ∃ G', EnginePost W G Δ en {e₅ with d := en.d} G' ∧
+          r ≠ .Ok true ∧
           ∀ f, r = .Err f → FailureIn W G' Δ {e₅ with d := en.d} f) := by
     refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ phase, ?_⟩
     · by_cases notLam' : notLam = true
@@ -2714,16 +2867,29 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
         cases Result.ok_injective finish
         trivial
       · replace phase := (evalWith_dite_neg notLam').symm.trans phase
-        obtain ⟨_, _, phase⟩ := bind_lift_ok phase
-        obtain ⟨notPi, _, phase⟩ := bind_lift_ok phase
+        have notLamFalse : notLam = false := by cases notLam <;> simp_all
+        have pvK : pv.kind = .Lam :=
+          packedKind_ne_false_ov (by cases Result.ok_injective pk1Eq; exact notLamEq.trans (congrArg Result.ok notLamFalse))
+        obtain ⟨pk2, pk2Eq, phase⟩ := bind_lift_ok phase
+        obtain ⟨notPi, notPiEq, phase⟩ := bind_lift_ok phase
         by_cases notPi' : notPi = true
         · replace phase := (evalWith_dite_pos notPi').symm.trans phase
           obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
           cases Result.ok_injective finish
           trivial
         · replace phase := (evalWith_dite_neg notPi').symm.trans phase
-          obtain ⟨⟨dom, body⟩, _, phase⟩ := bind_lift_ok phase
-          obtain ⟨⟨expected, tyBody⟩, _, phase⟩ := bind_lift_ok phase
+          have notPiFalse : notPi = false := by cases notPi <;> simp_all
+          have ptK : pt.kind = .Pi :=
+            packedKind_ne_false_ov (by cases Result.ok_injective pk2Eq; exact notPiEq.trans (congrArg Result.ok notPiFalse))
+          obtain ⟨⟨dom, body⟩, bin₁, phase⟩ := bind_lift_ok phase
+          obtain ⟨⟨expected, tyBody⟩, bin₂, phase⟩ := bind_lift_ok phase
+          unfold scope_backend.PackedNode.binary at bin₁ bin₂
+          obtain ⟨hpa, hpb⟩ := Prod.mk.inj (Result.ok_injective bin₁)
+          obtain ⟨hta, htb⟩ := Prod.mk.inj (Result.ok_injective bin₂)
+          have hWn : W.node v = some (.Lam dom body) := by
+            rw [← hpa, ← hpb]; exact worker_packed_lam_node inv vw1Eq pvEq pvK
+          have hWn1 : W.node ty = some (.Pi expected tyBody) := by
+            rw [← hta, ← htb]; exact packed_pi_node inv vw2Eq ptEq ptK
           obtain ⟨_, _, phase⟩ := bind_lift_ok phase
           obtain ⟨depth, _, phase⟩ := bind_lift_ok phase
           by_cases overflow : depth ≥ en.depth_limit
@@ -2732,28 +2898,39 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
             obtain ⟨⟨f, stopped⟩, stoppedRun, finish⟩ := bind_eq_ok finish
             cases Result.ok_injective finish
             exact ⟨G, (EnginePost.of_fail_depth_limit inv stoppedRun).withD_self,
+              (fun no => by cases no),
               fun _ _ => FailureIn.of_plain (fun _ hit => fail_depth_limit_plain stoppedRun _ hit)⟩
           · replace phase := (evalWith_dite_neg overflow).symm.trans phase
             obtain ⟨skip, skipEq, phase⟩ := bind_lift_ok phase
             obtain ⟨checked, mid, domRun, phase⟩ := MBody.evalWith_bind_ok phase
             have checkedPost : (∃ pre : Cursor pureSignature, q₂ = pre ++ mid) ∧
                 match checked with
-                | .inl e₁ => ∃ G₁, EnginePost W G Δ en e₁ G₁
-                | .inr (r, e₁) => ∃ G₁, EnginePost W G Δ en e₁ G₁ ∧
+                | .inl e₁ => ∃ G₁, EnginePost W G Δ en e₁ G₁ ∧
+                    ((same = true ∧ dom = expected) ∨
+                      (¬ (same = true ∧ dom = expected) ∧ ∃ dt u, ∀ Δ', ScopeFrame G₁.locals Δ Δ' →
+                        Derives W Δ' (.infer .full σ dom dt) ∧ Derives W Δ' (.whnf dt (.sort u))))
+                | .inr (r, e₁) => ∃ G₁, EnginePost W G Δ en e₁ G₁ ∧ r ≠ .Ok true ∧
                     ∀ f, r = .Err f → FailureIn W G₁ Δ e₁ f := by
               cases skip with
               | inr e₁ =>
                 obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok domRun
                 cases Result.ok_injective finish
-                have eq : e₁ = en := by
-                  split at skipEq
-                  · split at skipEq
-                    · cases Result.ok_injective skipEq
-                    · cases Result.ok_injective skipEq; rfl
-                  · cases Result.ok_injective skipEq
+                have ⟨eq, hsame, hdomEq⟩ : e₁ = en ∧ same = true ∧ dom = expected := by
+                  cases same with
+                  | false => simp at skipEq
+                  | true =>
+                    simp only [↓reduceIte] at skipEq
+                    by_cases hde : dom = expected
+                    · subst hde
+                      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at skipEq
+                      exact ⟨Sum.inr.inj (Result.ok_injective skipEq).symm, rfl, rfl⟩
+                    · simp [bne_iff_ne, hde] at skipEq
                 subst e₁
-                exact ⟨⟨[], rfl⟩, G, EnginePost.refl inv⟩
+                exact ⟨⟨[], rfl⟩, G, EnginePost.refl inv, .inl ⟨hsame, hdomEq⟩⟩
               | inl _ =>
+                have hnotSkip : ¬ (same = true ∧ dom = expected) := by
+                  rintro ⟨rfl, rfl⟩
+                  simp [bne_self_eq_false] at skipEq
                 obtain ⟨⟨inferred, e₁⟩, mid₁, inferRun, domRun⟩ := bind_body_ok domRun
                 obtain ⟨G₁, first, inferredAt⟩ :=
                   Knot.engine_infer_soundP W o q₂ legal inv envRep envBound envAllows (bodyAt_of inferRun)
@@ -2763,12 +2940,12 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
                 | Err f =>
                   obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok domRun
                   cases Result.ok_injective finish
-                  exact ⟨⟨pre₁, cut₁⟩, G₁, first, fun _ _ => inferredAt⟩
+                  exact ⟨⟨pre₁, cut₁⟩, G₁, first, (fun no => by cases no), fun _ _ => inferredAt⟩
                 | Ok val =>
                   obtain ⟨a, read, bound, use, ev⟩ := inferredAt
                   have allowed := evalOrigin_allows_of_env (W := W) (e := dom) envAllows
                   obtain ⟨⟨r, e₂⟩, mid₂, ssl, domRun⟩ := bind_body_ok domRun
-                  obtain ⟨G₂, second, _, refused⟩ := workerSourceSort_postP first.inv
+                  obtain ⟨G₂, second, sslOk, refused⟩ := workerSourceSort_postP first.inv
                     ⟨a, read, by rw [first.sameD]; exact bound _ envBound, use Δ allowed⟩
                     (EnvAt.post first ⟨σ, envRep, envBound, envAllows⟩)
                     (infer_out_node (check := true) allowed ev) legal ssl
@@ -2778,36 +2955,43 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
                   cases r with
                   | Ok level =>
                     cases Result.ok_injective finish
-                    exact ⟨⟨_, cut⟩, G₂, first.trans second⟩
+                    obtain ⟨a', u, read', _, wh⟩ := sslOk level rfl
+                    have haEq : a' = a := Reads.functional read' read
+                    rw [haEq] at wh
+                    refine ⟨⟨_, cut⟩, G₂, first.trans second, .inr ⟨hnotSkip, a, u, fun Δ' hf => ⟨?_, ?_⟩⟩⟩
+                    · exact worker_replay_mono second.ghost.locals
+                        (ScopedEvidence.replay first.inv.frame.scopeEntry ev allowed) Δ' hf
+                    · exact Evidence.replay wh (use Δ allowed) Δ' hf
                   | Err f =>
                     cases Result.ok_injective finish
-                    exact ⟨⟨_, cut⟩, G₂, first.trans second, fun _ _ => refused f rfl⟩
+                    exact ⟨⟨_, cut⟩, G₂, first.trans second, (fun no => by cases no), fun _ _ => refused f rfl⟩
             obtain ⟨⟨_, cut⟩, checkedPost⟩ := checkedPost
             have legal := allReplies_suffix (cut ▸ legal)
             cases checked with
             | inr pair =>
               obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
               cases Result.ok_injective finish
-              obtain ⟨G₁, first, failed⟩ := checkedPost
-              exact ⟨G₁, first.withD_self, failed⟩
+              obtain ⟨G₁, first, hne, failed⟩ := checkedPost
+              exact ⟨G₁, first.withD_self, hne, failed⟩
             | inl e₁ =>
-              obtain ⟨G₁, first⟩ := checkedPost
+              obtain ⟨G₁, first, hdom⟩ := checkedPost
               obtain ⟨⟨evaluated, e₂⟩, _, evalRun, phase⟩ := bind_body_ok phase
+              have envAllows₁ : (G₁.handles.env env).Allows Δ := by rw [first.ghost.envOrigin envRep]; exact envAllows
               obtain ⟨G₂, second, valueAt, failed⟩ := workerEvalCore_frameP first.inv
-                (EnvAt.post first ⟨σ, envRep, envBound, envAllows⟩) legal evalRun
+                (envRep.mono first.ext) (by rw [first.sameD]; exact envBound) envAllows₁ legal evalRun
               have evaluatedPost := first.trans second
               obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
               cases evaluated with
               | Err f =>
                 cases Result.ok_injective finish
-                exact ⟨G₂, evaluatedPost.withD_self, fun _ _ => failed f rfl⟩
+                exact ⟨G₂, evaluatedPost.withD_self, (fun no => by cases no), fun _ _ => failed f rfl⟩
               | Ok value =>
                 obtain ⟨⟨same', doms'⟩, push, finish⟩ := bind_eq_ok finish
                 obtain ⟨⟨x, e₃⟩, fresh, finish⟩ := bind_eq_ok finish
                 obtain ⟨newDepth, depth, finish⟩ := bind_eq_ok finish
                 obtain ⟨⟨env₄, e₄⟩, extend, finish⟩ := bind_eq_ok finish
                 cases Result.ok_injective finish
-                obtain ⟨d, valueRead, valueBound, valueAllowed⟩ := valueAt value rfl
+                obtain ⟨d, valueRead, valueBound, valueAllowed, domEv⟩ := valueAt value rfl
                 obtain ⟨G₃, freshPost, freshRead, origin⟩ := Inv.of_fresh second.inv valueRead fresh
                 have all := evaluatedPost.trans freshPost
                 have freshAllowed : (G₃.handles.val x).Allows Δ := by rw [origin]; exact valueAllowed
@@ -2820,26 +3004,35 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
                   rw [freshPost.sameD]
                   exact Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits fresh)
                 have oldBound : σ.Below e₂.d.val := by rw [evaluatedPost.sameD]; exact envBound
-                have pushBound : (σ.push (CVal.rigidVar e₂.d.val d)).Below e₄.d.val := by
-                  rw [extension.sameD, depthVal]
-                  exact .push (Physical.CEnv.Below.mono (Nat.le_succ _) oldBound)
-                    (.neutral (.rigid (by omega) (Physical.CVal.Below.mono (Nat.le_succ _) valueBound))
+                have dBoundOld : d.Below en.d.val := by rw [← evaluatedPost.sameD]; exact valueBound
+                have pushBound : (σ.push (CVal.rigidVar en.d.val d)).Below e₄.d.val := by
+                  rw [extension.sameD, depthVal, evaluatedPost.sameD]
+                  exact .push (Physical.CEnv.Below.mono (Nat.le_succ _) envBound)
+                    (.neutral (.rigid (by omega) (Physical.CVal.Below.mono (Nat.le_succ _) dBoundOld))
                       (fun _ no => nomatch no))
+                have nextEnv' : EnvRep (EngineRd e₄) env₄ (σ.push (CVal.rigidVar en.d.val d)) := by
+                  rw [← evaluatedPost.sameD]; exact nextEnv
+                have dataSpec : (dom ≠ expected ∧ same' = false ∧ doms'.data.val = doms.data.val ++ [(value, env, expected)]) ∨
+                    (dom = expected ∧ same' = same ∧ doms'.data.val = doms.data.val) := by
+                  rw [← hta] at push ⊢
+                  by_cases equal : dom = pt.a
+                  · rw [equal] at push ⊢
+                    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at push
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective push)
+                    exact .inr ⟨rfl, rfl, rfl⟩
+                  · simp only [bne_iff_ne, ne_eq, equal, not_false_eq_true, ↓reduceIte] at push
+                    obtain ⟨next, push, finish⟩ := bind_eq_ok push
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+                    left
+                    refine ⟨equal, rfl, ?_⟩
+                    unfold smallvec.SmallVec.push at push
+                    obtain ⟨dat, append, push⟩ := bind_eq_ok push
+                    cases Result.ok_injective push
+                    obtain ⟨dat2, append2, push2⟩ := bind_eq_ok append
+                    cases Result.ok_injective push2
+                    exact vec_push_val_phys append2
                 have nextPending : PendingOK G₄ Δ (EngineRd e₄) e₄.d.val doms'.data.val := by
                   have depthLe : en.d.val ≤ e₄.d.val := by rw [extension.sameD, depthVal, evaluatedPost.sameD]; omega
-                  have data : doms'.data.val = doms.data.val ∨ doms'.data.val = doms.data.val ++ [(value, env, expected)] := by
-                    by_cases equal : dom = expected
-                    · subst expected
-                      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at push
-                      exact .inl (congrArg (fun p : Bool × PendingDomains => p.2.data.val) (Result.ok_injective push)).symm
-                    · simp only [bne_iff_ne, ne_eq, equal, not_false_eq_true, ↓reduceIte] at push
-                      obtain ⟨next, push, finish⟩ := bind_eq_ok push
-                      cases Result.ok_injective finish
-                      right
-                      unfold smallvec.SmallVec.push at push
-                      obtain ⟨dat, append, push⟩ := bind_eq_ok push
-                      cases Result.ok_injective push
-                      exact vec_push_val_phys append
                   have envBound' : σ.Below e₄.d.val := Physical.CEnv.Below.mono depthLe envBound
                   have valueBound' : d.Below e₄.d.val := by
                     rw [extension.sameD, depthVal]
@@ -2848,8 +3041,7 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
                   have finalVal := freshPost.ext.trans extension.ext
                   have old := pending.mono finalEnv (all.ghost.trans extension.ghost all.ext) depthLe
                   intro p mem
-                  rcases data with data | data
-                  · exact old p (data ▸ mem)
+                  rcases dataSpec with ⟨_, _, data⟩ | ⟨_, _, data⟩
                   · rw [data, List.mem_append] at mem
                     rcases mem with mem | new
                     · exact old p mem
@@ -2857,8 +3049,24 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
                       refine ⟨d, σ, valueRead.mono finalVal, envRep.mono finalEnv, valueBound', envBound', ?_, ?_⟩
                       · rw [(freshPost.ghost.trans extension.ghost freshPost.ext).valOrigin valueRead]; exact valueAllowed
                       · rw [(all.ghost.trans extension.ghost all.ext).envOrigin envRep]; exact envAllows
-                exact ⟨G₄, EnginePost.trans_withD all extension, extension.inv,
-                  ⟨_, nextEnv, pushBound, allows Δ (LocalOrigin.join_allows_refines envAllowed freshAllowed).1⟩, nextPending⟩
+                  · exact old p (data ▸ mem)
+                have hgrow24 : LocalTable.Grows G₂.locals G₄.locals :=
+                  fun c' i' l' hl => extension.ghost.locals c' i' l' (freshPost.ghost.locals c' i' l' hl)
+                have hgrow14 : LocalTable.Grows G₁.locals G₄.locals :=
+                  fun c' i' l' hl => hgrow24 c' i' l' (second.ghost.locals c' i' l' hl)
+                have haA₂ : (evalOrigin W Δ G₂.handles env dom).Allows Δ :=
+                  evalOrigin_allows_of_env (by rw [evaluatedPost.ghost.envOrigin envRep]; exact envAllows)
+                refine ⟨G₄, dom, expected, d, value, hWn, hWn1, EnginePost.trans_withD all extension,
+                  extension.inv, nextEnv', pushBound,
+                  allows Δ (LocalOrigin.join_allows_refines envAllowed freshAllowed).1,
+                  nextPending, valueRead.mono (freshPost.ext.trans extension.ext), dBoundOld,
+                  worker_replay_mono hgrow24 (Evidence.replay domEv haA₂), ?_, dataSpec⟩
+                rcases hdom with h1 | ⟨hns, dt, u, hdomD⟩
+                · exact .inl h1
+                · refine .inr ⟨hns, dt, u, fun Δ' hf => ?_⟩
+                  obtain ⟨hs', he⟩ := ScopeFrame.shrink hgrow14 hf
+                  obtain ⟨h1, h2⟩ := hdomD _ hs'
+                  exact ⟨h1.mono_locals he, h2.mono_locals he⟩
   obtain ⟨_, cut⟩ := phasePost.1
   have legal := allReplies_suffix (cut ▸ legal)
   cases next with
@@ -2871,50 +3079,110 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
     | Err f =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨G₁, first.withD_self, fun _ _ => result⟩
+      exact ⟨G₁, first.withD_self, (fun no => by cases no), fun _ _ => result⟩
     | Ok val =>
-      obtain ⟨a, read, bound, use, _⟩ := result
+      obtain ⟨a, read, bound, use, ev⟩ := result
+      have hiA : (evalOrigin W Δ G.handles env v).Allows Δ := evalOrigin_allows_of_env envAllows
       obtain ⟨iter, iterEq, run⟩ := bind_lift_ok run
       unfold SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIter.into_iter
         core.slice.Slice.iter at iterEq
       cases Result.ok_injective iterEq
       obtain ⟨answer, _, pendingRun, run⟩ := bind_body_ok run
-      obtain ⟨G₂, second, failed⟩ := workerValuePending_frameP first.inv
-        (EnvAt.post first ⟨σ, envRep, envBound, envAllows⟩)
-        ⟨a, read, by rw [first.sameD]; exact bound _ envBound, use Δ (evalOrigin_allows_of_env envAllows)⟩
+      obtain ⟨G₂, second, pendOk, failed⟩ := workerValuePending_frameP first.inv
+        (envRep.mono first.ext) (by rw [first.sameD]; exact envBound)
+        (by rw [first.ghost.envOrigin envRep]; exact envAllows)
+        read (by rw [first.sameD]; exact bound _ envBound) (use Δ hiA)
         (by
           change PendingOK G₁ Δ (EngineRd mid) mid.d.val (doms.data.val.drop 0)
           simpa only [List.drop_zero, first.sameD] using pending.mono first.ext first.ghost (Nat.le_refl en.d.val))
         legal pendingRun
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
-      cases answer <;> cases Result.ok_injective finish <;> exact ⟨G₂, (first.trans second).withD_self, failed⟩
+      have eqOut : out = answer.elim id id := by cases answer <;> exact (Result.ok_injective finish).symm
+      subst eqOut
+      refine ⟨G₂, (first.trans second).withD_self, fun hOk => ?_, failed⟩
+      obtain ⟨hdone, tv, htv⟩ := pendOk hOk
+      change PendingDone W G₂.locals Δ (EngineRd (answer.elim id id).2) (doms.data.val.drop 0) at hdone
+      refine ⟨by simpa only [List.drop_zero] using hdone, fun Δ' hf => ?_⟩
+      have hinfD := worker_replay_mono second.ghost.locals
+        (ScopedEvidence.replay first.inv.frame.scopeEntry ev hiA) Δ' hf
+      rcases (htv Δ' hf).2 with hc | hc
+      · exact .checkValueBase (dir := true) hinfD (htv Δ' hf).1 (fun _ => hc) (fun hd => by cases hd)
+      · exact .checkValueBase (dir := false) hinfD (htv Δ' hf).1 (fun hd => by cases hd) (fun _ => hc)
   | inr s =>
     cases s with
     | inr reply =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact phasePost.2
+      obtain ⟨G', frame, hne, refused⟩ := phasePost.2
+      exact ⟨G', frame, fun hOk => absurd hOk hne, refused⟩
     | inl next =>
-      obtain ⟨G₁, frame, inv₁, env₁, doms₁⟩ := phasePost.2
-      obtain ⟨G₂, tail, refused⟩ := (ih () _ q₃ out rest (MBody.evalWith_call_ok run)).2 G₁ inv₁ env₁ doms₁ legal
+      obtain ⟨G₁, dom, expected, d, val, hWn, hWn1, frame, inv₁, env₁, bound₁, allows₁, doms₁,
+        valRead₁, dBoundOld, hevD, hdom, dataSpec⟩ := phasePost.2
+      obtain ⟨G₂, tail, tailOk, refused⟩ := (ih () _ q₃ out rest (MBody.evalWith_call_ok run)).2
+        G₁ _ inv₁ env₁ bound₁ allows₁ doms₁ legal
       have restored : { {next.1 with d := en.d} with d := next.1.d } = next.1 := by cases next.1; rfl
       have tail' : EnginePost W G₁ Δ { {next.1 with d := en.d} with d := next.1.d }
           {out.2 with d := next.1.d} G₂ := by rw [restored]; exact tail
-      exact ⟨G₂, EnginePost.trans_withD (d1 := next.1.d) (e2 := {out.2 with d := next.1.d}) frame tail', refused⟩
+      refine ⟨G₂, EnginePost.trans_withD (d1 := next.1.d) (e2 := {out.2 with d := next.1.d}) frame tail',
+        fun hOk => ?_, refused⟩
+      obtain ⟨hdone₁, hcv⟩ := tailOk hOk
+      have hevD₂ := worker_replay_mono tail.ghost.locals hevD
+      rcases dataSpec with ⟨hab, hsame', hsvEq⟩ | ⟨heqDom, hsame', hsvEq⟩
+      · rw [hsvEq] at hdone₁
+        have hdoneNew := hdone₁ (val, env, expected) (by simp)
+        obtain ⟨dv', σ', bv, hdvR', hσR', hd⟩ := hdoneNew
+        have hdvEq : dv' = d := Reads.functional hdvR' (valRead₁.mono tail.ext)
+        have hσEq : σ' = σ := Reads.functional hσR' (envRep.mono (frame.ext.trans tail.ext))
+        subst dv'; subst σ'
+        refine ⟨fun p hm => hdone₁ p (List.mem_append_left _ hm), fun Δ' hf => ?_⟩
+        rcases hdom with ⟨_, hab'⟩ | ⟨_, dt, u, hdomD⟩
+        · exact absurd hab' hab
+        · have hdD : Derives W Δ' (.infer .full σ dom dt) ∧ Derives W Δ' (.whnf dt (.sort u)) := by
+            obtain ⟨hs', he⟩ := ScopeFrame.shrink tail.ghost.locals hf
+            obtain ⟨h1, h2⟩ := hdomD _ hs'
+            exact ⟨h1.mono_locals he, h2.mono_locals he⟩
+          rw [hsame'] at hcv
+          rcases (hd Δ' hf).2 with hc | hc
+          · exact .checkValueLamDiff (dir := true) hWn hWn1 (.inr hab) hdD.1 hdD.2
+              (hevD₂ Δ' hf) (hd Δ' hf).1 (fun _ => hc) (fun hd' => by cases hd') envBound dBoundOld
+              (hcv Δ' hf)
+          · exact .checkValueLamDiff (dir := false) hWn hWn1 (.inr hab) hdD.1 hdD.2
+              (hevD₂ Δ' hf) (hd Δ' hf).1 (fun hd' => by cases hd') (fun _ => hc) envBound dBoundOld
+              (hcv Δ' hf)
+      · subst heqDom
+        rw [hsvEq] at hdone₁
+        rw [hsame'] at hcv
+        refine ⟨hdone₁, fun Δ' hf => ?_⟩
+        rcases hdom with ⟨rfl, _⟩ | ⟨hns, dt, u, hdomD⟩
+        · exact .checkValueLamSame hWn hWn1 (hevD₂ Δ' hf) envBound dBoundOld (hcv Δ' hf)
+        · have hbF : same = false := by
+            cases same with
+            | false => rfl
+            | true => exact absurd ⟨rfl, rfl⟩ hns
+          subst hbF
+          have hdD : Derives W Δ' (.infer .full σ dom dt) ∧ Derives W Δ' (.whnf dt (.sort u)) := by
+            obtain ⟨hs', he⟩ := ScopeFrame.shrink tail.ghost.locals hf
+            obtain ⟨h1, h2⟩ := hdomD _ hs'
+            exact ⟨h1.mono_locals he, h2.mono_locals he⟩
+          exact .checkValueLamDiff (dir := true) hWn hWn1 (.inl rfl) hdD.1 hdD.2
+            (hevD₂ Δ' hf) (hevD₂ Δ' hf) (fun _ => .convRefl) (fun hd' => by cases hd')
+            envBound dBoundOld (hcv Δ' hf)
 
 set_option maxHeartbeats 3200000 in
-private theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option InputId}
+theorem workerCheckValue_soundP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {value ty : U32}
     {r : core.result.Result Bool nbe.Fail}
     (inv : Inv W G Δ en) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.check_value en value ty
       body.eval body.entry q = .ok ((r, out), rest)) :
-    ∃ G', EnginePost W G Δ en out G' ∧ ∀ f, r = .Err f → FailureIn W G' Δ out f := by
+    ∃ G', EnginePost W G Δ en out G' ∧
+      (r = .Ok true →
+        ScopedEvidence W G' (.dependent Δ.context) Δ.scope (.checkValue true CEnv.empty value ty)) ∧
+      ∀ f, r = .Err f → FailureIn W G' Δ out f := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.check_value.eq_body] at run
   have root : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id inv.cache.substRoots
   have rootAllows : (G.handles.env nbe.ROOT).Allows Δ := by rw [inv.cache.substRootsOrigin.1]; trivial
-  have rootAt : EnvAt G Δ (EngineRd en) en.d nbe.ROOT := ⟨_, root, CEnv.Below.root, rootAllows⟩
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
   obtain ⟨_, q₁, packed, run⟩ := body_bind_ok run
   obtain ⟨_, cut⟩ := body_prefix _ _ packed
@@ -2924,7 +3192,10 @@ private theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option Inpu
   obtain ⟨fast, after, phase, run⟩ := body_bind_ok run
   have phasePost : match fast with
     | .inl _ => True
-    | .inr (r, out) => ∃ G', EnginePost W G Δ en out G' ∧ ∀ f, r = .Err f → FailureIn W G' Δ out f := by
+    | .inr (r, out) => ∃ G', EnginePost W G Δ en out G' ∧
+        (r = .Ok true →
+          ScopedEvidence W G' (.dependent Δ.context) Δ.scope (.checkValue true CEnv.empty value ty)) ∧
+        ∀ f, r = .Err f → FailureIn W G' Δ out f := by
     by_cases notLam' : notLam = true
     · replace phase := (body_dite_pos notLam').symm.trans phase
       obtain ⟨finish, _⟩ := body_lift_ok phase
@@ -2950,8 +3221,9 @@ private theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option Inpu
         cases Result.ok_injective init
         obtain ⟨finish, _⟩ := body_lift_ok phase
         cases Result.ok_injective finish
-        exact workerValueInner_frameP inv rootAt
+        obtain ⟨G', hp, hout, hfail⟩ := workerValueInner_frameP inv root CEnv.Below.root rootAllows
           (fun p mem => by cases (show p ∈ ([] : List (nbe.V × nbe.EnvId × U32)) from mem)) legal inner
+        exact ⟨G', hp, fun hOk => ScopedEvidence.of_replay hp.inv.frame.scopeEntry (hout hOk).2, hfail⟩
   obtain ⟨_, cut⟩ := body_prefix _ _ phase
   have legal := allReplies_suffix (cut ▸ legal)
   cases fast with
@@ -2968,13 +3240,14 @@ private theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option Inpu
     | Err f =>
       obtain ⟨finish, _⟩ := body_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨G₁, first, fun _ _ => result⟩
+      exact ⟨G₁, first, (fun no => by cases no), fun _ _ => result⟩
     | Ok val =>
-      obtain ⟨a, read, bound, use, _⟩ := result
-      have valAt : ValAt G₁ Δ (EngineRd mid) mid.d val :=
-        ⟨a, read, bound _ CEnv.Below.root, use Δ (evalOrigin_allows_of_env rootAllows)⟩
+      obtain ⟨a, read, bound, use, ev⟩ := result
+      have hvA : (evalOrigin W Δ G.handles nbe.ROOT value).Allows Δ := evalOrigin_allows_of_env rootAllows
       obtain ⟨⟨evaluated, e₂⟩, _, evalRun, run⟩ := body_bind_ok run
-      obtain ⟨G₂, second, result, failed⟩ := workerEvalCore_frameP first.inv (EnvAt.post first rootAt) legal evalRun
+      have rootAllows₁ : (G₁.handles.env nbe.ROOT).Allows Δ := by rw [first.ghost.envOrigin root]; exact rootAllows
+      obtain ⟨G₂, second, evalOk, failed⟩ := workerEvalCore_frameP first.inv
+        (root.mono first.ext) CEnv.Below.root rootAllows₁ legal evalRun
       obtain ⟨_, cut⟩ := body_prefix _ _ evalRun
       have legal := allReplies_suffix (cut ▸ legal)
       have frame := first.trans second
@@ -2982,13 +3255,27 @@ private theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option Inpu
       | Err f =>
         obtain ⟨finish, _⟩ := body_lift_ok run
         cases Result.ok_injective finish
-        exact ⟨G₂, frame, fun _ _ => failed f rfl⟩
+        exact ⟨G₂, frame, (fun no => by cases no), fun _ _ => failed f rfl⟩
       | Ok expected =>
-        have valAt' : ValAt G₂ Δ (EngineRd e₂) e₂.d val := by
-          rw [second.sameD]
-          exact ValAt.mono second.ext second.ghost valAt
-        obtain ⟨G₃, last, refused⟩ := workerConvCore_frameP second.inv valAt' (result expected rfl) legal run
-        exact ⟨G₃, frame.trans last, refused⟩
+        obtain ⟨tv, tvRead, tvBound, tvAllows, tvEv⟩ := evalOk expected rfl
+        have valAllows₂ : (G₂.handles.val val).Allows Δ := by
+          rw [second.ghost.valOrigin read]; exact use Δ hvA
+        obtain ⟨G₃, last, convOk, refused⟩ := workerConvCore_frameP second.inv
+          (read.mono second.ext) tvRead (by rw [second.sameD, first.sameD]; exact bound _ CEnv.Below.root) tvBound
+          valAllows₂ tvAllows legal run
+        refine ⟨G₃, frame.trans last, fun hOk => ?_, refused⟩
+        have hcv := ConversionEvidence.replay (convOk hOk)
+          (LocalOrigin.join_allows_refines valAllows₂ tvAllows).1
+        have hg13 : LocalTable.Grows G₁.locals G₃.locals :=
+          fun c' i' l' hl => last.ghost.locals c' i' l' (second.ghost.locals c' i' l' hl)
+        have htA : (evalOrigin W Δ G₂.handles nbe.ROOT ty).Allows Δ :=
+          evalOrigin_allows_of_env (by rw [frame.ghost.envOrigin root]; exact rootAllows)
+        refine ScopedEvidence.of_replay (frame.trans last).inv.frame.scopeEntry (fun Δ' hf => ?_)
+        have hinfD := worker_replay_mono hg13 (ScopedEvidence.replay first.inv.frame.scopeEntry ev hvA) Δ' hf
+        have hevD := worker_replay_mono last.ghost.locals (Evidence.replay tvEv htA) Δ' hf
+        rcases hcv Δ' hf with hc | hc
+        · exact .checkValueBase (dir := true) hinfD hevD (fun _ => hc) (fun hd => by cases hd)
+        · exact .checkValueBase (dir := false) hinfD hevD (fun hd => by cases hd) (fun _ => hc)
 
 private theorem workerTyped_of_diagnosticExprP {o : Option InputId} {rows : U32 → Option env.Decl}
     (diagnosticExpr : WorkerDiagnosticExpr o rows)
@@ -2998,9 +3285,11 @@ private theorem workerTyped_of_diagnosticExprP {o : Option InputId} {rows : U32 
       (fun _ _ _ => True) := by
   intro q rest out legal run
   exact workerTyped_frameP diagnosticExpr
-    (fun en G Δ ty inv q rest out legal run => workerTelescope_frameP inv legal run)
+    (fun en G Δ ty inv q rest out legal run => by
+      obtain ⟨G', frame, okL, failed⟩ := workerTelescope_soundP inv legal run
+      exact ⟨G', frame, fun l hit => let ⟨_, u, read, _, _⟩ := okL l hit; ⟨u, read⟩, failed⟩)
     (fun en G Δ value ty inv q rest out legal run => by
-      obtain ⟨G', frame, failed⟩ := workerCheckValue_frameP inv legal run
+      obtain ⟨G', frame, _, failed⟩ := workerCheckValue_soundP inv legal run
       exact ⟨G', frame, fun _ _ => True.intro, failed⟩)
     inv outer flat legal run
 
@@ -3442,5 +3731,177 @@ theorem workerCheckTyped_frameP {o : Option InputId} {rows : U32 → Option env.
   obtain ⟨G', frame, _⟩ :=
     workerTyped_of_diagnosticExprP workerDiagnosticExpr_frameP inv outer flat legal run
   exact ⟨G', frame⟩
+
+private theorem workerVerdict_ok_eqP {α : Type} {en out : nbe.Engine}
+    {r : core.result.Result α nbe.Fail} {a : α} {q rest : Cursor pureSignature}
+    (run : (workerVerdictBody en r).eval (workerVerdictBody en r).entry q = .ok ((.Ok a, out), rest)) :
+    r = .Ok a ∧ out = en := by
+  unfold workerVerdictBody at run
+  cases r with
+  | Ok b =>
+    obtain ⟨finish, _⟩ := body_lift_ok run
+    obtain ⟨eq1, eq2⟩ := Prod.mk.inj (Result.ok_injective finish)
+    cases eq1
+    exact ⟨rfl, eq2.symm⟩
+  | Err _ =>
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨wanted, _, run⟩ := body_bind_lift_ok run
+    by_cases hw : core.option.Option.is_some wanted = true
+    · replace run := (body_dite_pos hw).symm.trans run
+      obtain ⟨finish, _⟩ := body_lift_ok run
+      obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+      cases Result.ok_injective finish
+    · replace run := (body_dite_neg hw).symm.trans run
+      obtain ⟨_, _, _, run⟩ := body_bind_ok run
+      obtain ⟨localCtx, _, run⟩ := body_bind_lift_ok run
+      rcases localCtx with ⟨none | val, back⟩
+      · obtain ⟨_, _, _, run⟩ := body_bind_ok run
+        obtain ⟨finish, _⟩ := body_lift_ok run
+        cases Result.ok_injective finish
+      · obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+        obtain ⟨_, _, _, run⟩ := body_bind_ok run
+        obtain ⟨finish, _⟩ := body_lift_ok run
+        cases Result.ok_injective finish
+
+/-- A legal accepting run of `check.check_typed` establishes a `DeclCertificate` at `W`. -/
+theorem workerCheckTyped_certP {W : Layered.Nbe.World} {o : Option InputId}
+    {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine}
+    {d : env.Decl} {value : Option U32} {isThm : Bool}
+    (inv : Inv W G Δ en)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let body := Twin.Body.Kernel.check.check_typed en d value isThm
+      body.eval body.entry q = .ok ((.Ok (), out), rest)) :
+    ∃ G', EnginePost W G Δ en out G' ∧ Layered.Check.DeclCertificate W G'.locals Δ d value isThm := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.check.check_typed.eq_body] at run
+  obtain ⟨⟨r0, en1⟩, q₁, tyRun, run⟩ := body_bind_ok run
+  rw [Twin.Body.Kernel.nbe.Engine.check_decl_type.eq_body] at tyRun
+  obtain ⟨⟨rt, ent⟩, q0, telRun, verdictRun⟩ := body_bind_ok tyRun
+  obtain ⟨G₁, hp1, htelOut, -⟩ := workerTelescope_soundP inv legal telRun
+  obtain ⟨_, cut⟩ := body_prefix _ _ tyRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨r1, hme, run⟩ := body_bind_lift_ok run
+  cases r0 with
+  | Err e =>
+    unfold core.result.Result.map_err at hme
+    obtain ⟨_, _, hme⟩ := bind_eq_ok hme
+    cases Result.ok_injective hme
+    obtain ⟨done, _⟩ := body_lift_ok run
+    cases Result.ok_injective done
+  | Ok l =>
+    obtain ⟨rfl, rfl⟩ := workerVerdict_ok_eqP verdictRun
+    unfold core.result.Result.map_err at hme
+    cases Result.ok_injective hme
+    obtain ⟨τ, u, hlR, hinfE, hwhE⟩ := htelOut l rfl
+    have hoA : (evalOrigin W Δ G.handles nbe.ROOT d.ty).Allows Δ :=
+      evalOrigin_allows_of_env (by rw [inv.cache.substRootsOrigin.1]; trivial)
+    have htyD : ∀ Δ', ScopeFrame G₁.locals Δ Δ' →
+        Derives W Δ' (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ' (.whnf τ (.sort u)) :=
+      fun Δ' hf => ⟨ScopedEvidence.replay hp1.inv.frame.scopeEntry hinfE hoA Δ' hf,
+        Evidence.replay hwhE hoA Δ' hf⟩
+    obtain ⟨s, q₂, thmRun, run⟩ := body_bind_ok run
+    have hS : match s with
+      | .inl en2 => ∃ G₂, EnginePost W G Δ en en2 G₂ ∧
+          LocalTable.Grows G₁.locals G₂.locals ∧ (isThm = true → u = Lvl.zero)
+      | .inr p => p.1 ≠ .Ok () := by
+      by_cases yes : isThm = true
+      · replace thmRun := (body_dite_pos yes).symm.trans thmRun
+        obtain ⟨⟨zero, en2⟩, _, zeroRun, thmRun⟩ := body_bind_ok thmRun
+        obtain ⟨hp2, hbeq⟩ := workerEngine_is_level_zero_soundP hp1.inv hlR legal zeroRun
+        obtain ⟨fin, _⟩ := body_lift_ok thmRun
+        cases zero with
+        | true =>
+          change Result.ok (Sum.inl en2) = .ok s at fin
+          cases Result.ok_injective fin
+          exact ⟨G₁, hp1.trans hp2, fun _ _ _ h' => h', fun _ => hbeq rfl⟩
+        | false =>
+          obtain ⟨_, _, fin⟩ := bind_eq_ok fin
+          cases Result.ok_injective fin
+          exact fun hc => by cases hc
+      · replace thmRun := (body_dite_neg yes).symm.trans thmRun
+        obtain ⟨fin, _⟩ := body_lift_ok thmRun
+        cases Result.ok_injective fin
+        exact ⟨G₁, hp1, fun _ _ _ h' => h', fun hc => absurd hc yes⟩
+    obtain ⟨_, cut⟩ := body_prefix _ _ thmRun
+    have legal := allReplies_suffix (cut ▸ legal)
+    cases s with
+    | inr p =>
+      obtain ⟨done, _⟩ := body_lift_ok run
+      cases Result.ok_injective done
+      exact absurd rfl hS
+    | inl en2 =>
+      obtain ⟨G₂, hp2, hg12, hthm⟩ := hS
+      cases value with
+      | none =>
+        obtain ⟨done, _⟩ := body_lift_ok run
+        cases Result.ok_injective done
+        exact ⟨G₂, hp2, τ, u, Layered.Check.replay_mono_and hg12 htyD, hthm, fun v hv => by cases hv⟩
+      | some v =>
+        obtain ⟨⟨r2, en3⟩, q₃, valRun, run⟩ := body_bind_ok run
+        rw [Twin.Body.Kernel.nbe.Engine.check_decl_value.eq_body] at valRun
+        obtain ⟨⟨rv, env3⟩, _, cvRun, valVerdict⟩ := body_bind_ok valRun
+        obtain ⟨G₃, hp3, hcvOut, -⟩ := workerCheckValue_soundP hp2.inv legal cvRun
+        have hg13 : LocalTable.Grows G₁.locals G₃.locals :=
+          fun c i l h => hp3.ghost.locals c i l (hg12 c i l h)
+        obtain ⟨next, _, nextRun, run⟩ := body_bind_ok run
+        have noMismatch : ∀ st, next = .inl st → False := by
+          intro st hnext
+          subst hnext
+          obtain ⟨⟨r3, en4⟩, _, _, run⟩ := body_bind_ok run
+          cases r3 with
+          | Err _ =>
+            obtain ⟨done, _⟩ := body_lift_ok run
+            cases Result.ok_injective done
+          | Ok _ =>
+            obtain ⟨⟨r4, en5⟩, _, _, run⟩ := body_bind_ok run
+            obtain ⟨done, _⟩ := body_lift_ok run
+            cases r4 with
+            | Err _ => cases Result.ok_injective done
+            | Ok _ =>
+              obtain ⟨_, _, done⟩ := bind_eq_ok done
+              obtain ⟨⟨_, _⟩, _, done⟩ := bind_eq_ok done
+              obtain ⟨_, _, done⟩ := bind_eq_ok done
+              cases Result.ok_injective done
+        cases next with
+        | inl st => exact (noMismatch st rfl).elim
+        | inr res =>
+          obtain ⟨done, _⟩ := body_lift_ok run
+          cases Result.ok_injective done
+          cases r2 with
+          | Ok b =>
+            obtain ⟨rfl, rfl⟩ := workerVerdict_ok_eqP valVerdict
+            obtain ⟨done, _⟩ := body_lift_ok nextRun
+            cases b with
+            | true =>
+              cases Result.ok_injective done
+              refine ⟨G₃, hp2.trans hp3, τ, u, Layered.Check.replay_mono_and hg13 htyD, hthm,
+                fun v' hv' => ?_⟩
+              cases hv'
+              exact ScopedEvidence.replay hp3.inv.frame.scopeEntry (hcvOut rfl) rfl
+            | false =>
+              cases Result.ok_injective done
+          | Err err =>
+            cases err with
+            | Unsupported _ =>
+              obtain ⟨done, _⟩ := body_lift_ok nextRun
+              cases Result.ok_injective done
+            | Invalid _ =>
+              obtain ⟨⟨r3, _⟩, _, _, nextRun⟩ := body_bind_ok nextRun
+              cases r3 with
+              | Err _ =>
+                obtain ⟨done, _⟩ := body_lift_ok nextRun
+                cases Result.ok_injective done
+              | Ok _ =>
+                obtain ⟨⟨r4, _⟩, _, _, nextRun⟩ := body_bind_ok nextRun
+                cases r4 with
+                | Err _ =>
+                  obtain ⟨done, _⟩ := body_lift_ok nextRun
+                  cases Result.ok_injective done
+                | Ok _ =>
+                  obtain ⟨⟨r5, _⟩, _, _, nextRun⟩ := body_bind_ok nextRun
+                  obtain ⟨done, _⟩ := body_lift_ok nextRun
+                  cases r5 with
+                  | Err _ => cases Result.ok_injective done
+                  | Ok b => cases b <;> cases Result.ok_injective done
 
 end Layered.Stateful
