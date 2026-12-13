@@ -11056,24 +11056,132 @@ private theorem decodeTermRecord_refs {P : Model.DRef → Prop} {levels : _root_
     · exact first
     · exact child subject r below
 
-private theorem decodeTermsFrom_refs {P : Model.DRef → Prop} {levels : _root_.Array Model.ULevel}
+private theorem decodeTermsFrom_all {P : Model.STerm → Prop} {levels : _root_.Array Model.ULevel}
     {recs : List ModuleWire.TermRec} {start done : _root_.Array Model.STerm}
-    (prior : ∀ t ∈ start.toList, ∀ r ∈ t.refs, P r)
-    (reads : ∀ rec ∈ recs, WireTermRefs P rec)
+    (prior : ∀ t ∈ start.toList, P t)
+    (step : ∀ {terms rec tm}, (∀ t ∈ terms.toList, P t) → rec ∈ recs →
+      decodeTermRecord levels terms rec = some tm → P tm)
     (h : decodeTermsFrom levels start recs = some done) :
-    ∀ t ∈ done.toList, ∀ r ∈ t.refs, P r := by
+    ∀ t ∈ done.toList, P t := by
   induction recs generalizing start with
   | nil => cases Option.some.inj h; exact prior
   | cons rec tail ih =>
     simp only [decodeTermsFrom, List.foldlM_cons, Bind.bind, Option.bind_assoc] at h
     obtain ⟨new, read, h⟩ := Option.bind_eq_some_iff.mp h
-    refine ih ?_ (fun node mem => reads node (List.mem_cons_of_mem _ mem)) h
-    intro t mem r used
+    refine ih ?_ (fun prev mem read => step prev (List.mem_cons_of_mem _ mem) read) h
+    intro t mem
     rw [Array.toList_push, List.mem_append] at mem
     rcases mem with old | added
-    · exact prior t old r used
+    · exact prior t old
     · cases List.mem_singleton.mp added
-      exact decodeTermRecord_refs prior (reads _ (List.mem_cons_self ..)) read r used
+      exact step prior List.mem_cons_self read
+
+private abbrev ReplayTermLiterals (lits : parse.artifact.arena.Needs) (ν : Nat → Model.Name)
+    (deps : Nat → Nat → Model.Name) (t : Model.STerm) : Prop :=
+  (Model.TermHasNatTree (t.inst ν deps) → lits.nat = true) ∧
+  (Model.TermHasStrTree (t.inst ν deps) → lits.string = true)
+
+private theorem decodeTermRecord_literals
+    {lits : parse.artifact.arena.Needs} {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {levels : _root_.Array Model.ULevel} {terms : _root_.Array Model.STerm}
+    {rec : ModuleWire.TermRec} {tm : Model.STerm}
+    (prior : ∀ t ∈ terms.toList, ReplayTermLiterals lits ν deps t)
+    (nat : ∀ words, rec = .natLit words → lits.nat = true)
+    (str : ∀ text, rec = .strLit text → lits.string = true)
+    (decode : decodeTermRecord levels terms rec = some tm) :
+    ReplayTermLiterals lits ν deps tm := by
+  unfold ReplayTermLiterals
+  have child {w : ModuleWire.WireRow} {t : Model.STerm} (atChild : Model.lookupSelf terms w = some t) :=
+    prior t (lookupSelf_mem atChild)
+  cases rec
+  case bound =>
+    cases Option.some.inj decode
+    simp [Model.STerm.inst, Model.TermHasNatTree, Model.TermHasStrTree]
+  case sort | const =>
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    simp [Model.STerm.inst, Model.TermHasNatTree, Model.TermHasStrTree]
+  case app | lam | pi =>
+    obtain ⟨_, left, after⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨_, right, eq⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj eq
+    have l := child left
+    have r := child right
+    simp only [Model.STerm.inst, Model.TermHasNatTree, Model.TermHasStrTree]
+    tauto
+  case letE =>
+    obtain ⟨_, ty, after⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨_, val, after⟩ := Option.bind_eq_some_iff.mp after
+    obtain ⟨_, body, eq⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj eq
+    have t := child ty
+    have v := child val
+    have b := child body
+    simp only [Model.STerm.inst, Model.TermHasNatTree, Model.TermHasStrTree]
+    tauto
+  case proj =>
+    obtain ⟨_, subject, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    simpa only [ReplayTermLiterals, Model.STerm.inst, Model.TermHasNatTree, Model.TermHasStrTree]
+      using child subject
+  case natLit =>
+    cases Option.some.inj decode
+    exact ⟨fun _ => nat _ rfl, False.elim⟩
+  case strLit =>
+    cases Option.some.inj decode
+    exact ⟨False.elim, fun _ => str _ rfl⟩
+
+private theorem decodeRow_literals
+    {names : _root_.Array Model.Name} {levels : _root_.Array Model.ULevel}
+    {terms : _root_.Array Model.STerm} {dm : ModuleWire.DirMember} {pl : ModuleWire.PayloadRec}
+    {row : Model.SRow} {i : Nat} {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {lits : parse.artifact.arena.Needs}
+    (termsLit : ∀ t ∈ terms.toList, ReplayTermLiterals lits ν deps t)
+    (decode : Model.decodeRow names levels terms dm pl = some row) :
+    (Model.RowHasNatTree (row.inst ν deps i) → lits.nat = true) ∧
+    (Model.RowHasStrTree (row.inst ν deps i) → lits.string = true) := by
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, ty, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, kd, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, equal⟩ := Option.bind_eq_some_iff.mp decode
+  cases Option.some.inj equal
+  have tyLit := termsLit _ (lookupSelf_mem ty)
+  cases wire : pl.kind <;> rw [wire] at kd
+  case definition =>
+    obtain ⟨_, value, same⟩ := Option.bind_eq_some_iff.mp kd
+    cases Option.some.inj same
+    have valueLit := termsLit _ (lookupSelf_mem value)
+    simp only [Model.SRow.inst, Model.SKind.inst, Model.RowHasNatTree, Model.RowHasStrTree]
+    tauto
+  case recursor =>
+    obtain ⟨rules, decoded, same⟩ := Option.bind_eq_some_iff.mp kd
+    cases Option.some.inj same
+    have ruleLit : ∀ rl ∈ rules, ReplayTermLiterals lits ν deps rl.rhs := by
+      intro rl member
+      obtain ⟨_, _, read⟩ := Model.forall₂_mem_right (List.mapM_eq_some_iff_forall₂.mp decoded) member
+      obtain ⟨_, rhs, result⟩ := Option.bind_eq_some_iff.mp read
+      cases Option.some.inj result
+      exact termsLit _ (lookupSelf_mem rhs)
+    constructor
+    · rintro (type | ⟨rl, ruleMem, rhs⟩)
+      · exact tyLit.1 type
+      · obtain ⟨raw, member, rfl⟩ := List.mem_map.mp ruleMem
+        exact (ruleLit raw member).1 rhs
+    · rintro (type | ⟨rl, ruleMem, rhs⟩)
+      · exact tyLit.2 type
+      · obtain ⟨raw, member, rfl⟩ := List.mem_map.mp ruleMem
+        exact (ruleLit raw member).2 rhs
+  case «inductive» =>
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp kd
+    obtain ⟨_, _, same⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj same
+    simpa only [ReplayTermLiterals, Model.SRow.inst, Model.SKind.inst, Model.RowHasNatTree, Model.RowHasStrTree,
+      or_false] using tyLit
+  all_goals
+    cases Option.some.inj kd
+    simpa only [ReplayTermLiterals, Model.SRow.inst, Model.SKind.inst, Model.RowHasNatTree, Model.RowHasStrTree,
+      or_false] using tyLit
 
 private theorem payloadKindRefsBound {rows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {levels : _root_.Array Model.ULevel}
@@ -11979,7 +12087,10 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       LocalUniversesOK s'.t.u.levels arows ∧
       (∀ r ∈ new.flatMap (·.wireRows), ∀ q fam eq, r.kind = .quotient q fam eq → r.name = Model.quotName q) ∧
       ∃ (observed : ReplayBinds s s' rd rawMod prov arows addrs),
-        DirectoryDisplays s' observed.directory arows := by
+        DirectoryDisplays s' observed.directory arows ∧
+        ∀ r ∈ new.flatMap (·.wireRows),
+          (Model.RowHasNatTree r → ∀ nm ∈ natLitNames, Spelled s'.env nm) ∧
+          (Model.RowHasStrTree r → ∀ nm ∈ strLitNames, Spelled s'.env nm) := by
   obtain ⟨call⟩ := replay_binds hcall
   obtain ⟨manifest, parsedManifest, sameName, _, direct⟩ := hpre
   obtain ⟨records, decodedRecords, decodedSection⟩ := Option.bind_eq_some_iff.mp henc
@@ -12137,10 +12248,18 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
   have termDecode : decodeTermsFrom lvs #[] (termRecords.map Prod.fst) = some tms := by
     rwa [decodeTermsFrom_empty, recEq]
   have termRef : ∀ tm ∈ tms.toList, ∀ r ∈ tm.refs, ReplayRefBound k σ r := by
-    refine decodeTermsFrom_refs (P := ReplayRefBound k σ) (start := #[])
-      (levels := lvs) (recs := termRecords.map Prod.fst) ?_ ?_ termDecode
-    · simp
-    · exact termRowsAdmittedRefs termTrace (fun a same wire key h => handlesRef a (same.trans declsTerms.symm) wire key h)
+    refine decodeTermsFrom_all (start := #[]) (P := fun t => ∀ r ∈ t.refs, ReplayRefBound k σ r)
+      (by simp) ?_ termDecode
+    intro terms rec tm prior mem read
+    exact decodeTermRecord_refs prior
+      (termRowsAdmittedRefs termTrace
+        (fun a same wire key h => handlesRef a (same.trans declsTerms.symm) wire key h) _ mem) read
+  have termLiterals : ∀ tm ∈ tms.toList, ReplayTermLiterals call.literals ν (Model.depRowOf k σ) tm := by
+    refine decodeTermsFrom_all (start := #[]) (by simp) ?_ termDecode
+    intro terms rec tm prior mem read
+    exact decodeTermRecord_literals prior
+      (fun words same => termTrace.literal_records.1 words (same ▸ mem))
+      (fun text same => termTrace.literal_records.2 text (same ▸ mem)) read
   obtain ⟨rawBlocks, rawBlockCount, payloadTrace⟩ := read_blocks_payloads call.readBlocks
   obtain ⟨rawPayloads, foundPayloads, payloadFields⟩ := replayPayloadFields payloadTrace hdirLen.1.symm
     (by simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero] using rawBlockCount)
@@ -12377,13 +12496,27 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       hpDir.terms.phys.levels hpFinish.terms.phys.levels
   · rw [layout]
     exact fun r member q fam eq kind => (canonical r member q fam eq kind).1
-  · refine ⟨call, ?_⟩
-    intro i key display atKey atDisplay
-    rw [declsTerms] at atKey
-    obtain ⟨actualNm, displayNm, namedActual, namedDisplay, placement, nonanon, same⟩ :=
-      directoryFixed i key display atKey atDisplay
-    exact ⟨actualNm, displayNm, namedActual.mono (growTerms.trans finishGrow),
-      namedDisplay.mono (growTerms.trans finishGrow), placement, nonanon, same⟩
+  · refine ⟨call, ?_, ?_⟩
+    · intro i key display atKey atDisplay
+      rw [declsTerms] at atKey
+      obtain ⟨actualNm, displayNm, namedActual, namedDisplay, placement, nonanon, same⟩ :=
+        directoryFixed i key display atKey atDisplay
+      exact ⟨actualNm, displayNm, namedActual.mono (growTerms.trans finishGrow),
+        namedDisplay.mono (growTerms.trans finishGrow), placement, nonanon, same⟩
+    · intro r member
+      rw [layout] at member
+      obtain ⟨i, inside, rfl⟩ := replayInstRow member
+      obtain ⟨_, _, _, _, _, _, _, _, _, decode⟩ := decodeAtIndex i inside
+      have flags := decodeRow_literals (i := i) termLiterals decode
+      constructor
+      · intro uses nm member
+        cases string : call.literals.string
+        · exact nat_dependencies_spelled hpFinish.keys.keys.tables
+            (call.natSupport string (flags.1 uses)) nm member
+        · exact string_dependencies_spelled hpFinish.keys.keys.tables
+            (call.stringSupport string) nm (List.mem_append_right _ member)
+      · intro uses
+        exact string_dependencies_spelled hpFinish.keys.keys.tables (call.stringSupport (flags.2 uses))
 
 /-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
 for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`

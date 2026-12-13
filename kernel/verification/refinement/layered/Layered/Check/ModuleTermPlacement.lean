@@ -274,7 +274,7 @@ theorem TermRowsRead.member_at {imports input reader rows needs literals records
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)
-      exact ⟨input, reader, after, rows, node, poly, scope, rfl, by simp, wire, operands, intern⟩
+      exact ⟨input, reader, after, rows, node, poly, scope, rfl, by simp, wire.1, operands, intern⟩
     | succ i =>
       obtain ⟨before, start, finish, atRows, fields, generic, arena, frame, termsAt, readAt, fieldAt, made⟩ :=
         ih (i := i) (by simpa using selected)

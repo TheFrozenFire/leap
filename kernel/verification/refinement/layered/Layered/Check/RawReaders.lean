@@ -175,6 +175,12 @@ theorem nat_dependencies_spelled {input : parse.Input} (tables : NameTablesOK in
   intro nm member
   exact literal_dependencies_spelled tables (List.mem_append_right _ member) (nat_text member) run
 
+theorem string_dependencies_spelled {input : parse.Input} (tables : NameTablesOK input.env)
+    (run : parse.Input.literal_dependencies input (Array.to_slice term.STRING_LITERAL_NAMES) = Result.ok (.Ok ())) :
+    ∀ nm ∈ strLitNames, Spelled input.env nm := by
+  intro nm member
+  exact literal_dependencies_spelled tables member (str_text member) run
+
 theorem string_support_spelled {input out : parse.Input} (tables : NameTablesOK input.env)
     (cached : input.string_package = true → ∀ nm ∈ strLitNames, Spelled input.env nm)
     (run : parse.Input.string_literal_support input = Result.ok (.Ok (), out)) :
@@ -188,7 +194,7 @@ theorem string_support_spelled {input out : parse.Input} (tables : NameTablesOK 
     | Err e => cases Result.ok_injective run
     | Ok u =>
       cases u
-      exact fun nm mem => literal_dependencies_spelled tables mem (str_text mem) checked
+      exact string_dependencies_spelled tables checked
 
 private def LiteralNames (ev : env.Environment) : expr_ast.Node → Prop
   | .Nat _ => ∀ nm ∈ natLitNames, Spelled ev nm
