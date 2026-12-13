@@ -734,7 +734,29 @@ theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Op
     TermsPrefix s.t t' ∧ TermsPrefix t' s.t ∧
     ArenasExtend s₀ s' ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
     RepPhysFailed s' rows := by
-  sorry
+  have within : t₁.scope.base_len.val ≤ termLen s.t.scope := by
+    rw [hmeta.baseLen, hp.freshBase.2]
+    exact Nat.zero_le _
+  obtain ⟨terms, names, arenaEq, levelEq⟩ :=
+    terms_rewind_phys_frame hp.terms hp.termNames ht₁ hpre within hcp hrew
+  have grow := TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl s.t) arenaEq levelEq
+  have back := TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl t') arenaEq.symm levelEq.symm
+  have scratchKept : TermsBackingKept s.t t₁ :=
+    ⟨hmeta.packedLeases, hmeta.extraLeases, hmeta.levelArgsLeases, hmeta.wideMasksLeases,
+      hmeta.natsLeases, hmeta.strsLeases, hmeta.freeBoundsLeases,
+      congrArg Option.isNone hmeta.packedFlat, congrArg Option.isNone hmeta.extraFlat,
+      congrArg Option.isNone hmeta.levelArgsFlat, congrArg Option.isNone hmeta.wideMasksFlat,
+      congrArg Option.isNone hmeta.natsFlat, congrArg Option.isNone hmeta.strsFlat,
+      congrArg Option.isNone hmeta.freeBoundsFlat, hmeta.hintHeadsLeases, hmeta.hintPrevLeases,
+      hmeta.hintsPacked, hmeta.baseLen, hmeta.levelsLeases, congrArg Option.isNone hmeta.levelsFlat,
+      hmeta.mapLeases, congrArg Option.isNone hmeta.mapFlat, hmeta.hintBasesUnpacked⟩
+  have kept := scratchKept.trans (terms_rewind_backing_kept hrew)
+  let changed := { s with t := t' }
+  have phys : RepPhysFailed changed rows := hp.of_terms_backing terms names grow kept
+  exact ⟨terms, names, grow, back,
+    arenasExtend_of_prefix_wf hp₀ phys (hext.1.trans grow) hext.2.1,
+    arenasExtend_of_prefix_wf hp phys grow (NamesPrefix.refl _),
+    arenasExtend_of_prefix_wf phys hp back (NamesPrefix.refl _), phys⟩
 
 /-- Trigger condition for `check_zero_rank` (`inductive.rs:2489-2508`): `result` is not strictly
 positive and at least one group's container row has `nested > 0`. -/
