@@ -2072,78 +2072,6 @@ attribute [local instance] Classical.propDecidable
 
 /-! ### 1. Fresh-environment facts -/
 
-theorem initMapFlat {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-theorem initDeclMap {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = .ok m)
-    (n : U32) : lookupDeclInMap m n = .ok none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
-  cases Result.ok_injective hhm
-  unfold lookupDeclInMap storage.Map.get
-  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
-  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
-
-theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .ok ev) :
-    (∀ n, lookupDeclInMap ev.decls n = .ok none) ∧ ev.name_map.flat = none ∧
-    ev.name_intern.flat = none ∧ ev.decls.flat = none ∧ MapEmpty ev.decls := by
-  unfold env.Environment.new at h
-  obtain ⟨ev0, newRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, intern, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, back⟩, mapMut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, names, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases (Result.ok_injective h).symm
-  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at mapMut
-  obtain ⟨⟨_, _⟩, _, mapMut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapMut
-  simp only [bind_ok] at mapMut
-  rcases Prod.mk.inj (Result.ok_injective mapMut) with ⟨rfl, rfl⟩
-  unfold env.Environment.Insts.CoreDefaultDefault.default at newRun
-  obtain ⟨decls, declsRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨nameMap, mapRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, internRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  iterate 5 obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  cases (Result.ok_injective newRun).symm
-  unfold alloc.sync.Arc.default at declsRun mapRun
-  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapFlat mapRun),
-    (map_insert_flat intern).trans (initMapFlat internRun), initMapFlat declsRun,
-    (Layered.Session.mapEmpty_default declsRun).1⟩
-
-theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
-    (h : env.Environment.new = .ok ev) (tables : NameTablesOK ev)
-    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none) :
-    EnvOK t ev synthetic.Context.LIVE (fun _ => none) := by
-  have emptyRows : EnvRows ev (fun _ => none) := by
-    constructor
-    · exact decls
-    all_goals simp [env_new_cache h]
-  have hmaps := initEnvMaps h
-  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1,
-    fun _ hf => by simp [alloc.sync.Arc.deref, hmaps.2.2.2.1] at hf,
-    fun _ hf => by simp [alloc.sync.Arc.deref, hmaps.2.1] at hf, ?_⟩
-  all_goals
-    first
-    | simp
-    | (intro text n _ hr
-       rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
-       obtain ⟨o, ho, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-       cases Result.ok_injective hr
-       exact tables.2.2.2.2.2.1 text n ho)
-
 /-- The name arena of a fresh environment holds exactly the root text. -/
 theorem envNewNamesLen {ev : env.Environment} (h : env.Environment.new = .ok ev) :
     arenaLen ev.names = 1 := by
@@ -2287,14 +2215,14 @@ theorem repPacked_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inp
   obtain ⟨packedLease, extraLease, argsLease, maskLease, natsLease, strsLease, freeLease,
     headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
     natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base⟩ := terms_new_rep ht
-  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsLocal⟩ := initEnvMaps he
   obtain ⟨tphys, tnames⟩ := terms_new_phys_ok ht
   obtain ⟨strsLen, strsNone⟩ := M6DSBatch13.termsNewStrsEmpty ht
   obtain ⟨hpackedNone, hbaseLen, hh1, hh2, hchains⟩ := M6DSBatch13.termsNewFresh ht
   have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
     inputDefaultViews hnew
   have wf := store.terms.store
-  have live := initLiveEnv (t := init.t) he hnt decls
+  have live := initLiveEnv (t := init.t) he hnt
   have unpacked : Layered.Check.InputUnpacked init :=
     ⟨packedFlat, extraFlat, argsFlat, maskFlat, natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat,
       nameFlat, keyFlat, nameMapFlat, internFlat, declsFlat⟩
@@ -2446,7 +2374,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
   have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
     inputDefaultViews hnew
   obtain hd : MVDefault init.views := mvDefault hmv
-  obtain ⟨-, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  obtain ⟨-, nameMapFlat, internFlat, declsFlat, declsLocal⟩ := initEnvMaps he
   have hmod : ∀ idx, lookupModU32 init.views.modules idx = .ok none := fun idx =>
     mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
       PairU32U32.Insts.Leap_kernelStoragePageRecord hd.modulesEmpty idx
@@ -2481,7 +2409,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
     simp only [bind_ok, alloc.sync.Arc.deref]
     rw [show storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
-        MapEmpty.len declsEmpty, viewsIdle.ownerLen]
+        MapEmpty.len ⟨declsFlat, declsLocal⟩, viewsIdle.ownerLen]
     simp
   refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
@@ -2622,7 +2550,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
   · intro c disp route _
     rw [hminted c] at route
     cases Result.ok_injective route
-  · exact ⟨0#usize, 0#usize, MapEmpty.len declsEmpty, viewsIdle.ownerLen, rfl, Nat.le_refl _⟩
+  · exact ⟨0#usize, 0#usize, MapEmpty.len ⟨declsFlat, declsLocal⟩, viewsIdle.ownerLen, rfl, Nat.le_refl _⟩
   · intro h _
     exact Layered.Session.owner_idle_get hd.ownersBase hd.ownersEntries h
   · constructor
@@ -2721,7 +2649,7 @@ theorem repCaches_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inp
     RepCaches { init with root := isRoot } ⟨fun _ => none, []⟩ := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
-  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsLocal⟩ := initEnvMaps he
   have shape : PartialShape init.env := (env_new_rep he).2.1
   have dc : DeclsClosed init.t init.env := by
     refine ⟨shape, ?_, ?_, ?_, ?_⟩ <;> intro m d hd <;>
@@ -2790,7 +2718,7 @@ theorem new_sim {threads : NonZeroUsize} {s : parse.Input}
   obtain ⟨hnt, -⟩ := env_new_tables he
   have shape : PartialShape s.env := (env_new_rep he).2.1
   have live : EnvOK s.t s.env synthetic.Context.LIVE (fun _ => none) :=
-    initLiveEnv he hnt (initEnvMaps he).1
+    initLiveEnv he hnt
   exact ⟨⟨notFailed, rfl⟩, repPacked_new false hcall, shape, live, repViews_new false hcall,
     repMarksM_new false hcall, repCaches_new false hcall, repJobs_new false hcall,
     (fun _ _ h => by cases h), PrefixSafeRowRefs.nil⟩
@@ -2808,7 +2736,7 @@ theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
   obtain ⟨hnt, -⟩ := env_new_tables he
   have shape : PartialShape init.env := (env_new_rep he).2.1
   have live : EnvOK init.t init.env synthetic.Context.LIVE (fun _ => none) :=
-    initLiveEnv he hnt (initEnvMaps he).1
+    initLiveEnv he hnt
   exact ⟨⟨notFailed, rfl⟩, repPacked_new true hnew, shape, live, repViews_new true hnew,
     repMarksM_new true hnew, repCaches_new true hnew, repJobs_new true hnew,
     (fun _ _ absent => by cases absent), PrefixSafeRowRefs.nil⟩

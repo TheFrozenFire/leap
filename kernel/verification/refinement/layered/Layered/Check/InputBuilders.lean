@@ -4,6 +4,7 @@ import Layered.Check.EnvOps
 import Layered.Check.Unwind
 import Layered.Terms.Abstract
 import LeapRefinement.Models.Host
+import Layered.Check.EnvNewLive
 
 /-! # Fresh inputs, arena builders and term storage -/
 
@@ -537,21 +538,7 @@ theorem env_new_invariants {e : env.Environment} {t : term.Terms}
     EnvOK t e synthetic.Context.LIVE (fun _ => none) ∧ NameTablesOK e ∧
     (∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32) := by
   obtain ⟨hnt, hget⟩ := env_new_tables he
-  refine ⟨?_, hnt, hget⟩
-  refine
-    { table := by intros; contradiction
-      tyClosed := by intros; contradiction
-      valueClosed := by intros; contradiction
-      rhsClosed := by intros; contradiction
-      resLevel := by intros; contradiction
-      ctorFields := by intros; contradiction
-      reservedSafe := by intros; contradiction
-      reservedNamed := by sorry
-      rowsNamed := by intros; contradiction
-      namesWF := hnt.tables.1
-      declsFlat := by sorry
-      nameMapFlat := by sorry
-      quotKind := by intros; contradiction }
+  exact ⟨initLiveEnv he hnt, hnt, hget⟩
 
 /-- **§1 Headline Theorem (`parse.Input.new` Entry-Point Soundness):**
 `parse.Input.new threads = Result.ok inp` produces a drained `parse.Input` with full physical
