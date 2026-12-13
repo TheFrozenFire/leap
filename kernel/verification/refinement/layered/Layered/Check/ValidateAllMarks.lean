@@ -60,7 +60,6 @@ theorem dep_mono_loop_marks
 
 /-- `check_dependencies_monotonic` (`parse.rs`) keeps every mark of the stream memo and marks its root. -/
 theorem dep_mono_marks {self self' : parse.Input} {root : U32}
-    (hwf : TermStoreWF self.t.scope)
     (h : parse.Input.check_dependencies_monotonic self root = Result.ok (.Ok (), self')) :
     (∀ u, MarkedS self.stream_memo u → MarkedS self'.stream_memo u) ∧ MarkedS self'.stream_memo root := by
   unfold parse.Input.check_dependencies_monotonic at h
@@ -140,7 +139,7 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) 
       refine ⟨fun _ h => h, .inl ?_⟩
       simpa only [DepMarked, hra, ↓reduceIte] using (deps_ok_iff hhit).mp rfl
     | false =>
-      obtain ⟨mono, atRoot⟩ := dep_mono_marks wf call
+      obtain ⟨mono, atRoot⟩ := dep_mono_marks call
       refine ⟨fun u hu => ?_, .inl ?_⟩
       · simp only [DepMarked, hra, hrb, ↓reduceIte] at hu ⊢
         exact mono u hu
