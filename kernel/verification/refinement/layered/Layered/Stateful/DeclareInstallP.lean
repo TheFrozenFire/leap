@@ -1,4 +1,5 @@
 import LeapRefinement.Transfer.Twin.EnvInstallM4
+import LeapRefinement.Transfer.Twin.InputDependencies
 import LeapRefinement.Transfer.Twin.ParseInstallM4
 import Layered.Check.ModuleDeclareFacts
 import Layered.Nbe.AllocationBE
@@ -293,9 +294,23 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  have call := parse.Input.check_dependencies_idle_src hrep.2.2.2.2.2.1.constant.1
-    phys.terms.store.terms.store phys.terms.levels.mem phys.keys.tables.1
-    views.current views.localMap.1 names decls legal run
+  have store := phys.terms.store.terms.store
+  have call : s.check_dependencies e = Result.ok (r, s') := by
+    refine parse.Input.check_dependencies_src store.packed store.extra store.level_args
+      phys.terms.levels.mem phys.keys.tables.1 ?_ ?_ ?_ ?_ legal run
+    · intro fm flat
+      change s.env.name_map.flat = some fm at flat
+      rw [names] at flat
+      cases flat
+    · intro fm flat
+      change s.env.decls.flat = some fm at flat
+      rw [decls] at flat
+      cases flat
+    · intro len lenEq nonzero
+      exact False.elim (nonzero (Result.ok_injective (lenEq.symm.trans views.localMap.1)))
+    · intro current active
+      rw [views.current] at active
+      cases active
   obtain ⟨tm, den⟩ := hden
   obtain ⟨terms, environment, good, refused⟩ := check_dependencies_rep_frame hrep den call
   refine ⟨sameInstallArenas terms environment, ?_, refused⟩
@@ -1015,7 +1030,11 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
   obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
   rw [getRow, bind_ok]
   obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
-  have source := env.Environment.insert_arc_unpacked_src unpackedDecls names legal insert
+  have source := env.Environment.insert_arc_src
+    (by
+      intro fm flat
+      have impossible : none = some fm := unpackedDecls.symm.trans flat
+      cases impossible) names legal insert
   simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
   cases verdict with
   | Err err => exact (body_lift_ok run).1

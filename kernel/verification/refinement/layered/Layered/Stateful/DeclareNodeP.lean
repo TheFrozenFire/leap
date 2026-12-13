@@ -1,4 +1,4 @@
-import Layered.Stateful.CallFrames
+import Layered.Check.HintUnpacked
 import Layered.Terms.ScopeContract
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Transfer.Twin.ProjectionReplay
@@ -206,7 +206,7 @@ private theorem scope_backend.Storage.node_src
         subst phase
         simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
       · exact (body_lift_ok run).1
-      · nodeInsert (storage_push_node_slow_unpacked slowSource bases)
+      · nodeInsert (Layered.Check.HintUnpacked.storage_push_node_slow_unpacked slowSource bases)
     | some res =>
       dsimp only at push ⊢
       cases res
@@ -216,7 +216,7 @@ private theorem scope_backend.Storage.node_src
         subst phase
         simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
       · exact (body_lift_ok run).1
-      · nodeInsert (storage_try_push_inline_unpacked inlineSource bases)
+      · nodeInsert (Layered.Check.HintUnpacked.storage_try_push_inline_unpacked inlineSource bases)
 
 /-- Replay an artifact node write with scratch hint maps and an optional packed hint index. -/
 theorem scope_backend.Storage.construct_artifact_src
@@ -506,7 +506,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
               replace legal := allReplies_suffix (pre ▸ legal)
               cases idx with
               | none => exact (MBody.evalWith_lift_ok run).1
-              | some index => record_bound_hint (storage_push_node_slow_unpacked source bases)
+              | some index => record_bound_hint (Layered.Check.HintUnpacked.storage_push_node_slow_unpacked source bases)
 
 /-- Replay bound-variable interning when the mutable hint bases are unpacked. -/
 private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storage} {i : U32}
@@ -733,7 +733,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
                 exact source
               · intro storage' index h
                 first
-                | cases h; exact storage_push_node_slow_unpacked slowSource bases
+                | cases h; exact Layered.Check.HintUnpacked.storage_push_node_slow_unpacked slowSource bases
                 | cases h
         obtain ⟨sourceChoice, goodHints, legal⟩ := advance
         refine (bind_nested_ok sourceChoice).trans ?_
@@ -898,5 +898,184 @@ theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Sh
     unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
     simp only [scope_backend.make_node, bind_ok] at call
     exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
+
+
+private theorem sourceBindInv {A B : Type} {step : Result A} {next : A → Result B}
+    {a : A} {b : B} {P : A → Prop} {Q : B → Prop}
+    (hStep : step = Result.ok a ∧ P a) (hNext : P a → next a = Result.ok b ∧ Q b) :
+    Aeneas.Std.bind step next = Result.ok b ∧ Q b := by
+  rw [hStep.1, bind_ok]
+  exact hNext hStep.2
+
+private abbrev CloseOut := Option U32 × scope_backend.Storage
+private abbrev CloseRoute := Sum (scope_backend.Storage × scope_store.Shape) CloseOut
+
+private def CloseRoute.storage : CloseRoute → scope_backend.Storage
+  | .inl p => p.1
+  | .inr p => p.2
+
+set_option hygiene false in
+local macro "closeCall " result:ident next:ident : tactic => `(tactic| (
+  obtain ⟨⟨$result, $next⟩, _, call, run⟩ := bind_call_ok run
+  have ⟨cursorPrefix, transfer⟩ := ih () _ _ _ _ call
+  obtain ⟨_, preCall⟩ := cursorPrefix
+  dsimp only at transfer
+  have ⟨source, nextInv⟩ := transfer pre legal
+  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  replace legal := allReplies_suffix (preCall ▸ legal)
+  clear pre
+  have pre := nextInv
+))
+
+set_option hygiene false in
+local macro "closeLift" : tactic => `(tactic| (
+  have finish := (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective finish
+  exact ⟨rfl, pre⟩
+))
+
+set_option maxHeartbeats 2500000 in
+theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth : U32}
+    {out : CloseOut} {owner : Option InputId} {q rest : Cursor pureSignature}
+    {Inv : scope_backend.Storage → Prop}
+    (reads : ∀ s, Inv s → ArenaWF s.packed ∧ ArenaWF s.extra ∧ ArenaWF s.free_bounds)
+    (intern : ∀ {s : scope_backend.Storage} {shape : scope_store.Shape} {x : CloseOut}
+        {q rest : Cursor pureSignature}, Inv s →
+      AllReplies (LegalReply pureSessionProgram.closures owner) q →
+      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
+        (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
+          Result.ok (x, rest) →
+      scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok x ∧ Inv x.2)
+    (memo : ∀ {s s' : scope_backend.Storage} {e target depth x : U32}, Inv s →
+      scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth x = Result.ok s' →
+      Inv s')
+    (pre : Inv store) (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).eval
+      (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).entry q = Result.ok (out, rest)) :
+    scope_backend.Storage.close store e target depth = Result.ok out ∧ Inv out.2 := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.close.eq_body,
+    Twin.Body.Kernel.verified_scope_engine.close_atom.i931303122.LeapRefinement.Host.Twin.Bodies.L012_1.eq_body] at run
+  rw [scope_backend.Storage.close.eq_def]
+  let spec (_ : Unit) (p : scope_backend.Storage × U32 × U32 × U32)
+      (q : Cursor pureSignature) (out : CloseOut) (rest : Cursor pureSignature) :=
+    (∃ front, q = front ++ rest) ∧
+      (Inv p.1 → AllReplies (LegalReply pureSessionProgram.closures owner) q →
+        verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore
+          p.1 p.2.1 p.2.2.1 p.2.2.2 = Result.ok out ∧ Inv out.2)
+  exact (Body.mutual_spec (spec := spec) _ (by
+    intro _ ⟨store, e, target, depth⟩ _ ih q out rest run
+    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
+    intro pre legal
+    dsimp only at run pre ⊢
+    rw [verified_scope_engine.close_atom.eq_def]
+    simp only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore]
+    obtain ⟨yes, _, test, run⟩ := bind_body_ok run
+    have facts := reads store pre
+    change (Aeneas.Std.bind (scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom store e target) _) = _ ∧ _
+    erw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom_src
+      facts.1.base facts.2.2.base legal test, bind_ok]
+    by_cases keep : yes = true
+    · rw [ite_eq_left keep]
+      replace run := (evalWith_dite_pos keep).symm.trans run
+      obtain ⟨_, before⟩ := body_prefix _ _ test
+      replace legal := allReplies_suffix (before ▸ legal)
+      obtain ⟨cached, hit, run⟩ := bind_lift_ok run
+      erw [hit, bind_ok]
+      cases cached with
+      | some x => closeLift
+      | none =>
+        dsimp only at run ⊢
+        obtain ⟨shape, _, inspect, run⟩ := bind_body_ok run
+        erw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape_src
+          facts.1.base facts.2.1.base legal inspect, bind_ok]
+        obtain ⟨_, before⟩ := body_prefix _ _ inspect
+        replace legal := allReplies_suffix (before ▸ legal)
+        obtain ⟨route, _, rebuild, run⟩ := MBody.evalWith_bind_ok run
+        obtain ⟨_, before⟩ := member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ rebuild
+        refine sourceBindInv (a := route) (P := fun route => Inv (CloseRoute.storage route)) (Q := fun result : CloseOut => Inv result.2) ?_ ?_
+        · rename_i _
+          clear facts
+          have run := rebuild
+          cases shape with
+          | Bound _ => closeLift
+          | Rigid token =>
+            dsimp only at run ⊢
+            have finish := (MBody.evalWith_lift_ok run).1
+            by_cases different : (token != target) = true
+            · simp only [different, ↓reduceIte] at finish ⊢
+              cases Result.ok_injective finish
+              exact ⟨rfl, pre⟩
+            · simp only [different, ↓reduceIte] at finish ⊢
+              cases Result.ok_injective finish
+              exact ⟨rfl, pre⟩
+          | App _ _ =>
+            dsimp only at run ⊢
+            closeCall l store1
+            cases l
+            · closeLift
+            · dsimp only at run ⊢
+              closeCall r store2
+              cases r <;> closeLift
+          | Bind _ _ _ =>
+            dsimp only at run ⊢
+            obtain ⟨raised, increase, run⟩ := bind_lift_ok run
+            rw [increase, bind_ok]
+            cases raised
+            · closeLift
+            · dsimp only at run ⊢
+              closeCall l store1
+              cases l
+              · closeLift
+              · dsimp only at run ⊢
+                closeCall r store2
+                cases r <;> closeLift
+          | Let _ _ _ =>
+            dsimp only at run ⊢
+            obtain ⟨raised, increase, run⟩ := bind_lift_ok run
+            rw [increase, bind_ok]
+            cases raised
+            · closeLift
+            · dsimp only at run ⊢
+              closeCall l store1
+              cases l
+              · closeLift
+              · dsimp only at run ⊢
+                closeCall v store2
+                cases v
+                · closeLift
+                · dsimp only at run ⊢
+                  closeCall r store3
+                  cases r <;> closeLift
+          | Proj _ _ _ =>
+            dsimp only at run ⊢
+            closeCall r store1
+            cases r <;> closeLift
+        · intro preRoute
+          replace legal := allReplies_suffix (before ▸ legal)
+          cases route with
+          | inr p =>
+            have pre := preRoute
+            closeLift
+          | inl p =>
+            rcases p with ⟨next, shape⟩
+            dsimp only at run ⊢
+            obtain ⟨⟨x, written⟩, _, write, run⟩ := bind_body_ok run
+            have ⟨source, post⟩ := intern preRoute legal write
+            change (Aeneas.Std.bind (scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern next shape) _) = _ ∧ _
+            erw [source, bind_ok]
+            simp only [Aeneas.Std.uncurry_apply_pair]
+            have finish := (MBody.evalWith_lift_ok run).1
+            cases x with
+            | none =>
+              cases Result.ok_injective finish
+              exact ⟨rfl, post⟩
+            | some x =>
+              obtain ⟨_, saved, eq⟩ := bind_eq_ok finish
+              cases Result.ok_injective eq
+              exact ⟨finish, memo post saved⟩
+    · rw [ite_eq_right keep]
+      replace run := (evalWith_dite_neg keep).symm.trans run
+      closeLift) () (store, e, target, depth) q out rest run).2 pre legal
+
 
 end Leap.Host.Transfer

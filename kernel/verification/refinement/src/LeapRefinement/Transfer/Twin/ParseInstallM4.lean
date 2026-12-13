@@ -15,107 +15,54 @@ open Leap.Refinement.Terms Leap.Host.Accessors
 private noncomputable abbrev mapLen {V : Type} (m : storage.Map U32 V) := storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
   U32.Insts.Leap_kernelStorageStableHash m
 
-private theorem visible_idle_src {v : parse.views.ModuleViews} {n : U32}
-    {q rest : Cursor pureSignature} {out : Bool} (idle : v.current = none)
-    (run : (Twin.Body.Kernel.parse.views.ModuleViews.visible v n).eval
-      (Twin.Body.Kernel.parse.views.ModuleViews.visible v n).entry q = ok (out, rest)) :
-    out = true := by
-  rw [Twin.Body.Kernel.parse.views.ModuleViews.visible.eq_body] at run
-  rw [idle] at run
-  exact (Result.ok_injective (body_lift_ok run).1).symm
-
-/-- In an idle view, a dependency resolves using the declaration map. -/
-theorem parse.views.Input.get_dependency_idle_src {s : parse.Input} {n : U32}
+/-- A legal run of dependency lookup gives the source's visibility verdict or declaration. -/
+theorem parse.views.Input.get_dependency_src {s : parse.Input} {n : U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {out : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
-    (idle : s.views.current = none) (unpacked : s.env.decls.flat = none) (names : ArenaWF s.env.names)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (names : ArenaWF s.env.names)
+    (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.parse.views.Input.get_dependency s n).eval
       (Twin.Body.Kernel.parse.views.Input.get_dependency s n).entry q = ok (out, rest)) :
     parse.views.Input.get_dependency s n = ok out := by
   rw [Twin.Body.Kernel.parse.views.Input.get_dependency.eq_body] at run
-  rw [parse.views.Input.get_dependency.eq_def, parse.views.Input.check_dependency_visibility.eq_def,
-    parse.views.ModuleViews.visible.eq_def, idle]
-  simp only [bind_ok, ↓reduceIte]
+  rw [parse.views.Input.get_dependency.eq_def, parse.views.Input.check_dependency_visibility.eq_def]
   obtain ⟨answer, mid, visibility, finish⟩ := body_bind_ok run
-  have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
-    obtain ⟨_, rfl⟩ := body_prefix _ _ visibility
-    exact allReplies_suffix legal
+  obtain ⟨_, preVisibility⟩ := body_prefix _ _ visibility
+  have legalMid := allReplies_suffix (preVisibility ▸ legal)
   rw [Twin.Body.Kernel.parse.views.Input.check_dependency_visibility.eq_body] at visibility
   obtain ⟨visible, _, visibleRun, afterVisible⟩ := body_bind_ok visibility
-  have visibleEq := visible_idle_src idle visibleRun
-  replace afterVisible := (body_dite_pos visibleEq).symm.trans afterVisible
-  have yes : answer = .Ok () := (Result.ok_injective (body_lift_ok afterVisible).1).symm
-  subst answer
-  exact env.Environment.get_src (fun fm flat => by change s.env.decls.flat = some fm at flat; rw [unpacked] at flat; cases flat) names legalMid finish
+  rw [parse.views.ModuleViews.visible_src closures legal visibleRun, bind_ok]
+  by_cases yes : visible = true
+  · rw [ite_eq_left yes, bind_ok]
+    have answerEq := Result.ok_injective (body_lift_ok ((body_dite_pos yes).symm.trans afterVisible)).1
+    subst answer
+    exact env.Environment.get_src declMap names legalMid finish
+  · rw [ite_eq_right yes]
+    replace afterVisible := (body_dite_neg yes).symm.trans afterVisible
+    obtain ⟨_, pre⟩ := body_prefix _ _ visibleRun
+    obtain ⟨err, _, report, afterVisible⟩ := body_bind_ok afterVisible
+    rw [env.Environment.unknown_constant_src names (allReplies_suffix (pre ▸ legal)) report, bind_ok]
+    have answerEq := Result.ok_injective (body_lift_ok afterVisible).1
+    subst answer
+    rw [bind_ok]
+    exact (body_lift_ok finish).1
 
-private theorem visible_constant_idle_src {s : parse.Input} {n : U32}
-    {q rest : Cursor pureSignature} {out : U32}
-    (empty : mapLen s.views.«local» = ok 0#usize)
-    (run : (Twin.Body.Kernel.parse.views.Input.visible_constant s n).eval
-      (Twin.Body.Kernel.parse.views.Input.visible_constant s n).entry q = ok (out, rest)) :
-    out = n := by
-  rw [Twin.Body.Kernel.parse.views.Input.visible_constant.eq_body] at run
-  obtain ⟨n, lengthRun, finish⟩ := body_bind_lift_ok run
-  have zero : n = 0#usize := Result.ok_injective (lengthRun.symm.trans empty)
-  replace finish := (body_dite_pos zero).symm.trans finish
-  exact (Result.ok_injective (body_lift_ok finish).1).symm
-
-/-- In an idle view, spelling lookup is a name-map read followed by a declaration membership test. -/
-theorem parse.views.Input.spelling_idle_src {s : parse.Input} {text : Str}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32}
-    (idle : s.views.current = none) (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.views.Input.spelling s text).eval
-      (Twin.Body.Kernel.parse.views.Input.spelling s text).entry q = ok (out, rest)) :
-    parse.views.Input.spelling s text = ok out := by
-  rw [Twin.Body.Kernel.parse.views.Input.spelling.eq_body] at run
-  unfold parse.views.Input.spelling
-  obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
-  obtain ⟨foundName, mid, getRun, afterGet⟩ := body_bind_ok afterMap
-  have mapEq : m = s.env.name_map.deref := (Result.ok_injective mapRun).symm
-  have noFlat : m.flat = none := mapEq.symm ▸ unpackedNames
-  rw [mapRun, bind_ok,
-    mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
-      (fun _ flat => by rw [noFlat] at flat; cases flat) legal getRun, bind_ok]
-  cases foundName with
-  | none => exact (body_lift_ok afterGet).1
-  | some n =>
-    obtain ⟨visible, afterView, viewRun, viewTail⟩ := body_bind_ok afterGet
-    have same := visible_constant_idle_src empty viewRun
-    have legalView : AllReplies (LegalReply pureSessionProgram.closures o) afterView := by
-      obtain ⟨_, hPre⟩ := body_prefix _ _ getRun
-      obtain ⟨_, hView⟩ := body_prefix _ _ viewRun
-      exact allReplies_suffix (hView ▸ (allReplies_suffix (hPre ▸ legal)))
-    replace viewTail := (body_dite_pos same).symm.trans viewTail
-    unfold parse.views.Input.visible_constant
-    simp only [empty, bind_ok, ↓reduceIte]
-    obtain ⟨dm, declRun, afterDecls⟩ := body_bind_lift_ok viewTail
-    obtain ⟨present, _, containsRun, finish⟩ := body_bind_ok afterDecls
-    have declEq : dm = s.env.decls.deref := (Result.ok_injective declRun).symm
-    have noFlat : dm.flat = none := declEq.symm ▸ unpackedDecls
-    erw [declRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-      (fun _ flat => by rw [noFlat] at flat; cases flat) legalView containsRun, bind_ok]
-    by_cases found : present = true
-    · replace finish := (body_dite_pos found).symm.trans finish
-      rw [ite_eq_left found]
-      obtain ⟨v, _, visibleRun, returnRun⟩ := body_bind_ok finish
-      have visibleEq := visible_idle_src idle visibleRun
-      rw [parse.views.ModuleViews.visible.eq_def, idle]
-      simp only [bind_ok]
-      simpa only [visibleEq] using (body_lift_ok returnRun).1
-    · replace finish := (body_dite_neg found).symm.trans finish
-      rw [ite_eq_right found]
-      exact (body_lift_ok finish).1
-
-private abbrev InstallVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
-
-private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : core.slice.iter.Iter Str}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : InstallVerdict}
-    (idle : s.views.current = none) (empty : mapLen s.views.«local» = ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+theorem parse.Input.literal_dependencies_loop_src {s : parse.Input} {iter : core.slice.iter.Iter Str}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (names : ArenaWF s.env.names)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.literal_dependencies_loop iter s).eval
@@ -124,13 +71,13 @@ private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : cor
   rw [Twin.Body.Kernel.parse.Input.literal_dependencies_loop.eq_body] at run
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : core.slice.iter.Iter Str × parse.Input)
-      q (out : InstallVerdict) (_ : Cursor pureSignature) =>
-      p.2.views.current = none → mapLen p.2.views.«local» = ok 0#usize →
-      p.2.env.name_map.flat = none → p.2.env.decls.flat = none → ArenaWF p.2.env.names →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      q (out : core.result.Result Unit (error_ast.Error error.Diagnostic)) (_ : Cursor pureSignature) =>
+      p.2 = s → AllReplies (LegalReply pureClosures o) q →
         parse.Input.literal_dependencies_loop p.1 p.2 = ok out)
-    _ ?_ () (iter, s) q out rest run idle empty unpackedNames unpackedDecls names legal
-  intro _ ⟨iter, s⟩ cc ih cursor out tail run idle empty unpackedNames unpackedDecls names legal
+    _ ?_ () (iter, s) q out rest run rfl legal
+  intro _ ⟨iter, input⟩ cc ih cursor out tail run same legal
+  dsimp only at same run ⊢
+  subst input
   obtain ⟨⟨text, it⟩, iterRun, afterIter⟩ := bind_lift_ok run
   rw [parse.Input.literal_dependencies_loop.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -139,7 +86,9 @@ private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : cor
   | some text =>
     obtain ⟨nm, mid, lookup, afterLookup⟩ := bind_body_ok afterIter
     dsimp only
-    rw [parse.views.Input.spelling_idle_src idle empty unpackedNames unpackedDecls legal lookup, bind_ok]
+    rw [parse.views.Input.spelling_src
+      (fun _ hm => by cases Result.ok_injective hm; exact nameMap) localMap
+      (fun _ hm => by cases Result.ok_injective hm; exact declMap) closures legal lookup, bind_ok]
     have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
       obtain ⟨_, rfl⟩ := body_prefix _ _ lookup
       exact allReplies_suffix legal
@@ -149,9 +98,9 @@ private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : cor
       obtain ⟨m, mapRun, afterMap⟩ := bind_lift_ok afterLookup
       obtain ⟨_, mid', fallback, afterFallback⟩ := bind_body_ok afterMap
       have mapEq : m = s.env.name_map.deref := (Result.ok_injective mapRun).symm
-      have noFlat : m.flat = none := mapEq.symm ▸ unpackedNames
+      subst m
       rw [mapRun, bind_ok, mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
-        (fun _ flat => by rw [noFlat] at flat; cases flat) legalMid fallback, bind_ok]
+        nameMap legalMid fallback, bind_ok]
       obtain ⟨resolved, resolveRun, afterResolve⟩ := bind_lift_ok afterFallback
       rw [resolveRun, bind_ok]
       cases resolved with
@@ -162,7 +111,7 @@ private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : cor
           exact allReplies_suffix legalMid
         obtain ⟨dep, afterDep, depRun, depTail⟩ := bind_body_ok afterResolve
         dsimp only
-        rw [parse.views.Input.get_dependency_idle_src idle unpackedDecls names legalFallback depRun, bind_ok]
+        rw [parse.views.Input.get_dependency_src declMap closures names legalFallback depRun, bind_ok]
         cases dep with
         | Err _ => exact (MBody.evalWith_lift_ok depTail).1
         | Ok _ =>
@@ -176,14 +125,21 @@ private theorem literal_dependencies_loop_idle_src {s : parse.Input} {iter : cor
     · replace afterLookup := (evalWith_dite_neg missing).symm.trans afterLookup
       rw [ite_eq_right missing]
       exact ih () (it, s) _ _ _ (MBody.evalWith_call_ok afterLookup)
-        idle empty unpackedNames unpackedDecls names legalMid
+        rfl legalMid
 
-theorem parse.Input.literal_dependencies_idle_src {s : parse.Input} {spellings : Slice Str}
+theorem parse.Input.literal_dependencies_src {s : parse.Input} {spellings : Slice Str}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (idle : s.views.current = none) (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (names : ArenaWF s.env.names)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.literal_dependencies s spellings).eval
@@ -193,10 +149,10 @@ theorem parse.Input.literal_dependencies_idle_src {s : parse.Input} {spellings :
   rw [parse.Input.literal_dependencies.eq_def]
   obtain ⟨_, iterRun, scan⟩ := body_bind_lift_ok run
   rw [iterRun, bind_ok]
-  exact literal_dependencies_loop_idle_src idle empty unpackedNames unpackedDecls names legal scan
+  exact parse.Input.literal_dependencies_loop_src nameMap declMap localMap closures names legal scan
 
 private theorem screen_copy_name_src {s : parse.Input} {n : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : InstallVerdict}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (keys : ArenaWF s.env.name_keys) (names : ArenaWF s.env.names)
     (minted : s.views.minted.flat = none) (copies : s.views.copy_of.flat = none)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -302,6 +258,7 @@ private theorem refresh_context_loop_idle_src {s : parse.Input}
         parse.views.Input.refresh_context_loop p.1 p.2.1 p.2.2 = ok out)
     _ ?_ () (iter, s, handles) q out rest run idle empty unpackedNames unpackedDecls legal
   intro _ ⟨iter, s, handles⟩ cc ih cursor out tail run idle empty unpackedNames unpackedDecls legal
+  dsimp only at idle empty unpackedNames unpackedDecls
   obtain ⟨⟨step, it⟩, iterRun, run⟩ := bind_lift_ok run
   rw [parse.views.Input.refresh_context_loop.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -311,7 +268,19 @@ private theorem refresh_context_loop_idle_src {s : parse.Input}
     obtain ⟨i, text⟩ := p
     obtain ⟨nm, mid, lookup, run⟩ := bind_body_ok run
     have read : parse.views.Input.spelling s text = ok nm :=
-      parse.views.Input.spelling_idle_src idle empty unpackedNames unpackedDecls legal lookup
+      parse.views.Input.spelling_src (self := s) (text := text)
+        (fun _ hm fm hf => by
+          cases Result.ok_injective hm
+          change s.env.name_map.flat = some fm at hf
+          rw [unpackedNames] at hf
+          cases hf)
+        (fun _ hlen hne => False.elim (hne (Result.ok_injective (hlen.symm.trans empty))))
+        (fun _ hm fm hf => by
+          cases Result.ok_injective hm
+          change s.env.decls.flat = some fm at hf
+          rw [unpackedDecls] at hf
+          cases hf)
+        (fun _ hc => by rw [idle] at hc; cases hc) legal lookup
     change (do
       let nm ← parse.views.Input.spelling s text
       let hs ← handles.update i nm

@@ -450,10 +450,27 @@ def num_traits.cast.ToPrimitive.to_u32.default
 @[rust_fun "alloc::fmt::format"]
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
-/-- `AtomicBool::load`: the host's read of the flag's cell, which another thread or a signal handler may set between
-any two reads. -/
-axiom core.sync.atomic.AtomicBoolAlign1U8.load :
-  core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) → core.sync.atomic.Ordering → Result Bool
+/-- The value of the sealed stand-in `core.sync.atomic.AtomicBoolAlign1U8.load`. -/
+def core.sync.atomic.AtomicBoolAlign1U8.load.source (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : Result Bool :=
+  ok false
+
+/-- The opaque carrier of `core.sync.atomic.AtomicBoolAlign1U8.load`'s value: the kernel cannot unfold `core.sync.atomic.AtomicBoolAlign1U8.load` past it. -/
+opaque core.sync.atomic.AtomicBoolAlign1U8.load.sealed (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : {r : Result Bool // r = @core.sync.atomic.AtomicBoolAlign1U8.load.source a o} := ⟨_, rfl⟩
+
+/-- `AtomicBool::load`: sealed proof device returning `ok false` for source-level proofs of uncancelled runs.
+`refuse_in_cores` (`gen-host-graph.py`) rejects `load`, `load.sealed`, and `load.source` in every generated
+body core (`Generated` and `Twin`), and `refuse_in_arms` (`Host/Boundary.lean`) checks every arm
+implementation (whole lifts must be device-free; gated cores have checked arguments and their matching
+recovery). Source indices and recovery statements may still reach `load`; every runtime poll goes through
+`.atomicBoolLoad` (governed by the live flag) on the fine host and `PureSite.cancelPoll` (arbitrary Boolean
+reply) on the simple host. -/
+def core.sync.atomic.AtomicBoolAlign1U8.load (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : Result Bool :=
+  (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).1
+
+/-- `core.sync.atomic.AtomicBoolAlign1U8.load` is its value, as functions. -/
+theorem core.sync.atomic.AtomicBoolAlign1U8.load.eq_source : @core.sync.atomic.AtomicBoolAlign1U8.load = @core.sync.atomic.AtomicBoolAlign1U8.load.source := by
+  funext a o
+  exact (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).2
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5

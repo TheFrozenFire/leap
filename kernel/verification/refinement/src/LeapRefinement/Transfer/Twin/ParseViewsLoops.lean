@@ -534,13 +534,15 @@ theorem parse.views.Input.refresh_context_loop_src
     (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ fm, self.views.local.flat = some fm →
+    (hfmL : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, self.views.local.flat = some fm →
       FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
     (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
         (alloc.sync.Arc.deref fm).entries)
-    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hfmC : ∀ current, self.views.current = some current → FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Array (Option U32) 25#usize}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter self names).eval
@@ -552,13 +554,15 @@ theorem parse.views.Input.refresh_context_loop_src
       ((∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
           FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
             (alloc.sync.Arc.deref fm).entries) →
-        (∀ fm, self.views.local.flat = some fm →
+        (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
+          ∀ fm, self.views.local.flat = some fm →
           FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
             (alloc.sync.Arc.deref fm).entries) →
         (∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
           FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
             (alloc.sync.Arc.deref fm).entries) →
-        FlatBaseOK GetKind.VecU64.kind.record self.views.closures →
+        (∀ current, self.views.current = some current → FlatBaseOK GetKind.VecU64.kind.record self.views.closures) →
         AllReplies (LegalReply pureClosures own) q →
         parse.views.Input.refresh_context_loop iter self names = ok r) := by
     refine Body.mutual_spec
@@ -570,13 +574,15 @@ theorem parse.views.Input.refresh_context_loop_src
           ((∀ m, env.Environment.impl.name_map p.2.1.env = ok m → ∀ fm, m.flat = some fm →
               FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
                 (alloc.sync.Arc.deref fm).entries) →
-            (∀ fm, p.2.1.views.local.flat = some fm →
+            (∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash p.2.1.views.local = ok len → len ≠ 0#usize →
+              ∀ fm, p.2.1.views.local.flat = some fm →
               FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
                 (alloc.sync.Arc.deref fm).entries) →
             (∀ m, env.Environment.impl.decls p.2.1.env = ok m → ∀ fm, m.flat = some fm →
               FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
                 (alloc.sync.Arc.deref fm).entries) →
-            FlatBaseOK GetKind.VecU64.kind.record p.2.1.views.closures →
+            (∀ current, p.2.1.views.current = some current → FlatBaseOK GetKind.VecU64.kind.record p.2.1.views.closures) →
             AllReplies (LegalReply pureClosures own) q →
             parse.views.Input.refresh_context_loop p.1 p.2.1 p.2.2 = ok w)) _
       ?_ () (iter, self, names) q r rest h
@@ -739,11 +745,13 @@ theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool
     {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input}
     (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmL : ∀ fm, self.views.local.flat = some fm →
+    (hfmL : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash self.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, self.views.local.flat = some fm →
       FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hfmC : ∀ current, self.views.current = some current → FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).entry q = ok (r, rest)) :

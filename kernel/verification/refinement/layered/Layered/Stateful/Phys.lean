@@ -1,4 +1,4 @@
-import Layered.Check.NativeVerdicts
+import Layered.Check.TermArenasEq
 import Layered.Sim.RepModel
 import Layered.Terms.Store
 import Layered.Check.InstantiationInvariant

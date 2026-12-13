@@ -43,6 +43,56 @@ private theorem declaration_identity_idle_src {s : parse.Input} {depth : Nat} {n
     (fun fm flat => by rw [noFlat] at flat; cases flat) legal containsRun, bind_ok]
   exact (body_lift_ok finish).1
 
+/-- `Input::declaration_identity` (`parse/views.rs`) in any view state: a legal twin run is the source's result,
+given the backing of a flat declaration map and of the identity table of the views. -/
+theorem declaration_identity_src {s : parse.Input} {n : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option parse.DeclarationIdentity}
+    (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (identities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).eval
+      (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).entry q = .ok (out, rest)) :
+    parse.views.Input.declaration_identity s n = .ok out := by
+  rw [Twin.Body.Kernel.parse.views.Input.declaration_identity.eq_body] at run
+  rw [parse.views.Input.declaration_identity.eq_def]
+  obtain ⟨entry, getRow, afterRow⟩ := body_bind_lift_ok run
+  rw [getRow, bind_ok]
+  cases entry with
+  | none =>
+    obtain ⟨own, getOwner, afterOwner⟩ := body_bind_lift_ok afterRow
+    obtain ⟨step, stepRun, afterStep⟩ := body_bind_lift_ok afterOwner
+    dsimp only
+    rw [getOwner, bind_ok, stepRun, bind_ok]
+    cases step with
+    | inl u =>
+      obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok afterStep
+      obtain ⟨found, _, containsRun, finish⟩ := body_bind_ok afterMap
+      have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
+      have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
+      dsimp only
+      erw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl noFlat legal containsRun,
+        bind_ok]
+      exact (body_lift_ok finish).1
+    | inr found =>
+      dsimp only
+      exact (body_lift_ok afterStep).1
+  | some p =>
+    obtain ⟨module, row⟩ := p
+    obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok afterRow
+    obtain ⟨o1, _, indexRun, finish⟩ := body_bind_ok afterCast
+    have index : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+        core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities i = .ok o1 := by
+      rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i2730804279.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
+        at indexRun
+      unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+      obtain ⟨got, _, getRun, afterGet⟩ := body_bind_ok indexRun
+      have got_eq : storage.Base.get core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
+          s.views.identities i = .ok got := get_transfer .OptionArcStr identities legal getRun
+      rw [got_eq, bind_ok]
+      exact (body_lift_ok afterGet).1
+    dsimp only at castRun
+    simpa [castRun, index] using (body_lift_ok finish).1
+
 private abbrev MutualFilter :=
   core.iter.adapters.filter.Filter (core.slice.iter.Iter declaration.MutualDefinition)
     declaration.identical.Input.identical_mutual_definitions.closure_1
@@ -387,7 +437,7 @@ private noncomputable abbrev identicalDeclMember :=
 private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.Input}
     {cc : ∀ i, IdenticalIn i → Core pureSignature (IdenticalOut i)}
     (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope)
-    (unpacked : s.env.decls.flat = none)
+    (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (blockTransfer : IdenticalBlockTransfer o s) (fingerprint : FingerprintExprTransfer o s)
     (mutualDefs : ∀ (defs : Slice declaration.MutualDefinition) (safety : declaration.Safety) q out rest,
       cc Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s, defs, safety) q =
@@ -415,9 +465,9 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
     obtain ⟨m, mapRun, afterMap⟩ := bind_lift_ok h
     obtain ⟨decl, mid, getRun, afterGet⟩ := bind_body_ok afterMap
     have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-    have noFlat : m.flat = none := sameMap.symm ▸ unpacked
+    have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
     rw [mapRun, bind_ok, mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-      (fun fm flat => by rw [noFlat] at flat; cases flat) legal getRun, bind_ok]
+      noFlat legal getRun, bind_ok]
     cases decl with
     | none => exact (MBody.evalWith_lift_ok afterGet).1
     | some row =>
@@ -432,7 +482,8 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
         exact allReplies_suffix legalMid
       dsimp only
       rw [newEq, bind_ok, derefRun, bind_ok,
-        declaration.identical.Equal.signature_src levels scope legalMid sigRun, bind_ok]
+        declaration.identical.Equal.signature_src scope.packed.base scope.extra.base
+          scope.level_args.base scope.nats.base scope.strs.base levels.base legalMid sigRun, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       first
       | simpa only [Aeneas.Std.uncurry_apply_pair, derefRun] using (MBody.evalWith_lift_ok compare).1
@@ -475,7 +526,8 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
                   · replace afterHints := (evalWith_dite_pos sameHints).symm.trans afterHints
                     rw [ite_eq_left sameHints]
                     obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok afterHints
-                    rw [declaration.identical.Equal.expr_src levels scope legalSig exprRun, bind_ok]
+                    rw [declaration.identical.Equal.expr_src scope.packed.base scope.extra.base
+                        scope.level_args.base scope.nats.base scope.strs.base levels.base legalSig exprRun, bind_ok]
                     exact (MBody.evalWith_lift_ok finish).1
                   · replace afterHints := (evalWith_dite_neg sameHints).symm.trans afterHints
                     rw [ite_eq_right sameHints]
@@ -546,7 +598,8 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
                         all_goals try exact (MBody.evalWith_lift_ok compareIdentity).1
                         all_goals
                           obtain ⟨_, _, exprRun, finish⟩ := bind_body_ok compareIdentity
-                          rw [declaration.identical.Equal.expr_src levels scope legalSig exprRun, bind_ok]
+                          rw [declaration.identical.Equal.expr_src scope.packed.base scope.extra.base
+                              scope.level_args.base scope.nats.base scope.strs.base levels.base legalSig exprRun, bind_ok]
                           exact (MBody.evalWith_lift_ok finish).1
             · replace afterKind := (evalWith_dite_neg opaqueRow).symm.trans afterKind
               rw [ite_eq_right opaqueRow]
@@ -567,12 +620,83 @@ private noncomputable def identicalSource : (i : Fin 3) → IdenticalIn i → Re
       (Fin.cases (fun p => declaration.identical.Input.identical_mutual_definitions_loop p.1 p.2.1 p.2.2)
         fun i => i.elim0))
 
-private abbrev IdenticalSpec (o : Option InputId) (k : Model.K) (g : RepGhost) (ctr : Nat)
+/-- The reads of the identical-redeclaration check, in either storage representation and any view state. -/
+structure IdenticalReads (o : Option InputId) (s : parse.Input) : Prop where
+  levels : ArenaWF s.t.u.levels
+  scope : TermStoreWF s.t.scope
+  keys : ArenaWF s.env.name_keys
+  names : ArenaWF s.env.names
+  declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  identity : ∀ {n q rest answer}, AllReplies (LegalReply pureSessionProgram.closures o) q →
+    (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).eval
+      (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).entry q = .ok (answer, rest) →
+    parse.views.Input.declaration_identity s n = .ok answer
+
+private abbrev IdenticalSpec (o : Option InputId)
     (i : Fin 3) (p : IdenticalIn i) (q : Cursor pureSignature) (out : IdenticalOut i)
     (rest : Cursor pureSignature) : Prop :=
   (∃ front, q = front ++ rest) ∧
-    (AllReplies (LegalReply pureSessionProgram.closures o) q → Rep (identicalInput i p) k g ctr →
+    (AllReplies (LegalReply pureSessionProgram.closures o) q → IdenticalReads o (identicalInput i p) →
       identicalSource i p = .ok out)
+
+/-- A returning duplicate check on the pure host agrees with the extracted source, from the reads it makes. -/
+theorem identical_redeclaration_reads_src {s : parse.Input} {raw : declaration.Declaration}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {out : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (reads : IdenticalReads o s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : (Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration s raw).eval
+      (Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration s raw).entry q = .ok (out, rest)) :
+    declaration.identical.Input.identical_redeclaration s raw = .ok out := by
+  rw [Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.eq_body] at h
+  have result := Body.mutual_spec (spec := IdenticalSpec o)
+    Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.members
+    (by
+      intro i p cc ih cursor out tail run
+      have prefixCall j x q w rest hr := (ih j x q w rest hr).1
+      refine ⟨member_prefix prefixCall _ _ run, ?_⟩
+      intro legal reads
+      fin_cases i
+      · rcases p with ⟨s', raw'⟩
+        have block : IdenticalBlockTransfer o s' :=
+          declaration.identical.Input.identical_block_src reads.levels reads.scope reads.declMap
+        have fingerprint : FingerprintExprTransfer o s' :=
+          declaration.identical.Fingerprints.expr_src reads.levels reads.scope reads.keys reads.names
+            reads.identity
+        exact (identical_redeclaration_roundP reads.levels reads.scope reads.declMap block fingerprint
+          (fun defs sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s', defs, sf) q w rest run).1,
+            fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s', defs, sf) q w rest run).2 legal reads⟩)
+          prefixCall run).2 legal
+      · rcases p with ⟨s', defs, sf⟩
+        have duplicateRead : DuplicateReadSpec o s'.env :=
+          fun legal rd => arena_index_transfer .ArcStr reads.names.base legal rd
+        have pred : MutualPredicateTransfer o s' := by
+          intro d q rest out legal run
+          dsimp only [mutualPredicateBody] at run
+          rw [Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut.eq_body]
+            at run
+          obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
+          obtain ⟨_, _, found, finish⟩ := body_bind_ok afterMap
+          have sameMap : m = s'.env.decls.deref := (Result.ok_injective mapRun).symm
+          have declMap : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ reads.declMap
+          change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s' d = _
+          unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
+          rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+            declMap legal found, bind_ok]
+          exact (body_lift_ok finish).1
+        exact (identical_mutual_roundP duplicateRead pred
+          (fun iter sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).1,
+             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).2 legal reads⟩)
+          run).2 legal
+      · rcases p with ⟨iter, s', sf⟩
+        exact (identical_mutual_loop_roundP
+          (fun raw q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s', raw) q w rest run).1,
+             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s', raw) q w rest run).2 legal reads⟩)
+          (fun iter sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).1,
+             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).2 legal reads⟩)
+          run).2 legal)
+    Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s, raw) q out rest h
+  exact result.2 hq reads
 
 /-- A returning duplicate check on the pure host agrees with the extracted source. -/
 theorem identical_redeclaration_src {s : parse.Input} {raw : declaration.Declaration}
@@ -584,64 +708,14 @@ theorem identical_redeclaration_src {s : parse.Input} {raw : declaration.Declara
     (h : (Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration s raw).eval
       (Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration s raw).entry q = .ok (out, rest)) :
     declaration.identical.Input.identical_redeclaration s raw = .ok out := by
-  rw [Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.eq_body] at h
-  have result := Body.mutual_spec (spec := IdenticalSpec o k g ctr)
-    Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.members
-    (by
-      intro i p cc ih cursor out tail run
-      have prefixCall j x q w rest hr := (ih j x q w rest hr).1
-      refine ⟨member_prefix prefixCall _ _ run, ?_⟩
-      intro legal rep
-      have phys := rep.2.2.1.core
-      have marks := rep.2.2.2.2.1
-      have noFlat : (identicalInput i p).env.decls.flat = none := by
-        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, flat⟩ := phys.unpacked
-        exact flat
-      have names := phys.keys.tables.1
-      have keys := phys.keys.tables.2.1
-      have levels := phys.terms.levels.mem
-      have scope := phys.terms.store.terms.store
-      fin_cases i
-      · rcases p with ⟨s', raw'⟩
-        have block : IdenticalBlockTransfer o s' :=
-          declaration.identical.Input.identical_block_src levels scope noFlat
-        have fingerprint : FingerprintExprTransfer o s' :=
-          declaration.identical.Fingerprints.expr_src levels scope keys names
-            (declaration_identity_idle_src marks.views noFlat)
-        exact (identical_redeclaration_roundP levels scope noFlat block fingerprint
-          (fun defs sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s', defs, sf) q w rest run).1,
-            fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s', defs, sf) q w rest run).2 legal rep⟩)
-          prefixCall run).2 legal
-      · rcases p with ⟨s', defs, sf⟩
-        have duplicateRead : DuplicateReadSpec o s'.env :=
-          fun legal rd => arena_index_transfer .ArcStr names.base legal rd
-        have pred : MutualPredicateTransfer o s' := by
-          intro d q rest out legal run
-          dsimp only [mutualPredicateBody] at run
-          rw [Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut.eq_body]
-            at run
-          obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
-          obtain ⟨_, _, found, finish⟩ := body_bind_ok afterMap
-          have sameMap : m = s'.env.decls.deref := (Result.ok_injective mapRun).symm
-          have unpacked : m.flat = none := sameMap.symm ▸ noFlat
-          change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s' d = _
-          unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
-          rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-            (fun fm flat => by rw [unpacked] at flat; cases flat) legal found, bind_ok]
-          exact (body_lift_ok finish).1
-        exact (identical_mutual_roundP duplicateRead pred
-          (fun iter sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).1,
-             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).2 legal rep⟩)
-          run).2 legal
-      · rcases p with ⟨iter, s', sf⟩
-        exact (identical_mutual_loop_roundP
-          (fun raw q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s', raw) q w rest run).1,
-             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s', raw) q w rest run).2 legal rep⟩)
-          (fun iter sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).1,
-             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).2 legal rep⟩)
-          run).2 legal)
-    Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.index (s, raw) q out rest h
-  exact result.2 hq hrep
+  have phys := hrep.2.2.1.core
+  have noFlat : s.env.decls.flat = none := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, flat⟩ := phys.unpacked
+    exact flat
+  exact identical_redeclaration_reads_src
+    ⟨phys.terms.levels.mem, phys.terms.store.terms.store, phys.keys.tables.2.1, phys.keys.tables.1,
+      (fun fm flat => by rw [noFlat] at flat; cases flat),
+      (fun legal run => declaration_identity_idle_src hrep.2.2.2.2.1.views noFlat legal run)⟩ hq h
 
 
 /-- The theorem fingerprint updates the fingerprint cache after replaying the source reads. -/
