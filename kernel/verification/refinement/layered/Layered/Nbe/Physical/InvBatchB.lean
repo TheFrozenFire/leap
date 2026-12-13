@@ -1398,8 +1398,8 @@ theorem verified_universe_equivalent_sound_lvlEval
   cases b1 with
   | false => simp at h
   | true =>
-    have hc1 := compare_sound source a b hw _ hb1
-    have hc2 := compare_sound source b a hw _ h
+    have hc1 := compare_sound source a b _ hb1
+    have hc2 := compare_sound source b a _ h
     funext ρ
     have hempty : assignment [] ρ = ρ := by funext p; rfl
     have hle1 : u ρ ≤ v ρ := by
@@ -1418,7 +1418,7 @@ theorem verified_universe_less_or_equal_sound_lvlEval
     (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
     (h : verified_universe.less_or_equal source a b = ok true) :
     ∀ ρ, u ρ ≤ v ρ := by
-  have hc := compare_sound source a b hw _ h
+  have hc := compare_sound source a b _ h
   intro ρ
   have hempty : assignment [] ρ = ρ := by funext p; rfl
   apply hc ρ (u ρ) (v ρ)
