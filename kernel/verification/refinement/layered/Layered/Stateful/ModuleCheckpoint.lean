@@ -1400,7 +1400,7 @@ private theorem arenaFreezePages {T : Type} [ArenaRecord T] {a a' : verified_are
   split at call
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
   obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
   change basePages (back next) = basePages a.base
@@ -1750,7 +1750,7 @@ private theorem checkpoint_repPacked_and_image {s s' : parse.Input} {rows : U32 
   have hTB := terms_freeze_backing hfz
   have hhp : t.scope.hints.packed = s.t.scope.hints.packed :=
     hTB.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hlmFlat := Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz
+  have hlmFlat := Layered.Session.terms_freeze_map_flat hfz
   have hvbS := views_begin_steps hvb
   obtain ⟨_, _, hownEq, hrowEq, _⟩ := owner_map_begin_ops hvbS.owners
   have hwS := hp.terms.phys.store.terms.store
@@ -2366,7 +2366,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
           obtain ⟨htag', jobRows, G, hjr, hkn, henv, hsi, hlocs⟩ := hread s.env s.context .captured htag
           obtain rfl := hjr rfl
           refine ⟨htag', g.rows, G, fun _ => rfl, fun slot text hmem => ?_, hEnvT _ _ henv,
-            storeInv_staticWorld_agree hp.terms.phys.store htP.store hp.terms.phys.levels htP.levels
+            storeInv_staticWorld_agree hp.terms.phys.store htP.store
               hTE hcL hag (.inl hcache) hp.envRows hp.keys.keys.tables.1 hwN
               hp.keys.keys.tables.2.1 hwK hsi, hlocs⟩
           rw [resolve_agree hag]; exact hkn slot text hmem
@@ -2377,7 +2377,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
     entry := ⟨⟨⟨(indexMap_begin_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h,
       (indexMap_begin_ok hbl hT.2.1).mono fun _ ⟨u, hcu⟩ => ⟨u, hxL _ _ hcu⟩,
       (indexMap_begin_ok hbx hT.2.2).mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN.cells, h0⟩⟩,
-      hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hp.terms.phys.store hxN hDeclared rfl rfl rfl⟩,
+      hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN hDeclared rfl rfl rfl⟩,
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩
@@ -2482,7 +2482,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
   obtain ⟨hag, hwN, hwK, hkn, -, -⟩ :=
     env_begin_agrees hbeg hrep.packed.keys.keys.tables.1 hrep.packed.keys.keys.tables.2.1
   obtain ⟨hjour, -, -, -, -, -⟩ :=
-    env_begin_journaled arcGetMutLaw hrep.marks.journaled
+    env_begin_journaled hrep.marks.journaled
       hrep.packed.keys.keys.tables.1 hrep.packed.keys.keys.tables.2.1 hbeg
   have hTB := terms_freeze_backing hfz
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hhp, hbl', -, -, -, -⟩ := hTB
@@ -3832,8 +3832,8 @@ private theorem repCaches_commit_open
           refine ⟨htag', g.rows, G, fun _ => rfl,
             fun slot text hmem => by dsimp only; rw [resolve_agree hagEnv]; exact hkn slot text hmem,
             heF _ henv,
-            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store p.terms.phys.levels
-              p.terms.phys.levels (TermArenasEq.refl _) rfl hagEnv (.inr hccEq) p.envRows
+            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store
+              (TermArenasEq.refl _) rfl hagEnv (.inr hccEq) p.envRows
               p.keys.keys.tables.1 hwN p.keys.keys.tables.2.1 hwK hsi, hlocs⟩
     poolPhys := fun st hst => by
       obtain ⟨hin, hnm⟩ := hc.poolPhys st hst
@@ -3842,7 +3842,7 @@ private theorem repCaches_commit_open
         indexMap_commit_ok_local him1 hT.2.1,
         indexMap_commit_ok_local him2 hT.2.2⟩,
       hc.entry.1.2.1,
-      DepClosed.grow hc.entry.1.2.2 p.terms.phys.store hxN (fun n ⟨d, hn⟩ => by
+      DepClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
         refine ⟨d, ?_⟩
         unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility at hn ⊢
         dsimp only
@@ -4078,7 +4078,7 @@ theorem commit_checkpoint_repM_sim
           rw [hgMarks] at this
           simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using this
         obtain ⟨hjourEnv, hagEnv, hnamesEq, hkeysEq, hccEq⟩ :=
-          env_commit_journaled Layered.Check.arcGetMutLaw hjEnv hct
+          env_commit_journaled hjEnv hct
         obtain ⟨_, -, hkF, hrF, hpsF, heF⟩ := env_commit_frame (rows := g.rows) hct
         have hnoCloseFl : cp.views.current.isSome ∨ sFl.views.current = none := by
           rw [hViewsFl]; exact hnoClose
