@@ -1,7 +1,6 @@
 import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.EvalPollSimArbitrary
 import Layered.Stateful.EvalPollSimCancel
-import Layered.Stateful.WorkerPhysWiringP
 
 set_option autoImplicit false
 set_option maxRecDepth 4000

@@ -27,6 +27,7 @@ import Layered.Session.TermsGrow
 import Layered.Stateful.Declare
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.WorkerPhysWiringP
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.DeclareSignatureP
 import LeapRefinement.Transfer.Twin.NbeStore
