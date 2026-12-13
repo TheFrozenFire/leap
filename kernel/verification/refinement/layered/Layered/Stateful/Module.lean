@@ -34654,27 +34654,6 @@ section
 
 open Result Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
-private theorem freezeReservedSpelling {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
-  simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl
-  · refine ⟨11, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
-  · refine ⟨13, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
-  · refine ⟨12, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
-  · refine ⟨3, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
-  · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
-
-private theorem freezeCapturedEnv {s : parse.Input} {rows : U32 → Option env.Decl}
-    (live : EnvOK s.t s.env synthetic.Context.LIVE rows) (cached : CachedContextOK s)
-    (names : NameMapTotal s.env) (route : SpellingRouteTotal s) : EnvOK s.t s.env s.context rows := by
-  refine { live with reservedNamed := ?_ }
-  intro text n member resolves
-  have fixed := freezeReservedSpelling member
-  obtain ⟨o, spelled⟩ := spelling_returns live.table names route fixed
-  have out := Result.ok_injective ((cached.2.2.2 text fixed o spelled).symm.trans resolves)
-  have read := (spelling_positive live.table (out ▸ spelled)).1
-  apply live.reservedNamed text n member
-  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
-
 private theorem freezeRouteTotal {s : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (views : RepViews s k rows)
     (inactive : s.views.current = none) : SpellingRouteTotal s := by
@@ -34712,7 +34691,7 @@ private theorem freezeRecordReadyP {s : parse.Input} {t : term.Terms} {k : Model
     exact (Result.ok_injective key).symm
   subst known
   have nameTotal : NameMapTotal s.env := fun text => rep.packed.nameMapFlat.total text trivial
-  have checkedEnv := freezeCapturedEnv rep.live rep.caches.cached nameTotal (freezeRouteTotal rep.views inactive)
+  have checkedEnv := EnvOK.of_live_cached rep.live rep.caches.cached nameTotal (freezeRouteTotal rep.views inactive)
   have res := rep.caches.cached.1
   have hkey : nbe.Known.new s.env s.context = .ok s.context.known := known_new_nonlive rep.caches.cached.2.1
   have hvs := pooled_verdicts_ok res.headsAt rep.caches.baseHolder
