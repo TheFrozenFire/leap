@@ -175,14 +175,15 @@ private theorem workerCheckDeclType_physP {own : Option InputId} {rows : U32 →
       (Twin.Body.Kernel.nbe.Engine.check_decl_type en ty).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.check_decl_type.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, teleRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, teleRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ teleRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, ht1⟩ := hTele hwf hp hty hlegU (body_truncate _ teleRun)
-  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
 private theorem workerCheckDeclValue_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     (hVal : EngineCheckValueWorkerPhysRunSpec)
@@ -197,14 +198,15 @@ private theorem workerCheckDeclValue_physP {own : Option InputId} {rows : U32 �
       (Twin.Body.Kernel.nbe.Engine.check_decl_value en value ty).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.check_decl_value.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, valRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, valRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ valRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, ht1⟩ := hVal hwf hp hval hty hlegU (body_truncate _ valRun)
-  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
 private theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     (hInfer : EngineInferWorkerPhysRunSpec)
@@ -218,15 +220,15 @@ private theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Opt
       (Twin.Body.Kernel.nbe.Engine.infer_term en checked e).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.infer_term.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, inferRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, inferRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ inferRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, ht1⟩ := hInfer hwf hp he hlegU (body_truncate _ inferRun)
-  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at run
-  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
 private theorem workerEvalTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     (hEval : EngineEvalWorkerPhysRunSpec)
@@ -240,14 +242,15 @@ private theorem workerEvalTerm_physP {own : Option InputId} {rows : U32 → Opti
       (Twin.Body.Kernel.nbe.Engine.eval_term en e).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.eval_term.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, evalRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, evalRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ evalRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, ht1⟩ := hEval hwf hp hlegU (body_truncate _ evalRun)
-  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
 private theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     (hConv : EngineConvTypesWorkerPhysRunSpec)
@@ -261,14 +264,15 @@ private theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Op
       (Twin.Body.Kernel.nbe.Engine.types_agree en x y).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.types_agree.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, convRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, convRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ convRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, ht1⟩ := hConv hwf hp hlegU (body_truncate _ convRun)
-  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
 private theorem workerReadBack_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     (hQuote : EngineQuoteWorkerPhysRunSpec) (hTyValue : EngineTyValueWorkerPhysRunSpec)
@@ -281,14 +285,15 @@ private theorem workerReadBack_physP {own : Option InputId} {rows : U32 → Opti
       (Twin.Body.Kernel.nbe.Engine.read_back en v).entry q = .ok ((r, en'), rest)) :
     WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
   rw [Twin.Body.Kernel.nbe.Engine.read_back.eq_body] at run
-  obtain ⟨⟨r0, mid⟩, after, quoteRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨r0, mid⟩, after, quoteRun, vRun⟩ := body_bind_ok run
   obtain ⟨used, rfl⟩ := body_prefix _ _ quoteRun
   have hlegU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
   obtain ⟨hpost1, hstrs1, _⟩ := hQuote hwf hp hlegU (body_truncate _ quoteRun)
-  exact composeVerdict hQuote hTyValue ⟨hpost1, hstrs1⟩ hlegA run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
+  exact composeVerdict hQuote hTyValue ⟨hpost1, hstrs1⟩ hlegA vRun
 
 /-! ### 3. Pure error-shaping helpers inside `check.check_typed` -/
 
@@ -325,7 +330,7 @@ private theorem error_ok_of_noStorage {names : verified_arena.Arena (alloc.sync.
     ErrorPhysOK err names ∧
       (TermStringsUtf8 t → ∀ storage, errorStorage err = some storage →
         TermStringsUtf8 storage.terms) :=
-  ⟨fun _ hs => by rw [hno] at hs; cases hs, fun _ _ hs => by rw [hno] at hs; cases hs⟩
+  ⟨fun _ hs => (by rw [hno] at hs; cases hs), fun _ _ hs => (by rw [hno] at hs; cases hs)⟩
 
 /-! ### 4. Full `check.check_typed` physical run frame from HostRef's seven signed specs -/
 
@@ -395,15 +400,16 @@ theorem check_typed_worker_phys_runP
       cases Result.ok_injective hmapErr
       cases he
       change check.check_typed.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-        (en1, d) e0 = .ok e1 at hcall
+        (en1, d) e0 = .ok err at hcall
       unfold check.check_typed.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once at hcall
       rcases typeExpected_or_noStorage hcall with rfl | hno
-      · exact hErr1 hW e0 rfl
+      · exact hErr1 hW _ rfl
       · exact error_ok_of_noStorage hno
   cases mappedRes with
   | Err err =>
     obtain ⟨done, _⟩ := body_lift_ok run
-    exact finish hp1 hMapErrOK (Prod.mk.inj (Result.ok_injective done))
+    exact finish hp1 (fun hW e he => by cases he; exact hMapErrOK hW _ rfl)
+      (Prod.mk.inj (Result.ok_injective done))
   | Ok level =>
     obtain ⟨thmRes, q2, thmRun, run⟩ := body_bind_ok run
     have hThm : WorkerVerdictPost rows en (thmRes.elim id Prod.snd) ∧
@@ -425,7 +431,7 @@ theorem check_typed_worker_phys_runP
         cases isZero with
         | true =>
           cases Result.ok_injective done
-          exact ⟨hp12, fun _ _ h => by cases h, legalZero⟩
+          exact ⟨hp12, (fun _ _ h => by cases h), legalZero⟩
         | false =>
           obtain ⟨err, herr, done⟩ := bind_eq_ok done
           cases Result.ok_injective done
@@ -435,7 +441,7 @@ theorem check_typed_worker_phys_runP
       · replace thmRun := (body_dite_neg hIsThm).symm.trans thmRun
         obtain ⟨done, rfl⟩ := body_lift_ok thmRun
         cases Result.ok_injective done
-        exact ⟨hp1, fun _ _ h => by cases h, legal1⟩
+        exact ⟨hp1, (fun _ _ h => by cases h), legal1⟩
     obtain ⟨hp2, hThmErr, legal2⟩ := hThm
     cases thmRes with
     | inr p =>
@@ -468,10 +474,10 @@ theorem check_typed_worker_phys_runP
             cases okB with
             | true =>
               cases Result.ok_injective done
-              exact ⟨hp13, fun _ _ h _ _ he => by cases h; cases he, legal3⟩
+              exact ⟨hp13, (fun _ _ h _ _ he => by cases h; cases he), legal3⟩
             | false =>
               cases Result.ok_injective done
-              exact ⟨hp13, fun _ _ h => by cases h, legal3⟩
+              exact ⟨hp13, (fun _ _ h => by cases h), legal3⟩
           | Err err =>
             cases err with
             | Unsupported diag =>
@@ -528,7 +534,7 @@ theorem check_typed_worker_phys_runP
                     cases same with
                     | false =>
                       cases Result.ok_injective done
-                      exact ⟨hp16, fun _ _ h => by cases h, legalAg⟩
+                      exact ⟨hp16, (fun _ _ h => by cases h), legalAg⟩
                     | true =>
                       cases Result.ok_injective done
                       refine ⟨hp16, fun res _ h hW e he => ?_, legalAg⟩
@@ -554,7 +560,7 @@ theorem check_typed_worker_phys_runP
             obtain ⟨done, _⟩ := body_lift_ok run
             exact finish hp15 (fun hW e he => by
               cases he
-              obtain ⟨hEO, hES⟩ := hErr5 (hp4.1.2.1 hW) e rfl
+              obtain ⟨hEO, hES⟩ := hErr5 (hp4.1.2.1 hW) _ rfl
               exact ⟨hEO, fun hU => hES (by simpa only [TermStringsUtf8, hp4.2] using hU)⟩)
               (Prod.mk.inj (Result.ok_injective done))
           | Ok inferred =>
@@ -568,12 +574,12 @@ theorem check_typed_worker_phys_runP
             | Err eRead =>
               exact finish hp16 (fun hW e he => by
                 cases he
-                obtain ⟨hEO, hES⟩ := hErr6 (hp15.1.2.1 hW) e rfl
+                obtain ⟨hEO, hES⟩ := hErr6 (hp15.1.2.1 hW) _ rfl
                 exact ⟨hEO, fun hU => hES (by simpa only [TermStringsUtf8, hp15.2] using hU)⟩)
                 (Prod.mk.inj (Result.ok_injective done))
             | Ok quoted =>
-              obtain ⟨_, _, done⟩ := bind_eq_ok done
-              obtain ⟨⟨en7, decl⟩, hdecl, done⟩ := bind_eq_ok done
+              obtain ⟨_, _, done1⟩ := bind_eq_ok done
+              obtain ⟨⟨en7, decl⟩, hdecl, done2⟩ := bind_eq_ok done1
               have hsame : en7 = en6 := by
                 split at hdecl
                 · exact (Prod.mk.inj (Result.ok_injective hdecl)).1.symm
@@ -587,9 +593,10 @@ theorem check_typed_worker_phys_runP
                     exact (Prod.mk.inj (Result.ok_injective hdecl)).1.symm.trans he0
                   · exact (Prod.mk.inj (Result.ok_injective hdecl)).1.symm
               subst hsame
-              obtain ⟨err, herr, done⟩ := bind_eq_ok done
+              change Std.bind (error.ErrorDiagnostic.structured _ _ _) _ = Result.ok _ at done2
+              obtain ⟨err, herr, done3⟩ := bind_eq_ok done2
               have hno := structured_noStorage herr
               exact finish hp16 (fun _ e he => by cases he; exact error_ok_of_noStorage hno)
-                (Prod.mk.inj (Result.ok_injective done))
+                (Prod.mk.inj (Result.ok_injective done3))
 
 end Layered.Stateful

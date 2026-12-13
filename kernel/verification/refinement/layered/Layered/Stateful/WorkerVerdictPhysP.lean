@@ -473,9 +473,8 @@ private theorem terms_instantiate_levels_strs_eq {t t' : term.Terms} {e r : U32}
       out.2.1.scope.strs = t₀.scope.strs := instantiateGo_strs_eq ps us t₀ e' cache out h
   wind_using call [go']
   all_goals
-    subst_pairs
     try cases Result.ok_injective call
-    first | rfl | assumption | (obtain ⟨⟨_, _, _⟩, hgo, call⟩ := bind_eq_ok call; cases Result.ok_injective call; exact go' hgo)
+    first | rfl | assumption
 
 private theorem boundCandidates_strs (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
     (ph : alloc.sync.Arc hint_index.HintIndex) (idx : U32) (hi : hint_index.HintIndex) :
@@ -484,7 +483,7 @@ private theorem boundCandidates_strs (s : scope_backend.Storage) (i : U32) (hash
   partial_induct scope_backend.Storage.intern_bound_loop0_loop0
   intro loop ih iter out call
   unwind call
-  all_goals first | exact ih _ _ call | (cases Result.ok_injective call; first | trivial | rfl)
+  all_goals first | exact ih _ _ call | (cases Result.ok_injective call; trivial)
 
 private theorem boundLoop_strs (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32) :
     ∀ next out, scope_backend.Storage.intern_bound_loop0 next s i hash tag = .ok out →
@@ -518,7 +517,7 @@ private theorem binaryCandidates_strs (s : scope_backend.Storage) (kind : scope_
   partial_induct scope_backend.Storage.intern_binary_loop0_loop0
   intro loop ih iter out call
   unwind call
-  all_goals first | exact ih _ _ call | (cases Result.ok_injective call; first | trivial | rfl)
+  all_goals first | exact ih _ _ call | (cases Result.ok_injective call; trivial)
 
 private def BinaryLoopStrsEq (s : scope_backend.Storage) :
     (Option U32 × scope_backend.Storage) ⊕ (U32 × scope_backend.Storage) → Prop
@@ -608,7 +607,7 @@ private theorem internBinary_strs {s : scope_backend.Storage} {kind : scope_back
     · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
       obtain ⟨res, hloop, call⟩ := bind_eq_ok call
       have h := binaryLoop_strs s kind binder tw a b len _ _ _ isBin _ res hloop
-      cases res <;> (subst_pairs; cases Result.ok_injective call; exact h)
+      cases res <;> (cases Result.ok_injective call; exact h)
 
 private theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage}
@@ -661,8 +660,6 @@ private theorem shift_strs (amount : U32) :
   unwind call using [storageIntern_strs]
   all_goals steps_with (ih _ _ _ _)
   all_goals
-    try have := storageIntern_strs call
-    subst_pairs
     try cases Result.ok_injective call
     first | rfl | (simp_all)
 
@@ -681,8 +678,6 @@ private theorem block_strs :
   unwind call using [storageIntern_strs, shift_strs', saveBlock_strs]
   all_goals steps_with (ih _ _ _ _)
   all_goals
-    try have := storageIntern_strs call
-    subst_pairs
     try cases Result.ok_injective call
     first | rfl | (simp_all)
 
@@ -695,8 +690,6 @@ private theorem subst_strs (v : U32) :
   unwind call using [storageIntern_strs, shift_strs', saveSubst_strs]
   all_goals steps_with (ih _ _ _ _)
   all_goals
-    try have := storageIntern_strs call
-    subst_pairs
     try cases Result.ok_injective call
     first | rfl | (simp_all)
 
@@ -722,7 +715,6 @@ private theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs :
     all_goals
       try have := subst_strs _ _ _ _ _ hmany
       try have := block_strs _ _ _ _ hmany
-      subst_pairs
       try cases Result.ok_injective hmany
       first | rfl | (simp_all)
 
@@ -922,7 +914,6 @@ private theorem binderFailure_workerPost {rows : U32 → Option env.Decl}
   · rw [hf] at h
     simp only [bind_ok] at h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    try dsimp only at h
     cases pending with
     | Error err =>
       try dsimp only at h
@@ -967,7 +958,6 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
   · rw [hf] at h
     simp only [bind_ok] at h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    try dsimp only at h
     cases pending with
     | Error err =>
       try dsimp only at h
@@ -1120,7 +1110,6 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
     have stepEq := hrec.2 source target flat legalIdx
     dsimp only at stepEq
     rw [stepEq, bind_ok]
-    try dsimp only
     obtain ⟨_, cut⟩ := hrec.1
     have nextLegal := allReplies_suffix (cut ▸ legalIdx)
     have ⟨wf, base⟩ : ArenaWF mid.t.u.levels ∧ Layered.Nbe.LevelMapFlatOK mid.t.u := by
@@ -1157,9 +1146,8 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
       exact go engine a (i, mid) stepEq target flat
     obtain ⟨⟨j, t⟩, _, write, run⟩ := bind_body_ok run
     have writeEq := Leap.Host.Transfer.term.Terms.level_src wf base nextLegal write
-    -- the goal still holds the pure `let (i1, self1) := (i, mid)` from the recursive call
-    try rw [writeEq, bind_ok]
-    try simp only [writeEq, bind_ok]
+    change Std.bind (mid.t.level (level_ast.Univ.Succ i)) _ = Result.ok out
+    rw [writeEq, bind_ok]
     exact (MBody.evalWith_lift_ok run).1
   | Max a b | IMax a b =>
     dsimp only
@@ -1168,7 +1156,6 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
     have stepEq := hrec.2 source target flat legalIdx
     dsimp only at stepEq
     rw [stepEq, bind_ok]
-    try dsimp only
     obtain ⟨_, cut⟩ := hrec.1
     have nextLegal := allReplies_suffix (cut ▸ legalIdx)
     have go : ∀ (e0 : nbe.Engine) (x : U32) (res : U32 × nbe.Engine),
@@ -1206,15 +1193,16 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
     have hrec2 := ih () (mid, b) after (j, mid2) after2 (MBody.evalWith_call_ok step2)
     have step2Eq := hrec2.2 s1 wf1 f1 nextLegal
     dsimp only at step2Eq
+    change Std.bind (mid.export_level b) _ = Result.ok out
     rw [step2Eq, bind_ok]
-    try dsimp only
     obtain ⟨_, cut2⟩ := hrec2.1
     have afterLegal := allReplies_suffix (cut2 ▸ nextLegal)
     obtain ⟨_, wf2, f2⟩ := go mid b (j, mid2) step2Eq s1 wf1 f1
     obtain ⟨⟨k, t⟩, _, write, run⟩ := bind_body_ok run
     have writeEq := Leap.Host.Transfer.term.Terms.level_src wf2 f2 afterLegal write
     dsimp only at writeEq
-    try simp only [writeEq, bind_ok]
+    change Std.bind (mid2.t.level _) _ = Result.ok out
+    rw [writeEq, bind_ok]
     exact (MBody.evalWith_lift_ok run).1
 
 private abbrev LevelIter := core.slice.iter.IterMut U32
