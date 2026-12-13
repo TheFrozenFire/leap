@@ -1412,36 +1412,6 @@ private theorem replay_read_references {owner : Option InputId}
   · exact fun legal run => ImportAccess.mapGet_panic_PairU32ArcInstalled legal run
 
 
-/-- A replay that stops in reference reading has the same source error and leaves the input unchanged. -/
-theorem replay_reference_refusal_or_resolved
-    {iid : InputId} {s out : parse.Input} {arg : parse.artifact.Module}
-    {rd : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
-    {err : error_ast.Error error.Diagnostic}
-    {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {k : Model.KM} {rows : U32 → Option env.Decl} (views : RepViews s k rows)
-    (legal : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (run : BodyRun (Twin.Body.Kernel.parse.artifact.replay s rd arg tag) used rest (.Err err, out)) :
-    (out = s ∧ parse.artifact.replay s rd arg tag = .ok (.Err err, out)) ∨
-      ∃ (refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)) (tail : parse.artifact.wire.Reader),
-        parse.artifact.manifest.read_references rd s arg = .ok (.Ok refs, tail) := by
-  rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
-  obtain ⟨⟨refs, tail⟩, usedRefs, afterRefs, rfl, readRefs, finish⟩ := BodyRun.bind run
-  obtain ⟨_, legalRefs, _⟩ := SimpleReplies.split legal
-  have source := replay_read_references views (SimpleReplies.allLegal legalRefs)
-    (by simpa only [BodyRun, List.append_nil] using readRefs.truncate)
-  cases refs with
-  | Ok resolved => exact .inr ⟨resolved, tail, source⟩
-  | Err refusal =>
-    obtain ⟨result, _⟩ := BodyRun.lift finish
-    obtain ⟨sameError, sameState⟩ := Prod.mk.inj (Result.ok_injective result)
-    cases sameError
-    subst out
-    refine .inl ⟨rfl, ?_⟩
-    unfold parse.artifact.replay
-    rw [source, bind_ok]
-    rfl
-
-
 end
 
 
@@ -13157,5 +13127,165 @@ theorem import_replay_success_frame {s s' : parse.Input} {k₀ k : Model.KM} {g 
   exact replay_success_physical_frame hrep (fun read mapped => replayImportedBounds hrep.views read mapped)
     (fun packed marks caches bounds sizes call => replayBlocksRollback packed marks caches bounds active sizes call)
     hcall
+
+section
+open Leap.Host Leap.Host.PureRun Leap.Refinement.Fixpoint
+open Leap.Host.Occurrence (Body)
+open Leap.Statement (pureClosures)
+open Leap.Host.Accessors (GetKind)
+open Layered.Check.ModuleCodec
+
+private theorem replay_prefix_bind {α β : Type} {x : Result α} {f : α → Result β}
+    {a : α} {b : β} {P Q : Prop} (read : x = .ok a) (rest : (f a = .ok b ∧ Q) ∨ P) :
+    (Aeneas.Std.bind x f = .ok b ∧ Q) ∨ P := by
+  rwa [read, bind_ok]
+
+private theorem replay_source_replies {owner : Option InputId} {α : Type}
+    {body : Body pureSignature α} {q rest : Cursor pureSignature} {out : α}
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : body.eval body.entry q = .ok (out, rest)) :
+    AllReplies (LegalReply pureClosures owner) rest := by
+  obtain ⟨_, split⟩ := body_prefix _ _ run
+  exact allReplies_suffix (split ▸ legal)
+
+theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
+    {input : parse.Input} {reader : parse.artifact.wire.Reader}
+    {arg : parse.artifact.Module} {prov : parse.artifact.manifest.Provenance}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} (rep : RepM input k g ctr)
+    {q rest : Cursor pureSignature}
+    {out : core.result.Result (parse.artifact.arena.Rows × alloc.vec.Vec (Array U8 32#usize × U32))
+      (error_ast.Error error.Diagnostic) × parse.Input}
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.parse.artifact.replay input reader arg prov).eval
+      (Twin.Body.Kernel.parse.artifact.replay input reader arg prov).entry q = .ok (out, rest)) :
+    (parse.artifact.replay input reader arg prov = .ok out ∧ out.2.views.«local».flat = none) ∨
+      ∃ (s after : parse.Input) (r tail : parse.artifact.wire.Reader)
+        (imported : Slice parse.artifact.InstalledRows) (rows : parse.artifact.arena.Rows)
+        (dir : parse.artifact.decls.Directory) (needs : Slice parse.artifact.arena.Needs)
+        (bq bEnd : Cursor pureSignature) (status : BlockVerdict),
+        RepPacked s g.rows ∧ BlockHandleBounds s rows imported ∧
+        dir.groups.val.length = dir.sizes.val.length ∧
+        (dir.sizes.val.map (·.val)).sum = rows.declarations.val.length ∧
+        s.views.«local».flat = none ∧ s.views.minted.flat = none ∧ s.views.copy_of.flat = none ∧
+        FlatBaseOK GetKind.VecU64.kind.record s.views.closures ∧
+        AllReplies (LegalReply pureClosures owner) bq ∧
+        (Twin.Body.Kernel.parse.artifact.decls.read_blocks s r imported rows dir needs).eval
+          (Twin.Body.Kernel.parse.artifact.decls.read_blocks s r imported rows dir needs).entry bq =
+            .ok ((status, after, tail), bEnd) := by
+  rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
+  rw [parse.artifact.replay.eq_1]
+  obtain ⟨⟨read, afterRefs⟩, _, refsRun, run⟩ := body_bind_ok run
+  have refsAt := replay_read_references rep.views legal refsRun
+  have legal := replay_source_replies legal refsRun
+  refine replay_prefix_bind refsAt ?_
+  cases read with
+  | Err _ =>
+    have returned := (body_lift_ok run).1
+    exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ rep.views.localFlatNone⟩
+  | Ok refs =>
+    obtain ⟨imported, importedAt, run⟩ := body_bind_lift_ok run
+    obtain ⟨initial, init, run⟩ := body_bind_lift_ok run
+    refine replay_prefix_bind importedAt (replay_prefix_bind init ?_)
+    have mapped : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) := by
+      simpa [alloc.vec.Vec.with_capacity] using
+        replay_loop_spec refs (alloc.vec.Vec.with_capacity _ _) 0#usize imported importedAt
+    obtain ⟨depNames, depDecls, depLevels⟩ := replayImportedBounds rep.views refsAt mapped
+    obtain ⟨initialNames, initialLevels, initialFlags, initialTerms, initialDecls⟩ := replayDefaultRows init
+    have emptyNames : LocalNameBounds input initial := by simp [LocalNameBounds, initialNames]
+    have emptyLevels : LocalUniversesOK input.t.u.levels initial := by
+      simp [LocalUniversesOK, initialLevels, initialFlags]
+    obtain ⟨⟨read, afterTables, tableTail, tableRows⟩, _, tablesRun, run⟩ := body_bind_ok run
+    have tablesAt := ImportTransfer.read_tables_src rep.packed _ _ _ legal tablesRun
+    have legal := replay_source_replies legal tablesRun
+    refine replay_prefix_bind tablesAt ?_
+    obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
+      tablesShape, declsTables, termsTables, _, _, _⟩ :=
+      replayTablesPacked rep.packed rep.marks.journaled emptyNames depNames emptyLevels depLevels tablesAt
+    have viewTables : afterTables.views = input.views := congrArg (·.views) tablesShape
+    have ⟨loc, mint, copies, closures⟩ : afterTables.views.«local».flat = none ∧
+        afterTables.views.minted.flat = none ∧ afterTables.views.copy_of.flat = none ∧
+        FlatBaseOK GetKind.VecU64.kind.record afterTables.views.closures := by
+      rw [viewTables]
+      exact ⟨rep.views.localFlatNone, rep.views.copyMapsUnpacked.1, rep.views.copyMapsUnpacked.2,
+        rep.views.viewsBases.2⟩
+    cases read with
+    | Err _ =>
+      have returned := (body_lift_ok run).1
+      exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ loc⟩
+    | Ok done =>
+      obtain ⟨⟨read, afterDir, dirTail, dirRows⟩, _, dirRun, run⟩ := body_bind_ok run
+      obtain ⟨dirAt, localDir, mintedDir, copyDir, closureDir⟩ :=
+        ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
+      have legal := replay_source_replies legal dirRun
+      refine replay_prefix_bind dirAt ?_
+      cases read with
+      | Err _ =>
+        have returned := (body_lift_ok run).1
+        exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ localDir⟩
+      | Ok d =>
+        have lengthTables := nameArena_le rep.packed packedTables growTables
+        have localRoute := rep.views.localNameRoute.transport rep.packed.keys.keys growTables lengthTables
+          (congrArg (·.«local») viewTables)
+        have mintedRoute := MintedNameRoute.transport rep.views.displayRouting.2.2.1 growTables lengthTables
+          (congrArg (·.minted) viewTables)
+        have declsEmpty : tableRows.declarations.val = [] := by rw [declsTables, initialDecls]
+        have keysEmpty : LocalDeclBounds afterTables tableRows := by simp [LocalDeclBounds, declsEmpty]
+        obtain ⟨growDir, packedDir, dirShape, _, _, _⟩ :=
+          DirectoryReadEffects.replayPacked (read_directory_effects dirAt) packedTables
+            localRoute mintedRoute journalTables namesTables keysEmpty depNameTables
+        have dirTerms : afterDir.t = afterTables.t := congrArg (·.t) dirShape
+        obtain ⟨nameCol, levelCol, flagCol, termCol, localKeys, directorySizes⟩ :=
+          replayDirectorySuccessFacts packedTables localRoute mintedRoute declsEmpty dirAt
+        have lengthDir := nameArena_le packedTables packedDir growDir
+        have localLevelDir : LocalUniversesOK afterDir.t.u.levels dirRows := by
+          simpa only [LocalUniversesOK, dirTerms, levelCol, flagCol] using levelsTables
+        have importedLevelDir : ImportedUniversesOK afterDir.t.u.levels imported.deref := by
+          simpa only [dirTerms] using depLevelTables
+        have depDeclDir : ImportedDeclBounds afterDir imported.deref := by
+          intro slot layout i h atSlot read
+          exact (depDecls slot layout i h atSlot read).trans_le (lengthTables.trans lengthDir)
+        have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDir.t.scope := by
+          simp [termCol, termsTables, initialTerms]
+        obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
+        have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
+        have legal := replay_source_replies legal termsRun
+        refine replay_prefix_bind termsAt ?_
+        obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, _⟩ :=
+          replayTermsPrefixPacked packedDir (.of_columns localLevelDir importedLevelDir) localKeys depDeclDir
+            termsEmpty termsAt
+        have viewTerms : afterTerms.views = afterDir.views := congrArg (·.views) termShape
+        cases read with
+        | Err _ =>
+          have returned := (body_lift_ok run).1
+          have localTerms := viewTerms ▸ localDir
+          exact .inl ⟨returned, congrArg (·.2.views.«local».flat) (Result.ok_injective returned) ▸ localTerms⟩
+        | Ok found =>
+          obtain ⟨needs, required⟩ := found
+          have envTerms : afterTerms.env = afterDir.env := congrArg (·.env) termShape
+          have levelLength := arenaLen_le_of_extends packedDir.terms.phys.levels.mem
+            packedTerms.terms.phys.levels.mem growTerms.2.2.2.1
+          have blockBounds : BlockHandleBounds afterTerms termRows imported.deref := by
+            refine ⟨?_, ?_, ?_, termBound, ?_, ?_, ?_⟩
+            · intro h mem
+              rw [termsNames, nameCol] at mem
+              rw [envTerms]
+              exact (namesTables h mem).trans_le lengthDir
+            · simpa only [LocalDeclBounds, envTerms, termsDecls] using localKeys
+            · intro h mem
+              rw [termsLevels] at mem
+              exact (localUniverseBounds localLevelDir h mem).trans_le levelLength
+            · simpa only [ImportedDeclBounds, envTerms] using depDeclDir
+            · intro slot layout i h atSlot read
+              rw [envTerms]
+              exact (depNameTables slot layout i h atSlot read).trans_le lengthDir
+            · intro slot layout i h flag atSlot read
+              exact (importedLevelDir slot layout i h flag atSlot read).1.trans_le levelLength
+          obtain ⟨⟨read, afterBlocks, blockTail⟩, _, blocksRun, run⟩ := body_bind_ok run
+          exact .inr ⟨afterTerms, afterBlocks, termTail, blockTail, imported.deref, termRows, d,
+            needs.deref, _, _, read, packedTerms, blockBounds, directorySizes.1,
+            by rw [termsDecls]; exact directorySizes.2, viewTerms ▸ localDir, viewTerms ▸ mintedDir,
+            viewTerms ▸ copyDir, viewTerms ▸ closureDir, legal, blocksRun⟩
+
+end
 
 end Layered.Stateful

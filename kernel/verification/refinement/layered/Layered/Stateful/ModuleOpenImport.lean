@@ -2217,14 +2217,16 @@ theorem import_module_artifact_sim
           import_open_module_artifact_sim hrep hinv hmod direct safeCounter openLegal openRun
         obtain ⟨_, _, _, _, _, _, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ := accepted mcp rfl
-        rcases replay_reference_refusal_or_resolved openRep.views replayLegal replayRun with
-          ⟨rfl, replaySource⟩ | ⟨refs, tail, references⟩
-        · rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
+        rcases replay_prefix_refusal_or_block_run openRep (SimpleReplies.allLegal replayLegal) replayRun.truncate with
+          ⟨replaySource, localFlat⟩ | blockRun
+        · obtain ⟨_, _, _, _, _, packed, marks, _⟩ :=
+            import_replay_err_frame openRep openInv hmod.indexEq hmod.nameEq hmod.toolchainEq replaySource
+          rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
           obtain ⟨⟨undoStatus, middle⟩, usedIn, usedOut, split, undoIn, undoOut⟩ := BodyRun.bind rollback
           rw [split] at rollbackLegal
           obtain ⟨_, repliesIn, repliesOut⟩ := SimpleReplies.split rollbackLegal
           have undo := import_rollback_pair_source openInv openRep shape innerToken outerToken
-            openRep.packed openRep.marks openRep.views.localFlatNone
+            packed marks localFlat
             (SimpleReplies.allLegal repliesIn) (SimpleReplies.allLegal repliesOut) undoIn (fun returned => by
               simpa only [returned] using undoOut)
           obtain ⟨_, _, _, _, _, _, _, _, flushed, _, growth, restored⟩ :=
