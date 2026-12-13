@@ -1975,6 +1975,15 @@ theorem read_terms_src {owner : Option InputId}
     ⟨packed.terms.phys.store.terms.store, packed.hintBasesUnpacked, packed.keys.keys.tables.1,
       fun fm hf => (packed.declsFlat.flatOK fm hf).1⟩ legal ran
 
+private theorem packed_literal_reads {input : parse.Input}
+    {table : U32 → Option env.Decl} (packed : RepPacked input table)
+    (localNone : input.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures) :
+    ReplayLiteralMapOK input :=
+  ⟨fun fm hf => (packed.nameMapFlat.flatOK fm hf).1,
+    (fun fm hf => by rw [localNone] at hf; cases hf),
+    fun fm hf => (packed.declsFlat.flatOK fm hf).1, closures, packed.keys.keys.tables.1⟩
+
 /-- Transfer the literal dependency reads in the current artifact view. -/
 theorem literal_dependencies_src {owner : Option InputId} {input : parse.Input}
     {spellings : Slice Str} {table : U32 → Option env.Decl} (packed : RepPacked input table)
@@ -1984,10 +1993,7 @@ theorem literal_dependencies_src {owner : Option InputId} {input : parse.Input}
       (Twin.Body.Kernel.parse.Input.literal_dependencies input spellings)
       (parse.Input.literal_dependencies input spellings) := by
   intro q rest out legal ran
-  exact replay_literal_dependencies_src
-    ⟨fun fm hf => (packed.nameMapFlat.flatOK fm hf).1,
-      (fun fm hf => by rw [localNone] at hf; cases hf),
-      fun fm hf => (packed.declsFlat.flatOK fm hf).1, closures, packed.keys.keys.tables.1⟩ legal ran
+  exact replay_literal_dependencies_src (packed_literal_reads packed localNone closures) legal ran
 
 /-- Transfer a term operand of a declaration in an artifact block. -/
 theorem block_term_src {owner : Option InputId}
@@ -2012,5 +2018,483 @@ theorem valid_universes_src {owner : Option InputId}
       (parse.artifact.decls.valid_universes input params ty kind identity) := by
   intro q rest out legal ran
   exact replay_valid_universes_src packed.terms.phys.store.terms.store packed.terms.phys.levels.mem legal ran
+
+private theorem rule_step_finish {α β : Type} {x : Result α} {f : α → Result β}
+    {a : α} {b : β} {P : α → Prop}
+    (read : x = .ok a ∧ P a) (rest : P a → f a = .ok b) :
+    Aeneas.Std.bind x f = .ok b :=
+  replay_source_bind read.1 (rest read.2)
+
+private theorem rule_step_frame {α : Type} {x : Result α} {a : α} {P : α → Prop}
+    (read : x = .ok a) (kept : x = .ok a → P a) : x = .ok a ∧ P a := ⟨read, kept read⟩
+
+private abbrev DeclarationLoopArguments :=
+  parse.artifact.decls.BlockReader × U32 × parse.Input × parse.artifact.wire.Reader ×
+  parse.artifact.decls.Group × Usize × Bool × Bool × alloc.vec.Vec U32 × parse.artifact.wire.Row ×
+  U8 × U32 × Usize × Usize × Usize × Usize × Bool × U32 × Usize × alloc.vec.Vec env.Rule × Usize ×
+  Slice U8 × Slice U8 × Slice U8 × Slice U8 × Slice U8 × Slice U8 ×
+  Slice U8 × Slice U8 × Slice U8 × Slice U8 × Slice U8
+
+set_option maxHeartbeats 1500000 in
+-- The loop retains the parsed signature while reading each recursor rule.
+private theorem replay_declaration_loop_src {owner : Option InputId}
+    {br : parse.artifact.decls.BlockReader} {block : U32}
+    {s : parse.Input} {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {index : Usize} {unsafeFlag partialFlag : Bool} {params : alloc.vec.Vec U32}
+    {tyRef : parse.artifact.wire.Row} {tag : U8} {ty : U32}
+    {numParams indices motives minors : Usize} {k : Bool} {induct : U32}
+    {count : Usize} {rules : alloc.vec.Vec env.Rule} {ordinal : Usize}
+    {s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 : Slice U8}
+    (term : ∀ br row, ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term br s row true)
+      (parse.artifact.decls.BlockReader.term br s row true)) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop br block s reader group index
+        unsafeFlag partialFlag params tyRef tag ty numParams indices motives minors k induct count rules ordinal
+        s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10)
+      (parse.artifact.decls.BlockReader.declaration_loop br block s reader group index
+        unsafeFlag partialFlag params tyRef tag ty numParams indices motives minors k induct count rules ordinal
+        s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration_loop.eq_body] at ran
+  refine (Body.mutual_spec (spec := fun _ (p : DeclarationLoopArguments) q result rest =>
+    let ⟨br, block, input, reader, group, index, unsafeFlag, partialFlag, params, tyRef, tag, ty, numParams,
+      indices, motives, minors, k, induct, count, rules, ordinal, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10⟩ := p
+    (∃ used, q = used ++ rest) ∧ (input = s → AllReplies (LegalReply pureClosures owner) q →
+      parse.artifact.decls.BlockReader.declaration_loop br block input reader group index
+        unsafeFlag partialFlag params tyRef tag ty numParams indices motives minors k induct count rules ordinal
+        s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 = .ok result)) _
+    ?_ () (br, block, s, reader, group, index, unsafeFlag, partialFlag, params, tyRef, tag, ty, numParams,
+      indices, motives, minors, k, induct, count, rules, ordinal, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10)
+    q out rest ran).2 rfl legal
+  intro _ args calls ih start result stop run
+  have prefixOf := fun c a q value rest call => (ih c a q value rest call).1
+  refine ⟨member_prefix prefixOf _ _ run, ?_⟩
+  clear ran
+  intro same legal
+  obtain ⟨br, block, input, reader, group, index, unsafeFlag, partialFlag, params, tyRef, tag, ty, numParams,
+    indices, motives, minors, k, induct, count, rules, ordinal, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10⟩ := args
+  dsimp only at same run ⊢
+  subst input
+  rw [parse.artifact.decls.BlockReader.declaration_loop.eq_1]
+  by_cases more : ordinal < count
+  · replace run := (evalWith_dite_pos more).symm.trans run
+    simp only [more, ↓reduceIte]
+    obtain ⟨⟨read, afterCtor⟩, ctorAt, run⟩ := bind_lift_ok run
+    refine replay_source_bind ctorAt ?_
+    obtain ⟨parsed, mid, step, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, split⟩ := member_prefix prefixOf _ _ step
+    have legalStep := allReplies_suffix (split ▸ legal)
+    refine rule_step_finish (a := parsed)
+      (P := fun value => ∀ next, value = .inr (.inl next) → next.2.1 = s) ?_ ?_
+    · refine rule_step_frame (a := parsed)
+        (P := fun value => ∀ next, value = .inr (.inl next) → next.2.1 = s) ?_ ?_
+      · cases read with
+        | Err err => exact (MBody.evalWith_lift_ok step).1
+        | Ok ctorRef =>
+          obtain ⟨ctor, ctorAt, step⟩ := bind_lift_ok step
+          refine replay_source_bind ctorAt ?_
+          cases ctor with
+          | Err err => exact (MBody.evalWith_lift_ok step).1
+          | Ok ctor =>
+            obtain ⟨⟨fieldCount, afterCount⟩, countAt, step⟩ := bind_lift_ok step
+            refine replay_source_bind countAt ?_
+            obtain ⟨parsed, _, readRule, finish⟩ := MBody.evalWith_bind_ok step
+            refine replay_source_bind (a := parsed) ?_ (MBody.evalWith_lift_ok finish).1
+            cases fieldCount with
+            | Err err => exact (MBody.evalWith_lift_ok readRule).1
+            | Ok fieldCount =>
+              obtain ⟨_, cast, readRule⟩ := bind_lift_ok readRule
+              obtain ⟨⟨rhs, afterRhs⟩, rhsAt, readRule⟩ := bind_lift_ok readRule
+              refine replay_source_bind cast (replay_source_bind rhsAt ?_)
+              obtain ⟨parsed, _, checked, finish⟩ := MBody.evalWith_bind_ok readRule
+              refine replay_source_bind (a := parsed) ?_ (MBody.evalWith_lift_ok finish).1
+              cases rhs with
+              | Err err => exact (MBody.evalWith_lift_ok checked).1
+              | Ok row =>
+                obtain ⟨_, _, rightSide, finish⟩ := bind_body_ok checked
+                exact replay_source_bind (term _ _ _ _ _ legal rightSide) (MBody.evalWith_lift_ok finish).1
+      · intro readAt next same
+        have frame := readAt.trans (congrArg Result.ok same)
+        cases read <;>
+          repeat' first
+            | (solve
+               | cases Sum.inl.inj (Sum.inr.inj (Result.ok_injective frame)); rfl
+               | cases Result.ok_injective frame)
+            | dsimp! (config := {zeta := true, iota := true, proj := true}) only at frame
+            | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at frame
+            | split at frame
+            | (obtain ⟨_, _, frame⟩ := bind_eq_ok frame)
+    · intro keep
+      obtain ⟨step, _, normalize, run⟩ := MBody.evalWith_bind_ok run
+      have stepAt := (MBody.evalWith_lift_ok normalize).1
+      refine replay_source_bind stepAt ?_
+      cases step with
+      | inl refusal => exact (MBody.evalWith_lift_ok run).1
+      | inr next =>
+        have same : parsed = .inr (.inl next) := by
+          cases parsed with
+          | inl refused => cases Result.ok_injective stepAt
+          | inr ready =>
+            cases ready with
+            | inr refused => cases Result.ok_injective stepAt
+            | inl ready =>
+              cases Sum.inr.inj (Result.ok_injective stepAt)
+              rfl
+        exact (ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 (keep _ same)
+          ((MBody.evalWith_lift_ok normalize).2 ▸ legalStep)
+  · replace run := (evalWith_dite_neg more).symm.trans run
+    simp only [more, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok run).1
+
+set_option hygiene false in
+local macro "unpack_decl_read " h:ident : tactic => `(tactic|
+  (repeat' first
+    | exact (body_lift_ok $h).1
+    | (obtain ⟨stepValue, performed, $h⟩ := body_bind_lift_ok $h
+       try dsimp! only
+       refine replay_source_bind performed ?_
+       first
+       | (guard_hyp stepValue :~ core.result.Result _ _ × _
+          rcases stepValue with ⟨status, after⟩
+          cases status)
+       | (guard_hyp stepValue :~ core.result.Result _ _
+          cases stepValue)
+       | (guard_hyp stepValue :~ Sum _ _
+          cases stepValue)
+       | skip
+       try dsimp! only)))
+
+private theorem decl_tag_bv {a b : U8} (same : a.bv = b.bv) : a = b :=
+  congrArg UScalar.mk same
+
+set_option maxHeartbeats 4500000 in
+-- The declaration reader uses separate dispatches for the kind and identity bytes.
+private theorem replay_declaration_src {owner : Option InputId}
+    {s : parse.Input} {br : parse.artifact.decls.BlockReader}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group} {index : Usize}
+    (term : ∀ br row localBlock, ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.term br s row localBlock)
+      (parse.artifact.decls.BlockReader.term br s row localBlock))
+    (universes : ∀ params ty kind identity, ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.valid_universes s params ty kind identity)
+      (parse.artifact.decls.valid_universes s params ty kind identity)) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration br s reader group index)
+      (parse.artifact.decls.BlockReader.declaration br s reader group index) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration.eq_body] at ran
+  unfold parse.artifact.decls.BlockReader.declaration
+  obtain ⟨⟨unsafeFlag, tail⟩, status, ran⟩ := body_bind_lift_ok ran
+  refine replay_source_bind status ?_
+  cases unsafeFlag with
+  | Err err => exact (body_lift_ok ran).1
+  | Ok unsafeFlag =>
+    obtain ⟨⟨partialFlag, tail⟩, status, ran⟩ := body_bind_lift_ok ran
+    refine replay_source_bind status ?_
+    cases partialFlag with
+    | Err err => exact (body_lift_ok ran).1
+    | Ok partialFlag =>
+      obtain ⟨checked, status, ran⟩ := body_bind_lift_ok ran
+      refine replay_source_bind status ?_
+      cases checked with
+      | inr err => exact (body_lift_ok ran).1
+      | inl tail =>
+        obtain ⟨⟨parameters, tail⟩, paramsAt, ran⟩ := body_bind_lift_ok ran
+        refine replay_source_bind paramsAt ?_
+        cases parameters with
+        | Err err => exact (body_lift_ok ran).1
+        | Ok parameters =>
+          obtain ⟨arity, planned, ran⟩ := body_bind_lift_ok ran
+          refine replay_source_bind planned ?_
+          dsimp only
+          by_cases different : (parameters.len != arity) = true
+          · rw [ite_eq_left different]
+            exact (body_lift_ok ((body_dite_pos different).symm.trans ran)).1
+          · rw [ite_eq_right different]
+            replace ran := (body_dite_neg different).symm.trans ran
+            obtain ⟨duplicates, dupAt, ran⟩ := body_bind_lift_ok ran
+            refine replay_source_bind dupAt ?_
+            by_cases repeated : duplicates = true
+            · rw [ite_eq_left repeated]
+              exact (body_lift_ok ((body_dite_pos repeated).symm.trans ran)).1
+            · rw [ite_eq_right repeated]
+              replace ran := (body_dite_neg repeated).symm.trans ran
+              obtain ⟨⟨typeRef, tail⟩, typeAt, ran⟩ := body_bind_lift_ok ran
+              refine replay_source_bind typeAt ?_
+              cases typeRef with
+              | Err err => exact (body_lift_ok ran).1
+              | Ok typeRef =>
+                obtain ⟨⟨tag, tail⟩, tagAt, ran⟩ := body_bind_lift_ok ran
+                refine replay_source_bind tagAt ?_
+                cases tag with
+                | Err err => exact (body_lift_ok ran).1
+                | Ok tag =>
+                  obtain ⟨generated, flagAt, ran⟩ := body_bind_lift_ok ran
+                  refine replay_source_bind flagAt ?_
+                  by_cases mismatch : (generated != decide (tag = 5#u8)) = true
+                  · rw [ite_eq_left mismatch]
+                    exact (body_lift_ok ((body_dite_pos mismatch).symm.trans ran)).1
+                  · rw [ite_eq_right mismatch]
+                    replace ran := (body_dite_neg mismatch).symm.trans ran
+                    obtain ⟨_, inductiveKind, ran⟩ := body_bind_lift_ok ran
+                    obtain ⟨_, groupGuard, ran⟩ := body_bind_lift_ok ran
+                    obtain ⟨localBlock, blockAt, ran⟩ := body_bind_lift_ok ran
+                    refine replay_source_bind inductiveKind (replay_source_bind groupGuard (replay_source_bind blockAt ?_))
+                    obtain ⟨typeKey, _, typeRun, ran⟩ := body_bind_ok ran
+                    have typeFound := term _ _ _ _ _ _ legal typeRun
+                    have legalType := next_replay_replies legal typeRun
+                    refine replay_source_bind typeFound ?_
+                    cases typeKey with
+                    | Err err => exact (body_lift_ok ran).1
+                    | Ok typeKey =>
+                      obtain ⟨kind, midKind, kindRun, ran⟩ := body_bind_ok ran
+                      have legalKind := next_replay_replies legalType kindRun
+                      refine replay_source_bind (a := kind) ?_ ?_
+                      · split
+                        all_goals try exact (body_lift_ok kindRun).1
+                        · obtain ⟨⟨value, tail⟩, valueAt, kindRun⟩ := body_bind_lift_ok kindRun
+                          refine replay_source_bind valueAt ?_
+                          cases value with
+                          | Err err => exact (body_lift_ok kindRun).1
+                          | Ok row =>
+                            obtain ⟨localBlock, localAt, kindRun⟩ := body_bind_lift_ok kindRun
+                            obtain ⟨_, _, valueRun, finish⟩ := body_bind_ok kindRun
+                            exact replay_source_bind localAt (replay_source_bind
+                              (term _ _ _ _ _ _ legalType valueRun) (body_lift_ok finish).1)
+                        · unpack_decl_read kindRun
+                          all_goals
+                            obtain ⟨_, _, ruleLoop, finish⟩ := body_bind_ok kindRun
+                            refine replay_source_bind (replay_declaration_loop_src
+                              (fun br row => term br row true) _ _ _ legalType ruleLoop) ?_
+                            cases ‹_ ⊕ _› <;> exact (body_lift_ok finish).1
+                        · rename_i code n0 n1 n2 n3 n4 n5 n6
+                          have d0 : tag.bv ≠ 0#8 := fun h => n0 (decl_tag_bv h)
+                          have d1 : tag.bv ≠ 1#8 := fun h => n1 (decl_tag_bv h)
+                          have d2 : tag.bv ≠ 2#8 := fun h => n2 (decl_tag_bv h)
+                          have d3 : tag.bv ≠ 3#8 := fun h => n3 (decl_tag_bv h)
+                          have d4 : tag.bv ≠ 4#8 := fun h => n4 (decl_tag_bv h)
+                          have d5 : tag.bv ≠ 5#8 := fun h => n5 (decl_tag_bv h)
+                          have d6 : tag.bv ≠ 6#8 := fun h => n6 (decl_tag_bv h)
+                          replace kindRun := (body_dite_neg d0).symm.trans kindRun
+                          replace kindRun := (body_dite_neg d1).symm.trans kindRun
+                          replace kindRun := (body_dite_neg d2).symm.trans kindRun
+                          replace kindRun := (body_dite_neg d3).symm.trans kindRun
+                          replace kindRun := (body_dite_neg d4).symm.trans kindRun
+                          replace kindRun := (body_dite_neg d5).symm.trans kindRun
+                          simpa only [d6, ↓reduceDIte] using (body_lift_ok kindRun).1
+                      · cases kind with
+                        | inr err => exact (body_lift_ok ran).1
+                        | inl payload =>
+                          obtain ⟨tail, kind⟩ := payload
+                          obtain ⟨⟨read, afterIdentity⟩, tagAt, ran⟩ := body_bind_lift_ok ran
+                          refine replay_source_bind tagAt ?_
+                          cases read with
+                          | Err err => exact (body_lift_ok ran).1
+                          | Ok identityTag =>
+                            obtain ⟨identity, _, identityRun, ran⟩ := body_bind_ok ran
+                            have legalIdentity := next_replay_replies legalKind identityRun
+                            refine replay_source_bind (a := identity) ?_ ?_
+                            · split
+                              all_goals try exact (body_lift_ok identityRun).1
+                              · obtain ⟨⟨value, tail⟩, valueAt, identityRun⟩ := body_bind_lift_ok identityRun
+                                refine replay_source_bind valueAt ?_
+                                cases value with
+                                | Err err => exact (body_lift_ok identityRun).1
+                                | Ok row =>
+                                  obtain ⟨_, _, valueRun, finish⟩ := body_bind_ok identityRun
+                                  exact replay_source_bind (term _ _ _ _ _ _ legalKind valueRun) (body_lift_ok finish).1
+                              · rename_i code n0 n1 n2 n3 n4
+                                have d0 : identityTag.bv ≠ 0#8 := fun h => n0 (decl_tag_bv h)
+                                have d1 : identityTag.bv ≠ 1#8 := fun h => n1 (decl_tag_bv h)
+                                have d2 : identityTag.bv ≠ 2#8 := fun h => n2 (decl_tag_bv h)
+                                have d3 : identityTag.bv ≠ 3#8 := fun h => n3 (decl_tag_bv h)
+                                have d4 : identityTag.bv ≠ 4#8 := fun h => n4 (decl_tag_bv h)
+                                replace identityRun := (body_dite_neg d0).symm.trans identityRun
+                                replace identityRun := (body_dite_neg d1).symm.trans identityRun
+                                simpa only [d2, d3, d4, ↓reduceDIte] using (body_lift_ok identityRun).1
+                            · cases identity with
+                              | inr err => exact (body_lift_ok ran).1
+                              | inl parsed =>
+                                obtain ⟨afterIdentity, identity⟩ := parsed
+                                unpack_decl_read ran
+                                all_goals
+                                  by_cases checked : stepValue.2 = true
+                                  · rw [ite_eq_left checked]
+                                    replace ran := (body_dite_pos checked).symm.trans ran
+                                    obtain ⟨_, importedIdentity, ran⟩ := body_bind_lift_ok ran
+                                    obtain ⟨_, _, universeRun, ran⟩ := body_bind_ok ran
+                                    exact replay_source_bind importedIdentity (replay_source_bind
+                                      (universes _ _ _ _ _ _ _ legalIdentity universeRun) (body_lift_ok ran).1)
+                                  · rw [ite_eq_right checked]
+                                    exact (body_lift_ok ((body_dite_neg checked).symm.trans ran)).1
+
+private abbrev InductiveMembers :=
+  std.collections.hash.map.HashMap U32 parse.artifact.decls.InductiveMember
+    rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private theorem replay_resolve_member_src {owner : Option InputId}
+    {s : parse.Input} {members : InductiveMembers} {key : U32}
+    (phys : ReplayLiteralMapOK s) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.resolve_member s members key)
+      (parse.artifact.decls.resolve_member s members key) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.resolve_member.eq_body] at ran
+  unfold parse.artifact.decls.resolve_member
+  obtain ⟨_, found, ran⟩ := body_bind_lift_ok ran
+  obtain ⟨member, copied, ran⟩ := body_bind_lift_ok ran
+  refine replay_source_bind found (replay_source_bind copied ?_)
+  cases member with
+  | some member => exact (body_lift_ok ran).1
+  | none =>
+    obtain ⟨_, _, dep, finish⟩ := body_bind_ok ran
+    exact replay_source_bind (replay_get_dependency_src phys _ _ _ legal dep) (body_lift_ok finish).1
+
+private theorem replay_validate_rules_loop_src {owner : Option InputId}
+    {s : parse.Input} {members : InductiveMembers} {rules : Slice env.Rule} {induct : U32} {i : Usize}
+    (phys : ReplayLiteralMapOK s) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.validate_rules_loop members rules s induct i)
+      (parse.artifact.decls.validate_rules_loop members rules s induct i) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.validate_rules_loop.eq_body] at ran
+  refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _) q result rest =>
+    (∃ front, q = front ++ rest) ∧ (ReplayLiteralMapOK a.2.2.1 →
+      AllReplies (LegalReply pureClosures owner) q →
+      parse.artifact.decls.validate_rules_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2 =
+        .ok result)) _ ?_ () (members, rules, s, induct, i) q out rest ran).2 phys legal
+  intro _ args calls ih start result stop run
+  have prefixOf := fun c a q value rest call => (ih c a q value rest call).1
+  refine ⟨member_prefix prefixOf _ _ run, ?_⟩
+  intro phys legal
+  obtain ⟨members, rules, s, induct, i⟩ := args
+  rw [parse.artifact.decls.validate_rules_loop.eq_1]
+  dsimp only at run ⊢
+  by_cases more : i < rules.len
+  · replace run := (evalWith_dite_pos more).symm.trans run
+    simp only [more, ↓reduceIte]
+    obtain ⟨_, ruleAt, run⟩ := bind_lift_ok run
+    obtain ⟨_, _, ctor, run⟩ := bind_body_ok run
+    have readAt := replay_resolve_member_src phys _ _ _ legal ctor
+    have legalAfter := next_replay_replies legal ctor
+    obtain ⟨isCtor, ctorAt, run⟩ := bind_lift_ok run
+    rw [ruleAt, bind_ok, readAt, bind_ok, ctorAt, bind_ok]
+    by_cases valid : isCtor = true
+    · rw [ite_eq_left valid]
+      replace run := (evalWith_dite_pos valid).symm.trans run
+      obtain ⟨_, advance, run⟩ := bind_lift_ok run
+      exact replay_source_bind advance ((ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 phys legalAfter)
+    · rw [ite_eq_right valid]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_neg valid).symm.trans run)).1
+  · replace run := (evalWith_dite_neg more).symm.trans run
+    simp only [more, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok run).1
+
+private theorem replay_validate_rules_src {owner : Option InputId}
+    {s : parse.Input} {members : InductiveMembers} {rules : Slice env.Rule} {induct : U32}
+    (phys : ReplayLiteralMapOK s) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.validate_rules s members induct rules)
+      (parse.artifact.decls.validate_rules s members induct rules) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.validate_rules.eq_body] at ran
+  unfold parse.artifact.decls.validate_rules
+  obtain ⟨_, _, former, ran⟩ := body_bind_ok ran
+  have found := replay_resolve_member_src phys _ _ _ legal former
+  have legalAfter := next_replay_replies legal former
+  obtain ⟨isFormer, check, ran⟩ := body_bind_lift_ok ran
+  rw [found, bind_ok, check, bind_ok]
+  by_cases valid : isFormer = true
+  · rw [ite_eq_left valid]
+    replace ran := (body_dite_pos valid).symm.trans ran
+    obtain ⟨_, _, scan, ran⟩ := body_bind_ok ran
+    exact replay_source_bind (replay_validate_rules_loop_src phys _ _ _ legalAfter scan) (body_lift_ok ran).1
+  · rw [ite_eq_right valid]
+    exact (body_lift_ok ((body_dite_neg valid).symm.trans ran)).1
+
+private theorem replay_validate_links_loop_src {owner : Option InputId}
+    {s : parse.Input} {declarations : Slice env.Decl} {members : InductiveMembers}
+    {listed} {formerCount i : Usize} (phys : ReplayLiteralMapOK s) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.validate_inductive_links_loop1
+        declarations s members listed formerCount i)
+      (parse.artifact.decls.validate_inductive_links_loop1 declarations s members listed formerCount i) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.validate_inductive_links_loop1.eq_body] at ran
+  refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _) q result rest =>
+    (∃ front, q = front ++ rest) ∧ (ReplayLiteralMapOK a.2.1 →
+      AllReplies (LegalReply pureClosures owner) q →
+      parse.artifact.decls.validate_inductive_links_loop1
+        a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1 a.2.2.2.2.2 = .ok result)) _ ?_
+    () (declarations, s, members, listed, formerCount, i) q out rest ran).2 phys legal
+  intro _ args calls ih start result stop run
+  have prefixOf := fun c a q value rest call => (ih c a q value rest call).1
+  refine ⟨member_prefix prefixOf _ _ run, ?_⟩
+  intro phys legal
+  obtain ⟨declarations, s, members, listed, formerCount, i⟩ := args
+  rw [parse.artifact.decls.validate_inductive_links_loop1.eq_1]
+  dsimp only at run ⊢
+  by_cases more : i < declarations.len
+  · replace run := (evalWith_dite_pos more).symm.trans run
+    simp only [more, ↓reduceIte]
+    obtain ⟨d, row, run⟩ := bind_lift_ok run
+    refine replay_source_bind row ?_
+    obtain ⟨step, mid, stepRun, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, split⟩ := member_prefix prefixOf _ _ stepRun
+    have legalAfter := allReplies_suffix (split ▸ legal)
+    refine replay_source_bind (a := step) ?_ ?_
+    · cases kind : d.kind <;> rw [kind] at stepRun <;> try exact (MBody.evalWith_lift_ok stepRun).1
+      case Recursor =>
+        obtain ⟨_, _, rules, finish⟩ := bind_body_ok stepRun
+        exact replay_source_bind (replay_validate_rules_src phys _ _ _ legal rules)
+          (MBody.evalWith_lift_ok finish).1
+    · cases step with
+      | inr refusal => exact (MBody.evalWith_lift_ok run).1
+      | inl accepted =>
+        obtain ⟨_, advance, run⟩ := bind_lift_ok run
+        exact replay_source_bind advance ((ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 phys legalAfter)
+  · replace run := (evalWith_dite_neg more).symm.trans run
+    simp only [more, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok run).1
+
+private theorem replay_validate_links_src {owner : Option InputId}
+    {s : parse.Input} {declarations : Slice env.Decl} (phys : ReplayLiteralMapOK s) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.validate_inductive_links s declarations)
+      (parse.artifact.decls.validate_inductive_links s declarations) := by
+  intro q rest out legal ran
+  rw [Twin.Body.Kernel.parse.artifact.decls.validate_inductive_links.eq_body] at ran
+  unfold parse.artifact.decls.validate_inductive_links
+  obtain ⟨_, members, ran⟩ := body_bind_lift_ok ran
+  obtain ⟨_, listed, ran⟩ := body_bind_lift_ok ran
+  obtain ⟨_, counted, ran⟩ := body_bind_lift_ok ran
+  exact replay_source_bind members (replay_source_bind listed (replay_source_bind counted
+    (replay_validate_links_loop_src phys _ _ _ legal ran)))
+
+
+/-- Transfer a declaration decoded from an artifact block, including its identity and universe checks. -/
+theorem declaration_src {owner : Option InputId}
+    {input : parse.Input} {br : parse.artifact.decls.BlockReader}
+    {reader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group} {index : Usize}
+    {table : U32 → Option env.Decl} (packed : RepPacked input table)
+    (localNone : input.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.declaration br input reader group index)
+      (parse.artifact.decls.BlockReader.declaration br input reader group index) :=
+  replay_declaration_src (fun _ _ _ => block_term_src packed localNone closures)
+    (fun _ _ _ _ => valid_universes_src packed)
+
+/-- Transfer link validation for the decoded inductive block. -/
+theorem validate_links_src {owner : Option InputId}
+    {input : parse.Input} {declarations : Slice env.Decl}
+    {table : U32 → Option env.Decl} (packed : RepPacked input table)
+    (localNone : input.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record input.views.closures) :
+    ReplayTransfer owner
+      (Twin.Body.Kernel.parse.artifact.decls.validate_inductive_links input declarations)
+      (parse.artifact.decls.validate_inductive_links input declarations) :=
+  replay_validate_links_src (packed_literal_reads packed localNone closures)
 
 end Layered.Stateful.ImportTransfer
