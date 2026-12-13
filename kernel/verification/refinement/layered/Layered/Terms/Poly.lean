@@ -153,7 +153,7 @@ private theorem slice_index_eq {α : Type} {s : Slice α} {i : Usize} {x : α}
     rfl
 
 theorem parameters_loop_closed (source : verified_arena.Arena level_ast.Univ) (params : Slice U32)
-    (levels : Slice U32) (hw : ArenaWF source) (hp : params.val = []) :
+    (levels : Slice U32) (hp : params.val = []) :
     ∀ (index : Usize), verified_leaf_scope.parameters_loop source params levels index = ok (.inr ()) →
       ∀ l ∈ levels.val.drop index.val, LevelClosedA (arenaCell source) l := by
   partial_induct verified_leaf_scope.parameters_loop
@@ -211,7 +211,7 @@ theorem parameters_false {node : expr_ast.Node} {source : verified_arena.Arena l
     | inl _ => cases Result.ok_injective h
     | inr u =>
       cases u
-      have hall := parameters_loop_closed source _ levels hw empty_slice_val 0#usize hsm
+      have hall := parameters_loop_closed source _ levels empty_slice_val 0#usize hsm
       have hlv : levels.val = UniverseArgs.toList indices := by
         unfold expr_ast.universe_args.UniverseArgs.as_slice at hl
         cases indices with
