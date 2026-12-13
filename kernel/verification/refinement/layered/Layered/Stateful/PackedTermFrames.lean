@@ -163,7 +163,7 @@ private theorem recordFree_hints {s s' : scope_backend.Storage} {index free : U3
        all_goals (cases Result.ok_injective call; rfl))
 
 set_option maxHeartbeats 4000000 in
-private theorem binaryInline_hints {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem binaryInline_hints {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (call : s.push_binary_inline kind binder a b = .ok r) : r.2.hints = s.hints := by
   unfold scope_backend.Storage.push_binary_inline at call
@@ -193,7 +193,7 @@ private theorem freeVariable_hints {s : scope_backend.Storage} {var : U32}
   wind_using call [recordFree_hints]
   all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
 
-private theorem pushSlow_fresh_hints {s st : scope_backend.Storage} {node : expr_ast.Node}
+theorem pushSlow_fresh_hints {s st : scope_backend.Storage} {node : expr_ast.Node}
     {poly : Bool} {id : U32} (wf : TermStoreWF s)
     (call : s.push_node_slow node poly = .ok (some id, st)) :
     id.val = termLen s ∧ st.hints = s.hints := by
