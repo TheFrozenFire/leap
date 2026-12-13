@@ -40,7 +40,9 @@ timed() {
 clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
-EXPORTS='Checked the semantic contracts of [1-9][0-9]* registered exports\.'
+CLAIMS_EXPORTS='^info: audit/ReleaseAudit/Claims\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 5 registered exports\.$'
+STATEMENT_EXPORTS='^info: audit/ReleaseAudit/Statement\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 1 registered exports\.$'
+DAG_EXPORTS='^info: audit/ReleaseAudit/DagStatement\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of 1 registered exports\.$'
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
 EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
@@ -75,7 +77,10 @@ build() {
     { [[ $status == 1 ]] && grep -qE "${COUNT/(error|info)/error}" "$out/$name.log"; }; }; then
     failed+=("$name")
   fi
-  grep -qE "$BOUNDARY" "$out/$name.log" && grep -qE "$EXPORTS" "$out/$name.log" || failed+=("$name-audit-lines")
+  grep -qE "$BOUNDARY" "$out/$name.log" &&
+    [[ $(grep -cE "$CLAIMS_EXPORTS" "$out/$name.log") == 1 ]] &&
+    [[ $(grep -cE "$STATEMENT_EXPORTS" "$out/$name.log") == 1 ]] &&
+    [[ $(grep -cE "$DAG_EXPORTS" "$out/$name.log") == 1 ]] || failed+=("$name-audit-lines")
 }
 build default
 # shellcheck disable=SC2086

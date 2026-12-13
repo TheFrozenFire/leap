@@ -1,4 +1,5 @@
 import Lean
+import ReleaseAudit.Semantics
 
 open Lean Meta Elab Command
 
@@ -79,38 +80,6 @@ elab "#audit_statement_files " path:str thmId:ident " := " prfId:ident mods:iden
     throwError "statement declarations changed; compare {expected} and {output}"
   logInfo m!"Checked {rows.size} imports and declarations of {mods.size} statement modules."
 
-private def reachedInfoTerms (ci : ConstantInfo) : List Expr :=
-  ci.type :: match ci with
-  | .defnInfo d => [d.value]
-  | .opaqueInfo d => [d.value]
-  | .recInfo r => r.rules.map (·.rhs)
-  | _ => []
-
-/-- Collect every constant reachable from the elaborated type and definitions of `root` (following
-definitions, inductives, constructors and recursors, never proof bodies), matching `writeContracts`.
-Also records any referenced constant name missing from `env` so callers fail closed. -/
-private def reachedStatementConstants (env : Environment) (root : Name) : NameSet × Array Name := Id.run do
-  let mut queue : Array Name := #[root]
-  let mut seen : NameSet := NameSet.ofList [root]
-  let mut missing : Array Name := #[]
-  let mut i : Nat := 0
-  while h : i < queue.size do
-    let name := queue[i]
-    i := i + 1
-    let some ci := env.find? name
-      | missing := missing.push name; continue
-    let terms := reachedInfoTerms ci
-    let mut deps := terms.foldl (fun ds e => e.foldConsts ds fun n s => s.insert n) ({} : NameSet)
-    match ci with
-    | .inductInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.ctors)
-    | .recInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.rules.map (·.ctor))
-    | _ => pure ()
-    for d in deps do
-      unless seen.contains d do
-        seen := seen.insert d
-        queue := queue.push d
-  return (seen, missing)
-
 /-- Project library roots whose reached declarations are emitted by `#audit_reached_declarations`. -/
 private def projectRoots : Array Name :=
   #[`KernelModel, `Kernel, `SessionTheory, `Model, `ImageTheory,
@@ -123,11 +92,11 @@ private def externalRoots : Array Name :=
     `ProofWidgets, `ImportGraph, `LeanSearchClient, `Plausible, `Aeneas]
 
 /-- Compare the declarations and imports of the listed statement modules together with every
-project-root declaration reached by `thmId`'s statement (in modules outside `mods`, such as a
-proof module that defines statement predicates alongside the export) against the reviewed table at
-`path`. Fails closed on missing constants, missing module indices (except built-in `Quot` primitives),
-and unrecognized library roots; never omits a non-internal, non-derived project declaration for
-lacking source ranges. A mismatch leaves the current table beside the build artifacts. -/
+project-root declaration reached by `thmId`'s statement (sharing `contractReachable` with
+`ReleaseAudit.Semantics`) against the reviewed table at `path`. Fails closed on missing constants,
+missing module indices (except built-in `Quot` primitives), and unrecognized library roots; never
+omits a non-internal, non-derived project declaration for lacking source ranges. A mismatch leaves
+the current table beside the build artifacts. -/
 elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command => do
   let rows ← liftTermElabM do
     let env ← getEnv
@@ -139,10 +108,10 @@ elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command =
     for m in mods do
       modSet := modSet.insert m.getId
       rows := rows ++ (← statementRows m.getId)
-    let (reached, missing) := reachedStatementConstants env thm
+    let (reached, missing) := contractReachable env #[thm]
     unless missing.isEmpty do
       throwError "reached statement constants missing from environment: {missing.qsort Name.lt}"
-    for name in reached.toArray.qsort Name.lt do
+    for name in reached.qsort Name.lt do
       let some dci := env.find? name
         | throwError "reached statement constant missing from environment: {name}"
       let some idx := env.getModuleIdxFor? name
