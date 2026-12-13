@@ -6,46 +6,17 @@ import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.NestedRestore
 import Layered.Check.NestedPrefix
 import Layered.Check.MapFlat
+import Layered.Session.MapKeep
 
 /-! Packed term backing through nested parameter instantiation and binder abstraction. -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Fixpoint
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Fixpoint Leap.Refinement.Models
 open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Check.ModuleCodec
 
 namespace Layered.Stateful
-
-private theorem recordFree_strs {s s' : scope_backend.Storage} {index free : U32}
-    (call : s.record_free_bound index free = .ok s') : s'.strs = s.strs :=
-  (record_free_bound_arenas call).2.2.2.2.2.1
-
-private def StrArenaStep (arena : verified_arena.Arena (alloc.sync.Arc String)) (node : expr_ast.Node)
-    (after : verified_arena.Arena (alloc.sync.Arc String)) : Prop :=
-  after = arena ∨ ∃ str, node = .Str str ∧ arena.push str = .ok after
-
-set_option maxHeartbeats 4000000 in
--- The branch proof exposes storage reads and the exact writing step.
-private theorem tryPushInline_strs {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
-    {r : Option (Option U32) × scope_backend.Storage}
-    (call : s.try_push_inline node leaf = .ok r) : StrArenaStep s.strs node r.2.strs := by
-  cases node <;> unfold scope_backend.Storage.try_push_inline at call
-  all_goals
-    simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
-    wind_using call [recordFree_strs, storage_push_binary_inline_strs]
-  all_goals
-    cases Result.ok_injective call
-    first | exact .inl rfl | exact .inl (by assumption) | exact .inr ⟨_, rfl, by assumption⟩
-
-private theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
-    {r : Option U32 × scope_backend.Storage}
-    (call : s.free_variable var = .ok r) : r.2.strs = s.strs := by
-  unfold scope_backend.Storage.free_variable at call
-  wind_using call [recordFree_strs]
-  all_goals
-    cases Result.ok_injective call
-    first | rfl | assumption
 
 private theorem tryPushInline_nonstr {s : scope_backend.Storage} {node : expr_ast.Node}
     {leaf : Bool} {out : Option (Option U32) × scope_backend.Storage}
@@ -1029,5 +1000,357 @@ theorem auxiliaryNameLoopStoreCore (rows : U32 → Option env.Decl) (j : U32) :
         exact ⟨grow.trans later, post, frame.trans kept, last⟩
       · cases Result.ok_injective call
         exact ⟨grow, core3, frame, auxIn⟩
+
+private theorem arenaCell_after_push {T : Type} [ArenaRecord T]
+    {a b : verified_arena.Arena T} {x y : T} {i : Nat}
+    (call : a.push x = .ok b) (read : arenaCell b i = some y) :
+    arenaCell a i = some y ∨ y = x := by
+  unfold verified_arena.Arena.push at call
+  obtain ⟨tail, appended, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have values := Layered.Nbe.vec_push appended
+  by_cases bounded : i ≤ Usize.max
+  · have fits : i < 2 ^ UScalarTy.Usize.numBits := by
+      have maxLt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have positive : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      exact bounded.trans_lt maxLt
+    let idx : Usize := Usize.ofNatCore i fits
+    let pos := (core.num.Usize.wrapping_sub idx a.base.len).val
+    by_cases new : pos = a.tail.val.length
+    · have returned : ∃ o, verified_arena.Arena.try_get ArenaRecord.record
+          { a with tail } idx = .ok o ∧ o = some y := by
+        have hi : idx.val = i := rfl
+        unfold arenaCell at read
+        simp only [bounded, ↓reduceDIte] at read
+        split at read
+        · exact ⟨_, Classical.choose_spec (by assumption), read⟩
+        · cases read
+      obtain ⟨o, lookup, rfl⟩ := returned
+      unfold verified_arena.Arena.try_get storage.Base.get_with_tail at lookup
+      simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+        Slice.from_val, values] at lookup
+      cases baseRead : a.base.values.val[idx.val]? with
+      | some found =>
+        left
+        have readOld : verified_arena.Arena.try_get ArenaRecord.record a idx = .ok (some found) := by
+          unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+          simp [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+            Slice.from_val, baseRead]
+        have same : Result.ok (some found) = Result.ok (some y) := by
+          simpa only [baseRead, bind_ok] using lookup
+        exact (arenaCell_of_try_get readOld).trans (Result.ok_injective same)
+      | none =>
+        right
+        have tailHit : (a.tail.val ++ [x])[pos]? = some x := by
+          rw [new, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+          rfl
+        simp only [pos] at tailHit
+        simp only [baseRead, bind_ok, tailHit] at lookup
+        exact (Option.some.inj (Result.ok_injective lookup)).symm
+    · left
+      suffices equal : arenaCell { a with tail } i = arenaCell a i by rw [← equal]; exact read
+      apply arenaCell_congr
+      intro index same
+      have indexEq : index = idx := UScalar.eq_of_val_eq same
+      subst index
+      unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+      simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+        Slice.from_val, values]
+      have tailEq : (a.tail.val ++ [x])[pos]? = a.tail.val[pos]? := by
+        by_cases inside : pos < a.tail.val.length
+        · rw [List.getElem?_append_left inside]
+        · have over : a.tail.val.length < pos := by omega
+          have oldNone : a.tail.val[pos]? = none := List.getElem?_eq_none (Nat.le_of_lt over)
+          have newNone : (a.tail.val ++ [x])[pos]? = none := List.getElem?_eq_none (by simp; omega)
+          exact newNone.trans oldNone.symm
+      simp only [pos] at tailEq
+      rw [tailEq]
+  · rw [arenaCell_of_gt_max _ bounded] at read
+    cases read
+
+private def StringCellValid (s : alloc.sync.Arc String) : Prop :=
+  ∃ bs v, alloc.string.String.as_bytes s = .ok bs ∧
+    alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
+    alloc.string.String.from_utf8 v = .ok (.Ok s)
+
+private def ValidStringArena (arena : verified_arena.Arena (alloc.sync.Arc String)) : Prop :=
+  ∀ i value, arenaCell arena i = some value → StringCellValid value
+
+private theorem StrArenaStep.valid {a b : verified_arena.Arena (alloc.sync.Arc String)}
+    {node : expr_ast.Node}
+    (move : StrArenaStep a node b) (literal : ∀ str, node = .Str str → StringCellValid str)
+    (prior : ValidStringArena a) : ValidStringArena b := by
+  intro i value read
+  rcases move with rfl | ⟨str, kind, push⟩
+  · exact prior i value read
+  · rcases arenaCell_after_push push read with kept | rfl
+    · exact prior i value kept
+    · exact literal _ kind
+
+set_option maxHeartbeats 1500000 in
+-- Expose each hint, inline and slow path before composing string validity.
+private theorem storageNodeKeepsStrings {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {key : U32}
+    (call : s.node node leaf true = .ok (some key, sc))
+    (prior : ValidStringArena s.strs) : ValidStringArena sc.strs := by
+  have literal (str : alloc.sync.Arc String) (kind : node = .Str str) : StringCellValid str :=
+    nodeStringBytesOK (kind ▸ call)
+  have inline {st : scope_backend.Storage} {ret} (made : st.try_push_inline node leaf = .ok ret) :
+      ValidStringArena st.strs → ValidStringArena ret.2.strs :=
+    StrArenaStep.valid (tryPushInline_strs made) literal
+  have slow {st : scope_backend.Storage} {ret} (made : st.push_node_slow node leaf = .ok ret) :
+      ValidStringArena st.strs → ValidStringArena ret.2.strs :=
+    StrArenaStep.valid (pushSlow_strs made) literal
+  unfold scope_backend.Storage.node at call
+  wind_using call [inline, slow]
+  all_goals first
+    | rw [freeVariable_strs call]; exact prior
+    | (subst_pairs; cases Result.ok_injective call)
+  all_goals
+    steps_with inline
+    steps_with slow
+    try dsimp only at *
+    try simp only [foundStore, stepStore] at *
+  all_goals first
+    | assumption
+    | solve_by_elim (maxDepth := 4)
+
+private theorem termsNodeKeepsUtf8 {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
+    (call : term.Terms.node t node = .ok (out, t')) :
+    ValidStringArena t.scope.strs → ValidStringArena t'.scope.strs := by
+  obtain ⟨_, made⟩ := terms_node_storage_call call
+  exact storageNodeKeepsStrings made
+
+private theorem save_block_strs {s s' : scope_backend.Storage} {e d r : U32}
+    (run : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e d r = .ok s') :
+    s'.strs = s.strs := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at run
+  wind_using run []
+  all_goals strs_return run
+
+set_option maxHeartbeats 4000000 in
+-- Block substitution unfolds each node shape and its memo updates.
+private theorem scope_block_strs :
+    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
+        out.2.strs = s.strs := by
+  partial_induct verified_scope_engine.block
+  intro go ih s e d out h
+  wind_using h [scope_shift_strs', scopeIntern_strs, save_block_strs]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals strs_return h
+
+private theorem scope_block_strs' {s : scope_backend.Storage} {e d : U32}
+    {out : Option U32 × scope_backend.Storage}
+    (run : verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out) :
+    out.2.strs = s.strs :=
+  scope_block_strs s e d out run
+
+private theorem scope_set_arguments_strs {s s' : scope_backend.Storage} {vs : alloc.vec.Vec U32}
+    (run : scope_backend.Storage.set_arguments s vs = .ok s') : s'.strs = s.strs := by
+  unfold scope_backend.Storage.set_arguments at run
+  wind_using run []
+  all_goals strs_return run
+
+private theorem scope_many_strs {s s' : scope_backend.Storage} {e : U32} {vs : alloc.vec.Vec U32}
+    {o : Option U32} (run : scope_backend.Storage.many s e vs = .ok (o, s')) :
+    s'.strs = s.strs := by
+  unfold scope_backend.Storage.many at run
+  wind_using run [scope_set_arguments_strs]
+  all_goals first
+    | exact scope_single_strs run
+    | simpa only [*] using scope_block_strs' run
+    | strs_return run
+
+private theorem terms_subst_many_strs {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+    (run : term.Terms.subst_many t e vs = .ok (r, t')) :
+    t'.scope.strs = t.scope.strs := by
+  unfold term.Terms.subst_many term.scope_adapter.many at run
+  dsimp only at run
+  split at run
+  · peel run as ⟨v, _ignored⟩
+    exact terms_subst_strs run
+  · peel run as ⟨v, _ignored⟩
+    peel run as ⟨out, step⟩
+    obtain ⟨o, sc⟩ := out
+    peel run as ⟨i, _ignored⟩
+    cases Result.ok_injective run
+    exact scope_many_strs step
+
+private theorem substLevelStrs {t : term.Terms} {l : U32} {ps us : Slice U32}
+    {out : U32 × term.Terms} (call : term.Terms.subst_level t l ps us = .ok out) :
+    out.2.scope.strs = t.scope.strs := by
+  unfold term.Terms.subst_level at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  rfl
+
+private theorem substLevelArgsStrs {t : term.Terms} {ls ps us : Slice U32}
+    {out : expr_ast.universe_args.UniverseArgs × term.Terms}
+    (call : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok out) :
+    out.2.scope.strs = t.scope.strs := by
+  have work : ∀ it t acc (out : term.Terms × alloc.vec.Vec U32),
+      term.Terms.instantiate_levels.subst_levels_loop ps us it t acc = .ok out →
+        out.1.scope.strs = t.scope.strs := by
+    partial_induct term.Terms.instantiate_levels.subst_levels_loop
+    intro loop ih it t acc out call
+    obtain ⟨⟨item, it'⟩, _, call⟩ := bind_eq_ok call
+    cases item with
+    | none => cases Result.ok_injective call; rfl
+    | some l =>
+      obtain ⟨⟨idx, mid⟩, made, call⟩ := bind_eq_ok call
+      obtain ⟨acc', _, call⟩ := bind_eq_ok call
+      exact (ih it' mid acc' out call).trans (substLevelStrs made)
+  unfold term.Terms.instantiate_levels.subst_levels at call
+  obtain ⟨it, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, copied, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact work _ _ _ _ copied
+private theorem instantiateGoStrs (ps us : Slice U32) :
+    ∀ t e cache (out : U32 × term.Terms × InstMap),
+      term.Terms.instantiate_levels.go t e ps us cache = .ok out →
+        out.2.1.scope.strs = t.scope.strs := by
+  partial_induct term.Terms.instantiate_levels.go
+  intro loop ih t e cache out call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨cached, _, call⟩ := bind_eq_ok call
+    cases cached with
+    | some found => cases Result.ok_injective call; rfl
+    | none =>
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨view, _, call⟩ := bind_eq_ok call
+      obtain ⟨step, inspect, call⟩ := bind_eq_ok call
+      cases step with
+      | inr reused =>
+        have same : reused.2.1 = t := by
+          cases view with
+          | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
+            unwind inspect
+            all_goals cases Result.ok_injective inspect
+          | _ => cases Result.ok_injective inspect; rfl
+        cases Result.ok_injective call
+        rw [same]
+      | inl built =>
+        obtain ⟨mid, scratch, node⟩ := built
+        have update : mid.scope.strs = t.scope.strs ∧ ∀ str, node ≠ .Str str := by
+          cases view with
+          | «Sort» l =>
+            obtain ⟨⟨_, _⟩, subst, inspect⟩ := bind_eq_ok inspect
+            cases Result.ok_injective inspect
+            exact ⟨substLevelStrs subst, by intro str eq; cases eq⟩
+          | Const c empty =>
+            obtain ⟨⟨_, _⟩, levels, inspect⟩ := bind_eq_ok inspect
+            cases Result.ok_injective inspect
+            refine ⟨?_, by intro str eq; cases eq⟩
+            split at levels
+            · obtain ⟨_, _, levels⟩ := bind_eq_ok levels
+              cases Result.ok_injective levels
+              rfl
+            · iterate 3 obtain ⟨_, _, levels⟩ := bind_eq_ok levels
+              obtain ⟨⟨_, _⟩, subst, levels⟩ := bind_eq_ok levels
+              cases Result.ok_injective levels
+              exact substLevelArgsStrs subst
+          | App a b | Lam a b | Pi a b =>
+            obtain ⟨⟨_, _, _⟩, left, inspect⟩ := bind_eq_ok inspect
+            obtain ⟨⟨_, _, _⟩, right, inspect⟩ := bind_eq_ok inspect
+            cases Result.ok_injective inspect
+            exact ⟨(ih _ _ _ _ right).trans (ih _ _ _ _ left), by intro str eq; cases eq⟩
+          | Let a b c =>
+            obtain ⟨⟨_, _, _⟩, type, inspect⟩ := bind_eq_ok inspect
+            obtain ⟨⟨_, _, _⟩, value, inspect⟩ := bind_eq_ok inspect
+            obtain ⟨⟨_, _, _⟩, body, inspect⟩ := bind_eq_ok inspect
+            cases Result.ok_injective inspect
+            exact ⟨(ih _ _ _ _ body).trans ((ih _ _ _ _ value).trans (ih _ _ _ _ type)),
+              by intro str eq; cases eq⟩
+          | Proj n i a =>
+            obtain ⟨⟨_, _, _⟩, child, inspect⟩ := bind_eq_ok inspect
+            cases Result.ok_injective inspect
+            exact ⟨ih _ _ _ _ child, by intro str eq; cases eq⟩
+          | _ => cases Result.ok_injective inspect
+        iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        split at call
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact update.1
+        · obtain ⟨⟨_, _⟩, made, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact (termsNodeNonstr update.2 made).trans update.1
+  · cases Result.ok_injective call; rfl
+
+private theorem terms_instantiate_levels_strs {t t' : term.Terms} {e r : U32} {ps us : Slice U32}
+    (call : term.Terms.instantiate_levels t e ps us = .ok (r, t')) :
+    t'.scope.strs = t.scope.strs := by
+  unfold term.Terms.instantiate_levels at call
+  unwind call
+  all_goals
+    cases Result.ok_injective call
+    first | rfl | exact instantiateGoStrs ps us _ _ _ _ (by assumption)
+
+private theorem exactTermBasesOfGrowth {before after : term.Terms}
+    (growth : TermArenaGrowth before after) (levelMap : MapKeep before after) :
+    Layered.Session.TermsBackingKept before after :=
+  ⟨congrArg (·.flat) growth.scope.packed.base, congrArg (·.flat) growth.scope.extra.base,
+    congrArg (·.flat) growth.scope.level_args.base, congrArg (·.flat) growth.scope.wide_masks.base,
+    congrArg (·.flat) growth.scope.nats.base, congrArg (·.flat) growth.scope.strs.base,
+    congrArg (·.base.flat) growth.scope.freeBounds, congrArg (·.flat) growth.levels.base, levelMap⟩
+
+private theorem termLevelExactMap {t t' : term.Terms} {node : level_ast.Univ} {l : U32}
+    (call : term.Terms.level t node = .ok (l, t')) :
+    MapKeep t t' := by
+  unfold term.Terms.level at call
+  obtain ⟨⟨_, _⟩, made, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact universes_level_flat arcGetMutLaw made
+
+private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsBackingKept where
+  sameStores := by
+    intro a b scope levels
+    simp [Layered.Session.TermsBackingKept, scope, levels]
+  trans := Layered.Session.TermsBackingKept.trans
+  node := fun run => exactTermBasesOfGrowth (term_node_arena_growth run)
+    (congrArg (fun u : term.Universes => u.map.base.flat) (terms_node_scope run).u)
+  level := fun run => exactTermBasesOfGrowth (term_level_arena_growth run) (termLevelExactMap run)
+  instantiate := fun run =>
+    exactTermBasesOfGrowth (terms_instantiate_levels_growth run) (instantiate_levels_mapKeep arcGetMutLaw run)
+  substMany := by
+    intro _ _ _ _ _ run
+    obtain ⟨packed, extra, args, masks, nats, strs, bounds, u⟩ := terms_subst_many_bases run
+    exact ⟨congrArg (·.flat) packed, congrArg (·.flat) extra, congrArg (·.flat) args,
+      congrArg (·.flat) masks, congrArg (·.flat) nats, congrArg (·.flat) strs,
+      congrArg (·.flat) bounds, congrArg (fun u : term.Universes => u.levels.base.flat) u, congrArg (fun u : term.Universes => u.map.base.flat) u⟩
+
+private theorem checkerUtf8Frame : CheckerTermFrame (fun a b => StrsUtf8 a → StrsUtf8 b) where
+  sameStores := by intro a b scope _; unfold StrsUtf8; rw [scope]; exact id
+  trans := fun ab bc => bc ∘ ab
+  node := fun run => termsNodeKeepsUtf8 run
+  level := by
+    intro a node out run
+    have same := (terms_level_backing run).1
+    unfold StrsUtf8
+    rw [same]
+    exact id
+  instantiate := by
+    intro a b e r ps us run
+    unfold StrsUtf8
+    rw [terms_instantiate_levels_strs run]
+    exact id
+  substMany := by
+    intro a b e r ps run
+    unfold StrsUtf8
+    rw [terms_subst_many_strs run]
+    exact id
+
+/-- Checking computation rules preserves exact term bases and validity of all string cells. -/
+theorem recursorRulesPackedBacking {ck : check.Checker} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : inductive.recursor_rules_preserve_types ck d = .ok out) :
+    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+  ⟨recursorRulesPreserveTypesFrame checkerPackedBases call,
+    recursorRulesPreserveTypesFrame checkerUtf8Frame call⟩
 
 end Layered.Stateful
