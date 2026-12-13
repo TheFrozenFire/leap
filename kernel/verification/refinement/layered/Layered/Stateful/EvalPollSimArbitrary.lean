@@ -25,8 +25,7 @@ def L014TEUCSpec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Enviro
     L014InTEUC t₀ env₀ ctx₀ i x → L014OutTEUC t₀ env₀ ctx₀ i w)
 
 /-- M6 step 4(a): every member of `L014_0` keeps its `TEUCFrame` on any legal cursor in every native mode, through
-on-demand workers, the `Whnf`, `Infer` and `DefEq` queries and pending verdict requests. The proof is the induction
-of `l014_rec_uncond` over `Body.mutual_spec` with the mode clauses removed. -/
+on-demand workers, the `Whnf`, `Infer` and `DefEq` queries and pending verdict requests. -/
 theorem l014_teuc_uncond (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀)
     (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature)
