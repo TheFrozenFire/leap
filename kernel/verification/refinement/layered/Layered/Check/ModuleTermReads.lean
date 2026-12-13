@@ -693,14 +693,6 @@ theorem LevelRowReads.decl_frame {imported input reader rows levels out tail res
   | nil => exact ⟨.refl _, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
-theorem TermRowsRead.views_eq {imports input reader rows needs literals records
-    out tail outRows outNeeds outLiterals}
-    (run : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals) :
-    out.views = input.views := by
-  induction run with
-  | nil => rfl
-  | cons _ _ _ _ _ _ _ ih => exact ih
-
 theorem TermRowsRead.decl_frame {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
     (run : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals) :

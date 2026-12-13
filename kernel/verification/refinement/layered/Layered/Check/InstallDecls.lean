@@ -535,24 +535,15 @@ theorem map_err_ok_inv {T E F O : Type} {inst : core.ops.function.FnOnce O E F} 
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
 
-theorem spellingRow_insert {a b : env.Environment} {rows : U32 → Option env.Decl} {d x : env.Decl}
-    {n : U32} {text : Str} {nm : Lean.Name}
-    (hrows : EnvRows a rows) (call : Kernel.env.Environment.insert a d = Result.ok (.Ok (), b))
-    (lookup : nameGet a text = .ok (some n)) (denotes : NameKeyDenotes (arenaCell a.name_keys) n nm)
-    (row : lookupDeclInMap a.decls n = .ok (some x)) :
-    nameGet b text = .ok (some n) ∧ NameKeyDenotes (arenaCell b.name_keys) n nm ∧
-      lookupDeclInMap b.decls n = .ok (some x) := by
-  obtain ⟨fresh, env', _, names, keys, _⟩ := env_insert_rows hrows call
-  have found := Result.ok_injective ((hrows.map n).symm.trans row)
-  have different : n ≠ d.name := by rintro rfl; rw [fresh] at found; cases found
-  exact ⟨by simpa only [nameGet, names] using lookup, keys ▸ denotes, by
-    rw [env'.map, Function.update_of_ne different, found]⟩
-
 theorem spelled_insert {a b : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl} {nm : Lean.Name}
     (hrows : EnvRows a rows) (call : Kernel.env.Environment.insert a d = Result.ok (.Ok (), b)) (sp : Spelled a nm) :
     Spelled b nm := by
   obtain ⟨n, x, lookup, denotes, row⟩ := sp
-  exact ⟨n, x, spellingRow_insert hrows call lookup denotes row⟩
+  obtain ⟨fresh, env', _, names, keys, _⟩ := env_insert_rows hrows call
+  have found := Result.ok_injective ((hrows.map n).symm.trans row)
+  have different : n ≠ d.name := by rintro rfl; rw [fresh] at found; cases found
+  exact ⟨n, x, by simpa only [nameGet, names] using lookup, keys ▸ denotes, by
+    rw [env'.map, Function.update_of_ne different, found]⟩
 
 /-- Inserting a fresh plain row keeps the declarations closed when the row's constants are declared, or are the row
 itself, and its literals are spelled. -/

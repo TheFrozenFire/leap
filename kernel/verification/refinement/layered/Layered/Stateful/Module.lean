@@ -7913,11 +7913,6 @@ theorem cachedContextOK_clear_dependencies {inp out : parse.Input}
   obtain ⟨v, rfl, _⟩ := clear_dependencies_fields hcl
   exact h
 
-/-- An entered view's nontrivial local selections have installed copy routes. -/
-def SelectedCopyRoutes (s : parse.Input) : Prop :=
-  ∀ disp actual, lookupModU32 s.views.«local» disp = .ok (some actual) → actual ≠ disp →
-    lookupModU32 s.views.copy_of actual = .ok (some disp)
-
 theorem enter_module_view_ok_repM
     {s s1 s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx curOrd : U32} {modName : Str} {modStr : String}
@@ -7970,7 +7965,7 @@ theorem enter_module_view_ok_repM
       (∀ maskPairs : List (Model.ModIdx × Model.Name),
         List.Forall₂ (DenotesPartialAxiom s) partialAxioms.val maskPairs →
         k'.masked = Model.maskOf k maskPairs) ∧
-      RepM s' k' g' ctr ∧ SelectedCopyRoutes s' := by
+      RepM s' k' g' ctr := by
   classical
   have hkViewNone : k.view = none := hrep.views.viewMatch.1.mp hcurNone
   have hkMaskedEmpty : k.masked = [] := by
@@ -9831,23 +9826,11 @@ theorem enter_module_view_ok_repM
       (fun p => decide (p.1 = modIdx))).map Prod.snd) = Result.ok (some curOrd)
     rw [find_eq_fmLook, fmLook_put]
     simp
-  have selectedRoutes : SelectedCopyRoutes s' := by
-    intro disp actual read different
-    rw [hs'Views] at read ⊢
-    obtain ⟨cs, bucket, member, _⟩ := hmv2LocInv disp actual read
-    rw [hmv1Eq] at bucket
-    dsimp only at bucket
-    rw [hmvCop] at bucket
-    obtain ⟨_, same | copy⟩ := hrep.views.displayRouting.2.2.2 disp cs bucket actual member
-    · exact (different same).elim
-    · dsimp only
-      rw [hmv2Rest.2.2.2.2.2.2.2.2.2.1, hmvCopOf]
-      exact copy
   refine ⟨hextF, hextB, hmodArtNone, hnameFreshModel, himpInstalled,
     fun maskPairs hfp => (hmaskProps maskPairs hfp).1,
     k', g', by rw [hcurViews]; rfl, ⟨curOrd, hcurViews, hmodLocalSelf⟩, rfl, rfl, rfl, rfl, rfl, hrep.notFailed.2,
     ⟨vModel, rfl, rfl, fun o => by simp [vModel, importsList], rfl⟩,
-    fun maskPairs hfp => (hmaskProps maskPairs hfp).2, hrep', selectedRoutes⟩
+    fun maskPairs hfp => (hmaskProps maskPairs hfp).2, hrep'⟩
 
 theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
@@ -9883,7 +9866,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
         (∀ maskPairs : List (Model.ModIdx × Model.Name),
           List.Forall₂ (DenotesPartialAxiom s) partialAxioms.val maskPairs →
           k'.masked = Model.maskOf k maskPairs) ∧
-        RepM s' k' g' ctr ∧ SelectedCopyRoutes s') ∧
+        RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   unfold parse.views.Input.enter_module_view at hcall
   cases htx : core.option.Option.is_none s.transaction with
@@ -10067,10 +10050,10 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                   core.option.Option.is_some o1 = o1'.isSome := by
                 intro o1' ho1'
                 cases Result.ok_injective (ho1.symm.trans ho1'); rfl
-              obtain ⟨hf, hb, hartN, hnmF, himpI, hvm, k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep', selectedRoutes⟩ :=
+              obtain ⟨hf, hb, hartN, hnmF, himpI, hvm, k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep'⟩ :=
                 enter_module_view_ok_repM hrep hinv hstr hnatGuard htxSome hcurNone hjobsEmpty hadd hspa hsel hdir hregId hrc hcl
               exact ⟨hf, hb, fun _ => ⟨htxSome, hcurNone, hartN, hnmF, himpI, hvm,
-                k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep', selectedRoutes⟩,
+                k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep'⟩,
                 fun _ herr => by rw [hrEq] at herr; cases herr⟩
             | Err errSel =>
               -- Error rollback branch!
@@ -10160,8 +10143,8 @@ theorem enter_module_view_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepG
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   obtain ⟨hf, hb, hok, herr⟩ := enter_module_view_sim_strong hrep hinv hstr hcall
   refine ⟨hf, hb, fun h => ?_, herr⟩
-  obtain ⟨_, _, _, _, _, _, k', g', hcur, _, he, ha, hn, hr, hm, hf, hv, hmk, rep, _⟩ := hok h
-  exact ⟨k', g', hcur, he, ha, hn, hr, hm, hf, hv, hmk, rep⟩
+  obtain ⟨_, _, _, _, _, _, k', g', hcur, _, rest⟩ := hok h
+  exact ⟨k', g', hcur, rest⟩
 
 theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {v1 v' : Model.View}
@@ -10555,7 +10538,7 @@ theorem enter_root_view_sim_impl {blake3 : List UInt8 → Model.Digest}
         | Ok _ =>
           obtain ⟨rfl, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective hcall)
           obtain ⟨htxSome, hcurNone, hmodArtNone, hnameFreshModel, himpInstalled, hvalidMaskFn,
-            k1, g', _, hlocalMod1, hk1E, hk1A, hk1N, hk1R, hk1M, hk1F, ⟨v1, hk1V, hv1M, hv1C, _⟩, hk1MaskFn, hrep1, _⟩ :=
+            k1, g', _, hlocalMod1, hk1E, hk1A, hk1N, hk1R, hk1M, hk1F, ⟨v1, hk1V, hv1M, hv1C, _⟩, hk1MaskFn, hrep1⟩ :=
             hok1 rfl
           have hforAx : List.Forall₂ (DenotesPartialAxiom s) partialAxioms.val axioms := by
             rw [List.forall₂_iff_get]
@@ -18023,7 +18006,7 @@ private theorem register_installed_singleton_trace {before out : parse.Input}
 
 
 /-- Registration in either kind of active module writes the owner for the exact key. -/
-theorem register_active_owner_insert {before after : parse.views.ModuleViews}
+private theorem register_active_owner_insert {before after : parse.views.ModuleViews}
     {env : env.Environment} {key display ord : U32} {changed : Bool}
     (active : before.current = some ord)
     (call : before.register key display env = .ok (changed, after)) :
@@ -18190,7 +18173,7 @@ theorem register_copy_lookup {before after : parse.views.ModuleViews}
   · rw [view_map_written_lookup wrote h]
     by_cases atKey : h = key <;> simp only [atKey, ite_eq_left different, true_and, false_and, ↓reduceIte]
 
-theorem register_local_lookup {before after : parse.views.ModuleViews}
+private theorem register_local_lookup {before after : parse.views.ModuleViews}
     {ev : env.Environment} {key display cur : U32} {changed : Bool}
     (active : before.current = some cur) (call : before.register key display ev = .ok (changed, after)) :
     after.«local».flat = before.«local».flat ∧
@@ -20109,7 +20092,7 @@ private theorem register_keeps_eq_local {s before : parse.Input} {after : parse.
       · exact .inr (.inl eqDisplay)
   exact (register_view_local_kept wrote preserve).trans (congrArg (fun mv : parse.views.ModuleViews => lookupModU32 mv.«local» disp) views)
 
-theorem visible_constant_reads_local {s : parse.Input} {key : U32} {r : Option U32}
+private theorem visible_constant_reads_local {s : parse.Input} {key : U32} {r : Option U32}
     (flat : s.views.«local».flat = none) (read : lookupModU32 s.views.«local» key = .ok r) :
     parse.views.Input.visible_constant s key = .ok (r.getD key) := by
   unfold parse.views.Input.visible_constant
