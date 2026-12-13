@@ -16096,7 +16096,7 @@ private theorem front_gadget_names {s cur : parse.Input} {k : Model.K} {g : RepG
     refine ⟨fixed, ?_⟩
     rw [inductive.Gadgets.find.eq_def, hu0, bind_ok, hu1, bind_ok, hb0, bind_ok, hb1, bind_ok]
   obtain ⟨hU, hB⟩ :=
-    gadgets_find_ok phys.envRows phys.terms.store.terms.store phys.terms.levels.mem read
+    gadgets_find_ok phys.envRows read
   have transfer (binary : Bool) :
       ∀ keys : List U32, (∀ key ∈ keys, GadgetOK cur.t g.rows binary key) →
         ∃ names, List.Forall₂ (DenotesName cur) keys names ∧
