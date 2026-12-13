@@ -5455,18 +5455,15 @@ private theorem recursorCheckerPhys {rows : U32 → Option env.Decl} {s : parse.
     EnginePhysOK rows ck.en :=
   checker_with_safety_phys phys.terms phys.termNames phys.envRows phys.envNames phys.keys ctx store paramsIn call
 
-/-- S6.8c `check_recursor_rules`: stages `checks` via `stage_store` (`inductive.rs:1986`) and
-runs `recursor_rules_preserve_types_phys_frame` on one recursor, preserving `RepPhysFailed`,
-`ArenasExtend`, `StorePhysOK`, and (when `HolderOK` holds on `checks` and `s.base_verdicts`)
-`HolderOK` on `checks'`. -/
+/-- S6.8c: checking one recursor preserves the common store core and packed backing through both verdicts. -/
 theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hctx : ContextNamesIn s.context s.env.names)
+    (hp : RepStoreCore s rows) (hctx : ContextNamesIn s.context s.env.names)
     (hd : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_recursor_rules s checks d = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -5493,7 +5490,7 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
   have storePhys : StorePhysOK store s.t.scope s.env.names := by
     rw [storeShape]
     exact ⟨⟨selectedPhys.termsIn.1, selectedPhys.termsIn.2⟩, ⟨selectedPhys.names.lvlNames, selectedPhys.names.valNames⟩⟩
-  have checkerPhys := recursorCheckerPhys hp.storeCore hctx storePhys hd.2.2.1 openChecker
+  have checkerPhys := recursorCheckerPhys hp hctx storePhys hd.2.2.1 openChecker
   obtain ⟨sameTerms, sameEnv, -⟩ := checker_with_safety_fields openChecker
   have envHandles : EnvHandlesIn ck.en.t rows := sameTerms.symm ▸ hp.envHandles
   have codeIn : DeclHandlesIn ck.en.t d ∧ DeclNamesIn (arenaLen ck.en.env.names) d := by
@@ -5503,22 +5500,16 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
   have pre : TermsPrefix s.t finish.en.t := sameTerms ▸ extended
   have backing : TermsBackingKept s.t finish.en.t := sameTerms ▸ recursorRulesPreserveTypesBacking checked
   let out : parse.Input := { s with t := finish.en.t }
-  have envBacking : EnvBackingKept s.env out.env :=
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have fresh : out.t.scope.hints.packed = none ∧ out.t.scope.base_len = 0#usize := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, base, _, _, _, _⟩ := backing
-    exact ⟨packed.trans hp.freshBase.1, base.trans hp.freshBase.2⟩
-  have hphys : RepPhysFailed out rows := by
-    refine ⟨hp.envRows, hp.keys, finalPhys.terms.terms, finalEnv ▸ finalPhys.names.tNames,
-      hp.envNames, ?_, hp.quotValid, InputUnpacked.of_backing hp.unpacked envBacking backing, fresh,
-      hp.compactNone, Unleased.of_backing hp.unleased envBacking backing, hp.depsTail, backing.hintBasesUnpacked hp.hintBasesUnpacked⟩
-    exact envHandlesIn_mono_terms hp.terms.store.terms.store finalPhys.terms.terms.store.terms.store
-      hp.terms.levels.mem finalPhys.terms.terms.levels.mem hp.envHandles pre
-  have grow := arenasExtend_of_prefix_wf hp hphys pre
-    (show NamesPrefix s.env out.env from NamesPrefix.refl _)
+  obtain ⟨bases, strings⟩ : Layered.Session.TermsBackingKept s.t finish.en.t ∧
+      (StrsUtf8 s.t → StrsUtf8 finish.en.t) :=
+    sameTerms ▸ recursorRulesPackedBacking checked
+  have hphys : RepStoreCore out rows :=
+    hp.of_terms_growth finalPhys.terms.terms (finalEnv ▸ finalPhys.names.tNames) pre backing bases.2.2.2.2.2.2.2.2
+  have grow := arenasExtend_terms_of_prefix hp.terms finalPhys.terms.terms pre
+  have packed := BlockPackedFrame.of_terms_growth hp finalPhys.terms.terms pre backing bases strings
   have st : StorePhysOK finish.en.s out.t.scope out.env.names :=
     ⟨finalPhys.terms.storeTerms, finalEnv ▸ finalPhys.names.storeNames⟩
-  refine ⟨grow, rfl, hphys, st, ?_⟩
+  refine ⟨grow, rfl, hphys, packed, st, ?_⟩
   intro hold base
   exact HolderOK.of_provenance hold base provenance grow.2.2.1 grow.2.2.2.1
     (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
@@ -5526,10 +5517,10 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
 private theorem computationRulesLoopPhys (rows : U32 → Option env.Decl) :
     ∀ (it : core.slice.iter.Iter env.Decl) (s : parse.Input) (checks : nbe.Store) out,
       inductive.check_computation_rules_loop it s checks = .ok out →
-      RepPhysFailed s rows → ContextNamesIn s.context s.env.names →
+      RepStoreCore s rows → ContextNamesIn s.context s.env.names →
       (∀ d ∈ sliceRest it, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d) →
       StorePhysOK checks s.t.scope s.env.names →
-      ArenasExtend s out.2.1 ∧ out.2.1.env = s.env ∧ RepPhysFailed out.2.1 rows ∧
+      ArenasExtend s out.2.1 ∧ out.2.1.env = s.env ∧ RepStoreCore out.2.1 rows ∧ BlockPackedFrame s out.2.1 ∧
         StorePhysOK out.2.2 out.2.1.t.scope out.2.1.env.names ∧
         (HolderOK s.t s.env checks.verdict_known checks.native →
           HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -5541,16 +5532,16 @@ private theorem computationRulesLoopPhys (rows : U32 → Option env.Decl) :
   cases item with
   | none =>
     cases Result.ok_injective call
-    exact ⟨ArenasExtend.refl _, rfl, phys, store, fun hold _ => hold⟩
+    exact ⟨ArenasExtend.refl _, rfl, phys, BlockPackedFrame.refl _, store, fun hold _ => hold⟩
   | some d =>
     have mem : d ∈ sliceRest it := List.mem_of_mem_head? head.symm
     obtain ⟨⟨answer, mid, middleStore⟩, checked, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨grow, sameEnv, midPhys, midStore, midHolder⟩ :=
+    obtain ⟨grow, sameEnv, midPhys, midFrame, midStore, midHolder⟩ :=
       check_recursor_rules_phys_frame phys ctx (decls d mem) store checked
     cases answer with
     | Err err =>
       cases Result.ok_injective call
-      exact ⟨grow, sameEnv, midPhys, midStore, midHolder⟩
+      exact ⟨grow, sameEnv, midPhys, midFrame, midStore, midHolder⟩
     | Ok value =>
       have tailDecls : ∀ d ∈ sliceRest it',
           DeclHandlesIn mid.t d ∧ DeclNamesIn (arenaLen mid.env.names) d := by
@@ -5560,10 +5551,10 @@ private theorem computationRulesLoopPhys (rows : U32 → Option env.Decl) :
       have ctxMid : ContextNamesIn mid.context mid.env.names := by
         rw [check_recursor_rules_frame checked]
         exact ctx
-      obtain ⟨finalGrow, finalEnv, finalPhys, finalStore, finalHolder⟩ :=
+      obtain ⟨finalGrow, finalEnv, finalPhys, finalFrame, finalStore, finalHolder⟩ :=
         ih it' mid middleStore out call midPhys ctxMid tailDecls midStore
       have baseEq : mid.base_verdicts = s.base_verdicts := by rw [check_recursor_rules_frame checked]
-      refine ⟨Layered.Sim.ArenasExtend.trans grow finalGrow, finalEnv.trans sameEnv, finalPhys, finalStore, ?_⟩
+      refine ⟨Layered.Sim.ArenasExtend.trans grow finalGrow, finalEnv.trans sameEnv, finalPhys, midFrame.trans finalFrame, finalStore, ?_⟩
       intro hold base
       apply finalHolder (midHolder hold base)
       rw [sameEnv, baseEq]
@@ -5571,16 +5562,16 @@ private theorem computationRulesLoopPhys (rows : U32 → Option env.Decl) :
         (rowsKept_refl _)
 
 /-- S6.8 `check_computation_rules`: iterates `check_recursor_rules_phys_frame` across every
-recursor in `recs`, preserving `RepPhysFailed`, `ArenasExtend`, `StorePhysOK`, and `HolderOK`. -/
+recursor in `recs`, preserving `RepStoreCore`, `ArenasExtend`, `StorePhysOK`, and `HolderOK`. -/
 theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hctx : ContextNamesIn s.context s.env.names)
+    (hp : RepStoreCore s rows) (hctx : ContextNamesIn s.context s.env.names)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_computation_rules s checks recs = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
-    RepPhysFailed s' rows ∧
+    RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -7218,6 +7209,7 @@ theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   exact nestedReplaceUncachedNeutral nst s e (r, nst', s') rows hcall hp hnst he
 
+open Leap.Refinement.Fixpoint (bind_eq_ok) in
 /-- N1.3 `Nested.replace_ctors` (non-template `local_names = none`): top-down discovery loop
 (`ReplaceQueueAt`) replacing nested container applications with auxiliary formers and never
 rewriting `Node.Proj` owners (`no_priv_in_proj_owner`). -/
@@ -7227,7 +7219,70 @@ theorem nested_replace_ctors_sim {nst nst' : inductive.Nested} {s s' : parse.Inp
     (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' := by
-  sorry
+  have work : ∀ st input idx (out : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
+      inductive.Nested × parse.Input),
+      inductive.Nested.replace_ctors_loop st input idx = .ok out →
+      RepStoreCore input rows → NestedWF st input →
+      ArenasExtend input out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame input out.2.2 ∧
+        NestedWF out.2.1 out.2.2 := by
+    partial_induct inductive.Nested.replace_ctors_loop
+    intro loop ih st input idx out run phys wf
+    dsimp only at run
+    split at run
+    · obtain ⟨ctor, index, run⟩ := bind_eq_ok run
+      obtain ⟨copied, clone, run⟩ := bind_eq_ok run
+      have ctorEq := cloneCtorEq clone
+      subst copied
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
+      · have member : ctor ∈ st.ctors.val :=
+          List.mem_of_getElem? (Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at index))
+        obtain ⟨⟨applied, sin⟩, instantiate, run⟩ := bind_eq_ok run
+        obtain ⟨grow1, core1, frame1, appliedIn⟩ := nested_instantiate_params_core phys
+          (wf.terms.ctors ctor member).1 (by simpa only [vec_deref_val] using wf.terms.params) instantiate
+        have wf1 := wf.of_core_growth phys core1 grow1
+        cases applied with
+        | Err _ =>
+          cases Result.ok_injective run
+          exact ⟨grow1, core1, frame1, wf1⟩
+        | Ok applied =>
+          obtain ⟨⟨replaced, mid, sin'⟩, replace, run⟩ := bind_eq_ok run
+          unfold inductive.Nested.replace at replace
+          obtain ⟨grow2, core2, frame2, wf2, replacedIn⟩ := nested_replace_cache_step
+            nestedReplaceUncachedNeutral _ _ _ _ _ replace core1 wf1 (appliedIn applied rfl)
+          have grow12 := grow1.trans grow2
+          have frame12 := frame1.trans frame2
+          cases replaced with
+          | Err _ =>
+            cases Result.ok_injective run
+            exact ⟨grow12, core2, frame12, wf2⟩
+          | Ok replaced =>
+            obtain ⟨⟨bound, sout⟩, bindRun, run⟩ := bind_eq_ok run
+            obtain ⟨core3, grow3, frame3, boundIn⟩ :=
+              nested_bind_packed_frame core2 wf2.terms (replacedIn replaced rfl) bindRun
+            have wf3 := wf2.of_core_growth core2 core3 grow3
+            obtain ⟨⟨c, back⟩, write, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            have cIn := List.mem_of_getElem? (Layered.Nbe.vec_index_mut_val write).1
+            let updated := { c with d := { c.d with ty := bound } }
+            have replacedWF : NestedWF { mid with ctors := back updated } sout := by
+              refine { wf3 with terms := { wf3.terms with ctors := ?_ }, ctors := ?_ }
+              · intro c' mem
+                rcases Layered.Nbe.vec_index_mut_mem write updated c' mem with rfl | old
+                · exact ⟨boundIn, (wf3.terms.ctors c cIn).2⟩
+                · exact wf3.terms.ctors c' old
+              · intro c' mem
+                rcases Layered.Nbe.vec_index_mut_mem write updated c' mem with rfl | old
+                · exact wf3.ctors c cIn
+                · exact wf3.ctors c' old
+            obtain ⟨grow, phys', kept, good⟩ := ih _ _ _ _ run core3 replacedWF
+            exact ⟨(grow12.trans grow3).trans grow, phys', (frame12.trans frame3).trans kept, good⟩
+    · cases Result.ok_injective run
+      exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
+  exact work _ _ _ _ hcall hp hnst
 
 /-- N2.1 `Nested.group_order`: read-only Kahn topological sort over ordinary nested groups,
 refusing own-prefix parameter applications and inter-group cycles (`GroupOrderOK`). -/
@@ -11614,10 +11669,11 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                                 have track11 : CacheTracked input11 := track10.congr env11
                                   (by rw [shape11]) (by rw [shape11]) (by rw [shape11])
                                 have ctx11 := cached_context_names_in track11.cached phys11.envRows phys11.keys.tables track11.total track11.route
-                                obtain ⟨grow12, env12, phys12, store12OK, _⟩ :=
-                                  check_computation_rules_phys_frame phys11 ctx11
+                                obtain ⟨grow12, env12, corePhys12, frame12, store12OK, _⟩ :=
+                                  check_computation_rules_phys_frame phys11.storeCore ctx11
                                     (fun d hd => ⟨(bounds input11 phys11 grow411 d hd).2.1,
                                       (bounds input11 phys11 grow411 d hd).1⟩) store11OK checkRules
+                                have phys12 := phys11.of_core_frame corePhys12 frame12
                                 have shape12 := check_computation_rules_frame checkRules
                                 have core12 := core11.of_terms_growth phys12 env12 shape12 grow12
                                 have growTo12 := growTo11.trans grow12
@@ -15393,11 +15449,12 @@ private theorem block_flat_generate_arenas {s₁ cur out : parse.Input} {k : Mod
   have declaredStore : StorePhysOK ck'.en.s declared.t.scope declared.env.names := by
     rw [termsDeclared, namesDeclared]
     exact ⟨finish.terms.storeTerms, finalEnv ▸ finish.names.storeNames⟩
-  obtain ⟨growChecked, _, checkedPhys, _, _⟩ :=
-    check_computation_rules_phys_frame declaredPhys declaredCtx (by
+  obtain ⟨growChecked, _, checkedCore, checkedFrame, _, _⟩ :=
+    check_computation_rules_phys_frame declaredPhys.storeCore declaredCtx (by
       intro row mem
       rw [termsDeclared, namesDeclared]
       exact ⟨(bounds row mem).2.1, (bounds row mem).1⟩) declaredStore hcheck
+  have checkedPhys := declaredPhys.of_core_frame checkedCore checkedFrame
   have grow := growDeclared.trans growChecked
   have termLenLe := arenaLen_le_of_extends builtPhys.terms.store.terms.store.packed
     checkedPhys.terms.store.terms.store.packed grow.2.2.1.packed
