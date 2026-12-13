@@ -4,6 +4,7 @@ import Layered.Stateful.WorkerTypedP
 import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.EvalPollSim
+import Layered.Stateful.WorkerPhysWiringP
 import Layered.Check.NativeVerdicts
 import Layered.Check.VerifierNatRows
 import Layered.Check.WorkerRetry
@@ -2067,50 +2068,15 @@ private theorem workerEngine_new_phys_fields
       exact ⟨rfl, rfl⟩
   exact ⟨hs3.1.trans hs2.1, hs3.2.trans hs2.2, rfl, rfl⟩
 
-/-- Per-attempt physical, names, store, strings, and error postcondition across `check.check_typed`,
-narrowed to the actual seeded, configured worker engine (`EvalTransferWF`, `EngineTermsPhysOK`,
-interner-free worker names, `OuterOK`, `Inv`, `failure = none`, and declaration handle bounds),
-matching HostRef's step-4 pre-verdict frames plus `diagnostic_verdict_phys_frameP` and
-`error_attach_phys_frameP`. -/
-private def CheckTypedPhysStep (o : Option InputId) (rows : U32 → Option env.Decl)
-    (ev : env.Environment) (ctx : synthetic.Context)
-    (d : env.Decl) (value : Option U32) (isThm : Bool) : Prop :=
-  ∀ {en out : nbe.Engine} {r : WorkerResult} {q rest : Cursor pureSignature},
-    EvalPollSim.EvalTransferWF en →
-    EngineTermsPhysOK en →
-    TermNamesIn en.t en.env.names →
-    StoreNamesOK en.s en.env.names →
-    EnvRows en.env rows →
-    EnvNamesIn rows (arenaLen en.env.names) →
-    FlushNameKeysOK en.env →
-    KnownNamesIn en.known en.env.names →
-    ContextNamesIn en.context en.env.names →
-    (∀ p ∈ en.params.val, p.val < arenaLen en.env.names) →
-    en.failure = none →
-    en.env = ev → en.context = ctx → ctx.live = false → en.known = ctx.known →
-    en.locals.val = [] →
-    OuterOK rows en →
-    (∃ G Δ, Inv (engineWorld en) G Δ en) →
-    d.ty.val < termLen en.t.scope → (∀ v, value = some v → v.val < termLen en.t.scope) →
-    AllReplies (LegalReply pureSessionProgram.closures o) q →
-    (let body := Twin.Body.Kernel.check.check_typed en d value isThm
-     body.eval body.entry q = .ok ((r, out), rest)) →
-    TermsPhysOK out.t ∧ TermNamesIn out.t ev.names ∧ TermsPrefix en.t out.t ∧
-    StorePhysOK out.s out.t.scope ev.names ∧
-    (TermStringsUtf8 en.t → TermStringsUtf8 out.t) ∧
-    (∀ err, r = .Err err → ErrorPhysOK err ev.names ∧
-      (TermStringsUtf8 en.t → ∀ storage, errorStorage err = some storage →
-        TermStringsUtf8 storage.terms))
-
-/-- Full native-retry loop postcondition for `check.check_declaration_loop`: given the per-attempt
-`CheckTypedPhysStep`, proves all term, name, prefix, backing, level-map, hint-index, store, checked-store,
-strings, and loop-error invariants across arbitrary native retries. -/
+/-- Full native-retry loop postcondition for `check.check_declaration_loop`: calls
+`check_typed_worker_phys_runP` directly per attempt and proves all term, name, prefix, backing,
+level-map, hint-index, store, checked-store, strings, and loop-error invariants across arbitrary
+native retries. -/
 private theorem workerDeclarationLoop_full_postP
     {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s store : nbe.Store} {decl : env.Decl} {value : Option U32}
     {isTheorem : Bool} {lim : limits.Limits} {verdict : WorkerResult}
     {o : Option InputId} {q rest : Cursor pureSignature} {rows : U32 → Option env.Decl} {G : Ghost}
-    (step : CheckTypedPhysStep o rows ev ctx decl value isTheorem)
     (dead : ctx.live = false) (phys : TermsPhysOK t) (tNames : TermNamesIn t ev.names)
     (flat : LevelMapBaseOK t) (hhint : HintIndexOK t.scope.hints t.scope ev.names)
     (storePhys : StorePhysOK s t.scope ev.names)
@@ -2144,8 +2110,7 @@ private theorem workerDeclarationLoop_full_postP
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : WorkerDeclarationArgs) qc
       (res : term.Terms × nbe.Store × WorkerResult) _ =>
-      let (t, ev, ctx, s, d, value, isThm, _) := p
-      CheckTypedPhysStep o rows ev ctx d value isThm →
+      let (t, ev, ctx, s, d, value, _isThm, _) := p
       ctx.live = false → TermsPhysOK t → TermNamesIn t ev.names →
       LevelMapBaseOK t → HintIndexOK t.scope.hints t.scope ev.names →
       StorePhysOK s t.scope ev.names →
@@ -2172,11 +2137,11 @@ private theorem workerDeclarationLoop_full_postP
           (TermStringsUtf8 t → ∀ storage, errorStorage err = some storage →
             TermStringsUtf8 storage.terms)))
     _ ?_ () _ q (out, store, verdict) rest run
-    step dead phys tNames flat hhint storePhys envOK envNames keys ctxNames paramNames
+    dead phys tNames flat hhint storePhys envOK envNames keys ctxNames paramNames
     knownRes safeNat ⟨G, storeInv, empty⟩
     key generation closed holder names dTyBound dValBound legal
   intro _ ⟨t, ev, ctx, store, d, value, isThm, lim⟩ calls ih q res rest run
-    step dead phys tNames flat hhint storePhys envOK envNames keys ctxNames paramNames
+    dead phys tNames flat hhint storePhys envOK envNames keys ctxNames paramNames
     knownRes safeNat ⟨G, storeInv, empty⟩
     key generation closed holder names dTyBound dValBound legal
   dsimp only at run dead phys tNames flat hhint storePhys envOK envNames keys ctxNames paramNames knownRes safeNat key generation closed holder names dTyBound dValBound ⊢
@@ -2267,15 +2232,30 @@ private theorem workerDeclarationLoop_full_postP
   rw [sameT] at checkedBack
   have checkedHints : HintIndexOK checked.t.scope.hints checked.t.scope ev.names :=
     HintIndexOK.of_backing_prefix hhint phys checkedPhys checkedPre checkedBack
-  obtain ⟨_, checkedNames, _, checkedStorePhys, checkedStrings, checkedErr⟩ :=
-    step startTransferWF startTermsPhys
-      (sameT.symm ▸ sameEnv.symm ▸ tNames) startStoreNames
-      (sameEnv.symm ▸ envOK.table) (sameEnv.symm ▸ envNames)
-      (sameEnv.symm ▸ keys) (knownEq.symm ▸ sameEnv.symm ▸ ctxNames.2)
-      (sameCtx.symm ▸ sameEnv.symm ▸ ctxNames) startParamsIn startFailureNone
-      sameEnv sameCtx dead knownEq noLocals
-      outerConfigured ⟨G', Δ, invConfigured⟩
+  have startWorkerNames : EvalPollSim.WorkerEngineNamesOK rows start :=
+    { tNames := sameT.symm ▸ sameEnv.symm ▸ tNames
+      storeNames := startStoreNames
+      envRows := sameEnv.symm ▸ envOK.table
+      envNames := sameEnv.symm ▸ envNames
+      keys := sameEnv.symm ▸ keys
+      known := knownEq.symm ▸ sameEnv.symm ▸ ctxNames.2
+      ctxNames := sameCtx.symm ▸ sameEnv.symm ▸ ctxNames
+      params := startParamsIn
+      failureNames := fun _ hf => by rw [startFailureNone] at hf; cases hf }
+  obtain ⟨hWPost, _, checkedStrings, checkedErrW⟩ :=
+    check_typed_worker_phys_runP (rows := rows) startTransferWF startTermsPhys
       (sameT.symm ▸ dTyBound) (fun v hv => sameT.symm ▸ dValBound v hv) legal typed
+  have checkedWorkerNames := hWPost.2.1 startWorkerNames
+  have checkedEnvEq : checked.env = ev := hWPost.1.2.2.1.trans sameEnv
+  have checkedNames : TermNamesIn checked.t ev.names := checkedEnvEq ▸ checkedWorkerNames.tNames
+  have checkedStorePhys : StorePhysOK checked.s checked.t.scope ev.names :=
+    ⟨hWPost.1.1.storeTerms, checkedEnvEq ▸ checkedWorkerNames.storeNames⟩
+  have checkedErr : ∀ err, r = .Err err → ErrorPhysOK err ev.names ∧
+      (TermStringsUtf8 start.t → ∀ storage, errorStorage err = some storage →
+        TermStringsUtf8 storage.terms) := by
+    intro err herr
+    have h := checkedErrW startWorkerNames err herr
+    exact ⟨checkedEnvEq ▸ h.1, h.2⟩
   rw [sameT] at checkedStrings checkedErr
   cases pending with
   | none =>
@@ -2314,7 +2294,7 @@ private theorem workerDeclarationLoop_full_postP
     obtain ⟨outPhys, outNames, outPre, outBack, outMap, outFlat, outHints,
       outStorePhys, outChecked, outStrings, outErr⟩ :=
       ih () _ mid res rest (MBody.evalWith_call_ok run)
-        step dead termsPhys termsNames termsFlat termsHints termsStorePhys
+        dead termsPhys termsNames termsFlat termsHints termsStorePhys
         termsEnvOK envNames keys ctxNames paramNames knownRes
         (fun t' ht' hpre' => safeNat t' ht' ((checkedPre.trans termsPre).trans hpre'))
         ⟨G₂, termsInv, checkedEmpty⟩
@@ -2383,8 +2363,6 @@ theorem check_job_phys_frameP
   obtain ⟨d, dEq, run⟩ := body_bind_lift_ok run
   change Result.ok job.decl = .ok d at dEq
   cases Result.ok_injective dEq
-  have step : CheckTypedPhysStep o g.rows ev job.context job.decl job.value job.theorem := by
-    sorry
   have declRun := run
   rw [Twin.Body.Kernel.check.check_declaration.eq_body] at run
   obtain ⟨live, liveEq, run⟩ := body_bind_lift_ok run
@@ -2403,13 +2381,13 @@ theorem check_job_phys_frameP
     fun _ _ _ env' _ auth => auth.2.natReservedOK env' knownRes.knownOK
   obtain ⟨outPhys, outNames, outPre, outBack, outMap, outFlat, outHints,
     outStorePhys, outChecked, outStrings, _⟩ :=
-    workerDeclarationLoop_full_postP step dead ht hn flat hhint selectedPhys
+    workerDeclarationLoop_full_postP dead ht hn flat hhint selectedPhys
       envOK hen hkeys hctx hjobDecl.1.2.1 knownRes safeNat inv empty selectedKey
       generation closed holder bounds hjobDecl.2 hjobVal legal check
   have errPost := check_declaration_error_postP
     (fun legalLoop loopRun => by
       obtain ⟨p1, p2, _, _, _, _, _, _, _, _, pErr⟩ :=
-        workerDeclarationLoop_full_postP step dead ht hn flat hhint selectedPhys
+        workerDeclarationLoop_full_postP dead ht hn flat hhint selectedPhys
           envOK hen hkeys hctx hjobDecl.1.2.1 knownRes safeNat inv empty selectedKey
           generation closed holder bounds hjobDecl.2 hjobVal legalLoop loopRun
       exact ⟨p1, p2, pErr⟩)
