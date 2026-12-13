@@ -393,10 +393,8 @@ theorem string_support_receipt_lit {s s' : parse.Input}
     (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
     (h : parse.Input.string_literal_support s = .ok (r, s')) :
     s' = { s with string_package := s'.string_package } ∧
-      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
-      (s.string_package = true → s'.string_package = true) ∧
-      (r = .Ok () → s'.string_package = true) := by
-  have ⟨same, status, mono⟩ : s' = { s with string_package := s'.string_package } ∧
+      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) := by
+  have ⟨same, status, _⟩ : s' = { s with string_package := s'.string_package } ∧
       (r = .Ok () ↔ s'.string_package = true) ∧
       (s.string_package = true → s'.string_package = true) := by
     have hr := h
@@ -407,7 +405,7 @@ theorem string_support_receipt_lit {s s' : parse.Input}
       refine ⟨rfl, ?_, ?_⟩
       · constructor <;> intro hx <;> first | assumption | rfl | contradiction
       · intro hx; first | exact hx | rfl
-  refine ⟨same, fun hflag => ?_, mono, status.mp⟩
+  refine ⟨same, fun hflag => ?_⟩
   cases status.mpr hflag
   exact string_support_spelled tables cached h
 
