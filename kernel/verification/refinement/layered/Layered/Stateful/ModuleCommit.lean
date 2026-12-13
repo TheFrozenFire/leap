@@ -1047,7 +1047,8 @@ private theorem views_commit_close_fields {v mv : parse.views.ModuleViews}
 
 /-! ### Section 7C: Unmasking, close-commit invariants, and `InnerCommitPostExtra` -/
 
-private def unmaskedRows (pds : List env.Decl) (rows : U32 → Option env.Decl) (h : U32) : Option env.Decl :=
+/-- Restore saved partial definitions over the live row table. -/
+def unmaskedRows (pds : List env.Decl) (rows : U32 → Option env.Decl) (h : U32) : Option env.Decl :=
   match pds.find? (fun d => decide (d.«name» = h)) with
   | some d => some d
   | none => rows h
@@ -1128,8 +1129,21 @@ private theorem declHandlesIn_of_maskedDeclOK {t : term.Terms} {ev : env.Environ
 
 private theorem restore_partial_definitions_unmask_full
     {o : Option InputId} {used rest : Cursor pureSignature}
-    {sFl sFl0 s2_0 : parse.Input} {kFl : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrepFl : RepM sFl kFl g ctr) (hinvFl : Model.KM.Inv kFl)
+    {sFl sFl0 s2_0 : parse.Input} {kFl : Model.KM} {g : RepGhost}
+    (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
+    (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
+    (caches : RepCaches sFl g) (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (localFlat : sFl.views.«local».flat = none)
+    (closures : FlatBaseOK GetKind.VecU64.kind.record sFl.views.closures)
+    (maskedNodup : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup)
+    (maskedExact : List.Forall₂
+      (fun (raw : env.Decl) (m : Model.MaskedDef) =>
+        DenotesRow sFl raw m.original ∧
+        ∃ d', g.rows raw.«name» = some d' ∧ DenotesName sFl raw.«name» m.actualName ∧
+          d'.kind = .Axiom ∧ d'.unsafe_ = true ∧ raw.ty = d'.ty)
+      sFl.views.partial_definitions.val kFl.masked)
+    (maskedDeclOK : ∀ d ∈ sFl.views.partial_definitions.val, MaskedDeclOK sFl.t sFl.env g.rows d)
+    (maskedFlags : ∀ m ∈ kFl.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false)
     (hsFl0 : sFl0 = { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } })
     (hMaskedId : ∀ d ∈ sFl.views.partial_definitions.val,
       DeclIdentityOK sFl kFl.toK.entries (fun h => if h = d.«name» then some d else none))
@@ -1165,7 +1179,7 @@ private theorem restore_partial_definitions_unmask_full
   dsimp only
   let pds := sFl.views.partial_definitions.val
   let rows2 := unmaskedRows pds g.rows
-  have hndPds : (pds.map (·.«name»)).Nodup := hrepFl.views.maskedNodup
+  have hndPds : (pds.map (·.«name»)).Nodup := maskedNodup
   have hpdsInfo : ∀ d ∈ pds,
       ∃ (m : Model.MaskedDef) (d' : env.Decl),
         m ∈ kFl.masked ∧ DenotesRow sFl d m.original ∧
@@ -1175,24 +1189,15 @@ private theorem restore_partial_definitions_unmask_full
         d.«partial» = true ∧ d.unsafe_ = false := by
     intro d hd
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
-    have hlen : pds.length = kFl.masked.length := hrepFl.views.maskedExact.length_eq
+    have hlen : pds.length = kFl.masked.length := maskedExact.length_eq
     have hltP : i < pds.length := (List.getElem?_eq_some_iff.mp hi).1
     have hltM : i < kFl.masked.length := hlen ▸ hltP
     let m := kFl.masked[i]'hltM
     have hmAt : kFl.masked[i]? = some m := List.getElem?_eq_getElem hltM
-    have hpair := forall₂_getElem? hrepFl.views.maskedExact hi hmAt
+    have hpair := forall₂_getElem? maskedExact hi hmAt
     obtain ⟨hdenD, d', hrowD', hdenNm, hkD', huD'⟩ := hpair
     have hmMem : m ∈ kFl.masked := List.getElem_mem hltM
-    have hpartFlag : m.original.partialFlag = true ∧ m.original.unsafeFlag = false := by
-      have hvok := hinvFl.viewOK
-      cases hkv : kFl.view with
-      | none =>
-        rw [hkv] at hvok
-        rw [hvok] at hmMem; cases hmMem
-      | some v =>
-        rw [hkv] at hvok
-        obtain ⟨r, _, hreq, hp, hu⟩ := hvok.2.2.2.2 m hmMem
-        exact ⟨hreq ▸ hp, hreq ▸ hu⟩
+    have hpartFlag := maskedFlags m hmMem
     exact ⟨m, d', hmMem, hdenD, hrowD', hdenNm, hkD', huD'.1, hpartFlag.1, hpartFlag.2,
       hdenD.partialEq.trans hpartFlag.1, hdenD.unsafeEq.trans hpartFlag.2⟩
   have hdomSame : ∀ h, (rows2 h).isSome ↔ (g.rows h).isSome :=
@@ -1222,21 +1227,21 @@ private theorem restore_partial_definitions_unmask_full
       funext h; simp [rows2, unmaskedRows, hpdsNil]
     subst hs2Eq
     have hcached0 : CachedContextOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } := by
-      refine ⟨hrepFl.caches.cached.1, hrepFl.caches.cached.2.1, hrepFl.caches.cached.2.2.1, fun text ht o hs => ?_⟩
-      exact hrepFl.caches.cached.2.2.2 text ht o (by
+      refine ⟨caches.cached.1, caches.cached.2.1, caches.cached.2.2.1, fun text ht o hs => ?_⟩
+      exact caches.cached.2.2.2 text ht o (by
         unfold parse.views.Input.spelling parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hs ⊢
         exact hs)
-    refine ⟨rfl, hpdsNil, by show EnvRows sFl.env rows2; rw [hrows2Eq]; exact hrepFl.packed.envRows,
-      EnvNonDeclEq.refl _, hrepFl.packed.keys.keys, fun _ h => h, rfl,
+    refine ⟨rfl, hpdsNil, by show EnvRows sFl.env rows2; rw [hrows2Eq]; exact packed.envRows,
+      EnvNonDeclEq.refl _, packed.keys.keys, fun _ h => h, rfl,
       fun m d hd => ⟨d, hd, RowKept.refl d⟩,
-      hrepFl.partialShape, by show EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact hrepFl.live,
-      hrepFl.caches.declsClosed,
-      by show EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact hrepFl.packed.envHandles,
-      by show EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact hrepFl.packed.envNames,
-      by show QuotKindValid rows2; rw [hrows2Eq]; exact hrepFl.packed.quotValid,
+      partialShape, by show EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact live,
+      caches.declsClosed,
+      by show EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact packed.envHandles,
+      by show EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact packed.envNames,
+      by show QuotKindValid rows2; rw [hrows2Eq]; exact packed.quotValid,
       by show DeclIdentityOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } kFl.toK.entries rows2
          rw [hrows2Eq]
-         exact DeclIdentityOK.of_arenasExtend (s₀ := sFl) (arenasExtend_of_eq rfl rfl rfl).1 hrepFl.identityOK,
+         exact DeclIdentityOK.of_arenasExtend (s₀ := sFl) (arenasExtend_of_eq rfl rfl rfl).1 identity,
       hcached0, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
   | true =>
     simp only [hbVal, ↓reduceDIte] at hrun
@@ -1247,13 +1252,13 @@ private theorem restore_partial_definitions_unmask_full
       fun r hr => hq r (List.mem_append_right _ hr)
     have hfmD : ∀ fm, (alloc.sync.Arc.deref sFl.env.decls).flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-      fun fm hfm => (hrepFl.packed.declsFlat.flatOK fm hfm).1
+      fun fm hfm => (packed.declsFlat.flatOK fm hfm).1
     have hrestSrc : parse.views.ModuleViews.restore_partial_definitions
         { sFl.views with installed_blocks := alloc.vec.Vec.new _ } sFl.env = .ok (mv1, e1) :=
       restore_partial_definitions_packed_src hfmD hq1 (BodyRun.truncate hrestRun)
     have hsim := Layered.Stateful.restore_partial_definitions_sim
       (mv := { sFl.views with installed_blocks := alloc.vec.Vec.new _ })
-      (rows₀ := rows2) hrepFl.packed.envRows hrepFl.packed.keys.keys
+      (rows₀ := rows2) packed.envRows packed.keys.keys
       (fun h hout => (unmaskedRows_of_not_mem hout).symm)
       (fun d hd => unmaskedRows_of_mem hndPds hd) hrestSrc
     obtain ⟨he1Names, he1Keys, hkeys1, hrows1, hmv1PdsEmpty⟩ := hsim
@@ -1277,7 +1282,7 @@ private theorem restore_partial_definitions_unmask_full
           rw [← h1]; simp [pds]
         · exact absurd hdrain (by simp)
       obtain ⟨hnd1, hj1, hlen1⟩ := EnterViewProof.restore_partial_definitions_loop_full iter sFl.env e1' hloop
-        g.rows hrepFl.packed.envRows (fun d hd => by
+        g.rows packed.envRows (fun d hd => by
           rw [hrem] at hd
           obtain ⟨_, d', _, _, hrow, _⟩ := hpdsInfo d hd
           exact ⟨d', hrow⟩)
@@ -1295,20 +1300,20 @@ private theorem restore_partial_definitions_unmask_full
       intro m hm fm hfm
       unfold env.Environment.impl.name_map at hm
       cases Result.ok_injective hm
-      exact (hrepFl.packed.nameMapFlat.flatOK fm (hnd1.2.1 ▸ hfm)).1
+      exact (packed.nameMapFlat.flatOK fm (hnd1.2.1 ▸ hfm)).1
     have hfmL1 : ∀ fm, mv1.«local».flat = some fm →
         FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
       intro fm hfm
       rw [hmv1Eq] at hfm; dsimp only at hfm
-      rw [hrepFl.views.localFlatNone] at hfm; cases hfm
+      rw [localFlat] at hfm; cases hfm
     have hfmD1 : ∀ m, env.Environment.impl.decls e1 = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
       intro m hm fm hfm
       unfold env.Environment.impl.decls at hm
       cases Result.ok_injective hm
-      exact (hrepFl.packed.declsFlat.flatOK fm (hnd1.2.2.2.2.2.2.1 ▸ hfm)).1
+      exact (packed.declsFlat.flatOK fm (hnd1.2.2.2.2.2.2.1 ▸ hfm)).1
     have hclo1 : FlatBaseOK GetKind.VecU64.kind.record mv1.closures := by
-      rw [hmv1Eq]; exact hrepFl.views.viewsBases.2
+      rw [hmv1Eq]; exact closures
     have hrcSrc : parse.views.Input.refresh_context { sFl with env := e1, views := mv1 } true = .ok s2_0 :=
       refresh_context_packed_src hfmN1 hfmL1 hfmD1 hclo1 hq2 (BodyRun.truncate hccRun')
     obtain ⟨hs2Shape, hgenGt, hgenEq, hcached2⟩ := EnterViewProof.refresh_context_true_gen_gt hrcSrc
@@ -1326,7 +1331,7 @@ private theorem restore_partial_definitions_unmask_full
       fun h hout => unmaskedRows_of_not_mem hout
     have hkept : RowsKept sFl.env e1 := by
       intro m d' hd'
-      rw [hrepFl.packed.envRows.map m] at hd'
+      rw [packed.envRows.map m] at hd'
       have hrm : g.rows m = some d' := Result.ok_injective hd'
       by_cases hmem : ∃ d ∈ pds, d.«name» = m
       · obtain ⟨d, hdMem, hdEq⟩ := hmem
@@ -1349,99 +1354,99 @@ private theorem restore_partial_definitions_unmask_full
       · obtain ⟨d0, hd0Mem, rfl⟩ := hmem
         rw [hrows2_mem d0 hd0Mem] at hrm
         have hdeq : d = d0 := (Option.some.inj hrm).symm; subst d
-        exact (hrepFl.views.maskedDeclOK d0 hd0Mem).plain
+        exact (maskedDeclOK d0 hd0Mem).plain
       · push Not at hmem
         rw [hrows2_not_mem m hmem] at hrm
-        exact hrepFl.partialShape m d (by rw [hrepFl.packed.envRows.map m, hrm]) hpart
+        exact partialShape m d (by rw [packed.envRows.map m, hrm]) hpart
     have hlive1 : EnvOK sFl.t e1 synthetic.Context.LIVE rows2 := {
       table := hrows1
       tyClosed := fun n d hd => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          exact (hrepFl.views.maskedDeclOK d0 hd0).tyClosed
+          exact (maskedDeclOK d0 hd0).tyClosed
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.tyClosed n d hd
+          exact live.tyClosed n d hd
       valueClosed := fun n d val hints hd hk => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          exact (hrepFl.views.maskedDeclOK d0 hd0).valueClosed val hints hk
+          exact (maskedDeclOK d0 hd0).valueClosed val hints hk
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.valueClosed n d val hints hd hk
+          exact live.valueClosed n d val hints hd hk
       rhsClosed := fun n d np ni nm nmin rules k ind r hd hk hr => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
+          have hp := (maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.rhsClosed n d np ni nm nmin rules k ind r hd hk hr
+          exact live.rhsClosed n d np ni nm nmin rules k ind r hd hk hr
       resLevel := fun n d np ni ctors rec refl nst all res idx hd hk => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
+          have hp := (maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.resLevel n d np ni ctors rec refl nst all res idx hd hk
+          exact live.resLevel n d np ni ctors rec refl nst all res idx hd hk
       ctorFields := fun n d parent cparams fields hd hk => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
+          have hp := (maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.ctorFields n d parent cparams fields hd hk
+          exact live.ctorFields n d parent cparams fields hd hk
       reservedSafe := fun n d text hd hcell hres => by
         rw [hnd1.1] at hcell
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          obtain ⟨t0, ht0, hnotRes⟩ := (hrepFl.views.maskedDeclOK d0 hd0).nameText
+          obtain ⟨t0, ht0, hnotRes⟩ := (maskedDeclOK d0 hd0).nameText
           rw [ht0] at hcell; cases Option.some.inj hcell
           exact absurd hres hnotRes
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.reservedSafe n d text hd hcell hres
+          exact live.reservedSafe n d text hd hcell hres
       reservedNamed := fun text n hres hsol => by
         rw [hnd1.1]
         rw [Layered.Check.resolve_name_map hnd1.2.1 synthetic.Context.LIVE text] at hsol
-        exact hrepFl.live.reservedNamed text n hres hsol
+        exact live.reservedNamed text n hres hsol
       rowsNamed := fun n d hd => by
         rw [hnd1.1]
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          obtain ⟨t0, ht0, _⟩ := (hrepFl.views.maskedDeclOK d0 hd0).nameText
+          obtain ⟨t0, ht0, _⟩ := (maskedDeclOK d0 hd0).nameText
           by_contra hge
-          have hnone := hrepFl.live.namesWF.past d0.«name».val (Nat.le_of_not_lt hge)
+          have hnone := live.namesWF.past d0.«name».val (Nat.le_of_not_lt hge)
           rw [hnone] at ht0; cases ht0
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.rowsNamed n d hd
-      namesWF := by rw [hnd1.1]; exact hrepFl.live.namesWF
+          exact live.rowsNamed n d hd
+      namesWF := by rw [hnd1.1]; exact live.namesWF
       declsFlat := fun fm hfm => by
         simp only [alloc.sync.Arc.deref] at hfm ⊢
         rw [hnd1.2.2.2.2.2.2.1] at hfm
-        exact hrepFl.live.declsFlat fm hfm
+        exact live.declsFlat fm hfm
       nameMapFlat := fun fm hfm => by
         simp only [alloc.sync.Arc.deref] at hfm ⊢
         rw [hnd1.2.1] at hfm
-        exact hrepFl.live.nameMapFlat fm hfm
+        exact live.nameMapFlat fm hfm
       quotKind := fun n d q hd hk => by
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-          have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
+          have hp := (maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
         · push Not at hmem
           rw [hrows2_not_mem n hmem] at hd
-          exact hrepFl.live.quotKind n d q hd hk }
+          exact live.quotKind n d q hd hk }
     have hspelled1 : ∀ nm, Spelled sFl.env nm → Spelled e1 nm := by
       rintro nm ⟨n, d, hng, hden, hld⟩
-      rw [hrepFl.packed.envRows.map n] at hld
+      rw [packed.envRows.map n] at hld
       have hrm : g.rows n = some d := Result.ok_injective hld
       obtain ⟨d1, hd1⟩ := Option.isSome_iff_exists.mp ((hdomSame n).mpr (by simp [hrm]))
       exact ⟨n, d1, by unfold nameGet; rw [hnd1.2.1]; exact hng,
@@ -1454,14 +1459,14 @@ private theorem restore_partial_definitions_unmask_full
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = m
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hrm; have hdeq : d = d0 := (Option.some.inj hrm).symm; subst d
-          have hsome := (hrepFl.views.maskedDeclOK d0 hd0).consts root hroot n hreach
+          have hsome := (maskedDeclOK d0 hd0).consts root hroot n hreach
           obtain ⟨d1, hd1⟩ := Option.isSome_iff_exists.mp ((hdomSame n).mpr hsome)
           exact ⟨d1, by rw [hrows1.map n, hd1]⟩
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := hrepFl.caches.declsClosed.consts m d
-            (by rw [hrepFl.packed.envRows.map m, hrm]) root hroot n hreach
-          rw [hrepFl.packed.envRows.map n] at hd0
+          obtain ⟨d0, hd0⟩ := caches.declsClosed.consts m d
+            (by rw [packed.envRows.map m, hrm]) root hroot n hreach
+          rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
           obtain ⟨d1, hd1⟩ := Option.isSome_iff_exists.mp ((hdomSame n).mpr hnSome)
           exact ⟨d1, by rw [hrows1.map n, hd1]⟩
@@ -1471,13 +1476,13 @@ private theorem restore_partial_definitions_unmask_full
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = m
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hrm; have hdeq : d = d0 := (Option.some.inj hrm).symm; subst d
-          have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain
+          have hp := (maskedDeclOK d0 hd0).plain
           cases hk : d0.kind <;> rw [hk] at hp <;> simp [declMeta, plainKind, hk] at hp hn
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := hrepFl.caches.declsClosed.blockMeta m d
-            (by rw [hrepFl.packed.envRows.map m, hrm]) n hn
-          rw [hrepFl.packed.envRows.map n] at hd0
+          obtain ⟨d0, hd0⟩ := caches.declsClosed.blockMeta m d
+            (by rw [packed.envRows.map m, hrm]) n hn
+          rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
           obtain ⟨d1, hd1⟩ := Option.isSome_iff_exists.mp ((hdomSame n).mpr hnSome)
           exact ⟨d1, by rw [hrows1.map n, hd1]⟩
@@ -1487,31 +1492,31 @@ private theorem restore_partial_definitions_unmask_full
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = m
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hrm; have hdeq : d = d0 := (Option.some.inj hrm).symm; subst d
-          exact hspelled1 nm ((hrepFl.views.maskedDeclOK d0 hd0).nat root hroot e k hbel hcell nm hnm)
+          exact hspelled1 nm ((maskedDeclOK d0 hd0).nat root hroot e k hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (hrepFl.caches.declsClosed.nat m d
-            (by rw [hrepFl.packed.envRows.map m, hrm]) root hroot e k hbel hcell nm hnm)
+          exact hspelled1 nm (caches.declsClosed.nat m d
+            (by rw [packed.envRows.map m, hrm]) root hroot e k hbel hcell nm hnm)
       · intro m d hd root hroot e x hbel hcell nm hnm
         rw [hrows1.map m] at hd
         have hrm : rows2 m = some d := Result.ok_injective hd
         by_cases hmem : ∃ d0 ∈ pds, d0.«name» = m
         · obtain ⟨d0, hd0, rfl⟩ := hmem
           rw [hrows2_mem d0 hd0] at hrm; have hdeq : d = d0 := (Option.some.inj hrm).symm; subst d
-          exact hspelled1 nm ((hrepFl.views.maskedDeclOK d0 hd0).str root hroot e x hbel hcell nm hnm)
+          exact hspelled1 nm ((maskedDeclOK d0 hd0).str root hroot e x hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (hrepFl.caches.declsClosed.str m d
-            (by rw [hrepFl.packed.envRows.map m, hrm]) root hroot e x hbel hcell nm hnm)
+          exact hspelled1 nm (caches.declsClosed.str m d
+            (by rw [packed.envRows.map m, hrm]) root hroot e x hbel hcell nm hnm)
     have hhandles1 : EnvHandlesIn sFl.t rows2 := by
       intro n d hd
       by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
       · obtain ⟨d0, hd0, rfl⟩ := hmem
         rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-        exact declHandlesIn_of_maskedDeclOK hrepFl.packed.terms.phys (hrepFl.views.maskedDeclOK d0 hd0)
+        exact declHandlesIn_of_maskedDeclOK packed.terms.phys (maskedDeclOK d0 hd0)
       · push Not at hmem
         rw [hrows2_not_mem n hmem] at hd
-        exact hrepFl.packed.envHandles n d hd
+        exact packed.envHandles n d hd
     have hnames1 : EnvNamesIn rows2 (arenaLen e1.names) := by
       intro n d hd
       rw [hnd1.1]
@@ -1519,7 +1524,7 @@ private theorem restore_partial_definitions_unmask_full
       · obtain ⟨d0, hd0, rfl⟩ := hmem
         rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
         obtain ⟨m, _, _, hden0, _⟩ := hpdsInfo d0 hd0
-        have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain
+        have hp := (maskedDeclOK d0 hd0).plain
         have hltName : ∀ h nm, DenotesName sFl h nm → h.val < arenaLen sFl.env.names := fun h nm hdn => by
           have hcellSome : ∃ k0, arenaCell sFl.env.name_keys h.val = some k0 := by
             cases hdn with
@@ -1529,9 +1534,9 @@ private theorem restore_partial_definitions_unmask_full
           obtain ⟨k0, hk0⟩ := hcellSome
           have hltK : h.val < arenaLen sFl.env.name_keys := by
             by_contra hge
-            have hnone := hrepFl.packed.keys.keys.tables.2.1.past h.val (Nat.le_of_not_lt hge)
+            have hnone := packed.keys.keys.tables.2.1.past h.val (Nat.le_of_not_lt hge)
             rw [hnone] at hk0; cases hk0
-          rw [hrepFl.packed.keys.keys.tables.2.2.1]; exact hltK
+          rw [packed.keys.keys.tables.2.2.1]; exact hltK
         refine ⟨hltName _ _ hden0.«name», fun p hpMem => ?_, ?_⟩
         · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hpMem
           have hlt : i < m.original.params.length :=
@@ -1541,16 +1546,16 @@ private theorem restore_partial_definitions_unmask_full
         · cases hk : d0.kind <;> rw [hk] at hp <;> simp [plainKind] at hp ⊢
       · push Not at hmem
         rw [hrows2_not_mem n hmem] at hd
-        exact hrepFl.packed.envNames n d hd
+        exact packed.envNames n d hd
     have hquot1 : QuotKindValid rows2 := by
       intro n d str hd hk
       by_cases hmem : ∃ d0 ∈ pds, d0.«name» = n
       · obtain ⟨d0, hd0, rfl⟩ := hmem
         rw [hrows2_mem d0 hd0] at hd; have hdeq : d = d0 := (Option.some.inj hd).symm; subst d
-        have hp := (hrepFl.views.maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
+        have hp := (maskedDeclOK d0 hd0).plain; rw [hk] at hp; exact hp.elim
       · push Not at hmem
         rw [hrows2_not_mem n hmem] at hd
-        exact hrepFl.packed.quotValid n d str hd hk
+        exact packed.quotValid n d str hd hk
     have hext2 : ArenasExtend sFl s2_0 :=
       (arenasExtend_of_eq (by rw [hs2Eq]) (by rw [hs2Env, hnd1.1]) (by rw [hs2Env, hnd1.2.2.1])).1
     have hid2 : DeclIdentityOK s2_0 kFl.toK.entries rows2 := by
@@ -1563,7 +1568,7 @@ private theorem restore_partial_definitions_unmask_full
         exact h1 d0.«name» d0 (by simp)
       · push Not at hmem
         rw [hrows2_not_mem h hmem] at hd
-        exact DeclIdentityOK.of_arenasExtend hext2 hrepFl.identityOK h d hd
+        exact DeclIdentityOK.of_arenasExtend hext2 identity h d hd
     dsimp only at hgenGt
     refine ⟨by rw [hs2Env, hs2Pds]; exact hs2Eq, by rw [hs2Pds]; exact hmv1PdsEmpty, by rw [hs2Env]; exact hrows1,
       by rw [hs2Env]; exact hnd1, by rw [hs2Env]; exact hkeys1,
@@ -2261,111 +2266,45 @@ theorem repViewsPrePublish_commit_close_core
     artifactsFlatEq := hartFlat
     arenasBack := hExtB }⟩
 
-private theorem repViewsPrePublish_commit_close
-    {sFl sOut : parse.Input} {kFl : Model.KM} {M : Model.ModuleArg}
-    {v : Model.View} {mOut : Model.Mark} {ms : List Model.Mark}
-    {rows rows2 : U32 → Option env.Decl} {gMarks gMarks' : List SavedMark} {ctr : Nat}
-    (hrepFl : RepM sFl kFl ⟨rows, gMarks⟩ ctr) (hinvFl : Model.KM.Inv kFl)
-    (hnative : kFl.nativeNameOf M.index = some M.name)
-    (hview : kFl.view = some v ∧ v.module = M.index ∧ v.root = false ∧
-      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kFl M))
-    (hrows2Def : rows2 = unmaskedRows sFl.views.partial_definitions.val rows)
-    (htEq : sOut.t = sFl.t) (hrootEq : sOut.root = sFl.root) (hrootViewEq : sOut.root_view = sFl.root_view)
-    (hnamesEq : sOut.env.names = sFl.env.names) (hkeysEq : sOut.env.name_keys = sFl.env.name_keys)
-    (hrowsOut : EnvRows sOut.env rows2)
-    (hlenDecls : Layered.Session.mapLen sOut.env.decls = Layered.Session.mapLen sFl.env.decls)
-    (hcurOut : sOut.views.current = none)
-    (hdirOut : sOut.views.direct_imports.val = [])
-    (hblkOut : sOut.views.installed_blocks.val = [])
-    (hpdsOut : sOut.views.partial_definitions.val = [])
-    (hlocFlat : sOut.views.«local».flat = none)
-    (hlocEmpty : ∀ x, lookupModU32 sOut.views.«local» x = .ok none)
-    (hmintFlat : sOut.views.minted.flat = none)
-    (hmintEmpty : ∀ x, lookupModU32 sOut.views.minted x = .ok none)
-    (hcopOfFlat : sOut.views.copy_of.flat = sFl.views.copy_of.flat)
-    (hartFlat : sOut.views.artifacts.flat = sFl.views.artifacts.flat)
-    (hviewsBase : sOut.views.names = sFl.views.names ∧ sOut.views.closures = sFl.views.closures ∧
-      sOut.views.parents = sFl.views.parents ∧ sOut.views.identities = sFl.views.identities ∧
-      sOut.views.native_modules = sFl.views.native_modules ∧
-      sOut.views.native_indices = sFl.views.native_indices ∧
-      sOut.views.repeated = sFl.views.repeated)
-    (hlookMod : ∀ x, lookupModU32 sOut.views.modules x = lookupModU32 sFl.views.modules x)
-    (hlookOrd : ∀ x, lookupStrU32 sOut.views.ordinals_by_name x = lookupStrU32 sFl.views.ordinals_by_name x)
-    (hlookArt : ∀ x, lookupArtifactMap sOut.views.artifacts x = lookupArtifactMap sFl.views.artifacts x)
-    (hlookCop : ∀ x, lookupCopiesMap sOut.views.copies x = lookupCopiesMap sFl.views.copies x)
-    (hlookCopOf : ∀ x, lookupModU32 sOut.views.copy_of x = lookupModU32 sFl.views.copy_of x)
-    (hlenMod : Layered.Session.mapLen sOut.views.modules = Layered.Session.mapLen sFl.views.modules)
-    (hlenArt : Layered.Session.mapLen sOut.views.artifacts = Layered.Session.mapLen sFl.views.artifacts)
-    (huOm : sOut.views.owners = { sFl.views.owners with undo := sOut.views.owners.undo })
-    (hlookOm : ∀ n, storage.packed.OwnerMap.owner sOut.views.owners n =
-        storage.packed.OwnerMap.owner sFl.views.owners n ∧
-      storage.packed.OwnerMap.declaration_row sOut.views.owners n =
-        storage.packed.OwnerMap.declaration_row sFl.views.owners n)
-    (hjobsEmpty : sOut.jobs.val = []) :
-    let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
-    RepViewsPrePublish sOut k' M rows2 ∧
-    InnerCommitPostExtra sFl sOut k' ⟨rows2, gMarks'⟩ := by
-  have hv := hrepFl.views
-  have hkv := hview.1
-  have hvMod := hview.2.1
-  have hartNoneM : kFl.artifactOf M.index = none := by
-    cases ha : kFl.artifactOf M.index with
-    | none => rfl
-    | some art =>
-      have hvok := hinvFl.viewOK
-      rw [hkv] at hvok
-      unfold Model.KM.artifactOf at ha
-      cases hf : kFl.artifacts.find? (fun p => p.1 == M.index) with
-      | none => rw [hf] at ha; cases ha
-      | some p =>
-        have hmem := List.mem_of_find?_eq_some hf
-        have hp1 : p.1 = M.index := by simpa using List.find?_some hf
-        exact False.elim (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm))
-  have hmaskedFind : ∀ m ∈ kFl.masked, ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original := by
-    intro m hm
-    have hvok := hinvFl.viewOK; rw [hkv] at hvok
-    obtain ⟨r, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m hm
-    rw [List.take_length] at hfind
-    exact ⟨r, hfind, hreq.symm⟩
-  have hcloseIn : RepViewsCloseInput sFl kFl M rows :=
-    { rootEq := hv.rootEq
-      nativesByIdx := hv.nativesByIdx
-      nativesValid := hv.nativesValid
-      nativesByName := hv.nativesByName
-      artifactsMatch := hv.artifactsMatch
-      registryMatch := hv.registryMatch
-      ownersMatch := hv.ownersMatch
-      effectiveForward := hv.effectiveForward
-      effectiveBackward := hv.effectiveBackward
-      maskedExact := hv.maskedExact
-      maskedNodup := hv.maskedNodup
-      maskedDeclOK := hv.maskedDeclOK
-      maskOwners := fun m hm => hvMod ▸ hv.maskOwners v hkv m hm
-      fixedUnrelocated := hv.fixedUnrelocated
-      writerDisplay := hvMod ▸ hv.writerDisplay v hkv (by rw [hvMod, hnative]; rfl)
-      viewsBases := hv.viewsBases
-      copyOfFlatNone := hv.copyMapsUnpacked.2
-      nativeIndicesFlatNone := hv.nativeIndicesFlatNone
-      identitiesFlatOK := hv.identitiesFlatOK
-      closureSupport := hv.closureSupport
-      copyOfPlacement := hv.displayRouting.1
-      copiesRouting := hv.displayRouting.2.2.2
-      copyOfInstalled := hv.copyOfInstalled
-      quotientDisplay := hv.quotientDisplay
-      quotientCopyOwners := ⟨hv.quotientCopyOwners.1, fun hr disp actual qk hco =>
-        hv.quotientCopyOwners.2 hr disp actual qk (.inr (.inr hco))⟩
-      eqCopyIsEqName := fun c disp cn hco => hv.eqCopyIsEqName c disp cn (.inl hco)
-      anonNotCopied := fun disp actual hco => hv.anonNotCopied disp actual (.inr (.inr hco))
-      repeatedFlatOK := hv.repeatedFlatOK
-      copiesRepeated := hv.copiesRepeated
-      declarationCounts := hv.declarationCounts
-      ownerSupport := hv.ownerSupport
-      copyRoutesDistinct := hv.copyRoutesDistinct.1 }
-  exact repViewsPrePublish_commit_close_core hcloseIn hrepFl.packed.envRows.names hrepFl.packed.keys.keys
-    hartNoneM hmaskedFind (Model.KM.allRows_names_nodup hinvFl) hnative hview hrows2Def
-    htEq hrootEq hrootViewEq hnamesEq hkeysEq hrowsOut hlenDecls hcurOut hdirOut hblkOut hpdsOut
-    hlocFlat hlocEmpty hmintFlat hmintEmpty hcopOfFlat hartFlat hviewsBase
-    hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt huOm hlookOm hjobsEmpty
+private theorem repViewsCloseInput_of_views
+    {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {v : Model.View}
+    {rows : U32 → Option env.Decl} (hv : RepViews s k rows)
+    (hnative : k.nativeNameOf M.index = some M.name)
+    (hkv : k.view = some v) (hvMod : v.module = M.index) :
+    RepViewsCloseInput s k M rows :=
+  { rootEq := hv.rootEq
+    nativesByIdx := hv.nativesByIdx
+    nativesValid := hv.nativesValid
+    nativesByName := hv.nativesByName
+    artifactsMatch := hv.artifactsMatch
+    registryMatch := hv.registryMatch
+    ownersMatch := hv.ownersMatch
+    effectiveForward := hv.effectiveForward
+    effectiveBackward := hv.effectiveBackward
+    maskedExact := hv.maskedExact
+    maskedNodup := hv.maskedNodup
+    maskedDeclOK := hv.maskedDeclOK
+    maskOwners := fun m hm => hvMod ▸ hv.maskOwners v hkv m hm
+    fixedUnrelocated := hv.fixedUnrelocated
+    writerDisplay := hvMod ▸ hv.writerDisplay v hkv (by rw [hvMod, hnative]; rfl)
+    viewsBases := hv.viewsBases
+    copyOfFlatNone := hv.copyMapsUnpacked.2
+    nativeIndicesFlatNone := hv.nativeIndicesFlatNone
+    identitiesFlatOK := hv.identitiesFlatOK
+    closureSupport := hv.closureSupport
+    copyOfPlacement := hv.displayRouting.1
+    copiesRouting := hv.displayRouting.2.2.2
+    copyOfInstalled := hv.copyOfInstalled
+    quotientDisplay := hv.quotientDisplay
+    quotientCopyOwners := ⟨hv.quotientCopyOwners.1, fun hr disp actual qk hco =>
+      hv.quotientCopyOwners.2 hr disp actual qk (.inr (.inr hco))⟩
+    eqCopyIsEqName := fun c disp cn hco => hv.eqCopyIsEqName c disp cn (.inl hco)
+    anonNotCopied := fun disp actual hco => hv.anonNotCopied disp actual (.inr (.inr hco))
+    repeatedFlatOK := hv.repeatedFlatOK
+    copiesRepeated := hv.copiesRepeated
+    declarationCounts := hv.declarationCounts
+    ownerSupport := hv.ownerSupport
+    copyRoutesDistinct := hv.copyRoutesDistinct.1 }
 
 private theorem repMarks_commit_close
     {sFl s2 sOut : parse.Input} {kFl : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -2378,9 +2317,9 @@ private theorem repMarks_commit_close
     {mArt : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)}
     {mCop : storage.Map U32 (alloc.vec.Vec U32)}
     {om : storage.packed.OwnerMap}
-    (hmFl : RepMarksM sFl kFl g ctr) (hinvFl : Model.KM.Inv kFl)
+    (hmFl : RepMarksM sFl kFl g ctr)
     (hkMarks : kFl.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
-    (hmInKind : mIn.kind = .modInner) (hmCp : smIn.cp = cp)
+    (tailInactive : ∀ m ∈ mOut :: ms, m.view = none) (hmCp : smIn.cp = cp)
     (ht2 : s2.t = sFl.t) (htEq : sOut.t = sFl.t)
     (hnd2 : EnvNonDeclEq s2.env sFl.env)
     (he5Eq : sOut.env = { s2.env with
@@ -2420,15 +2359,8 @@ private theorem repMarks_commit_close
       ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩ ctr := by
   let tailG := smOut :: srest
   let tailK := mOut :: ms
-  have htailViewNone : ∀ (i : Nat) (mk' : Model.Mark), tailK[i]? = some mk' → mk'.view = none := by
-    intro i mk' hmk'
-    cases hv : mk'.view with
-    | none => rfl
-    | some v0 =>
-      exfalso
-      have h1 := (hinvFl.marksView (i + 1) mk' (by rw [hkMarks]; exact hmk') (by simp [hv])).2
-        mIn (by rw [hkMarks]; simp)
-      rw [hmInKind] at h1; cases h1.1
+  have htailViewNone : ∀ (i : Nat) (mk' : Model.Mark), tailK[i]? = some mk' → mk'.view = none :=
+    fun _ _ found => tailInactive _ (List.mem_of_getElem? found)
   have htailCurNone : ∀ m' ∈ tailG, m'.inpC.views.current = none ∧ m'.inpC.views.installed_blocks.val = [] := by
     intro m' hm'
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm'
@@ -2650,9 +2582,9 @@ private theorem repMarks_commit_close
       rw [htailViewNone i mk' hmk'] at hv; cases hv }
 
 private theorem repCaches_commit_close
-    {sFl s2 sOut : parse.Input} {kFl : Model.KM} {g : RepGhost} {ctr : Nat}
+    {sFl s2 sOut : parse.Input} {g : RepGhost}
     {rows2 : U32 → Option env.Decl} {marks' : List SavedMark}
-    (hrepFl : RepM sFl kFl g ctr)
+    (packedFl : RepPacked sFl g.rows) (cachesFl : RepCaches sFl g)
     (htEq : sOut.t = sFl.t)
     (hnd2 : EnvNonDeclEq s2.env sFl.env)
     (hag5 : EnvAgrees sOut.env s2.env)
@@ -2686,8 +2618,8 @@ private theorem repCaches_commit_close
       sOut.base_verdicts = sFl.base_verdicts ∧ sOut.fingerprints = sFl.fingerprints ∧
       sOut.clique = sFl.clique ∧ sOut.env.written = sFl.env.written) :
     RepCaches sOut ⟨rows2, marks'⟩ := by
-  have hc := hrepFl.caches
-  have p := hrepFl.packed
+  have hc := cachesFl
+  have p := packedFl
   have hHold : ∀ {hs vs}, HolderOK sFl.t sFl.env hs vs → HolderOK sOut.t sOut.env hs vs := by
     intro hs vs hh
     have h1 := EnterViewProof.holderOK_transport hh hnd2 hkept2
@@ -3360,6 +3292,333 @@ private theorem env_rollback_basePages_local {e eout : env.Environment} {nmLen :
   rw [heEq]
   exact ⟨(arenaTruncatePages_local cutNames).trans (arenaFreezePages_local hwNm freezeNames),
     (arenaTruncatePages_local cutKeys).trans (arenaFreezePages_local hwNk freezeKeys)⟩
+
+
+set_option maxHeartbeats 2500000 in
+/-- Finish the physical close after a successful flush, restoring masked rows and
+committing the inner checkpoint. The writer and importer supply the same physical
+relations on the input to close. -/
+theorem commit_close_after_flush_core
+    {o : Option InputId} {sFl sFl0 s2_0 s4 s3 : parse.Input} {kFl : Model.KM}
+    {M : Model.ModuleArg} {v : Model.View} {curOrd : U32}
+    {g : RepGhost} {ctr : Nat} {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    {e5 : env.Environment} {im im1 im2 : parse.IndexMap} {mv : parse.views.ModuleViews}
+    {uRest rRest uCt rCt uClose rClose : Cursor pureSignature}
+    (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
+    (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
+    (caches : RepCaches sFl g) (declIdentity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (marks : RepMarksM sFl kFl g ctr) (closeViews : RepViewsCloseInput sFl kFl M g.rows)
+    (hnotFailed : kFl.failed = false)
+    (hnoDeferred : deferredIndices kFl.toK.entries = [])
+    (hJobsFlEmpty : sFl.jobs.val = [])
+    (hlocalFlat : sFl.views.«local».flat = none)
+    (hartNoneM : kFl.artifactOf M.index = none)
+    (hmaskedFind : ∀ m ∈ kFl.masked,
+      ∃ r, Model.findRow kFl.toK.entries m.actualName = some r ∧ r = m.original)
+    (maskedFlags : ∀ m ∈ kFl.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false)
+    (hndAll : ((Model.allRows kFl.toK.entries).map (·.name)).Nodup)
+    (hnative : kFl.nativeNameOf M.index = some M.name)
+    (hview : kFl.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kFl M))
+    (hkMarks : kFl.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
+    (tailInactive : ∀ m ∈ mOut :: ms, m.view = none)
+    (hmInCpCurNone : smIn.cp.views.current = none)
+    (hcur : sFl.views.current = some curOrd)
+    (hsFl0Eq : sFl0 = { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } })
+    (hqRest : AllReplies (LegalReply pureSessionProgram.closures o) uRest)
+    (hqCt : AllReplies (LegalReply pureSessionProgram.closures o) uCt)
+    (hqClose : AllReplies (LegalReply pureSessionProgram.closures o) uClose)
+    (hrestRun : BodyRun (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions sFl0) uRest rRest s2_0)
+    (hctRun : BodyRun (Twin.Body.Kernel.env.Environment.commit_transaction s2_0.env) uCt rCt e5)
+    (him : parse.IndexMap.commit s2_0.names = .ok im)
+    (him1 : parse.IndexMap.commit s2_0.levels = .ok im1)
+    (him2 : parse.IndexMap.commit s2_0.exprs = .ok im2)
+    (hmv : parse.views.ModuleViews.commit s2_0.views smIn.cp.views = .ok mv)
+    (hs4 : parse.Input.clear_dependencies
+      { s2_0 with env := e5, names := im, levels := im1, exprs := im2, views := mv } = .ok s4)
+    (hrcRun : BodyRun (Twin.Body.Kernel.parse.views.Input.refresh_context s4 false) uClose rClose s3) :
+    let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
+    let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
+    let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
+    let sOut : parse.Input := { s3 with transaction := smIn.cp.parent, transaction_failed := false }
+    RepMPrePublish sOut k' M g' ctr ∧
+    InnerCommitPostExtra sFl sOut k' g' ∧
+    ArenasExtend sFl sOut ∧
+    sOut.env.name_keys = sFl.env.name_keys ∧
+    (∀ i, lookupArtifactMap sOut.views.artifacts i = lookupArtifactMap sFl.views.artifacts i) ∧
+    (∀ key, lookupCopiesMap sOut.views.copies key = lookupCopiesMap sFl.views.copies key) ∧
+    (∀ h, (rows2 h).isSome ↔ (g.rows h).isSome) := by
+  subst sFl0
+  have hMaskedIdFl : ∀ d ∈ sFl.views.partial_definitions.val,
+      DeclIdentityOK sFl kFl.toK.entries (fun h => if h = d.«name» then some d else none) := by
+    intro d hd n raw hrow
+    by_cases hEq : n = d.«name»
+    · simp only [hEq, ↓reduceIte] at hrow
+      cases Option.some.inj hrow
+      have hid := (closeViews.maskedDeclOK d hd).identity
+      simp [hid]
+    · simp only [hEq, ↓reduceIte] at hrow
+      cases hrow
+  have hMaskedTy : ∀ d ∈ sFl.views.partial_definitions.val, ∀ d', g.rows d.«name» = some d' → d.ty = d'.ty := by
+    intro d hd d' hrow
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
+    have hlt : i < kFl.masked.length :=
+      closeViews.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
+    obtain ⟨_, d'', hrow'', _, _, _, hty⟩ :=
+      forall₂_getElem? closeViews.maskedExact hi (List.getElem?_eq_getElem hlt)
+    rw [hrow''] at hrow
+    cases Option.some.inj hrow
+    exact hty
+  -- Step A: `restore_partial_definitions_unmask_full`
+  obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
+      hdc2, hhandles2, hnames2, hquot2, hid2, hcached2, hgenLe2, hcompat2⟩ :=
+    restore_partial_definitions_unmask_full packed partialShape live caches declIdentity
+      hlocalFlat closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
+      maskedFlags rfl hMaskedIdFl hMaskedTy hqRest hrestRun
+
+  have ⟨hN2, hNM2, hNK2, hNI2, hC2, hW2, hDF2, _, _, _⟩ := hnd2
+  let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
+  have hndPds : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup := closeViews.maskedNodup
+  have hdomSame : ∀ h, (rows2 h).isSome ↔ (g.rows h).isSome := by
+    refine unmaskedRows_same_dom hndPds (fun d hd => ?_)
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
+    have hlt : i < kFl.masked.length := closeViews.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
+    obtain ⟨_, d', hrow, _⟩ := forall₂_getElem? closeViews.maskedExact hi (List.getElem?_eq_getElem hlt)
+    exact ⟨d', hrow⟩
+  -- Step B: `env.Environment.commit_transaction`
+  have hctSrc : env.Environment.commit_transaction s2_0.env = .ok e5 :=
+    commit_transaction_twin_src_local hqCt (BodyRun.truncate hctRun)
+  have he5Eq := env_commit_exact hctSrc
+  have hjEnv2 : EnvJournaled s2_0.env ((smOut :: srest).reverse.map (·.e0) ++ [smIn.e0]) := by
+    have h0 := marks.journaled
+    rw [hgMarks] at h0
+    exact hj2 _ (by simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using h0)
+  obtain ⟨hjourEnv, hagEnv5, hnames5, hkeys5, hcc5⟩ :=
+    env_commit_journaled Layered.Check.arcGetMutLaw hjEnv2 hctSrc
+  obtain ⟨_, -, hkF5, hrF5, hpsF5, heF5⟩ := env_commit_frame (rows := rows2) hctSrc
+  have hrows5 : EnvRows e5 rows2 := hrF5 hrows2
+  have hkeys5OK : NameKeysOK e5 := hkF5 hkeys2
+  have hps5 : PartialShape e5 := hpsF5 hps2
+  have hlive5 : EnvOK sFl.t e5 synthetic.Context.LIVE rows2 := heF5 sFl.t synthetic.Context.LIVE hlive2
+  have hnames5Out : e5.names = sFl.env.names := hnames5.trans hnd2.1
+  have hkeys5Out : e5.name_keys = sFl.env.name_keys := hkeys5.trans hnd2.2.2.1
+  have hspelled5 : ∀ nm, Spelled s2_0.env nm → Spelled e5 nm := fun nm ⟨k0, d0, h1, h2, h3⟩ =>
+    ⟨k0, d0, by rw [nameGet_agree hagEnv5]; exact h1, by rw [hkeys5]; exact h2,
+      by rw [lookupDeclInMap_agree hagEnv5]; exact h3⟩
+  have hdc5 : DeclsClosed sFl.t e5 :=
+    declsClosed_of_agree hdc2 rfl (lookupDeclInMap_agree hagEnv5) hspelled5 hps5
+  have hlen5 : Layered.Session.mapLen e5.decls = Layered.Session.mapLen sFl.env.decls := by
+    have hlen5_2 : Layered.Session.mapLen e5.decls = Layered.Session.mapLen s2_0.env.decls := by
+      rw [he5Eq]; exact mapLen_of_undo_eq
+    exact hlen5_2.trans hlen2
+  -- Step C: `ModuleViews.commit` (closing view!)
+  have hs2ViewsBase : s2_0.views.modules = sFl.views.modules ∧
+      s2_0.views.ordinals_by_name = sFl.views.ordinals_by_name ∧
+      s2_0.views.artifacts = sFl.views.artifacts ∧
+      s2_0.views.owners = sFl.views.owners ∧
+      s2_0.views.copies = sFl.views.copies ∧
+      s2_0.views.copy_of = sFl.views.copy_of ∧
+      s2_0.views.names = sFl.views.names ∧
+      s2_0.views.closures = sFl.views.closures ∧
+      s2_0.views.parents = sFl.views.parents ∧
+      s2_0.views.identities = sFl.views.identities ∧
+      s2_0.views.repeated = sFl.views.repeated ∧
+      s2_0.views.native_modules = sFl.views.native_modules ∧
+      s2_0.views.native_indices = sFl.views.native_indices ∧
+      s2_0.views.base = sFl.views.base ∧
+      s2_0.views.current = some curOrd := by
+    rw [hs2Shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcur⟩
+  have hmvSome : s2_0.views.current.isSome = true := by rw [hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.2.2]; rfl
+  obtain ⟨mMod, mOrd, mArt, om, mCop, mCopOf, loc', mint', gen',
+      hmMod, hmOrd, hmArt, hom, hmCop, hmCopOf, hlocFlat, hlocEmpty, hmintFlat, hmintEmpty, hmvEq⟩ :=
+    views_commit_close_fields hmInCpCurNone hmvSome hmv
+  rw [hs2ViewsBase.1] at hmMod
+  rw [hs2ViewsBase.2.1] at hmOrd
+  rw [hs2ViewsBase.2.2.1] at hmArt
+  rw [hs2ViewsBase.2.2.2.1] at hom
+  rw [hs2ViewsBase.2.2.2.2.1] at hmCop
+  rw [hs2ViewsBase.2.2.2.2.2.1] at hmCopOf
+  have huMod := map_commit_undo_local hmMod
+  have huOrd := map_commit_undo_local hmOrd
+  have huArt := map_commit_undo_local hmArt
+  have huCop := map_commit_undo_local hmCop
+  have huCopOf := map_commit_undo_local hmCopOf
+  obtain ⟨huOm, -, -⟩ := Layered.Session.owner_commit_frame hom
+  -- Step D: `clear_dependencies` and `refresh_context s4 false`
+  obtain ⟨vDepsOk, hs4Eq, hdepFalse4⟩ := EnterViewProof.clear_dependencies_fields hs4
+  have hfmN4 : ∀ m, env.Environment.impl.name_map s4.env = .ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro m hm fm hfm
+    rw [hs4Eq] at hm; unfold env.Environment.impl.name_map at hm
+    cases Result.ok_injective hm
+    have hfl : e5.name_map.flat = sFl.env.name_map.flat := by rw [he5Eq]; dsimp only; rw [hnd2.2.1]
+    exact (packed.nameMapFlat.flatOK fm (hfl ▸ hfm)).1
+  have hfmL4 : ∀ fm, s4.views.«local».flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hfm; rw [hs4Eq] at hfm; dsimp only at hfm; rw [hmvEq] at hfm; dsimp only at hfm
+    rw [hlocFlat] at hfm; cases hfm
+  have hfmD4 : ∀ m, env.Environment.impl.decls s4.env = .ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro m hm fm hfm
+    rw [hs4Eq] at hm; unfold env.Environment.impl.decls at hm
+    cases Result.ok_injective hm
+    have hfl : e5.decls.flat = sFl.env.decls.flat := by rw [he5Eq]; dsimp only; exact hDF2
+    exact (packed.declsFlat.flatOK fm (hfl ▸ hfm)).1
+  have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
+    rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact closeViews.viewsBases.2
+  have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
+    refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
+  obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
+  have hcached3 : CachedContextOK s3 := by
+    have hlive4 : s4.context.live = false := by rw [hs4Eq]; exact hcached2.2.1
+    have hgen4 : s4.context.generation.val ≤ s4.generations.val := by rw [hs4Eq]; exact hcached2.2.2.1
+    have hkr4 : ∀ ev, KnownResolutions ev s4.context s4.context.known := by
+      intro ev i text o ht hkn
+      rw [EnterViewProof.synthetic_resolve_dead_eq ev s2_0.env hlive4 text]
+      rw [hs4Eq] at hkn ⊢; exact hcached2.1 i text o ht hkn
+    exact refresh_context_cached_of_wf hkr4 hlive4 hgen4 hrcSrc4
+  -- Define final output state `sOut` (which is definitionally the post-state!)
+  let sOut : parse.Input := { s3 with transaction := smIn.cp.parent, transaction_failed := false }
+  have hsOutT : sOut.t = sFl.t := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
+  have hsOutEnv : sOut.env = e5 := by dsimp only [sOut]; rw [hs3Shape, hs4Eq]
+  have hsOutViews : sOut.views = mv := by dsimp only [sOut]; rw [hs3Shape, hs4Eq]
+  have hsOutRoot : sOut.root = sFl.root := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
+  have hsOutRootView : sOut.root_view = sFl.root_view := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
+  have hsOutJobs : sOut.jobs.val = [] := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]; exact hJobsFlEmpty
+  have hsOutDepFalse : ∀ j, memoFlag sOut.dependencies j = false := fun j => by
+    dsimp only [sOut]; rw [hs3Shape]; exact hdepFalse4 j
+  have hlookMod : ∀ x, lookupModU32 sOut.views.modules x = lookupModU32 sFl.views.modules x := fun x => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huMod]; exact map_get_of_undo_eq x
+  have hlookOrd : ∀ x, lookupStrU32 sOut.views.ordinals_by_name x = lookupStrU32 sFl.views.ordinals_by_name x := fun x => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huOrd]; exact map_get_of_undo_eq x
+  have hlookArt : ∀ x, lookupArtifactMap sOut.views.artifacts x = lookupArtifactMap sFl.views.artifacts x := fun x => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huArt]; exact map_get_of_undo_eq x
+  have hlookCop : ∀ x, lookupCopiesMap sOut.views.copies x = lookupCopiesMap sFl.views.copies x := fun x => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huCop]; exact map_get_of_undo_eq x
+  have hlookCopOf : ∀ x, lookupModU32 sOut.views.copy_of x = lookupModU32 sFl.views.copy_of x := fun x => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf]; exact map_get_of_undo_eq x
+  have hlookOm : ∀ n, storage.packed.OwnerMap.owner sOut.views.owners n =
+        storage.packed.OwnerMap.owner sFl.views.owners n ∧
+      storage.packed.OwnerMap.declaration_row sOut.views.owners n =
+        storage.packed.OwnerMap.declaration_row sFl.views.owners n := fun n => by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huOm]
+    exact ⟨(owner_of_undo_eq n).1, (owner_of_undo_eq n).2.1⟩
+  have hlenMod : Layered.Session.mapLen sOut.views.modules = Layered.Session.mapLen sFl.views.modules := by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huMod]; exact mapLen_of_undo_eq
+  have hlenArt : Layered.Session.mapLen sOut.views.artifacts = Layered.Session.mapLen sFl.views.artifacts := by
+    rw [hsOutViews, hmvEq]; dsimp only; rw [huArt]; exact mapLen_of_undo_eq
+  have hExtFlOut : ArenasExtend sFl sOut :=
+    (arenasExtend_of_eq hsOutT (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out)).1
+  let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
+  let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
+  -- Build `RepPacked sOut rows2`
+  have hpackedOut : RepPacked sOut rows2 :=
+    repPacked_commit_close (sFl := sFl) (s2 := s2_0) (sOut := sOut)
+      packed (by rw [hs2Shape]) hsOutT hnd2 (by rw [hsOutEnv]; exact he5Eq)
+      (hsOutEnv ▸ hrows5) (hsOutEnv ▸ hkeys5OK)
+      (hnd2.1 ▸ hnames2) hhandles2 hquot2 hlookOm hsOutDepFalse
+  obtain ⟨hviewsOut, hextraFl⟩ :=
+    repViewsPrePublish_commit_close_core (mOut := mOut) (ms := ms) (gMarks' := g'.marks)
+      closeViews packed.envRows.names packed.keys.keys hartNoneM hmaskedFind hndAll hnative hview
+      rfl hsOutT hsOutRoot hsOutRootView (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out)
+      (hsOutEnv ▸ hrows5) (hsOutEnv ▸ hlen5)
+      (by rw [hsOutViews, hmvEq]) (by rw [hsOutViews, hmvEq]; rfl)
+      (by rw [hsOutViews, hmvEq]; rfl) (by rw [hsOutViews, hmvEq]; exact hs2PdsEmpty)
+      (by rw [hsOutViews, hmvEq]; exact hlocFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hlocEmpty x)
+      (by rw [hsOutViews, hmvEq]; exact hmintFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hmintEmpty x)
+      (by rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf])
+      (by rw [hsOutViews, hmvEq]; dsimp only; rw [huArt])
+      (by
+        rw [hsOutViews, hmvEq]
+        rcases hs2ViewsBase with ⟨_, _, _, _, _, _, names, closures, parents, ids, repeated, natives, indices, _, _⟩
+        exact ⟨names, closures, parents, ids, natives, indices, repeated⟩)
+      hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt
+      (by rw [hsOutViews, hmvEq]; dsimp only; exact huOm) hlookOm hsOutJobs
+  -- Build `RepMarksM sOut k' g' ctr`
+  have hmarksOut : RepMarksM sOut k' g' ctr :=
+    repMarks_commit_close marks hkMarks hgMarks tailInactive rfl
+      (by rw [hs2Shape]) hsOutT hnd2 (by rw [hsOutEnv]; exact he5Eq)
+      (hsOutEnv ▸ hjourEnv)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him; exact him)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him1; exact him1)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him2; exact him2)
+      hmMod hmOrd hmArt hom hmCop hmCopOf
+      (by rw [hsOutViews, hmvEq]; dsimp only; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
+        hs2ViewsBase.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.1,
+        hs2ViewsBase.2.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.1,
+        hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.1, rfl, rfl⟩)
+      rfl
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape])
+      hsOutDepFalse
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]; exact ⟨rfl, rfl, rfl⟩)
+  -- Build `RepCaches sOut g'`
+  have hpoolCompat :
+      (EnvAgrees sOut.env sFl.env ∧ sOut.env.checking_cache = sFl.env.checking_cache ∧
+        (∀ ctx, EnvOK sFl.t sFl.env ctx g.rows → EnvOK sFl.t sOut.env ctx rows2) ∧
+        (sOut.context = sFl.context ∨ sFl.generations.val < sOut.context.generation.val)) ∨
+      sFl.generations.val < sOut.context.generation.val := by
+    rcases hcompat2 with ⟨he2Eq, hctx2Eq, hgen2Eq⟩ | ⟨hgt2, hge2⟩
+    · left
+      have hrows2Eq : rows2 = g.rows := by
+        funext h
+        have h1 := hrows2.map h
+        have h2 := packed.envRows.map h
+        rw [he2Eq, h2] at h1
+        exact (Result.ok_injective h1).symm
+      refine ⟨by rw [hsOutEnv, ← he2Eq]; exact hagEnv5,
+        by rw [hsOutEnv, hcc5, he2Eq],
+        fun ctx henv => by rw [hsOutEnv]; exact heF5 sFl.t ctx (by rw [he2Eq, hrows2Eq]; exact henv),
+        ?_⟩
+      rcases hctx3 with hcEq | hgt3
+      · left; dsimp only [sOut]; rw [hcEq, hs4Eq, hctx2Eq]
+      · right; dsimp only [sOut]; rw [hs4Eq, hgen2Eq] at hgt3; exact hgt3
+    · right
+      rcases hctx3 with hcEq | hgt3
+      · dsimp only [sOut]; rw [hcEq, hs4Eq]; exact hgt2
+      · dsimp only [sOut] at hgt2 ⊢; rw [hs4Eq] at hgt3; dsimp only at hgt3; rw [hge2] at hgt2; omega
+  have hcachesOut : RepCaches sOut g' :=
+    repCaches_commit_close packed caches hsOutT hnd2 (hsOutEnv ▸ hagEnv5)
+      (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out) (hsOutEnv ▸ hrows5) hdomSame hkept2
+      (hsOutEnv ▸ hdc5) hsOutJobs
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him; exact him)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him1; exact him1)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him2; exact him2)
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq])
+      hsOutDepFalse
+      (by dsimp only [sOut]; rw [hs3Shape, hs4Eq])
+      (by dsimp only [sOut]; exact hcached3)
+      (by dsimp only [sOut] at hgenLe2 ⊢; rw [hs4Eq] at hgenLe3; dsimp only at hgenLe3; omega)
+      hpoolCompat hlookOm
+      (by rw [hsOutViews, hmvEq]; exact hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
+      (by rw [hsOutViews, hmvEq]; exact hs2ViewsBase.2.2.2.2.2.2.2.2.2.1)
+      ⟨by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
+       by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
+       by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
+       by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
+       by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
+       by rw [hsOutEnv, he5Eq]; exact hW2⟩
+  have hjobsOut : RepJobs sOut k'.toK g' := by
+    refine RepJobs.of_empty hsOutJobs ⟨?_, fun j hj => by rw [hsOutJobs] at hj; simp at hj⟩
+    rw [hsOutJobs, List.length_nil]
+    simpa [k', Model.KM.toK] using congrArg List.length hnoDeferred.symm
+  -- Build `DeclIdentityOK sOut k'.toK.entries rows2`
+  have hidOut : DeclIdentityOK sOut k'.toK.entries rows2 := by
+    have hExt2Out : ArenasExtend s2_0 sOut :=
+      (arenasExtend_of_eq (by rw [hsOutT, hs2Shape]) (by rw [hsOutEnv, hnames5]) (by rw [hsOutEnv, hkeys5])).1
+    exact DeclIdentityOK.of_arenasExtend hExt2Out hid2
+  -- Assemble `RepMPrePublish sOut k' M g' ctr`
+  have hrepOut : RepMPrePublish sOut k' M g' ctr := {
+    notFailed := ⟨rfl, hnotFailed⟩
+    packed := hpackedOut
+    partialShape := hsOutEnv ▸ hps5
+    live := by rw [hsOutT, hsOutEnv]; exact hlive5
+    views := hviewsOut
+    marks := hmarksOut
+    caches := hcachesOut
+    jobs := hjobsOut
+    identityOK := hidOut }
+  exact ⟨hrepOut, hextraFl, hExtFlOut, hsOutEnv ▸ hkeys5Out, hlookArt, hlookCop, hdomSame⟩
 
 /-- Exact double-rollback simulation for a paired `(modInner, modOuter)` module checkpoint on packed
 `RepM`/`RepMFailed`, returning exact `gf.marks = srest` (unlike `rollback_module_artifact_sim` which
@@ -4220,27 +4479,6 @@ private theorem commit_module_inner_for_encode_sim_strong
       obtain ⟨hOuterFin, -⟩ := BodyRun.lift hrun
       obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective hOuterFin)
       subst hrEq; subst hs'Eq
-      -- Discharge `hMaskedIdFl` and `hMaskedTy` internally from `RepViews.maskedDeclOK` / `maskedExact`
-      have hMaskedIdFl : ∀ d ∈ sFl.views.partial_definitions.val,
-          DeclIdentityOK sFl k.flushed.toK.entries (fun h => if h = d.«name» then some d else none) := by
-        intro d hd n raw hrow
-        by_cases hEq : n = d.«name»
-        · simp only [hEq, ↓reduceIte] at hrow
-          cases Option.some.inj hrow
-          have hid := (hrepFl.views.maskedDeclOK d hd).identity
-          simp [hid]
-        · simp only [hEq, ↓reduceIte] at hrow
-          cases hrow
-      have hMaskedTy : ∀ d ∈ sFl.views.partial_definitions.val, ∀ d', g.rows d.«name» = some d' → d.ty = d'.ty := by
-        intro d hd d' hrow
-        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
-        have hlt : i < k.flushed.masked.length :=
-          hrepFl.views.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
-        obtain ⟨_, d'', hrow'', _, _, _, hty⟩ :=
-          forall₂_getElem? hrepFl.views.maskedExact hi (List.getElem?_eq_getElem hlt)
-        rw [hrow''] at hrow
-        cases Option.some.inj hrow
-        exact hty
       have hlegal1b2 := SimpleReplies.allLegal hq1b2
       have hqRest : AllReplies (LegalReply pureSessionProgram.closures o) uRest :=
         fun x hx => hlegal1b2 x (List.mem_append_left _ hx)
@@ -4248,179 +4486,67 @@ private theorem commit_module_inner_for_encode_sim_strong
         fun x hx => hlegal1b2 x (List.mem_append_right _ (List.mem_append_left _ hx))
       have hqClose : AllReplies (LegalReply pureSessionProgram.closures o) uClose :=
         fun x hx => hlegal1b2 x (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ hx)))
-      -- Step A: `restore_partial_definitions_unmask_full`
-      dsimp only at hrestRun
-      obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
-          hdc2, hhandles2, hnames2, hquot2, hid2, hcached2, hgenLe2, hcompat2⟩ :=
-        restore_partial_definitions_unmask_full hrepFl hinvFl hsFl0Eq hMaskedIdFl hMaskedTy
-          (used := uRest) (rest := []) hqRest
-          (by
-            show (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions sFl0).eval
-              (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions sFl0).entry (uRest ++ []) = .ok (s2_0, [])
-            rw [List.append_nil]
-            exact BodyRun.truncate hrestRun)
-      have ⟨hN2, hNM2, hNK2, hNI2, hC2, hW2, hDF2, _, _, _⟩ := hnd2
-      let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
-      have hndPds : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup := hrepFl.views.maskedNodup
-      have hdomSame : ∀ h, (rows2 h).isSome ↔ (g.rows h).isSome := by
-        refine unmaskedRows_same_dom hndPds (fun d hd => ?_)
-        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hd
-        have hlt : i < k.flushed.masked.length := hrepFl.views.maskedExact.length_eq ▸ (List.getElem?_eq_some_iff.mp hi).1
-        obtain ⟨_, d', hrow, _⟩ := forall₂_getElem? hrepFl.views.maskedExact hi (List.getElem?_eq_getElem hlt)
-        exact ⟨d', hrow⟩
-      -- Step B: `env.Environment.commit_transaction`
-      have hctSrc : env.Environment.commit_transaction s2_0.env = .ok e5 :=
-        commit_transaction_twin_src_local hqCt (BodyRun.truncate hctRun)
-      have he5Eq := env_commit_exact hctSrc
-      have hjEnv2 : EnvJournaled s2_0.env ((smOut :: srest).reverse.map (·.e0) ++ [smIn.e0]) := by
-        have h0 := hrepFl.marks.journaled
-        rw [hgMarks] at h0
-        exact hj2 _ (by simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using h0)
-      obtain ⟨hjourEnv, hagEnv5, hnames5, hkeys5, hcc5⟩ :=
-        env_commit_journaled Layered.Check.arcGetMutLaw hjEnv2 hctSrc
-      obtain ⟨_, -, hkF5, hrF5, hpsF5, heF5⟩ := env_commit_frame (rows := rows2) hctSrc
-      have hrows5 : EnvRows e5 rows2 := hrF5 hrows2
-      have hkeys5OK : NameKeysOK e5 := hkF5 hkeys2
-      have hps5 : PartialShape e5 := hpsF5 hps2
-      have hlive5 : EnvOK sFl.t e5 synthetic.Context.LIVE rows2 := heF5 sFl.t synthetic.Context.LIVE hlive2
-      have hnames5Out : e5.names = sFl.env.names := hnames5.trans hnd2.1
-      have hkeys5Out : e5.name_keys = sFl.env.name_keys := hkeys5.trans hnd2.2.2.1
-      have hspelled5 : ∀ nm, Spelled s2_0.env nm → Spelled e5 nm := fun nm ⟨k0, d0, h1, h2, h3⟩ =>
-        ⟨k0, d0, by rw [nameGet_agree hagEnv5]; exact h1, by rw [hkeys5]; exact h2,
-          by rw [lookupDeclInMap_agree hagEnv5]; exact h3⟩
-      have hdc5 : DeclsClosed sFl.t e5 :=
-        declsClosed_of_agree hdc2 rfl (lookupDeclInMap_agree hagEnv5) hspelled5 hps5
-      have hlen5 : Layered.Session.mapLen e5.decls = Layered.Session.mapLen sFl.env.decls := by
-        have hlen5_2 : Layered.Session.mapLen e5.decls = Layered.Session.mapLen s2_0.env.decls := by
-          rw [he5Eq]; exact mapLen_of_undo_eq
-        exact hlen5_2.trans hlen2
-      -- Step C: `ModuleViews.commit` (closing view!)
-      have hs2ViewsBase : s2_0.views.modules = sFl.views.modules ∧
-          s2_0.views.ordinals_by_name = sFl.views.ordinals_by_name ∧
-          s2_0.views.artifacts = sFl.views.artifacts ∧
-          s2_0.views.owners = sFl.views.owners ∧
-          s2_0.views.copies = sFl.views.copies ∧
-          s2_0.views.copy_of = sFl.views.copy_of ∧
-          s2_0.views.names = sFl.views.names ∧
-          s2_0.views.closures = sFl.views.closures ∧
-          s2_0.views.parents = sFl.views.parents ∧
-          s2_0.views.identities = sFl.views.identities ∧
-          s2_0.views.repeated = sFl.views.repeated ∧
-          s2_0.views.native_modules = sFl.views.native_modules ∧
-          s2_0.views.native_indices = sFl.views.native_indices ∧
-          s2_0.views.base = sFl.views.base ∧
-          s2_0.views.current = some curOrd := by
-        rw [hs2Shape, hsFl0Eq]; dsimp only [sFl]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcur⟩
-      have hmvSome : s2_0.views.current.isSome = true := by rw [hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.2.2]; rfl
-      obtain ⟨mMod, mOrd, mArt, om, mCop, mCopOf, loc', mint', gen',
-          hmMod, hmOrd, hmArt, hom, hmCop, hmCopOf, hlocFlat, hlocEmpty, hmintFlat, hmintEmpty, hmvEq⟩ :=
-        views_commit_close_fields hmInCpCurNone hmvSome hmv
-      rw [hs2ViewsBase.1] at hmMod
-      rw [hs2ViewsBase.2.1] at hmOrd
-      rw [hs2ViewsBase.2.2.1] at hmArt
-      rw [hs2ViewsBase.2.2.2.1] at hom
-      rw [hs2ViewsBase.2.2.2.2.1] at hmCop
-      rw [hs2ViewsBase.2.2.2.2.2.1] at hmCopOf
-      have huMod := map_commit_undo_local hmMod
-      have huOrd := map_commit_undo_local hmOrd
-      have huArt := map_commit_undo_local hmArt
-      have huCop := map_commit_undo_local hmCop
-      have huCopOf := map_commit_undo_local hmCopOf
-      obtain ⟨huOm, -, -⟩ := Layered.Session.owner_commit_frame hom
-      -- Step D: `clear_dependencies` and `refresh_context s4 false`
-      obtain ⟨vDepsOk, hs4Eq, hdepFalse4⟩ := EnterViewProof.clear_dependencies_fields hs4
-      have hfmN4 : ∀ m, env.Environment.impl.name_map s4.env = .ok m → ∀ fm, m.flat = some fm →
-          FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-        intro m hm fm hfm
-        rw [hs4Eq] at hm; unfold env.Environment.impl.name_map at hm
-        cases Result.ok_injective hm
-        have hfl : e5.name_map.flat = sFl.env.name_map.flat := by rw [he5Eq]; dsimp only; rw [hnd2.2.1]
-        exact (hrepFl.packed.nameMapFlat.flatOK fm (hfl ▸ hfm)).1
-      have hfmL4 : ∀ fm, s4.views.«local».flat = some fm →
-          FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-        intro fm hfm; rw [hs4Eq] at hfm; dsimp only at hfm; rw [hmvEq] at hfm; dsimp only at hfm
-        rw [hlocFlat] at hfm; cases hfm
-      have hfmD4 : ∀ m, env.Environment.impl.decls s4.env = .ok m → ∀ fm, m.flat = some fm →
-          FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-        intro m hm fm hfm
-        rw [hs4Eq] at hm; unfold env.Environment.impl.decls at hm
-        cases Result.ok_injective hm
-        have hfl : e5.decls.flat = sFl.env.decls.flat := by rw [he5Eq]; dsimp only; exact hDF2
-        exact (hrepFl.packed.declsFlat.flatOK fm (hfl ▸ hfm)).1
-      have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
-        rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact hrepFl.views.viewsBases.2
-      have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
-        refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
-      obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
-      have hcached3 : CachedContextOK s3 := by
-        have hlive4 : s4.context.live = false := by rw [hs4Eq]; exact hcached2.2.1
-        have hgen4 : s4.context.generation.val ≤ s4.generations.val := by rw [hs4Eq]; exact hcached2.2.2.1
-        have hkr4 : ∀ ev, KnownResolutions ev s4.context s4.context.known := by
-          intro ev i text o ht hkn
-          rw [EnterViewProof.synthetic_resolve_dead_eq ev s2_0.env hlive4 text]
-          rw [hs4Eq] at hkn ⊢; exact hcached2.1 i text o ht hkn
-        exact refresh_context_cached_of_wf hkr4 hlive4 hgen4 hrcSrc4
-      -- Define final output state `sOut` (which is definitionally the post-state!)
+      have hkvFl : k.flushed.view = some v := hkv
+      have hkMarksFl : k.flushed.marks = mIn :: mOut :: ms := hkMarks
+      have hartNoneM : k.flushed.artifactOf M.index = none := by
+        cases ha : k.flushed.artifactOf M.index with
+        | none => rfl
+        | some art =>
+          have hvok := hinvFl.viewOK
+          rw [hkvFl] at hvok
+          unfold Model.KM.artifactOf at ha
+          cases hf : k.flushed.artifacts.find? (fun p => p.1 == M.index) with
+          | none => rw [hf] at ha; cases ha
+          | some p =>
+            have hmem := List.mem_of_find?_eq_some hf
+            have hp1 : p.1 = M.index := by simpa using List.find?_some hf
+            exact False.elim (hvok.2.2.1 p (by simpa [Model.KM.artifactsAt] using hmem) (hp1.trans hvMod.symm))
+      have hmaskedFind : ∀ m ∈ k.flushed.masked, ∃ r, Model.findRow k.flushed.toK.entries m.actualName = some r ∧ r = m.original := by
+        intro m hm
+        have hvok := hinvFl.viewOK; rw [hkvFl] at hvok
+        obtain ⟨r, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m hm
+        rw [List.take_length] at hfind
+        exact ⟨r, hfind, hreq.symm⟩
+      have htailInactive : ∀ m ∈ mOut :: ms, m.view = none := by
+        intro m mem
+        obtain ⟨i, found⟩ := List.getElem?_of_mem mem
+        cases active : m.view with
+        | none => rfl
+        | some v =>
+          exfalso
+          have prior := (hinvFl.marksView (i + 1) m (by rw [hkMarksFl]; exact found)
+            (by simp [active])).2 mIn (by rw [hkMarksFl]; simp)
+          rw [hmInKind] at prior
+          cases prior.1
+      have hmaskedFlags : ∀ m ∈ k.flushed.masked,
+          m.original.partialFlag = true ∧ m.original.unsafeFlag = false := by
+        intro m mem
+        have hvok := hinvFl.viewOK
+        rw [hkvFl] at hvok
+        obtain ⟨r, _, found, isPartial, safety⟩ := hvok.2.2.2.2 m mem
+        exact ⟨found ▸ isPartial, found ▸ safety⟩
+      have hnoDeferred : deferredIndices k.flushed.toK.entries = [] := by
+        have h0 := hrepFl.jobs.model.lenEq
+        rw [hJobsFlEmpty, List.length_nil] at h0
+        exact List.eq_nil_of_length_eq_zero h0.symm
+      dsimp only at hrestRun hrcRun
+      obtain ⟨hrepOut, hextraFl, hExtFlOut, hkeysOut, hlookArt, _, hdomSame⟩ :=
+        commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live hrepFl.caches
+          hrepFl.identityOK hrepFl.marks (repViewsCloseInput_of_views hrepFl.views hnative hkv hvMod)
+          hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty hrepFl.views.localFlatNone
+          hartNoneM hmaskedFind hmaskedFlags (Model.KM.allRows_names_nodup hinvFl) hnative
+          ⟨hkv, hvMod, hvRoot, fun o => by
+            rw [hvClo]; simp [Model.closureOf, Model.closureOf', Model.KM.flushed]⟩
+          hkMarks hgMarks htailInactive (hsmInCp ▸ hmInCpCurNone) hcur hsFl0Eq hqRest hqCt hqClose
+          hrestRun hctRun him him1 him2 (hsmInCp ▸ hmv) hs4 hrcRun
       let sOut : parse.Input := { s3 with transaction := mcp.module.parent, transaction_failed := false }
-      have hsOutT : sOut.t = sFl.t := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
-      have hsOutEnv : sOut.env = e5 := by dsimp only [sOut]; rw [hs3Shape, hs4Eq]
-      have hsOutViews : sOut.views = mv := by dsimp only [sOut]; rw [hs3Shape, hs4Eq]
-      have hsOutRoot : sOut.root = sFl.root := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
-      have hsOutRootView : sOut.root_view = sFl.root_view := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
-      have hsOutJobs : sOut.jobs.val = [] := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]; exact hJobsFlEmpty
-      have hsOutDepFalse : ∀ j, memoFlag sOut.dependencies j = false := fun j => by
-        dsimp only [sOut]; rw [hs3Shape]; exact hdepFalse4 j
-      have hlookMod : ∀ x, lookupModU32 sOut.views.modules x = lookupModU32 sFl.views.modules x := fun x => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huMod]; exact map_get_of_undo_eq x
-      have hlookOrd : ∀ x, lookupStrU32 sOut.views.ordinals_by_name x = lookupStrU32 sFl.views.ordinals_by_name x := fun x => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huOrd]; exact map_get_of_undo_eq x
-      have hlookArt : ∀ x, lookupArtifactMap sOut.views.artifacts x = lookupArtifactMap sFl.views.artifacts x := fun x => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huArt]; exact map_get_of_undo_eq x
-      have hlookCop : ∀ x, lookupCopiesMap sOut.views.copies x = lookupCopiesMap sFl.views.copies x := fun x => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huCop]; exact map_get_of_undo_eq x
-      have hlookCopOf : ∀ x, lookupModU32 sOut.views.copy_of x = lookupModU32 sFl.views.copy_of x := fun x => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf]; exact map_get_of_undo_eq x
-      have hlookOm : ∀ n, storage.packed.OwnerMap.owner sOut.views.owners n =
-            storage.packed.OwnerMap.owner sFl.views.owners n ∧
-          storage.packed.OwnerMap.declaration_row sOut.views.owners n =
-            storage.packed.OwnerMap.declaration_row sFl.views.owners n := fun n => by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huOm]
-        exact ⟨(owner_of_undo_eq n).1, (owner_of_undo_eq n).2.1⟩
-      have hlenMod : Layered.Session.mapLen sOut.views.modules = Layered.Session.mapLen sFl.views.modules := by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huMod]; exact mapLen_of_undo_eq
-      have hlenArt : Layered.Session.mapLen sOut.views.artifacts = Layered.Session.mapLen sFl.views.artifacts := by
-        rw [hsOutViews, hmvEq]; dsimp only; rw [huArt]; exact mapLen_of_undo_eq
-      have hExtFlOut : ArenasExtend sFl sOut :=
-        (arenasExtend_of_eq hsOutT (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out)).1
-      have hExtOutFl : ArenasExtend sOut sFl :=
-        (arenasExtend_of_eq hsOutT (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out)).2
       let k' : Model.KM := { k.flushed with view := none, masked := [], marks := mOut :: ms }
+      let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
       let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
-      -- Build `RepPacked sOut rows2`
-      have hpackedOut : RepPacked sOut rows2 :=
-        repPacked_commit_close (sFl := sFl) (s2 := s2_0) (sOut := sOut)
-          hrepFl.packed (by rw [hs2Shape]) hsOutT hnd2 (by rw [hsOutEnv]; exact he5Eq)
-          (hsOutEnv ▸ hrows5) (hsOutEnv ▸ hkeys5OK)
-          (hnd2.1 ▸ hnames2) hhandles2 hquot2 hlookOm hsOutDepFalse
-      -- Build `RepViewsPrePublish` + `InnerCommitPostExtra`
-      have hrepFlMk : RepM sFl k.flushed ⟨g.rows, g.marks⟩ ctr := hrepFl
-      obtain ⟨hviewsOut, hextraFl⟩ := repViewsPrePublish_commit_close (mOut := mOut) (ms := ms) (gMarks' := g'.marks)
-        hrepFlMk hinvFl hnative ⟨hkv, hvMod, hvRoot, fun o => by
-          rw [hvClo]; simp [Model.closureOf, Model.closureOf', Model.KM.flushed]⟩
-        rfl hsOutT hsOutRoot hsOutRootView (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out)
-        (hsOutEnv ▸ hrows5) (hsOutEnv ▸ hlen5)
-        (by rw [hsOutViews, hmvEq]) (by rw [hsOutViews, hmvEq]; rfl)
-        (by rw [hsOutViews, hmvEq]; rfl) (by rw [hsOutViews, hmvEq]; exact hs2PdsEmpty)
-        (by rw [hsOutViews, hmvEq]; exact hlocFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hlocEmpty x)
-        (by rw [hsOutViews, hmvEq]; exact hmintFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hmintEmpty x)
-        (by rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf])
-        (by rw [hsOutViews, hmvEq]; dsimp only; rw [huArt])
-        (by rw [hsOutViews, hmvEq]; dsimp only; exact ⟨hs2ViewsBase.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.1,
-          hs2ViewsBase.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.1,
-          hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.1,
-          hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.1⟩)
-        hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt
-        (by rw [hsOutViews, hmvEq]; dsimp only; exact huOm) hlookOm hsOutJobs
+      have hndPds := hrepFl.views.maskedNodup
+      simp only [hsmInCp] at hrepOut hextraFl hExtFlOut hkeysOut hlookArt
+      have hExtOutFl := hextraFl.arenasBack
+      have hlookCopOf := hextraFl.copyOfAgree
       have hextra : InnerCommitPostExtra s sOut k' g' := {
         rootViewEq := hextraFl.rootViewEq.trans hrvFl
         jobsEmpty := hextraFl.jobsEmpty
@@ -4444,95 +4570,6 @@ private theorem commit_module_inner_for_encode_sim_strong
         copyOfAgree := hextraFl.copyOfAgree
         artifactsFlatEq := hextraFl.artifactsFlatEq
         arenasBack := ArenasExtend.trans hextraFl.arenasBack hExtFlBack }
-      -- Build `RepMarksM sOut k' g' ctr`
-      have hmarksOut : RepMarksM sOut k' g' ctr :=
-        repMarks_commit_close hrepFl.marks hinvFl hkMarks hgMarks hmInKind hsmInCp
-          (by rw [hs2Shape]) hsOutT hnd2 (by rw [hsOutEnv]; exact he5Eq)
-          (hsOutEnv ▸ hjourEnv)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him; exact him)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him1; exact him1)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him2; exact him2)
-          hmMod hmOrd hmArt hom hmCop hmCopOf
-          (by rw [hsOutViews, hmvEq]; dsimp only; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl,
-            hs2ViewsBase.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.1,
-            hs2ViewsBase.2.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.1,
-            hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.1, hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.1, rfl, rfl⟩)
-          rfl
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape])
-          hsOutDepFalse
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]; exact ⟨rfl, rfl, rfl⟩)
-      -- Build `RepCaches sOut g'`
-      have hpoolCompat :
-          (EnvAgrees sOut.env sFl.env ∧ sOut.env.checking_cache = sFl.env.checking_cache ∧
-            (∀ ctx, EnvOK sFl.t sFl.env ctx g.rows → EnvOK sFl.t sOut.env ctx rows2) ∧
-            (sOut.context = sFl.context ∨ sFl.generations.val < sOut.context.generation.val)) ∨
-          sFl.generations.val < sOut.context.generation.val := by
-        rcases hcompat2 with ⟨he2Eq, hctx2Eq, hgen2Eq⟩ | ⟨hgt2, hge2⟩
-        · left
-          have hrows2Eq : rows2 = g.rows := by
-            funext h
-            have h1 := hrows2.map h
-            have h2 := hrepFl.packed.envRows.map h
-            rw [he2Eq, h2] at h1
-            exact (Result.ok_injective h1).symm
-          refine ⟨by rw [hsOutEnv, ← he2Eq]; exact hagEnv5,
-            by rw [hsOutEnv, hcc5, he2Eq],
-            fun ctx henv => by rw [hsOutEnv]; exact heF5 sFl.t ctx (by rw [he2Eq, hrows2Eq]; exact henv),
-            ?_⟩
-          rcases hctx3 with hcEq | hgt3
-          · left; dsimp only [sOut]; rw [hcEq, hs4Eq, hctx2Eq]
-          · right; dsimp only [sOut]; rw [hs4Eq, hgen2Eq] at hgt3; exact hgt3
-        · right
-          rcases hctx3 with hcEq | hgt3
-          · dsimp only [sOut]; rw [hcEq, hs4Eq]; exact hgt2
-          · dsimp only [sOut, sFl] at hgt2 ⊢; rw [hs4Eq] at hgt3; dsimp only at hgt3; rw [hge2] at hgt2; omega
-      have hcachesOut : RepCaches sOut g' :=
-        repCaches_commit_close hrepFl hsOutT hnd2 (hsOutEnv ▸ hagEnv5)
-          (hsOutEnv ▸ hnames5Out) (hsOutEnv ▸ hkeys5Out) (hsOutEnv ▸ hrows5) hdomSame hkept2
-          (hsOutEnv ▸ hdc5) hsOutJobs
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him; exact him)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him1; exact him1)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq]; rw [hs2Shape] at him2; exact him2)
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq])
-          hsOutDepFalse
-          (by dsimp only [sOut]; rw [hs3Shape, hs4Eq])
-          (by dsimp only [sOut]; exact hcached3)
-          (by dsimp only [sOut, sFl] at hgenLe2 ⊢; rw [hs4Eq] at hgenLe3; dsimp only at hgenLe3; omega)
-          hpoolCompat hlookOm
-          (by rw [hsOutViews, hmvEq]; exact hs2ViewsBase.2.2.2.2.2.2.2.2.2.2.2.2.2.1)
-          (by rw [hsOutViews, hmvEq]; exact hs2ViewsBase.2.2.2.2.2.2.2.2.2.1)
-          ⟨by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
-           by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
-           by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
-           by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
-           by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape],
-           by rw [hsOutEnv, he5Eq]; exact hW2⟩
-      -- Build `RepJobs sOut k'.toK g'` (empty jobs, all flushed!)
-      have hjobsOut : RepJobs sOut k'.toK g' := by
-        refine RepJobs.of_empty hsOutJobs ⟨?_, fun j hj => by rw [hsOutJobs] at hj; simp at hj⟩
-        rw [hsOutJobs, List.length_nil]
-        symm
-        have hdef0 : deferredIndices k.flushed.toK.entries = [] := by
-          have h0 := hrepFl.jobs.model.lenEq
-          rw [hJobsFlEmpty, List.length_nil] at h0
-          exact List.eq_nil_of_length_eq_zero h0.symm
-        simpa [k', Model.KM.toK] using congrArg List.length hdef0
-      -- Build `DeclIdentityOK sOut k'.toK.entries rows2`
-      have hidOut : DeclIdentityOK sOut k'.toK.entries rows2 := by
-        have hExt2Out : ArenasExtend s2_0 sOut :=
-          (arenasExtend_of_eq (by rw [hsOutT, hs2Shape]) (by rw [hsOutEnv, hnames5]) (by rw [hsOutEnv, hkeys5])).1
-        exact DeclIdentityOK.of_arenasExtend hExt2Out hid2
-      -- Assemble `RepMPrePublish sOut k' M g' ctr`
-      have hrepOut : RepMPrePublish sOut k' M g' ctr := {
-        notFailed := ⟨rfl, hrepFl.notFailed.2⟩
-        packed := hpackedOut
-        partialShape := hsOutEnv ▸ hps5
-        live := by rw [hsOutT, hsOutEnv]; exact hlive5
-        views := hviewsOut
-        marks := hmarksOut
-        caches := hcachesOut
-        jobs := hjobsOut
-        identityOK := hidOut }
       -- `PrePublishInv k' M`
       have hpreInv : PrePublishInv k' M :=
         ⟨k, v, mIn, mOut, ms, hinv, hrep.notFailed.2, hkv, hvMod, hvRoot, hvClo, hFlushOK,
@@ -4612,9 +4649,10 @@ private theorem commit_module_inner_for_encode_sim_strong
         have hparOld : ∃ dPar, g.rows par = some dPar := by
           obtain ⟨dP, hdP⟩ := hpar
           change rows2 par = some dP at hdP
-          exact Option.isSome_iff_exists.mp ((hdomSame par).mp (by rw [hdP]; rfl))
+          have present : (rows2 par).isSome := by rw [hdP]; rfl
+          exact Option.isSome_iff_exists.mp ((hdomSame par).mp present)
         have hcellOld : arenaCell sFl.env.name_keys x.val = some (.Str par suf) := by
-          rw [← hkeys5Out, ← hsOutEnv]; exact hcell
+          rw [← hkeysOut]; exact hcell
         rw [hlookCopOf] at hcoX hcoP
         exact hrepFl.views.recDisplaySuffix x d par suf sufStr oh opar dnH dnPar hmem hxOld hparOld
           hrec hcellOld hsuf hcoX hcoP (hdnH.mono hExtOutFl) (hdnP.mono hExtOutFl)
@@ -4631,7 +4669,9 @@ private theorem commit_module_inner_for_encode_sim_strong
         fun d hd => unmaskedRows_of_mem hndPds hd,
         hblkSameRow, rfl, hsOutEq ▸ hlookArt, hpreInv, hsOutEq ▸ hrepOut, hsOutEq ▸ hextra,
         hsOutEq ▸ hblksForall, hsOutEq ▸ hrecSuf,
-        fun sf rr hrbOut => rollback_prepublish_outer hrepOut hextra hinv hkMarks rfl hmInKind hmOutKind hsmOutCp hcheckedOut (hsOutEq.symm ▸ hrbOut)⟩,
+        fun sf rr hrbOut =>
+          rollback_prepublish_outer (s' := sOut) hrepOut hextra hinv hkMarks rfl hmInKind hmOutKind
+            hsmOutCp hcheckedOut (by rw [hsOutEq]; exact hrbOut)⟩,
         fun _ h => by cases h⟩
 
 /-- Taking the writer's blocks and committing its inner checkpoint preserves artifact lookups and
@@ -5938,6 +5978,128 @@ theorem flush_when_empty_twin {s s' : parse.Input}
   simp only [core.result.Result.is_err, Bool.false_eq_true, ↓reduceIte, bind_ok] at hfin
   obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hfin)
   exact ⟨h1.symm, h2.symm⟩
+
+/-- Close a replayed module on the real import input. Import never records writer
+blocks, and its replayed rows are already checked, so its successful flush
+returns the same state. -/
+theorem commit_import_inner_physical
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {M : Model.ModuleArg} {v : Model.View} {curOrd : U32}
+    {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    (packed : RepPacked s g.rows) (partialShape : PartialShape s.env)
+    (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
+    (caches : RepCaches s g) (declIdentity : DeclIdentityOK s k.toK.entries g.rows)
+    (marks : RepMarksM s k g ctr) (closeViews : RepViewsCloseInput s k M g.rows)
+    (healthy : s.transaction_failed = false) (modelHealthy : k.failed = false)
+    (empty : s.jobs.val = []) (complete : s.clique = none)
+    (noDeferred : deferredIndices k.toK.entries = [])
+    (blocks : s.views.installed_blocks = alloc.vec.Vec.new _)
+    (localFlat : s.views.«local».flat = none) (absent : k.artifactOf M.index = none)
+    (maskedFind : ∀ m ∈ k.masked,
+      ∃ r, Model.findRow k.toK.entries m.actualName = some r ∧ r = m.original)
+    (maskedFlags : ∀ m ∈ k.masked, m.original.partialFlag = true ∧ m.original.unsafeFlag = false)
+    (rowNames : ((Model.allRows k.toK.entries).map (·.name)).Nodup)
+    (native : k.nativeNameOf M.index = some M.name)
+    (active : k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (hkMarks : k.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
+    (tailInactive : ∀ m ∈ mOut :: ms, m.view = none)
+    (savedInactive : smIn.cp.views.current = none) (current : s.views.current = some curOrd)
+    (replies : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s smIn.cp)
+      used rest (.Ok (), s')) :
+    let rows2 := unmaskedRows s.views.partial_definitions.val g.rows
+    let k' : Model.KM := { k with view := none, masked := [], marks := mOut :: ms }
+    let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
+    RepMPrePublish s' k' M g' ctr ∧
+    InnerCommitPostExtra s s' k' g' ∧
+    ArenasExtend s s' ∧
+    (∀ i, lookupArtifactMap s'.views.artifacts i = lookupArtifactMap s.views.artifacts i) ∧
+    (∀ key, lookupCopiesMap s'.views.copies key = lookupCopiesMap s.views.copies key) ∧
+    (∀ key, (rows2 key).isSome ↔ (g.rows key).isSome) := by
+  have owner : s.transaction = some smIn.cp.owner := by
+    rw [marks.transaction, hgMarks]; rfl
+  have parent : smIn.cp.parent = some smOut.cp.owner := by
+    have saved := marks.parents 0 smIn (by rw [hgMarks]; rfl)
+    rw [hgMarks] at saved
+    exact saved
+  rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
+  obtain ⟨⟨status, mid⟩, _, _, rfl, commit, finish⟩ := BodyRun.bind run
+  obtain ⟨_, commitReplies, _⟩ := SimpleReplies.split replies
+  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at commit
+  obtain ⟨check, checkAt, commit⟩ := BodyRun.lift_bind commit
+  have checkOK : check = .Ok () := by
+    unfold parse.transaction.Input.owns_checkpoint at checkAt
+    rw [owner] at checkAt
+    simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.impls.PartialEqU64.eq, liftFun2, decide_true, bind_ok, ↓reduceIte] at checkAt
+    exact (Result.ok_injective checkAt).symm
+  subst checkOK
+  obtain ⟨closes, closesAt, commit⟩ := BodyRun.lift_bind commit
+  have closesTrue : closes = true := by
+    simpa only [savedInactive, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
+      parse.views.Input.in_module, core.option.Option.is_some, current, Option.isSome_some,
+      Result.ok.injEq] using closesAt.symm
+  subst closesTrue
+  simp only [↓reduceDIte] at commit
+  obtain ⟨selection, _, _, rfl, guard, commit⟩ := BodyRun.bind commit
+  obtain ⟨_, _, tailReplies⟩ := SimpleReplies.split commitReplies
+  obtain ⟨inRootView, _, _, _, _, guard⟩ := BodyRun.bind guard
+  have verdict := (BodyRun.lift guard).1
+  cases viewAt : inRootView with
+  | true =>
+    rw [viewAt, ite_eq_left rfl] at verdict
+    obtain ⟨err, _, result⟩ := bind_eq_ok verdict
+    have refused : selection = .inr (.Err err, s) := (Result.ok_injective result).symm
+    subst refused
+    obtain ⟨statusEq, _⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift commit).1)
+    subst status
+    obtain ⟨⟨rollbackStatus, recovered⟩, _, _, _, _, finish⟩ := BodyRun.bind finish
+    cases rollbackStatus <;>
+      cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1
+  | false =>
+    rw [viewAt, ite_eq_right Bool.false_ne_true] at verdict
+    have selected : selection = .inl () := (Result.ok_injective verdict).symm
+    subst selected
+    obtain ⟨⟨flushStatus, afterFlush⟩, flushUsed, afterFlushUsed, rfl, flush, commit⟩ := BodyRun.bind commit
+    obtain ⟨_, _, tailReplies⟩ := SimpleReplies.split tailReplies
+    obtain ⟨flushOK, flushSame⟩ := flush_when_empty_twin healthy empty complete flush
+    subst flushStatus
+    subst afterFlush
+    dsimp only at commit
+    obtain ⟨restored, restoreUsed, afterRestoreUsed, restoreSplit, restore, commit⟩ := BodyRun.bind commit
+    rw [restoreSplit] at tailReplies
+    obtain ⟨_, restoreReplies, tailReplies⟩ := SimpleReplies.split tailReplies
+    obtain ⟨environment, commitUsed, afterEnvUsed, commitSplit, commitEnv, commit⟩ := BodyRun.bind commit
+    rw [commitSplit] at tailReplies
+    obtain ⟨_, envReplies, tailReplies⟩ := SimpleReplies.split tailReplies
+    obtain ⟨_, namesAt, commit⟩ := BodyRun.lift_bind commit
+    obtain ⟨_, levelsAt, commit⟩ := BodyRun.lift_bind commit
+    obtain ⟨_, exprsAt, commit⟩ := BodyRun.lift_bind commit
+    obtain ⟨_, viewsAt, commit⟩ := BodyRun.lift_bind commit
+    obtain ⟨refreshed, refreshUsed, afterRefreshUsed, refreshSplit, refresh, commit⟩ := BodyRun.bind commit
+    rw [refreshSplit] at tailReplies
+    obtain ⟨_, refreshReplies, _⟩ := SimpleReplies.split tailReplies
+    obtain ⟨_, clearAt, refresh⟩ := BodyRun.lift_bind refresh
+    have final := (BodyRun.lift commit).1
+    simp only [parent, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at final
+    obtain ⟨statusEq, midEq⟩ := Prod.mk.inj (Result.ok_injective final)
+    subst status
+    subst mid
+    obtain ⟨_, outEq⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)
+    subst s'
+    have clearedBlocks : s = { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } } := by
+      rw [← blocks]
+    obtain ⟨rep, extra, growth, _, artifact, copies, domain⟩ :=
+      commit_close_after_flush_core packed partialShape live caches declIdentity marks closeViews
+        modelHealthy noDeferred empty localFlat absent maskedFind maskedFlags rowNames native active
+        hkMarks hgMarks tailInactive savedInactive current clearedBlocks (SimpleReplies.allLegal restoreReplies)
+        (SimpleReplies.allLegal envReplies) (SimpleReplies.allLegal refreshReplies)
+        restore commitEnv namesAt levelsAt exprsAt viewsAt clearAt refresh
+    rw [parent] at rep extra growth artifact copies
+    exact ⟨rep, extra, growth, artifact, copies, domain⟩
 
 private theorem rollback_module_artifact_twin_src {o : Option InputId}
     {used rest : Cursor pureSignature}
