@@ -1,7 +1,5 @@
 import Layered.Stateful.InductiveRunP
 import Layered.Stateful.PackedPhys
-import Layered.Stateful.FlushP
-import Layered.Check.WriterDecodes
 
 /-!
 # The checked inductive block without the idle views (m3-inductive §1.8)
@@ -19,75 +17,6 @@ open Leap.Statement Leap.EndStatement Leap.Refinement.Terms Leap.Host Leap.Host.
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
-
-/-- m3-inductive §1.8: the reads the block makes of the views. The S0 literal check and the S7 dependency walks read a
-flat local map when it is nonempty and the closure table when a view is current; the copy-name screening reads the
-copy maps. -/
-structure BlockViewReads (s : parse.Input) : Prop where
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, s.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  closures : ∀ current, s.views.current = some current →
-    FlatBaseOK GetKind.VecU64.kind.record s.views.closures
-  copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
-
-/-- m3-inductive §1.8: the reads of the marks that the block makes. -/
-structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
-  holders : s.env.decls_ledger.holders.val = []
-  savedUndo : s.env.saved_decls_undo = 0#usize
-  journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0))
-  readers : IndexIdle s.names ([0#u32]) g.marks.length ∧
-    IndexIdle s.levels ([0#u32]) g.marks.length ∧
-    IndexIdle s.exprs ([]) g.marks.length
-  transaction : s.transaction = g.marks.head?.map (·.cp.owner)
-  depUndo : ∀ m ∈ g.marks, DepUndoAt s m
-  outermost : g.marks = [] → s.dependency_undo.val = []
-
-/-- m3-inductive §1.8: the input fields the block does not write. -/
-def BlockFrame (s s' : parse.Input) : Prop :=
-  s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction
-
-/-- m3-inductive §1.8: the mark constants kept from the entry `s` to `s'`. -/
-def BlockMarksKept (s s' : parse.Input) : Prop :=
-  s'.base_verdicts = s.base_verdicts ∧ s'.threads = s.threads
-
-/-- m3-inductive §1.8: UTF-8 validity of every string literal cell, as in `PackedTermsPhysOK.strsUtf8`. -/
-def StrsUtf8 (t : term.Terms) : Prop :=
-  ∀ (i : Nat) (str : alloc.sync.Arc String), arenaCell t.scope.strs i = some str →
-    ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
-      alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
-      alloc.string.String.from_utf8 v = .ok (.Ok str)
-
-/-- m3-inductive §1.8: UTF-8 validity of every display cell, as in `PackedNameKeysOK.displayUtf8`. -/
-def DisplaysUtf8 (ev : env.Environment) : Prop :=
-  ∀ (i : Nat) (nm : alloc.sync.Arc Str), arenaCell ev.names i = some nm → (strToUTF8? nm).isSome
-
-/-- m3-inductive §1.8: what the block keeps of packed storage from the entry `s` to `s'`, on both exits. The flat
-bases and maps are unchanged, the term store keeps its representation, and the packed-only facts of `RepPacked` carry
-over, so the module caller rebuilds `RepPacked` and `RepMarksM` without a second walk over the run. -/
-structure BlockPackedFrame (s s' : parse.Input) : Prop where
-  terms : TermsBackingKept s.t s'.t
-  termBases : s'.t.scope.packed.base.flat = s.t.scope.packed.base.flat ∧
-    s'.t.scope.extra.base.flat = s.t.scope.extra.base.flat ∧
-    s'.t.scope.level_args.base.flat = s.t.scope.level_args.base.flat ∧
-    s'.t.scope.wide_masks.base.flat = s.t.scope.wide_masks.base.flat ∧
-    s'.t.scope.nats.base.flat = s.t.scope.nats.base.flat ∧
-    s'.t.scope.strs.base.flat = s.t.scope.strs.base.flat ∧
-    s'.t.scope.free_bounds.base.flat = s.t.scope.free_bounds.base.flat ∧
-    s'.t.u.levels.base.flat = s.t.u.levels.base.flat ∧
-    s'.t.u.map.base.flat = s.t.u.map.base.flat
-  envBases : s'.env.names.base.flat = s.env.names.base.flat ∧
-    s'.env.name_keys.base.flat = s.env.name_keys.base.flat ∧
-    s'.env.name_map.flat = s.env.name_map.flat ∧
-    s'.env.name_intern.flat = s.env.name_intern.flat ∧
-    s'.env.decls.flat = s.env.decls.flat
-  strsUtf8 : StrsUtf8 s.t → StrsUtf8 s'.t
-  displayUtf8 : DisplaysUtf8 s.env → DisplaysUtf8 s'.env
-  hintIndex : HintIndexOK s.t.scope.hints s.t.scope s.env.names →
-    HintIndexOK s'.t.scope.hints s'.t.scope s'.env.names
-  hintChains : Layered.Check.HintChainsOK s.t.scope → Layered.Check.HintChainsOK s'.t.scope
-  extending : ∀ img, Layered.Check.ExtendingBaseOK s img → Layered.Check.ExtendingBaseOK s' img
 
 /-- m3-inductive §1.8: the resolutions and dependency witnesses of an accepted block at its output `out`, for the
 module caller's view obligations. Rows at the entry `s` are told apart from the installed block rows. -/
@@ -124,6 +53,8 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   marks : BlockMarksReads s g
   context : ContextWellFormed s
   views : BlockViewReads s
+  nameMapTotal : NameMapTotal s.env
+  spellingRoute : SpellingRouteTotal s
 
 /-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
 kept. -/
