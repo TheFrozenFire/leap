@@ -337,158 +337,23 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 #print axioms exprDenotes_reclose
 
-private theorem exprDenotes_noFree_of_none {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
-      {e : U32} {e' : Expr ζ ps.length n},
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
-      (∀ fv, φ fv = none) → ∀ {r : RawTerm}, RawTermDenotes nodes e r → ∀ i, ¬ FreeIn i r := by
-  intro n m Ξ φ e e' h
-  induction h with
-  | bound _ hc =>
-    intro _ r hr i hf
-    cases hr with
-    | bound _ => exact hf
-    | _ => simp_all
-  | free _ hφ =>
-    intro hnone
-    rw [hnone] at hφ
-    cases hφ
-  | sort hc _ | const hc _ _ _ _ | natLit hc _ | strLit hc _ =>
-    intro _ r hr i hf
-    cases hr with
-    | sort _ | const _ | natLit _ | strLit _ => exact hf
-    | _ => simp_all
-  | app hc _ _ ihf iha =>
-    intro hnone r hr i hf
-    cases hr with
-    | app hc' hrf hra =>
-      rw [hc] at hc'; cases hc'
-      exact hf.elim (ihf hnone hrf i) (iha hnone hra i)
-    | _ => simp_all
-  | lam hc _ _ iht ihb =>
-    intro hnone r hr i hf
-    cases hr with
-    | lam hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      exact hf.elim (iht hnone hrt i) (ihb (fun fv => by simp [liftFree, hnone]) hrb i)
-    | _ => simp_all
-  | pi hc _ _ iht ihb =>
-    intro hnone r hr i hf
-    cases hr with
-    | pi hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      exact hf.elim (iht hnone hrt i) (ihb (fun fv => by simp [liftFree, hnone]) hrb i)
-    | _ => simp_all
-  | letE hc _ _ _ iht ihv ihb =>
-    intro hnone r hr i hf
-    cases hr with
-    | letE hc' hrt hrv hrb =>
-      rw [hc] at hc'; cases hc'
-      exact hf.elim (iht hnone hrt i)
-        (fun h => h.elim (ihv hnone hrv i) (ihb (fun fv => by simp [liftFree, hnone]) hrb i))
-    | _ => simp_all
-  | proj hc _ _ _ _ _ _ _ _ _ _ ihs =>
-    intro hnone r hr i hf
-    cases hr with
-    | proj hc' hrs =>
-      rw [hc] at hc'; cases hc'
-      exact ihs hnone hrs i hf
-    | _ => simp_all
-
-private theorem closeStack_free_not_mem (v : U32) :
-    ∀ (clos : List U32) (D : Nat), v ∉ clos → closeStack (.free v) clos D = .free v
-  | [], _, _ => rfl
-  | x :: xs, D, h => by
-    have hne : v ≠ x := fun he => h (he ▸ List.mem_cons_self)
-    simp only [closeStack, RawTerm.close, hne, ↓reduceIte]
-    exact closeStack_free_not_mem v xs (D + 1) (fun hm => h (List.mem_cons_of_mem _ hm))
-
-private theorem substBlock_closeStack_free {xs : List U32} (hnd : xs.Nodup) :
-    ∀ (t : RawTerm) (D : Nat), t.maxBound ≤ D →
-      (∀ i, ¬ FreeIn i (closeStack t xs.reverse D)) →
-      (closeStack t xs.reverse D).substBlock (xs.map .free) D = t
-  | .bound i, D, hmb, _ => by
-    simp only [RawTerm.maxBound] at hmb
-    rw [closeStack_atom _ (fun _ _ => rfl)]
-    simp [RawTerm.substBlock, show i < D by omega]
-  | .free v, D, _, hnf => by
-    by_cases hmem : v ∈ xs.reverse
-    · obtain ⟨p, hp, rfl⟩ := List.getElem_of_mem hmem
-      rw [closeStack_free_getElem (List.nodup_reverse.mpr hnd) D p hp]
-      have hlt : ¬ (D + p < D) := by omega
-      have hsub : D + p - D < (xs.map RawTerm.free).length := by simp at hp ⊢; omega
-      simp only [RawTerm.substBlock, hlt, ↓reduceIte, hsub, ↓reduceDIte, List.getElem_map, RawTerm.shift]
-      congr 1
-      rw [List.getElem_reverse]
-      congr 1
-      simp only [List.length_map]
-      omega
-    · have hcl := closeStack_free_not_mem v xs.reverse D hmem
-      exact absurd (by rw [hcl]; rfl) (hnf v)
-  | .sort l, D, _, _ => by rw [closeStack_atom _ (fun _ _ => rfl)]; rfl
-  | .const nm us, D, _, _ => by rw [closeStack_atom _ (fun _ _ => rfl)]; rfl
-  | .natLit k, D, _, _ => by rw [closeStack_atom _ (fun _ _ => rfl)]; rfl
-  | .strLit s, D, _, _ => by rw [closeStack_atom _ (fun _ _ => rfl)]; rfl
-  | .app f a, D, hmb, hnf => by
-    simp only [RawTerm.maxBound] at hmb
-    rw [closeStack_app] at hnf ⊢
-    simp only [RawTerm.substBlock]
-    rw [substBlock_closeStack_free hnd f D (by omega) (fun i h => hnf i (.inl h)),
-      substBlock_closeStack_free hnd a D (by omega) (fun i h => hnf i (.inr h))]
-  | .lam t b, D, hmb, hnf => by
-    simp only [RawTerm.maxBound] at hmb
-    have hcl : closeStack (.lam t b) xs.reverse D =
-        .lam (closeStack t xs.reverse D) (closeStack b xs.reverse (D + 1)) :=
-      closeStack_binderRaw true t b xs.reverse D
-    rw [hcl] at hnf ⊢
-    simp only [RawTerm.substBlock]
-    rw [substBlock_closeStack_free hnd t D (by omega) (fun i h => hnf i (.inl h)),
-      substBlock_closeStack_free hnd b (D + 1) (by omega) (fun i h => hnf i (.inr h))]
-  | .pi t b, D, hmb, hnf => by
-    simp only [RawTerm.maxBound] at hmb
-    have hcl : closeStack (.pi t b) xs.reverse D =
-        .pi (closeStack t xs.reverse D) (closeStack b xs.reverse (D + 1)) :=
-      closeStack_binderRaw false t b xs.reverse D
-    rw [hcl] at hnf ⊢
-    simp only [RawTerm.substBlock]
-    rw [substBlock_closeStack_free hnd t D (by omega) (fun i h => hnf i (.inl h)),
-      substBlock_closeStack_free hnd b (D + 1) (by omega) (fun i h => hnf i (.inr h))]
-  | .letE t v b, D, hmb, hnf => by
-    simp only [RawTerm.maxBound] at hmb
-    rw [closeStack_letE] at hnf ⊢
-    simp only [RawTerm.substBlock]
-    rw [substBlock_closeStack_free hnd t D (by omega) (fun i h => hnf i (.inl h)),
-      substBlock_closeStack_free hnd v D (by omega) (fun i h => hnf i (.inr (.inl h))),
-      substBlock_closeStack_free hnd b (D + 1) (by omega) (fun i h => hnf i (.inr (.inr h)))]
-  | .proj nm i s, D, hmb, hnf => by
-    simp only [RawTerm.maxBound] at hmb
-    rw [closeStack_proj] at hnf ⊢
-    simp only [RawTerm.substBlock]
-    rw [substBlock_closeStack_free hnd s D (by omega) (fun i h => hnf i h)]
-
-/-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
-telescope, with no free variable, denotes the same expression once its binders are opened to the
-free variables `ids`, read through the stack that maps them back to the telescope's variables. The
-opened body has no loose bound variable (closing is not injective otherwise). -/
+/-- Depth-zero specialization of `exprDenotes_openFree_aux`: opening a written term's `n`
+outermost bound variables to distinct free variables `ids` preserves its reading and projection
+telescope validity under the stack mapping `ids` back to the telescope's variables. -/
 theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
-    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
+    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {body opened : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
-    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb) (hcl : rb.maxBound = 0)
-    (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body b')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes body b')
+    (hrb : RawTermDenotes L.nodes body rb)
+    (hopen : RawTermDenotes L.nodes opened (rb.substBlock (ids.map .free) 0)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
-        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) b b' ∧
-      ExprProjTeleOK L.E L.B L.nodes b b' := by
-  have hmb := exprDenotes_maxBound hden heCl
-  have hnf := exprDenotes_noFree_of_none hden (fun _ => rfl) heCl
-  have hinv : (closeStack rb ids.reverse 0).substBlock (ids.map .free) 0 = rb :=
-    substBlock_closeStack_free hnd rb 0 (by omega) hnf
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) opened b' ∧
+      ExprProjTeleOK L.E L.B L.nodes opened b' := by
+  have hmb := exprDenotes_maxBound hden hrb
   obtain ⟨hd, hp⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids (fun _ _ => rfl) hnd hden hpt
-    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) heCl (by omega) (hinv ▸ hrb)
+    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrb (by omega) hopen
   refine ⟨?_, hp⟩
   have hφ : (fun fv => (liftFreeN 0 (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse) fv).map
       (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) =
@@ -498,60 +363,6 @@ theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.p
     simp only [liftFreeN_apply, Option.map_map]
     cases extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv <;> rfl
   rwa [hφ] at hd
-
-/-- A term denoted with no free variable in scope (`φ = fun _ => none`) reads as a raw term with no
-free variable. -/
-theorem exprDenotes_none_noFree {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
-    {e : U32} {e' : Expr ζ ps.length n}
-    (h : ExprDenotes E K B nodes levels ps hnodup Ξ (fun _ => none) e e') :
-    ∀ {r : RawTerm}, RawTermDenotes nodes e r → ∀ i, ¬ FreeIn i r :=
-  exprDenotes_noFree_of_none h (fun _ => rfl)
-
-open Layered.Nbe in
-private theorem avoids_of_maxBound_le {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
-    (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
-    (hden : RawTermDenotes nodes e r) : ∀ d, r.maxBound ≤ d → ∀ i, d ≤ i → Avoids W e i := by
-  induction hden with
-  | bound hc =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .bound ((hnodes _).symm.trans hc) (by omega)
-  | free hc => intro _ _ _ _; exact .free ((hnodes _).symm.trans hc)
-  | sort hc => intro _ _ _ _; exact .sort ((hnodes _).symm.trans hc)
-  | const hc => intro _ _ _ _; exact .const ((hnodes _).symm.trans hc)
-  | natLit hc => intro _ _ _ _; exact .nat ((hnodes _).symm.trans hc)
-  | strLit hc => intro _ _ _ _; exact .str ((hnodes _).symm.trans hc)
-  | app hc _ _ ihf iha =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .app ((hnodes _).symm.trans hc) (ihf d (by omega) i hi) (iha d (by omega) i hi)
-  | lam hc _ _ iht ihb =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .lam ((hnodes _).symm.trans hc) (iht d (by omega) i hi) (ihb (d + 1) (by omega) (i + 1) (by omega))
-  | pi hc _ _ iht ihb =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .pi ((hnodes _).symm.trans hc) (iht d (by omega) i hi) (ihb (d + 1) (by omega) (i + 1) (by omega))
-  | letE hc _ _ _ iht ihv ihb =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .letE ((hnodes _).symm.trans hc) (iht d (by omega) i hi) (ihv d (by omega) i hi)
-      (ihb (d + 1) (by omega) (i + 1) (by omega))
-  | proj hc _ ihs =>
-    intro d hmb i hi
-    simp only [RawTerm.maxBound] at hmb
-    exact .proj ((hnodes _).symm.trans hc) (ihs d hmb i hi)
-
-open Layered.Nbe in
-/-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
-theorem avoids_of_closed {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
-    (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
-    (hden : RawTermDenotes nodes e r) (hcl : r.maxBound = 0) : ∀ i, Avoids W e i :=
-  fun i => avoids_of_maxBound_le hnodes hden 0 (Nat.le_of_eq hcl) i (Nat.zero_le i)
 
 /-- The domains `ds` of reclosed binders read, each in the entries of `Ξ` before it, as the type of
 the corresponding entry of `Ξ`. -/
@@ -856,12 +667,8 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
   have hclB : (tbB.substBlock (ids.map .free) 0).maxBound = 0 :=
     Nat.le_zero.mp (maxBound_substBlock_free ids tbB 0 (by omega))
-  have heClA : RawTermDenotes L.nodes bodyA (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbA 0 (exprDenotes_none_noFree hdenA hbAL) (by omega)]; exact hbAL
-  have heClB : RawTermDenotes L.nodes bodyB (closeStack (tbB.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbB 0 (exprDenotes_none_noFree hdenB hbBL) (by omega)]; exact hbBL
-  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hrA hclA heClA
-  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hrB hclB heClB
+  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hbAL hrA
+  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hbBL hrB
   -- the telescope of the opened locals
   obtain ⟨ρ, hΓ, hEnvT, hrig, -, hfree, hlocOK⟩ := openedTele_sound (T := G''.locals) (Δ := Δ) hL.knownMatch hL hnd
     (zsF := ({ c1.en with t := t1 } : nbe.Engine).locals.val)
@@ -873,8 +680,8 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     ((hob.mono hxA).congr hnd'') (by show zs <+: c1.en.locals.val; rw [hloc1])
   exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
     Ξ.letSubst e₁ e₂ T T hΓ hEnvT (fun lvl hne => absurd (hrig lvl) hne) hlocOK hfree
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA i)
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB i)
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA.le (Nat.zero_le i))
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB.le (Nat.zero_le i))
     hdenA' hptA' hdenB' hptB' htyA htyB).1
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical

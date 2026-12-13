@@ -734,9 +734,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   have hmbA := exprDenotes_maxBound hden hbAL
   have hclA : (tbA.substBlock (ids.map .free) 0).maxBound = 0 :=
     Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
-  have heClA : RawTermDenotes L.nodes body (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbA 0 (exprDenotes_none_noFree hden hbAL) (by omega)]; exact hbAL
-  obtain ⟨hden', hpt'⟩ := exprDenotes_open hlen hnodup hden hpt hrA hclA heClA
+  obtain ⟨hden', hpt'⟩ := exprDenotes_open hlen hnodup hden hpt hbAL hrA
   have hpre : zs <+: ck'.en.locals.val := by
     obtain ⟨added, hadd⟩ := hqp3.locals
     exact ⟨added, by rw [hadd, hloc2]⟩
@@ -768,7 +766,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨r', hdr, hptr, hEq, -⟩ := hm (engineWorld ck'.en) G''.locals { Δ with locals := G''.locals Δ.context } L hWX (fun _ _ _ h => h)
     ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩ (hL.of_sub fun c hc => .inl hc) (hps.trans hpar.symm) hus hlvIn
     Ξ.toCtx ρ Ξ _ Ξ.letSubst hfr hEnvT
-    (fun i _ => avoids_of_closed (nodes := termCell ck'.en.t.scope) (fun _ => rfl) (hrawA.mono hx2.cells) hclA i)
+    (fun i _ => avoids_of_maxBound (nodes := termCell ck'.en.t.scope) (fun _ => rfl) (hrawA.mono hx2.cells) hclA.le (Nat.zero_le i))
     e₁ hden' hpt' ⟨T, hty⟩
   have hEqT := hEq T hty
   have hrw0L := rawTermDenotes_congr hnd' (hrw0.mono hqp3.xN.cells)
@@ -1120,7 +1118,7 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
     { Δ with locals := G''.locals Δ.context } L hWX (fun _ _ _ h => h)
     ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩ (hL.of_sub fun c hc => .inl hc) (hps.trans hpar.symm) hus hlvIn
     Ξ.toCtx ρ Ξ _ Ξ.letSubst hfr hLocOK hEnvT
-    (fun i _ => avoids_of_closed (nodes := termCell ck'.en.t.scope) (fun _ => rfl) (hrawA.mono hx2.cells) hclA i)
+    (fun i _ => avoids_of_maxBound (nodes := termCell ck'.en.t.scope) (fun _ => rfl) (hrawA.mono hx2.cells) hclA.le (Nat.zero_le i))
   obtain ⟨u, hTu⟩ := Defeq.regular hty
   have hTr := hEq _ hTu
   have htyR := Defeq.defeqDF hTr hty
