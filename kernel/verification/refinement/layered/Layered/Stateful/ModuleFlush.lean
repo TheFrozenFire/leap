@@ -1103,7 +1103,7 @@ theorem flush_repM_sim {blake3 : List UInt8 → Model.Digest}
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
   have legal := (poolHandleFrame (flush_balanced s) hrun hq).2
   exact module_flush_post hrep (flush_body_root_view hrun)
-    (flush_with_order_simP entry rows hinv.base rfl legal hrun)
+    (flush_with_order_simP entry rows hinv.base legal hrun)
 
 /-- Lifted `whnf_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
 theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
