@@ -34,11 +34,20 @@ def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", ex
 
 
 BUILD = build_log()
+
+
+def inventory(missing=3, unreached=0, borrow="recorded", sources="1\t2"):
+    return (f"SUMMARY\ttransfer_sources\t{sources}\nSUMMARY\tmissing_recursive_instantiations\t{missing}\n"
+            "SUMMARY\tmissing_nonrecursive_instantiations\t0\n" + f"BORROW_RECORD\tx\t{borrow}\t4\n"
+            + "".join(f"UNREACHED_PROOF\tp{i}\n" for i in range(unreached)))
+
+
+INVENTORY = inventory()
 IMPORTS = ("missing build output: ReleaseAudit\nmissing build output: ReleaseAudit.TransferImports\n"
            "10 project modules, 10 reached from Lake's default targets, 0 exclusions\nProof import coverage failed\n")
 BASELINE = {
     "default": (1, BUILD), "extra": (1, BUILD), "endwalk": (0, "UNREACHED_SORRIES\t1\n", ""),
-    "othersite": (0, "HEAD\tx\nSUMMARY\tstatements_by_source\t1\n", ""), "inventory": (1, "SUMMARY\ttransfer_sources\t1\t2\n", ""),
+    "othersite": (0, "HEAD\tx\nSUMMARY\tstatements_by_source\t1\n", ""), "inventory": (1, INVENTORY, ""),
     "obligations": (0, "HEAD\tx\nSUMMARY\tsources_with_unresolved_shapes\t0\n", ""), "imports": (1, IMPORTS), "fixtures": (0, "ok\n"), "leanchecker": [],
 }
 
@@ -56,7 +65,12 @@ if name == "lake":
     if args[:1] == ["build"]: emit("default" if len(args) == 1 else "extra")
     if args[:3] == ["env", "lean", "--version"]: print("Lean (version 4.36.0)"); sys.exit(0)
     if args[:3] == ["env", "lean", "scripts/end_walk.lean"]: emit("endwalk")
-    if args[:2] == ["env", "leanchecker"]: sys.exit(1 if args[2] in s["leanchecker"] else 0)
+    if args[:2] == ["env", "leanchecker"]:
+        if "tamper" in s:
+            path, text = s["tamper"]
+            target = os.path.join(os.environ["GATE_OUT"], path)
+            open(target, "a").write(text) if text else os.remove(target)
+        sys.exit(1 if args[2] in s["leanchecker"] else 0)
     if args[:2] == ["env", "python3"]: emit("fixtures")
 if name == "python3":
     joined = " ".join(args)
@@ -95,7 +109,10 @@ def run(name, changes, expect, tree=None):
             (prev / "axioms.txt").write_text("Classical.choice\npropext\nsorryAx\n")
             (prev / "warnings.txt").write_text("layered/L.lean: declaration uses `sorry`\n")
             (prev / "sorry.txt").write_text("layered/L.lean:3\n")
-            env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", GATE_CASE=json.dumps(case))
+            (prev / "imports.log").write_text(case.pop("prev_imports", IMPORTS))
+            (prev / "inventory.tsv").write_text(INVENTORY)
+            env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", GATE_CASE=json.dumps(case),
+                       GATE_OUT=str(tmp / "out"))
             result = subprocess.run([BASH, str(work / "kernel/verification/audit/gate.sh"), str(tmp / "out"),
                                      str(prev)], env=env, capture_output=True, text=True,
                                     cwd=work / "kernel/verification/refinement")
@@ -127,7 +144,9 @@ def dirty(work):
 
 
 run("complete round", {}, None)
-run("zero open theorems", {"default": (0, build_log([])), "extra": (0, build_log([]))}, None)
+COMPLETE = "10 project modules, 10 reached from Lake's default targets, 0 exclusions\n"
+run("zero open theorems", {"default": (0, build_log([])), "extra": (0, build_log([])), "imports": (0, COMPLETE)}, None)
+run("zero open theorems, outputs missing", {"default": (0, build_log([])), "extra": (0, build_log([]))}, ["imports"])
 run("killed build and failing reports", {
     "default": (137, "killed\n"), "endwalk": (2, "", "fixture failure\n"), "othersite": (2, "", "fixture failure\n"),
     "inventory": (2, "", "fixture failure\n"), "obligations": (2, "", "fixture failure\n"),
@@ -155,4 +174,18 @@ run("unreached module after the build", {"imports": (1, "unreached without exclu
 run("fixture failure", {"fixtures": (1, "boom\n")}, ["fixtures"])
 run("replay failure", {"leanchecker": ["ReleaseAudit.Claims"]}, ["leanchecker:ReleaseAudit.Claims"])
 run("stale stamp", {}, ["prebuild", "stamp"], tree=stale_stamp)
+run("positive count after a clean round", {"prev_imports": COMPLETE}, ["imports"])
+run("inventory exit 1 with nothing open", {"inventory": (1, inventory(missing=0), "")}, ["inventory"])
+run("inventory exit 0 with an unreached proof", {"inventory": (0, inventory(missing=0, unreached=1), "")},
+    ["inventory"])
+run("inventory unreached proof only", {"inventory": (1, inventory(missing=0, unreached=1), "")}, None)
+run("invalid borrow record", {"inventory": (1, inventory(borrow="invalid-boundary"), "")}, ["inventory"])
+run("non-numeric inventory summary", {"inventory": (1, inventory(sources="X\t2"), "")}, ["inventory"])
+run("one-number transfer_sources", {"inventory": (1, inventory(sources="1"), "")}, ["inventory"])
+run("transfer_sources proves more than required", {"inventory": (1, inventory(sources="3\t2"), "")}, ["inventory"])
+run("imports log extended after its check", {"tamper": ["imports.log", "missing build output: Layered.X\n"]},
+    ["verdict:imports"])
+run("imports log removed after its check", {"tamper": ["imports.log", ""]}, ["verdict:imports"])
+run("imports exit rewritten after its check", {"tamper": ["status", "imports-exit=0\n"]},
+    ["verdict:imports", "status:imports"])
 run("dirty tree", {}, ["dirty-tree-before", "dirty-tree-after"], tree=dirty)
