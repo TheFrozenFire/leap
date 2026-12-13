@@ -1,6 +1,7 @@
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.PackedPhys
+import Layered.Check.AddTyped
 
 /-!
 # The checked inductive block without the idle views (m3-inductive §1.8)
@@ -153,10 +154,21 @@ private theorem BlockResolutionWitness.of_lowered {s s₁ out : parse.Input} {ro
   · obtain ⟨h, d0, den, row, u, p, vis⟩ := w.strLit hn nm hnm
     exact ⟨h, d0, den, row, u, p, views ▸ vis⟩
 
+/-- m3-inductive §1.7: the source facts of a successful lowering of `block` at `s`. The lowered types and the
+constructors, in submission order, are what `Signature::into_decl` reads; `block_header` gives the header and the
+input `s₁` with the header's levels interned; `ordered_ctors` orders the constructors by family. -/
+structure LoweredBlock (s : parse.Input) (block : declaration.InductiveBlock) (inds : alloc.vec.Vec inductive.Ind)
+    (ctors0 ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader) (s₁ : parse.Input) : Prop where
+  types : List.Forall₂ (IndFromBlock s block.params) block.types.val inds.val
+  submitted : List.Forall₂ (fun p c => CtorFromBlock s block.params p.1.signature.name p.2 c)
+    (block.types.val.flatMap fun t => t.constructors.val.map (t, ·)) ctors0.val
+  header : inductive.block_header s (alloc.vec.Vec.deref inds) = .ok (.Ok header, s₁)
+  ordered : inductive.ordered_ctors (alloc.vec.Vec.deref inds) ctors0 = .ok (.Ok ctors)
+
 /-- m3-inductive §1.7, §1.8: the lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
 `check_block`, with the failed core, or it reaches `check_block` on a legal suffix of the cursor at the lowered input
-`s₁`, which differs from `s` only in its terms (the header's universe levels), with the lowered block's
-well-formedness and a denotation of the lowered block giving one of the submitted block. -/
+`s₁`, which differs from `s` only in its terms (the header's universe levels), with the source facts of the lowering
+(`LoweredBlock`). -/
 theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -166,34 +178,34 @@ theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
     (∃ err, result = .Err err ∧ NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' ∧
       (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
         ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) ∨
-    ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
+    ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors0 ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (s₁ : parse.Input) (q₁ : Cursor pureSignature),
-      AllReplies (LegalReply pureClosures o) q₁ ∧
+      (∃ used, q = used ++ q₁) ∧ AllReplies (LegalReply pureClosures o) q₁ ∧
       bodyAt (Twin.Body.Kernel.inductive.check_block s₁ inds ctors header .Generated) q₁ = .ok (result, s') ∧
+      LoweredBlock s block inds ctors0 ctors header s₁ ∧
       s₁ = { s with t := s₁.t } ∧ (∀ h, Declared s₁ h ↔ Declared s h) ∧
       BlockInputNeutral s₁ k g rows ∧ ArenasExtend s s₁ ∧ BlockPackedFrame s s₁ ∧
-      (RepPhys s g.rows → RepPhys s₁ g.rows) ∧
-      BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
-      (∀ c ∈ ctors.val, c.d.identity = none) ∧ CtorsFamilyMajor inds.val ctors.val ∧
-      (∀ b, DenotesBlockInputs s₁ inds.val ctors.val header b → DenotesInductiveBlock s block b) := by
+      (RepPhys s g.rows → RepPhys s₁ g.rows) := by
   sorry
 
 /-- m3-inductive §1.4, §1.7, §1.8: a generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
 input at the lowered block, accepts with the checked block or refuses with the failed core without the views,
-cancellation included. On acceptance the lowered block denotes a model block. Validation (S7) is part of this run. -/
+cancellation included. On acceptance the submitted block denotes the checked model block; a refusal carries no
+denotation. Validation (S7) is part of this run. On acceptance the declaration map grows by the installed rows
+when it has room (the `mapLen` conjunct), which the module route uses for its declaration count. -/
 theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {o : Option InputId} {q : Cursor pureSignature}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {s₀ : parse.Input} {block : declaration.InductiveBlock} {ctors0 : alloc.vec.Vec inductive.Ctor}
     (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k)
-    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
-    (hidC : ∀ c ∈ ctors.val, c.d.identity = none) (hord : CtorsFamilyMajor inds.val ctors.val)
+    (lowered : LoweredBlock s₀ block inds ctors0 ctors header s) (shape : s = { s₀ with t := s.t })
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (result, s')) :
     (result = .Ok () →
       ∃ (b : Model.BlockDecl) (sp : List Model.Name) (rs : List Model.Row) (raws : List env.Decl)
         (rows' : U32 → Option env.Decl),
-        DenotesBlockInputs s inds.val ctors.val header b ∧
+        DenotesInductiveBlock s₀ block b ∧
         sp ⊆ Model.spelledNames ∧
         s'.transaction_failed = false ∧
         List.Forall₂ (DenotesRow s') raws rs ∧
@@ -269,18 +281,17 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
       (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
         ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) := by
   rcases add_typed_lowering_runP hin hq hrun with ⟨err, rfl, fail, packed, phys⟩ |
-    ⟨inds, ctors, header, s₁, q₁, hq₁, hrun₁, shape, declared, hin₁, grow₁, packed₁, phys₁, hwf, hhdr, hidC, hord,
-      lift⟩
+    ⟨inds, ctors0, ctors, header, s₁, q₁, -, hq₁, hrun₁, lowered, shape, declared, hin₁, grow₁, packed₁, phys₁⟩
   · refine ⟨(fun bad => by cases bad), fun e he => ?_⟩
     cases he
     exact ⟨fail, packed, phys⟩
-  have post := check_block_neutral_runP hin₁ hinv hwf hhdr hidC hord hq₁ hrun₁
+  have post := check_block_neutral_runP hin₁ hinv lowered shape hq₁ hrun₁
   have env : s₁.env = s.env := by rw [shape]
   refine ⟨fun accepted => ?_, fun err refused => ?_⟩
   · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks, cone,
       safeRefs, mentions, witness, store, partialShape, live, caches, jobs, identity, spk, cached, grow, frame,
       reads, kept, packed, count, physKeep⟩ := post.1 accepted
-    refine ⟨b, sp, rs, raws, rows', lift b den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks,
+    refine ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks,
       cone, safeRefs, mentions, BlockResolutionWitness.of_lowered shape declared witness, store, partialShape, live,
       caches, jobs, identity, spk, cached, grow₁.trans grow, BlockFrame.of_lowered shape frame, reads,
       BlockMarksKept.of_lowered shape kept, packed₁.trans packed, fun n hn room => count n (by rw [env]; exact hn) room,

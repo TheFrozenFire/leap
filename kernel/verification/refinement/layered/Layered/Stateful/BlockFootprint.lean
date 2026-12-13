@@ -535,10 +535,4 @@ theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
 theorem block_installed_refs_in_cone : BlockInstalledRefsInCone := by
   sorry
 
-section RunForms
-
-open Leap.Host.PureRun Leap.Statement
-
-end RunForms
-
 end Layered.Stateful

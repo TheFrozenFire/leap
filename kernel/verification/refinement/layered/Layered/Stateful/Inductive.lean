@@ -12365,8 +12365,8 @@ theorem check_block_with_store_body_frame {reply : env.Environment → DeclMapRe
 /-- m3-inductive §1.6, the split form of the `check_block` frame (`.Generated` route, both `Arc::get_mut`
 branches): from the split of the recorded prefix, the continuation's equation at the recorded store and
 `return_package_verdicts`, `check_block_with_store_body_frame` and `return_package_verdicts_frame` give the arenas
-and the failed core on every result. It is to be restated over the neutral input for the refusal of
-`check_block_neutral_runP`. -/
+and the failed core on every result. It is stated over the session representation `Rep`, while
+`check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
     {s₀ s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {rows : U32 → Option env.Decl} {inds : alloc.vec.Vec inductive.Ind}
@@ -12417,8 +12417,8 @@ theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
 /-- §2.6, the split form for unsafe inductive blocks (`.Generated` route, both `Arc::get_mut` branches): from the
 split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`,
 produces `Model.RowsOf` (via `BlockUnsafeLayout`, with `ReservedOK`, row flags, `nst`, and recursor names `T.rec` /
-`T₀.rec_{a+1}`) and vacuous `Model.Checks` without constructing `BlockSyn`. It is to be restated over the neutral
-input for the unsafe acceptance of `check_block_neutral_runP`. -/
+`T₀.rec_{a+1}`) and vacuous `Model.Checks` without constructing `BlockSyn`. It is stated over the session
+representation `Rep`, while `check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_unsafe {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
@@ -18186,8 +18186,8 @@ theorem return_package_verdicts_eq {s s' : parse.Input} {checks : nbe.Store}
 /-- m3-inductive §2.1–2.5, the witness assembly in split form: from the split of the recorded prefix, the accepted
 continuation at the recorded store and `return_package_verdicts`, S0 (`block_stage_front`), the routes
 (`block_route_ok`), S7 (`block_stage_finish`) and `return_package_verdicts_rep` give the accepting conclusions of the
-session check-block run at the spelled list `sp` of the names resolving in `logical k.entries`. It is to be restated
-over the neutral input for `check_block_neutral_runP`. -/
+session check-block run at the spelled list `sp` of the names resolving in `logical k.entries`. It is stated over
+the session representation `Rep`, while `check_block_neutral_runP` takes the neutral input. -/
 theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
@@ -18242,8 +18242,8 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
 `cur` carries the stage invariant over the provisional rows, the denotation `rsR` of the final rows, and the safe-row
 references of the final former and constructor types and of the generated recursors' types and rule right-hand
 sides; S7 installs the metadata rows, validates, and returns the checker store's verdicts. This is the split form, from
-the split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`;
-it is to be restated over the neutral input inside the proof of `check_block_neutral_runP`. -/
+the split of the recorded prefix, the accepted continuation at the recorded store and `return_package_verdicts`,
+stated over the session representation `Rep`. -/
 theorem check_block_split_safe_route {reply : env.Environment → DeclMapReply}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rows : U32 → Option env.Decl}
