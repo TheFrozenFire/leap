@@ -56,6 +56,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   entry      : EntryPhys m.inpC                                           -- Check/EntryPhysCore.lean:24
   literals   : LiteralAdmission m.inpC                                    -- Check/NdjsonDeps.lean:1423
   stringPackageSafe : StringPackageOK m.inpC
+  natLitVisible : NatLiteralVisibleOK m.inpC
   declsClosed : DeclsClosed m.inpC.t m.inpC.env                           -- Check/EnvInvariant.lean:206
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   -- the token's fields, one clause each (field table 7)
@@ -115,7 +116,7 @@ structure RepMarks (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) : Prop w
   model       : RepMarksModel k g
 ```
 
-`MarkOK` is `FrameReach` (`Session/Reach.lean:142-160`) without its two clauses about the journal of the Rust prefix (`event`, `cut`), and with `count` and `viewsMark`, which rollback restores (`parse/transaction.rs:604, 606`) and `FrameReach` does not state. `DepUndoAt` is `DepUndoOK` (`Session/Reach.lean:163-166`) on the new record. `chain` and `nameChain` are the prefix half of what [stateful-layer-frame.md](stateful-layer-frame.md) calls `ArenasExtend`; its cell half follows from them and the arenas' well-formedness at both inputs (`MarkOK.phys` and part 1), and a handle that denotes at a mark denotes the same tree in `s` by its `Denotes.mono`.
+Like `FrameReach` (`Session/Reach.lean:142-160`), `MarkOK` records the state at a checkpoint. The Rust prefix supplies `event` and `cut` in `FrameReach`. Here `MarkOK` records `count` and `viewsMark` for rollback (`parse/transaction.rs:604, 606`) and `natLitVisible` for the marked natural literals in the saved input (§3). `DepUndoAt` is `DepUndoOK` (`Session/Reach.lean:163-166`) on the new record. `chain` and `nameChain` are the prefix half of what [stateful-layer-frame.md](stateful-layer-frame.md) calls `ArenasExtend`; its cell half follows from them and the arenas' well-formedness at both inputs (`MarkOK.phys` and part 1), and a handle that denotes at a mark denotes the same tree in `s` by its `Denotes.mono`.
 
 The idle-view invariant `ViewsIdle inp k` includes `copyMapsUnpacked : inp.views.minted.flat = none ∧ inp.views.copy_of.flat = none`. Initialization defaults both maps. Clearing a view resets `minted` and retains `copy_of`. View operations insert into these maps or update their journals and preserve the backing. Checkpoint, commit, and rollback carry the fact through both the current input and its saved idle views. Copy-name screening uses the fact to replay the two map lookups during declaration.
 
@@ -161,6 +162,7 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   -- the string-package flag and the literals of marked roots: `string_package`
   literals     : LiteralAdmission s                                       -- Check/NdjsonDeps.lean:1423
   stringPackageSafe : StringPackageOK s
+  natLitVisible : NatLiteralVisibleOK s
   -- every installed row's constants, block metadata, and literal support are declared/spelled
   declsClosed  : DeclsClosed s.t s.env                                    -- Check/EnvInvariant.lean:206
   -- theorem fingerprints: `fingerprints`
@@ -198,11 +200,16 @@ def CachedContextOK (s : parse.Input) : Prop :=
 | `baseHolder` | an inductive block (`stage_store`, `:2684-2694`), a flush (`pooled_store`, `:2641-2646`), a query (`pooled_verdicts`, `:2648-2663`). |
 | `pool`, `poolPhys` | a flush, for the stores handed to workers; a query, for their verdicts only. |
 | `entry`, `literals`, `stringPackageSafe` | Declarations that mark dependencies, final block validation and the literal checks on query operands. |
+| `natLitVisible` | A dependency walk that skips an already marked natural literal in the current view. |
 | `fingerprints` | a declare of a theorem. |
 
 **The store of a worker.** `StorePoolEntryOK` (`Check/StorePool.lean:28`) keeps both of its branches: `Store::for_context` resets a store only when it has a generation and that generation differs from the context's (`nbe.rs:878-885`), so a store of no generation is used as it is and the third conjunct of its branch, that its values hold in every world, is needed. `PoolEligible.batch` (`Check/StorePool.lean:20-21`) has no instance at a call boundary, since a batch lives inside one flush (`check_queued_with_order`, `parse.rs:2739-2747`).
 
 **String admission.** `StringPackageOK s` relates the dependency memo to the current view. A marked `.Str` cell implies `s.string_package = true`. A true flag implies `StringPackageAdmitted s`. Every name in `Model.strLitNames` then resolves through `Input::spelling` at its exact text to a declaration with both flags clear. On a cache miss, `string_literal_support` checks the ten spellings and `canonical_string_package` checks their declarations before setting the flag. On a memo hit use the marked-cell implication and the cached admission. `clear_dependencies` clears the marks and flag together. Rollback restores the flag with the saved environment, view and dependency state. [Dependency walk](../../kernel/src/parse.rs) · [String schema](../../kernel/src/nbe/string_schema.rs) · [Rollback](../../kernel/src/parse/transaction.rs)
+
+**Natural literals in the current view.** For every dependency-marked `.Nat n` cell, `NatLiteralVisibleOK s` gives a handle for each of `Nat`, `Nat.zero` and `Nat.succ`. The handle denotes the name, has a declaration in `s.env.decls` and satisfies `s.views.visible h = .ok true`. With no active view, visibility follows immediately and `LiteralAdmission.memo` supplies the declarations. In an active view a declaration can belong to a module outside the import closure. A memo hit skips the spelling checks, so the proof needs visibility at the time of reuse.
+
+With dependency recording off, `check_dependencies_stringPackageOK` maintains visibility for marked natural literals outside the pending worklist. When the walk pops a fresh natural literal, `nat_dependencies_spelled` supplies the declarations and `literal_dependencies_spellings` gives the successful spelling lookups from the same call. `spelling_some_parts` recovers visibility for each handle. Both proofs read the same name map at the same text, so they identify the same handle. On success the worklist is empty and the marked set is closed under children, so the result covers every natural literal below the checked root.
 
 ## 4. Part 4: pending jobs
 
@@ -302,6 +309,8 @@ structure RepCachesFailed (s : parse.Input) : Prop where
 | the six universe-scope fields | nothing | two cleared, four kept; no clause in either relation (section 3) |
 | `stream_memo`, `recording_deps` | `recording_deps = false` | memo cleared, recording disabled |
 | `declsClosed` (`DeclsClosed s.t s.env`) | nothing (a refused mutual block can leave an installed member naming an uninstalled one) | restored from the saved mark (`MarkOK.declsClosed`) |
+
+**Visibility after rollback.** A dependency walk marks a node before checking its literal names. A refusal can therefore leave a marked natural literal whose checks failed. `RepCachesFailed` makes no visibility claim for that memo. Session rollback recovers `LiteralAdmission` from the saved mark and uses the restored idle view (`NatLiteralVisibleOK.of_idle_literals`). For a module checkpoint, `MarkOKM.natLitVisible` records visibility in the saved view. `restorePackedCaches` transports it using the restored memo, term cells, name keys, declarations and view. When `clear_dependencies` disables recording and clears all marks, `NatLiteralVisibleOK.of_all_false` applies. The same argument covers saved marks whose memo pages are cleared by `clearMarkDeps`.
 
 ## 6. Model correspondence
 
