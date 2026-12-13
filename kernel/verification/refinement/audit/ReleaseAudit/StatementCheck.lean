@@ -79,4 +79,75 @@ elab "#audit_statement_files " path:str thmId:ident " := " prfId:ident mods:iden
     throwError "statement declarations changed; compare {expected} and {output}"
   logInfo m!"Checked {rows.size} imports and declarations of {mods.size} statement modules."
 
+private def reachedInfoTerms (ci : ConstantInfo) : List Expr :=
+  ci.type :: match ci with
+  | .defnInfo d => [d.value]
+  | .opaqueInfo d => [d.value]
+  | .recInfo r => r.rules.map (·.rhs)
+  | _ => []
+
+/-- Collect every constant reachable from the elaborated type and definitions of `root` (following
+definitions, inductives, constructors and recursors, never proof bodies), matching `writeContracts`. -/
+private def reachedStatementConstants (env : Environment) (root : Name) : NameSet := Id.run do
+  let mut queue : Array Name := #[root]
+  let mut seen : NameSet := NameSet.ofList [root]
+  let mut i : Nat := 0
+  while h : i < queue.size do
+    let name := queue[i]
+    i := i + 1
+    let some ci := env.find? name | continue
+    let terms := reachedInfoTerms ci
+    let mut deps := terms.foldl (fun ds e => e.foldConsts ds fun n s => s.insert n) ({} : NameSet)
+    match ci with
+    | .inductInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.ctors)
+    | .recInfo v => deps := deps ++ NameSet.ofList (v.all ++ v.rules.map (·.ctor))
+    | _ => pure ()
+    for d in deps do
+      unless seen.contains d do
+        seen := seen.insert d
+        queue := queue.push d
+  return seen
+
+/-- Compare the declarations and imports of the listed statement modules together with every local
+declaration reached by `thmId`'s statement (in modules outside `mods`, such as a proof module that
+defines statement predicates alongside the export) against the reviewed table at `path`. A mismatch
+leaves the current table beside the build artifacts. -/
+elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command => do
+  let rows ← liftTermElabM do
+    let env ← getEnv
+    let thm ← realizeGlobalConstNoOverloadWithInfo thmId
+    let ci ← getConstInfo thm
+    unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
+    let mut modSet : NameSet := {}
+    let mut rows := #[]
+    for m in mods do
+      modSet := modSet.insert m.getId
+      rows := rows ++ (← statementRows m.getId)
+    let localRoots : Array Name :=
+      #[`KernelModel, `Kernel, `SessionTheory, `Model, `ImageTheory,
+        `ModuleTheory, `LeapRefinement, `TransferProofs, `Layered, `Metalean]
+    let reached := reachedStatementConstants env thm
+    for name in reached.toArray.qsort Name.lt do
+      let some idx := env.getModuleIdxFor? name | continue
+      let mod := env.header.moduleNames[idx.toNat]!
+      if modSet.contains mod then continue
+      unless localRoots.contains mod.getRoot do continue
+      let some dci := env.find? name | continue
+      let user := (privateToUserName? name).getD name
+      let some range ← rangeOf name | continue
+      if user.isInternalDetail || isDerived env name dci then
+        if (← rangeOf name.getPrefix) == some range then continue
+      let visibility := if isPrivateName name then "private" else "public"
+      let row := s!"{mod}\t{← kindOf name dci}\t{user}\t{visibility}"
+      unless rows.contains row do rows := rows.push row
+    return rows
+  let text := String.intercalate "\n" (rows.qsort (· < ·)).toList ++ "\n"
+  let expected : System.FilePath := path.getString
+  let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
+  IO.FS.createDirAll output.parent.get!
+  IO.FS.writeFile output text
+  unless (← IO.FS.readFile expected) == text do
+    throwError "statement declarations changed; compare {expected} and {output}"
+  logInfo m!"Checked {rows.size} imports and reached declarations for {thmId.getId}."
+
 end ReleaseAudit
