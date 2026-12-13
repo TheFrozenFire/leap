@@ -1014,10 +1014,10 @@ EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
 # node field stays unreviewed/unexplained. Does NOT certify the normalizer or full reach.
 REVIEWED_CROSS_DISPOSITION_PIN: dict = {
     "kernelTree": AUDITED_KERNEL_TREE,
-    "kernel_worker_json_sha256": "2c534eb7cb2f45985f613284bb179d207ce8b22769027a4f41f427ebd1d25381",
-    "summary_json_sha256": "3f88682803b23f08505746e6795f0193ea849b56671d239ca7aa7f235e5ec629",
+    "kernel_worker_json_sha256": "9379200b3f703bcd21f27960f847f0e38d67fe9cb97d5e02fc3bac63e902bcab",
+    "summary_json_sha256": "7fa63b7a22e764b43fbc0281de5b5ede87f2ac64d4b5384803958add4d8621d5",
     "worker_jsonl_sha256": "2a73af825df6e96ff44a6b6103712d9076752619f68ff2a495c33fe954124983",
-    "worker_nodes_tsv_sha256": "4c7affbac8c48ff3705ea90289bced3a0007b952139966eadd8db12f85c2569f",
+    "worker_nodes_tsv_sha256": "a961758f7a952dedf6d3b61462766c6b3eec0c08337682a4b1112a1e07cdc9a6",
     "reconciled_nodes": [
         {
             "crate": "leap-elab",
@@ -1194,9 +1194,19 @@ def load_cross_crate_evidence(
     not_examined_counts = {k: len(v) for k, v in bodies_not_examined.items()}
     unsafe_map = kw.get("unsafe") or {}
     unsafe_summary = {
-        crate: [f"{u.get('function')} ({u.get('body')})" for u in items]
+        crate: [
+            f"{u.get('function')} ({u.get('body')})" + (" [inlineAsm]" if u.get("inlineAsm") else "")
+            for u in items
+        ]
         for crate, items in unsafe_map.items()
     }
+    inline_asm_items = [
+        f"{u.get('function')} ({u.get('body')})"
+        for items in unsafe_map.values()
+        for u in items
+        if u.get("inlineAsm")
+    ]
+    unplaced_cmd = (kw.get("processRoot") or {}).get("unplacedCommandRows")
     in_house_c = kw.get("inHouseC") or {}
     in_house_c_reached = [
         f"{c.get('declaration')} [{c.get('file')}]" for c in (in_house_c.get("reached") or [])
@@ -1246,6 +1256,8 @@ def load_cross_crate_evidence(
         "watched": watched_report,
         "inHouseC_reached": in_house_c_reached,
         "unsafe_in_house": unsafe_summary,
+        "inline_asm_in_house": inline_asm_items,
+        "unplacedCommandRows": unplaced_cmd,
         "foreign_items_reached_count": foreign_count,
         "foreign_items_reached": foreign_items,
         "reachedByDefiningCrate_crates": sorted((kw.get("reachedByDefiningCrate") or {}).keys()),
@@ -1495,14 +1507,17 @@ def analyze_worker_and_client_processes(
     if cross_report is not None:
         u_counts = {k: len(v) for k, v in cross_report["unsafe_in_house"].items()}
         ne_counts = cross_report["bodiesNotExamined_counts"]
+        asm_list = cross_report.get("inline_asm_in_house") or []
         ob5_detail += (
             f"; LP worker scan lists in-house unsafe={u_counts} ({cross_report['unsafe_in_house']}), "
+            f"inlineAsm={asm_list}, "
             f"inHouseC={cross_report['inHouseC_reached']}, foreignItems={cross_report['foreign_items_reached_count']}, "
             f"bodiesNotExamined (std macro spans)={ne_counts}, "
             f"plus unscanned std/third-party crates ({len(cross_report['reachedByDefiningCrate_crates'])} defining crates total)"
         )
         ob5_meta = {
             "unsafe_in_house_counts": u_counts,
+            "inline_asm_in_house": asm_list,
             "inHouseC_reached": cross_report["inHouseC_reached"],
             "foreign_items_reached_count": cross_report["foreign_items_reached_count"],
             "bodiesNotExamined_counts": ne_counts,
