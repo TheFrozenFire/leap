@@ -166,7 +166,6 @@ theorem input_node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32
 /-- The node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
-    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (termLen inp.t.scope) nd)
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
   obtain ⟨hn, hinp'⟩ := input_node_call h
   exact hc.termsNode hn hinp'
