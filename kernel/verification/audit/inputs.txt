@@ -2,4 +2,9 @@ kernel/verification/audit
 kernel/verification/refinement
 kernel/verification/metalean
 kernel/verification/aeneas/extract-refinement.sh
-kernel/verification/aeneas/patches/03-aeneas-pp-lean436.patch
+kernel/verification/aeneas/patches
+kernel/verification/aeneas/translate.sh
+kernel/src
+kernel/Cargo.toml
+kernel/Cargo.lock
+kernel/build.rs

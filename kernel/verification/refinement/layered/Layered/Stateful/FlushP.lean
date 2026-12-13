@@ -7421,9 +7421,7 @@ def QuerySimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (par
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules
-from a state without handles. The body validates the parameters and operands, flushes (`flush_with_order_simP`
-through the nested run), checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
+/-- A name index accepted by `Input.valid_name` lies in the name arena and denotes a model name. -/
 private theorem query_validName_denotes {s : parse.Input} {nm : U32}
     (keys : NameKeysOK s.env) (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
     ∃ n, DenotesName s nm n := by
@@ -7628,19 +7626,17 @@ private theorem query_withVerdicts_src {o : Option InputId} {q rest : Cursor pur
   rw [hdef, bind_ok]
   exact done
 
-/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules
-from a state without handles. The body validates the parameters and operands, flushes (`flush_with_order_simP`
-through the nested run), checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
+/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules.
+The body validates the parameters and operands, flushes (`flush_with_order_simP` through the nested run),
+checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
 theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params qry n) used rest (r, s')) :
     QueryPost s s' k g params qry n r := by
-  let _ := hσ
   dsimp only [BodyRun] at hrun
   rw [Twin.Body.Kernel.parse.query.Input.query.eq_body] at hrun
   obtain ⟨iter0, hiter0, hrun⟩ := body_bind_lift_ok hrun
