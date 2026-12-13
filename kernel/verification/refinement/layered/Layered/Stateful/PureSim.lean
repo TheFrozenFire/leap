@@ -2361,6 +2361,19 @@ private def OtherSourceArm : Call → Prop
   | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .takeRelease _ => True
   | _ => False
 
+/-- An unpacked closure table whose length is its number of values is a well-formed flat base. -/
+private theorem flatBaseOK_of_unpacked {T : Type} {inst : storage.PageRecord T}
+    {b : storage.Base T} (hf : b.flat = none) (hl : b.values.val.length = b.len.val) :
+    Leap.Refinement.Terms.FlatBaseOK inst b where
+  valuesLe := by omega
+  memLen := fun _ => hl
+  flatOK := fun _ h => by rw [hf] at h; cases h
+
+/-- The closure table of an idle input is a well-formed flat base. -/
+private theorem views_idle_closures_flatBaseOK {inp : parse.Input} {k : Nat} (h : ViewsIdle inp k) :
+    Leap.Refinement.Terms.FlatBaseOK Accessors.GetKind.VecU64.kind.record inp.views.closures :=
+  flatBaseOK_of_unpacked h.closuresUnpacked.1 h.closuresUnpacked.2
+
 /-- The nontrivial source equations for the ordinary public entries, on legal replies and represented inputs. -/
 private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : SimpleOutput c}
     {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost} {tids : InputId → List TokenId}
