@@ -1814,19 +1814,6 @@ theorem flatBaseOK_of_flatNone {T : Type} {inst : storage.PageRecord T} {b : sto
   rw [hflat] at hfl
   cases hfl
 
-/-- `storage::Map::default` is an empty unpacked map. -/
-theorem mapDefault {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) :
-    m.flat = none ∧ m.local.contents.entries = [] ∧ m.len = 0#usize ∧ m.undo = none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  obtain ⟨_, _, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
-  cases Result.ok_injective hhm
-  exact ⟨rfl, rfl, rfl, rfl⟩
-
 /-! ### 2. `RepPacked` coherence sub-goals -/
 
 /-- `RepPacked.hintsOK` is vacuous when the packed hint index is absent. -/
@@ -39768,15 +39755,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     change ¬ MarkedB init.dependencies u
     simp [MarkedB, memoFlag, noDeps]
   have entry : EntryPhys out := by
-    have readerSound {P : U32 → Prop} {m : parse.IndexMap} {ids : List U32}
-        (idle : IndexIdle m ids 0) (valid : ∀ i ∈ ids, P i) : IndexMapOK P m := by
-      refine ⟨fun v mem => valid v ?_, fun j v read => ?_⟩
-      · rw [idle.2.2.1] at mem
-        exact List.mem_of_mem_drop mem
-      · change KernelModel.FiniteMap.lookup m.sparse.contents j = some v at read
-        rw [idle.2.2.2.1] at read
-        cases read
-    refine ⟨⟨⟨readerSound nameReader ?_, readerSound levelReader ?_, readerSound exprReader (by simp)⟩,
+    refine ⟨⟨⟨indexMapOK_of_idle nameReader ?_, indexMapOK_of_idle levelReader ?_, indexMapOK_of_idle exprReader (by simp)⟩,
       notRecording, ?_⟩, noClique⟩
     · intro n mem
       simp only [List.mem_singleton] at mem
@@ -50975,15 +50954,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     simp [memoFlag, noDeps]
   have plain (u : U32) : ¬ MarkedB out.dependencies u := by simp [MarkedB, noDep]
   have entry : EntryPhys out := by
-    have readerSound {P : U32 → Prop} {m : parse.IndexMap} {ids : List U32}
-        (idle : IndexIdle m ids 0) (valid : ∀ i ∈ ids, P i) : IndexMapOK P m := by
-      refine ⟨fun v mem => valid v ?_, fun j v read => ?_⟩
-      · rw [idle.2.2.1] at mem
-        exact List.mem_of_mem_drop mem
-      · change KernelModel.FiniteMap.lookup m.sparse.contents j = some v at read
-        rw [idle.2.2.2.1] at read
-        cases read
-    refine ⟨⟨⟨readerSound readers.1 ?_, readerSound readers.2.1 ?_, readerSound readers.2.2 (by simp)⟩,
+    refine ⟨⟨⟨indexMapOK_of_idle readers.1 ?_, indexMapOK_of_idle readers.2.1 ?_, indexMapOK_of_idle readers.2.2 (by simp)⟩,
       notRecordingOut, ?_⟩, ?_⟩
     · intro n mem
       simp only [List.mem_singleton] at mem

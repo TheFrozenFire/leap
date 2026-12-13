@@ -15,16 +15,10 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-theorem initMapFlat {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-theorem initMapLocal {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.«local».contents.entries = [] := by
+/-- `storage::Map::default` has no flat part and no local entries. -/
+theorem initMapEmpty {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) :
+    m.flat = none ∧ m.«local».contents.entries = [] := by
   unfold storage.Map.Insts.CoreDefaultDefault.default at h
   obtain ⟨_, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -32,7 +26,7 @@ theorem initMapLocal {K V : Type} {m : storage.Map K V}
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, _, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
   cases Result.ok_injective hhm
-  rfl
+  exact ⟨rfl, rfl⟩
 
 theorem initDeclMap {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
     (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = .ok m)
@@ -75,8 +69,8 @@ theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .ok ev) :
   iterate 5 obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
   cases (Result.ok_injective newRun).symm
   unfold alloc.sync.Arc.default at declsRun mapRun
-  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapFlat mapRun),
-    (map_insert_flat intern).trans (initMapFlat internRun), initMapFlat declsRun, initMapLocal declsRun⟩
+  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapEmpty mapRun).1,
+    (map_insert_flat intern).trans (initMapEmpty internRun).1, (initMapEmpty declsRun).1, (initMapEmpty declsRun).2⟩
 
 /-- A fresh environment with valid name tables satisfies the live `EnvOK` with no rows. -/
 theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
