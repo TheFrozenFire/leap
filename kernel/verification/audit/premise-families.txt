@@ -17,6 +17,7 @@ OccurrencesFrame
 OriginalCtorsFrame
 PackedDecodeRoundTripSpec
 PagesTrimLaw
+QuotientPrimitiveSound
 RecursorNamesAuthFrame
 RecursorNamesFrame
 RestoredFrame
