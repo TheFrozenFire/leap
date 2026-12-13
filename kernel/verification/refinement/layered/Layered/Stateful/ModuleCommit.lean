@@ -573,7 +573,7 @@ private theorem flush_repM_without_blocks
       (Twin.Body.Kernel.parse.Input.flush s0).entry (used ++ rest) = .ok ((r, sFl0), rest) at hrun
     rw [Twin.Body.Kernel.parse.Input.flush.eq_body] at hrun
     exact hrun
-  have post := flush_with_order_simP entry0 rows0 hinv.base rfl legal hflWO
+  have post := flush_with_order_simP entry0 rows0 hinv.base legal hflWO
   let sFl : parse.Input := { sFl0 with views := s.views }
   have hsFlEq : sFl = { sFl0 with views := { sFl0.views with installed_blocks := s.views.installed_blocks } } := by
     dsimp only [sFl]
