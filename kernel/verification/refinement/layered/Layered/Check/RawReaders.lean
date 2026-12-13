@@ -83,7 +83,7 @@ theorem Spelled.intern {ev ev' : env.Environment} {nm}
   · have eq := Layered.Session.spelling_of_mapped tables' fixed_ den' (names _ _ (tables.2.2.2.2.2.1 _ _ get)) hm
     exact eq ▸ hm
 
-private theorem spelling_row {input : parse.Input} {text n} (run : parse.views.Input.spelling input text = Result.ok (some n)) :
+theorem spelling_row {input : parse.Input} {text n} (run : parse.views.Input.spelling input text = Result.ok (some n)) :
     nameGet input.env text = Result.ok (some n) ∧ ∃ d, lookupDeclInMap input.env.decls n = Result.ok (some d) := by
   unfold parse.views.Input.spelling at run
   simp only [env.Environment.impl.name_map, bind_ok] at run

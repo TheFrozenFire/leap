@@ -2339,6 +2339,7 @@ private theorem import_replay_close_backing
     (spellings : ∀ nm, Spelled opened.env nm → Spelled replayed.env nm)
     (progress : ContextProgress replayed opened)
     (keepString : opened.string_package = true → replayed.string_package = true)
+    (literalCache : replayed.string_package = true → ∀ nm ∈ strLitNames, Spelled replayed.env nm)
     (idle : replayed.jobs.val = []) (complete : replayed.clique = none) :
     RepCaches replayed { g with rows := after } := by
   have keptRows : RowsKept opened.env replayed.env := by
@@ -2431,7 +2432,7 @@ private theorem import_replay_close_backing
         simp only [DepClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
         simp only [DepClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
         exact closed.mono_declared fun _ h => h
-    literals := ⟨?cachedLiterals, literalMemo⟩
+    literals := ⟨literalCache, literalMemo⟩
     stringPackageSafe := ⟨?stringPackageSafe, stringMemo⟩
     declsClosed := ?declsClosed
     fingerprints := by
@@ -2566,7 +2567,7 @@ theorem import_realizes
   let postGhost : RepGhost :=
     ⟨unmaskedRows run.replayed.views.partial_definitions.val replayRows,
       g.marks.map EnterViewProof.clearMarkDeps⟩
-  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData, contextProgress, keepString⟩ :=
+  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData, contextProgress, keepString, literalCache⟩ :=
     import_replay_success_frame openedRep openedInv replaySource
   have rollbackRowEq : rollbackRows = replayRows := by
     funext h
@@ -2642,7 +2643,7 @@ theorem import_realizes
   obtain ⟨views, oldIdentity, oldDeclared, oldSpellings⟩ := import_replay_close_views call openedInv openedRep
     growReplay packed installedOpen coverage copySource candidates quotientNames root kept origins installedNoCopy
   have caches := import_replay_close_backing call openedInv openedRep growReplay packed live
-    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString idle noClique
+    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString literalCache idle noClique
   let kClosed : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ installed
     marks := importMark k .modOuter :: k.marks }
@@ -3098,7 +3099,7 @@ theorem import_module_artifact_sim
         obtain ⟨replaySource, localFlat⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, packed, marks, caches, _, _, _⟩ :=
+        obtain ⟨_, _, _, _, _, packed, marks, caches, _, _, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨_, growth, quot, step, restored⟩ :=
@@ -3120,7 +3121,7 @@ theorem import_module_artifact_sim
         have replaySource := (import_replay_success_src openRep _ _ _ _
           (SimpleReplies.allLegal replayLegal) replayRun.truncate).1
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, _, marks, _, _, _, _⟩ :=
+        obtain ⟨_, _, _, _, _, _, marks, _, _, _, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨owner, parent, inactiveMark⟩ :=
