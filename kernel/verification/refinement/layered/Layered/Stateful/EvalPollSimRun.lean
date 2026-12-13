@@ -6,8 +6,9 @@ set_option autoImplicit false
 namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Kernel
-open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement
+open Layered.Check
 
 /-- A returning inference run that consumes a true poll refuses the request. -/
 theorem checker_infer_sort_true_poll_refusal : CheckerInferSortTruePollRefusalSpec := by
