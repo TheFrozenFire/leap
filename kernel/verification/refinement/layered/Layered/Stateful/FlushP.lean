@@ -7951,7 +7951,6 @@ section CheckpointReplay
 private theorem environment_begin_src {o : Option InputId} {ev : env.Environment}
     {q rest : Cursor pureSignature}
     {out : core.result.Result Usize (error_ast.Error error.Diagnostic) × env.Environment}
-    (_flatNames : ev.names.base.flat = none) (_flatKeys : ev.name_keys.base.flat = none)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.env.Environment.begin_transaction ev
       b.eval b.entry q = .ok (out, rest)) :
@@ -8042,8 +8041,7 @@ theorem rep_checkpoint_okP
       have frozen := terms_freeze_src hp.terms.store.terms.store.packed.base
         (fun fm hfm => by have hlm := hp.unpacked.2.2.2.2.2.2.2.2.1; rw [hlm] at hfm; cases hfm)
         hp.hintBasesUnpacked hq freezeRun
-      have beginning := environment_begin_src hp.unpacked.2.2.2.2.2.2.2.2.2.1
-        hp.unpacked.2.2.2.2.2.2.2.2.2.2.1 beginLegal beginRun
+      have beginning := environment_begin_src beginLegal beginRun
       simp only [requestRun, frozen, beginning, bind_ok]
       exact ret
     obtain ⟨e0, rep, forward, backward⟩ := rep_checkpoint_ok (tid := tid) hrep hquiesc hown source
@@ -8180,7 +8178,6 @@ private theorem truncate_rollback_keys_src {s : verified_arena.Arena env.NameKey
 
 private theorem environment_rollback_src {o : Option InputId} {ev out : env.Environment}
     {q rest : Cursor pureSignature} {n : Usize}
-    (_flatNames : ev.names.base.flat = none) (_flatKeys : ev.name_keys.base.flat = none)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.env.Environment.rollback_transaction ev n
       b.eval b.entry q = .ok (out, rest)) :
@@ -8318,7 +8315,6 @@ theorem rep_rollback_ownedP
     have clearedEnv := congrArg parse.Input.env clearedShape
     change cleared.env = s.env at clearedEnv
     have rollEnvSource := environment_rollback_src (ev := { s.env with checking_cache := none })
-      hp.unpacked.2.2.2.2.2.2.2.2.2.1 hp.unpacked.2.2.2.2.2.2.2.2.2.2.1
       legal (by rwa [scratchEnv, clearedEnv] at rollEnv)
     have legal := cursor_after legal rollEnv
     obtain ⟨names, nameIndex, run⟩ := body_bind_lift_ok run
