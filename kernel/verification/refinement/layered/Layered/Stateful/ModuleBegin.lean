@@ -7235,18 +7235,18 @@ private theorem enter_module_view_twin_sim
                         cases Option.some.inj (Result.ok_injective hlookG')
                         rw [hs'OrdRep.1]
                         unfold lookupStrU32 storage.Map.get
-                        rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-                          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-                          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-                        simp only [alloc.sync.Arc.as_ref]
-                        have hfl : fmLook mOrd1.local.contents rawNm = some curOrd := by
-                          rw [hmOrd1Loc]; simp
-                        have hfind : Option.map Prod.snd (mOrd1.local.contents.entries.find? (fun x => decide ((x.1 : Str) = rawNm))) = some curOrd := by
-                          unfold fmLook at hfl
-                          rw [← hfl]
-                          congr 1
-                          exact List.find?_congr (fun p _ => by simp only [decide_eq_decide])
-                        rw [hfind]
+                        have hget1 : std.collections.hash.map.HashMap.get
+                            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+                            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+                            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                            (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+                            mOrd1.local rawNm = .ok (some curOrd) := by
+                          unfold std.collections.hash.map.HashMap.get
+                          rw [search_find (f := id) borrowArc_str_ok lawfulEq_str_local rawNm, bind_ok]
+                          change Result.ok ((mOrd1.local.contents.entries.find? (fun p => decide (p.1 = rawNm))).map Prod.snd) =
+                            Result.ok (some curOrd)
+                          rw [find_eq_fmLook, hmOrd1Loc]; simp
+                        rw [hget1, bind_ok]
                     have hmarksReal : RepMarksM { sG' with views := s'.views } k' g' ctr := {
                       mark := fun i m hm => by
                         simp only [g', List.getElem?_map] at hm
