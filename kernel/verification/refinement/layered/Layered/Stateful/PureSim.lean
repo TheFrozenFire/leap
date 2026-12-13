@@ -2389,7 +2389,7 @@ private theorem hostSim_input {hst : HostState} {k : InputId → Model.K} {g : I
   · exact ⟨hinv.2.2.1, hinv.2.2.2.2.1.views⟩
   · exact ⟨hinv.2.2.1.core, hinv.2.2.2.2.1.views⟩
 
-/-- The three unpacked maps that the inspection transfers need empty. -/
+/-- The three environment maps have no flat backing. -/
 private theorem mapsFlat {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) :
     s.env.name_map.flat = none ∧ s.env.name_intern.flat = none ∧ s.env.decls.flat = none := by
@@ -2552,8 +2552,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
       have hin : hst.inputs iid = some args := hresolve
       obtain ⟨hphys, hidle⟩ := hostSim_input hsim hin
       obtain ⟨-, -, -, -, -, -, -, -, hnamesWF, hkeysWF⟩ := repPhysFailed_arenas_wf hphys
-      obtain ⟨-, -, hdecls⟩ := mapsFlat hphys
-      obtain ⟨hmap, hintern, -⟩ := mapsFlat hphys
+      obtain ⟨hmap, hintern, hdecls⟩ := mapsFlat hphys
       have hrun' : (Twin.Body.Kernel.parse.views.Input.declaration_name args n).eval
           (Twin.Body.Kernel.parse.views.Input.declaration_name args n).entry q = Result.ok (out, []) := by
         simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
