@@ -497,7 +497,7 @@ theorem ReceiverLocalAt.quotRowsSafe {LaterOp : Type → Type} {b : BuildIdentit
 import, using a single payload trace for the rows and their directory. -/
 theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p) (epoch : Nat)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (reachable : ∀ before, a.before = some before →
@@ -508,7 +508,7 @@ theorem receiver_local_at_return {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨⟨prior, table⟩, unmasked⟩ := reachable before atPre
   obtain ⟨sectionId, layout, declarations, sectionAt, parsed, aligned, trace, names, sizes, layoutKeys, _, members⟩ :=
     call.reserved_payload_keys
-  obtain ⟨installed, packed, registry⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  obtain ⟨installed, packed, registry⟩ := call.commit_payload_rows arc mapErrOk table unmasked trace names
   obtain ⟨records, decoded, _, _, _, _, _, _, _, _, observed, directory, _, _, _, _, readAt, _⟩ :=
     call.decoded_section
   have equal : observed.map DirectoryBlockRead.record = layout.map DirectoryBlockRead.record :=
