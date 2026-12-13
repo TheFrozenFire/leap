@@ -561,14 +561,13 @@ theorem check_block_literals_lit {s s' : parse.Input} {inds : Slice inductive.In
     | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
        exact check_block_literals_loop0_lit (core := s) tables _ s _ ‹_› rfl cached)
 
-/-- An accepting `.Generated` `check_block_literals` run keeps the literal admission: the flag and the tables
-are all it can change, and a flipped flag certifies the literal names. -/
-theorem check_block_literals_litAdmissionP {s s' : parse.Input} {rows : U32 → Option env.Decl}
+/-- A `.Generated` `check_block_literals` call that returns keeps the literal admission: it changes only the
+string-package flag, and a flipped flag certifies the literal names. -/
+theorem check_block_literals_litAdmission {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepStoreCore s rows) (hadm : Layered.Session.LiteralAdmission s)
-    (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s'))
-    (hok : r = .Ok ()) :
+    (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
     Layered.Session.LiteralAdmission s' := by
   obtain ⟨sp, hsp⟩ := check_block_literals_spk hcall
   have lit := check_block_literals_lit hp.keys.tables hadm.cached hcall
@@ -694,8 +693,8 @@ theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option e
 /-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
 the source call for the same result and input (so it changes only the string-package flag,
 `check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The common core and the
-view reads supply the guarded backing of the row T transfer of `check_string_literals`; the total name map and spelling
-route give the exact spelling lookups on a false-to-true flag change. -/
+view reads supply the guarded backing of the row T transfer of `check_string_literals`; on a false-to-true flag change the
+common core's key tables and the flag receipt certify the literal names. -/
 theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {rows : U32 → Option env.Decl} {o : Option InputId} {q : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -707,7 +706,7 @@ theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.I
       (r = .Ok () → Layered.Session.LiteralAdmission s') := by
   obtain ⟨rest, hrun'⟩ := of_bodyAt hrun
   have hsrc := check_block_literals_src hp hviews hq hrun'
-  exact ⟨hsrc, fun hok => check_block_literals_litAdmissionP hp hadm hsrc hok⟩
+  exact ⟨hsrc, fun _ => check_block_literals_litAdmission hp hadm hsrc⟩
 
 /-- S7 of m3-inductive §2.2 on the generated run (`validate_all`, `inductive.rs:1038-1055`, called at `:817-818`): the
 whole loop (`check_dependencies` on the type and every rule right-hand side, then `builtins::validate`) on a legal
