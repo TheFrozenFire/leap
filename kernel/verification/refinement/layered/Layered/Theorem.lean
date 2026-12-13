@@ -14,7 +14,7 @@ For every build `b` compiled from the extracted kernel and run on a host that ob
 
 The public interface is `LeapRefinement.Statement.KernelAPI`, the notions are in `LeapRefinement.Statement.Soundness`
 and `LeapRefinement.Statement.Reading`, and `Runs` is in `LeapRefinement.Statement.Runs`, which states runs over the
-concurrent host model `LeapRefinement.Host.Concurrent`. The proof is assembled in
+well-behaved host model `LeapRefinement.Host.WellBehaved`. The proof is assembled in
 `Layered.Stateful.KernelSound`.
 -/
 
