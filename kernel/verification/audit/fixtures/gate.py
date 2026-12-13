@@ -74,7 +74,11 @@ if name == "lake":
             target = os.path.join(os.environ["GATE_OUT"], path)
             open(target, "a").write(text) if text else os.remove(target)
         if module in s["leanchecker"]: sys.exit(1)
-        print("leanchecker-olean /toolchain/lib/lean/LeanChecker.olean"); print("replayed " + module); sys.exit(0)
+        print("leanchecker-olean /toolchain/lib/lean/LeanChecker.olean")
+        if module in s.get("nomarker", []): sys.exit(0)
+        print("replayed " + module)
+        if module in s.get("notlast", []): print("trailing output")
+        sys.exit(0)
     if args[:2] == ["env", "python3"] and "fixtures/replay.py" in " ".join(args): emit("replaycontrol")
     if args[:2] == ["env", "python3"]: emit("fixtures")
 if name == "python3":
@@ -212,6 +216,8 @@ run("imports exit rewritten after its check", {"tamper": ["status", "imports-exi
 run("changed import-only root replays", {}, None, tree=touch("layered/Layered.lean"))
 run("import-only root replay failure", {"leanchecker": ["Layered"]}, ["replay:Layered"],
     tree=touch("layered/Layered.lean"))
+run("replay exits 0 without its marker", {"nomarker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])
+run("replay marker not last", {"notlast": ["ReleaseAudit.Statement"]}, ["replay:ReleaseAudit.Statement"])
 run("replay control failure", {"replaycontrol": (1, "Bad: exit 0, UNEXPECTED\n")}, ["replay-control"])
 run("changed module replay failure", {"leanchecker": ["Layered.Check.NdjsonTables"]},
     ["replay:Layered.Check.NdjsonTables"], tree=touch("layered/Layered/Check/NdjsonTables.lean"))
