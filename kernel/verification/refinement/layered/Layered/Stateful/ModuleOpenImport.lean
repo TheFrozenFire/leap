@@ -1991,7 +1991,8 @@ private theorem import_replay_close_views
     RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after ∧
     (∀ key id, parse.views.Input.declaration_identity opened key = .ok (some id) →
       parse.views.Input.declaration_identity replayed key = .ok (some id)) ∧
-    (∀ key, Declared opened key → Declared replayed key) := by
+    (∀ key, Declared opened key → Declared replayed key) ∧
+    (∀ nm, Spelled opened.env nm → Spelled replayed.env nm) := by
   let k' : Model.KM := { k with entries := k.entries ++ installed }
   obtain ⟨effective, forward, backward⟩ :=
     import_replay_effective_rows inv rep growth realized coverage kept origins
@@ -2315,7 +2316,7 @@ private theorem import_replay_close_views
       intro c disp read
       rcases copySource c disp read with before | ⟨_, different, _⟩
       · exact rep.views.copyRoutesDistinct.1 c disp before
-      · exact different }, oldIdentity, oldDeclared⟩
+      · exact different }, oldIdentity, oldDeclared, spellings⟩
 
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
@@ -2334,8 +2335,31 @@ private theorem import_replay_close_backing
     (rollback : RepCachesFailed replayed) (data : replayCacheData replayed = replayCacheData opened)
     (identity : ∀ key id, parse.views.Input.declaration_identity opened key = .ok (some id) →
       parse.views.Input.declaration_identity replayed key = .ok (some id))
-    (declared : ∀ key, Declared opened key → Declared replayed key) (complete : replayed.clique = none) :
+    (declared : ∀ key, Declared opened key → Declared replayed key)
+    (spellings : ∀ nm, Spelled opened.env nm → Spelled replayed.env nm)
+    (progress : ContextProgress replayed opened) (idle : replayed.jobs.val = []) (complete : replayed.clique = none) :
     RepCaches replayed { g with rows := after } := by
+  have keptRows : RowsKept opened.env replayed.env := by
+    intro key raw read
+    have prior := Result.ok_injective ((rep.packed.envRows.map key).symm.trans read)
+    exact ⟨raw, (packed.envRows.map key).trans (congrArg Result.ok (kept key raw prior)), RowKept.refl raw⟩
+  have holder {known verdicts} (prior : HolderOK opened.t opened.env known verdicts) :
+      HolderOK replayed.t replayed.env known verdicts :=
+    prior.grow growth.2.2.1 growth.2.2.2.1
+      (.of_extends growth.2.2.2.2.2) (.of_extends growth.2.2.2.2.1) keptRows
+  have stores : replayed.stores = opened.stores := congrArg (·.2.1) data
+  have deps : replayed.dependencies = opened.dependencies := congrArg (·.2.2.2.2.2.2) data
+  have literalMemo root nm (marked : DepMarked replayed root)
+      (literal : LiteralAt (termCell replayed.t.scope) root nm) : Spelled replayed.env nm := by
+    let oldFlag := { replayed with string_package := opened.string_package }
+    have marks (u : U32) (read : DepMarked oldFlag u) : DepMarked opened u := by
+      change DepMarked replayed u at read
+      simpa only [DepMarked, rollback.constant.1, rep.caches.constant.1,
+        Bool.false_eq_true, ↓reduceIte, deps] using read
+    have preserved : LiteralAdmission oldFlag :=
+      LiteralAdmission.grow_cells rep.packed.terms.phys.store rep.caches.entry.1.2.2
+        rep.caches.literals growth.2.2.1 marks rfl (fun nm _ => spellings nm)
+    exact preserved.memo root nm marked literal
   refine {
     baseHolder := rollback.baseHolder
     constant := rollback.constant
@@ -2343,14 +2367,41 @@ private theorem import_replay_close_backing
     packageHolder := by
       have verdicts : replayed.package_verdicts = opened.package_verdicts := congrArg Prod.fst data
       rw [verdicts]
-      apply rep.caches.packageHolder.grow growth.2.2.1 growth.2.2.2.1
-        (.of_extends growth.2.2.2.2.2) (.of_extends growth.2.2.2.2.1)
-      intro key raw read
-      have prior := Result.ok_injective ((rep.packed.envRows.map key).symm.trans read)
-      exact ⟨raw, (packed.envRows.map key).trans (congrArg Result.ok (kept key raw prior)), RowKept.refl raw⟩
-    pool := ?_
+      exact holder rep.caches.packageHolder
+    pool := by
+      intro st member
+      rw [stores] at member
+      rcases rep.caches.pool st member with ⟨gen, receipt, all⟩ | ⟨tag, tagEq, dead, issued, receipt, handles, readers⟩
+      · exact .inl ⟨gen, holder receipt, all⟩
+      · have namesGrow := growth.2.2.2.2.1
+        have length := arenaLen_le_of_extends rep.packed.keys.keys.tables.1 packed.keys.keys.tables.1 namesGrow
+        refine .inr ⟨tag, tagEq, dead, issued.trans progress.1, holder receipt,
+          fun key read => (handles key read).trans_le length, ?_⟩
+        intro reader ctx eligible gen
+        cases eligible with
+        | queued queued => simp [idle] at queued
+        | captured =>
+          rcases progress.2 with same | fresh
+          · obtain ⟨tagCtx, oldRows, ghost, rowsEq, known, envOK, inv, locals⟩ :=
+              readers opened.env opened.context .captured (gen.trans (congrArg (·.generation) same))
+            obtain rfl := rowsEq rfl
+            subst tag
+            have envNew := EnvOK.nonlive_grow dead envOK live namesGrow
+            have world := staticWorld_extends_grow (kn := opened.context.known) dead envOK envNew
+              growth.2.2.1 growth.2.2.2.1 namesGrow growth.2.2.2.2.2 kept
+            refine ⟨same.symm, after, ghost, fun _ => rfl, ?_, same.symm ▸ envNew, ?_, locals⟩
+            · rw [same]
+              intro i txt read
+              rw [resolve_nonlive_env dead txt (ev := opened.env)]
+              exact known i txt read
+            · rw [same]
+              exact (Layered.Check.StoreInv.env_grow inv envOK envNew kept).mono_world world
+                (fun key op read hop => staticWorld_natOp_back_of_lt envOK.namesWF namesGrow key op
+                  (handles key read) hop)
+          · have equal := congrArg (fun x : U64 => x.val) gen
+            change tag.generation.val = replayed.context.generation.val at equal
+            omega
     poolPhys := by
-      have stores : replayed.stores = opened.stores := congrArg (·.2.1) data
       intro st member
       rw [stores] at member
       exact storePhysOK_mono rep.packed.terms.phys.store.terms.store packed.terms.phys.store.terms.store
@@ -2367,12 +2418,12 @@ private theorem import_replay_close_backing
       · let noStream := { replayed with stream_memo := opened.stream_memo }
         have closed : DepClosed noStream := DepClosed.grow prior.2.2 rep.packed.terms.phys.store
           growth.2.2.1 declared (rollback.constant.1.trans prior.2.1.symm) rfl
-          (congrArg (·.2.2.2.2.2.2) data)
+          deps
         have off : noStream.recording_deps = false := rollback.constant.1
         simp only [DepClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
         simp only [DepClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
         exact closed.mono_declared fun _ h => h
-    literals := ?_
+    literals := ⟨?_, literalMemo⟩
     stringPackageSafe := ?_
     declsClosed := ?_
     fingerprints := by
@@ -2507,7 +2558,7 @@ theorem import_realizes
   let postGhost : RepGhost :=
     ⟨unmaskedRows run.replayed.views.partial_definitions.val replayRows,
       g.marks.map EnterViewProof.clearMarkDeps⟩
-  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData⟩ :=
+  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches, cacheData, contextProgress⟩ :=
     import_replay_success_frame openedRep openedInv replaySource
   have rollbackRowEq : rollbackRows = replayRows := by
     funext h
@@ -2580,10 +2631,10 @@ theorem import_realizes
     import_replay_fixed_routes_and_eq call openedRep openedInv growReplay root origins fixedDisplays
   have quotientNames r (member : r ∈ installed.flatMap Model.MEntry.wireRows) :=
     canonical r (sameWireRows ▸ member)
-  obtain ⟨views, oldIdentity, oldDeclared⟩ := import_replay_close_views call openedInv openedRep
+  obtain ⟨views, oldIdentity, oldDeclared, oldSpellings⟩ := import_replay_close_views call openedInv openedRep
     growReplay packed installedOpen coverage copySource candidates quotientNames root kept origins installedNoCopy
   have caches := import_replay_close_backing call openedInv openedRep growReplay packed live
-    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared noClique
+    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress idle noClique
   let kClosed : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ installed
     marks := importMark k .modOuter :: k.marks }
@@ -3039,7 +3090,7 @@ theorem import_module_artifact_sim
         obtain ⟨replaySource, localFlat⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, packed, marks, caches, _⟩ :=
+        obtain ⟨_, _, _, _, _, packed, marks, caches, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨_, growth, quot, step, restored⟩ :=
@@ -3061,7 +3112,7 @@ theorem import_module_artifact_sim
         have replaySource := (import_replay_success_src openRep _ _ _ _
           (SimpleReplies.allLegal replayLegal) replayRun.truncate).1
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
-        obtain ⟨_, _, _, _, _, _, marks, _, _⟩ :=
+        obtain ⟨_, _, _, _, _, _, marks, _, _, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨owner, parent, inactiveMark⟩ :=
