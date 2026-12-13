@@ -2141,25 +2141,35 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     };
     let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
-    let mut image_pos = FxHashMap::with_capacity_and_hasher(cap, Default::default());
-    let mut build_pos = FxHashMap::with_capacity_and_hasher(cap.saturating_sub(rt.host.im.modules().len()), Default::default());
+    let resolved_imgs: Vec<Option<usize>> = match &known {
+        Some(h) => h.modules.iter().map(|(name, _)| {
+            match rt.host.exts.image_by_name.get(name) {
+                Some(&i) => i,
+                None => {
+                    let text = rt.elab().m.st_ref().names.display(*name);
+                    let i = rt.host.exts.module_indices.get(&text).copied();
+                    let id = rt.host.exts.intern_module(&text);
+                    rt.host.exts.module_id_by_name.insert(*name, id);
+                    rt.host.exts.image_by_name.insert(*name, i);
+                    i
+                }
+            }
+        }).collect(),
+        None => Vec::new(),
+    };
+    let n_img = if known.is_some() {
+        resolved_imgs.iter().filter(|i| i.is_some()).count()
+    } else {
+        cap
+    };
+    let mut image_pos = FxHashMap::with_capacity_and_hasher(n_img, Default::default());
+    let mut build_pos = FxHashMap::with_capacity_and_hasher(cap - n_img, Default::default());
     let mut by_native_module = FxHashMap::with_capacity_and_hasher(cap, Default::default());
     let mut images_without_data = Vec::new();
     let mut builds_without_data = Vec::new();
     let (is_module, imports) = match &known {
         Some(h) => {
-            for (k, (name, e)) in h.modules.iter().enumerate() {
-                let img = match rt.host.exts.image_by_name.get(name) {
-                    Some(&i) => i,
-                    None => {
-                        let text = rt.elab().m.st_ref().names.display(*name);
-                        let i = rt.host.exts.module_indices.get(&text).copied();
-                        let id = rt.host.exts.intern_module(&text);
-                        rt.host.exts.module_id_by_name.insert(*name, id);
-                        rt.host.exts.image_by_name.insert(*name, i);
-                        i
-                    }
-                };
+            for (k, ((name, e), &img)) in h.modules.iter().zip(resolved_imgs.iter()).enumerate() {
                 let src = match img {
                     Some(i) => Src::Image(u32::try_from(i).expect("image module index")),
                     None => {
@@ -6077,24 +6087,37 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
     let entries_revision = rt.host.exts.entries_revision;
-    let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = Vec::with_capacity(rt.host.exts.ext_names.len());
+    let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = rt.host.exts.project_ext_index.take()
+        .map(|mut old| {
+            for v in &mut old.by_ext {
+                v.clear();
+            }
+            old.by_ext
+        })
+        .unwrap_or_default();
+    let ext_len = rt.host.exts.ext_names.len();
+    if by_ext.len() < ext_len {
+        by_ext.resize_with(ext_len, Vec::new);
+    }
     for &(m, private) in project.iter() {
         if Some(m) == main_module {
             continue;
         }
-        if rt.host.exts.module_entries.get(&m).is_none() {
-            ensure_module_entries_by_id(rt, m);
-        }
         let level = OLeanLevel::declaration(private) as usize;
-        if let Some(parts) = rt.host.exts.module_entries.get(&m) {
+        let parts = if let Some(parts) = rt.host.exts.module_entries.get(&m) {
+            Some(parts)
+        } else {
+            ensure_module_entries_by_id(rt, m);
+            let new_len = rt.host.exts.ext_names.len();
+            if by_ext.len() < new_len {
+                by_ext.resize_with(new_len, Vec::new);
+            }
+            rt.host.exts.module_entries.get(&m)
+        };
+        if let Some(parts) = parts {
             for &(ext_id, arr) in parts[level].iter() {
-                if non_empty_array(arr) {
-                    let idx = ext_id as usize;
-                    if idx >= by_ext.len() {
-                        by_ext.resize_with(idx + 1, Vec::new);
-                    }
-                    by_ext[idx].push((m, arr));
-                }
+                debug_assert!(non_empty_array(arr));
+                by_ext[ext_id as usize].push((m, arr));
             }
         }
     }

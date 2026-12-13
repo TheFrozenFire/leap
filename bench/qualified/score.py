@@ -7,7 +7,8 @@ the five projects' ratios, from cold and from warm separately, then the median a
 round missing a project's pair leaves the suite incomplete. A claim's threshold (5× for the headline, 1× for a
 milestone: the candidate faster than main) is met when all four ratios meet it, below when all four are under it, and
 inconclusive otherwise. Failed attempts are counted and kept; an arm whose user instructions spread by more than 1% over
-its builds is flagged for investigation, and a build whose CPUs lost more than 5% of its own CPU time to steal and to
+its builds is flagged for investigation, and one whose builds mixed a learned startup list with first use (a build's
+startupList: learned, recorded or none, bench/startup-lists.py) is flagged with each kind's rounds; a build whose CPUs lost more than 5% of its own CPU time to steal and to
 other processes (bench/window.py's stealSeconds and foreignSeconds, in builds whose window.py records them) is flagged
 as interfered. Counters explain work and scheduling; no calibration enters a score."""
 import json, math, statistics, sys
@@ -50,7 +51,8 @@ def score(state):
     width = int(state.get('width', 8))
     cpus = state.get('cpus', f'0-{width - 1}')
     suite_only = bool(state.get('suiteOnly'))
-    forced_lanes = bool(state.get('forcedLanes', False))
+    # A session from before plain measurement has no forcedLanes: its leap arms ran LEAP_BUILD_LANES at the width.
+    forced_lanes = bool(state.get('forcedLanes', True))
     threshold, rounds = (5.0 if a == 'stock' else 1.0), ROUNDS
     unit_list = [(p, c) for p in PROJECTS for c in ('cold', 'warm')] + ([] if suite_only else [('mathlib', 'cold')])
     units = []
@@ -71,10 +73,17 @@ def score(state):
             ls = sorted({int(x['lanes']) for x in ok if x['arm'] == arm and x.get('lanes') is not None})
             unit_lanes[arm] = ls
             all_lanes[arm].update(ls)
+        # Each arm's builds by how their startup used a learned list, where recorded.
+        startup = {arm: {} for arm in (a, b)}
+        for x in ok:
+            if x.get('startupList'):
+                startup[x['arm']].setdefault(x['startupList'], []).append(x['round'])
         ratios = [p['ratio'] for p in pairs]
         units.append({'unit': unit, 'cache': cache, 'pairs': pairs, 'failed': len(builds) - len(ok), **(summary(ratios) or {}),
                       'lanes': unit_lanes, 'verdict': verdict(ratios, threshold, rounds), 'instructionSpread': spread,
                       'investigate': [arm for arm, s in spread.items() if s > 0.01],
+                      'startupLists': {arm: kinds for arm, kinds in startup.items() if kinds},
+                      'mixedStartup': [arm for arm, kinds in startup.items() if len(kinds) > 1],
                       'interfered': [{'round': x['round'], 'arm': x['arm'], 'lost': interference(x)} for x in ok
                                      if (interference(x) or 0) > 0.05]})
     suite = {}
@@ -103,8 +112,8 @@ def markdown(s):
     a, b = s['arms']
     width = int(s.get('width', 8))
     cpus = s.get('cpus', f'0-{width - 1}')
-    forced = bool(s.get('forcedLanes', False))
-    mode_tag = f'forced {width} lanes — diagnostic' if forced else 'plain Leap'
+    forced = bool(s.get('forcedLanes', True))
+    mode_tag = f'forced {width} lanes' if forced else 'plain Leap'
     f = lambda x: f'{x:.2f}' if x else '–'
     rng = lambda x: f'{f(x["median"])} ({f(x["min"])}–{f(x["max"])})' if x.get('median') else '–'
     lines = [f'# Qualified session ({width} cores, CPUs {cpus}, {mode_tag}): {a} ÷ {b}, {s["rounds"]} rounds, threshold {s["threshold"]:g}×', '']
@@ -120,6 +129,8 @@ def markdown(s):
         ul = u.get('lanes') or {}
         lanes_col = f'{_fmt_lanes(ul.get(a))}/{_fmt_lanes(ul.get(b))}'
         flags = [f'{arm} instructions spread {u["instructionSpread"][arm]:.1%}' for arm in u['investigate']]
+        flags += [f'{arm} startup list ' + ', '.join(f'{kind} in r{",".join(map(str, sorted(rs)))}' for kind, rs in sorted(u['startupLists'][arm].items()))
+                  for arm in u['mixedStartup']]
         flags += [f'r{x["round"]} {x["arm"]} lost {x["lost"]:.0%} to steal and other processes' for x in u['interfered']]
         if u['failed']:
             flags.append(f'{u["failed"]} failed builds')

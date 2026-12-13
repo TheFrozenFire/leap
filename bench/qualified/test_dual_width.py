@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -59,17 +60,18 @@ class DualWidthTest(unittest.TestCase):
         self.assertIn('(16 cores, CPUs 0-15, plain Leap)', md)
         self.assertIn('| 16/16 |', md)
 
-        # Forced-width diagnostic session is explicitly tagged
+        # A forced-width session is tagged
         s16f = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
                              'forcedLanes': True, 'builds': builds})
         self.assertTrue(s16f['forcedLanes'])
-        self.assertIn('forced 16 lanes — diagnostic', qscore.markdown(s16f))
+        self.assertIn('(16 cores, CPUs 0-15, forced 16 lanes)', qscore.markdown(s16f))
 
-        # Legacy session without width defaults to 8 cores, plain Leap
+        # A session from before plain measurement (no width, no forcedLanes) ran forced 8 lanes on 8 cores
         s8 = qscore.score({'arms': ['stock', 'leap'], 'builds': builds})
         self.assertEqual(s8['width'], 8)
         self.assertEqual(s8['cpus'], '0-7')
-        self.assertIn('(8 cores, CPUs 0-7, plain Leap)', qscore.markdown(s8))
+        self.assertTrue(s8['forcedLanes'])
+        self.assertIn('(8 cores, CPUs 0-7, forced 8 lanes)', qscore.markdown(s8))
 
     def test_breadth_score_isolates_stock_by_width_and_rejects_zero_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,9 +137,10 @@ class DualWidthTest(unittest.TestCase):
                         host['width'] = w
                         sc['width'] = w
                         sc['cpus'] = f'0-{w - 1}'
-                    if forced:
-                        host['forcedLanes'] = True
-                        sc['forcedLanes'] = True
+                    if w is not None:
+                        # A session since plain measurement records forcedLanes and its builds' lanes.
+                        host['forcedLanes'] = sc['forcedLanes'] = forced
+                        sc['lanes'] = {'stock': [w], '/tmp/leap': [w if forced else 8]}
                     (d / 'host.json').write_text(json.dumps(host))
                     (d / 'score.json').write_text(json.dumps(sc))
                 rows = {r['run']: r for r in collect.qualified()}
@@ -146,6 +149,9 @@ class DualWidthTest(unittest.TestCase):
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['width'], 16)
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['cpus'], '0-15')
                 self.assertNotIn('headline-w16-forced-1212-0310-ccc', rows)
+                self.assertTrue(rows['headline-1211-0216-aaa']['legacyForced'])
+                self.assertFalse(rows['headline-w16-1212-0300-bbb']['legacyForced'])
+                self.assertEqual(rows['headline-w16-1212-0300-bbb']['lanes']['/tmp/leap'], [8])
             finally:
                 collect.SCRATCH = old_scratch
 
@@ -169,6 +175,35 @@ class DualWidthTest(unittest.TestCase):
         for b in builds:
             del b['window']['ownSeconds']
         self.assertEqual(qscore.score({'arms': ['main', 'cand'], 'builds': builds, 'suiteOnly': True})['units'][0]['interfered'], [])
+    def test_qualified_score_flags_mixed_startup_lists(self):
+        builds = []
+        for r in range(1, 5):
+            for arm in ('stock', 'leap'):
+                b = {'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': arm, 'ok': True,
+                     'window': {'wallSeconds': 100.0, 'counters': {'instructions:u': {'count': 1000}}}}
+                if arm == 'leap':
+                    b['startupList'] = 'recorded' if r == 1 else 'learned'
+                builds.append(b)
+        s = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'forcedLanes': False, 'suiteOnly': True, 'builds': builds})
+        u = next(u for u in s['units'] if u['unit'] == 'aeneas' and u['cache'] == 'cold')
+        self.assertEqual(u['mixedStartup'], ['leap'])
+        self.assertEqual(u['startupLists'], {'leap': {'recorded': [1], 'learned': [2, 3, 4]}})
+        self.assertIn('leap startup list learned in r2,3,4, recorded in r1', qscore.markdown(s))
+
+    def test_startup_lists_classifies_a_builds_use(self):
+        lists = load_module('startup_lists', BENCH / 'startup-lists.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / 'startup-files'
+            self.assertEqual(lists.snapshot(d), {})
+            d.mkdir()
+            (d / 'k1').write_text('x')
+            before = lists.snapshot(d)
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'none')
+            os.utime(d / 'k1', ns=(1, 10 ** 18))
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'learned')
+            (d / 'k2.tmp9').write_text('y')
+            (d / 'k2').write_text('y')
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'recorded')
 
 if __name__ == '__main__':
     unittest.main()

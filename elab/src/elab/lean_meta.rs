@@ -1744,6 +1744,7 @@ fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, 
         planned.push((hash, path, off, len, cursor));
         cursor += len.next_multiple_of(4096);
     }
+    crate::build::startup_files::cache_written();
     let pack_tmp = dir.join(format!("{stem}.pack.tmp.{}", std::process::id()));
     let idx_tmp = dir.join(format!("{stem}.idx.tmp.{}", std::process::id()));
     let out_file = std::fs::File::create(&pack_tmp).ok()?;
