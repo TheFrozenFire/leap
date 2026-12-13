@@ -187,7 +187,7 @@ theorem declare_inductive_jobsReady {inp out : parse.Input} {blk : declaration.I
     (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (.Ok (), out)) :
     JobsReady out ∧ ∀ j ∈ out.jobs.val, j.context.live = false := by
   obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
-  have hv := (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
+  have hv := (declare_inner_views_frame inner).1
   have hout : out = checked := by
     rcases registration with rfl | ⟨_, _, -, hin, -⟩
     · rfl
