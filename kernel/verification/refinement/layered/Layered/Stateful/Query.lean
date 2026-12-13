@@ -3256,7 +3256,7 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
     {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val mq.params) (hnd : mq.params.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
