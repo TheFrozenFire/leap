@@ -112,7 +112,7 @@ private theorem declare_closure_runP
 private noncomputable abbrev declareAndThen :=
   Twin.Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
 
-private theorem declare_dispatch_runP
+theorem declare_dispatch_runP
     {s : parse.Input} {raw : declaration.Declaration} {fresh : Bool} {names : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature} {screen answer : DeclareResult} {out : declaration.Input.declare.closure_1}
     (h : (declareAndThen screen (fresh, names, s, raw)).eval
