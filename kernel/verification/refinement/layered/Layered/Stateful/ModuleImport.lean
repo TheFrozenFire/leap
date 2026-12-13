@@ -3334,10 +3334,21 @@ private theorem ReplayNameState.trans {r s t : parse.Input}
     (first : ReplayNameState r s) (last : ReplayNameState s t) : ReplayNameState r t :=
   ⟨last.shape.trans (by rw [first.shape]), last.context.trans first.context⟩
 
+private def ReplayLocalWrite (before after : parse.Input) (display key : U32) : Prop :=
+  ∀ d h, lookupModU32 after.views.«local» d = .ok (some h) →
+    lookupModU32 before.views.«local» d = .ok (some h) ∨ (d = display ∧ h = key)
+
+/-- A new local redirect away from a display has a nonfixed display name. -/
+def ReplayNonfixedRoutes (before after : parse.Input) : Prop :=
+  ∀ d h, lookupModU32 after.views.«local» d = .ok (some h) → h ≠ d →
+    lookupModU32 before.views.«local» d = .ok (some h) ∨
+      ∃ nm, DenotesName after d nm ∧ nm ∉ Model.fixedNames
+
 private def ReplayNamePlacement (s s' : parse.Input) (rows : U32 → Option env.Decl)
-    (source : Model.Name) (key : U32) : Prop :=
+    (source : Model.Name) (display key : U32) : Prop :=
   ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧
-  ReplayNameState s s' ∧ ∃ actual, DenotesName s' key actual ∧ ViewNamePlacement source actual
+  ReplayNameState s s' ∧ ReplayLocalWrite s s' display key ∧
+  ∃ actual, DenotesName s' key actual ∧ ViewNamePlacement source actual
 
 private theorem updateNameRoutes {s s' : parse.Input} {source target : U32}
     {d a : Model.Name} (priorLocal : LocalNameRoute s) (priorMinted : MintedNameRoute s)
@@ -3403,7 +3414,7 @@ private theorem recordNamePlacement {s out : parse.Input} {rows : U32 → Option
     (refresh : parse.views.Input.refresh_context
       { s with views := { s.views with «local» := localMap, minted := mintedMap, generation } } false =
       .ok out) :
-    ReplayNamePlacement s out rows d copy := by
+    ReplayNamePlacement s out rows d display copy := by
   obtain ⟨shape, _, gens, progress⟩ := refresh_context_progress refresh
   have envEq : out.env = s.env := congrArg (·.env) shape
   have termsEq : out.t = s.t := congrArg (·.t) shape
@@ -3413,16 +3424,17 @@ private theorem recordNamePlacement {s out : parse.Input} {rows : U32 → Option
     simpa only [ArenasExtend, envEq, termsEq] using (ArenasExtend.refl s)
   have localMapEq : out.views.«local» = localMap := congrArg (·.views.«local») shape
   have mintedMapEq : out.views.minted = mintedMap := congrArg (·.views.minted) shape
+  have localRead q : lookupModU32 out.views.«local» q =
+      if q = display then .ok (some copy) else lookupModU32 s.views.«local» q := by
+    rw [localMapEq]
+    simpa only [id_eq, lookupModU32] using
+      (map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+        (f := id) (fun _ => rfl) lawfulEq_u32 localAt q)
   obtain ⟨local', minted'⟩ := updateNameRoutes localRoute mintedRoute
     (denotedNameIn prior.keys.keys displayDen) (denotedNameIn prior.keys.keys copyDen)
     (displayDen.mono grow) (copyDen.mono grow) placement
     (congrArg (fun e => arenaLen e.names) envEq) (congrArg (·.name_keys) envEq)
-    (by
-      intro q
-      rw [localMapEq]
-      simpa only [id_eq, lookupModU32] using
-        (map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-          (f := id) (fun _ => rfl) lawfulEq_u32 localAt q))
+    localRead
     (by
       intro q
       rw [mintedMapEq]
@@ -3432,31 +3444,41 @@ private theorem recordNamePlacement {s out : parse.Input} {rows : U32 → Option
   have generationEq : out.views.generation = generation := congrArg (·.views.generation) shape
   have state : ReplayNameState s out :=
     ⟨shape.trans (by rw [envEq, localMapEq, mintedMapEq, generationEq]), ⟨gens, progress⟩⟩
-  exact ⟨grow, packed, local', minted', state, _, copyDen.mono grow, placement⟩
+  refine ⟨grow, packed, local', minted', state, ?_, _, copyDen.mono grow, placement⟩
+  intro d h found
+  rw [localRead] at found
+  by_cases same : d = display
+  · rw [if_pos same] at found
+    exact .inr ⟨same, (Option.some.inj (Result.ok_injective found)).symm⟩
+  · rw [if_neg same] at found
+    exact .inl found
 
 private theorem ReplayNamePlacement.prepend {s middle out : parse.Input} {rows : U32 → Option env.Decl}
-    {d : Model.Name} {copy : U32} (grow : ArenasExtend s middle) (shape : ReplayNameState s middle)
-    (result : ReplayNamePlacement middle out rows d copy) :
-    ReplayNamePlacement s out rows d copy := by
-  obtain ⟨growth, packed, localRoute, mintedRoute, later, actual⟩ := result
-  exact ⟨grow.trans growth, packed, localRoute, mintedRoute, shape.trans later, actual⟩
+    {d : Model.Name} {display copy : U32}
+    (grow : ArenasExtend s middle) (shape : ReplayNameState s middle)
+    (views : middle.views = s.views)
+    (result : ReplayNamePlacement middle out rows d display copy) :
+    ReplayNamePlacement s out rows d display copy := by
+  obtain ⟨growth, packed, localRoute, mintedRoute, later, write, actual⟩ := result
+  exact ⟨grow.trans growth, packed, localRoute, mintedRoute, shape.trans later,
+    fun d h read => (write d h read).imp (fun old => views ▸ old) id, actual⟩
 
 private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option env.Decl}
     {display key : U32} {d : Model.Name} (hp : RepPacked s rows)
     (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
     (den : DenotesName s display d)
     (call : parse.views.Input.replay_declaration_name s display = .ok (key, out)) :
-    ReplayNamePlacement s out rows d key := by
+    ReplayNamePlacement s out rows d display key := by
   unfold parse.views.Input.replay_declaration_name parse.views.Input.view_declaration_name at call
   dsimp only at call
   split at call
   · cases Result.ok_injective call
-    exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, d, den, .same _⟩
+    exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, fun _ _ h => .inl h, d, den, .same _⟩
   · obtain ⟨registered, get, call⟩ := bind_eq_ok call
     cases registered with
     | some found =>
       cases Result.ok_injective call
-      exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, (localRoute _ _ get).2.2 _ den⟩
+      exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, fun _ _ h => .inl h, (localRoute _ _ get).2.2 _ den⟩
     | none =>
       obtain ⟨taken, _, call⟩ := bind_eq_ok call
       obtain ⟨choice, selected, call⟩ := bind_eq_ok call
@@ -3472,7 +3494,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
             | true => exact (Sum.inr.inj (Result.ok_injective selected)).symm
         rw [same] at call
         cases Result.ok_injective call
-        exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, d, den, .same _⟩
+        exact ⟨.refl _, hp, localRoute, mintedRoute, .refl _, fun _ _ h => .inl h, d, den, .same _⟩
       | inl idle =>
         obtain ⟨hasCopy, _, call⟩ := bind_eq_ok call
         obtain ⟨⟨named, relocated⟩, relocatedAt, call⟩ := bind_eq_ok call
@@ -3506,14 +3528,14 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
         cases useExact with
         | true =>
           cases Result.ok_injective call
-          exact ⟨grew, namedRep, local', minted', ReplayNameState.of_env shape, d, den', .same _⟩
+          exact ⟨grew, namedRep, local', minted', ReplayNameState.of_env shape, fun _ _ h => .inl (keepViews ▸ h), d, den', .same _⟩
         | false =>
           obtain ⟨branch, selected, call⟩ := bind_eq_ok call
           have selectedPlacement : match branch with
               | .inl (next, option) =>
                   next = named ∧ option = relocated
               | .inr (key', next) =>
-                  ReplayNamePlacement named next rows d key' := by
+                  ReplayNamePlacement named next rows d display key' := by
             cases relocated with
             | none => cases Result.ok_injective selected; exact ⟨rfl, rfl⟩
             | some candidate =>
@@ -3554,7 +3576,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
           | inr found =>
             obtain ⟨_, _⟩ := found
             cases Result.ok_injective call
-            exact selectedPlacement.prepend grew (ReplayNameState.of_env shape)
+            exact selectedPlacement.prepend grew (ReplayNameState.of_env shape) keepViews
           | inl found =>
             obtain ⟨next, opt⟩ := found
             obtain ⟨sameNext, sameOpt⟩ := selectedPlacement
@@ -3591,7 +3613,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
             have mintedMint := minted'.transport moved mintLen (congrArg (·.minted) mintViews)
             exact (recordNamePlacement mintRep localMint mintedMint (den'.mono moved) actual
               (.copy originalPlacement number) addedMinted addedLocal refreshed).prepend (grew.trans moved)
-                ((ReplayNameState.of_env shape).trans (ReplayNameState.of_env mintShape))
+                ((ReplayNameState.of_env shape).trans (ReplayNameState.of_env mintShape)) (mintViews.trans keepViews)
 
 
 private def NoCopyComponent : Model.Name → Prop
@@ -3759,19 +3781,19 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
     (prior : EarlierNamePlacement s displays keys start.val pos)
     (fits : start.val + pos ≤ Usize.max) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧
-    DirectoryNamePlacement s' displays keys start.val pos member := by
+    ReplayNonfixedRoutes s s' ∧ DirectoryNamePlacement s' displays keys start.val pos member := by
   obtain ⟨d, denD, clean⟩ := DirectoryDisplayDenotes hp checked
   have assembled : ∃ a, ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧
-      MintedNameRoute s' ∧ DenotesName s' member.key a ∧ ViewNamePlacement d a ∧
+      MintedNameRoute s' ∧ ReplayLocalWrite s s' member.display member.key ∧ DenotesName s' member.key a ∧ ViewNamePlacement d a ∧
       (∀ p, member.wire.parent = some p → p < pos ∧
         ∃ dh ah pd pa suffix, displays[start.val + p]? = some dh ∧ keys[start.val + p]? = some ah ∧
           DenotesName s' dh pd ∧ DenotesName s' ah pa ∧ d = .str pd suffix ∧ a = .str pa suffix) := by
     generalize hg : member.wire.parent = parent at nameAt
     cases nameAt with
     | replay call =>
-      obtain ⟨grow, phys, local', minted', _, a, nm, place⟩ :=
+      obtain ⟨grow, phys, local', minted', _, routes, a, nm, place⟩ :=
         replayNamePlacement hp localRoute mintedRoute denD call
-      exact ⟨a, grow, phys, local', minted', nm, place, fun _ someEq => by cases someEq⟩
+      exact ⟨a, grow, phys, local', minted', routes, nm, place, fun _ someEq => by cases someEq⟩
     | generated earlier rd ra read builder =>
       rw [wrapDirectoryIndex earlier fits] at rd ra
       obtain ⟨dh, ah, pd, pa, readD, readA, parentD, parentA, pp⟩ := prior _ earlier
@@ -3786,11 +3808,11 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
       have length := nameArena_le hp packed grow
       refine ⟨.str pa suffix, grow, packed,
         localRoute.transport hp.keys.keys grow length rfl, mintedRoute.transport grow length rfl,
-        actualName, by rw [shape]; exact .str pp suffix, ?_⟩
+        (fun _ _ read => .inl read), actualName, by rw [shape]; exact .str pp suffix, ?_⟩
       intro p hit
       cases Option.some.inj hit
       exact ⟨earlier, _, _, pd, pa, suffix, rd, ra, parentD.mono grow, parentA.mono grow, shape, rfl⟩
-  obtain ⟨a, grow, phys, local', minted', denA, placed, parents⟩ := assembled
+  obtain ⟨a, grow, phys, local', minted', routes, denA, placed, parents⟩ := assembled
   have denD' := denD.mono grow
   have fix : d ∈ Model.fixedNames → a = d := fun mem => by
     have same := import_check_relocation_sim phys denD' relocated mem
@@ -3814,7 +3836,12 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
     subst a
     cases placed
     exact denDNonanon rfl
-  exact ⟨grow, phys, local', minted', d, a, denD', denA, placed, noFixedCopy, ⟨fix, fixedBack⟩,
+  have route : ReplayNonfixedRoutes s s' := by
+    intro disp key registered distinct
+    rcases routes disp key registered with old | ⟨rfl, rfl⟩
+    · exact .inl old
+    · exact .inr ⟨d, denD', fun fixed => distinct (import_check_relocation_sim phys denD' relocated fixed)⟩
+  exact ⟨grow, phys, local', minted', route, d, a, denD', denA, placed, noFixedCopy, ⟨fix, fixedBack⟩,
     nonanon, denDNonanon, parents⟩
 
 private theorem directoryPlacementStepsSound {start : Usize} {s s' : parse.Input}
@@ -3825,23 +3852,28 @@ private theorem directoryPlacementStepsSound {start : Usize} {s s' : parse.Input
     (lenD : displays.length = start.val + pos) (lenK : keys.length = start.val + pos)
     (keyBound : start.val + pos + placed.length ≤ Usize.max)
     (prior : EarlierNamePlacement s displays keys start.val pos) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧ ReplayNonfixedRoutes s s' ∧
     ∀ j m, placed[j]? = some m →
       DirectoryNamePlacement s' (displays ++ placed.map (·.display)) (keys ++ placed.map (·.key))
         start.val (pos + j) m := by
   induction run with
   | nil =>
-    exact ⟨.refl _, hp, localRoute, mintedRoute, fun j m hit => by simp at hit⟩
+    exact ⟨.refl _, hp, localRoute, mintedRoute, (fun _ _ h _ => .inl h), fun j m hit => by simp at hit⟩
   | @cons s out final displays keys pos member tail nonzero checked nameAt relocated rest ih =>
-    obtain ⟨grow, hPhys, hLoc, hMint, head⟩ :=
+    obtain ⟨grow, hPhys, hLoc, hMint, headRoutes, head⟩ :=
       directoryPlacementNext nameAt relocated nonzero checked hp localRoute mintedRoute prior (by omega)
     have headAt := head
     obtain ⟨d, a, denD, denA, placed, _⟩ := headAt
     have next := prior.push lenD lenK grow denD denA placed
-    obtain ⟨grow', phys', loc', mint', following⟩ :=
+    obtain ⟨grow', phys', loc', mint', tailRoutes, following⟩ :=
       ih hPhys hLoc hMint (by simp [lenD, Nat.add_assoc]) (by simp [lenK, Nat.add_assoc])
         (by simpa only [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using keyBound) next
-    refine ⟨grow.trans grow', phys', loc', mint', ?_⟩
+    refine ⟨grow.trans grow', phys', loc', mint', ?_, ?_⟩
+    · intro d h read different
+      rcases tailRoutes d h read different with prior | nonfixed
+      · exact (headRoutes d h prior different).imp id (fun ⟨nm, named, fixed⟩ =>
+          ⟨nm, named.mono grow', fixed⟩)
+      · exact .inr nonfixed
     intro j m read
     cases j with
     | zero =>
@@ -3947,7 +3979,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
     have bound := arows'.declarations.property
     rw [decls, List.length_append, List.length_map] at bound
     simpa only [startEq, Nat.add_zero] using bound
-  obtain ⟨grow, phys, local', minted', placed⟩ := directoryPlacementStepsSound steps hp hlocal hminted
+  obtain ⟨grow, phys, local', minted', _, placed⟩ := directoryPlacementStepsSound steps hp hlocal hminted
     (by simpa only [startEq, Nat.add_zero] using hdirAlign.1)
     (by simp only [startEq, Nat.add_zero]) fit (fun i hi => by omega)
   simp only [startEq, Nat.zero_add, ← decls, ← displays] at placed
@@ -4126,22 +4158,27 @@ private theorem DirectoryBlockSteps.sound {s out : parse.Input} {displays keys :
     (steps : DirectoryBlockSteps s displays keys blocks out) (rep : RepPacked s rows)
     (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
     (align : displays.length = keys.length) (bounded : (keys ++ declarationKeys blocks).length ≤ Usize.max) :
-    ArenasExtend s out ∧ RepPacked out rows ∧ LocalNameRoute out ∧ MintedNameRoute out ∧
+    ArenasExtend s out ∧ RepPacked out rows ∧ LocalNameRoute out ∧ MintedNameRoute out ∧ ReplayNonfixedRoutes s out ∧
     ∀ b block j item, blocks[b]? = some block → block.placed[j]? = some item →
       DirectoryNamePlacement out (displays ++ displayKeys blocks) (keys ++ declarationKeys blocks)
         (keys.length + blockOffset blocks b) j item := by
   induction steps with
   | nil =>
-    exact ⟨.refl _, rep, localRoute, mintedRoute, fun b _ _ _ hit _ => by simp at hit⟩
+    exact ⟨.refl _, rep, localRoute, mintedRoute, (fun _ _ h _ => .inl h), fun b _ _ _ hit _ => by simp at hit⟩
   | @cons s middle out displays keys block tail start startAt placement rest ih =>
     have fits : start.val + 0 + block.placed.length ≤ Usize.max := by
       simp only [declarationKeys, List.flatMap_cons, List.length_append, List.length_map] at bounded
       omega
-    obtain ⟨grow, phys, local', minted', here⟩ := directoryPlacementStepsSound placement rep localRoute mintedRoute
+    obtain ⟨grow, phys, local', minted', headRoutes, here⟩ := directoryPlacementStepsSound placement rep localRoute mintedRoute
       (by simp [align, startAt]) (by simp [startAt]) fits (fun p prior => by omega)
-    obtain ⟨grow', phys', local'', minted'', later⟩ :=
+    obtain ⟨grow', phys', local'', minted'', tailRoutes, later⟩ :=
       ih phys local' minted' (by simp [align]) (by simpa [declarationKeys, List.append_assoc] using bounded)
-    refine ⟨grow.trans grow', phys', local'', minted'', ?_⟩
+    refine ⟨grow.trans grow', phys', local'', minted'', ?_, ?_⟩
+    · intro d h read different
+      rcases tailRoutes d h read different with prior | nonfixed
+      · exact (headRoutes d h prior different).imp id (fun ⟨nm, named, fixed⟩ =>
+          ⟨nm, named.mono grow', fixed⟩)
+      · exact .inr nonfixed
     intro b selected j item hit memberAt
     cases b with
     | zero =>
@@ -4241,7 +4278,7 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
                   Model.lookupSelf decNames pm.display = some pdisp ∧
                   disp = .str pdisp suffix ∧
                   ν (off + j) = .str (ν (off + p)) suffix) ∧
-        DirectoryDisplays s' dir arows' := by
+        DirectoryDisplays s' dir arows' ∧ ReplayNonfixedRoutes s s' := by
   obtain ⟨blocks, parsed, ordering, aligned, columns, nodup, fields, frame, trace⟩ :=
     directory_placement_steps hcall
   obtain ⟨groups, sizes, decls, displays, flags, arities, ordinals, digests⟩ := columns
@@ -4260,7 +4297,7 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
   have alignedStart : emptyDirectory.display.val.length = arows.declarations.val.length := by
     rw [hempty]
     rfl
-  obtain ⟨grow, phys, _, _, place⟩ := DirectoryBlockSteps.sound trace hp hviews.localNameRoute
+  obtain ⟨grow, phys, _, _, routes, place⟩ := DirectoryBlockSteps.sound trace hp hviews.localNameRoute
     hviews.displayRouting.2.2.1 alignedStart bounded
   simp only [hempty, List.nil_append, List.length_nil, Nat.zero_add, ← decls', ← displays'] at place
   let records := blocks.map DirectoryBlockRead.record
@@ -4463,7 +4500,8 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
     have pEq := DenotesName.functional pdd (denFor inBlocks (List.mem_of_getElem? pmAt) decoded)
     have paEq := DenotesName.functional pda (νAt _ _ (keyAt bAt pmAt)).1
     exact ⟨earlier, pm.wire, disp, suffix, pmWire, decoded, pEq ▸ dShape, paEq ▸ aShape⟩
-  · intro i key display newKey newDisplay
+  · refine ⟨?_, routes⟩
+    intro i key display newKey newDisplay
     obtain ⟨b, j, blk, item, atBlock, atMember, rfl⟩ := eachKey (List.mem_of_getElem? newKey)
     obtain ⟨inside, atKey⟩ := List.getElem?_eq_some_iff.mp newKey
     obtain ⟨atOffset, sameKey⟩ := List.getElem?_eq_some_iff.mp (keyAt atBlock atMember)
@@ -12088,6 +12126,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       (∀ r ∈ new.flatMap (·.wireRows), ∀ q fam eq, r.kind = .quotient q fam eq → r.name = Model.quotName q) ∧
       ∃ (observed : ReplayBinds s s' rd rawMod prov arows addrs),
         DirectoryDisplays s' observed.directory arows ∧
+        ReplayNonfixedRoutes s { s' with views := observed.afterTerms.views } ∧
         ∀ r ∈ new.flatMap (·.wireRows),
           (Model.RowHasNatTree r → ∀ nm ∈ natLitNames, Spelled s'.env nm) ∧
           (Model.RowHasStrTree r → ∀ nm ∈ strLitNames, Spelled s'.env nm) := by
@@ -12146,7 +12185,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
   obtain ⟨directoryBlocks, _, _, _, columns, _, _, directoryFrame⟩ := directory_placement call.readDirectory
   obtain ⟨growDir, hpDir, namesDir, levelsDir, flagsDir, termsDir, dirBlocks, dirWire,
     addrLayout, displaysLen, generatedLen, blocksLen, aritiesLen, groupsLen, sizesLen, sizes,
-    addrLen, declsLen, declsNodup, declBounds, ν, denDecls, injective, noCopy, nonanon, relocate, directoryFixed⟩ :=
+    addrLen, declsLen, declsNodup, declBounds, ν, denDecls, injective, noCopy, nonanon, relocate, directoryFixed, directoryRoutes⟩ :=
       readDirectoryWithNames hpTables (keepViews k hrep.views) hinv
         (by rwa [declsKept]) denNames call.readDirectory
   rw [tag, tableTail] at dirWire
@@ -12496,13 +12535,19 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       hpDir.terms.phys.levels hpFinish.terms.phys.levels
   · rw [layout]
     exact fun r member q fam eq kind => (canonical r member q fam eq kind).1
-  · refine ⟨call, ?_, ?_⟩
+  · refine ⟨call, ?_, ?_, ?_⟩
     · intro i key display atKey atDisplay
       rw [declsTerms] at atKey
       obtain ⟨actualNm, displayNm, namedActual, namedDisplay, placement, nonanon, same⟩ :=
         directoryFixed i key display atKey atDisplay
       exact ⟨actualNm, displayNm, namedActual.mono (growTerms.trans finishGrow),
         namedDisplay.mono (growTerms.trans finishGrow), placement, nonanon, same⟩
+    · intro d h read different
+      change lookupModU32 call.afterTerms.views.«local» d = .ok (some h) at read
+      have termsView : call.afterTerms.views = call.afterDir.views := termTrace.views_eq
+      rcases directoryRoutes d h (termsView ▸ read) different with old | ⟨nm, named, fixed⟩
+      · exact .inl (viewsKept ▸ old)
+      · exact .inr ⟨nm, named.mono (growTerms.trans finishGrow), fixed⟩
     · intro r member
       rw [layout] at member
       obtain ⟨i, inside, rfl⟩ := replayInstRow member
@@ -12687,7 +12732,7 @@ private theorem replayDirectoryNamePacked {s s' : parse.Input}
     obtain ⟨frame, _⟩ := view_declaration_name_frame viewCall
     obtain ⟨nextJournal, written, backing⟩ :=
       decoderNamesJournal frame.2.2.2.2 packed.keys.keys packed.compactNone journal
-    obtain ⟨grow, phys, local', minted', shape, actual, den, _⟩ :=
+    obtain ⟨grow, phys, local', minted', shape, _, actual, den, _⟩ :=
       replayNamePlacement packed localRoute mintedRoute denoted run
     exact ⟨grow, phys, local', minted', shape, nextJournal, written, denotedNameIn phys.keys.keys den, backing⟩
   | generated _ _ parentAt nameRead run =>
@@ -12932,7 +12977,7 @@ private theorem replayDirectorySuccessFacts {input output : parse.Input}
   have inBounds : (arows.declarations.val ++ declarationKeys blocks).length ≤ Usize.max := by
     rw [empty, List.nil_append, ← decls']
     exact result.declarations.property
-  obtain ⟨_, physical, _, _, placed⟩ := DirectoryBlockSteps.sound trace packed localRoute mintedRoute alignedStart inBounds
+  obtain ⟨_, physical, _, _, _, placed⟩ := DirectoryBlockSteps.sound trace packed localRoute mintedRoute alignedStart inBounds
   refine ⟨frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2, ?_, ?_, ?_⟩
   · intro key member
     rw [decls', declarationKeys] at member
@@ -12965,33 +13010,81 @@ abbrev replayCacheData (input : parse.Input) :=
   (input.package_verdicts, input.stores, input.fingerprints,
     input.names, input.levels, input.exprs, input.dependencies)
 
-private def ReplayLiteralCache (s : parse.Input) : Prop :=
-  s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm
+private def VisibleInActiveView (views : parse.views.ModuleViews) (key : U32) : Prop :=
+  ∀ ord, views.current = some ord → views.includes ord ord = .ok true → views.visible key = .ok true
 
-private theorem replay_literal_spelling_of_admitted {s : parse.Input} (tables : NameTablesOK s.env)
-    (admitted : StringPackageAdmitted s) : ∀ nm ∈ strLitNames, Spelled s.env nm := by
+private theorem VisibleInActiveView.congr {before after : parse.views.ModuleViews} {key : U32}
+    (prior : VisibleInActiveView before key) (current : after.current = before.current)
+    (closures : after.closures = before.closures) (owners : after.owners = before.owners) :
+    VisibleInActiveView after key := by
+  intro ord active self
+  unfold parse.views.ModuleViews.visible
+  rw [current, owners]
+  have included : ∀ a b, after.includes a b = before.includes a b := by
+    intro a b
+    unfold parse.views.ModuleViews.includes
+    rw [closures]
+  simp only [included]
+  exact prior ord (current.symm.trans active) ((included ord ord).symm.trans self)
+
+private def ReplayLiteralRow (s : parse.Input) (nm : Model.Name) : Prop :=
+  ∃ (text : Str) (key : U32) (raw : env.Decl), SpellingText text ∧ arenaCell s.env.names key.val = some text ∧
+    nameGet s.env text = .ok (some key) ∧ lookupDeclInMap s.env.decls key = .ok (some raw) ∧
+    raw.unsafe_ = false ∧ raw.«partial» = false ∧ NameKeyDenotes (arenaCell s.env.name_keys) key nm ∧
+    VisibleInActiveView s.views key
+
+private theorem ReplayLiteralRow.congr {s out : parse.Input} {nm : Model.Name}
+    (row : ReplayLiteralRow s nm) (env : out.env = s.env)
+    (visible : ∀ key, VisibleInActiveView s.views key → VisibleInActiveView out.views key) :
+    ReplayLiteralRow out nm := by
+  obtain ⟨text, key, raw, fixed, cell, lookup, read, safe, total, denotes, seen⟩ := row
+  exact ⟨text, key, raw, fixed, env.symm ▸ cell, env.symm ▸ lookup, env.symm ▸ read, safe, total,
+    env.symm ▸ denotes, visible key seen⟩
+
+/-- A set string flag has the installed safe rows for its fixed support names. -/
+def ReplayLiteralCache (s : parse.Input) : Prop :=
+  s.string_package = true → ∀ nm ∈ strLitNames, ReplayLiteralRow s nm
+
+theorem ReplayLiteralCache.spelled {s : parse.Input} (cache : ReplayLiteralCache s)
+    (tables : NameTablesOK s.env) (flag : s.string_package = true) :
+    ∀ nm ∈ strLitNames, Spelled s.env nm := by
   intro nm member
-  obtain ⟨text, key, raw, _, cell, spell, row, _, _, denotes⟩ := admitted nm member
+  obtain ⟨text, key, raw, _, cell, lookup, row, _, _, denotes, _⟩ := cache flag nm member
   have fixed : nm ∈ Model.spelledNames := by
     simp [strLitNames, natLitNames, Model.spelledNames] at member ⊢
     tauto
   obtain ⟨_, canonicalCell⟩ := spelledName_cell tables fixed denotes
   have textEq := Option.some.inj (canonicalCell.symm.trans cell)
-  exact ⟨key, raw, textEq.symm ▸ (spelling_row spell).1, denotes, row⟩
+  exact ⟨key, raw, textEq.symm ▸ lookup, denotes, row⟩
+
+private theorem replay_literal_rows_of_admitted {s : parse.Input}
+    {rows : U32 → Option env.Decl} (table : EnvRows s.env rows) (admitted : StringPackageAdmitted s) : ∀ nm ∈ strLitNames, ReplayLiteralRow s nm := by
+  intro nm member
+  obtain ⟨text, key, raw, fixed, cell, spell, row, safe, total, denotes⟩ := admitted nm member
+  obtain ⟨lookup, _, _, visible⟩ := spelling_positive table spell
+  exact ⟨text, key, raw, fixed, cell, lookup, row, safe, total, denotes, fun _ _ _ => visible⟩
+
+private theorem replay_literal_row_insert {s out : parse.Input} {rows : U32 → Option env.Decl}
+    {d : env.Decl} {nm : Model.Name} (table : EnvRows s.env rows)
+    (views : out.views = s.views) (call : s.env.insert d = .ok (.Ok (), out.env))
+    (known : ReplayLiteralRow s nm) : ReplayLiteralRow out nm := by
+  obtain ⟨text, key, raw, fixed, cell, lookup, row, safe, total, denotes, seen⟩ := known
+  obtain ⟨lookup, denotes, row⟩ := spellingRow_insert table call lookup denotes row
+  have names := (env_insert_name_tables call).1
+  exact ⟨text, key, raw, fixed, names.symm ▸ cell, lookup, row, safe, total, denotes, views.symm ▸ seen⟩
 
 private theorem replay_fixed_spelling {s out : parse.Input} {oldRows newRows : U32 → Option env.Decl}
     (before : RepPacked s oldRows) (after : RepPacked out newRows) (growth : ArenasExtend s out)
+    (visible : ∀ key, VisibleInActiveView s.views key → VisibleInActiveView out.views key)
     (keep : ∀ key raw, oldRows key = some raw → newRows key = some raw) :
-    ∀ nm ∈ strLitNames, Spelled s.env nm → Spelled out.env nm := by
-  rintro nm member ⟨key, raw, nameAt, denotes, rowAt⟩
-  have fixed : nm ∈ fixedSpellings := by
-    simp [strLitNames, natLitNames, fixedSpellings] at member ⊢
-    tauto
-  have cell := before.keys.keys.tables.2.2.2.2.2.1 _ _ nameAt
+    ∀ nm ∈ strLitNames, ReplayLiteralRow s nm → ReplayLiteralRow out nm := by
+  rintro nm member ⟨text, key, raw, spellingText, cell, _, rowAt, safe, total, denotes, seen⟩
+  have fixed : nm ∈ fixedSpellings := strLit_fixed nm member
   have denotes' := NameKeyDenotes.mono growth.2.2.2.2.2 denotes
   have old := Result.ok_injective ((before.envRows.map key).symm.trans rowAt)
-  exact ⟨key, raw, after.keys.keys.spelling nm fixed key _ denotes' (growth.2.2.2.2.1 _ _ cell),
-    denotes', (after.envRows.map key).trans (congrArg Result.ok (keep key raw old))⟩
+  have cell' := growth.2.2.2.2.1 _ _ cell
+  exact ⟨text, key, raw, spellingText, cell', after.keys.keys.spelling nm fixed key text denotes' cell',
+    (after.envRows.map key).trans (congrArg Result.ok (keep key raw old)), safe, total, denotes', visible key seen⟩
 
 private def ReplayCacheFrame (before after : parse.Input) : Prop :=
   replayCacheData after = replayCacheData before ∧ ContextProgress after before ∧
@@ -13001,18 +13094,18 @@ private def ReplayCacheFrame (before after : parse.Input) : Prop :=
 private theorem ReplayCacheFrame.of_eq {before after : parse.Input}
     (data : replayCacheData after = replayCacheData before) (progress : ContextProgress after before)
     (flag : after.string_package = before.string_package)
-    (spell : ∀ nm ∈ strLitNames, Spelled before.env nm → Spelled after.env nm) : ReplayCacheFrame before after :=
+    (spell : ∀ nm ∈ strLitNames, ReplayLiteralRow before nm → ReplayLiteralRow after nm) : ReplayCacheFrame before after :=
   ⟨data, progress, fun checked => flag.trans checked, fun prior checked nm mem =>
     spell nm mem (prior (flag.symm.trans checked) nm mem)⟩
 
 private theorem ReplayCacheFrame.of_same_env {before after : parse.Input}
     (data : replayCacheData after = replayCacheData before) (progress : ContextProgress after before)
-    (flag : after.string_package = before.string_package) (env : after.env = before.env) :
-    ReplayCacheFrame before after :=
-  .of_eq data progress flag (fun _ _ found => env.symm ▸ found)
+    (flag : after.string_package = before.string_package) (env : after.env = before.env)
+    (views : after.views = before.views) : ReplayCacheFrame before after :=
+  .of_eq data progress flag (fun _ _ found => found.congr env (fun _ seen => views.symm ▸ seen))
 
 private theorem ReplayCacheFrame.refl (s : parse.Input) : ReplayCacheFrame s s :=
-  .of_same_env rfl (.refl _) rfl rfl
+  .of_same_env rfl (.refl _) rfl rfl rfl
 
 private theorem ReplayCacheFrame.trans {before mid after : parse.Input}
     (first : ReplayCacheFrame before mid) (last : ReplayCacheFrame mid after) : ReplayCacheFrame before after :=
@@ -13115,8 +13208,30 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
     exact ⟨old.lengths, old.closures, old.names, old.parents, old.identities,
       read, old.blocks, old.active⟩
   have chain := extendCheckpointChain prior.viewChain savedPrefix
+  have visible key' (seen : VisibleInActiveView s.views key') : VisibleInActiveView s'.views key' := by
+    have outViews : s'.views = views := congrArg (·.views) shape
+    have sameCurrent : views.current = s.views.current := congrArg (·.current) viewShape
+    have sameClosures : views.closures = s.views.closures := congrArg (·.closures) viewShape
+    rw [outViews]
+    intro ord current self
+    have beforeCurrent := sameCurrent.symm.trans current
+    obtain ⟨_, row, write⟩ := register_active_owner_insert beforeCurrent registered
+    have lookup := owner_entry_insert write key'
+    have included : ∀ a b, views.includes a b = s.views.includes a b := by
+      intro a b
+      unfold parse.views.ModuleViews.includes
+      rw [sameClosures]
+    by_cases atKey : key' = key
+    · have owner : views.owners.lookup_entry key' = .ok (some (ord, row)) := by
+        rw [lookup, if_pos atKey]
+      exact (visible_owned current owner).trans self
+    · have old := seen ord beforeCurrent ((included ord ord).symm.trans self)
+      unfold parse.views.ModuleViews.visible storage.packed.OwnerMap.owner at old ⊢
+      rw [current, lookup]
+      simpa only [atKey, ↓reduceIte, included, beforeCurrent] using old
   have data : ReplayCacheFrame s s' :=
-    .of_same_env (by rw [shape]) progress (congrArg (·.string_package) shape) (congrArg (·.env) shape)
+    .of_eq (by rw [shape]) progress (congrArg (·.string_package) shape)
+      (fun _ _ row => row.congr (congrArg (·.env) shape) visible)
   rw [shape] at data ⊢
   refine ⟨rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, data⟩
   · rw [viewShape]
@@ -13388,14 +13503,15 @@ private theorem ReplayMutualInvariant.insert {start input output : parse.Input}
     simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using ArenasExtend.refl input
   obtain ⟨rows, table⟩ := inputRows
   have ⟨nextRows, spells⟩ :
-      (∃ nextRows, EnvRows output.env nextRows) ∧ (∀ nm, Spelled input.env nm → Spelled output.env nm) := by
+      (∃ nextRows, EnvRows output.env nextRows) ∧ (∀ nm, ReplayLiteralRow input nm → ReplayLiteralRow output nm) := by
     cases status with
     | Err _ =>
       have env := env_insert_err inserted
-      exact ⟨⟨rows, env.symm ▸ table⟩, fun _ read => env.symm ▸ read⟩
+      exact ⟨⟨rows, env.symm ▸ table⟩, fun _ read =>
+        read.congr env (fun _ seen => (congrArg (·.views) shape).symm ▸ seen)⟩
     | Ok admitted =>
       cases admitted
-      exact ⟨⟨_, (env_insert_rows table inserted).2.1⟩, fun _ => spelled_insert table inserted⟩
+      exact ⟨⟨_, (env_insert_rows table inserted).2.1⟩, fun _ => replay_literal_row_insert table (congrArg (·.views) shape) inserted⟩
   exact ⟨replayMarks_names marks grow (.of_core shape progress) (.of_insert inserted)
       (env_insert_journaled marks.journaled inserted),
     tables.congr names named keys intern, (replayInsertWritten inserted).1.mpr written,
@@ -13433,11 +13549,14 @@ private theorem ReplayMutualInvariant.checkExpr {start input output : parse.Inpu
     ReplayMutualInvariant start output k g ctr := by
   have step := check_uninterpreted_expr_repStep prior.2.1 call
   have literals (cache : ReplayLiteralCache input) (checked : output.string_package = true) :
-      ∀ nm ∈ strLitNames, Spelled output.env nm := by
-    rw [step.fields.env]
-    rcases step.strPkg checked with before | admitted
-    · exact cache before
-    · exact replay_literal_spelling_of_admitted prior.2.1 admitted
+      ∀ nm ∈ strLitNames, ReplayLiteralRow output nm := by
+    obtain ⟨rows, table⟩ := prior.2.2.2.2.2.2.2
+    intro nm member
+    have row : ReplayLiteralRow input nm := by
+      rcases step.strPkg checked with before | admitted
+      · exact cache before nm member
+      · exact replay_literal_rows_of_admitted table admitted nm member
+    exact row.congr step.fields.env (fun _ seen => step.fields.views.symm ▸ seen)
   exact prior.of_fields step.fields step.strPkgMono literals (check_uninterpreted_expr_rootView call)
 
 private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -13602,7 +13721,8 @@ private theorem ReplayQuotientFrame.rollback {s s' : parse.Input} {k : Model.KM}
   exact ⟨frame.growth, congrArg (·.transaction) frame.shape, congrArg (·.views.native_modules) frame.shape,
     congrArg (·.views.native_indices) frame.shape, rows, frame.packed, { marked with model := { marked.model with } }, cached,
     .of_eq (by rw [frame.shape]) (.of_eq (congrArg (·.context) frame.shape) (congrArg (·.generations) frame.shape))
-      (congrArg (·.string_package) frame.shape) (replay_fixed_spelling packed frame.packed frame.growth (fun _ _ h => h))⟩
+      (congrArg (·.string_package) frame.shape) (replay_fixed_spelling packed frame.packed frame.growth
+        (fun _ seen => (congrArg (·.views) frame.shape).symm ▸ seen) (fun _ _ h => h))⟩
 
 private theorem replayQuotientMarks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : env.Decl} {display : U32} {status : BlockVerdict} {rows : U32 → Option env.Decl}
@@ -13653,7 +13773,7 @@ private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
       have packed := before.store_congr env terms owners (congrArg (·.dependencies) unchanged)
       obtain ⟨tx, mn, ni, latter, check⟩ :=
         replayInsert_marks marks caches before packed grow (fun _ _ h => h) inserted
-      exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check, .of_same_env (by rw [unchanged]) insertProgress (congrArg (·.string_package) unchanged) env⟩
+      exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check, .of_same_env (by rw [unchanged]) insertProgress (congrArg (·.string_package) unchanged) env (congrArg (·.views) unchanged)⟩
     | Ok admitted =>
       cases admitted
       simp only [lift, bind_ok] at call
@@ -13683,7 +13803,7 @@ private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
           (rowOK d (fromRest mem))) call
       exact tail.prepend (grow.trans grow') (tx'.trans tx) (mn'.trans mn) (ni'.trans ni)
         (ReplayCacheFrame.trans (.of_eq (by rw [unchanged]) insertProgress (congrArg (·.string_package) unchanged)
-          (fun nm _ => spelled_insert before.envRows (insert_decl_env inserted) (nm := nm))) data)
+          (fun nm _ => replay_literal_row_insert before.envRows (congrArg (·.views) unchanged) (insert_decl_env inserted) (nm := nm))) data)
 
 
 private theorem replayRegisterRechecked {br : parse.artifact.decls.BlockReader}
@@ -14470,7 +14590,8 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
     subst out
     exact ⟨growTables, txTables, modulesTables, indicesTables, g.rows, packedTables, marksTables,
       cachesTables, .of_eq (by rw [tablesShape]) tableProgress (congrArg (·.string_package) tablesShape)
-        (replay_fixed_spelling rep.packed packedTables growTables (fun _ _ h => h))⟩
+        (replay_fixed_spelling rep.packed packedTables growTables
+          (fun _ seen => (congrArg (·.views) tablesShape).symm ▸ seen) (fun _ _ h => h))⟩
   | Ok done =>
     cases done
     obtain ⟨directoryVerdict, afterDirectory, dirTail, dirRows, readDirectory, directory⟩ := tables
@@ -14508,7 +14629,9 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
     have indices := indicesDirectory.trans indicesTables
     have data : ReplayCacheFrame s afterDirectory :=
       .of_eq (by rw [coreDirectory, tablesShape]) (directoryShape.context.trans tableProgress)
-        (by rw [coreDirectory, tablesShape]) (replay_fixed_spelling rep.packed packedDirectory grow (fun _ _ h => h))
+        (by rw [coreDirectory, tablesShape]) (replay_fixed_spelling rep.packed packedDirectory grow (fun _ seen => seen.congr
+          (by rw [coreDirectory, tablesShape]) (by rw [coreDirectory, tablesShape])
+          (by rw [coreDirectory, tablesShape])) (fun _ _ h => h))
     cases directoryVerdict with
     | Err err =>
       change out = afterDirectory at directory
@@ -14541,7 +14664,7 @@ private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : 
       have indices := indicesTerms.trans indices
       have data := data.trans (show ReplayCacheFrame afterDirectory afterTerms from
         .of_same_env (by rw [termShape]) (.of_eq (congrArg (·.context) termShape) (congrArg (·.generations) termShape))
-          (congrArg (·.string_package) termShape) envTerms)
+          (congrArg (·.string_package) termShape) envTerms (congrArg (·.views) termShape))
       cases termVerdict with
       | Err err =>
         change out = afterTerms at terms
@@ -14701,7 +14824,7 @@ theorem import_replay_success_frame {s s' : parse.Input} {k₀ k : Model.KM} {g 
     ∃ rows', RepPacked s' rows' ∧ RepMarksM s' k { g with rows := rows' } ctr ∧ RepCachesFailed s' ∧
       replayCacheData s' = replayCacheData s ∧ ContextProgress s' s ∧
       (s.string_package = true → s'.string_package = true) ∧
-      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s'.env nm) := by
+      ReplayLiteralCache s' := by
   have active : g.marks ≠ [] := by
     intro empty
     have length := hrep.marks.model.lenEq
@@ -14711,7 +14834,7 @@ theorem import_replay_success_frame {s s' : parse.Input} {k₀ k : Model.KM} {g 
     replay_success_physical_frame hrep (fun read mapped => replayImportedBounds hrep.views read mapped)
       (fun packed marks caches bounds sizes call => replayBlocksRollback packed marks caches bounds active sizes call)
       hcall
-  exact ⟨grow, tx, mn, ni, rows, packed, marks, caches, data.1, data.2.1, data.2.2.1, data.2.2.2 hrep.caches.literals.cached⟩
+  exact ⟨grow, tx, mn, ni, rows, packed, marks, caches, data.1, data.2.1, data.2.2.1, data.2.2.2 (fun flag => replay_literal_rows_of_admitted hrep.packed.envRows (hrep.caches.stringPackageSafe.1 flag))⟩
 
 section
 open Leap.Host Leap.Host.PureRun Leap.Refinement.Fixpoint
@@ -14952,6 +15075,8 @@ private theorem replay_prefix_refusal_or_block_continuation {owner : Option Inpu
                   (dirShape.context.trans (.of_eq (congrArg (·.context) tablesShape) (congrArg (·.generations) tablesShape))))
                 (by rw [termShape, dirShape.shape, tablesShape])
                 (replay_fixed_spelling rep.packed packedTerms ((growTables.trans growDir).trans growTerms)
+                  (fun _ seen => seen.congr (by rw [termShape, dirShape.shape, tablesShape])
+                    (by rw [termShape, dirShape.shape, tablesShape]) (by rw [termShape, dirShape.shape, tablesShape]))
                   (fun _ _ h => h))⟩
           have dirIdentities : afterDir.views.identities = afterTables.views.identities :=
             congrArg (·.views.identities) dirShape.shape

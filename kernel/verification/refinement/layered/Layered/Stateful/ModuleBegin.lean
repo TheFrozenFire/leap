@@ -6305,7 +6305,7 @@ private theorem enter_module_view_twin_sim
         (∀ maskPairs : List (Model.ModIdx × Model.Name),
           List.Forall₂ (DenotesPartialAxiom s) partialAxioms.val maskPairs →
           k'.masked = Model.maskOf k maskPairs) ∧
-        RepM s' k' g' ctr) ∧
+        RepM s' k' g' ctr ∧ SelectedCopyRoutes s') ∧
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   have hRefuse : ∀ {P : Prop} (e : error_ast.Error error.Diagnostic), r = .Err e → s' = s →
       ArenasExtend s s' ∧ ArenasExtend s' s ∧
@@ -7030,7 +7030,7 @@ private theorem enter_module_view_twin_sim
                     -- Apply public `enter_module_view_sim_strong` on `sG`!
                     obtain ⟨hextFG, hextBG, hokG, _⟩ := enter_module_view_sim_strong hrepG hinv hstr hsGCall
                     obtain ⟨_, _, _, _, himpInst, hmaskVal, k', gG', hcurSomeG, _,
-                      hkEnt, hkArt, hkNat, hkRoot, hkMarks, hkFail, hviewG, hmaskEq, hrepG'⟩ := hokG rfl
+                      hkEnt, hkArt, hkNat, hkRoot, hkMarks, hkFail, hviewG, hmaskEq, hrepG', selectedRoutes⟩ := hokG rfl
                     -- Transport `RepM` back from `sG'` to `s'`!
                     let sG' : parse.Input := { s' with views := { s'.views with ordinals_by_name := mOrdG } }
                     have hs'Back : s' = { sG' with views := s'.views } := rfl
@@ -7480,7 +7480,7 @@ private theorem enter_module_view_twin_sim
                     refine ⟨hextFG, hextBG, fun _ => ⟨htxSome, hcurNone, hartNone, hnoArtName, himpInst,
                       fun maskPairs hfp => hmaskVal maskPairs hfp,
                       k', g', rfl, hcurSomeG, hkEnt, hkArt, hkNat, hkRoot, hkMarks, hkFail, hviewG,
-                      fun maskPairs hfp => hmaskEq maskPairs hfp, hrepReal⟩,
+                      fun maskPairs hfp => hmaskEq maskPairs hfp, hrepReal, selectedRoutes⟩,
                       fun _ h => by cases h⟩
 
 theorem rollback_returns_ok_of_tx {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -7705,7 +7705,7 @@ theorem open_module_artifact_checked
           smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
           ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
         Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms ∧
-        RepM s' k' g' ctr') ∧
+        RepM s' k' g' ctr' ∧ SelectedCopyRoutes s') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
         (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
@@ -7726,7 +7726,7 @@ theorem open_module_artifact_checked
           smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
           ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
         Model.ValidMask k.flushed (Model.closureOf' k (M.imports.map Prod.fst)) M.partialAxioms ∧
-        RepM s' k' g' ctr') ∧
+        RepM s' k' g' ctr' ∧ SelectedCopyRoutes s') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
         (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
@@ -7947,7 +7947,7 @@ theorem open_module_artifact_checked
                 subst hr; subst hs'
                 obtain ⟨_, _, hartNone2, _, _, hvalidMask2, k3, g3, hg3Marks, _,
                   hk3Ent, hk3Art, hk3Nat, hk3Root, hk3Marks, hk3Fail, ⟨v3, hk3View, hv3Mod, hv3Clo, hv3Root⟩,
-                  hmask3Eq, hrep3⟩ := hentOk rfl
+                  hmask3Eq, hrep3, selectedRoutes⟩ := hentOk rfl
                 -- Transport `DenotesPartialAxiom` from `s` to `s2` along `hExt1` + `hExt2`!
                 have hExt02 : ArenasExtend s s2 := Layered.Sim.ArenasExtend.trans hExt1 hExt2
                 have hExt20 : ArenasExtend s2 s := Layered.Sim.ArenasExtend.trans hExt2B hExt1B
@@ -8021,7 +8021,7 @@ theorem open_module_artifact_checked
                   ⟨EnterViewProof.clearMarkDeps smIn, EnterViewProof.clearMarkDeps smOut,
                     by rw [hg3Marks, hg2Marks, hg1Marks]; rfl, hsmInCp, hsmOutCp,
                     by simpa only [ArenasExtend, EnterViewProof.clearMarkDeps] using hExtSmOut,
-                    hsmOutRows⟩, hValidMask, hrepFinal⟩
+                    hsmOutRows⟩, hValidMask, hrepFinal, selectedRoutes⟩
               | Err errEnt =>
                 have hrep3 := hentErr errEnt rfl
                 -- Rollback both checkpoints via `rollback_module_artifact` (`s3` → `s4`)!
@@ -8146,7 +8146,7 @@ theorem begin_module_artifact_sim
         open_module_artifact_checked hrep hinv hmod direct counter hqOpen hopenRun
       refine ⟨k', g', ctr', bound, growth, ?_, ?_⟩
       · intro mcp returned
-        obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counterEq, openInv, _, mask, rep⟩ :=
+        obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counterEq, openInv, _, mask, rep, _⟩ :=
           opened mcp returned
         obtain ⟨_, healthy, inactive, owned, native, missing, flushed, rfl⟩ := openInv
         have fresh (x : U64) (hx : FreshDraw rs1.draws iid x) : FreshDraw rs.draws iid x :=

@@ -62,7 +62,7 @@ theorem import_open_module_artifact_sim
     open_module_artifact_checked hrep hinv hmod himps.1 hctr hq hrun
   refine ⟨k', g', ctr', bound, growth, ?_, refused⟩
   intro mcp returned
-  obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv, marks, _, rep⟩ :=
+  obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv, marks, _, rep, _⟩ :=
     opened mcp returned
   exact ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv, marks, rep⟩
 
@@ -1126,9 +1126,10 @@ private theorem ArtifactRegistrationTrace.fixed_frame
       QuotientCandidate { final with views := after } disp key) ∧
     (∀ i key display nm, (i, key, display) ∈ writes →
       DenotesName final key nm → nm ∈ Model.fixedNames →
-      QuotientCandidate { final with views := after } key key) := by
+      QuotientCandidate { final with views := after } key key) ∧
+    ReplayNonfixedRoutes { final with views := before } { final with views := after } := by
   induction steps with
-  | nil => exact ⟨fun _ _ h => .inl h, fun _ _ _ _ _ h => h, by simp⟩
+  | nil => exact ⟨fun _ _ h => .inl h, fun _ _ _ _ _ h => h, by simp, fun _ _ h _ => .inl h⟩
   | @cons i key display rest before middle after ev changed displayAt wrote tail ih =>
     have current : middle.current = before.current :=
       congrArg (fun (fields : _ × Option U32 × _ × _) => fields.2.1) (register_view_fields wrote).1
@@ -1137,12 +1138,12 @@ private theorem ArtifactRegistrationTrace.fixed_frame
     have readDisplay : dir.display.val[i.val]? = some display :=
       List.getElem?_eq_some_iff.mpr ⟨displayBound, displayRead.symm⟩
     obtain ⟨keyNm, dispNm, namedKey, namedDisplay, placement, nonanon, agree⟩ := fixed i.val key display readKey readDisplay
-    obtain ⟨oldRoutes, keepTail, addTail⟩ := ih (current.trans active)
+    obtain ⟨oldRoutes, keepTail, addTail, localTail⟩ := ih (current.trans active)
       (fun i k d mem => layout i k d (List.mem_cons_of_mem _ mem))
     obtain ⟨added, kept⟩ := register_fixed_quotient_candidates
       (s := { final with views := before, env := ev }) (out := { final with views := middle })
       active wrote rfl
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro actual disp outRoute
       rcases oldRoutes actual disp outRoute with route | written
       · rw [register_copy_lookup active wrote actual] at route
@@ -1168,6 +1169,18 @@ private theorem ArtifactRegistrationTrace.fixed_frame
         have equal := agree (.inl (nameEq.symm ▸ fixedName))
         exact keepTail key key nm named fixedName (by simpa only [← equal] using added)
       · exact addTail j h disp nm inTail named fixedName
+    · intro disp h read different
+      rcases localTail disp h read different with prior | nonfixed
+      · change lookupModU32 middle.«local» disp = .ok (some h) at prior
+        rw [(register_local_lookup active wrote).2.2 disp] at prior
+        by_cases hit : changed ∧ disp = display
+        · rw [ite_eq_left hit] at prior
+          have same := Option.some.inj (Result.ok_injective prior)
+          obtain ⟨_, rfl⟩ := hit
+          subst h
+          exact .inr ⟨dispNm, namedDisplay, fun fixed => different (agree (.inr fixed))⟩
+        · exact .inl (by rwa [ite_eq_right hit] at prior)
+      · exact .inr nonfixed
 
 private theorem PayloadBlocksRead.registration_directory_indices
     {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
@@ -1226,7 +1239,8 @@ private theorem replay_fixed_registration_frame
     (∀ disp key nm, DenotesName replayed disp nm → nm ∈ Model.fixedNames →
       QuotientCandidate call.afterTerms disp key → QuotientCandidate replayed disp key) ∧
     (∀ key ∈ rows.declarations.val, ∀ nm, DenotesName replayed key nm → nm ∈ Model.fixedNames →
-      QuotientCandidate replayed key key) := by
+      QuotientCandidate replayed key key) ∧
+    ReplayNonfixedRoutes { replayed with views := call.afterTerms.views } replayed := by
   obtain ⟨blocks, payload, order⟩ := call.payload_order
   obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
   have count := congrArg List.length order
@@ -1242,8 +1256,8 @@ private theorem replay_fixed_registration_frame
     have jEq : i.val = j := by
       simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.zero_add] using offsets j i key disp atWrite
     rw [jEq, ← keysAt, List.getElem?_map, atWrite, Option.map_some]
-  obtain ⟨routes, existing, fresh⟩ := ArtifactRegistrationTrace.fixed_frame (final := replayed) trace active layout fixed
-  refine ⟨routes, existing, ?_⟩
+  obtain ⟨routes, existing, fresh, localRoutes⟩ := ArtifactRegistrationTrace.fixed_frame (final := replayed) trace active layout fixed
+  refine ⟨routes, existing, ?_, localRoutes⟩
   intro key found nm named fixedName
   rw [← keysAt] at found
   obtain ⟨⟨idx, actual, display⟩, mem, rfl⟩ := List.mem_map.mp found
@@ -1265,7 +1279,8 @@ private theorem import_replay_fixed_routes_and_eq
     (rep : RepM opened k g ctr) (openInv : OpenImportInv k₀ k M)
     (growth : ArenasExtend opened replayed) (root : replayed.root = opened.root)
     (origins : ∀ key d, after key = some d → g.rows key = some d ∨ key ∈ rows.declarations.val)
-    (fixed : DirectoryDisplays replayed call.directory rows) :
+    (fixed : DirectoryDisplays replayed call.directory rows)
+    (directoryRoutes : ReplayNonfixedRoutes opened { replayed with views := call.afterTerms.views }) :
     (∀ disp actual nm, lookupModU32 replayed.views.copy_of actual = .ok (some disp) →
       actual ≠ disp → DenotesName replayed disp nm → nm ∈ fixedSupportNames → False) ∧
     (replayed.root = true → ∀ disp key, DenotesName replayed disp `Eq →
@@ -1273,7 +1288,7 @@ private theorem import_replay_fixed_routes_and_eq
       (key = disp ∨ lookupModU32 replayed.views.copy_of key = .ok (some disp)) →
       QuotientCandidate replayed disp key) ∧
     ReplayCopySource replayed opened.views replayed.views rows.declarations.val ∧
-    ReplayFixedCandidates opened replayed rows.declarations.val := by
+    ReplayFixedCandidates opened replayed rows.declarations.val ∧ ReplayNonfixedRoutes opened replayed := by
   have view : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
     rw [openInv.2.2.2.2.2.2.2]
   obtain ⟨ordinal, _, openedCurrent, _⟩ := rep.views.viewMatch.2.2.1 _ view
@@ -1283,7 +1298,7 @@ private theorem import_replay_fixed_routes_and_eq
   have prefixViews := import_replay_prefix_view_frame rep call
   have prefixCopyOf := congrArg (·.copy_of) prefixViews
   have prefixCopies := congrArg (·.copies) prefixViews
-  obtain ⟨old, keep, fresh⟩ :=
+  obtain ⟨old, keep, fresh, localRoutes⟩ :=
     replay_fixed_registration_frame call rep.packed.envRows current fixed
   have source : ReplayCopySource replayed opened.views replayed.views rows.declarations.val := by
     intro actual disp route
@@ -1304,7 +1319,12 @@ private theorem import_replay_fixed_routes_and_eq
     rw [prefixCopies]
     exact prior
   have eqFixed : `Eq ∈ Model.fixedNames := by decide
-  refine ⟨import_replay_no_fixed_copy rep.views openInv growth oldRoute, ?_, source, candidates⟩
+  have routes : ReplayNonfixedRoutes opened replayed := by
+    intro disp key read distinct
+    rcases localRoutes disp key read distinct with earlier | outside
+    · exact directoryRoutes disp key earlier distinct
+    · exact .inr outside
+  refine ⟨import_replay_no_fixed_copy rep.views openInv growth oldRoute, ?_, source, candidates, routes⟩
   apply import_replay_root_eq_candidates rep.views rep.packed.envRows root growth origins
   · intro disp key named candidate
     exact candidates.kept disp key `Eq named eqFixed candidate
@@ -1992,7 +2012,8 @@ private theorem import_replay_close_views
     (∀ key id, parse.views.Input.declaration_identity opened key = .ok (some id) →
       parse.views.Input.declaration_identity replayed key = .ok (some id)) ∧
     (∀ key, Declared opened key → Declared replayed key) ∧
-    (∀ nm, Spelled opened.env nm → Spelled replayed.env nm) := by
+    (∀ nm, Spelled opened.env nm → Spelled replayed.env nm) ∧
+    (∀ ord, replayed.views.current = some ord → replayed.views.includes ord ord = .ok true) := by
   let k' : Model.KM := { k with entries := k.entries ++ installed }
   obtain ⟨effective, forward, backward⟩ :=
     import_replay_effective_rows inv rep growth realized coverage kept origins
@@ -2040,7 +2061,7 @@ private theorem import_replay_close_views
       ordered (fun _ => (Model.flatMap_wireRows_perm installed).mem_iff) freshRow lookup
       (fun e member => (realized.2.2.2.2.2.2.2.1 e member).2.1) newRead newSize
   have prefixViews := import_replay_prefix_view_frame rep call
-  obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 _ view
+  obtain ⟨ordinal, index, active, native, mapped, includes, _⟩ := rep.views.viewMatch.2.2.1 _ view
   have atPayload : call.afterTerms.views.current = some ordinal := by rw [prefixViews]; exact active
   obtain ⟨registeredCurrent, _, names, parents, identities, base, ordinals, _, _, copyFlat⟩ :=
     registered_block_columns registered atPayload
@@ -2156,6 +2177,12 @@ private theorem import_replay_close_views
     unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
     rw [stillVisible, bind_ok]
     simpa only [↓reduceIte, bind_ok] using (env_get_rows packed.envRows key raw).mpr (kept key raw old)
+  have includesSelf ord (current : replayed.views.current = some ord) :
+      replayed.views.includes ord ord = .ok true := by
+    have same := Option.some.inj (current.symm.trans (currentEq.trans active))
+    subst ord
+    rw [includeFrame]
+    exact (includes ordinal).mpr ⟨index, mapped, native.symm ▸ (List.mem_cons_self ..)⟩
   refine ⟨{
     rootEq := rootKept.trans rep.views.rootEq
     ownersMatch := owners
@@ -2316,14 +2343,14 @@ private theorem import_replay_close_views
       intro c disp read
       rcases copySource c disp read with before | ⟨_, different, _⟩
       · exact rep.views.copyRoutesDistinct.1 c disp before
-      · exact different }, oldIdentity, oldDeclared, spellings⟩
+      · exact different }, oldIdentity, oldDeclared, spellings, includesSelf⟩
 
 private theorem replay_term_const {s : parse.Input} {root key : U32} {tm : Model.Term}
     (denotes : DenotesTerm s root tm) (reach : ConstReach (termCell s.t.scope) root key) :
     ∃ nm ∈ tm.mentions, DenotesName s key nm := by
   induction reach generalizing tm with
   | here atCell found =>
-    cases denotes <;> simp_all only [Option.some.injEq, nodeConsts,       List.not_mem_nil, Model.Term.mentions, List.mem_cons]
+    cases denotes <;> simp_all only [Option.some.injEq, nodeConsts, List.not_mem_nil, Model.Term.mentions, List.mem_cons]
     all_goals aesop
   | @child u c n node atCell child next ih =>
     cases denotes <;> rename_i cell <;>
@@ -2506,7 +2533,6 @@ private theorem replay_decls_closed
     obtain ⟨nm, mentions, atKey⟩ := replay_term_const rootAt reach
     obtain ⟨ref, inTerm, rfl⟩ := section_term_ref mentions
     have inRow := refs ref inTerm
-    have named := atKey
     have flat : σ.flatRows[i]'within ∈ σ.flatRows := List.getElem_mem within
     obtain ⟨model, present, keyName⟩ := resolvesRef ref (List.mem_flatMap.mpr ⟨_, flat, inRow⟩)
     obtain ⟨actual, d', atActual, relation⟩ := view.effectiveForward (Model.maskRow k.masked model)
@@ -2516,7 +2542,7 @@ private theorem replay_decls_closed
       split <;> exact keyName
     have sameName : DenotesName replayed actual (ref.inst ν (Model.depRowOf k σ)) :=
       preserves ▸ (packed.envRows.names actual d' atActual ▸ relation.name)
-    have keyEq := DenotesName.inj packed.keys.keys sameName named
+    have keyEq := DenotesName.inj packed.keys.keys sameName atKey
     exact ⟨d', (packed.envRows.map key).trans (congrArg Result.ok (keyEq ▸ atActual))⟩
   · intro h d lookup root inRoots e n below cell nm member
     rcases locate h d lookup with old | ⟨i, within, denotes⟩
@@ -2528,6 +2554,49 @@ private theorem replay_decls_closed
     · exact spellings nm (oldClosed.str h d old root inRoots e str below cell nm member)
     obtain ⟨_, rootAt, _, _, string⟩ := replay_decl_root denotes inRoots
     exact (literalNames _ (installedAt i within)).2 (string (replay_term_str rootAt below cell)) nm member
+
+private theorem replay_string_package_admitted
+    {opened replayed : parse.Input} {k₀ k : Model.KM} {M : Model.ModuleArg}
+    {before after : U32 → Option env.Decl} {ordinal : U32}
+    (inv : OpenImportInv k₀ k M) (views : RepViews opened k before)
+    (growth : ArenasExtend opened replayed) (table : EnvRows replayed.env after)
+    (literalCache : ReplayLiteralCache replayed)
+    (selected : EnterViewProof.SelectedCopyRoutes opened)
+    (routes : ReplayNonfixedRoutes opened replayed) (localFlat : replayed.views.«local».flat = none)
+    (current : replayed.views.current = some ordinal)
+    (self : replayed.views.includes ordinal ordinal = .ok true)
+    (checked : replayed.string_package = true) : StringPackageAdmitted replayed := by
+  have supported : ∀ nm ∈ Model.strLitNames, nm ∈ fixedSupportNames := by decide
+  have fixedName : ∀ nm ∈ Model.strLitNames, nm ∈ Model.fixedNames := by decide
+  intro nm member
+  obtain ⟨text, key, raw, fixed, cell, lookup, row, safe, total, denotes, visible⟩ :=
+    literalCache checked nm member
+  refine ⟨text, key, raw, fixed, cell, ?_, row, safe, total, denotes⟩
+  have present := Result.ok_injective ((table.map key).symm.trans row)
+  rw [spelling_rows table lookup]
+  have totalLookup : ∃ found, lookupModU32 replayed.views.«local» key = .ok found := by
+    unfold lookupModU32 storage.Map.get
+    simp only [localFlat, core.option.Option.is_none, Option.isNone, ↓reduceIte]
+    rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) U32.Insts.CoreHashHash lawfulEq_u32 _ key, bind_ok]
+    cases ((replayed.views.«local».«local».contents.entries.find?
+      (fun p => decide (id p.1 = key))).map Prod.snd) <;> exact ⟨_, rfl⟩
+  obtain ⟨found, read⟩ := totalLookup
+  have route : parse.views.Input.visible_constant replayed key = .ok key := by
+    cases found with
+    | none => exact visible_constant_reads_local localFlat read
+    | some actual =>
+      have same : actual = key := by
+        by_contra distinct
+        rcases routes key actual read distinct with old | ⟨other, named, nonfixed⟩
+        · have copied := selected key actual old distinct
+          obtain ⟨_, _, _, original, _, displayed, _⟩ := views.displayRouting.1 actual key copied
+          have sameName := DenotesName.functional (displayed.mono growth) denotes
+          exact import_replay_no_fixed_copy views inv (ArenasExtend.refl opened) (fun _ _ _ _ _ h => h)
+            key actual original copied distinct displayed (sameName.symm ▸ supported nm member)
+        · exact nonfixed ((DenotesName.functional named denotes).symm ▸ fixedName nm member)
+      subst actual
+      exact visible_constant_reads_local localFlat read
+  simp [spellingWithRows, route, present, visible ordinal current self, bind_ok, core.bool.Bool.then_some]
 
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
@@ -2550,7 +2619,11 @@ private theorem import_replay_close_backing
     (spellings : ∀ nm, Spelled opened.env nm → Spelled replayed.env nm)
     (progress : ContextProgress replayed opened)
     (keepString : opened.string_package = true → replayed.string_package = true)
-    (literalCache : replayed.string_package = true → ∀ nm ∈ strLitNames, Spelled replayed.env nm)
+    (literalCache : ReplayLiteralCache replayed)
+    (selectedRoutes : EnterViewProof.SelectedCopyRoutes opened) (localRoutes : ReplayNonfixedRoutes opened replayed)
+    (localFlat : replayed.views.«local».flat = none)
+    {ordinal : U32} (current : replayed.views.current = some ordinal)
+    (self : replayed.views.includes ordinal ordinal = .ok true)
     (idle : replayed.jobs.val = []) (complete : replayed.clique = none) :
     RepCaches replayed { g with rows := after } := by
   have keptRows : RowsKept opened.env replayed.env := by
@@ -2643,8 +2716,9 @@ private theorem import_replay_close_backing
         simp only [DepClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
         simp only [DepClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
         exact closed.mono_declared fun _ h => h
-    literals := ⟨literalCache, literalMemo⟩
-    stringPackageSafe := ⟨?stringPackageSafe, stringMemo⟩
+    literals := ⟨literalCache.spelled packed.keys.keys.tables, literalMemo⟩
+    stringPackageSafe := ⟨replay_string_package_admitted inv rep.views growth packed.envRows
+      literalCache selectedRoutes localRoutes localFlat current self, stringMemo⟩
     declsClosed := declsClosed
     fingerprints := by
       have fingerprints : replayed.fingerprints = opened.fingerprints := congrArg (·.2.2.1) data
@@ -2654,7 +2728,7 @@ private theorem import_replay_close_backing
           rep.packed.terms.phys.store.terms.store packed.terms.phys.store.terms.store
           rep.packed.terms.phys.levels.mem packed.terms.phys.levels.mem
           rep.packed.keys.keys.tables.2.1 packed.keys.keys.tables.2.1 identity) }
-  all_goals sorry
+  case cached => sorry
 
 private theorem import_accepted_commit_storage
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
@@ -2755,7 +2829,7 @@ theorem import_realizes
   obtain ⟨openedModel, openedGhost, openedCtr, _, growOpen, openOk, _⟩ :=
     open_module_artifact_checked hrep hinv hmod imports.1 counter run.openLegal run.openModule
   obtain ⟨_, _, _, _, _, _, openedInv,
-    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _⟩, validMask, openedRep⟩ :=
+    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _⟩, validMask, openedRep, selectedRoutes⟩ :=
       openOk run.checkpoint rfl
   obtain ⟨header, parsed, matchingName, matchingToolchain, tag, direct⟩ :=
     import_manifest_at_payload hmod imports.2 run.initReader run.manifest
@@ -2766,7 +2840,7 @@ theorem import_realizes
     import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
-    levelBounds, canonical, call, fixedDisplays, replayLiterals⟩ :=
+    levelBounds, canonical, call, fixedDisplays, directoryRoutes, replayLiterals⟩ :=
     import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.nameEq hmod.toolchainEq
       encoded manifest provEq replaySource
   have refsFlushed : Model.RefsInstalled k.flushed M σ := by
@@ -2847,16 +2921,16 @@ theorem import_realizes
       from headMark)).2.1.symm.trans (openedRep.marks.constant innerMark headMark).2.1
   obtain ⟨partialShape, live, blockMeta⟩ :=
     import_replay_env_invariants call openedInv openedRep growReplay packed kept coverage origins safe
-  obtain ⟨fixedRoutes, eqCandidates, copySource, candidates⟩ :=
-    import_replay_fixed_routes_and_eq call openedRep openedInv growReplay root origins fixedDisplays
+  obtain ⟨fixedRoutes, eqCandidates, copySource, candidates, localRoutes⟩ :=
+    import_replay_fixed_routes_and_eq call openedRep openedInv growReplay root origins fixedDisplays directoryRoutes
   have quotientNames r (member : r ∈ installed.flatMap Model.MEntry.wireRows) :=
     canonical r (sameWireRows ▸ member)
-  obtain ⟨views, oldIdentity, oldDeclared, oldSpellings⟩ := import_replay_close_views call openedInv openedRep
+  obtain ⟨views, oldIdentity, oldDeclared, oldSpellings, self⟩ := import_replay_close_views call openedInv openedRep
     growReplay packed installedOpen coverage copySource candidates quotientNames root kept origins installedNoCopy
   have declarations := replay_decls_closed openedInv openedRep growReplay packed views
     installedOpen coverage (sameWireRows.symm ▸ replayLiterals) kept origins partialShape blockMeta oldSpellings
   have caches := import_replay_close_backing call openedInv openedRep growReplay packed live
-    declarations views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString literalCache idle noClique
+    declarations views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString literalCache selectedRoutes localRoutes localFlat current (self ordinal current) idle noClique
   let kClosed : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ installed
     marks := importMark k .modOuter :: k.marks }
