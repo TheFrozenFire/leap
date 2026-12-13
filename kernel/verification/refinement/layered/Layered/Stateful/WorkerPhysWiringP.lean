@@ -308,21 +308,18 @@ theorem workerReadBack_physP {own : Option InputId} {rows : U32 → Option env.D
 
 /-! ### 3. Pure error-shaping helpers inside `check.check_typed` -/
 
-private theorem structured_noStorage {exc : error.KernelException} {msg : Str}
-    {err : error_ast.Error error.Diagnostic}
-    (h : error.ErrorDiagnostic.structured
-      (core.convert.IntoFrom alloc.string.String.Insts.CoreConvertFromShared0Str) exc msg = .ok err) :
+private theorem structured_noStorage {α : Type} {format : core.convert.Into α String}
+    {exc : error.KernelException} {msg : α} {err : error_ast.Error error.Diagnostic}
+    (h : error.ErrorDiagnostic.structured format exc msg = .ok err) :
     ErrorNoStorage err := by
   unfold error.ErrorDiagnostic.structured error.ErrorDiagnostic.with_presentation error.Diagnostic.new at h
   unwind h
   cases Result.ok_injective h
   rfl
 
-private theorem typeExpected_or_noStorage {en : nbe.Engine}
-    {err err' : error_ast.Error error.Diagnostic} {expr : U32} {msg : Str}
-    (h : nbe.Engine.type_expected
-      (core.convert.IntoFrom alloc.string.String.Insts.CoreConvertFromShared0Str) en err expr msg =
-      .ok err') :
+private theorem typeExpected_or_noStorage {α : Type} {format : core.convert.Into α String}
+    {en : nbe.Engine} {err err' : error_ast.Error error.Diagnostic} {expr : U32} {msg : α}
+    (h : nbe.Engine.type_expected format en err expr msg = .ok err') :
     err' = err ∨ ErrorNoStorage err' := by
   unfold nbe.Engine.type_expected at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -342,6 +339,106 @@ private theorem error_ok_of_noStorage {names : verified_arena.Arena (alloc.sync.
       (TermStringsUtf8 t → ∀ storage, errorStorage err = some storage →
         TermStringsUtf8 storage.terms) :=
   ⟨fun _ hs => (by rw [hno] at hs; cases hs), fun _ _ hs => (by rw [hno] at hs; cases hs)⟩
+
+private theorem workerLevelOfSort_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    {q rest : Cursor pureSignature}
+    (wf : EvalTransferWF en) (phys : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.level_of_sort en v).eval
+      (Twin.Body.Kernel.nbe.Engine.level_of_sort en v).entry q = .ok ((r, en'), rest)) :
+    WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
+  rw [Twin.Body.Kernel.nbe.Engine.level_of_sort.eq_body] at run
+  obtain ⟨⟨raw, middle⟩, afterSort, sortRun, verdictRun⟩ := body_bind_ok run
+  have sortPost : WorkerVerdictPost rows en middle ∧
+      AllReplies (LegalReply pureClosures own) afterSort := by
+    rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at sortRun
+    obtain ⟨calls, actual, sortRun⟩ := Body.mutual_local_run _ sortRun
+    change (Twin.Body.Kernel.nbe.Engine.sort_level.member (en, v)).evalWith calls _ q =
+      .ok ((raw, middle), afterSort) at sortRun
+    unfold Twin.Body.Kernel.nbe.Engine.sort_level.member at sortRun
+    obtain ⟨⟨reduced, reducedEngine⟩, afterWhnf, whnfStep, sortRun⟩ := bind_call_ok sortRun
+    have whnfRun : (Twin.Body.Kernel.nbe.Engine.whnf en v).eval
+        (Twin.Body.Kernel.nbe.Engine.whnf en v).entry q = .ok ((reduced, reducedEngine), afterWhnf) := by
+      rw [Twin.Body.Kernel.nbe.Engine.whnf.eq_body]
+      exact actual (26 : Fin 147) (en, v) q (reduced, reducedEngine) afterWhnf whnfStep
+    obtain ⟨used, cut⟩ := body_prefix _ _ whnfRun
+    have whnfLegal : AllReplies (LegalReply pureClosures own) used :=
+      fun reply found => legal reply (cut.symm ▸ List.mem_append_left afterWhnf found)
+    have afterLegal := allReplies_suffix (cut ▸ legal)
+    obtain ⟨frame, sameTerms⟩ := engine_whnf_worker_phys_runP (rows := rows) wf phys whnfLegal
+      (body_truncate _ (cut ▸ whnfRun))
+    have reducedPost : WorkerVerdictPost rows en reducedEngine := ⟨frame, congrArg (·.scope.strs) sameTerms⟩
+    cases reduced with
+    | Err error =>
+      obtain ⟨finish, cursor⟩ := MBody.evalWith_lift_ok sortRun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      exact ⟨reducedPost, cursor.symm ▸ afterLegal⟩
+    | Ok value =>
+      obtain ⟨finish, cursor⟩ := MBody.evalWith_lift_ok sortRun
+      have tailLegal := cursor.symm ▸ afterLegal
+      obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+      obtain ⟨observed, _, finish⟩ := bind_eq_ok finish
+      cases observed <;> first
+      | (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+         exact ⟨reducedPost, tailLegal⟩)
+      | (obtain ⟨⟨_, _⟩, failed, finish⟩ := bind_eq_ok finish
+         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+         have failedPost := fail_str_workerPost (rows := rows) frame.2.2.1 frame.1.1 failed
+         exact ⟨reducedPost.trans' failedPost.1, tailLegal⟩)
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body]
+    at verdictRun
+  exact composeVerdict sortPost.1 sortPost.2 verdictRun
+
+namespace EvalPollSim
+
+/-- Returning sort inference preserves the checker frame and bounds any attached diagnostic. -/
+theorem checker_infer_sort_phys_run : CheckerInferSortPhysRunSpec := by
+  intro rows own used ck ck' e check1 res wf phys bounded legal run
+  rw [Twin.Body.Kernel.check.Checker.infer_sort.eq_body] at run
+  obtain ⟨⟨inferred, mid⟩, _, inferRun, run⟩ := body_bind_ok run
+  obtain ⟨⟨inferPost, inferError⟩, legal⟩ :=
+    workerInferTerm_physP (rows := rows) wf phys bounded legal inferRun
+  cases inferred with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact ⟨inferPost.1.1, fun names error same => (inferError (EngineNamesOK.toWorker names) error same).1⟩
+  | Ok val =>
+    obtain ⟨⟨sorted, afterSort⟩, _, sortRun, run⟩ := body_bind_ok run
+    obtain ⟨⟨sortPost, sortError⟩, legal⟩ :=
+      workerLevelOfSort_physP (rows := rows) inferPost.1.2.2.1 inferPost.1.1.1 legal sortRun
+    have beforeExport := inferPost.trans' sortPost
+    obtain ⟨mapped, mapAt, run⟩ := body_bind_lift_ok run
+    cases mapped with
+    | Err err =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      refine ⟨beforeExport.1.1, ?_⟩
+      intro names error equal
+      cases equal
+      unfold core.result.Result.map_err at mapAt
+      cases sorted with
+      | Ok _ => cases Result.ok_injective mapAt
+      | Err original =>
+        obtain ⟨_, diagnosed, mapAt⟩ := bind_eq_ok mapAt
+        cases Result.ok_injective mapAt
+        change check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+          (afterSort, e) original = .ok err at diagnosed
+        unfold check.Checker.infer_sort.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+          at diagnosed
+        iterate 4 obtain ⟨_, _, diagnosed⟩ := bind_eq_ok diagnosed
+        rcases typeExpected_or_noStorage diagnosed with rfl | noStorage
+        · exact (sortError (inferPost.1.2.1 (EngineNamesOK.toWorker names)) _ rfl).1
+        · exact (error_ok_of_noStorage (t := afterSort.t) noStorage).1
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, _, exportRun, run⟩ := body_bind_ok run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      obtain ⟨exportPost, _, _⟩ := workerExportLevel_physP (rows := rows)
+        sortPost.1.2.2.1 sortPost.1.1.1 legal exportRun
+      exact ⟨(beforeExport.trans' exportPost).1.1, fun _ _ impossible => by cases impossible⟩
+
+end EvalPollSim
+
 
 /-! ### 4. Full `check.check_typed` physical run frame -/
 
