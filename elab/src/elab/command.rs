@@ -1662,6 +1662,9 @@ impl<C: Core> Elab<C> {
             let mut fields = Syntax::node(self.k.null, block);
             fields.1 = self.get_ref().synth_info();
             let fields = fields.to_stx();
+            // The constructions' entries (their `sizeOf_spec` and `injEq` simp theorems) are in force for the computed
+            // fields' definitions, as `mkSizeOfInstances` adds them before `applyComputedFields`.
+            self.publish_pending_entries();
             self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields)?;
         }
         let mut projections = Vec::with_capacity(structures.len());

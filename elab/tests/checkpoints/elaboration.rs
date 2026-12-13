@@ -668,3 +668,10 @@ fn lean_code_recursive_definition_equations() {
     let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
     assert_eq!(messages, include_str!("../fixtures/lean_code_recursive_eqns.messages"));
 }
+
+/// A computed field of a nested inductive whose value folds the field over an `Array` of the inductive (Metalean's
+/// `FExpr.data`) is defined as stock defines it.
+#[test]
+fn computed_field_folds_over_a_nested_array() {
+    check_project(&[("CompPoly", include_str!("../fixtures/computed_field_nested_array.lean"))]);
+}
