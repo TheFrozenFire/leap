@@ -18,7 +18,8 @@ theorem module_supplier {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : N
   have levelMap : LevelMapBaseOK s.t := fun fm hit => (p.levelMapFlat.flatOK fm hit).1
   exact ⟨⟨h.notFailed,
     ⟨p.terms.phys, p.termNames, p.envRows, p.keys.keys, p.envNames, p.envHandles, p.quotValid,
-      p.unleased, p.compactNone, levelMap, p.hintsOK, p.depsTail⟩,
+      p.unleased, p.compactNone, levelMap, p.hintsOK, p.depsTail,
+      (fun fm hit => (p.nameMapFlat.flatOK fm hit).1), (fun fm hit => (p.declsFlat.flatOK fm hit).1), h.views.localFlatNone, fun _ _ => h.views.viewsBases.2⟩,
     h.partialShape, h.live, h.marks.journaled, h.caches, h.jobs⟩,
     SafeRowsFor.of_rows h.views.effectiveForward h.views.effectiveBackward (Model.KM.inv_effectiveRows_safe_eq inv)⟩
 
@@ -1127,8 +1128,7 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.Whnf e) n) hb hq).2
-  have post := query_simP entry rows hinv.base rfl legal hb
+  have post := query_simP entry rows hinv.base hq hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep (query_body_root_view hb) post
   cases rq with
   | Ok ans =>
@@ -1180,8 +1180,7 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.Infer e) n) hb hq).2
-  have post := query_simP entry rows hinv.base rfl legal hb
+  have post := query_simP entry rows hinv.base hq hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep (query_body_root_view hb) post
   cases rq with
   | Ok ans =>
@@ -1233,8 +1232,7 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.DefEq a b) n) hb hq).2
-  have post := query_simP entry rows hinv.base rfl legal hb
+  have post := query_simP entry rows hinv.base hq hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep (query_body_root_view hb) post
   cases rq with
   | Ok ans =>
