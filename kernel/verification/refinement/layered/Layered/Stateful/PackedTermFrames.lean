@@ -3,6 +3,7 @@ import Layered.Stateful.CallFrames
 import Layered.Check.ModuleTermReads
 import Layered.Check.EnvInsert
 import Layered.Terms.Hints
+import Layered.Session.Declare
 
 /-! Term growth and node construction preserve the common storage facts and the packed frame. -/
 
