@@ -1857,7 +1857,7 @@ theorem check_typed_soundP
     hEnvS hNodes hLevels dTyBound dValBound hderEn
   exact WorkerSoundP.worker_declDerivesCert_sound hrep.phys.terms hrep.phys.keys hrep.live.table
     hrep.caches.declsClosed hrep.jobs hsafe.sound (hsafe.prefix idx) (hsafe.cone idx e)
-    hinv hj hidx he henE hderS
+    hinv hj hidx he henE hderS (@Layered.Stateful.Native.nativeMatch_verifiedClosed)
 
 /-- frame §4, plan §4 row 5: A legal declaration-checking run gives the model checks for an accepted declaration. -/
 theorem check_declaration_soundP
@@ -1976,7 +1976,7 @@ theorem check_declaration_soundP
     hNodesExt hLevelsExt dTyBoundS dValBoundS hcertT
   exact WorkerSoundP.worker_declDerivesCert_sound src hrep.phys.keys hrep.live.table
     hrep.caches.declsClosed hrep.jobs hsafe.sound (hsafe.prefix idx) (hsafe.cone idx e)
-    hinv hj hidx he hsnapE hcertS
+    hinv hj hidx he hsnapE hcertS (@Layered.Stateful.Native.nativeMatch_verifiedClosed)
 
 /-- rep §4, plan §4 row 5: A legal run of a queued check job establishes its model checks. -/
 theorem check_job_soundP

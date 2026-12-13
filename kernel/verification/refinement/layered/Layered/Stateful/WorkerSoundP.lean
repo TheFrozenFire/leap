@@ -1171,7 +1171,32 @@ theorem worker_declDerivesCert_sound
     (he : k.entries[idx]? = some e)
     (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hcert : DeclDerivesCert (staticWorld s.t ev job.context job.context.known)
-      job.decl job.value job.theorem) :
+      job.decl job.value job.theorem)
+    (hNatMatch : ∀ {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
+      {S_drop : U32 → Bool} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
+      {P : Peano L.E} {Bl : Option (Bools L.E)} {op : native.Op} {hOp : Expr L.ζ 0 0},
+      NativeMatch t ev ctx n → VerifyPhysOK t ev ctx ctx.known →
+      nbe.Known.new ev ctx = .ok ctx.known →
+      L.ps = [] → L.unsafe_ = false → L.partial_ = false →
+      WorldSubClosed (maskWorld (natFreeWorld t ev ctx.known) S_drop) (natFreeWorld t ev ctx.known) S_drop →
+      KnownClean (natFreeWorld t ev ctx.known) S_drop → S_drop n = false →
+      WorldAgreesC (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K (withTerms L t) →
+      opOfSpelling ev n op → CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K n →
+      (∀ d, (maskWorld (natFreeWorld t ev ctx.known) S_drop).decl n = some d → d.Safe) →
+      DenotesHead L n 0 hOp →
+      (∀ na ze su, ctx.known.nat = some na → ctx.known.nat_zero = some ze → ctx.known.nat_succ = some su →
+        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K na ∧
+        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K ze ∧
+        CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K su ∧
+        DenotesHead L na 0 P.nat ∧ DenotesHead L ze 0 P.zero ∧ DenotesHead L su 0 P.succ ∧
+        ∀ j, litN L.E L.B j = some (P.lit j)) →
+      (∀ b ff tt, native.boolean ev ctx.known = .ok (some (b, ff, tt)) →
+        ∃ B, Bl = some B ∧
+          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K b ∧
+          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K ff ∧
+          CFootprint (maskWorld (natFreeWorld t ev ctx.known) S_drop) g K tt ∧
+          DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt) →
+      VerifiedClosed L.E P Bl op hOp) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   have hjLt : j < s.jobs.val.length := by
     cases h : s.jobs.val[j]? with
@@ -1642,7 +1667,7 @@ theorem worker_declDerivesCert_sound
       subst rc
       obtain ⟨hOp, hden, _⟩ := head (ℓ := 0) List.nil (by simp [declInfo, harity])
       have atHead : DenotesHead N cname 0 hOp := ⟨occ, coord, resC, coC, hden⟩
-      refine ⟨hOp, hden, nativeMatch_verifiedClosed (S_drop := S_drop) (L := N) (P := Pe) (Bl := Bl)
+      refine ⟨hOp, hden, hNatMatch (S_drop := S_drop) (L := N) (P := Pe) (Bl := Bl)
         authC.2 vf hKnownNew rfl rfl rfl hsubW hcleanW hSdropC hAgreeMasked
         (staticWorld_natOp_to_opOfSpelling hkeysS hsnapE.2.1 hsnapE.2.2 opReadC)
         (.ofKey hKeepC) ?_ atHead ?_ ?_⟩
