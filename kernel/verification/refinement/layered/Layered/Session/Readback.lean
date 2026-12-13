@@ -265,16 +265,16 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
           · have h1 : xs.length ≤ j := by omega
             rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none h1]
         obtain ⟨hinv5, ho5, hX5, hsc5, hxL5⟩ := hinv.level_stepIn (fun _ => nativeAuthorizedFrame) ho hls5
-        have hq5 : ReadbackPostIn A rows G Δ en { en with t := t' } G := ReadbackPostIn.of_levels nativeAuthorizedFrame hinv ho hls5
+        have hq5 : ReadbackPostIn A rows G Δ en { en with t := t' } G := ReadbackPostIn.of_levels hinv ho hls5
         obtain ⟨hxN6, hxL6, hok6, hlw6, hinst6, hraw6⟩ :=
           instantiate_levels_ok ho5.store ho5.levels (vals := us)
             (by
               have h' : ((⟨(back im).slice⟩ : alloc.vec.Vec U32) : List U32) = xs := hs6
               simpa [alloc.vec.Vec.deref, h'] using hxs) ho5.inst hins
-        have hq6 := ReadbackPostIn.of_write nativeAuthorizedFrame (en := { en with t := t' }) hinv5 ho5
+        have hq6 := ReadbackPostIn.of_write (en := { en with t := t' }) hinv5 ho5
           (PrivGrow.of_growth (terms_instantiate_levels_growth hins) ho5.store ho5.levels hok6 hlw6 hinst6
             (terms_instantiate_levels_base_len hins))
-          fun hA => instantiate_levels_mapKeep hA hins
+          fun hA => instantiate_levels_mapKeep hins
         obtain ⟨te, hte⟩ := ho.decodes he1
         obtain ⟨raw', hraw'⟩ := hraw6 te (by simpa [hsc5] using hte)
         exact ⟨G, hq5.trans hq6, raw', hraw'.1⟩
@@ -283,7 +283,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     obtain ⟨hso, hok', hx, hr⟩ := terms_subst_many_ok hq3.outer.store hte hargs hsm
     have hu : t.u = e3.t.u := by rw [hso]
     have hsg := terms_subst_many_growth hq3.outer.store hte hargs hsm
-    have hq4 := ReadbackPostIn.of_write nativeAuthorizedFrame hq3.inv hq3.outer
+    have hq4 := ReadbackPostIn.of_write hq3.inv hq3.outer
       (PrivGrow.of_growth ⟨hsg, by rw [hu]; exact ArenaGrowth.refl _⟩ hq3.outer.store hq3.outer.levels hok'
         (by rw [hu]; exact hq3.outer.levels) (hq3.outer.inst.scope_grow hso hx) (terms_subst_many_base_len hsm))
       fun _ => MapKeep.of_u hu
@@ -345,7 +345,7 @@ theorem diag_loop_frame {Δ : Ctx} (i e1 len : U32) (vars : alloc.vec.Vec U32)
     rcases hc with ⟨r, rfl⟩ | ⟨engine, m, it, v1, G1, rfl, hp1, hv1⟩ | ⟨p, rfl, hp⟩
     · obtain ⟨⟨term1, t1⟩, hnode, hs3⟩ := bind_eq_ok hs3
       cases Result.ok_injective hs3
-      obtain ⟨hpn, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hinv ho (n := .«Sort» 0#u32) rfl
+      obtain ⟨hpn, hlt, -⟩ := ReadbackPostIn.node hinv ho (n := .«Sort» 0#u32) rfl
         (fun _ hv => by cases hv) hnode
       obtain ⟨values1, hpv, h⟩ := bind_eq_ok h
       exact DiagOut.pre hpn (ih _ _ _ _ out h G hpn.inv hpn.outer
@@ -503,7 +503,7 @@ theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
         unfold term.Terms.app at happ
         obtain ⟨rv, hrv⟩ := hp2.outer.decodes (hp2.lt hp1.outer (hout1 val rfl))
         obtain ⟨rv1, hrv1⟩ := hp2.outer.decodes (hout2 val1 rfl)
-        obtain ⟨hp3, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp2.inv hp2.outer (n := .App val val1)
+        obtain ⟨hp3, hlt, -⟩ := ReadbackPostIn.node hp2.inv hp2.outer (n := .App val val1)
           ⟨rv, rv1, rfl, hrv, hrv1⟩ (fun _ hv => by cases hv) happ
         exact ⟨G2, (hp1.trans hp2).trans hp3, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
   | Projection v n i =>
@@ -515,7 +515,7 @@ theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
       obtain ⟨⟨i', t⟩, hnode, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨rv, hrv⟩ := hp1.outer.decodes (hout1 val rfl)
-      obtain ⟨hp2, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .Proj n i val)
+      obtain ⟨hp2, hlt, -⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Proj n i val)
         ⟨rv, rfl, hrv⟩ (fun _ hv => by cases hv) hnode
       exact ⟨G1, hp1.trans hp2, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
 /-- `build_diagnostic` (`diagnostic.rs:184-282`) on a kind whose payload reads at the engine's state. -/
