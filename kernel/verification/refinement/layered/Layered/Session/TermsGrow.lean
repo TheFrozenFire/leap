@@ -308,12 +308,12 @@ theorem termArenaGrowth_backing {t t' : term.Terms} (hg : TermArenaGrowth t t') 
    by rw [hg.scope.freeBounds], by rw [hg.levels.base], hm⟩
 
 /-- `builtins.validate` is a checker run on every verdict. -/
-theorem TermsRun.validate (hArc : ArcGetMutLaw) {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem TermsRun.validate {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (h : builtins.validate t ev ctx d = Result.ok (r, t')) : TermsRun t t' := by
   have hx := builtins_validate_priv_ext hok hlw hinst h
-  have hmk := validate_mapKeep hArc h
+  have hmk := validate_mapKeep h
   exact ⟨hx.1, hx.2.1, hx.2.2.1, hx.nodesExt, hx.levelsExt, hmk,
     termArenaGrowth_backing (validate_growth h) hmk⟩
 
