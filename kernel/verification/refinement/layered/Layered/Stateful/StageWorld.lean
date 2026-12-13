@@ -111,10 +111,12 @@ theorem knownKept_stage {W : World} {g : GenContextC} {decodeName : U32 → Opti
     KnownKept W (keepOfStage W C decodeName heads) := by
   sorry
 
-/-- The reserved families whose formers `stage_world_agrees` excludes as spelling targets: their
-`reservedBuiltins` clauses need constructor support that a stage does not have yet. -/
+/-- The reserved spellings `stage_world_agrees` excludes as head targets. A `Nat` or `Bool` former
+needs constructor support for `reservedBuiltins` that a stage does not have yet; a head spelled as one
+of the four reserved constructors would give a literal or native result support the predecessor world
+lacks. Successful reserved validation rules out the latter. -/
 def reservedSpellings : List Lean.Name :=
-  [`Nat, `Bool]
+  [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false]
 
 /-- **Stage world agreement, expanded formers.** At a host `(P, ν)` of the predecessor cone `C`,
 the stage world with heads `headOf` (primary formers, then the auxiliary formers of the registry)
@@ -124,7 +126,7 @@ renamed name and the `j`-th head at `expNamesFn b syn priv j`. `b` is the block 
 
 The head premises: the heads are distinct safe bare formers outside the cone, a primary head decodes to
 the host block's former name under `ν`, and each head's type reads as the former type `fe.A j` over
-the block's universe parameters. -/
+the block's universe parameters, mentioning only cone rows, with its literal support in the cone. -/
 theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g : GenContextC}
     {K : U32 → Prop} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     {b : Model.BlockDecl} {syn : Model.BlockSyn b}
@@ -152,6 +154,10 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
       d.params.map decodeName = syn.universes.map some ∧
       ∃ t : Model.Term,
         PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d.ty t ∧
+        (∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) ∧ t.LevelsIn syn.universes ∧
+        (TermHasNatTree t → NatLitInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName) ∧
+        (∀ text, TermHasString text t →
+          StrLitHeadsInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName text) ∧
         Model.CertReads P.E P.ρ syn.universes hnd .nil (fun _ => none) (t.rename ν) (fe.A j)) :
     ∃ B : BindingTable fe.expEnv
         (Model.axPre P.pre fe.A (b.types.length + syn.registry.length) (Nat.le_refl _)),
@@ -165,6 +171,8 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
         (Model.expAxRoles P fe hprimNd priv hprivInj hprivFresh hnamesFresh).coord
           (Model.expNamesFn b syn priv j)) ∧
       (∀ sp, B.support sp = (g.resolve sp).bind fun h => B.resolve h) ∧
+      (∀ {ι} (η : Head _ (.inductive ι)), B.indDecor η =
+        (Model.expAxRoles P fe hprimNd priv hprivInj hprivFresh hnamesFresh).indDecor η) ∧
       WorldAgreesC (stageWorld W C decodeName (List.ofFn headOf)) g K
         { ζ := _
           E := fe.expEnv
@@ -205,6 +213,10 @@ theorem stage_world_agrees_pub {P : Model.Pred} {ν : Model.Renaming} {W : World
       d.params.map decodeName = syn.universes.map some ∧
       ∃ t : Model.Term,
         PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d.ty t ∧
+        (∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) ∧ t.LevelsIn syn.universes ∧
+        (TermHasNatTree t → NatLitInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName) ∧
+        (∀ text, TermHasString text t →
+          StrLitHeadsInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName text) ∧
         Model.CertReads P.E P.ρ syn.universes hnd .nil (fun _ => none) (t.rename ν)
           (fe.A (Fin.castAdd syn.registry.length s))) :
     ∃ B : BindingTable fe.pubEnv
@@ -218,6 +230,8 @@ theorem stage_world_agrees_pub {P : Model.Pred} {ν : Model.Renaming} {W : World
       (∀ s, B.coord (handleOcc (headOf s)) =
         (Model.pubAxRoles P fe hprimNd hnamesFresh).coord ((b.types[s]).sig.name)) ∧
       (∀ sp, B.support sp = (g.resolve sp).bind fun h => B.resolve h) ∧
+      (∀ {ι} (η : Head _ (.inductive ι)), B.indDecor η =
+        (Model.pubAxRoles P fe hprimNd hnamesFresh).indDecor η) ∧
       WorldAgreesC (stageWorld W C decodeName (List.ofFn headOf)) g K
         { ζ := _
           E := fe.pubEnv
