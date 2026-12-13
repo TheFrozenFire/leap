@@ -18452,6 +18452,7 @@ private theorem view_map_written_flat {before after : storage.Map U32 U32} {key 
   | some undo =>
     exact (map_insert_spec _ _ _ _ lawfulKey_u32 saved write).2.1
 
+/-- Registration changes a reverse copy route only when writing a distinct display. -/
 theorem register_copy_lookup {before after : parse.views.ModuleViews}
     {ev : env.Environment} {key display cur : U32} {changed : Bool}
     (active : before.current = some cur) (call : before.register key display ev = .ok (changed, after)) :
@@ -20908,6 +20909,30 @@ theorem register_quotient_candidates {s out : parse.Input}
     · exact .inr same
     · exact .inl (seeded same direct.2 raw installed)
   · exact .inr (growth d c inBucket)
+
+/-- Registration preserves candidates at a display that this step does not relocate. -/
+theorem register_fixed_quotient_candidates {s out : parse.Input}
+    {after : parse.views.ModuleViews} {key display ord : U32} {changed : Bool}
+    (active : s.views.current = some ord)
+    (call : s.views.register key display s.env = .ok (changed, after))
+    (columns : out.views.copies = after.copies) :
+    QuotientCandidate out display key ∧
+      (∀ d c, (d = display → key = display) →
+        QuotientCandidate s d c → QuotientCandidate out d c) := by
+  obtain ⟨_, restored, restores, buckets, _, _, _⟩ :=
+    register_restores_copy_columns active call
+  obtain ⟨_, _, _, added, kept, _⟩ := restoreBootstrapCopyBucketFrame restores
+  have copies : out.views.copies = restored.views.copies := columns.trans buckets.symm
+  have sameCandidate (d c : U32) : QuotientCandidate out d c ↔ QuotientCandidate restored d c := by
+    change
+      ((c = d ∧ ∀ cs, lookupCopiesMap out.views.copies d ≠ .ok (some cs)) ∨
+        (∃ cs, lookupCopiesMap out.views.copies d = .ok (some cs) ∧ c ∈ cs.val)) ↔
+      ((c = d ∧ ∀ cs, lookupCopiesMap restored.views.copies d ≠ .ok (some cs)) ∨
+        (∃ cs, lookupCopiesMap restored.views.copies d = .ok (some cs) ∧ c ∈ cs.val))
+    rw [copies]
+  refine ⟨(sameCandidate display key).mpr added, ?_⟩
+  intro d c direct candidate
+  exact (sameCandidate d c).mpr (kept d c candidate (fun same _ => .inr (direct same)))
 
 private theorem register_copy_columns_readback {s before out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {written : parse.views.ModuleViews}
@@ -26669,6 +26694,33 @@ theorem rollbackPackedOwned {s out : parse.Input} {k : Model.KM} {ctr : Nat}
   exact ⟨⟨notFailed, rfl⟩, rollbackPackedInvariant packed marks owners call, shape, core.live, views,
     restorePackedMarks packed marks stack active call, restoredCaches, .of_empty jobs restoredJobs, identityOK',
     prefixSafe'⟩
+
+/-- Recover a saved idle view from the physical replay state. The saved marks
+provide the semantic rows even if the replay stopped before certifying new rows. -/
+theorem rollbackPackedOwned_inactive {s out : parse.Input} {k : Model.KM} {ctr : Nat}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {mk : Model.Mark} {ms : List Model.Mark}
+    (packed : RepPacked s rows) (marks : RepMarksM s k ⟨rows, m :: rest⟩ ctr) (caches : RepCachesFailed s)
+    (inactive : ∀ mark ∈ k.marks, mark.view = none ∧ mark.masked = [])
+    (stack : k.marks = mk :: ms)
+    (call : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), out)) :
+    ArenasExtend m.inpC out ∧
+      RepM out
+        { k with
+          entries := k.entries.take mk.len
+          marks := ms
+          artifacts := k.artifactsAt mk.artLen
+          view := mk.view
+          masked := mk.masked
+          failed := false }
+        ⟨m.rowsC, rest⟩ ctr := by
+  let valid : RollbackMarksValid k := ⟨fun mark mem _ => (inactive mark mem).2,
+    fun _ mark atMark active => by
+      rw [(inactive mark (List.mem_of_getElem? atMark)).1] at active
+      cases active⟩
+  have core := packedRollbackCore packed marks (marks.savedBaseLen m List.mem_cons_self) call
+  exact ⟨(packedRollbackReads (marks.mark 0 m rfl).packed core).1,
+    rollbackPackedOwned packed marks caches valid stack call⟩
 
 end ModuleRollbackProof
 
