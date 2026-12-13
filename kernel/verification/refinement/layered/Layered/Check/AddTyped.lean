@@ -530,7 +530,7 @@ theorem add_typed_ok {input out : parse.Input} {block : declaration.InductiveBlo
 /-- `inductive::add_typed` (`inductive.rs:678-718`) on an input satisfying the invariants: the block is
 `check_block`'s run on the input with the header's universe levels interned, which satisfies every
 invariants required by the block front, with the header's names the types' names. -/
-theorem add_typed_block_ok {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+theorem add_typed_block_ok {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {input out : parse.Input} {block : declaration.InductiveBlock} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env ctx rows)
