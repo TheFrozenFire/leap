@@ -15,10 +15,12 @@ an invalid borrow record (a BORROW_RECORD whose status is not `recorded`) fails 
 
 unused-variables, discarded-bindings, premises: the list LIST.txt (binder-sites.py's output, through
 gate-baseline.sh) of OUT and of PREV must each start with its round's HEAD. Sites are counted by file, declaration and
-name; each count above PREV's is a new site, written to LIST-new.txt. A new unused variable or discarded binding
+name, and premises also by family; each count above PREV's is a new site, written to LIST-new.txt. A new unused variable or discarded binding
 fails; new premises are listed for review. The unused variables of required-binders.tsv are the binder names a
 release-audit command checks: each must occur exactly its listed count of times, they are written to
-binders-required.txt, and they are outside the comparison with PREV.
+binders-required.txt, and they are outside the comparison with PREV. A binder of a Claims declaration is not one of
+them: listing one needs a check of its outer position, recognition of `#audit_conditional` and a control that a nested
+binder of the same name is not taken for it.
 """
 import collections
 from pathlib import Path
@@ -118,6 +120,8 @@ def site_rows(directory, name, errors):
 
 def sites(name, out, prev):
     errors = []
+    # A row's key: file, declaration and name, and a premise's family.
+    key = (lambda r: (*r[:3], r[3].split(":")[0])) if name == "premises" else (lambda r: tuple(r[:3]))
     new_rows, old_rows = site_rows(out, name, errors), site_rows(prev, name, errors)
     required = {}
     if name == "unused-variables":
@@ -126,17 +130,16 @@ def sites(name, out, prev):
         required = {tuple(r[:3]): int(r[3]) for r in table}
         found = collections.Counter(tuple(r[:3]) for r in new_rows)
         (out / "binders-required.txt").write_text(
-            "".join("\t".join([*key, str(found[key])]) + "\n" for key in sorted(required)))
-        for key, count in sorted(required.items()):
-            if found[key] != count:
-                errors.append(f"required binder {' '.join(key)} occurs {found[key]} times, not {count}")
+            "".join("\t".join([*site, str(found[site])]) + "\n" for site in sorted(required)))
+        for site, count in sorted(required.items()):
+            if found[site] != count:
+                errors.append(f"required binder {' '.join(site)} occurs {found[site]} times, not {count}")
     new = [r for r in new_rows if tuple(r[:3]) not in required]
-    old = collections.Counter(tuple(r[:3]) for r in old_rows if tuple(r[:3]) not in required)
+    old = collections.Counter(key(r) for r in old_rows if tuple(r[:3]) not in required)
     added = []
     for row in new:
-        key = tuple(row[:3])
-        if old[key]:
-            old[key] -= 1
+        if old[key(row)]:
+            old[key(row)] -= 1
         else:
             added.append(row)
     (out / f"{name}-new.txt").write_text("".join("\t".join(r) + "\n" for r in added))

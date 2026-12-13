@@ -18,8 +18,8 @@ right-hand side is the single name `x`, which keeps a hypothesis referenced with
 packages. Its row is `file <TAB> declaration <TAB> x <TAB> form`.
 
 premises: a site is each name of a binder group `(x y : F ...)` (or `{`, `⦃`, `[`) in any Lean file of the packages
-whose type is a family F of premise-families.txt (named by its last component) applied to names or bracketed terms.
-Its row is `file <TAB> declaration <TAB> x <TAB> F:part`.
+whose type is an application headed by a family F of premise-families.txt (named by its last component): F followed by
+names, numerals, literals, projections and bracketed terms. Its row is `file <TAB> declaration <TAB> x <TAB> F:part`.
 
 The declaration is the full name of a theorem, lemma, def, abbrev, instance, structure, class, inductive, opaque or
 axiom, qualified by the enclosing namespaces, `#audit_export NAME` or `check_definition_pinned NAME` for those
@@ -27,6 +27,10 @@ commands, or `variable` for a `variable` command. Each list is the line `HEAD <s
 row per site: a declaration with the same name at two sites has two equal rows. A site in any other command, in an
 anonymous instance or example, or at a position that does not hold its variable fails: the problems are printed to
 stderr, no list is written and the exit status is 1.
+
+A site's key (file, declaration, name) does not tell an outer binder from a nested one of the same name in the same
+declaration; the advisory scan of elaborated proofs (unused-premises.lean) keys sites by binder position and covers
+that case.
 """
 import bisect
 import posixpath
@@ -39,7 +43,6 @@ AUDIT = Path(__file__).resolve().parent
 # The refinement project and its path dependency.
 PACKAGES = ("kernel/verification/refinement", "kernel/verification/metalean")
 SITE = re.compile(r"warning: (\S+\.lean):([0-9]+):([0-9]+): Variable name `([^`]+)` is not explicitly referenced\.")
-DISCARD = re.compile(r"(?:have|let)\s+_\s*:")
 FAMILIES = {l for l in (AUDIT / "premise-families.txt").read_text().splitlines() if l and not l.startswith("#")}
 BINDER_OPEN = {"(", "{", "⦃", "["}
 DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "instance", "structure", "class", "inductive", "opaque", "axiom",
@@ -60,6 +63,8 @@ ATOM = r"(?:«[^»]*»|(?![λΠΣ])[^\W\d][\w'!?₀-ₜᵢ-ᵪ]*)"
 # Block comments nest; LEXEME matches them up to four levels deep and an unmatched `/-` fails.
 COMMENT_TEXT = r"(?:[^/-]|/(?!-)|-(?!/))"
 COMMENT = rf"/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-{COMMENT_TEXT}*-/)*-/)*-/)*-/"
+# Every file in which the lexer can see `have` or `let` followed by `_` (with whitespace and comments between).
+DISCARD = re.compile(rf"(?:have|let)(?:\s+|--[^\n]*|{COMMENT})*_")
 LEXEME = re.compile(rf"""\s+|--[^\n]*|(?P<comment>{COMMENT})|(?P<unmatched>/-)
     |(?P<string>r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*")|(?P<char>'(?:\\[^']*|[^\\])')
     |(?P<word>\#?{ATOM}(?:\.{ATOM})*)|(?P<symbol>:=|=>|@\[|\#\[|%\[|.)""", re.VERBOSE | re.DOTALL)
@@ -252,6 +257,13 @@ def discarded(source):
     return rows, problems
 
 
+def argument(token):
+    """Whether a token at a binder type's own depth continues an application: a name, numeral, literal, projection
+    dot or bracket."""
+    return token.word or token.text in OPEN or token.text in CLOSE or token.text in (".", "@") or \
+        token.text.isdigit() or token.text[0] in "\"'"
+
+
 def premises(source):
     """The rows of a file's direct-rule premises, and the problems."""
     path, tokens = source.path, source.tokens
@@ -265,9 +277,9 @@ def premises(source):
             j -= 1
         if j == k or tokens[j - 1].text not in BINDER_OPEN or tokens[j - 1].depth != t.depth - 1:
             continue
-        # The type is the family applied to arguments: names and bracketed terms up to the binder's closing bracket.
+        # The type is the family applied to arguments, up to the binder's closing bracket.
         i = k + 2
-        while i < len(tokens) and tokens[i].depth >= t.depth and (tokens[i].depth > t.depth or tokens[i].word):
+        while i < len(tokens) and tokens[i].depth >= t.depth and (tokens[i].depth > t.depth or argument(tokens[i])):
             i += 1
         if i == len(tokens) or tokens[i].depth != t.depth - 1 or tokens[i].text not in CLOSE:
             continue

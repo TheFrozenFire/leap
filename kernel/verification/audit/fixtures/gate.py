@@ -344,9 +344,21 @@ for form in ("have _ := h", "have _ : True := h", "let _ := h"):
     run(f"new discarded binding `{form}`", {}, ["discarded-bindings"],
         tree=write({"GateDiscard.lean": f"theorem gateDiscard (h : True) : True :=\n  {form}\n  trivial\n"}),
         listed=[("discarded-bindings-new.txt", "GateDiscard.lean\tgateDiscard\th\t")])
-run("new direct-rule premise is listed", {}, None,
-    tree=write({"GatePremise.lean": "theorem gatePremise (arc : ArcGetMutLaw) : True := trivial\n"}),
+for form in ("let /- c -/ _ := h", "have /- c -/ _ := h"):
+    run(f"new discarded binding `{form}` in a clean file", {}, ["discarded-bindings"],
+        tree=write({"GateDiscard.lean": f"theorem gateDiscard (h : True) : True :=\n  {form}\n  trivial\n"}),
+        listed=[("discarded-bindings-new.txt", "GateDiscard.lean\tgateDiscard\th\t")])
+PREMISE = "theorem gatePremise (arc : ArcGetMutLaw) : True := trivial\n"
+run("new direct-rule premise is listed", {}, None, tree=write({"GatePremise.lean": PREMISE}),
     listed=[("premises-new.txt", "GatePremise.lean\tgatePremise\tarc\tArcGetMutLaw:signature")])
+run("premise of another family under the same name is listed", {}, None, prev_tree=write({"GatePremise.lean": PREMISE}),
+    tree=write({"GatePremise.lean": PREMISE.replace("ArcGetMutLaw", "MapErrOkLaw")}),
+    listed=[("premises-new.txt", "GatePremise.lean\tgatePremise\tarc\tMapErrOkLaw:signature")])
+for binder, family in (("(h : WorkerExceptionReadback o rows)", "WorkerExceptionReadback"),
+                       ("(h : WorkerTelescope (f x) y)", "WorkerTelescope")):
+    run(f"applied premise `{binder}` is listed", {}, None,
+        tree=write({"GatePremise.lean": f"theorem gatePremise {binder} : True := trivial\n"}),
+        listed=[("premises-new.txt", f"GatePremise.lean\tgatePremise\th\t{family}:signature")])
 # The required binders: each must occur once, and any other site in their files is new.
 STATEMENT = show("HEAD", "audit/ReleaseAudit/Statement.lean")
 HOST = "(host : ExtractionAndHostPremises b)"
