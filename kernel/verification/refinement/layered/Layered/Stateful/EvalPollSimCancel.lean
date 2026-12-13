@@ -2080,13 +2080,13 @@ theorem engine_infer_cancel_control :
   ∀ {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {check₁ : Bool} {env₁ : nbe.EnvId} {e : U32}
     {res : core.result.Result nbe.V nbe.Fail},
-    EvalTransferWF en → en.aborted = false →
+    en.aborted = false →
     AllReplies (LegalReply pureClosures own) q →
     (Twin.Body.Kernel.nbe.Engine.infer en check₁ env₁ e).eval
       (Twin.Body.Kernel.nbe.Engine.infer en check₁ env₁ e).entry q = .ok ((res, en'), rest) →
     ∀ used, q = used ++ rest → HasTruePoll used →
       TerminalTruePoll used ∧ res = .Err () ∧ EngineCancelled en' := by
-  intro own q rest en en' check₁ env₁ e res _ ready legal run used cut polled
+  intro own q rest en en' check₁ env₁ e res ready legal run used cut polled
   obtain ⟨terminal, refused, ready', reached, d, _, failed⟩ :=
     (infer_cancel_post ready legal run).2 used cut polled
   cases res with
@@ -2100,7 +2100,7 @@ private theorem infer_term_after_cancel
     {en stopped en' : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail}
     {res : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     {q mid rest used : Cursor pureSignature}
-    (wf : EvalTransferWF en) (notAborted : en.aborted = false)
+    (notAborted : en.aborted = false)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (infer : (Twin.Body.Kernel.nbe.Engine.infer en check₁ nbe.ROOT e).eval
       (Twin.Body.Kernel.nbe.Engine.infer en check₁ nbe.ROOT e).entry q = .ok ((r, stopped), mid))
@@ -2108,13 +2108,13 @@ private theorem infer_term_after_cancel
       (Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1 stopped r).entry mid = .ok ((res, en'), rest))
     (consumed : q = used ++ mid) (truePoll : HasTruePoll used) :
     ∃ tail, mid = tail ++ rest ∧ TerminalTruePoll (used ++ tail) ∧
-      (∃ err, res = .Err err) ∧ en' = { stopped with failure := none } := by
-  obtain ⟨cut, rfl, stopped⟩ :=
-    engine_infer_cancel_control wf notAborted legal infer used consumed truePoll
+      (∃ err, res = .Err err) ∧ en' = { stopped with failure := none } ∧ EngineCancelled stopped := by
+  obtain ⟨cut, rfl, cancelled⟩ :=
+    engine_infer_cancel_control notAborted legal infer used consumed truePoll
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body]
     at verdict
-  obtain ⟨⟨tail, tailCut, noPoll⟩, refusal⟩ := verdict_cancelled_failure_no_poll stopped verdict
-  exact ⟨tail, tailCut, cut.append_no_poll noPoll, refusal⟩
+  obtain ⟨⟨tail, tailCut, noPoll⟩, refusal⟩ := verdict_cancelled_failure_no_poll cancelled verdict
+  exact ⟨tail, tailCut, cut.append_no_poll noPoll, refusal.1, refusal.2, cancelled⟩
 
 /-- If the generated evaluator call is where the first true poll occurs, the
 checker returns at the inference error without entering sort reduction. -/
@@ -2145,14 +2145,13 @@ private theorem checker_refusal_of_infer_cancelled
   subst r₁
   subst stopped₁
   subst mid₂
-  obtain ⟨tail, tailCut, terminal, ⟨err, rfl⟩, rfl⟩ :=
-    infer_term_after_cancel wf ready legal infer verdict inferCut truePoll
+  obtain ⟨tail, tailCut, terminal, ⟨err, rfl⟩, rfl, cancelled⟩ :=
+    infer_term_after_cancel ready legal infer verdict inferCut truePoll
   obtain ⟨finish, same⟩ := body_lift_ok run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
   subst mid₁
   have usedEq : used = usedInfer ++ tail :=
     List.append_cancel_right (usedCut.symm.trans (by rw [inferCut, tailCut, List.append_assoc]))
-  obtain ⟨_, _, cancelled⟩ := engine_infer_cancel_control wf ready legal infer usedInfer inferCut truePoll
   refine ⟨usedEq ▸ terminal, ⟨err, rfl⟩, cancelled.1, cancelled.2.1, ?_⟩
   intro recorded
   rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at infer
