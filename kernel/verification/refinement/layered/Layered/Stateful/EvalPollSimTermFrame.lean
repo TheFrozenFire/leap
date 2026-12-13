@@ -7,7 +7,7 @@ namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Kernel
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
-open Leap.Statement
+open Leap.Statement Leap.EndStatement
 open Layered.Check Layered.Stateful.EvalPollSim.Rec
 
 /-- The state carried between generated readback and diagnostic calls. The
@@ -32,8 +32,10 @@ private def quoteEngineOut : (i : Fin 4) → Out i → nbe.Engine
   | ⟨0, _⟩, out => out.2
   | ⟨1, _⟩, out => out.2
   | ⟨2, _⟩, out => out.2
-  | ⟨3, _⟩, .inl out => out.1
-  | ⟨3, _⟩, .inr out => out.2
+  | ⟨3, _⟩, out =>
+    match (show (nbe.Engine × U32) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine) from out) with
+    | .inl next => next.1
+    | .inr next => next.2
   | ⟨n + 4, h⟩, _ => (show False by omega).elim
 
 /-- The readback mutual induction relates each member's entry engine to its
