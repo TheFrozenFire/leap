@@ -1076,9 +1076,6 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     have hp' := hrepPhys hp
     have hFpa : FingerprintsAgree s s' :=
       FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2
-        hp.core.terms.store.terms.store hpf'.terms.store.terms.store
-        hp.core.terms.store.terms.levelsWF hpf'.terms.store.terms.levelsWF
-        hp.core.keys.tables.2.1 hpf'.keys.tables.2.1
         (fun n d hd => by
           rw [declaration_identity_congr (a := s') (b := s) n hdecls
             (by rw [hviewsEq]) (by rw [hviewsEq]) (by rw [hviewsEq])]

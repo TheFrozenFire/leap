@@ -12013,9 +12013,6 @@ private theorem repCaches_jobs_nameStep {s s' : parse.Input} {k : Model.KM} {g :
       (fun _ d hd => ⟨d, by rw [hdecls]; exact hd, RowKept.refl d⟩)
   have hFpa : FingerprintsAgree s s' :=
     FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2
-      hrep.packed.terms.phys.store.terms.store hpacked'.terms.phys.store.terms.store
-      hrep.packed.terms.phys.store.terms.levelsWF hpacked'.terms.phys.store.terms.levelsWF
-      hrep.packed.keys.keys.tables.2.1 hpacked'.keys.keys.tables.2.1
       (fun n d hd => by
         rw [declaration_identity_congr (a := s') (b := s) n hdecls
           (by rw [hviewsEq]) (by rw [hviewsEq]) (by rw [hviewsEq])]
@@ -13263,17 +13260,17 @@ private theorem relocatedFrom_not_denotes {s : parse.Input} {h : U32} {nm : Mode
     | num hc hpar => rw [hn] at hc; cases Option.some.inj hc; exact ih hpar
 
 private theorem fixedSupport_recursor_family_none {s : parse.Input} {n : U32} {nm : Model.Name}
-    (htab : NameTablesOK s.env) (hden : DenotesName s n nm)
+    (hden : DenotesName s n nm)
     (hmem : nm ∈ .anonymous :: fixedSupportNames) :
     env.Environment.recursor_family s.env n = .ok none := by
   unfold env.Environment.recursor_family
   cases hden with
   | root hk =>
-    have hidx := arena_index_of_cell (i := UScalar.cast .Usize n) htab.2.1 (by simpa only [cast_usize_val] using hk)
+    have hidx := arena_index_of_cell (i := UScalar.cast .Usize n) (by simpa only [cast_usize_val] using hk)
     dsimp only [ArenaRecord.record] at hidx
     simp only [lift, bind_ok, hidx]
   | @str _ par part suf parNm hk hutf _ =>
-    have hidx := arena_index_of_cell (i := UScalar.cast .Usize n) htab.2.1 (by simpa only [cast_usize_val] using hk)
+    have hidx := arena_index_of_cell (i := UScalar.cast .Usize n) (by simpa only [cast_usize_val] using hk)
     dsimp only [ArenaRecord.record] at hidx
     simp only [lift, bind_ok, hidx]
     obtain ⟨bytes, hbytes, hbytesVal⟩ :
@@ -13330,7 +13327,7 @@ private theorem fixedSupport_taken_row_some {s : parse.Input} {rows : U32 → Op
     exact Result.ok_injective hb
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at htaken
-    rw [fixedSupport_recursor_family_none hp.keys.keys.tables hden hmem, bind_ok] at htaken
+    rw [fixedSupport_recursor_family_none hden hmem, bind_ok] at htaken
     cases Result.ok_injective htaken
 
 private theorem fixedSupport_noCopy {nm : Model.Name} (hmem : nm ∈ .anonymous :: fixedSupportNames) :
@@ -13432,7 +13429,7 @@ private theorem is_protected_anonymous_false {s : parse.Input} {n : U32}
   have hcell : arenaCell s.env.names 0 = some (toStr "") := hkeys.tables.2.2.2.2.1
   have htry : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
       s.env.names (UScalar.cast .Usize 0#u32) = .ok (some (toStr "")) :=
-    tryGet_of_arenaCell hkeys.tables.1 (by
+    tryGet_of_arenaCell (by
       have h0 : (UScalar.cast .Usize 0#u32 : Usize).val = 0 := by scalar_tac
       rw [h0]; exact hcell)
   have hstrNe : ∀ (a : String), a ≠ "" → a.toByteArray.size ≤ U32.max →
@@ -13677,7 +13674,6 @@ private theorem recursor_family_loop_env_irrel {e₁ e₂ : env.Environment} {n 
     · simp only [hlt, ↓reduceIte] at h ⊢; exact h
 
 private theorem recursor_family_congr {e₁ e₂ : env.Environment} {n : U32} {o : Option U32}
-    (hwf1 : ArenaWF e₁.name_keys) (hwf2 : ArenaWF e₂.name_keys)
     {nk0 : env.NameKey} (hc1 : arenaCell e₁.name_keys n.val = some nk0)
     (hc2 : arenaCell e₂.name_keys n.val = some nk0)
     (hdecls : ∀ x, lookupDeclInMap e₁.decls x = lookupDeclInMap e₂.decls x)
@@ -13685,8 +13681,8 @@ private theorem recursor_family_congr {e₁ e₂ : env.Environment} {n : U32} {o
     env.Environment.recursor_family e₂ n = .ok o := by
   unfold env.Environment.recursor_family at ho ⊢
   simp only [lift, bind_ok] at ho ⊢
-  have hidx1 := arena_index_of_cell (i := UScalar.cast .Usize n) hwf1 (by simpa only [cast_usize_val] using hc1)
-  have hidx2 := arena_index_of_cell (i := UScalar.cast .Usize n) hwf2 (by simpa only [cast_usize_val] using hc2)
+  have hidx1 := arena_index_of_cell (i := UScalar.cast .Usize n) (by simpa only [cast_usize_val] using hc1)
+  have hidx2 := arena_index_of_cell (i := UScalar.cast .Usize n) (by simpa only [cast_usize_val] using hc2)
   dsimp only [ArenaRecord.record] at hidx1 hidx2
   rw [hidx1, bind_ok] at ho
   rw [hidx2, bind_ok]
@@ -13777,7 +13773,7 @@ private theorem env_taken_congr {s named : parse.Input} {rows : U32 → Option e
     have ho' : env.Environment.recursor_family s.env n = .ok o := by
       obtain ⟨nk0, hcellS⟩ := arenaCell_of_lt hp.keys.keys.tables.2.1
         (by rw [← hp.keys.keys.tables.2.2.1]; exact hnBound)
-      exact recursor_family_congr packedNamed.keys.keys.tables.2.1 hp.keys.keys.tables.2.1
+      exact recursor_family_congr
         (hsame.2.trans hcellS) hcellS hsame.1 ho
     rw [ho', bind_ok]; exact hb4
 
@@ -14491,7 +14487,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                   | root _ => cases qk <;> simp [Model.quotName] at hqn
                   | num _ _ => cases qk <;> simp [Model.quotName] at hqn
                   | @str _ par part suf parNm hk hutf _ =>
-                    have hidx := arena_index_of_cell (i := UScalar.cast .Usize disp) hp.keys.keys.tables.2.1
+                    have hidx := arena_index_of_cell (i := UScalar.cast .Usize disp)
                       (by simpa only [cast_usize_val] using hk)
                     dsimp only [ArenaRecord.record] at hidx
                     simp only [lift, bind_ok, hidx]
@@ -14795,7 +14791,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
               unfold env.Environment.recursor_family
               cases hdnOld with
               | root hk =>
-                have hidx := arena_index_of_cell (i := UScalar.cast .Usize disp) hp.keys.keys.tables.2.1
+                have hidx := arena_index_of_cell (i := UScalar.cast .Usize disp)
                   (by simpa only [cast_usize_val] using hk)
                 dsimp only [ArenaRecord.record] at hidx
                 simp [lift, bind_ok, hidx]
@@ -15421,9 +15417,6 @@ private theorem viewNameState_repCaches {s s' : parse.Input} {g : RepGhost} {n r
       rw [show s'.fingerprints = s.fingerprints from congrArg (·.fingerprints) shape]
       exact prior.fingerprints.mono
         (FingerprintsAgree.of_arenaExtends grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.2
-          hp.terms.phys.store.terms.store hp'.terms.phys.store.terms.store
-          hp.terms.phys.store.terms.levelsWF hp'.terms.phys.store.terms.levelsWF
-          hp.keys.keys.tables.2.1 hp'.keys.keys.tables.2.1
           (fun x d hid => by
             rw [declaration_identity_congr (a := s') (b := s) x hdecls
               (congrArg (·.views.owners) shape) (congrArg (·.views.base) shape)
@@ -19780,7 +19773,7 @@ private theorem fixedSupport_protected {s : parse.Input} {h : U32} {nm : Model.N
   subst hdispEq
   have htry : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
       s.env.names (UScalar.cast .Usize h) = .ok (some disp) :=
-    tryGet_of_arenaCell hnt.1 (by simpa only [Layered.Terms.cast_usize_val] using hcell)
+    tryGet_of_arenaCell (by simpa only [Layered.Terms.cast_usize_val] using hcell)
   unfold synthetic.is_protected
   simp only [env.Environment.impl.names, lift, alloc.sync.Arc.as_ref, bind_ok, htry,
     core.option.Option.is_some_and,
@@ -34363,7 +34356,7 @@ private theorem sealArenaFrame {T : Type} [ArenaRecord T] {a out : verified_aren
     sealedPages.trans midPages⟩
   intro i hi
   obtain ⟨v, atMid⟩ := midWF.cells i.val (by omega)
-  have atBase := Layered.Terms.tryGet_of_arenaCell midWF atMid
+  have atBase := Layered.Terms.tryGet_of_arenaCell atMid
   simp only [verified_arena.Arena.try_get, lift, alloc.sync.Arc.deref, bind_ok,
     baseGetEmptyTail _ _ _ noTail] at atBase
   exact ⟨v, (baseRead i).trans atBase, cells ▸ atMid⟩
@@ -36064,7 +36057,7 @@ private theorem freezeScopeFrame {t : term.Terms} {out : scope_backend.Storage}
   have srcExtends : TermArenasExtend t.scope src := by
     rw [shape]
     exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
-  have srcHints := store.hints.of_arenas_extend wf.store srcExtends
+  have srcHints := store.hints.of_arenas_extend srcExtends
     (by rw [shape]; exact le_rfl) srcHintsEq srcBaseLen
   have flushedStore : Layered.Terms.StoreOK t.u.levels src := by
     refine ⟨wf, ?_, ?_, ?_, ?_, ?_, srcHints⟩
@@ -36082,7 +36075,7 @@ private theorem freezeScopeFrame {t : term.Terms} {out : scope_backend.Storage}
     · rwa [masks.reads.cell]
     · rwa [nats.reads.cell]
     · rwa [strs.reads.cell]
-  have hints := srcHints.of_arenas_extend (same.wf wf.store) grow
+  have hints := srcHints.of_arenas_extend grow
     (ge_of_eq same.termLen) outHints outBaseLen
   have carried := flushedStore.of_same ⟨id, rfl, rfl⟩
     ⟨same, by rw [trace.shape], by rw [trace.shape], by rw [trace.shape],
@@ -37256,7 +37249,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
     · rw [show out.fingerprints = s.fingerprints from by rw [frame.shape]]
       apply rep.caches.fingerprints.mono
       refine FingerprintsAgree.of_arenaExtends grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.2
-        oldStore newStore oldLevels newLevels oldKeys newKeys ?_
+        ?_
       intro n identity read
       have eq : parse.views.Input.declaration_identity out n = parse.views.Input.declaration_identity s n := by
         unfold parse.views.Input.declaration_identity env.Environment.impl.decls
@@ -40903,7 +40896,7 @@ private theorem writerStoreOfPacked {s : parse.Input} {rows : U32 → Option env
     refine ⟨p, raw, readPacked, read, raw_levels_in term.levelsIn read, metadata, ?_⟩
     intro saturated
     obtain ⟨n, readSlow, nEq, nBound⟩ := metadata.freeSat saturated
-    rw [← free_bound_lookup_expect store.packed readPacked saturated] at readSlow
+    rw [← free_bound_lookup_expect readPacked saturated] at readSlow
     obtain ⟨value, readValue, readSlow⟩ := bind_eq_ok readSlow
     cases value with
     | none => simp [core.option.Option.expect, ofOption] at readSlow

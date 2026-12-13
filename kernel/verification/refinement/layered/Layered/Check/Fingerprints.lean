@@ -343,20 +343,16 @@ theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
     (hN : TermArenasExtend inp₁.t.scope inp₂.t.scope)
     (hL : ArenaExtends inp₁.t.u.levels inp₂.t.u.levels)
     (hK : ArenaExtends inp₁.env.name_keys inp₂.env.name_keys)
-    (hwN1 : TermStoreWF inp₁.t.scope) (hwN2 : TermStoreWF inp₂.t.scope)
-    (_hwL1 : ArenaWF inp₁.t.u.levels) (_hwL2 : ArenaWF inp₂.t.u.levels)
-    (_hwK1 : ArenaWF inp₁.env.name_keys) (_hwK2 : ArenaWF inp₂.env.name_keys)
     (hId : ∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
       parse.views.Input.declaration_identity inp₂ n = Result.ok (some d)) :
     FingerprintsAgree inp₁ inp₂ := by
-  clear hwN1 hwN2
   refine ⟨fun _ _ h => hN.cells _ _ h, ?_, ?_, hId⟩
   · intro l u h
-    exact arena_index_of_cell _hwL2 (hL _ _ (Leap.EndStatement.arenaCell_of_index h))
+    exact arena_index_of_cell (hL _ _ (Leap.EndStatement.arenaCell_of_index h))
   · intro n k h
     unfold env.Environment.name_key at h ⊢
     simp only [lift, bind_ok] at h ⊢
-    exact arena_index_of_cell _hwK2 (hK _ _ (Leap.EndStatement.arenaCell_of_index h))
+    exact arena_index_of_cell (hK _ _ (Leap.EndStatement.arenaCell_of_index h))
 
 theorem ConstantFp.mono {inp₁ inp₂ : parse.Input} {n : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (hc : ConstantFp inp₁ n h) : ConstantFp inp₂ n h := by

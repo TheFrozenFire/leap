@@ -182,23 +182,23 @@ theorem name_key_cell_of {ev : env.Environment} (hw : ArenaWF ev.name_keys) {n :
   exact arenaCell_of_index h
 
 /-- A name key at an occupied cell reads back. -/
-theorem name_key_of_cell {ev : env.Environment} (hw : ArenaWF ev.name_keys) {n : U32} {k : env.NameKey}
+theorem name_key_of_cell {ev : env.Environment} {n : U32} {k : env.NameKey}
     (h : arenaCell ev.name_keys n.val = some k) : env.Environment.name_key ev n = Result.ok k := by
   unfold env.Environment.name_key
   simp only [lift, bind_ok]
   have h' : arenaCell ev.name_keys (UScalar.cast .Usize n).val = some k := by
     rw [Layered.Terms.cast_usize_val]; exact h
-  exact Layered.Terms.arena_index_of_cell hw h'
+  exact Layered.Terms.arena_index_of_cell h'
 
 /-- Cell extension between two inputs with idle views carries the fingerprint lookups. -/
 theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : InputCellsLe a b)
     (hva : ViewsIdle a ka) (hvb : ViewsIdle b kb)
     (hNa : TermStoreWF a.t.scope) (hNb : TermStoreWF b.t.scope)
-    (hLa : ArenaWF a.t.u.levels) (hLb : ArenaWF b.t.u.levels)
-    (hKa : ArenaWF a.env.name_keys) (hKb : ArenaWF b.env.name_keys) : FingerprintsAgree a b := by
+    (hLa : ArenaWF a.t.u.levels)
+    (hKa : ArenaWF a.env.name_keys) : FingerprintsAgree a b := by
   refine ⟨fun e nd h => hcl.nodes e.val nd h, fun l u hi => ?_, fun n k hk => ?_, fun n d hd => ?_⟩
-  · exact Layered.Terms.arena_index_of_cell hLb (hcl.levels _ _ (arenaCell_of_index hi))
-  · exact name_key_of_cell hKb (hcl.keys _ _ (name_key_cell_of hKa hk))
+  · exact Layered.Terms.arena_index_of_cell (hcl.levels _ _ (arenaCell_of_index hi))
+  · exact name_key_of_cell (hcl.keys _ _ (name_key_cell_of hKa hk))
   · obtain ⟨rfl, x, hx⟩ := (declaration_identity_idle hva n).mp hd
     obtain ⟨x', hx'⟩ := hcl.decls n x hx
     exact (declaration_identity_idle hvb n).mpr ⟨rfl, x', hx'⟩
@@ -241,11 +241,10 @@ structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Na
 /-- The fingerprint caches of the core stay valid at an input with idle views and well-formed arenas that keeps every cell and row and the same caches. -/
 theorem InputCore.fingerprintsTo {a b : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
     (hc : InputCore a rows k) (hcl : InputCellsLe a b) (hfp : b.fingerprints = a.fingerprints)
-    (hvb : ViewsIdle b k') (hsb : StoreOK b.t.u.levels b.t.scope) (hlb : LevelArenaWF b.t.u.levels)
-    (hkb : ArenaWF b.env.name_keys) : FingerprintsValidFor b b.fingerprints := by
+    (hvb : ViewsIdle b k') (hsb : StoreOK b.t.u.levels b.t.scope) : FingerprintsValidFor b b.fingerprints := by
   rw [hfp]
   exact hc.fingerprints.mono (fingerprintsAgree_of_cells hcl hc.views hvb hc.store.terms.store hsb.terms.store
-    hc.store.terms.levelsWF hlb.mem hc.keys.tables.2.1 hkb)
+    hc.store.terms.levelsWF hc.keys.tables.2.1)
 
 /-- A call that leaves the environment, terms, views, root flag and fingerprint caches alone keeps the core. -/
 theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
@@ -255,8 +254,7 @@ theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl
     ⟨fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [he]; exact h,
       fun _ d h => ⟨d, by rw [he]; exact h⟩⟩
   have hvi := h.views.congr hv hr
-  have hfp := h.fingerprintsTo hc hf hvi (by rw [ht]; exact h.store) (by rw [ht]; exact h.levels)
-    (by rw [he]; exact h.keys.tables.2.1)
+  have hfp := h.fingerprintsTo hc hf hvi (by rw [ht]; exact h.store)
   have hu : InputUnpacked inp' := by
     have h7 := h.unpacked
     unfold InputUnpacked at h7 ⊢

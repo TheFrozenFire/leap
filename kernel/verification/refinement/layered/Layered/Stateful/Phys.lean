@@ -1837,9 +1837,9 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
         omega,
       fun h0 => (h0 htail1).elim⟩
   have hc1 : HintChainsOK { t.scope with free_bounds := fb, free_tail := ft, free_tail_base := ftb } :=
-    ht.store.hints.of_arenas_extend hw1 ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl
+    ht.store.hints.of_arenas_extend ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl
   have hcF : HintChainsOK { t.scope with packed := a, extra := a1, level_args := a2, wide_masks := a3, nats := a4, strs := a5, free_bounds := a6, free_tail := ft, free_tail_base := ftb, hints := th } :=
-    hc1.of_freeze (hTS.wf hw1)
+    hc1.of_freeze
       ⟨fun i x hx => by rw [hTS.packed.cell]; exact hx,
        fun i x hx => by rw [hTS.extra.cell]; exact hx,
        fun i x hx => by rw [hTS.level_args.cell]; exact hx,
@@ -1924,7 +1924,7 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
     have := arena_len_of_bounded (hP.2.wf hwf0.packed).bounded hi
     have h2 := hP.2.len
     simp only [termLen]; omega
-  obtain ⟨hcF, hcO⟩ := hch.of_fork_leased (hTC.wf hwf0)
+  obtain ⟨hcF, hcO⟩ := hch.of_fork_leased
     ⟨fun k x hx => by rw [hTC.packed.cell]; exact hx,
      fun k x hx => by rw [hTC.extra.cell]; exact hx,
      fun k x hx => by rw [hTC.level_args.cell]; exact hx,
@@ -1932,7 +1932,6 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
      fun k x hx => by rw [hTC.nats.cell]; exact hx,
      fun k x hx => by rw [hTC.strs.cell]; exact hx⟩
     hTC.termLen hblF
-    (hTO.wf hwf0)
     ⟨fun k x hx => by rw [hTO.packed.cell]; exact hx,
      fun k x hx => by rw [hTO.extra.cell]; exact hx,
      fun k x hx => by rw [hTO.level_args.cell]; exact hx,
@@ -1997,7 +1996,7 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
       by have h1 := (arena_retire_same ha).len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen, sRet] at h2 ⊢; omega,
       ht.store.terms.freeBounds.baseBelowTail⟩
   have hcR : HintChainsOK sRet :=
-    ht.store.hints.of_retire (hS.wf ht.store.terms.store)
+    ht.store.hints.of_retire
       ⟨fun k x hx => by rw [hS.packed.cell]; exact hx,
        fun k x hx => by rw [hS.extra.cell]; exact hx,
        fun k x hx => by rw [hS.level_args.cell]; exact hx,

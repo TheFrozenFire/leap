@@ -4626,8 +4626,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
     rw [sameFingerprints]
     refine preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
       forward.2.2.1 forward.2.2.2.1 forward.2.2.2.2.2
-      pre.terms.store.terms.store act.termsPhys.store.terms.store
-      pre.terms.levels.mem act.termsPhys.levels.mem pre.keys.tables.2.1 keys.tables.2.1 ?_)
+      ?_)
     intro n d hit
     rwa [declaration_identity_congr (a := cleared) (b := s₀) n maps.1
       (congrArg (·.owners) sameView) (congrArg (·.base) sameView) (congrArg (·.identities) sameView)]
@@ -8923,22 +8922,14 @@ private theorem flushInput_of_query_terms {s : parse.Input} {k : Model.K} {g : R
       subst hyx
       exact preCaches.stringPackageSafe.2 e x hm hy
   have hclosed : DeclsClosed t' s.env := preCaches.declsClosed.grow hrep.live hxN
-  have hfp : FingerprintsValidFor out out.fingerprints :=
-    preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
-      hxN hxL grow.2.2.2.2.2
-      before.terms.store.terms.store hp'.store.terms.store
-      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
-      (fun _ _ h => h))
+  have hfpAg : FingerprintsAgree s out :=
+    FingerprintsAgree.of_arenaExtends hxN hxL grow.2.2.2.2.2 (fun _ _ h => h)
+  have hfp : FingerprintsValidFor out out.fingerprints := preCaches.fingerprints.mono hfpAg
   have hcaches : RepCaches out g :=
     ⟨preCaches.cached, moveHolder preCaches.packageHolder, moveHolder preCaches.baseHolder,
      hpool, hpoolPhys, hentry, hlit, hspOK, hclosed, hfp, preCaches.constant⟩
   have hjobs : RepJobs out k g := by
     have jm := hrep.jobs.model
-    have hfpAg := FingerprintsAgree.of_arenaExtends
-      hxN hxL grow.2.2.2.2.2
-      before.terms.store.terms.store hp'.store.terms.store
-      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
-      (fun _ _ h => h)
     have jm' : RepJobsModel out k g := by reframe_rep jm with [grow, hfpAg]
     exact RepJobs.of_empty hquiesc jm'
   exact ⟨⟨hrep.notFailed, hphys, hrep.partialShape, henv', hrep.journaled, hcaches, hjobs⟩, grow⟩
@@ -9345,10 +9336,10 @@ theorem query_loop_simP
             scope_backend.Storage.has_free_at t2.scope b = .ok false := by
       cases q with
       | Whnf e | Infer e =>
-        exact has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree
+        exact has_free_at_of_extends hgrow2.2.2.1 hnoFree
       | DefEq a b =>
-        exact ⟨has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.1,
-          has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.2⟩
+        exact ⟨has_free_at_of_extends hgrow2.2.2.1 hnoFree.1,
+          has_free_at_of_extends hgrow2.2.2.1 hnoFree.2⟩
     have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 })
       mid3 (r, out) rest (MBody.evalWith_call_ok run)
       k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2

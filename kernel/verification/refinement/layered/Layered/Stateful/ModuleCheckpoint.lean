@@ -2395,8 +2395,8 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
     fingerprints := hc.fingerprints.mono
-      (FingerprintsAgree.of_arenaExtends hxN hxL hxK hwS.store hwT.store hwS.levelsWF hwT.levelsWF
-        hp.keys.keys.tables.2.1 hwK fun x d hid => by
+      (FingerprintsAgree.of_arenaExtends hxN hxL hxK
+        fun x d hid => by
           rw [declaration_identity_agree_checkpoint (a := s) hag hRowEq hOwnEq hbase hids x]
           exact hid)
     constant := ⟨hc.constant.1, hbk.2.2.2.2.2.2.2.2.2.2.2.trans hc.constant.2⟩ }

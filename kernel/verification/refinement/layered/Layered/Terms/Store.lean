@@ -305,7 +305,7 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
       arenaLen_le_of_extends_wf hok.terms.store.packed hterms.store.packed hx.packed
     refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx habs, hok.substs.mono hx hsub,
       hok.blocks.mono hx hblk hval, hok.values.mono hx hval,
-      hok.hints.of_arenas_extend hterms.store hx hlenLe hkh.1 hkh.2⟩, hx⟩
+      hok.hints.of_arenas_extend hx hlenLe hkh.1 hkh.2⟩, hx⟩
     · intro v idx hh
       rcases cache_insert_has hc hh with ⟨rfl, _, _, rfl⟩ | hold
       · exact hcellNew

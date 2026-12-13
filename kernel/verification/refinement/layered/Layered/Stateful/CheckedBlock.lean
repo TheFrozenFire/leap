@@ -378,7 +378,7 @@ theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepG
   have envGrow : ∀ {ctx : synthetic.Context}, EnvOK s.t s.env ctx g.rows → EnvOK t s.env ctx g.rows :=
     fun h => h.grow grow.2.2.1 hin.store.terms.store.terms.levelsWF terms.store.terms.levelsWF grow.2.2.2.1
   obtain ⟨caches, jobs⟩ :=
-    term_growth_caches_jobs hin.live hin.store.keys.tables.2.1 hin.store.terms terms hin.caches hin.jobs grow
+    term_growth_caches_jobs hin.live hin.store.terms terms hin.caches hin.jobs grow
   have live := envGrow hin.live
   refine ⟨{ hin with
       store, live, caches, jobs
