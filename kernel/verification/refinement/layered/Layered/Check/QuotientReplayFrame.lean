@@ -67,7 +67,7 @@ local macro "accept_quotient_guard " h:ident r:ident " unless " p:term : tactic 
 private theorem quotient_primitive_finish {input output : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk u v : U32} {eq : Option U32} {T : RawTerm}
     (type : RawTermDenotes (termCell input.t.scope) d.ty T)
-    (start : term.Terms) (selected : Option U32) (sameSelection : selected = eq)
+    (start : term.Terms)
     (startStore : StoreOK start.u.levels start.scope) (startWF : LevelArenaWF start.u.levels)
     (startInst : InstOK start)
     (nodes : TermArenasExtend input.t.scope start.scope)
@@ -77,7 +77,7 @@ private theorem quotient_primitive_finish {input output : parse.Input} {d : env.
       let st ← nbe.Store.Insts.CoreDefaultDefault.default
       let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
       let ck ← check.Checker.new taken input.env synthetic.Context.LIVE st ps
-      let key ← lift (core.option.Option.unwrap_or selected 0#u32)
+      let key ← lift (core.option.Option.unwrap_or eq 0#u32)
       let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk key u v
       let (returned, _) ← check.Checker.into_parts checked
       Result.ok (verdict, { input with t := returned })) = .ok (.Ok (), output)) :
@@ -98,8 +98,7 @@ private theorem quotient_primitive_finish {input output : parse.Input} {d : env.
   obtain ⟨base, opened, ran⟩ := bind_eq_ok ran
   obtain ⟨key, selectedKey, ran⟩ := bind_eq_ok ran
   have keyEq : key = eq.getD 0#u32 := by
-    rw [← sameSelection]
-    cases selected <;> exact (Result.ok_injective selectedKey).symm
+    cases eq <;> exact (Result.ok_injective selectedKey).symm
   subst key
   obtain ⟨⟨verdict, checked⟩, compared, ran⟩ := bind_eq_ok ran
   obtain ⟨⟨returned, _⟩, parts, ran⟩ := bind_eq_ok ran
@@ -270,12 +269,12 @@ private theorem quotient_primitive_sort_trace {input output : parse.Input} {d : 
     unfold QPrim.eqGate at eqRun
     have gate : eqGate = .inl (t₁, none) := (Result.ok_injective eqRun).symm
     rw [gate] at cont
-    exact quotient_primitive_finish type t₁ none rfl store₁ wf₁ inst₁ (scope₁.symm ▸ TermArenasExtend.refl _) levels₁ cont
+    exact quotient_primitive_finish type t₁ store₁ wf₁ inst₁ (scope₁.symm ▸ TermArenasExtend.refl _) levels₁ cont
   | some eq =>
     obtain ⟨t₄, gate, store₄, wf₄, inst₄, scope₄, levels₄⟩ :=
       quotient_eq_gate_accept store₁ wf₁ inst₁ scope₁ rows eqRun rejects
     rw [gate] at cont
-    exact quotient_primitive_finish type t₄ (.some eq) rfl store₄ wf₄ inst₄ (scope₁.symm ▸ scope₄)
+    exact quotient_primitive_finish type t₄ store₄ wf₄ inst₄ (scope₁.symm ▸ scope₄)
       (levels₁.trans levels₄) cont
 
 /-- A successful primitive check reaches the signature's actual sort checker
