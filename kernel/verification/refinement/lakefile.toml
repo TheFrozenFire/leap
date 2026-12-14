@@ -20,7 +20,7 @@ path = "../metalean"
 [[require]]
 name = "aeneas"
 git = "https://github.com/zksecurity/aeneas-pp"
-rev = "579cc20d8da81e9f6aea31b6c23b42332bcbc8a1"
+rev = "282d38aef605b2b87ca3ccc890de76c50c0e555e"
 subDir = "backends/lean"
 
 [[require]]
