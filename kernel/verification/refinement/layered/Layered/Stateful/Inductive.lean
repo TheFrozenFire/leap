@@ -1806,12 +1806,6 @@ theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option e
   obtain ⟨sp, rfl⟩ := check_block_literals_spk hcall
   exact ⟨rfl, RepPhysFailed.of_stringPackage hp⟩
 
-private theorem annotationBound {rows : U32 → Option env.Decl} {ck : check.Checker} {p pt : U32}
-    (phys : EnginePhysOK rows ck.en) (call : check.Checker.annotation ck p = .ok pt) :
-    pt.val < termLen ck.en.t.scope := by
-  obtain ⟨_, value, _, localAt⟩ := annotation_ok call
-  exact (phys.terms.locals (pt, value) (List.mem_of_getElem? localAt)).1
-
 private def ctorParamBounds (cap : inductive.check_ctor_param_domains.closure) (ck : check.Checker) :=
   ∀ p ∈ cap.2.1.val, p.val < termLen ck.en.t.scope
 
@@ -1820,7 +1814,7 @@ private theorem ctorParamDomainStep {rows : U32 → Option env.Decl}
     (i : Usize) (dom body : U32) (out : _) (bounds : ctorParamBounds cap ck)
     (run : inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
       cap (ck, i, dom, body) = .ok out)
-    (hp : EnginePhysOK rows ck.en) (hdom : dom.val < termLen ck.en.t.scope) :
+    (hp : EnginePhysOK rows ck.en) :
     CkStep rows ck out.2.1 ∧
       (∀ v, out.1 = .Ok (some v) → v.val < termLen out.2.1.en.t.scope) ∧
       ctorParamBounds out.2.2 out.2.1 := by
@@ -1831,9 +1825,8 @@ private theorem ctorParamDomainStep {rows : U32 → Option env.Decl}
   · cases Result.ok_injective run
     exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, (fun _ no => by cases no), bounds⟩
   · obtain ⟨p, read, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    obtain ⟨pt, ann, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    obtain ⟨_, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
     have pb := bounds p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val read))
-    have ptb := annotationBound hp ann
     obtain ⟨choice, compared, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
     have route : match choice with
       | .inl mid => CkStep rows ck mid
@@ -1841,7 +1834,7 @@ private theorem ctorParamDomainStep {rows : U32 → Option env.Decl}
           (∀ v, failure.1 ≠ .Ok (some v)) := by
       split at compared
       · obtain ⟨⟨r, mid⟩, infer, compared⟩ := Leap.Refinement.Fixpoint.bind_eq_ok compared
-        obtain ⟨step, _⟩ := checker_infer_sort_step hp hdom infer
+        obtain ⟨step, _⟩ := checker_infer_sort_step hp infer
         cases r with
         | Err error => cases Result.ok_injective compared; exact ⟨step, rfl, fun _ eq => by cases eq⟩
         | Ok result => cases Result.ok_injective compared; exact step
@@ -1856,9 +1849,7 @@ private theorem ctorParamDomainStep {rows : U32 → Option env.Decl}
       exact fun q mem => Nat.lt_of_lt_of_le (bounds q mem) (step.termLen_le hp)
     | inl mid =>
       obtain ⟨⟨r, final⟩, eq, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-      have le := route.termLen_le hp
-      have step := route.trans (checker_defeq_step route.1
-        (Nat.lt_of_lt_of_le hdom le) (Nat.lt_of_lt_of_le ptb le) eq)
+      have step := route.trans (checker_defeq_step route.1 eq)
       have bound {q : U32} (hq : q.val < termLen ck.en.t.scope) : q.val < termLen final.en.t.scope :=
         Nat.lt_of_lt_of_le hq (step.termLen_le hp)
       cases r with
@@ -1899,10 +1890,10 @@ private theorem checkCtorParamDomainsLoop (params : Slice U32) (rows : U32 → O
       checker_telescope_loop_frame
         inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         ctorParamBounds (by
-          intro cap cc i a b o hc hr hcphys ha _
+          intro cap cc i a b o hc hr hcphys _ _
           obtain ⟨⟨value, cc', cap'⟩, step, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
           cases Result.ok_injective hr
-          exact ctorParamDomainStep cap cc i a b (value, cc', cap') hc step hcphys ha)
+          exact ctorParamDomainStep cap cc i a b (value, cc', cap') hc step hcphys)
         (fun _ _ _ old phys step p hit => Nat.lt_of_lt_of_le (old p hit) (step.termLen_le phys))
         ck (np, params, c) _ c.d.ty (r, mid) telescope hp (hctors _ mem).1
         (by simp [alloc.vec.Vec.new]) hps
@@ -2227,19 +2218,17 @@ private theorem typeFormerTelescopeLoopFrame (ty : U32) (np : Usize) (first : Bo
               · exact keepParams step x old
               · exact pBound
           · obtain ⟨p, readParam, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
-            obtain ⟨pt, ann, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
+            obtain ⟨_, -, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
             have pBound : p.val < termLen ck.en.t.scope := by
               unfold alloc.vec.Vec.index at readParam
               exact paramsBound p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val readParam))
-            obtain ⟨_, value, _, localAt⟩ := annotation_ok ann
-            have ptBound := (hp.terms.locals (pt, value) (List.mem_of_getElem? localAt)).1
             obtain ⟨caseType, typeCall, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
             have typeStep : match caseType with
               | .inl ck' => CkStep rows ck ck'
               | .inr p => CkStep rows ck p.2 ∧ ∀ value, p.1 ≠ .Ok value := by
               split at typeCall
               · obtain ⟨⟨r, ck'⟩, infer, typeCall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok typeCall
-                obtain ⟨step, _⟩ := checker_infer_sort_step hp domBound infer
+                obtain ⟨step, _⟩ := checker_infer_sort_step hp infer
                 cases r with
                 | Ok level => cases Result.ok_injective typeCall; exact step
                 | Err err => cases Result.ok_injective typeCall; exact ⟨step, fun _ impossible => by cases impossible⟩
@@ -2251,10 +2240,8 @@ private theorem typeFormerTelescopeLoopFrame (ty : U32) (np : Usize) (first : Bo
               cases Result.ok_injective select
               exact typeStep
             | inl ck1 =>
-              have le1 := typeStep.termLen_le hp
               obtain ⟨⟨r, ck2⟩, defeq, compare⟩ := Leap.Refinement.Fixpoint.bind_eq_ok compare
-              have step := typeStep.trans (checker_defeq_step typeStep.1
-                (Nat.lt_of_lt_of_le domBound le1) (Nat.lt_of_lt_of_le ptBound le1) defeq)
+              have step := typeStep.trans (checker_defeq_step typeStep.1 defeq)
               cases r with
               | Err err =>
                 reduce_lets compare
@@ -2293,7 +2280,7 @@ private theorem typeFormerTelescopeLoopFrame (ty : U32) (np : Usize) (first : Bo
           exact ⟨step, bounds, fun l equal => keepLevel step (indexBound l equal),
             Nat.lt_of_lt_of_le bodyBound (step.termLen_le hp), localBound⟩
       · obtain ⟨⟨r, ck1⟩, infer, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
-        obtain ⟨step1, inferBound⟩ := checker_infer_sort_step hp domBound infer
+        obtain ⟨step1, inferBound⟩ := checker_infer_sort_step hp infer
         cases r with
         | Err err => cases Result.ok_injective choose; exact ⟨step1, fun _ impossible => by cases impossible⟩
         | Ok l =>
@@ -2439,7 +2426,7 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
   · let i := it.iter.slice.val[it.iter.i]'fit
     have indBound := (formers i (List.getElem_mem fit)).1
     obtain ⟨⟨r0, ck1⟩, infer, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨step1, _⟩ := checker_infer_sort_step hp indBound infer
+    obtain ⟨step1, _⟩ := checker_infer_sort_step hp infer
     have le1 := step1.termLen_le hp
     have params1OK : ∀ p ∈ params.val, p.val < termLen ck1.en.t.scope :=
       fun p mem => Nat.lt_of_lt_of_le (paramsBound p mem) le1
@@ -3050,7 +3037,7 @@ private theorem ctorFieldInfoFrame {rows : U32 → Option env.Decl} {ck ck' : ch
 
 private theorem ctorCallbackParamBranch {rows : U32 → Option env.Decl} {ck : check.Checker}
     {cap : inductive.check_ctor.closure} {count : Usize} {a binder : U32} {out : CtorCallbackOut}
-    (hp : EnginePhysOK rows ck.en) (ha : a.val < termLen ck.en.t.scope)
+    (hp : EnginePhysOK rows ck.en)
     (bounds : ctorCaptureIn ck cap) (hlt : count < cap.1)
     (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
       cap (ck, count, a, binder) = .ok out) :
@@ -3069,17 +3056,15 @@ private theorem ctorCallbackParamBranch {rows : U32 → Option env.Decl} {ck : c
       (h : x.val < termLen ck.en.t.scope) : x.val < termLen ck'.en.t.scope :=
     Nat.lt_of_lt_of_le h (step.termLen_le hp)
   obtain ⟨p, read, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  obtain ⟨pt, ann, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨_, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   have pb := bounds.1 p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val read))
-  obtain ⟨_, value, _, loc⟩ := annotation_ok ann
-  have ptb := (hp.terms.locals (pt, value) (List.mem_of_getElem? loc)).1
   obtain ⟨branch, chose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   have route : match branch with
       | .inl mid => CkStep rows ck mid
       | .inr failure => ctorCallbackFrame rows ck failure := by
     split at chose
     · obtain ⟨⟨r, mid⟩, infer, chose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chose
-      obtain ⟨step, _⟩ := checker_infer_sort_step hp ha infer
+      obtain ⟨step, _⟩ := checker_infer_sort_step hp infer
       cases r with
       | Ok level => cases Result.ok_injective chose; exact step
       | Err error =>
@@ -3092,7 +3077,7 @@ private theorem ctorCallbackParamBranch {rows : U32 → Option env.Decl} {ck : c
   | inr failure => cases Result.ok_injective call; exact route
   | inl mid =>
     obtain ⟨⟨r, after⟩, defeq, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    have step := route.trans (checker_defeq_step route.1 (move route ha) (move route ptb) defeq)
+    have step := route.trans (checker_defeq_step route.1 defeq)
     cases r with
     | Err error =>
       cases Result.ok_injective call
@@ -3182,7 +3167,7 @@ private theorem ctorCallbackFieldBranch {rows : U32 → Option env.Decl} {ck : c
       (h : x.val < termLen ck.en.t.scope) : x.val < termLen ck'.en.t.scope :=
     Nat.lt_of_lt_of_le h (step.termLen_le hp)
   obtain ⟨⟨r, mid⟩, infer, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  obtain ⟨first, _⟩ := checker_infer_sort_step hp ha infer
+  obtain ⟨first, _⟩ := checker_infer_sort_step hp infer
   cases r with
   | Err error =>
     cases Result.ok_injective call
@@ -3307,7 +3292,7 @@ private theorem ctorCallbackPhys {rows : U32 → Option env.Decl} {ck : check.Ch
       cap (ck, count, a, binder) = .ok out) :
     ctorCallbackFrame rows ck out := by
   by_cases hlt : count < cap.1
-  · exact ctorCallbackParamBranch hp ha bounds hlt call
+  · exact ctorCallbackParamBranch hp bounds hlt call
   · exact ctorCallbackFieldBranch hp hh ha bounds hlt call
 
 
@@ -3483,7 +3468,7 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
   unfold inductive.check_ctor at hcall
   obtain ⟨firstInd, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   obtain ⟨⟨init, mid⟩, infer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-  obtain ⟨step, _⟩ := checker_infer_sort_step hp hc.1 infer
+  obtain ⟨step, _⟩ := checker_infer_sort_step hp infer
   cases init with
   | Err err =>
     cases Result.ok_injective hcall
@@ -4130,11 +4115,11 @@ private theorem levelEqFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engi
 
 private theorem checkerIsPropStep {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (hp : EnginePhysOK rows ck.en)
     (call : check.Checker.is_prop ck e = .ok (r, ck')) : CkStep rows ck ck' := by
   unfold check.Checker.is_prop at call
   obtain ⟨⟨inferred, mid⟩, infer, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  obtain ⟨midPhys, midTerms, _⟩ := inferTermPhysFrame hp he infer
+  obtain ⟨midPhys, midTerms, _⟩ := inferTermPhysFrame hp infer
   have midEnv := congrArg NamesKey.env (engine_infer_term_keeps_key infer)
   cases inferred with
   | Err err =>
@@ -4181,9 +4166,9 @@ private theorem hasUnfixedDataFieldLoopFrame (ra : small_args.Arguments) (rows :
   cases next with
   | none => cases Result.ok_injective call; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
   | some field =>
-    obtain ⟨type, ann, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨⟨r, mid⟩, isProp, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    have step := checkerIsPropStep hp (annotationBound hp ann) isProp
+    have step := checkerIsPropStep hp isProp
     cases r with
     | Err error => cases Result.ok_injective call; exact step
     | Ok answer =>
@@ -5417,7 +5402,6 @@ theorem recursor_app_check_rule_phys_frame {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows)
     (happ : RecursorAppWF ck.en.t (arenaLen ck.en.env.names) app)
-    (hrhs : rule.rhs.val < termLen ck.en.t.scope ∧ rule.ctor.val < arenaLen ck.en.env.names)
     (hcall : inductive.RecursorApp.check_rule app ck rule = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   unfold inductive.RecursorApp.check_rule at hcall
@@ -5511,31 +5495,29 @@ theorem recursor_app_check_rule_phys_frame {rows : U32 → Option env.Decl}
                   obtain ⟨⟨lhs1, t6⟩, app4, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
                   obtain ⟨p6, n6, g6, _⟩ := terms_apps_phys_frame p5 n5 app4
                   obtain ⟨⟨lhs2, t7⟩, app5, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                  obtain ⟨p7, n7, g7, lhsIn⟩ := terms_app_phys_frame p6 n6 app5
+                  obtain ⟨p7, n7, g7, -⟩ := terms_app_phys_frame p6 n6 app5
                   have buildLhs := ckStep_withTerms start.1 p7 n7 (g1.trans (g2.trans (g3.trans
                     (g4.trans (g5.trans (g6.trans g7))))))
                   obtain ⟨⟨lhsType, ck3⟩, lhsInfer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                  obtain ⟨inferLhs, lhsTypeIn⟩ := checker_infer_step buildLhs.1 lhsIn lhsInfer
+                  obtain ⟨inferLhs, -⟩ := checker_infer_step buildLhs.1 lhsInfer
                   have left := (start.trans buildLhs).trans inferLhs
                   cases lhsType with
                   | Err error => cases Result.ok_injective hcall; exact left
                   | Ok lhsTy =>
                     obtain ⟨⟨rhs, t8⟩, rhsApply, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                    obtain ⟨p8, n8, g8, rhsIn⟩ := terms_apps_phys_frame left.1.terms.terms left.1.names.tNames rhsApply
+                    obtain ⟨p8, n8, g8, -⟩ := terms_apps_phys_frame left.1.terms.terms left.1.names.tNames rhsApply
                     obtain ⟨⟨rhs1, t9⟩, rhsApply1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                    obtain ⟨p9, n9, g9, rhsIn1⟩ := terms_apps_phys_frame p8 n8 rhsApply1
+                    obtain ⟨p9, n9, g9, -⟩ := terms_apps_phys_frame p8 n8 rhsApply1
                     have buildRhs := ckStep_withTerms left.1 p9 n9 (g8.trans g9)
                     obtain ⟨⟨rhsType, ck4⟩, rhsInfer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                    obtain ⟨inferRhs, rhsTypeIn⟩ := checker_infer_step buildRhs.1
-                      (rhsIn1 (rhsIn (hrhs.1.trans_le (left.termLen_le hp)))) rhsInfer
+                    obtain ⟨inferRhs, -⟩ := checker_infer_step buildRhs.1 rhsInfer
                     have rhsStep := buildRhs.trans inferRhs
                     have right := left.trans rhsStep
                     cases rhsType with
                     | Err error => cases Result.ok_injective hcall; exact right
                     | Ok rhsTy =>
                       obtain ⟨⟨equal, ck5⟩, compare, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-                      have done := right.trans (checker_defeq_step right.1 (rhsTypeIn rhsTy rfl)
-                        ((lhsTypeIn lhsTy rfl).trans_le (rhsStep.termLen_le left.1)) compare)
+                      have done := right.trans (checker_defeq_step right.1 compare)
                       cases equal with
                       | Err error => cases Result.ok_injective hcall; exact done
                       | Ok b =>
@@ -5566,34 +5548,25 @@ private theorem recursorRulesLoopPhys (rows : U32 → Option env.Decl) (app : in
       inductive.recursor_rules_preserve_types_loop it ck app = .ok out →
       EnginePhysOK rows ck.en → EnvHandlesIn ck.en.t rows →
       RecursorAppWF ck.en.t (arenaLen ck.en.env.names) app →
-      (∀ rule ∈ sliceRest it, rule.rhs.val < termLen ck.en.t.scope ∧
-        rule.ctor.val < arenaLen ck.en.env.names) →
       match out with
       | .inl done => CkStep rows ck done
       | .inr (_, done) => CkStep rows ck done := by
   partial_induct inductive.recursor_rules_preserve_types_loop
-  intro loop ih it ck out call hp hh wf rules
-  obtain ⟨⟨item, it'⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  obtain ⟨head, tail⟩ := slice_next_rest iter
+  intro loop ih it ck out call hp hh wf
+  obtain ⟨⟨item, it'⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   cases item with
   | none =>
     cases Result.ok_injective call
     exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
   | some rule =>
-    have mem : rule ∈ sliceRest it := List.mem_of_mem_head? head.symm
     obtain ⟨⟨r, mid⟩, checked, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    have step : CkStep rows ck mid := recursor_app_check_rule_phys_frame hp hh wf (rules rule mem) checked
+    have step : CkStep rows ck mid := recursor_app_check_rule_phys_frame hp hh wf checked
     cases r with
     | Err error => cases Result.ok_injective call; exact step
     | Ok value =>
       have handles := envHandlesIn_mono_terms hp.terms.terms.store.terms.store
         step.1.terms.terms.store.terms.store hp.terms.terms.levels.mem step.1.terms.terms.levels.mem hh step.2.1
-      have tailRules : ∀ rule ∈ sliceRest it', rule.rhs.val < termLen mid.en.t.scope ∧
-          rule.ctor.val < arenaLen mid.en.env.names := by
-        intro rule mem
-        obtain ⟨hrhs, hctor⟩ := rules rule (sliceRest_tail_mem tail mem)
-        exact ⟨hrhs.trans_le (step.termLen_le hp), step.2.2.symm ▸ hctor⟩
-      have done := ih it' mid out call step.1 handles (recursorAppWF_mono hp step wf) tailRules
+      have done := ih it' mid out call step.1 handles (recursorAppWF_mono hp step wf)
       cases out with
       | inl finish => exact step.trans done
       | inr finish => exact step.trans done
@@ -5618,8 +5591,7 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
       hp.terms.terms hp.names.tNames paramNames levels
     have step := ckStep_withTerms hp termPhys termNames pre
     obtain ⟨⟨sort, ck1⟩, infer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨inferStep, _⟩ := checker_infer_sort_step step.1
-      (hd.1.1.trans_le (step.termLen_le hp)) infer
+    obtain ⟨inferStep, _⟩ := checker_infer_sort_step step.1 infer
     have total := step.trans inferStep
     cases sort with
     | Err error => cases Result.ok_injective hcall; exact total
@@ -5707,7 +5679,6 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
               have argEq := args_deref argsOK argDeref
               have envEq := all.2.2
               have nameIn := all.1.names.tNames.nodes _ _ atHead
-              have len := terms_prefix_lens hp.terms.terms phys all.2.1
               have levelLen := (terms_prefix_lens termPhys phys (inferStep.trans (telStep.trans piStep)).2.1).2
               have trimSubset : ∀ x ∈ trimmed.val, x ∈ pref.val := by
                 unfold alloc.vec.Vec.truncate at trim
@@ -5735,13 +5706,6 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
               have tail := recursorRulesLoopPhys rows _ _ ck3 out run all.1
                 (envHandlesIn_mono_terms hp.terms.terms.store.terms.store phys.store.terms.store
                   hp.terms.terms.levels.mem phys.levels.mem hh all.2.1) appIn
-                (by
-                  intro rule mem
-                  have hit : rule ∈ rules.val := by simpa [sliceRest, alloc.vec.Vec.deref, alloc.vec.Vec.val] using mem
-                  have handles := hd.1.2
-                  have names := hd.2.2.2
-                  rw [kind] at handles names
-                  exact ⟨(handles rule hit).trans_le len.1, envEq.symm ▸ names.2 rule hit⟩)
               cases out with
               | inl finish => cases Result.ok_injective hcall; exact all.trans tail
               | inr finish => cases Result.ok_injective hcall; exact all.trans tail
@@ -10057,7 +10021,6 @@ theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hstage : BlockStagePhys s₀ k g ctr ds s checks)
     (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (_hres : res.val < arenaLen s.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
       BlockStagePhys s₀ k g ctr ds s' checks := by
@@ -10083,12 +10046,11 @@ theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} 
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : BlockStageInv s k g ctr ds cur checks)
     (hnst : NestedTermsWF nst cur.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (hres : result.val < arenaLen cur.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
     cur' = { cur with t := cur'.t } ∧ ArenasExtend cur cur' ∧ ArenasExtend cur' cur ∧
       BlockStageInv s k g ctr ds cur' checks := by
   obtain ⟨shape, grow, back, post⟩ :=
-    check_zero_rank_restores_stage_phys h.toPhys hnst hnd hres hcall
+    check_zero_rank_restores_stage_phys h.toPhys hnst hnd hcall
   refine ⟨shape, grow, back, ?_⟩
   let next := cur'.t
   have eq : cur' = { cur with t := next } := shape
@@ -13041,7 +13003,7 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                 have distinct : (nst'.mapping.val.map Prod.fst).Nodup := by
                   rw [mapping]
                   exact nested_discovery_mapping_distinct opening replaced
-                obtain ⟨_, grow5, _, stage5⟩ := check_zero_rank_restores_stage_phys stage4 nst4.terms distinct res4 zero
+                obtain ⟨_, grow5, _, stage5⟩ := check_zero_rank_restores_stage_phys stage4 nst4.terms distinct zero
                 cases rank with
                 | Err e =>
                   cases Result.ok_injective hcall
@@ -13686,10 +13648,9 @@ theorem checker_infer_cone_reachable {s : parse.Input} {rows : U32 → Option en
 
 /-- §2.9 item 2 (set-level glue): any output whose mentions fall in `sp`, an input term, or the
 cone stays in `ConeReachable`. -/
-theorem engine_output_cone_reachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem engine_output_cone_reachable {k : Model.K}
     {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
     {inputs : List Model.Term} {out : Model.Term}
-    (_hrep : Rep s k g ctr)
     (hin : ∀ t ∈ inputs, ∀ n ∈ t.mentions, ConeReachable k.entries d sp blockHeads privHeads n)
     (hfoot : ∀ n ∈ out.mentions, n ∈ sp ∨ (∃ t ∈ inputs, n ∈ t.mentions) ∨
       ∃ r ∈ Model.cone sp k.entries d List.nil, r.name = n) :
@@ -16249,9 +16210,9 @@ private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
   · exact block_flat_roots_ctor_inputs hcount hden
   · intro j c
     dsimp only [roots]
-    have hc : c.val < (b.types[primary j]).ctors.length := (hcount (primary j)).symm ▸ c.isLt
+    have hc : c.val < (b.types[j.val]'(primary j).isLt).ctors.length := (hcount (primary j)).symm ▸ c.isLt
     rw [List.getElem?_eq_getElem (show j.val < b.types.length from (primary j).isLt)]
-    change (((some b.types[primary j]).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen)) = _
+    change (((some (b.types[j.val]'(primary j).isLt)).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen)) = _
     exact congrArg (Option.map (·.sig.type.toOpen)) (List.getElem?_eq_getElem hc)
 
 private theorem block_flat_inputs_mono {a z : parse.Input} {ra rz : U32 → Option env.Decl}
@@ -18144,7 +18105,6 @@ variable {host : Pred} {ν : Renaming} {b : BlockDecl} {roots : BlockExpandedRoo
   {sorts : Fin (memberCountT b List.nil) → GenSortT (memberCountT b List.nil)}
   {pkg : GeneratedPackageT} {keep : Model.Name → Bool}
 
-set_option backward.isDefEq.respectTransparency false in
 private noncomputable def block_route_flat_host_support_src
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18193,7 +18153,6 @@ private noncomputable def block_route_flat_host_support_src
   · simp only [List.getElem?_map, hget', Option.map_some, OpenBinderT.rename]
   · rw [hPubIds]; exact hread'
 
-set_option backward.isDefEq.respectTransparency false in
 private noncomputable def block_route_flat_host_support
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18273,7 +18232,6 @@ private noncomputable def block_route_flat_host_support
   rw [hL, hP]
   exact flatCastSupportData (j := j) (ec := e) (pc := pc) (nf' := nfHost j c) hLen heNames hpNames hSource
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_roots
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18326,14 +18284,12 @@ private theorem block_route_flat_reads_roots
       (primNamesFn_inj hPrimNdHost) hfree _ (hReadPublic.1 (j.cast hLen) (c.cast (hPubCtors j)))
   · intro j c
     have hefree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-        host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-      rw [heNames]
-      exact hExpFree _
+        host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+      (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
     exact block_flat_cast_ctor_root (host := host) hLen _ _ heNames hExpInj hExpFree
       (expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)) hefree _
         (hReadExpanded.1 (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_fields
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18377,9 +18333,8 @@ private theorem block_route_flat_reads_fields
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18463,9 +18418,8 @@ private theorem block_route_flat_reads_exits
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c g
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18579,7 +18533,6 @@ private theorem block_route_flat_reads_exits
       | recursive arity Δ t' κ _ _ => exact hNew
     · exact Fin.elim0 a
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_ret
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18619,9 +18572,8 @@ private theorem block_route_flat_reads_ret
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18662,7 +18614,6 @@ private theorem block_route_flat_reads_ret
   rw [hRet, hIds]
   exact hNew
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_pub
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18745,9 +18696,9 @@ private theorem block_route_flat_reads_binders
     obtain ⟨D, u, hD, hEq⟩ := hBind i
     refine ⟨D, u, ?_, hEq⟩
     simpa [synHost, flatSynHost, BlockSyn.rename, BlockSyn.keep, blockFlatSyn, feHost, flatCastFormer,
-      GenSortT.rename, j₀, ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename, Function.comp_def] using hD
+      GenSortT.rename, j₀, ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename,
+      Function.comp_def] using hD
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_elim
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
     {expCtor : (j : Fin (memberCountT b List.nil)) → Fin (ctorsOfT roots.outss j.val) → CtorEv fe j}
@@ -18817,7 +18768,6 @@ private theorem block_rename_primNamesFn {b : BlockDecl} {ν : Renaming}
     (List.getElem_map (f := IndDecl.rename ν) (l := b.types) (i := j.val)
       (h := (j.isLt : j.val < (b.types.map (IndDecl.rename ν)).length)))
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
     {b : BlockDecl} {roots : BlockExpandedRoots b List.nil}
     {trees : BlockOpenedCtors roots} {pub : BlockPublicCtors b}
@@ -18924,9 +18874,8 @@ private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
     | right a => exact Fin.elim0 a
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   have hpInj := primNamesFn_inj hPrimNdHost
   have hpFree := fun j => coord_none_of_not_mem_rows host (hHostNames _
     (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
@@ -19006,7 +18955,6 @@ private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
              (indices := indices) (containers := containers) (seeds := seeds) (P := P) (genP := genP)
              (sorts := sorts) (pkg := pkg) (keep := keep) hLen hCtors dimExpHost hElimination }⟩
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {rs : List Model.Row}
     {b : BlockDecl} {roots : BlockExpandedRoots b List.nil}
     {trees : BlockOpenedCtors roots} {pub : BlockPublicCtors b}
@@ -19136,7 +19084,6 @@ private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {r
     hLen hPrimNdHost hPrivInj hHostNames hPrivHost hReadFormer hReadExpanded hReadPublic
     hReadPublicPruned hElimination hReadSupport hReadBinders
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked out : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks store3 spare3 store4 spare4 checkedStore outStore : nbe.Store}
@@ -19354,7 +19301,6 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
       hReads2
       (hReads4 trivial hAuxFree) hReadsPub hReads5 hReads6, hRef.2⟩
 
-set_option backward.isDefEq.respectTransparency false in
 /-- m3-inductive §2.2 flat route (S1 `false`, then S2–S6 through `generate`): composes `block_stage_route_flat`,
 `block_stage_formers`, `block_stage_declare_formers`, `block_stage_ctors`, `block_stage_elimination` and
 `block_stage_generate`, with the public constructor fields of `syn` taken from S4 and the catalogue from S4's
@@ -19937,7 +19883,6 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
     (stage4 : BlockStageInv s₁ k g ctr List.nil input4 checks4)
     (nst4 : NestedWF nst' input4) (scope4 : BlockExpandedRootScope roots input4 (alloc.vec.Vec.deref nst'.inds) priv)
     (mappingDistinct : (nst'.mapping.val.map Prod.fst).Nodup)
-    (resBound4 : res.val < arenaLen input4.t.u.levels)
     (hidxLen : indexes.val.length = (alloc.vec.Vec.deref inds).val.length)
     (idxBounds4 : ∀ lv ∈ indexes.val, lv.val < arenaLen input4.t.u.levels)
     (levels4 : BlockStageLevels input4 nst'.levels ps)
@@ -19968,7 +19913,7 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
   let is := alloc.vec.Vec.deref inds
   let cs := alloc.vec.Vec.deref ctors
   obtain ⟨shape5, g5, back5, stage5⟩ :=
-    check_zero_rank_restores_stage stage4 nst4.terms mappingDistinct resBound4 zero
+    check_zero_rank_restores_stage stage4 nst4.terms mappingDistinct zero
   have g45 := g4.trans g5
   have g15 := g13.trans g45
   have names45 : arenaLen input4.env.names ≤ arenaLen input5.env.names := by
@@ -20088,7 +20033,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     have ht := (terms_prefix_lens stage2.phys.terms hz.terms grow.1).1
     have hl := arenaLen_le_of_extends stage2.phys.terms.levels.mem hz.terms.levels.mem grow.2.2.2.1
     exact block_nested_dims_mono counted ht hl (dims2 q refs host ν hosts stable fresh)
-  obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, resBound4, recTrue, idxLen, idxBounds4,
+  obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, -, recTrue, idxLen, idxBounds4,
     levels4, gadgets4, saved, ev, generatedAt, scratchGen, expFirst, expNames, fullIdx,
     generatedRaw, resultU, indexLevels, trees, onlyProp, kFlag, recPs, elim, genP, sorts,
     restoredModel, pkg, resolve, _, _, _, _, _, _, _, result4, _, _, pLen4, pOrder4, params4, layout4, _, _, _⟩ :=
@@ -20101,7 +20046,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   subst rec
   obtain ⟨seedsOK, hAuxFree⟩ :=
     block_nested_after_aux (trees := trees) (rs := rs) hfront hrep hinv hsp hden hfresh g13 g4
-      stage4 nst4 scope4 mappingDistinct resBound4 (idxLen.trans ninds2.symm) idxBounds4
+      stage4 nst4 scope4 mappingDistinct (idxLen.trans ninds2.symm) idxBounds4
       levels4 gadgets4 reg3 params3 absent3 safe3 univs3 np3 result4 pLen4 pOrder4 params4
       seedShape (fun hz grow => dimsAt hz (g3.trans grow)) zero reset declareFormers originalCtors
       occurrences declareCtors
