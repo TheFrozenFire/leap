@@ -70,6 +70,7 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 - Lean package (retired 12-11; runs only the 4.36-0.6 release): thread:delegated-task:command%3Amcp%3A606ea925-4daf-46c8-91a3-41a56e5f4392%3Adelegate-task%3A47a2b5de-f347-48d5-b0d1-5ec3aab93d2d
 - module artifacts, memory and M1: thread:delegated-task:command%3Amcp%3Ab9099e6c-f58f-4296-9c82-5e65c6a4affa%3Adelegate-task%3A9fe577a1-5223-47fc-a672-f4c92cd5f98f
 - infra (land and the CI; on demand): thread:delegated-task:command%3Amcp%3A2aa1cfcb-ab8a-4536-adba-4cd531137ea7%3Adelegate-task%3Ac4d20a47-8da1-4433-baa3-bd5e44dcf63c
+- incremental caching: thread:delegated-task:command%3Amcp%3Ae4df0431-8cb7-4008-b72f-6fc9eae6cb75%3Adelegate-task%3A1350e126-e424-4a15-90dd-19a9b533ee1e
 
 ## Checked by land
 
