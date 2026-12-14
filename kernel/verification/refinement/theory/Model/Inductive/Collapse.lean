@@ -594,8 +594,7 @@ theorem axMap_const_fam {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ n : Nat} (pre : ζ₀
     (j : Fin k) (ls : Fin ℓ₀ → Level ℓ) :
     axMap pre target (.const (famAxHeadOf ζ₀ ℓ₀ k j) ls : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) =
       (target j ls).wkClosed := by
-  unfold axMap
-  rw [classifyFamAxHead_fam]
+  rw [axMap_const, classifyFamAxHead_fam]
   rfl
 
 /-- Substitute a `TeleWFR` along a typed substitution `hσ`. -/
@@ -1427,7 +1426,8 @@ theorem primary_recursive_indices_pre (P : Pred) (b : BlockDecl) (syn : BlockSyn
     rw [Expr.subst_vars]
     cases u using Fin.addCases with
     | left p =>
-      simp only [Fin.append_left, paramVars, axMap]
+      rw [Fin.append_left]
+      dsimp only [paramVars]
       have hlift_p : ((collapseSubst P ev g.val g.isLt.le).liftN (ev.recArity f))
           (Fin.castLE (by omega) p) = .var ⟨p.val, by omega⟩ := by
         have h1 : (Fin.castLE (by omega) p : Var (bev.fe.np + g.val + ev.recArity f)) =
@@ -1592,9 +1592,11 @@ theorem primary_targetIndices_idxWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       funext w
       cases w using Fin.addCases with
       | left p =>
-        simp only [Fin.append_left, paramVars, collapseExpr, axMap]
-        change ((collapseSubst P ev ev.nf (Nat.le_refl _)) ⟨p.val, by omega⟩).rename (Fin.cast hfull_len) = _
-        rw [collapseSubst_param P ev ev.nf (Nat.le_refl _) p]
+        rw [Fin.append_left]
+        change ((collapseSubst P ev ev.nf (Nat.le_refl _)) ⟨p.val, by omega⟩).rename (Fin.cast hfull_len) =
+          Fin.append (fun p : Fin bev.fe.np => Expr.var ⟨p.val, by dsimp only [blockSig]; omega⟩)
+            (I.ctors s c).targetIndices (Fin.castAdd _ p)
+        rw [collapseSubst_param P ev ev.nf (Nat.le_refl _) p, Fin.append_left]
         rfl
       | right i =>
         simp only [Fin.append_right, I, blockOf]

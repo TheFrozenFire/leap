@@ -82,7 +82,7 @@ private theorem axMap_var {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶
 private theorem axMap_sort {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0) {ℓ n : Nat} (u : Level ℓ) :
     axMap pre target (.sort u : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) = .sort u := rfl
-private theorem axMap_const {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
+theorem axMap_const {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0) {ℓ n : Nat}
     {ck : ConstKind} {nl : Nat} (η : Head (famAxSigs ζ₀ ℓ₀ k) (.const ck nl)) (ls : Fin nl → Level ℓ) :
     axMap pre target (.const η ls : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) =
@@ -160,9 +160,6 @@ private theorem axMap_letE {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ �
     (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0) {ℓ n : Nat}
     (t v : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) (b : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ (n + 1)) :
     axMap pre target (.letE t v b) = .letE (axMap pre target t) (axMap pre target v) (axMap pre target b) := rfl
-
-private theorem expr_subst_var {ζ : Sigs} {ℓ n m : Nat} (σ : Subst ζ ℓ n m) (v : Var n) :
-    (Expr.var v).subst σ = σ v := rfl
 
 def axMapCtx {ζ₀ ζ₁ : Sigs} {ℓ₀ k : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → {ℓ : Nat} → (Fin ℓ₀ → Level ℓ) → Expr ζ₁ ℓ 0)
@@ -1497,22 +1494,22 @@ private theorem axInst_sound_iota (T : AxInst E₀ A E₁ pre K₁)
     else
       recFds ⟨v.val - ι'.casesEnd - (ι'.ctors s c).nfields, by have hv := v.isLt; dsimp [mTot] at hv; omega⟩
   have hpsS : (fun p => (psV p).subst subIota) = ps := by
-    funext p; dsimp only [psV]; rw [expr_subst_var]; dsimp only [subIota]; rw [dite_eq_left p.isLt]
+    funext p; dsimp only [psV]; rw [Expr.subst_var]; dsimp only [subIota]; rw [dite_eq_left p.isLt]
   have hmsS : (fun w => (msV w).subst subIota) = ms := by
     funext w; cases w with
     | inl s' =>
-      dsimp only [msV]; rw [expr_subst_var]; dsimp only [subIota]
+      dsimp only [msV]; rw [Expr.subst_var]; dsimp only [subIota]
       rw [dite_eq_right (by omega), dite_eq_left (by omega)]
       exact congrArg (fun x => ms (.inl x)) (Fin.ext (by dsimp only; omega))
     | inr a' =>
-      dsimp only [msV]; rw [expr_subst_var]; dsimp only [subIota]
+      dsimp only [msV]; rw [Expr.subst_var]; dsimp only [subIota]
       rw [dite_eq_right (by omega), dite_eq_right (by omega), dite_eq_left (by dsimp [IndSig.motivesEnd]; omega)]
       exact congrArg (fun x => ms (.inr x)) (Fin.ext (by dsimp only; omega))
   have hminsS : (fun t c₁ => (minsV t c₁).subst subIota) = mins := by
     funext t c₁
     cases t with
     | inl s' =>
-      dsimp only [minsV]; rw [expr_subst_var]; dsimp only [subIota]
+      dsimp only [minsV]; rw [Expr.subst_var]; dsimp only [subIota]
       have hlt1 : ¬ (ι'.motivesEnd + (Fin.encodeSigma ι'.nctors ⟨s', c₁⟩).val < ι'.nparams) := by
         dsimp [IndSig.motivesEnd]; omega
       have hlt2 : ¬ (ι'.motivesEnd + (Fin.encodeSigma ι'.nctors ⟨s', c₁⟩).val < ι'.nparams + ι'.nsorts) := by
@@ -1529,7 +1526,7 @@ private theorem axInst_sound_iota (T : AxInst E₀ A E₁ pre K₁)
         Fin.ext (by dsimp only; omega)
       rw [heq, Fin.decodeSigma_encodeSigma]
     | inr a' =>
-      dsimp only [minsV]; rw [expr_subst_var]; dsimp only [subIota]
+      dsimp only [minsV]; rw [Expr.subst_var]; dsimp only [subIota]
       have hlt1 : ¬ (ι'.motivesEnd + Fin.sum ι'.nctors + (Fin.encodeSigma ι'.auxNctors ⟨a', c₁⟩).val < ι'.nparams) := by
         dsimp [IndSig.motivesEnd]; omega
       have hlt2 : ¬ (ι'.motivesEnd + Fin.sum ι'.nctors + (Fin.encodeSigma ι'.auxNctors ⟨a', c₁⟩).val < ι'.nparams + ι'.nsorts) := by
@@ -1546,7 +1543,7 @@ private theorem axInst_sound_iota (T : AxInst E₀ A E₁ pre K₁)
       rw [heq, Fin.decodeSigma_encodeSigma]
   have hfdsS : (fun f => (fdsV f).subst subIota) = fds := by
     funext f
-    dsimp only [fdsV]; rw [expr_subst_var]; dsimp only [subIota]
+    dsimp only [fdsV]; rw [Expr.subst_var]; dsimp only [subIota]
     rw [dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd]; omega),
@@ -1554,7 +1551,7 @@ private theorem axInst_sound_iota (T : AxInst E₀ A E₁ pre K₁)
     congr 1; exact Fin.ext (by dsimp only; omega)
   have hrecFdsS : (fun r => (recFdsV r).subst subIota) = recFds := by
     funext r
-    dsimp only [recFdsV]; rw [expr_subst_var]; dsimp only [subIota]
+    dsimp only [recFdsV]; rw [Expr.subst_var]; dsimp only [subIota]
     rw [dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd]; omega),
@@ -1562,19 +1559,19 @@ private theorem axInst_sound_iota (T : AxInst E₀ A E₁ pre K₁)
     congr 1; exact Fin.ext (by dsimp only; omega)
   have hpsS' : (fun p => (psV p).subst (fun v => axMap pre.sigs T.term (subIota v))) =
       fun p => axMap pre.sigs T.term (ps p) := by
-    funext p; have h := congrFun hpsS p; dsimp only [psV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext p; have h := congrFun hpsS p; dsimp only [psV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hmsS' : (fun w => (msV w).subst (fun v => axMap pre.sigs T.term (subIota v))) =
       fun w => axMap pre.sigs T.term (ms w) := by
-    funext w; have h := congrFun hmsS w; cases w <;> (dsimp only [msV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h])
+    funext w; have h := congrFun hmsS w; cases w <;> (dsimp only [msV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h])
   have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => axMap pre.sigs T.term (subIota v))) =
       fun t c₁ => axMap pre.sigs T.term (mins t c₁) := by
-    funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (dsimp only [minsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h])
+    funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (dsimp only [minsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h])
   have hfdsS' : (fun f => (fdsV f).subst (fun v => axMap pre.sigs T.term (subIota v))) =
       fun f => axMap pre.sigs T.term (fds f) := by
-    funext f; have h := congrFun hfdsS f; dsimp only [fdsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext f; have h := congrFun hfdsS f; dsimp only [fdsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => axMap pre.sigs T.term (subIota v))) =
       fun r => axMap pre.sigs T.term (recFds r) := by
-    funext r; have h := congrFun hrecFdsS r; dsimp only [recFdsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext r; have h := congrFun hrecFdsS r; dsimp only [recFdsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ℓ₀ k)) = psV := funext fun _ => rfl
   have hpsM2 : (fun p => (psV (ζ := ζ₀) p).map pre.sigs) = psV := funext fun _ => rfl
   have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ℓ₀ k)) = msV := by funext w; cases w <;> rfl
@@ -1953,22 +1950,22 @@ private theorem axInst_sound_auxIota (T : AxInst E₀ A E₁ pre K₁)
     else
       recFds ⟨v.val - ι'.casesEnd - (ι'.auxCtors a c).ctorNfields, by have hv := v.isLt; dsimp [mTot] at hv; omega⟩
   have hpsS : (fun p => (psV p).subst subAux) = ps := by
-    funext p; dsimp only [psV]; rw [expr_subst_var]; dsimp only [subAux]; rw [dite_eq_left p.isLt]
+    funext p; dsimp only [psV]; rw [Expr.subst_var]; dsimp only [subAux]; rw [dite_eq_left p.isLt]
   have hmsS : (fun w => (msV w).subst subAux) = ms := by
     funext w; cases w with
     | inl s' =>
-      dsimp only [msV]; rw [expr_subst_var]; dsimp only [subAux]
+      dsimp only [msV]; rw [Expr.subst_var]; dsimp only [subAux]
       rw [dite_eq_right (by omega), dite_eq_left (by omega)]
       exact congrArg (fun x => ms (.inl x)) (Fin.ext (by dsimp only; omega))
     | inr a' =>
-      dsimp only [msV]; rw [expr_subst_var]; dsimp only [subAux]
+      dsimp only [msV]; rw [Expr.subst_var]; dsimp only [subAux]
       rw [dite_eq_right (by omega), dite_eq_right (by omega), dite_eq_left (by dsimp [IndSig.motivesEnd]; omega)]
       exact congrArg (fun x => ms (.inr x)) (Fin.ext (by dsimp only; omega))
   have hminsS : (fun t c₁ => (minsV t c₁).subst subAux) = mins := by
     funext t c₁
     cases t with
     | inl s' =>
-      dsimp only [minsV]; rw [expr_subst_var]; dsimp only [subAux]
+      dsimp only [minsV]; rw [Expr.subst_var]; dsimp only [subAux]
       have hlt1 : ¬ (ι'.motivesEnd + (Fin.encodeSigma ι'.nctors ⟨s', c₁⟩).val < ι'.nparams) := by
         dsimp [IndSig.motivesEnd]; omega
       have hlt2 : ¬ (ι'.motivesEnd + (Fin.encodeSigma ι'.nctors ⟨s', c₁⟩).val < ι'.nparams + ι'.nsorts) := by
@@ -1985,7 +1982,7 @@ private theorem axInst_sound_auxIota (T : AxInst E₀ A E₁ pre K₁)
         Fin.ext (by dsimp only; omega)
       rw [heq, Fin.decodeSigma_encodeSigma]
     | inr a' =>
-      dsimp only [minsV]; rw [expr_subst_var]; dsimp only [subAux]
+      dsimp only [minsV]; rw [Expr.subst_var]; dsimp only [subAux]
       have hlt1 : ¬ (ι'.motivesEnd + Fin.sum ι'.nctors + (Fin.encodeSigma ι'.auxNctors ⟨a', c₁⟩).val < ι'.nparams) := by
         dsimp [IndSig.motivesEnd]; omega
       have hlt2 : ¬ (ι'.motivesEnd + Fin.sum ι'.nctors + (Fin.encodeSigma ι'.auxNctors ⟨a', c₁⟩).val < ι'.nparams + ι'.nsorts) := by
@@ -2002,7 +1999,7 @@ private theorem axInst_sound_auxIota (T : AxInst E₀ A E₁ pre K₁)
       rw [heq, Fin.decodeSigma_encodeSigma]
   have hfdsS : (fun f => (fdsV f).subst subAux) = fds := by
     funext f
-    dsimp only [fdsV]; rw [expr_subst_var]; dsimp only [subAux]
+    dsimp only [fdsV]; rw [Expr.subst_var]; dsimp only [subAux]
     rw [dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd]; omega),
@@ -2010,7 +2007,7 @@ private theorem axInst_sound_auxIota (T : AxInst E₀ A E₁ pre K₁)
     congr 1; exact Fin.ext (by dsimp only; omega)
   have hrecFdsS : (fun r => (recFdsV r).subst subAux) = recFds := by
     funext r
-    dsimp only [recFdsV]; rw [expr_subst_var]; dsimp only [subAux]
+    dsimp only [recFdsV]; rw [Expr.subst_var]; dsimp only [subAux]
     rw [dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega),
       dite_eq_right (by dsimp [IndSig.casesEnd]; omega),
@@ -2018,19 +2015,19 @@ private theorem axInst_sound_auxIota (T : AxInst E₀ A E₁ pre K₁)
     congr 1; exact Fin.ext (by dsimp only; omega)
   have hpsS' : (fun p => (psV p).subst (fun v => axMap pre.sigs T.term (subAux v))) =
       fun p => axMap pre.sigs T.term (ps p) := by
-    funext p; have h := congrFun hpsS p; dsimp only [psV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext p; have h := congrFun hpsS p; dsimp only [psV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hmsS' : (fun w => (msV w).subst (fun v => axMap pre.sigs T.term (subAux v))) =
       fun w => axMap pre.sigs T.term (ms w) := by
-    funext w; have h := congrFun hmsS w; cases w <;> (dsimp only [msV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h])
+    funext w; have h := congrFun hmsS w; cases w <;> (dsimp only [msV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h])
   have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => axMap pre.sigs T.term (subAux v))) =
       fun t c₁ => axMap pre.sigs T.term (mins t c₁) := by
-    funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (dsimp only [minsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h])
+    funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (dsimp only [minsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h])
   have hfdsS' : (fun f => (fdsV f).subst (fun v => axMap pre.sigs T.term (subAux v))) =
       fun f => axMap pre.sigs T.term (fds f) := by
-    funext f; have h := congrFun hfdsS f; dsimp only [fdsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext f; have h := congrFun hfdsS f; dsimp only [fdsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => axMap pre.sigs T.term (subAux v))) =
       fun r => axMap pre.sigs T.term (recFds r) := by
-    funext r; have h := congrFun hrecFdsS r; dsimp only [recFdsV] at h ⊢; rw [expr_subst_var] at h ⊢; rw [h]
+    funext r; have h := congrFun hrecFdsS r; dsimp only [recFdsV] at h ⊢; rw [Expr.subst_var] at h ⊢; rw [h]
   have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ℓ₀ k)) = psV := funext fun _ => rfl
   have hpsM2 : (fun p => (psV (ζ := ζ₀) p).map pre.sigs) = psV := funext fun _ => rfl
   have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ℓ₀ k)) = msV := by funext w; cases w <;> rfl
