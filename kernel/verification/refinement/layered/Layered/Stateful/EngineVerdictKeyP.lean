@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 import Mathlib.Tactic.FinCases
@@ -291,7 +292,7 @@ private def sourceFrameParameters (callee : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels callee
   let inputs ← forallTelescope (← inferType fn) fun xs _ =>
     xs.mapM fun x => return (← x.fvarId!.getDecl).userName
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) callee
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) callee
     | return Array.replicate inputs.size false
   unless info.declNames.size == 1 do throwError "expected a single source fixed point"
   let induct := callee ++ `fixpoint_induct
@@ -398,7 +399,7 @@ elab_rules : tactic
         let rule := mkConst (sourceFrameName head) lhs.getAppFn.constLevels!
         addSourceKeyFact (mkAppN rule (#[key] ++ sourceFrameArgs lhs.getAppArgs params ++
           #[rhs.appArg!, call.toExpr]))
-    else if (PartialFixpoint.eqnInfoExt.find? (← getEnv) head).isSome then
+    else if (← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) head).isSome then
       throwError "missing verdict-key frame for source fixed point {head}"
     else if head != .anonymous then
       let callee := mkIdent head
@@ -414,7 +415,7 @@ elab "derive_source_key " fn:ident : command => do
   let introFixed := (List.range fixed).toArray.map (fun i => mkIdent (Name.mkSimple s!"parameter{i}"))
   let introRest := (List.range (params.size - fixed)).toArray.map (fun i => mkIdent (Name.mkSimple s!"argument{i}"))
   let theoremName := mkIdent (`_root_ ++ sourceFrameName callee)
-  if (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome then
+  if ← Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) callee then
     elabCommand (← `(command|
       set_option maxHeartbeats 1500000 in
       theorem $theoremName : source_key_spec $fn := by

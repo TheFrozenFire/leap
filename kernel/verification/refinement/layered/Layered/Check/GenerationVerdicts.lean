@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.CoreBodiesA1
 import Layered.Nbe.Physical.CoreBodiesB
@@ -58,7 +59,7 @@ private def frameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
   let fiName := fnName ++ `fixpoint_induct
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   executeReservedNameAction fiName
@@ -157,7 +158,7 @@ private def mkFrameAdm (getter : Name) : TermElabM (Expr × Expr) := do
 -- one elaboration checks the admissibility of every component of the evaluator block
 run_cmd do
   liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
+    let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
       | throwError "missing evaluator block"
     let proofs ← info.declNames.toList.mapM fun decl => do
       let getter := `Proof.Core ++ decl.replacePrefix `Kernel.nbe.Engine .anonymous
@@ -188,7 +189,7 @@ run_cmd do
 
 
 private def evaluatorComponents : CoreM (Array Name) := do
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
     | throwError "missing evaluator block"
   return info.declNames.map fun orig => `Proof.Core ++ orig.replacePrefix `Kernel.nbe.Engine .anonymous
 
@@ -590,7 +591,7 @@ elab "derive_verdicts_frame " fn:ident : command => do
   let theoremName := mkIdent (declName ++ `verdicts_kept)
   let recursive ← liftTermElabM do
     let env ← getEnv
-    pure (PartialFixpoint.eqnInfoExt.find? env declName).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint env declName
   elabCommand (← `(command| helper_verdict_frame_type $fn))
   if recursive then
     elabCommand (← `(command|
@@ -916,7 +917,7 @@ elab "derive_checker_verdict_frame " fn:ident : command => do
   let frame := mkIdent (declName ++ `VerdictsFrame)
   let thm := mkIdent (`_root_ ++ declName ++ `verdicts_kept)
   let fixed ← liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) declName | return false
+    let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) declName | return false
     return info.declNames.size == 1
   elabCommand (← `(command| helper_verdict_frame_type $fn))
   if fixed then

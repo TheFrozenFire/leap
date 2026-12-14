@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EnginePhysCore
 
 /-! # The evaluator's fixed fields
@@ -563,7 +564,7 @@ elab "derive_key_frame " fn:ident : command => do
       value := pred
       hints := .regular 0
       safety := .safe })
-    pure (PartialFixpoint.eqnInfoExt.find? (← getEnv) g).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) g
   if recursive then
     elabWithHeartbeats 1000000 (← `(command|
       theorem $theoremName:ident : $frame := by

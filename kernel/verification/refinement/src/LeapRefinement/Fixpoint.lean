@@ -106,13 +106,105 @@ macro "admissible_ok_imp" : tactic =>
     done)
   | (admissible_call_eq_ok; done))
 
+section
+open Lean Elab Meta
+
+/-- Ordered members and their common fixed point. Only explicitly packed
+groups have components here. Each is an open body applied to projections
+of the tuple bound by the functional's outer lambda. -/
+structure FixInfo where
+  declNames : Array Name
+  declNameNonRec : Name
+  components : Array Expr
+
+private meta def getterHead (value : Expr) : Expr := Id.run do
+  let mut e := value
+  while e.isLambda do e := e.bindingBody!
+  return e.getAppFn
+
+/-- Validate the entire tuple from the packed functional, independently
+of which getter led to it. Do not infer membership from a result type. -/
+meta def explicitFixInfo (env : Environment) (pack : Name) : Except String FixInfo := do
+  let some val := (env.find? pack).bind (·.value?) | throw s!"missing pack {pack}"
+  let_expr Lean.Order.fix ty _ fn _ := val | throw s!"expected a fixed point at {pack}"
+  unless fn.isLambda do throw s!"expected a functional at {pack}"
+  let mut components := #[]
+  let mut body := fn.bindingBody!
+  while body.isAppOfArity ``PProd.mk 4 do
+    components := components.push body.appFn!.appArg!
+    body := body.appArg!
+  components := components.push body
+  let n := components.size
+  unless n ≥ 2 do throw s!"expected a mutual group at {pack}"
+  let mut names := #[]
+  let mut tail := ty
+  for part in components, i in [:n] do
+    if i+1 < n then
+      unless tail.isAppOfArity ``PProd 2 do throw s!"short product at {pack}"
+      tail := tail.appArg!
+    let .const (.str ns leaf) _ := part.getAppFn | throw s!"expected open body in {pack}"
+    unless leaf.endsWith "_open" do throw s!"invalid open body {leaf}"
+    let declName := Name.str ns (leaf.dropEnd 5).toString
+    if i == 0 && declName.appendAfter "_fix" != pack then throw s!"wrong pack for {declName}"
+    let some value := (env.find? declName).bind (·.value?) | throw s!"missing member {declName}"
+    unless getterHead value == PProdN.proj n i ty (mkConst pack) do
+      throw s!"wrong projection for {declName} in {pack}"
+    let mut getter := value
+    let mut domains := #[]
+    while getter.isLambda do
+      domains := domains.push getter.bindingDomain!
+      getter := getter.bindingBody!
+    let args := getter.getAppArgs
+    unless args.size == domains.size do throw s!"wrong arity for {declName}"
+    for arg in args, domain in domains, j in [:args.size] do
+      unless arg == mkBVar (args.size - j - 1) ||
+          (arg.isConstOf ``Unit.unit && domain.isConstOf ``Unit) do
+        throw s!"wrong argument of {declName}"
+    names := names.push declName
+  return ⟨names, pack, components⟩
+
+/-- Read stock partial fixpoints and explicit open-body groups. A broken
+projection in a recognized group is an error even for membership tests. -/
+meta def lookupFixInfo (env : Environment) (member : Name) : Except String (Option FixInfo) := do
+  if let some info := PartialFixpoint.eqnInfoExt.find? env member then
+    return some ⟨info.declNames, info.declNameNonRec, #[]⟩
+  let hasBody := env.contains (member.appendAfter "_open_mono")
+  let unknown : Except String (Option FixInfo) :=
+    if hasBody then .error s!"missing explicit projection for {member}" else .ok none
+  let some val := (env.find? member).bind (·.value?) | return ← unknown
+  let mut root := getterHead val
+  unless root.isProj do return ← unknown
+  while root.isProj do root := root.projExpr!
+  let .const (.str ns leaf) _ := root | return ← unknown
+  unless leaf.endsWith "_fix" do return ← unknown
+  unless hasBody do throw s!"missing open body proof for {member}"
+  let pack := Name.str ns leaf
+  let info ← explicitFixInfo env pack
+  unless info.declNames.contains member do throw s!"foreign getter {member} for {pack}"
+  return some info
+
+meta def fixInfo? {m : Type → Type} [Monad m] [MonadError m]
+    (env : Environment) (member : Name) : m (Option FixInfo) := do
+  match lookupFixInfo env member with
+  | .error msg => throwError "{msg}"
+  | .ok info => return info
+
+/-- Only singleton partial fixpoints support a per-function induction step. -/
+meta def singletonFixpoint {m : Type → Type} [Monad m] [MonadError m]
+    (env : Environment) (member : Name) : m Bool := do
+  let some info ← fixInfo? env member | return false
+  unless info.declNames.size == 1 do throwError "expected a singleton fixed point at {member}"
+  return true
+
+end
+
 open Lean Elab Tactic Meta in
 /-- Apply a single generated function's `fixpoint_induct` with the goal as motive and discharge admissibility. The remaining goal assumes the contract for recursive calls and proves it for the body. Fixed parameters remain fixed. -/
 elab "partial_induct" func:ident : tactic => do
   let goal ← getMainGoal
   let goalTy ← instantiateMVars (← goal.getType)
   let fnName ← realizeGlobalConstNoOverloadWithInfo func
-  let some info := Lean.Elab.PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | throwError "partial_induct: {fnName} is not a partial fixed point"
   unless info.declNames.size == 1 do
     throwError "partial_induct: use fixpoint_block for a mutual block"
