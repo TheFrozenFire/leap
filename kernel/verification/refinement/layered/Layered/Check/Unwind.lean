@@ -72,6 +72,56 @@ private meta def unwindLet (h : Ident) (e : Expr) : TacticM Bool := do
   return true
 
 open Lean Elab Tactic Meta in
+/-- Replace the leading computation `m` of `h`'s left side (the side itself, or the first step of its leading bind)
+by the definitionally equal `m'`. -/
+meta def unwindLead (h : Ident) (m m' : Expr) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName h.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "unwind: not an equation"
+  let lhs := lhs.consumeMData
+  let isBind := lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind
+  let newLhs := if isBind && (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData == m then
+      mkAppN lhs.getAppFn (lhs.getAppArgs.set! (lhs.getAppNumArgs - 2) m')
+    else if lhs == m then m' else lhs
+  if newLhs == lhs then throwError "unwind: the step is not leading"
+  let newTy ← mkEq newLhs rhs
+  liftMetaTactic1 fun g => g.replaceLocalDeclDefEq decl.fvarId newTy
+
+open Lean Elab Tactic Meta in
+/-- Split on the condition of the `if` that heads `h`'s left side, or heads the first step of its leading bind,
+and reduce that `if` alone in each case: goals `isTrue` and `isFalse`, each with the condition as an
+inaccessible hypothesis. -/
+elab "unwind_cond " h:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName h.getId
+  let some (_, lhs, _) := (← instantiateMVars decl.type).eq? | throwError "unwind_cond: not an equation"
+  let lhs := lhs.consumeMData
+  let isBind := lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind
+  let m := if isBind then (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData else lhs
+  unless m.isAppOf ``ite || m.isAppOf ``dite do throwError "unwind_cond: no leading if"
+  let dep := m.isAppOf ``dite
+  let c := m.getArg! 1
+  let g ← getMainGoal
+  let hc ← mkFreshUserName `h
+  let (pos, neg) ← g.byCases c hc
+  let mut goals := []
+  for (sub, positive) in [(pos, true), (neg, false)] do
+    let next ← sub.mvarId.withContext do
+      let eqn := if dep then (if positive then ``dite_eq_left else ``dite_eq_right)
+        else (if positive then ``ite_eq_left else ``ite_eq_right)
+      let mEq ← mkAppOptM eqn #[c, m.getArg! 2, mkFVar sub.fvarId, m.getArg! 0, m.getArg! 3, m.getArg! 4]
+      let hDecl ← getLocalDeclFromUserName h.getId
+      let lhsEq ← if isBind then
+          let motive ← withLocalDeclD `z (← inferType m) fun z =>
+            mkLambdaFVars #[z] (mkAppN lhs.getAppFn (lhs.getAppArgs.set! (lhs.getAppNumArgs - 2) z))
+          mkCongrArg motive mEq
+        else pure mEq
+      let proof ← mkEqTrans (← mkEqSymm lhsEq) hDecl.toExpr
+      let r ← sub.mvarId.replace hDecl.fvarId proof
+      r.mvarId.setTag (if positive then `isTrue else `isFalse)
+      pure r.mvarId
+    goals := goals ++ [next]
+  replaceMainGoal goals
+
+open Lean Elab Tactic Meta in
 /-- Reduce or split a branch `m` of `h`: a match with a single alternative (a tuple pattern) on a
 computed value names the value's components and reduces; any other branch is split. -/
 meta def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
@@ -93,9 +143,14 @@ meta def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
     evalTactic (← `(tactic| first
       | simp only [↓reduceIte, ↓reduceDIte, Bool.false_eq_true, Bool.true_eq_false, ite_true, ite_false,
           dite_true, dite_false] at $h:ident
+      | unwind_cond $h:ident
       | split at $h:ident))
   else
-    evalTactic (← `(tactic| first | simp only at $h:ident | split at $h:ident))
+    -- A match on a constructor reduces in place: the new equation is definitionally the old one.
+    match ← reduceMatcher? m with
+    | .reduced r => unwindLead h m r.headBeta
+    | .stuck _ => evalTactic (← `(tactic| split at $h:ident))
+    | _ => evalTactic (← `(tactic| first | simp only at $h:ident | split at $h:ident))
 
 open Lean Elab Tactic Meta in
 /-- The function a lemma's last hypothesis `f .. = Result.ok ..` is about. -/
