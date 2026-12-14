@@ -8984,12 +8984,12 @@ private noncomputable abbrev inferMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.member
 
 private theorem Inv.of_heartbeatP_inf {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {cl : PureClosures} {own : Option InputId} {q : Cursor pureSignature}
+    {q : Cursor pureSignature}
     {r : core.result.Result Unit nbe.Fail}
-    (hq : AllReplies (LegalReply cl own) q) (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
-  have he := (heartbeat_specP hq h).1
+  have he := (heartbeat_specP h).1
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
@@ -9639,7 +9639,7 @@ theorem infer_stepP {W : World}
     obtain ⟨⟨r0, self1⟩, qHb, hhbT, hcall⟩ := bind_body_ok hcall
     have hqHb : AllReplies (LegalReply cl own) qHb := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hhbT; exact allReplies_suffix hqP
-    have hp1 : EnginePost W G Δ en self1 G := Inv.of_heartbeatP_inf hqP hinv (bodyAt_of hhbT)
+    have hp1 : EnginePost W G Δ en self1 G := Inv.of_heartbeatP_inf hinv (bodyAt_of hhbT)
     have hpk1 : PackedAt self1 e p := packedAt_post_inf ⟨vw, hvw, hpp⟩ hp1.sameT hp1.samePacked
     cases r0 with
     | Err e0 =>

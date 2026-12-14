@@ -1599,13 +1599,12 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 /-- `Inv.of_heartbeat`'s post for the twin's heartbeat body: the same shape from `heartbeat_specP`
 instead of the source equation (a poll-reaching body has none). -/
 private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result Unit nbe.Fail} {c : PureClosures} {o : Option InputId}
+    {r : core.result.Result Unit nbe.Fail}
     {q : Cursor pureSignature}
-    (hq : AllReplies (LegalReply c o) q)
     (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
-  have he := (heartbeat_specP hq h).1
+  have he := (heartbeat_specP h).1
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
@@ -1613,20 +1612,18 @@ private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
 
 set_option maxRecDepth 100000 in
 /-- `Inv.of_charge_probe` over the twin's pure core: the run hypothesis is the body's run at a
-legal cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
+cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
 a poll site) enters through 2b's `heartbeat_specP` rather than a source equation. -/
 theorem Inv.of_charge_probeP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply c o) q)
+    {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
   obtain ⟨rest, h⟩ := of_bodyAt h
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
-  have hq1 : AllReplies (LegalReply c o) q1 := by
-    obtain ⟨u, rfl⟩ := body_prefix _ _ hhbT; exact allReplies_suffix hq
   have h1 : EnginePost W G Δ en self1 G :=
-    Inv.of_heartbeatP hq hinv (bodyAt_of hhbT)
+    Inv.of_heartbeatP hinv (bodyAt_of hhbT)
   obtain ⟨h, -⟩ := body_lift_ok h
   cases r1 with
   | Err e =>
