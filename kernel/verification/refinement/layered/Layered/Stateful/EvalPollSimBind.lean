@@ -305,7 +305,150 @@ local macro "prepareNodeLookupFlat" : tactic => `(tactic| (
     exact ⟨finish, by cases Result.ok_injective finish; rw [hp]; exact bases⟩
 ))
 
--- Expression-kind dispatch with shared write path.
+private noncomputable def storageNodePhase (node : expr_ast.Node) (leaf : Bool)
+    (result : Option (Option U32) × scope_backend.Storage) :
+    Body pureSignature (Sum (scope_backend.Storage × U32) (Option U32 × scope_backend.Storage)) :=
+    Option.casesOn result.1
+      ((Twin.Body.Kernel.scope_backend.Storage.push_node_slow result.2 node leaf).bind fun result =>
+        Body.lift (let (found, out) := result
+          match found with
+          | some index => .ok (.inl (out, index))
+          | none => .ok (.inr (none, out))))
+      (fun resultValue => Body.lift (match resultValue with
+        | some index => .ok (.inl (result.2, index))
+        | none => .ok (.inr (none, result.2))))
+
+private noncomputable def storageNodeWithHints (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Body pureSignature (Option U32 × scope_backend.Storage) :=
+  (Body.lift (verified_arena.Arena.len s.packed)).bind fun len =>
+    (Body.lift (verified_node_eq.children_before node len)).bind fun valid =>
+      if _ : valid = true then
+        (Body.lift (verified_node_eq.fingerprint node)).bind fun hash =>
+          ((Body.lift (if s.base_len = 0#usize then .ok true
+            else verified_node_eq.children_before node s.base_len)).bind fun includeBase =>
+              (Twin.Body.Kernel.scope_backend.Storage.find_hinted s hash includeBase node leaf).bind fun hit =>
+                Body.lift (match hit with
+                  | none => .ok (Sum.inl ())
+                  | some _ => .ok (Sum.inr (hit, s)))).bind fun lookup =>
+            Sum.casesOn lookup (fun _ => (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).bind fun result =>
+              (storageNodePhase node leaf result).bind fun phase =>
+              Sum.casesOn phase
+                (fun pair => (Body.lift (lift (UScalar.cast .U32 hash))).bind fun key =>
+                  (Twin.Body.Kernel.scope_backend.TermHints.insert pair.1.hints key pair.2).bind fun hints =>
+                    Body.lift (.ok (some pair.2, { pair.1 with hints })))
+                (fun out => Body.lift (.ok out)))
+              (fun out => Body.lift (.ok out))
+      else Body.lift (.ok (none, s))
+
+private noncomputable def storageNodeSourceWithHints (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Result (Option U32 × scope_backend.Storage) := do
+  let len ← verified_arena.Arena.len s.packed
+  let valid ← verified_node_eq.children_before node len
+  if valid then
+    let hash ← verified_node_eq.fingerprint node
+    let lookup : Sum Unit (Option U32 × scope_backend.Storage) ← do
+      let includeBase ← if s.base_len = 0#usize then .ok true
+        else verified_node_eq.children_before node s.base_len
+      let hit ← s.find_hinted hash includeBase node leaf
+      match hit with
+      | none => .ok (Sum.inl ())
+      | some _ => .ok (Sum.inr (hit, s))
+    match lookup with
+    | .inl _ =>
+      let (inlineResult, sc) ← s.try_push_inline node leaf
+      let phase : Sum (scope_backend.Storage × U32) (Option U32 × scope_backend.Storage) ← match inlineResult with
+        | none => do
+          let (found, out) ← sc.push_node_slow node leaf
+          match found with
+          | some index => .ok (Sum.inl (out, index))
+          | none => .ok (Sum.inr (none, out))
+        | some found =>
+          match found with
+          | some index => .ok (Sum.inl (sc, index))
+          | none => .ok (Sum.inr (none, sc))
+      match phase with
+      | .inl entry =>
+        let sc := entry.1
+        let index := entry.2
+        let key ← lift (UScalar.cast .U32 hash)
+        let hints ← sc.hints.insert key index
+        .ok (some index, { sc with hints })
+      | .inr out => .ok out
+    | .inr out => .ok out
+  else .ok (none, s)
+
+private theorem storageNodeWithHints_flat_src
+    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
+    (wf : TermStoreWF s) (bases : HintBasesFlatOK s.hints)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (storageNodeWithHints s node leaf).eval (storageNodeWithHints s node leaf).entry q = Result.ok (out, rest)) :
+    storageNodeSourceWithHints s node leaf = Result.ok out ∧ HintBasesFlatOK out.2.hints := by
+  unfold storageNodeWithHints at run
+  unfold storageNodeSourceWithHints
+  prepareNodeLookupFlat
+  unfold storageNodePhase at run
+  dsimp only at run ⊢
+  obtain ⟨⟨inlineResult, sc⟩, midInline, pushInline, run⟩ := body_bind_ok run
+  have inlineSource := scope_backend.Storage.try_push_inline_src
+    wf.packed wf.wide_masks wf.free_bounds legal pushInline
+  rw [inlineSource, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, preInline⟩ := body_prefix _ _ pushInline
+  replace legal := allReplies_suffix (preInline ▸ legal)
+  obtain ⟨phase, midPhase, push, run⟩ := body_bind_ok run
+  cases inlineResult with
+  | none =>
+    have same : sc = s := Layered.Terms.try_push_inline_spec wf inlineSource
+    subst sc
+    dsimp only at push ⊢
+    obtain ⟨⟨result, sc⟩, midSlow, pushSlow, push⟩ := body_bind_ok push
+    have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal pushSlow
+    simp only [Aeneas.Std.bind_assoc]
+    rw [slowSource, bind_ok]
+    obtain ⟨_, prePhase⟩ := body_prefix _ _ pushSlow
+    replace legal := allReplies_suffix (prePhase ▸ legal)
+    have slowHints : HintBasesFlatOK sc.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
+    cases result
+    all_goals
+      simp only [Aeneas.Std.uncurry_apply_pair] at push ⊢
+      obtain ⟨resultEq, rfl⟩ := body_lift_ok push
+      have phaseEq := (Result.ok_injective resultEq).symm
+      subst phase
+      simp only [bind_ok]
+    · have finish := (body_lift_ok run).1
+      exact ⟨finish, by cases Result.ok_injective finish; exact slowHints⟩
+    · nodeInsertFlat slowHints
+  | some res =>
+    dsimp only at push ⊢
+    have inlineHints : HintBasesFlatOK sc.hints := (Layered.Terms.try_push_inline_hints inlineSource).1.symm ▸ bases
+    cases res
+    all_goals
+      obtain ⟨resultEq, rfl⟩ := body_lift_ok push
+      have phaseEq := (Result.ok_injective resultEq).symm
+      subst phase
+      simp only [bind_ok]
+    · have finish := (body_lift_ok run).1
+      exact ⟨finish, by cases Result.ok_injective finish; exact inlineHints⟩
+    · nodeInsertFlat inlineHints
+
+private theorem storageNodeWithHints_body (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    Twin.Body.Kernel.scope_backend.Storage.node s node leaf true =
+      (match node with
+        | .Free var => Twin.Body.Kernel.scope_backend.Storage.free_variable s var
+        | _ => storageNodeWithHints s node leaf) := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.node.eq_body]
+  cases node <;> rfl
+
+private theorem storageNodeWithHints_source (s : scope_backend.Storage) (node : expr_ast.Node) (leaf : Bool) :
+    s.node node leaf true =
+      (match node with
+        | .Free var => s.free_variable var
+        | _ => storageNodeSourceWithHints s node leaf) := by
+  rw [scope_backend.Storage.node.eq_def]
+  cases node <;> rfl
+
+-- Replay the shared write path for every constructor except `Free`.
 set_option pp.maxSteps 800 in
 private theorem storage_node_flat_src_aux
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
@@ -315,58 +458,13 @@ private theorem storage_node_flat_src_aux
     (run : (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).eval
       (Twin.Body.Kernel.scope_backend.Storage.node s node leaf true).entry q = Result.ok (out, rest)) :
     s.node node leaf true = Result.ok out ∧ HintBasesFlatOK out.2.hints := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.node.eq_body] at run
-  rw [scope_backend.Storage.node.eq_def]
+  rw [storageNodeWithHints_body] at run
+  rw [storageNodeWithHints_source]
   cases node
   case Free _ =>
     have hf := scope_backend.Storage.free_variable_src wf.packed legal run
     exact ⟨hf, (Layered.Terms.free_variable_hints hf).1.symm ▸ bases⟩
-  all_goals dsimp only [↓reduceIte, ↓reduceDIte] at run ⊢
-  all_goals prepareNodeLookupFlat
-  all_goals
-    dsimp only at run ⊢
-    obtain ⟨⟨inlineResult, sc⟩, midInline, pushInline, run⟩ := body_bind_ok run
-    have inlineSource := scope_backend.Storage.try_push_inline_src
-      wf.packed wf.wide_masks wf.free_bounds legal pushInline
-    rw [inlineSource, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, preInline⟩ := body_prefix _ _ pushInline
-    replace legal := allReplies_suffix (preInline ▸ legal)
-    obtain ⟨phase, midPhase, push, run⟩ := body_bind_ok run
-    cases inlineResult with
-    | none =>
-      have same : sc = s := Layered.Terms.try_push_inline_spec wf inlineSource
-      subst sc
-      dsimp only at push ⊢
-      obtain ⟨⟨result, sc⟩, midSlow, pushSlow, push⟩ := body_bind_ok push
-      have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal pushSlow
-      simp only [Aeneas.Std.bind_assoc]
-      rw [slowSource, bind_ok]
-      obtain ⟨_, prePhase⟩ := body_prefix _ _ pushSlow
-      replace legal := allReplies_suffix (prePhase ▸ legal)
-      have slowHints : HintBasesFlatOK sc.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
-      cases result
-      all_goals
-        simp only [Aeneas.Std.uncurry_apply_pair] at push ⊢
-        obtain ⟨resultEq, rfl⟩ := body_lift_ok push
-        have phaseEq := (Result.ok_injective resultEq).symm
-        subst phase
-        simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
-      · have finish := (body_lift_ok run).1
-        exact ⟨finish, by cases Result.ok_injective finish; exact slowHints⟩
-      · nodeInsertFlat slowHints
-    | some res =>
-      dsimp only at push ⊢
-      have inlineHints : HintBasesFlatOK sc.hints := (Layered.Terms.try_push_inline_hints inlineSource).1.symm ▸ bases
-      cases res
-      all_goals
-        obtain ⟨resultEq, rfl⟩ := body_lift_ok push
-        have phaseEq := (Result.ok_injective resultEq).symm
-        subst phase
-        simp only [bind_ok, ite_true, Aeneas.Std.uncurry_apply_pair]
-      · have finish := (body_lift_ok run).1
-        exact ⟨finish, by cases Result.ok_injective finish; exact inlineHints⟩
-      · nodeInsertFlat inlineHints
+  all_goals exact storageNodeWithHints_flat_src wf bases legal run
 
 private theorem storage_node_flat_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
