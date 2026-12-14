@@ -386,8 +386,40 @@ theorem check_block_literals_litAdmission {s s' : parse.Input} {rows : U32 → O
   · rw [hsp] at hdep hlt ⊢
     exact hadm.memo root nm hdep hlt
 
-set_option maxHeartbeats 1000000 in
--- The mutual iterator proof reduces both generated adapter arms and their writebacks.
+open Leap.Host.Occurrence Leap.Host.Accessors in
+private theorem check_string_literals_src_of_fields {inp input input1 : parse.Input}
+    {rows : U32 → Option env.Decl} {d : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hp : RepStoreCore inp rows) (hv : BlockViewReads inp)
+    (ht : input.t = inp.t) (henv : input.env = inp.env) (hvw : input.views = inp.views)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (clRun : (Twin.Body.Kernel.parse.Input.check_string_literals input d).eval
+      (Twin.Body.Kernel.parse.Input.check_string_literals input d).entry q = Result.ok ((r, input1), rest)) :
+    input.check_string_literals d = Result.ok (r, input1) := by
+  have hpk : ArenaWF input.t.scope.packed := by rw [ht]; exact hp.terms.store.terms.store.packed
+  have hex : ArenaWF input.t.scope.extra := by rw [ht]; exact hp.terms.store.terms.store.extra
+  have hla : ArenaWF input.t.scope.level_args := by rw [ht]; exact hp.terms.store.terms.store.level_args
+  have hlv : ArenaWF input.t.u.levels := by rw [ht]; exact hp.terms.store.terms.levelsWF
+  have hnm : ArenaWF input.env.names := by rw [henv]; exact hp.keys.tables.1
+  have hnm' : input.env.name_map = inp.env.name_map := by rw [henv]
+  have hdc' : input.env.decls = inp.env.decls := by rw [henv]
+  have hnmM : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    rw [hnm']; exact hp.nameMap
+  have hdcM : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    rw [hdc']; exact hp.declMap
+  have hlc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.«local» = Result.ok len → len ≠ 0#usize →
+      ∀ fm, input.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    rw [hvw]; exact hv.localMap
+  have hcl : ∀ current, input.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record input.views.closures := by
+    rw [hvw]; exact hv.closures
+  exact parse.Input.check_string_literals_src hpk hex hla hlv hnm hnmM hdcM hlc hcl legal clRun
+
 open Leap.Host.Occurrence Leap.Host.Accessors in
 theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Option env.Decl}
     {iter : core.iter.adapters.chain.Chain
@@ -427,28 +459,7 @@ theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Optio
     dsimp only
     obtain ⟨⟨r, input1⟩, midB, bodyRun, run⟩ := Occurrence.MBody.evalWith_bind_ok run
     have clRun := Occurrence.MBody.evalWith_ofBody_ok bodyRun
-    have hpk : ArenaWF input.t.scope.packed := by rw [ht]; exact hp.terms.store.terms.store.packed
-    have hex : ArenaWF input.t.scope.extra := by rw [ht]; exact hp.terms.store.terms.store.extra
-    have hla : ArenaWF input.t.scope.level_args := by rw [ht]; exact hp.terms.store.terms.store.level_args
-    have hlv : ArenaWF input.t.u.levels := by rw [ht]; exact hp.terms.store.terms.levelsWF
-    have hnm : ArenaWF input.env.names := by rw [henv]; exact hp.keys.tables.1
-    have hnm' : input.env.name_map = inp.env.name_map := by rw [henv]
-    have hdc' : input.env.decls = inp.env.decls := by rw [henv]
-    have hnmM : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
-        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      rw [hnm']; exact hp.nameMap
-    have hdcM : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
-        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      rw [hdc']; exact hp.declMap
-    have hlc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash input.views.«local» = Result.ok len → len ≠ 0#usize →
-        ∀ fm, input.views.«local».flat = some fm →
-          FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      rw [hvw]; exact hv.localMap
-    have hcl : ∀ current, input.views.current = some current →
-        FlatBaseOK GetKind.VecU64.kind.record input.views.closures := by
-      rw [hvw]; exact hv.closures
-    have srcEq := parse.Input.check_string_literals_src hpk hex hla hlv hnm hnmM hdcM hlc hcl legal clRun
+    have srcEq := check_string_literals_src_of_fields hp hv ht henv hvw legal clRun
     obtain ⟨uB, preB⟩ := body_prefix _ _ clRun
     have legalB := allReplies_suffix (preB ▸ legal)
     rw [srcEq, bind_ok]
@@ -462,8 +473,6 @@ theorem check_block_literals_loop0_src {inp : parse.Input} {rows : U32 → Optio
     | Err e =>
       exact (MBody.evalWith_lift_ok run).1
 
-set_option maxHeartbeats 1000000 in
--- Inverting the generated setup binds reduces the chained iterator types.
 open Leap.Host.Occurrence Leap.Host.Accessors in
 theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -475,29 +484,24 @@ theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option e
       (Twin.Body.Kernel.inductive.check_block_literals inp inds ctors .Generated).entry q = Result.ok ((r, s'), rest)) :
     inductive.check_block_literals inp inds ctors .Generated = Result.ok (r, s') := by
   rw [Twin.Body.Kernel.inductive.check_block_literals.eq_body] at run
-  rw [inductive.check_block_literals.eq_def]
   obtain ⟨iter1, run1, run⟩ := body_bind_lift_ok run
-  rw [run1, bind_ok]
   obtain ⟨m, run2, run⟩ := body_bind_lift_ok run
-  rw [run2, bind_ok]
   obtain ⟨iter2, run3, run⟩ := body_bind_lift_ok run
-  rw [run3, bind_ok]
   obtain ⟨m1, run4, run⟩ := body_bind_lift_ok run
-  rw [run4, bind_ok]
   obtain ⟨iter3, run5, run⟩ := body_bind_lift_ok run
-  rw [run5, bind_ok]
   obtain ⟨lo, midL, loopRun, run⟩ := body_bind_ok run
   have loopSrc := check_block_literals_loop0_src hp hv legal loopRun
-  rw [loopSrc, bind_ok]
+  rw [inductive.check_block_literals.eq_def, run1, bind_ok, run2, bind_ok, run3, bind_ok,
+    run4, bind_ok, run5, bind_ok, loopSrc, bind_ok]
   cases lo with
   | inl input1 =>
     dsimp only
-    obtain ⟨h1, h2⟩ := body_lift_ok run
+    obtain ⟨h1, _⟩ := body_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
     rfl
   | inr p =>
     dsimp only
-    obtain ⟨h1, h2⟩ := body_lift_ok run
+    obtain ⟨h1, _⟩ := body_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
     rfl
 
