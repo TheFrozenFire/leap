@@ -45,70 +45,6 @@ macro "base_len_close " h:ident : tactic => `(tactic| (
   all_goals cases Result.ok_injective $h:ident
   all_goals base_len_chain))
 
-private theorem record_free_bound_base_len {s s' : scope_backend.Storage} {index free : U32}
-    (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : s'.base_len = s.base_len := by
-  unfold scope_backend.Storage.record_free_bound at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (unfold scope_backend.Storage.record_free_bound_grow at h
-       unwind h
-       all_goals (cases Result.ok_injective h; rfl))
-
-private theorem storage_free_variable_base_len {s s' : scope_backend.Storage} {var : U32}
-    {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
-    s'.base_len = s.base_len := by
-  unfold scope_backend.Storage.free_variable at h
-  unwind h using [record_free_bound_base_len]
-  all_goals base_len_close h
-
-private theorem pack_and_push_loop_base_len {mt : scope_backend.Meta} {index : U32}
-    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i1 : U16} :
-    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
-      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-        Result.ok s' → s'.base_len = s.base_len
-  | 0, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hn, ↓reduceIte] at h
-    cases Result.ok_injective h
-    rfl
-  | k + 1, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨x, _, h⟩ := bind_eq_ok h
-    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
-      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
-      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
-    have g := pack_and_push_loop_base_len k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
-    exact g
-
-private theorem pack_and_push_loop_base_len' {s : scope_backend.Storage} {mt : scope_backend.Meta}
-    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i : Usize} {i1 : U16} {s' : scope_backend.Storage}
-    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-      Result.ok s') : s'.base_len = s.base_len :=
-  pack_and_push_loop_base_len _ s s' i rfl h
-
--- the extracted body unwinds into many returns, each closed by chaining base lengths
-private theorem push_binary_inline_base_len {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
-    (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
-    r.2.base_len = s.base_len := by
-  exact (push_binary_inline_growth h).baseLen
-
-private theorem try_push_inline_base_len {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
-    {r : Option (Option U32) × scope_backend.Storage}
-    (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : r.2.base_len = s.base_len := by
-  exact (try_push_inline_growth h).baseLen
-
 private theorem pack_and_push_base_len {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : r.2.base_len = s.base_len := by
@@ -152,24 +88,6 @@ private theorem bound_candidates_base_len' {s : scope_backend.Storage} {i : U32}
     (h : scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi = Result.ok out) :
     (foundStore s out).base_len = s.base_len :=
   bound_candidates_base_len s i hash tag ph i1 hi iter out h
-
-private theorem binary_candidates_base_len (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
-    (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool)
-    (ph : alloc.sync.Arc hint_index.HintIndex) (nd : expr_ast.Node) (hi : hint_index.HintIndex) :
-    ∀ iter out, scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
-      ph nd hi = Result.ok out → (foundStore s out).base_len = s.base_len := by
-  partial_induct scope_backend.Storage.intern_binary_loop0_loop0
-  intro loop ih iter out h
-  wind_using h []
-  all_goals first | exact ih _ _ h | base_len_close h
-
-private theorem binary_candidates_base_len' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool}
-    {ph : alloc.sync.Arc hint_index.HintIndex} {nd : expr_ast.Node} {hi : hint_index.HintIndex} {iter}
-    {out}
-    (h : scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
-      ph nd hi = Result.ok out) : (foundStore s out).base_len = s.base_len :=
-  binary_candidates_base_len s kind binder tw a b len hash tag ib ph nd hi iter out h
 
 -- The bound interner unfolds the packed hint and append paths.
 private theorem intern_bound_loop0_base_len (s : scope_backend.Storage) (i : U32) (hash : U64)
@@ -416,13 +334,6 @@ theorem terms_abstract_range_base_len {t₁ t₂ : term.Terms} {e lo hi r : U32}
   obtain ⟨⟨_, _, _⟩, hgo, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact abstract_range_go_base_len _ _ _ _ _ _ hgo
-
-private theorem save_abstract_base_len {s s' : scope_backend.Storage} {e target depth v : U32}
-    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth v =
-      Result.ok s') : s'.base_len = s.base_len := by
-  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
-  unwind h
-  all_goals base_len_close h
 
 private theorem close_atom_base_len (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),

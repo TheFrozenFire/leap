@@ -426,7 +426,7 @@ local elab "term_growth_chain" : tactic => do
 elab "arena_chain" : tactic => arenaChain 12
 
 /-- Chain `base_len` equalities recorded in `GrowthBL` facts from `Y` to `X`. -/
-elab "base_len_chain" : tactic => storageFieldChain ``scope_backend.Storage.base_len 12
+local elab "base_len_chain" : tactic => storageFieldChain ``scope_backend.Storage.base_len 12
 
 elab "free_bounds_chain" : tactic => storageFieldChain ``scope_backend.Storage.free_bounds 12
 
@@ -526,7 +526,7 @@ private theorem binCommit_growth {s : scope_backend.Storage} {kind : scope_backe
   wind_using h [arena_push_growth, record_free_bound_growth]
   all_goals growth_close h
 
-theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+private theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
     GrowthBL s r.2 := by
@@ -601,7 +601,7 @@ private theorem tryCommit_growth {s : scope_backend.Storage} {pn : scope_backend
   wind_using h [arena_push_growth]
   all_goals growth_close h
 
-theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+private theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : GrowthBL s r.2 := by
   rw [try_push_inline_split] at h
