@@ -21567,7 +21567,7 @@ theorem screen_copy_singleton {s : parse.Input} {names : Slice U32} {key : U32}
 set_option maxHeartbeats 1500000 in
 private theorem flagged_install_success {s s' : parse.Input}
     {d : env.Decl} {val : Option U32} {isThm : Bool}
-    (names : NameTablesOK s.env) (store : TermStoreWF s.t.scope)
+    (names : NameTablesOK s.env)
     (mode : s.recording_deps = false) (literals : LiteralAdmission s)
     (flagged : d.unsafe_ = true ∨ d.«partial» = true)
     (identity : d.identity = none) (ordinary : plainKind d.kind)
@@ -23813,7 +23813,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
   let g' : RepGhost := { g with rows := Function.update g.rows rawRow.name (some rawRow) }
   obtain ⟨typeClosed, valueClosed, tyRoot, valRoot, checked, inserted, scope, checkedStep, validated, put, counted⟩ :=
-    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+    flagged_install_success rep.packed.keys.keys.tables
       rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
   have kindPlain : plainKind rawRow.kind := ordinary
   have rowFlags : rawRow.unsafe_ = true ∨ rawRow.«partial» = true := flags
