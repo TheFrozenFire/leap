@@ -675,3 +675,17 @@ fn lean_code_recursive_definition_equations() {
 fn computed_field_folds_over_a_nested_array() {
     check_project(&[("CompPoly", include_str!("../fixtures/computed_field_nested_array.lean"))]);
 }
+
+/// Replaying the engine journal during a read of an earlier environment keeps uncommitted auxiliary registrations
+/// (matcher, sparse casesOn, reducibility) made after the journal base.
+#[test]
+fn read_select_preserves_uncommitted_aux_registrations() {
+    check_project(&[("Aeneas", include_str!("../fixtures/read_select_splitter.lean"))]);
+}
+
+/// Re-selecting a layer that modifies reducibility after a read of an earlier environment hid it rebuilds the
+/// instance cache from the outer answers instead of discarding them.
+#[test]
+fn read_select_rebuilds_synth_cache_from_outer() {
+    check_project(&[("Aeneas", include_str!("../fixtures/read_select_synth_cache.lean"))]);
+}
