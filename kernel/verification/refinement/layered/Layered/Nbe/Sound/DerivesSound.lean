@@ -30,7 +30,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | bound h1 h2 => exact sound_bound h1 h2
   | free h1 h2 h3 => exact sound_free h1 h2 h3
   | sort h1 h2 h3 => exact sound_sort h1 h2 h3
-  | const h1 h2 h3 h4 => exact sound_const h1 h2 h3 h4
+  | const h1 h2 _ h4 => exact sound_const h1 h2 h4
   | nat h1 => exact sound_nat h1
   | str h1 => exact sound_str h1
   | lam h1 h2 h3 => exact sound_lam h1 h2 h3
@@ -45,7 +45,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | applySpineCons _ _ ih1 ih2 => exact sound_applySpineCons ih1 ih2
   | ctorProjNever h1 h2 h3 h4 h5 => exact sound_ctorProjNever h1 h2 h3 h4 h5
   | ctorProjChecked h1 h2 h3 h4 _ _ ih1 ih2 => exact sound_ctorProjChecked h1 h2 h3 h4 ih1 ih2
-  | neutralProj h1 => exact sound_neutralProj h1
+  | neutralProj _ => exact sound_neutralProj
   | strProj _ _ _ ih1 ih2 ih3 => exact sound_strProj ih1 ih2 ih3
   | strNil h1 h2 h3 h4 h5 h6 h7 d1 _ _ ih2 =>
     exact sound_strNil hkm h1 h2 h3 h4 h5 h6 h7 d1 ih2
@@ -86,7 +86,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | quotFamily _ _ _ _ _ _ =>
     exact sound_quotFamily
   | kCtor _ _ h3 h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 => exact sound_kCtor ih1 ih2 h3 h4 h5 h6 h7 h8 ih3 ih4 ih5 ih6
-  | structEta h1 h2 _ _ _ h6 h7 h8 h9 h10 h11 h12 h13 _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_structEta h1 h2 ih1 ih2 ih3 h6 h7 h8 h9 h10 h11 h12 h13 ih4 ih5
+  | structEta h1 _ _ _ _ h6 h7 _ h9 h10 h11 h12 h13 _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_structEta h1 ih1 ih2 ih3 h6 h7 h9 h10 h11 h12 h13 ih4 ih5
   | etaNotProp _ ih => exact sound_etaNotProp ih
   | etaProofOnly _ _ ih1 ih2 => exact sound_etaProofOnly ih1 ih2
   | etaFieldsDone => exact sound_etaFieldsDone
@@ -121,7 +121,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | convStrEq h1 h2 => exact sound_convStrEq h1 h2
   | convNatZero h1 h2 => exact sound_convNatZero h1 h2
   | convNatPred h1 h2 _ _ ih1 ih2 => exact sound_convNatPred h1 h2 ih1 ih2
-  | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_convProof h1 h2 ih1 ih2 ih3 ih4 ih5
+  | convProof _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_convProof ih1 ih2 ih3 ih4 ih5
   | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 => exact sound_convEta ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
   | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 => exact sound_convEtaR ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
   | convNatL h1 _ ih => exact sound_convNatL h1 ih
@@ -172,7 +172,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
     | full => exact sound_inferSort_full h1 h2 (h3 rfl)
   | @inferConst _ gr _ _ _ _ _ _ _ h1 h2 h3 h4 h5 _ ih =>
     cases gr with
-    | io => exact sound_inferConst_io h1 h2 h3 h4 ih
+    | io => exact sound_inferConst_io h1 h2 ih
     | full => exact sound_inferConst_full h1 h2 h3 h4 (h5 rfl) ih
   | inferNat h1 h2 h3 => exact sound_inferNat hkm h1 h2 h3
   | inferStr h1 _ ih => exact sound_inferStr h1 ih

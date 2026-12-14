@@ -285,7 +285,7 @@ theorem sound_whnfStep {W : World} {g : GenContextC} {Δ : Ctx} {v v' r : CVal}
 theorem sound_const {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : Std.U32}
     {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl} {c : nbe.Class} {v : CVal}
     (hnd : W.node e = some (.Const n us)) (hargs : W.args us = some ls)
-    (_hfit : W.ClassFits n c) (hv : v = .neutral (.const n (ls.map (·.under σ)) c) List.nil) :
+    (hv : v = .neutral (.const n (ls.map (·.under σ)) c) List.nil) :
     SoundnessMotive W g Δ (.eval σ e v) := by
   subst hv
   have hfoot : ∀ x, CValNames W.node (.neutral (.const n (ls.map (·.under σ)) c) List.nil) x →
@@ -344,7 +344,7 @@ theorem sound_const {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : 
   | _ => simp_all
 
 theorem sound_neutralProj {W : World} {g : GenContextC} {Δ : Ctx} {s : CVal} {n : Std.U32}
-    {i : Nat} (_h : ProjStuck W s n i) :
+    {i : Nat} :
     SoundnessMotive W g Δ (.project s n i (.neutral (.proj n i s) List.nil)) := by
   refine ⟨fun c hc => ?_, fun L _ dep m Γ ρ _ _ _ hsB => ⟨fun _ _ _ => .neutral (.proj hsB) (fun _ ha => by cases ha), fun p' hpRep _ => ?_⟩⟩
   · cases hc with
@@ -410,7 +410,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     (hnd : W.node e = some (.App f a))
     (ihF : SoundnessMotive W g Δ (.infer .full σ f T))
     (ihW : SoundnessMotive W g Δ (.whnf T P))
-    (_hpi : IsPi P)
+    (hpi : IsPi P)
     (ihD : SoundnessMotive W g Δ (.dom P D))
     (ihA : SoundnessMotive W g Δ (.infer .full σ a ta))
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv D ta))
@@ -482,7 +482,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
         have hfP' : L.E[Γ] ⊢ (f'{ls}).subst sub : P' := Defeq.defeqDF hTPEq' hfT'
         -- `IsPi P` forces `P' = .forallE D₀ B₀` by inversion on `hPRep`
         have hPform : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
-          cases P <;> simp [IsPi] at _hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
+          cases P <;> simp [IsPi] at hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
         obtain ⟨D₀, B₀, rfl⟩ := hPform
         have hteqPi := Defeq.uniqTy L.hE hΓ hfty hfP'
         have ⟨hDeq, _⟩ := hteqPi.forallE_inj L.hE hΓ
@@ -532,7 +532,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
   have hTPEq' := hTPEq (.sort uT) hTuT
   have hfP' : L.E[Γ] ⊢ f'.subst sub : P' := Defeq.defeqDF hTPEq' hfTy
   have hPform : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
-    cases P <;> simp [IsPi] at _hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
+    cases P <;> simp [IsPi] at hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
   obtain ⟨D₀, B₀, rfl⟩ := hPform
   have ⟨⟨uD₀, hD₀Ty⟩, ⟨uB₀, hB₀Ty⟩⟩ := Defeq.forallE_inv hTPEq'.right
   obtain ⟨hDB, D', hDRep, hDEq⟩ :=
@@ -599,9 +599,8 @@ theorem sound_vtypeIOOfFull {W : World} {g : GenContextC} {Δ : Ctx} {v τ : CVa
 /-! ### 9. `inferConst` at `.io` (`Derives.inferConst` `.io` → `MotiveInferIO`) -/
 
 theorem sound_inferConst_io {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : Std.U32}
-    {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl} {d : DeclInfo} {T : CVal}
+    {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl} {T : CVal}
     (hnd : W.node e = some (.Const n us)) (hargs : W.args us = some ls)
-    (_hdecl : W.decl n = some d) (_hlen : d.params.length = ls.length)
     (ihCT : SoundnessMotive W g Δ (.constType n (ls.map (·.under σ)) T)) :
     SoundnessMotive W g Δ (.infer .io σ e T) := by
   have hfoot : ∀ c, CValNames W.node T c →
