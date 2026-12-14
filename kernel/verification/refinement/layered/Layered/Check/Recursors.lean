@@ -228,7 +228,7 @@ theorem binder_locals_loop_ok :
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
       have hgI1 : GadgetsInv ck.en.t rows ck.gadgets := hgI.of_eq (by rw [hck]) hq1.xN hq1.xL
       obtain ⟨g, rfl, hsome, hgg, hunr⟩ := unannotated_gadgets hq1.outer.env.table hq1.outer.store.terms.store
-        hq1.outer.levels.mem hgI1 hun
+        hgI1 hun
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, h⟩ := bind_eq_ok h
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -499,7 +499,7 @@ theorem index_locals_loop_ok :
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs
       obtain ⟨g, rfl, hsome, hgg, hunr⟩ := unannotated_gadgets hq1.outer.env.table hq1.outer.store.terms.store
-        hq1.outer.levels.mem hgI1 hun
+        hgI1 hun
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs
@@ -1138,7 +1138,7 @@ theorem tele_fields_loop_ok :
     obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hqS.outer.store.terms.store hun
     have hgg : GadgetsInv self.en.t rows self.gadgets → GadgetsInv t rows (some g) := fun hgI =>
       gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.env.table
-        hqS.outer.store.terms.store hqS.outer.levels.mem (hgI.mono hqS.xN hqS.xL) hsome hnone
+        (hgI.mono hqS.xN hqS.xL) hsome hnone
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     cases r1 with
@@ -1264,7 +1264,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
     obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hqS.outer.store.terms.store hun
     have hgg : GadgetsInv self.en.t rows self.gadgets → GadgetsInv t rows (some g) := fun hgI =>
       gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.env.table
-        hqS.outer.store.terms.store hqS.outer.levels.mem (hgI.mono hqS.xN hqS.xL) hsome hnone
+        (hgI.mono hqS.xN hqS.xL) hsome hnone
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     cases r1 with
