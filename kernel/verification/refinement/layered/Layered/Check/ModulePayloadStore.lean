@@ -377,7 +377,6 @@ theorem artifact_commit_compact {before after : parse.Input} {cp : parse.transac
         exact hfc
   exact (commit_env_compact committed).trans hrc
 
-set_option maxHeartbeats 600000 in
 -- The close binders retain the complete extracted input records.
 /-- Successful acquisition provides the next call's readiness once the
 payload restores its predecessor mask and publishes the installed rows. -/
@@ -457,7 +456,6 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     rw [settledFrame.levelCells]
     exact found
 
-set_option maxHeartbeats 600000 in
 -- The close binders retain the complete extracted input records.
 /-- Successful publication supplies the physical conditions for a subsequent
 artifact call using the returned receiver. -/

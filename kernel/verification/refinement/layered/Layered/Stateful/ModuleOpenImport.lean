@@ -391,7 +391,6 @@ private structure QuietCheckpointPost (s s' : parse.Input) (cp : parse.transacti
   inactive : cp.views.current = none → s'.views.current = none
 
 -- Invert the generated commit body through the root-view guard and empty flush.
-set_option maxHeartbeats 1500000 in
 private theorem checkpoint_commit_quiet
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -2397,13 +2396,13 @@ private theorem replay_term_below {s : parse.Input} {root e : U32} {tm : Model.T
       Model.TermHasNatTree, Model.TermHasStrTree]
     all_goals repeat' first | (rcases child with rfl | child) | (cases child)
     all_goals
-      refine ⟨_, by assumption, ?_, ?_⟩
-      · intro hit
-        apply nat
-        tauto
-      · intro hit
-        apply str
-        tauto
+      refine ⟨_, by assumption, fun hit => nat ?_, fun hit => str ?_⟩
+      all_goals first
+      | exact hit
+      | exact Or.inl hit
+      | exact Or.inr hit
+      | exact Or.inr (Or.inl hit)
+      | exact Or.inr (Or.inr hit)
 
 private theorem replay_term_nat {s : parse.Input} {root e : U32} {tm : Model.Term}
     {value : alloc.sync.Arc num_bigint.biguint.BigUint}
