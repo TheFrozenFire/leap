@@ -58,34 +58,34 @@ def edges (info : ConstantInfo) : MetaM NameSet := do
   | _ => pure ()
   return out
 
-/-- The path from `root` to the first refused constant its closure under `edges` reaches. Constants whose closure is
-known to reach no refused symbol are not followed again, and a closure that reaches none joins them. -/
-def reachesRefused (edges : ConstantInfo → MetaM NameSet) (refused : Name → Bool) (safe : IO.Ref NameSet) (root : Name) : MetaM (Option (List Name)) := do
-  let env ← getEnv
-  let mut parent : Std.HashMap Name Name := {}
-  let mut seen : NameSet := ({} : NameSet).insert root
-  let mut queue : Array Name := #[root]
-  let mut head := 0
-  let known ← safe.get
-  while h : head < queue.size do
-    let n := queue[head]
-    head := head + 1
-    if refused n then
-      let mut path := [n]
-      let mut cur := n
-      while cur != root do
-        cur := parent.getD cur root
-        path := cur :: path
-      return some path
-    if known.contains n then continue
-    let some info := env.find? n | continue
-    for m in ← edges info do
-      unless seen.contains m do
-        seen := seen.insert m
-        parent := parent.insert m n
-        queue := queue.push m
-  safe.modify fun s => seen.foldl (·.insert ·) s
-  return none
+/-- Imported modules that equal or transitively import any module in `targetMods`. Under the module system, an
+unexposed definition from a module outside this set cannot reference any target symbol, whereas one inside this set has
+an unreadable body that could hide one. -/
+def modulesSeeingTargets (env : Environment) (targetMods : Std.HashSet Nat) : Array Bool := Id.run do
+  let mdata := env.header.moduleData
+  let n := mdata.size
+  let mut canSee := Array.replicate n false
+  let mut changed := true
+  while changed do
+    changed := false
+    for i in [:n] do
+      if !canSee[i]! then
+        let hit := targetMods.contains i ||
+          mdata[i]!.imports.any fun imp =>
+            match env.getModuleIdx? imp.module with
+            | some j => j.toNat < n && canSee[j.toNat]!
+            | none => false
+        if hit then
+          canSee := canSee.set! i true
+          changed := true
+  return canSee
+
+def modulesSeeingNames (env : Environment) (names : NameSet) : Array Bool :=
+  let targetMods := names.foldl (init := ({} : Std.HashSet Nat)) fun acc nm =>
+    match env.getModuleIdxFor? nm with
+    | some idx => acc.insert idx.toNat
+    | none => acc
+  modulesSeeingTargets env targetMods
 
 /-- The opaque constant a sealed definition projects: its value is, under its binders `xs`, projection 0 of `c xs`
 (as `Subtype.val` or as a primitive projection), with `c` an opaque constant or axiom. -/
@@ -105,6 +105,62 @@ def sealedBy (env : Environment) (d : DefinitionVal) : Option Name := do
   match env.find? c with
   | some (.opaqueInfo _) | some (.axiomInfo _) => return c
   | _ => none
+
+/-- Whether `n` is a deliberate sealed stand-in carrier `x.sealed`, verified structurally from `x`'s definition
+(`sealedBy env x == some n`) with an accompanying `x.source` definition (which `edges` already follows via `n`'s
+subtype type). -/
+def isSealedCarrier (env : Environment) (n : Name) : Bool :=
+  match n with
+  | .str base "sealed" =>
+    match env.find? base with
+    | some (.defnInfo d) => sealedBy env d == some n && env.contains (base ++ `source)
+    | _ => false
+  | _ => false
+
+/-- The path from `root` to the first refused constant its closure under `edges` reaches. Constants whose closure is
+known to reach no refused symbol are not followed again, and a closure that reaches none joins them. Throws if the walk
+reaches an unexposed imported definition (`wasOriginallyDefn`) or hidden non-sealed opaque (`getOriginalConstKind? ==
+some .opaque`) from a module in `canSeeTarget`, unless `skipHidden n` holds (e.g. matchers/`casesOn` in `valueEdges`). -/
+def reachesRefused (edges : ConstantInfo → MetaM NameSet) (refused : Name → Bool) (canSeeTarget : Array Bool)
+    (safe : IO.Ref NameSet) (root : Name) (skipHidden : Name → Bool := fun _ => false) : MetaM (Option (List Name)) := do
+  let env ← getEnv
+  let mut parent : Std.HashMap Name Name := {}
+  let mut seen : NameSet := ({} : NameSet).insert root
+  let mut queue : Array Name := #[root]
+  let mut head := 0
+  let known ← safe.get
+  let tracePath (leaf : Name) (par : Std.HashMap Name Name) : List Name := Id.run do
+    let mut path := [leaf]
+    let mut cur := leaf
+    while cur != root do
+      cur := par.getD cur root
+      path := cur :: path
+    return path
+  while h : head < queue.size do
+    let n := queue[head]
+    head := head + 1
+    if refused n then
+      return some (tracePath n parent)
+    if known.contains n then continue
+    let some info := env.find? n | continue
+    if info matches .axiomInfo _ && !skipHidden n then
+      if let some idx := env.getModuleIdxFor? n then
+        if idx.toNat < canSeeTarget.size && canSeeTarget[idx.toNat]! then
+          let modNm := env.allImportedModuleNames[idx.toNat]!
+          if Lean.wasOriginallyDefn env n then
+            throwError "cannot audit unexposed definition {n} (from module {modNm}) reachable from {root}: {tracePath n parent}"
+          -- Pure model opaques in `KernelModel.Collections` (reviewed in `m1-closure.stamp`) that witness
+          -- unspecified `HashMap`/`HashSet` iteration order via `List.Perm` without mentioning any host site.
+          let allowedModelOpaque := n == `KernelModel.mapOrderVal || n == `KernelModel.setOrderVal
+          if Lean.getOriginalConstKind? env n == some .opaque && !isSealedCarrier env n && !allowedModelOpaque then
+            throwError "cannot audit hidden opaque {n} (from module {modNm}) reachable from {root}: {tracePath n parent}"
+    for m in ← edges info do
+      unless seen.contains m do
+        seen := seen.insert m
+        parent := parent.insert m n
+        queue := queue.push m
+  safe.modify fun s => seen.foldl (·.insert ·) s
+  return none
 
 /-- A refused symbol is an axiom, an opaque constant or a sealed definition, whose opaque constant and `source`
 definition are refused with it. Any other definition is an error: the kernel could unfold it. -/
@@ -126,9 +182,10 @@ def checkRoots (names : Array Name) (roots : Array Name) : CommandElabM Unit := 
   let refused ← match refusedClosure (← getEnv) names with
     | .ok r => pure r
     | .error e => throwError e
+  let canSee := modulesSeeingNames (← getEnv) refused
   let safe ← IO.mkRef ({} : NameSet)
   for n in roots do
-    if let some path ← liftTermElabM (reachesRefused edges refused.contains safe n) then
+    if let some path ← liftTermElabM (reachesRefused edges refused.contains canSee safe n) then
       throwError "{n} reaches the refused symbol {path.getLast!}: {path}"
   logInfo m!"{roots.size} constants reach no refused symbol"
 
@@ -181,6 +238,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
     | .error e => throwError e
   let armsName ← liftCoreM (realizeGlobalConstNoOverload arms)
   let some value := (← getConstInfo armsName).value? | throwError "{armsName} has no value"
+  let canSee := modulesSeeingNames (← getEnv) refused
   let safe ← IO.mkRef ({} : NameSet)
   let count ← liftTermElabM do
     let found ← IO.mkRef (#[] : Array Expr)
@@ -202,7 +260,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
       let body := (← argNamed arm `body).headBeta
       if body.isAppOf `Leap.Host.Implementation.lift then
         for c in (← exprConsts (← argNamed body `f)) do
-          if let some path ← reachesRefused edges refused.contains safe c then
+          if let some path ← reachesRefused edges refused.contains canSee safe c then
             throwError "a lifted arm reaches the refused symbol {path.getLast!}: {path}"
       else if body.isAppOf `Leap.Host.Occurrence.BodyImplementation.implementation then
         let impl := (← argNamed body `b).headBeta
@@ -213,7 +271,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
         unless ← declaredUnder `LeapRefinement.Host.Generated.Bodies core do
           throwError "the arm core {core} is not declared by a gated core module"
         for c in (← exprConsts (mkAppN (mkConst `Unit) (← argNamed impl `body).getAppArgs)) do
-          if let some path ← reachesRefused edges refused.contains safe c then
+          if let some path ← reachesRefused edges refused.contains canSee safe c then
             throwError "an argument of the arm core {core} reaches the refused symbol {path.getLast!}: {path}"
         unless recovery == core ++ `recovers && (← declaredUnder `LeapRefinement.Host.Generated.Recovers recovery) do
           throwError "the arm recovery {recovery} is not {core}'s from a walked recovery module"
@@ -277,9 +335,20 @@ def checkSites (inst : Name) (allowed : NameSet) (roots : Array Name) : MetaM Un
   let .inductInfo site ← getConstInfo siteType | throwError "no site type {siteType}"
   let env ← getEnv
   let refused (n : Name) := (site.ctors.contains n && !allowed.contains n) || ofOtherInstance env inst n
+  let mut targetMods : Std.HashSet Nat := {}
+  if let some idx := env.getModuleIdxFor? siteType then
+    targetMods := targetMods.insert idx.toNat
+  for i in [:env.allImportedModuleNames.size] do
+    match env.allImportedModuleNames[i]!.components with
+    | `LeapRefinement :: `Host :: other :: kind :: _ =>
+      if other != inst && [`Bodies, `Recovers, `Rules].contains kind then
+        targetMods := targetMods.insert i
+    | _ => pure ()
+  let canSee := modulesSeeingTargets env targetMods
   let safe ← IO.mkRef ({} : NameSet)
   for n in roots do
-    if let some path ← reachesRefused valueEdges refused safe n then
+    if let some path ← reachesRefused valueEdges refused canSee safe n
+        (skipHidden := fun c => isMatcherCore env c || isCasesOnRecursor env c) then
       throwError "{n} reaches {path.getLast!}, which is neither a site of {inst} nor its own: {path}"
 
 /-- The cores and every other constant this module declares name only the sites in the image of `emb`, and no core,
@@ -311,9 +380,10 @@ elab "unreached " "[" names:ident,* "]" " from " "[" roots:ident,* "]" : command
   let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
   let roots ← roots.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
   let unused := listed.foldl (·.insert ·) ({} : NameSet)
+  let canSee := modulesSeeingNames (← getEnv) unused
   let safe ← IO.mkRef ({} : NameSet)
   for n in roots do
-    if let some path ← liftTermElabM (reachesRefused edges unused.contains safe n) then
+    if let some path ← liftTermElabM (reachesRefused edges unused.contains canSee safe n) then
       throwError "{n} reaches the unused {path.getLast!}: {path}"
   logInfo m!"{roots.size} roots reach none of the {listed.size} unused items"
 
