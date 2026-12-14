@@ -24008,7 +24008,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     immediate_install_model rep.packed.keys.keys installDen immediate
   let rawRow := immediateRow lowered val false
   obtain ⟨_, _, _, _, checked, inserted, scope, _, _, put, _⟩ :=
-    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+    flagged_install_success rep.packed.keys.keys.tables
       rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
   have ⟨_, checkedShape⟩ := scope
   have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
