@@ -929,7 +929,6 @@ theorem builtins.expected_type_inductive_flat_src {ck : check.Checker} {nm : Str
             Bool.false_eq_true, ↓reduceIte]
 
 set_option maxHeartbeats 6000000 in
-set_option pp.maxSteps 500 in
 -- Four reserved axioms replayed on a mapped store, separated from the 15 inductive/ctor cases for build time.
 private theorem expected_type_axiom_flat_src {ck : check.Checker} {nm : Str} {u : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -950,7 +949,6 @@ private theorem expected_type_axiom_flat_src {ck : check.Checker} {nm : Str} {u 
   obtain ⟨source, next, frame⟩ := expected_succ_flat_src pre levels legal succ
   erw [source, bind_ok]
   try simp only [Aeneas.Std.uncurry_apply_pair]
-  try dsimp only
   obtain ⟨_, front⟩ := body_prefix _ _ succ
   replace legal := allReplies_suffix (front ▸ legal)
   replace pre := next
@@ -966,7 +964,6 @@ private theorem expected_type_axiom_flat_src {ck : check.Checker} {nm : Str} {u 
         | expectMappedChecker checker_bind_transfer with checker_bind_budget
         | expectMappedTerm terms_apps_flat_src
         | expectMappedTerm expected_app_flat_src
-        | finishMappedNamed
         | expectMappedNamed
         | expectKnownLift
         | expectLiteralEq
@@ -975,13 +972,8 @@ private theorem expected_type_axiom_flat_src {ck : check.Checker} {nm : Str} {u 
         | expectAssoc run
         | replace run := bodyBindFalse run
         | replace run := bodyBindTrue run
-        | (replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
-           try simp only [Bool.false_eq_true, ↓reduceIte])
-        | (replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
-           try simp only [↓reduceIte])
         | dsimp only at run ⊢
-        | simp only [Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair,
-            Bool.false_eq_true, ↓reduceIte]
+        | simp only [Aeneas.Std.bind_assoc, bind_ok]
 
 private theorem reserved_inductive_name_of_shape {nm : Str} {arity : Usize} {shape : builtins.Shape}
     (call : builtins.reserved_shape nm = Result.ok (some (arity, shape)))
