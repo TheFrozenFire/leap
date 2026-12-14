@@ -3,6 +3,7 @@
 import csv
 from functools import cache
 import hashlib
+import json
 from pathlib import Path
 import re
 import textwrap
@@ -116,18 +117,88 @@ def check_arc_reads(bodies):
     for operation, callers in expected.items():
         call = re.compile(r"(?<![.\w])" + re.escape(operation) + r"(?![.\w])")
         counts = {}
-        for name, body in bodies.items():
-            uses = call.findall(body.partition(":=")[2])
+        open_helpers, owner_to_helper, _, _ = recursion_metadata()
+        for name in bodies:
+            if name in open_helpers:
+                continue
+            uses = call.findall(logical_rhs(bodies, owner_to_helper, name))
             if uses:
                 counts[name] = len(uses)
         if counts != callers:
             raise ValueError(f"{operation}: expected calls {callers}, found {counts}")
 
 
+
+@cache
+def recursion_metadata(funs_path=None):
+    """Parse structured `-- aeneas-recursion <JSON>` metadata and `derive_fix_eq` callee lists from `Funs.lean`."""
+    path = Path(funs_path) if funs_path is not None else (GEN / "Funs.lean")
+    text = path.read_text()
+    open_helpers = {}
+    mutual_groups = []
+    for m in re.finditer(r"^-- aeneas-recursion (\{.*\})$", text, re.M):
+        data = json.loads(m.group(1))
+        for helper, owner in data.get("open_helpers", {}).items():
+            if helper in open_helpers and open_helpers[helper] != owner:
+                raise ValueError(f"conflicting open_helpers entry for {helper}")
+            open_helpers[helper] = owner
+        for group in data.get("mutual_groups", []):
+            mutual_groups.append(list(group))
+    owner_to_helper = {}
+    for helper, owner in open_helpers.items():
+        if owner in owner_to_helper:
+            raise ValueError(f"multiple open helpers for {owner}: {owner_to_helper[owner]}, {helper}")
+        owner_to_helper[owner] = helper
+    fix_callees = {}
+    for m in re.finditer(r"^derive_fix_eq\s+(\S+)\s+(\S+)\s+\[([^\]]*)\]", text, re.M):
+        owner, helper, callees_str = m.group(1), m.group(2), m.group(3).strip()
+        if open_helpers.get(helper) != owner:
+            raise ValueError(f"derive_fix_eq helper mismatch: {helper} -> {open_helpers.get(helper)} vs {owner}")
+        fix_callees[owner] = [c.strip() for c in callees_str.split(",") if c.strip()] if callees_str else []
+    return open_helpers, owner_to_helper, mutual_groups, fix_callees
+
+
+def strip_recursion_scaffold(text):
+    """Strip explicit-fixpoint scaffold lines (`-- aeneas-recursion`, `derive_open_mono`, `aeneas_fix%` pack defs, and
+    `derive_fix_eq`) before splitting `Funs.lean` into declarations so none bleed into preceding bodies."""
+    pat = re.compile(r"(?m)^(?:@\[[^\]]*\]\n)*def\s+\S+\s*:=\s*aeneas_fix%\s*\[")
+    out, pos = [], 0
+    while m := pat.search(text, pos):
+        out.append(text[pos:m.start()])
+        i = m.end() - 1
+        depth = 0
+        while i < len(text):
+            if text[i] == "[":
+                depth += 1
+            elif text[i] == "]":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    if i < len(text) and text[i] == "\n":
+                        i += 1
+                    break
+            i += 1
+        else:
+            raise ValueError("unclosed aeneas_fix% block in Funs.lean")
+        pos = i
+    out.append(text[pos:])
+    stripped = "".join(out)
+    stripped = re.sub(r"(?m)^-- aeneas-recursion \{.*\}\n?", "", stripped)
+    stripped = re.sub(r"(?m)^derive_open_mono\s+.*\n?", "", stripped)
+    stripped = re.sub(r"(?m)^derive_fix_eq\s+.*\n?", "", stripped)
+    return stripped
+
+
+def logical_rhs(bodies, owner_to_helper, name):
+    """RHS text of `name`, following its registered open-body helper when `name` is an explicit fixpoint getter."""
+    helper = owner_to_helper.get(name)
+    return bodies[helper if helper is not None else name].partition(":=")[2]
+
+
 def declarations():
     # Aeneas separates declarations by top-level documentation comments. Keep
     # the complete declaring body, including nested branches and line breaks.
-    text = (GEN / "Funs.lean").read_text()
+    text = strip_recursion_scaffold((GEN / "Funs.lean").read_text())
     result = {}
     for block in re.split(r"^/-- ", text, flags=re.M)[1:]:
         found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
@@ -154,8 +225,10 @@ def external_models(source):
 
 
 def callees(bodies):
-    """The generated functions each generated body names."""
+    """The generated functions each generated body names (with explicit-fixpoint open helpers attributed to their
+    owners alongside the mutual callees from `derive_fix_eq`)."""
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    open_helpers, _, _, fix_callees = recursion_metadata()
     result = {}
     for name, body in bodies.items():
         found = set()
@@ -167,6 +240,12 @@ def callees(bodies):
                     found.add(candidate)
                     break
         result[name] = found
+    for helper, owner in open_helpers.items():
+        if helper in result and owner in bodies:
+            logical = {open_helpers.get(c, c) for c in result[helper]}
+            logical |= {c for c in fix_callees.get(owner, []) if c in bodies}
+            logical.discard(owner)
+            result[owner] = logical
     return result
 
 
@@ -262,14 +341,21 @@ def instructions(bodies):
     sites = []
     for target, label in BOUNDARIES.items():
         seen = set()
-        for caller, body in bodies.items():
+        open_helpers, owner_to_helper, _, _ = recursion_metadata()
+        for caller in bodies:
+            if caller in open_helpers:
+                continue
+            helper = owner_to_helper.get(caller)
+            body = bodies[helper] if helper is not None else bodies[caller]
             uses = list(re.finditer(r"(?<![.\w])" + re.escape(target) + r"(?![.\w])", body))
             if not uses:
                 continue
             # The compiler tables name mutually recursive groups and their
             # generated proofs; the source body identifies the instruction.
-            identity = "Kernel." + caller
-            for key in (identity, identity + ".mutual"):
+            candidates = ["Kernel." + caller, "Kernel." + caller + ".mutual"]
+            if helper is not None:
+                candidates.append("Kernel." + helper)
+            for key in candidates:
                 if (target, key) in edges:
                     seen.add(key)
             for i, use in enumerate(uses):
@@ -765,8 +851,10 @@ def site_reaching(bodies):
             stack.extend(graph[n])
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
     symbols = set(BOUNDARIES) | REFUSED | {"limits.Budget.from"}
-    direct = {n for n in reach if set(token.findall(bodies[n].partition(":=")[2])) & symbols
-              or re.search(r"Inst\d*\.decoded_bytes", bodies[n].partition(":=")[2])}
+    open_helpers, owner_to_helper, _, _ = recursion_metadata()
+    direct = {n for n in reach if n not in open_helpers and (
+        set(token.findall(logical_rhs(bodies, owner_to_helper, n))) & symbols
+        or re.search(r"Inst\d*\.decoded_bytes", logical_rhs(bodies, owner_to_helper, n)))}
     callers = {}
     for a, bs in graph.items():
         for b in bs:
@@ -805,6 +893,11 @@ def funs_mutual_blocks():
     by_member = {}
     for b in blocks:
         defs = re.findall(r"^(?:def|partial def|noncomputable def|private def)\s+([^\s(:{]+)", b, re.M)
+        if len(defs) > 1:
+            for d in defs:
+                by_member[d] = (defs[0], defs)
+    _, _, mutual_groups, _ = recursion_metadata()
+    for defs in mutual_groups:
         if len(defs) > 1:
             for d in defs:
                 by_member[d] = (defs[0], defs)
@@ -906,7 +999,9 @@ def plan_modules(bodies, reaching, graph):
     groups, and the core modules of those groups: chunks of a topological layer, each importing the modules of the
     groups its functions reach through generic ones and external models."""
     external = external_models((GEN / "FunsExternal.lean").read_text())
-    mono = {n for n in reaching if n not in external and not generic(bodies[n]) and computes(bodies[n])}
+    open_helpers, _, _, _ = recursion_metadata()
+    mono = {n for n in reaching if n not in external and n not in open_helpers
+            and not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
         found, stack, seen = set(), list(graph[n]), set()
@@ -1570,7 +1665,9 @@ def pure_reaching(bodies, heads):
         if n not in heads:
             stack.extend(graph[n])
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
-    direct = {n for n in reach if n not in heads and set(token.findall(bodies[n].partition(":=")[2])) & heads}
+    open_helpers, owner_to_helper, _, _ = recursion_metadata()
+    direct = {n for n in reach if n not in heads and n not in open_helpers
+              and set(token.findall(logical_rhs(bodies, owner_to_helper, n))) & heads}
     callers = {}
     for a, bs in graph.items():
         for b in bs:

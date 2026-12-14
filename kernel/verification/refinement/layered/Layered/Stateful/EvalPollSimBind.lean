@@ -1220,7 +1220,7 @@ private theorem free_at_flat_src {s : scope_backend.Storage}
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
+  exact FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
 
 private abbrev RangeMemoFlat :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global

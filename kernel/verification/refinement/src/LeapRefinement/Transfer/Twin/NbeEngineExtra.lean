@@ -1434,6 +1434,48 @@ private theorem check_constant_find_src {self : core.slice.iter.Iter U32}
         exact hcall () (self_it, a1.2) mid1 r' mid' (MBody.evalWith_call_ok hrun) (ha12 ▸ hw') hq1
   exact hmain hw hq
 
+private abbrev ConstantRestriction := Unit ⊕ (core.result.Result Unit nbe.Fail × nbe.Engine)
+
+private def constantRestrictionBody (self : nbe.Engine) (n : U32) (restricted : Bool)
+    (report : Str → Result ConstantRestriction) : Body pureSignature ConstantRestriction :=
+  if _ : restricted = true then
+    if _ : self.unsafe_ = true then Body.lift (ok (.inl ()))
+    else
+      (Body.lift (nbe.Engine.view self)).bind fun view =>
+        (Twin.Body.Kernel.nbe.View.name view n).bind fun label =>
+          Body.lift (report label)
+  else Body.lift (ok (.inl ()))
+
+private theorem constantRestriction_src {self : nbe.Engine} {n : U32} {restricted : Bool}
+    {report : Str → Result ConstantRestriction} {own : Option InputId}
+    {q rest : Cursor pureSignature} {out : ConstantRestriction}
+    (names : ArenaWF self.env.names) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (constantRestrictionBody self n restricted report).eval
+      (constantRestrictionBody self n restricted report).entry q = ok (out, rest)) :
+    (if restricted = true then
+      if self.unsafe_ = true then ok (.inl ()) else do
+        let view ← nbe.Engine.view self
+        let label ← nbe.View.name view n
+        report label
+      else ok (.inl ())) = ok out := by
+  unfold constantRestrictionBody at run
+  by_cases blocked : restricted = true
+  · rw [ite_eq_left blocked]
+    replace run := (body_dite_pos blocked).symm.trans run
+    by_cases allowed : self.unsafe_ = true
+    · rw [ite_eq_left allowed]
+      exact (body_lift_ok ((body_dite_pos allowed).symm.trans run)).1
+    · rw [ite_eq_right allowed]
+      replace run := (body_dite_neg allowed).symm.trans run
+      obtain ⟨view, viewEq, run⟩ := body_bind_lift_ok run
+      have fields := engine_view_fields viewEq
+      obtain ⟨label, middle, read, run⟩ := body_bind_ok run
+      have labelEq := nbe.View.name_src (fields.2.1 ▸ names) legal read
+      rw [viewEq, bind_ok, labelEq, bind_ok]
+      exact (body_lift_ok run).1
+  · rw [ite_eq_right blocked]
+    exact (body_lift_ok ((body_dite_neg blocked).symm.trans run)).1
+
 /-- 13. `nbe.Engine.check_constant_src` -/
 theorem nbe.Engine.check_constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -1484,44 +1526,8 @@ theorem nbe.Engine.check_constant_src {self : nbe.Engine} {n : U32} {levels : nb
       obtain ⟨s1, mid1, hs1b, h0⟩ := body_bind_ok h0
       obtain ⟨u1, hu1⟩ := body_prefix _ _ hs1b
       have hq1 := allReplies_suffix (hu1 ▸ hq0)
-      have hs1' : (if val.unsafe_ = true then
-          if self.unsafe_ = true then ok (Sum.inl ())
-          else do
-            let v1 ← nbe.Engine.view self
-            let args ← nbe.View.name v1 n
-            let a ← core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay) args
-            let a1 ← core.fmt.Arguments.new
-              (Array.make 54#usize [
-                49#u8, 105#u8, 110#u8, 118#u8, 97#u8, 108#u8, 105#u8, 100#u8,
-                32#u8, 100#u8, 101#u8, 99#u8, 108#u8, 97#u8, 114#u8, 97#u8,
-                116#u8, 105#u8, 111#u8, 110#u8, 44#u8, 32#u8, 105#u8, 116#u8,
-                32#u8, 117#u8, 115#u8, 101#u8, 115#u8, 32#u8, 117#u8, 110#u8,
-                115#u8, 97#u8, 102#u8, 101#u8, 32#u8, 100#u8, 101#u8, 99#u8,
-                108#u8, 97#u8, 114#u8, 97#u8, 116#u8, 105#u8, 111#u8, 110#u8,
-                32#u8, 39#u8, 192#u8, 1#u8, 39#u8, 0#u8]) (Array.make 1#usize [a])
-            let s2 ← alloc.fmt.format a1
-            let msg ← core.hint.must_use s2
-            let (f, self2) ← nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromString) self msg
-            ok (Sum.inr (core.result.Result.Err f, self2))
-        else ok (Sum.inl ())) = ok s1 := by
-        by_cases hvu : val.unsafe_ = true
-        · replace hs1b := (body_dite_pos hvu).symm.trans hs1b
-          simp only [hvu, ↓reduceIte]
-          by_cases hsu : self.unsafe_ = true
-          · replace hs1b := (body_dite_pos hsu).symm.trans hs1b
-            simp only [hsu, ↓reduceIte]
-            exact (body_lift_ok hs1b).1
-          · replace hs1b := (body_dite_neg hsu).symm.trans hs1b
-            simp only [hsu, Bool.false_eq_true, ↓reduceIte]
-            obtain ⟨v1, hv1, hs1b⟩ := body_bind_lift_ok hs1b
-            have hv1f := engine_view_fields hv1
-            obtain ⟨nm, mid', hnm, hs1b⟩ := body_bind_ok hs1b
-            have hnm' := nbe.View.name_src (hv1f.2.1 ▸ hnames) hq0 hnm
-            rw [hv1, bind_ok, hnm', bind_ok]
-            exact (body_lift_ok hs1b).1
-        · replace hs1b := (body_dite_neg hvu).symm.trans hs1b
-          simp only [hvu, Bool.false_eq_true, ↓reduceIte]
-          exact (body_lift_ok hs1b).1
+      have hs1' := constantRestriction_src
+        (self := self) (n := n) (restricted := val.unsafe_) hnames hq0 hs1b
       refine (congrArg (fun x => Aeneas.Std.bind x _) hs1').trans ?_
       rw [bind_ok]
       cases s1 with
@@ -1531,47 +1537,8 @@ theorem nbe.Engine.check_constant_src {self : nbe.Engine} {n : U32} {levels : nb
         obtain ⟨s2, mid2, hs2b, h0⟩ := body_bind_ok h0
         obtain ⟨u2, hu2⟩ := body_prefix _ _ hs2b
         have hq2 := allReplies_suffix (hu2 ▸ hq1)
-        have hs2' : (if val.partial = true then
-            if self.unsafe_ = true then ok (Sum.inl ())
-            else do
-              let v1 ← nbe.Engine.view self
-              let args ← nbe.View.name v1 n
-              let a ← core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay) args
-              let a1 ← core.fmt.Arguments.new
-                (Array.make 81#usize [
-                  76#u8, 105#u8, 110#u8, 118#u8, 97#u8, 108#u8, 105#u8, 100#u8,
-                  32#u8, 100#u8, 101#u8, 99#u8, 108#u8, 97#u8, 114#u8, 97#u8,
-                  116#u8, 105#u8, 111#u8, 110#u8, 44#u8, 32#u8, 115#u8, 97#u8,
-                  102#u8, 101#u8, 32#u8, 100#u8, 101#u8, 99#u8, 108#u8, 97#u8,
-                  114#u8, 97#u8, 116#u8, 105#u8, 111#u8, 110#u8, 32#u8, 109#u8,
-                  117#u8, 115#u8, 116#u8, 32#u8, 110#u8, 111#u8, 116#u8, 32#u8,
-                  99#u8, 111#u8, 110#u8, 116#u8, 97#u8, 105#u8, 110#u8, 32#u8,
-                  112#u8, 97#u8, 114#u8, 116#u8, 105#u8, 97#u8, 108#u8, 32#u8,
-                  100#u8, 101#u8, 99#u8, 108#u8, 97#u8, 114#u8, 97#u8, 116#u8,
-                  105#u8, 111#u8, 110#u8, 32#u8, 39#u8, 192#u8, 1#u8, 39#u8, 0#u8]) (Array.make 1#usize [a])
-              let s3 ← alloc.fmt.format a1
-              let msg ← core.hint.must_use s3
-              let (f, self2) ← nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromString) self msg
-              ok (Sum.inr (core.result.Result.Err f, self2))
-          else ok (Sum.inl ())) = ok s2 := by
-          by_cases hvp : val.partial = true
-          · replace hs2b := (body_dite_pos hvp).symm.trans hs2b
-            simp only [hvp, ↓reduceIte]
-            by_cases hsu : self.unsafe_ = true
-            · replace hs2b := (body_dite_pos hsu).symm.trans hs2b
-              simp only [hsu, ↓reduceIte]
-              exact (body_lift_ok hs2b).1
-            · replace hs2b := (body_dite_neg hsu).symm.trans hs2b
-              simp only [hsu, Bool.false_eq_true, ↓reduceIte]
-              obtain ⟨v1, hv1, hs2b⟩ := body_bind_lift_ok hs2b
-              have hv1f := engine_view_fields hv1
-              obtain ⟨nm, mid', hnm, hs2b⟩ := body_bind_ok hs2b
-              have hnm' := nbe.View.name_src (hv1f.2.1 ▸ hnames) hq1 hnm
-              rw [hv1, bind_ok, hnm', bind_ok]
-              exact (body_lift_ok hs2b).1
-          · replace hs2b := (body_dite_neg hvp).symm.trans hs2b
-            simp only [hvp, Bool.false_eq_true, ↓reduceIte]
-            exact (body_lift_ok hs2b).1
+        have hs2' := constantRestriction_src
+          (self := self) (n := n) (restricted := val.partial) hnames hq1 hs2b
         refine (congrArg (fun x => Aeneas.Std.bind x _) hs2').trans ?_
         rw [bind_ok]
         cases s2 with
