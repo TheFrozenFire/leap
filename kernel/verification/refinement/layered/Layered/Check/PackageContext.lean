@@ -11,22 +11,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
 
 namespace Layered.Check
 
-private theorem source_eq_of_ne_false (a b : U64 × Option U32 × U64)
-    (h : TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne core.cmp.PartialEqU64
-      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-      core.cmp.PartialEqU64 a b = Result.ok false) : a = b := by
-  obtain ⟨i, o, j⟩ := a
-  obtain ⟨i', o', j'⟩ := b
-  cases o <;> cases o' <;>
-    simp_all [TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne, core.cmp.impls.PartialEqU64.ne,
-      core.cmp.PartialEq.ne.default, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-      liftFun2, core.cmp.impls.PartialEqU32.eq, bind_ok]
-  all_goals repeat' split at h
-  all_goals simp_all
-  all_goals first
-    | exact ⟨UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption)⟩
-    | exact ⟨UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption), UScalar.eq_of_val_eq (by assumption)⟩
-
 private theorem matching_names {ctx : synthetic.Context} {names : Array (Option U32) spellingSlotCount}
     (h : synthetic.Context.resolves_as ctx names = Result.ok true) : ctx.names = names := by
   unfold synthetic.Context.resolves_as core.array.equality.PartialEqArray.eq at h
@@ -388,24 +372,6 @@ theorem SpellingRouteTotal.of_owner_lookup {inp : parse.Input} (localMap : inp.v
   intro text fixed key raw
   obtain ⟨routed, read⟩ := visible_constant_total localMap key
   exact ⟨routed, read, fun _ => visible_total (ownerLookup text fixed key raw) closure⟩
-
-/-- The owner overlay can fall through to the mapped index. A decoded
-index with words supplies a return for every key, including a miss. -/
-theorem owner_lookup_total {owners : storage.packed.OwnerMap}
-    (index : ∀ base, owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
-    (key : U32) : ∃ entry, storage.packed.OwnerMap.lookup_entry owners key = Result.ok entry := by
-  sorry
-
-theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
-    (localMap : inp.views.local.flat = none)
-    (index : ∀ base, inp.views.owners.base = some base →
-      ∃ slots, storage.packed.DenseIndex.as_slice (alloc.sync.Arc.deref base).decl_index = Result.ok slots)
-    (closure : ∀ current, inp.views.current = some current →
-      ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
-        (UScalar.cast .Usize current) = Result.ok words) :
-    SpellingRouteTotal inp :=
-  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)
