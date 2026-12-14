@@ -518,20 +518,6 @@ macro "commit_close " hwf:ident dec:tacticSeq : tactic => `(tactic| (
                exact ⟨st.wf, st.ext, by simp at *; omega⟩))
           (by rfl) (by $dec)))
 
-/-- Close a returning path of an unwound inline write: a refused path left the store alone, and a
-committing path wrote its side arenas and then the packed cell (and possibly a free bound). -/
-macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
-  have hc := Result.ok_injective $h
-  subst hc
-  first
-  | (simp only [PushResult]; done)
-  | (simp only [PushResult]
-     refine and_keep ?_ ?_
-     · commit_close $hwf $dec
-     · first
-       | exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-       | (refine keeps_rec ‹_› ?_ ?_ <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩))))
-
 /-- A committing inline write that pushes only its packed cell. -/
 theorem inline_commit_direct {sc : scope_backend.Storage} {node : expr_ast.Node} {len : Usize}
     {index : U32} {pn : scope_backend.PackedNode} {a1}
@@ -615,6 +601,113 @@ theorem inline_commit_wide_rec {sc s1 : scope_backend.Storage} {node : expr_ast.
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hwf hval hroom hpush (.same hwf.extra) (.same hwf.nats)
     (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ hwide rfl hdec)
     (keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _))
+
+/-- A committing inline write that pushes one pair to `extra` and then its packed cell. -/
+theorem inline_commit_extra {sc : scope_backend.Storage} {node : expr_ast.Node} {len n : Usize}
+    {index xi : U32} {pair : Array U32 2#usize} {pn : scope_backend.PackedNode} {a a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hlx : verified_arena.Arena.len sc.extra = ok n)
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok xi))
+    (hpx : verified_arena.Arena.push sc.extra pair = ok a)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hdec : ∀ S : scope_backend.Storage, arenaCell S.extra xi.val = some pair →
+      ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), { sc with packed := a1, extra := a }) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  have hnv := arena_len_of_bounded hwf.extra.bounded hlx
+  obtain ⟨hxi, -⟩ := try_from_ok hr
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  have hb : arenaLen sc.extra < Usize.max := by have := hwf.extraLe; omega
+  obtain ⟨st, hc, -⟩ := SideStep.push hwf.extra hb hpx
+  exact and_keep (commit_packed' (S := { sc with packed := a1, extra := a }) hwf hval hroom hpush st
+    (.same hwf.nats) (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
+    ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl (hdec _ (by rw [hxi, hnv]; exact hc)))
+    ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A committing inline write that pushes one pair to `extra` and its packed cell, then records a free
+bound. -/
+theorem inline_commit_extra_rec {sc s1 : scope_backend.Storage} {node : expr_ast.Node} {len n : Usize}
+    {index xi free : U32} {pair : Array U32 2#usize} {pn : scope_backend.PackedNode} {a a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hlx : verified_arena.Arena.len sc.extra = ok n)
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok xi))
+    (hpx : verified_arena.Arena.push sc.extra pair = ok a)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hrec : scope_backend.Storage.record_free_bound { sc with packed := a1, extra := a } index free = ok s1)
+    (hdec : ∀ S : scope_backend.Storage, arenaCell S.extra xi.val = some pair →
+      ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), s1) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  have hnv := arena_len_of_bounded hwf.extra.bounded hlx
+  obtain ⟨hxi, -⟩ := try_from_ok hr
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  have hb : arenaLen sc.extra < Usize.max := by have := hwf.extraLe; omega
+  obtain ⟨st, hc, -⟩ := SideStep.push hwf.extra hb hpx
+  exact and_keep (commit_packed_rec (S := { sc with packed := a1, extra := a }) hrec
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hwf hval hroom hpush st (.same hwf.nats) (.same hwf.strs)
+    ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl
+    (hdec _ (by rw [hxi, hnv]; exact hc)))
+    (keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _))
+
+/-- A committing inline write that pushes a numeral and then its packed cell. -/
+theorem inline_commit_nats {sc : scope_backend.Storage} {node : expr_ast.Node} {len n : Usize}
+    {index xi : U32} {v : alloc.sync.Arc num_bigint.biguint.BigUint} {pn : scope_backend.PackedNode} {a a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hlx : verified_arena.Arena.len sc.nats = ok n)
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok xi))
+    (hpx : verified_arena.Arena.push sc.nats v = ok a)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hdec : ∀ S : scope_backend.Storage, arenaCell S.nats xi.val = some v →
+      ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), { sc with packed := a1, nats := a }) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  have hnv := arena_len_of_bounded hwf.nats.bounded hlx
+  obtain ⟨hxi, -⟩ := try_from_ok hr
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  have hb : arenaLen sc.nats < Usize.max := by have := hwf.natsLe; omega
+  obtain ⟨st, hc, -⟩ := SideStep.push hwf.nats hb hpx
+  exact and_keep (commit_packed' (S := { sc with packed := a1, nats := a }) hwf hval hroom hpush
+    (.same hwf.extra) st (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
+    ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl (hdec _ (by rw [hxi, hnv]; exact hc)))
+    ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A committing inline write that pushes a string and then its packed cell. -/
+theorem inline_commit_strs {sc : scope_backend.Storage} {node : expr_ast.Node} {len n : Usize}
+    {index xi : U32} {v : alloc.sync.Arc String} {pn : scope_backend.PackedNode} {a a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hlx : verified_arena.Arena.len sc.strs = ok n)
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok xi))
+    (hpx : verified_arena.Arena.push sc.strs v = ok a)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hdec : ∀ S : scope_backend.Storage, arenaCell S.strs xi.val = some v →
+      ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), { sc with packed := a1, strs := a }) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  have hnv := arena_len_of_bounded hwf.strs.bounded hlx
+  obtain ⟨hxi, -⟩ := try_from_ok hr
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  have hb : arenaLen sc.strs < Usize.max := by have := hwf.strsLe; omega
+  obtain ⟨st, hc, -⟩ := SideStep.push hwf.strs hb hpx
+  exact and_keep (commit_packed' (S := { sc with packed := a1, strs := a }) hwf hval hroom hpush
+    (.same hwf.extra) (.same hwf.nats) st ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
+    ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl (hdec _ (by rw [hxi, hnv]; exact hc)))
+    ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 -- `push_binary_inline` split at its planning step (`binPlan`), the commit of a new wide mask inside it
 -- (`binWide`), and the commit after it (`binCommit`).
@@ -769,8 +862,192 @@ macro "inline_dec " hwf:ident : tactic => `(tactic| first
   | (apply nat_dec; side_cell ($hwf).nats)
   | (apply str_dec; side_cell ($hwf).strs))
 
-set_option maxHeartbeats 16000000 in
--- `try_push_inline` has a hundred returning paths, each closed by the same commit argument
+-- `try_push_inline` split at its planning arms (`tryBound`, `trySort`, `tryConst`, `tryLet` with its plan
+-- `tryLetPlan` and commit `tryLetCommit`, `tryProj`, `tryNat`, `tryStr`) and its final commit (`tryCommit`).
+#decompose Kernel.scope_backend.Storage.try_push_inline try_push_inline_split
+  letAt 0 (branch 7 (letAt 10 (full))) => tryLetPlan
+  letAt 0 (branch 7 (letAt 11 (branch 0 full))) => tryLetCommit
+  letAt 0 (branch 0 full) => tryBound
+  letAt 0 (branch 2 full) => trySort
+  letAt 0 (branch 3 full) => tryConst
+  letAt 0 (branch 7 full) => tryLet
+  letAt 0 (branch 8 full) => tryProj
+  letAt 0 (branch 9 full) => tryNat
+  letAt 0 (branch 10 full) => tryStr
+  letAt 1 (branch 0 full) => tryCommit
+
+/-- A bound variable's inline cell decodes to it. -/
+theorem tryBound_inl {sc : scope_backend.Storage} {i : U32} {pn : scope_backend.PackedNode}
+    (h : tryBound sc i = ok (.inl pn)) :
+    ∀ S, ∃ old, packedTerm S pn = some old ∧ NodeSame old (.Bound i) := by
+  unfold tryBound at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact fun _ => ⟨_, rfl, NodeSame.refl _⟩
+
+/-- A bound variable's inline write that returns declined, or committed a new wide mask and its cell. -/
+theorem tryBound_inr {sc : scope_backend.Storage} {i : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryBound sc i = ok (.inr p)) : PushResult sc (.Bound i) p := by
+  unfold tryBound at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_wide hwf ‹_› ‹_› (wide_push_ok hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›) ‹_›
+        ⟨_, rfl, NodeSame.refl _⟩
+
+/-- A sort's inline cell decodes to it. -/
+theorem trySort_inl {leaf : Bool} {l : U32} {pn : scope_backend.PackedNode}
+    (h : trySort leaf l = ok (.inl pn)) :
+    ∀ S, ∃ old, packedTerm S pn = some old ∧ NodeSame old (.«Sort» l) := by
+  unfold trySort at h
+  unwind h
+  cases Result.ok_injective h
+  exact fun _ => ⟨_, rfl, NodeSame.refl _⟩
+
+/-- A sort's inline write plans a cell. -/
+theorem trySort_inr {leaf : Bool} {l : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (h : trySort leaf l = ok (.inr p)) : False := by
+  unfold trySort at h
+  unwind h
+  cases Result.ok_injective h
+
+/-- `const_single_dec` with the bound on the single level argument first. -/
+theorem const_single_dec_of_lt {S : scope_backend.Storage} {n u l1 l2 : U32} {flags : U8} {rng : U16}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) (hone : sl.len = 1#usize)
+    (hlt : l1 < 2147483648#u32) (hl1 : Slice.index_usize sl 0#usize = ok l1)
+    (hl2 : Slice.index_usize sl 0#usize = ok l2) :
+    ∃ old, packedTerm S ⟨n, 2147483648#u32 ||| l2, u, .Const, flags, rng⟩ = some old ∧
+      NodeSame old (.Const n us) :=
+  const_single_dec hsl hone hlt hl1 hl2
+
+/-- A constant's inline cell decodes to it. -/
+theorem tryConst_inl {sc : scope_backend.Storage} {leaf : Bool} {n : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {pn : scope_backend.PackedNode}
+    (h : tryConst sc leaf n us = ok (.inl pn)) :
+    ∀ S, ∃ old, packedTerm S pn = some old ∧ NodeSame old (.Const n us) := by
+  unfold tryConst at h
+  simp only [wide_bit_eq, lift, bind_ok] at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals subst_vars
+  all_goals first
+    | exact fun _ => const_empty_dec ‹_› ‹_›
+    | exact fun _ => const_single_dec_of_lt ‹_› ‹_› ‹_› ‹_› ‹_›
+
+/-- A constant's inline write that returns declined. -/
+theorem tryConst_inr {sc : scope_backend.Storage} {leaf : Bool} {n : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {node : expr_ast.Node}
+    {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryConst sc leaf n us = ok (.inr p)) : PushResult sc node p := by
+  unfold tryConst at h
+  unwind h <;> cases Result.ok_injective h <;> rfl
+
+/-- The plan of a `let`'s inline write that returns declined. -/
+theorem tryLetPlan_inr {sc : scope_backend.Storage} {pt pv pb : scope_backend.PackedNode} {i6 : U32}
+    {node : expr_ast.Node} {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryLetPlan sc pt pv pb i6 = ok (.inr p)) : PushResult sc node p := by
+  unfold tryLetPlan at h
+  unwind h <;> cases Result.ok_injective h <;> rfl
+
+/-- The commit of a `let`'s inline write: it declined, or pushed the value pair and its cell (and then
+recorded a free bound). -/
+theorem tryLetCommit_inr {sc : scope_backend.Storage} {t v b : U32}
+    {q : scope_backend.PackedNode × scope_backend.PackedNode × scope_backend.PackedNode × U32}
+    {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryLetCommit sc t v b q = ok (.inr p)) : PushResult sc (.Let t v b) p := by
+  unfold tryLetCommit at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_extra_rec hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => let_dec hx
+    | exact inline_commit_extra hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => let_dec hx
+
+/-- The commit of a `let`'s inline write plans no cell. -/
+theorem tryLetCommit_inl {sc : scope_backend.Storage} {t v b : U32}
+    {q : scope_backend.PackedNode × scope_backend.PackedNode × scope_backend.PackedNode × U32}
+    {pn : scope_backend.PackedNode} (h : tryLetCommit sc t v b q = ok (.inl pn)) : False := by
+  unfold tryLetCommit at h
+  unwind h <;> cases Result.ok_injective h
+
+/-- A `let`'s inline write returns declined or committed. -/
+theorem tryLet_inr {sc : scope_backend.Storage} {t v b : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryLet sc t v b = ok (.inr p)) : PushResult sc (.Let t v b) p := by
+  unfold tryLet at h
+  unwind h
+  all_goals first
+    | exact tryLetCommit_inr hwf h
+    | (cases Result.ok_injective h; exact tryLetPlan_inr ‹_›)
+
+/-- A `let`'s inline write plans no cell. -/
+theorem tryLet_inl {sc : scope_backend.Storage} {t v b : U32} {pn : scope_backend.PackedNode}
+    (h : tryLet sc t v b = ok (.inl pn)) : False := by
+  unfold tryLet at h
+  unwind h
+  all_goals first
+    | exact tryLetCommit_inl h
+    | cases Result.ok_injective h
+
+/-- A projection's inline write: it declined, or pushed the projection pair and its cell (and then
+recorded a free bound). -/
+theorem tryProj_inr {sc : scope_backend.Storage} {n i s : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryProj sc n i s = ok (.inr p)) : PushResult sc (.Proj n i s) p := by
+  unfold tryProj at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_extra hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => proj_dec hx
+    | exact inline_commit_extra_rec hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => proj_dec hx
+
+/-- A projection's inline write plans no cell. -/
+theorem tryProj_inl {sc : scope_backend.Storage} {n i s : U32} {pn : scope_backend.PackedNode}
+    (h : tryProj sc n i s = ok (.inl pn)) : False := by
+  unfold tryProj at h
+  unwind h <;> cases Result.ok_injective h
+
+/-- A numeral's inline write: it declined, or pushed the numeral and its cell. -/
+theorem tryNat_inr {sc : scope_backend.Storage} {v : alloc.sync.Arc num_bigint.biguint.BigUint}
+    {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryNat sc v = ok (.inr p)) : PushResult sc (.Nat v) p := by
+  unfold tryNat at h
+  simp only [lift, bind_ok] at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_nats hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => nat_dec hx
+
+/-- A numeral's inline write plans no cell. -/
+theorem tryNat_inl {sc : scope_backend.Storage} {v : alloc.sync.Arc num_bigint.biguint.BigUint}
+    {pn : scope_backend.PackedNode} (h : tryNat sc v = ok (.inl pn)) : False := by
+  unfold tryNat at h
+  unwind h <;> cases Result.ok_injective h
+
+/-- A string's inline write: it declined, or pushed the string and its cell. -/
+theorem tryStr_inr {sc : scope_backend.Storage} {v : alloc.sync.Arc String}
+    {p : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : tryStr sc v = ok (.inr p)) : PushResult sc (.Str v) p := by
+  unfold tryStr at h
+  simp only [lift, bind_ok] at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_strs hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› fun _ hx => str_dec hx
+
+/-- A string's inline write plans no cell. -/
+theorem tryStr_inl {sc : scope_backend.Storage} {v : alloc.sync.Arc String}
+    {pn : scope_backend.PackedNode} (h : tryStr sc v = ok (.inl pn)) : False := by
+  unfold tryStr at h
+  unwind h <;> cases Result.ok_injective h
+
+/-- The final commit of an inline write: it declined, or pushed the planned cell. -/
+theorem tryCommit_spec {sc : scope_backend.Storage} {pn : scope_backend.PackedNode} {node : expr_ast.Node}
+    {r : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (hdec : ∀ S, ∃ old, packedTerm S pn = some old ∧ NodeSame old node)
+    (h : tryCommit sc pn = ok r) : PushResult sc node r := by
+  unfold tryCommit at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first
+    | rfl
+    | exact inline_commit_direct hwf ‹_› ‹_› ‹_› (hdec _)
+
 /-- `try_push_inline` (`scope_backend.rs`): an inline write either declines (leaving the store
 alone) or commits a packed cell, with its payload in the side arenas, reading a node `NodeSame`
 to the requested one. -/
@@ -778,36 +1055,38 @@ theorem try_push_inline_spec {sc : scope_backend.Storage} {node : expr_ast.Node}
     {r : Option (Option U32) × scope_backend.Storage}
     (hwf : TermStoreWF sc) (h : scope_backend.Storage.try_push_inline sc node leaf = ok r) :
     PushResult sc node r := by
-  unfold scope_backend.Storage.try_push_inline at h
+  rw [try_push_inline_split] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl pn =>
+  rcases st with pn | p
+  · refine tryCommit_spec hwf ?_ h
     cases node with
+    | Bound i => exact tryBound_inl hst
+    | Free _ => cases Result.ok_injective hst
+    | «Sort» l => exact trySort_inl hst
+    | Const n us => exact tryConst_inl hst
     | App x y | Lam x y | Pi x y =>
-      obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
+      obtain ⟨⟨o, s1⟩, -, hst⟩ := bind_eq_ok hst
       cases Result.ok_injective hst
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hpn := Sum.inl.inj (Result.ok_injective hst)
-        subst hpn
-        wind h
-        all_goals inline_close hwf h (inline_dec hwf)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
+    | Let t v b => exact (tryLet_inl hst).elim
+    | Proj n i s => exact (tryProj_inl hst).elim
+    | Nat v => exact (tryNat_inl hst).elim
+    | Str v => exact (tryStr_inl hst).elim
+  · cases Result.ok_injective h
     cases node with
+    | Bound i => exact tryBound_inr hwf hst
+    | Free _ =>
+      cases Result.ok_injective hst
+      rfl
+    | «Sort» l => exact (trySort_inr hst).elim
+    | Const n us => exact tryConst_inr hst
     | App x y | Lam x y | Pi x y =>
       obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
       cases Sum.inr.inj (Result.ok_injective hst)
       exact push_binary_inline_spec hwf (fun _ _ _ _ => rfl) hb
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
-        inline_close hwf hst2 (inline_dec hwf)
+    | Let t v b => exact tryLet_inr hwf hst
+    | Proj n i s => exact tryProj_inr hwf hst
+    | Nat v => exact tryNat_inr hwf hst
+    | Str v => exact tryStr_inr hwf hst
 
 /-- The result of `Storage::node`: a returned handle reads a node `NodeSame` to the requested one,
 the arenas only grew, and the only handle beyond the old end is the returned one; returning no
