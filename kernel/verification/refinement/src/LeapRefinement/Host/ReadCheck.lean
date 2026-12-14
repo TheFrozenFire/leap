@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 public meta import Lean
-public meta import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
+public meta import LeapRefinement.Fixpoint
 
 /-!
 # One read per site occurrence
@@ -210,15 +210,76 @@ def recoveryTargetHead (type : Expr) : MetaM (Option Name) := do
     else throwError "a recovery states {stmt}"
   return original.headBeta.getAppFn.constName?
 
+/-- Structural equality of expressions ignoring metadata and binder names/infos (no `isDefEq`, no unfolding). -/
+partial def exprStructEq (a b : Expr) : Bool :=
+  match a.consumeMData, b.consumeMData with
+  | .bvar i, .bvar j => i == j
+  | .fvar i, .fvar j => i == j
+  | .mvar i, .mvar j => i == j
+  | .sort u, .sort v => u == v
+  | .const c₁ us₁, .const c₂ us₂ => c₁ == c₂ && us₁ == us₂
+  | .app f₁ a₁, .app f₂ a₂ => exprStructEq f₁ f₂ && exprStructEq a₁ a₂
+  | .lam _ d₁ b₁ _, .lam _ d₂ b₂ _ => exprStructEq d₁ d₂ && exprStructEq b₁ b₂
+  | .forallE _ d₁ b₁ _, .forallE _ d₂ b₂ _ => exprStructEq d₁ d₂ && exprStructEq b₁ b₂
+  | .letE _ t₁ v₁ b₁ _, .letE _ t₂ v₂ b₂ _ =>
+    exprStructEq t₁ t₂ && exprStructEq v₁ v₂ && exprStructEq b₁ b₂
+  | .lit l₁, .lit l₂ => l₁ == l₂
+  | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ => s₁ == s₂ && i₁ == i₂ && exprStructEq e₁ e₂
+  | _, _ => false
+
+def countHeadForalls : Expr → Nat
+  | .forallE _ _ b _ => 1 + countHeadForalls b
+  | _ => 0
+
+/-- Structurally verify a declared `f.eq_def` theorem for an explicit `Lean.Order.fix` group member directly against
+the validated packed functional `info.components` (independent of the equation's proof or supplied callee list; no
+`isDefEq`, no `simp`, no unfolding of the open helper). -/
+def checkExplicitUnfoldEqn (env : Environment) (f : Name) (info : Leap.Refinement.Fixpoint.FixInfo)
+    (eqNm : Name) : MetaM Unit := do
+  let some (.thmInfo eqInfo) := env.find? eqNm
+    | throwError "missing unfolding theorem {eqNm} for {f}"
+  unless eqInfo.levelParams.isEmpty do throwError "unexpected universe parameters on {eqNm}"
+  let some idx := info.declNames.idxOf? f | throwError "{f} not in fixpoint group {info.declNameNonRec}"
+  unless info.declNames.size == info.components.size && idx < info.components.size do
+    throwError "missing component {idx} for {f} in {info.declNameNonRec}"
+  let some packVal := (env.find? info.declNameNonRec).bind (·.value?)
+    | throwError "missing pack {info.declNameNonRec}"
+  let_expr Lean.Order.fix ty _ _ _ := packVal
+    | throwError "expected Lean.Order.fix at {info.declNameNonRec}"
+  let n := info.declNames.size
+  let mut projToGetter : Std.HashMap Expr Name := {}
+  for j in [:n] do
+    projToGetter := projToGetter.insert (PProdN.proj n j ty (mkBVar 0)) info.declNames[j]!
+  let part := info.components[idx]!
+  let calleeConsts ← part.getAppArgs.mapM fun slot => do
+    let some g := projToGetter[slot]?
+      | throwError "unvalidated callee slot {slot} in {info.declNameNonRec} at {idx}"
+    pure (mkConst g)
+  let expectedApp := mkAppN part.getAppFn calleeConsts
+  let expectedArity := countHeadForalls (← getConstInfo f).type
+  forallTelescope eqInfo.type fun xs eqTy => do
+    unless xs.size == expectedArity do
+      throwError "{eqNm}: expected {expectedArity} arguments for {f}, got {xs.size}"
+    let some (_, lhs, rhs) := eqTy.eq? | throwError "{eqNm} is not an equality: {eqTy}"
+    let expectedLhs := mkAppN (mkConst f) xs
+    let expectedRhs := mkAppN expectedApp xs
+    unless exprStructEq lhs expectedLhs do
+      throwError "{eqNm}: LHS {lhs} does not match {expectedLhs}"
+    unless exprStructEq rhs expectedRhs do
+      throwError "{eqNm}: RHS {rhs} does not match expected fixpoint unfolding {expectedRhs}"
+
 def ownEquationFor (f? : Option Name) : MetaM (Option Name) := do
   let some f := f? | return none
   let env ← getEnv
-  if PartialFixpoint.eqnInfoExt.contains env f && env.contains (f ++ `eq_def) then
-    return some (f ++ `eq_def)
+  if let some info ← Leap.Refinement.Fixpoint.fixInfo? env f then
+    if info.components.isEmpty then
+      if env.contains (f ++ `eq_def) then return some (f ++ `eq_def)
+      return ← getUnfoldEqnFor? f (nonRec := true)
+    else
+      let eqNm := f ++ `eq_def
+      checkExplicitUnfoldEqn env f info eqNm
+      return some eqNm
   try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
-
-def ownEquation (type : Expr) : MetaM (Option Name) := do
-  ownEquationFor (← recoveryTargetHead type)
 
 /-- The members of a mutual block's recovery family: recoveries of local members, indexed by nested `Fin.cases`. -/
 partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
