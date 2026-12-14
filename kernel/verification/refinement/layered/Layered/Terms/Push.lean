@@ -1455,7 +1455,7 @@ private abbrev PackPlan (sc : scope_backend.Storage) (node : expr_ast.Node) (val
     ∃ old, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some old ∧ NodeSame old node
 
 /-- A constant's planning step declines with no handle and the store it was given. -/
-private theorem packPlan_const_inr {sc : scope_backend.Storage} {n : U32} {us : expr_ast.universe_args.UniverseArgs}
+theorem packPlan_const_inr {sc : scope_backend.Storage} {n : U32} {us : expr_ast.universe_args.UniverseArgs}
     {val : U32} {p : Option U32 × scope_backend.Storage}
     (hst : packPlan sc (.Const n us) val = ok (.inr p)) : p = (none, sc) := by
   dsimp only [packPlan] at hst
@@ -1463,7 +1463,7 @@ private theorem packPlan_const_inr {sc : scope_backend.Storage} {n : U32} {us : 
   unwind hst <;> (cases Result.ok_injective hst; try rfl)
 
 /-- The planning step declines with no handle and the store it was given. -/
-private theorem packPlan_inr {sc : scope_backend.Storage} {node : expr_ast.Node} {val : U32}
+theorem packPlan_inr {sc : scope_backend.Storage} {node : expr_ast.Node} {val : U32}
     {p : Option U32 × scope_backend.Storage} (hst : packPlan sc node val = ok (.inr p)) : p = (none, sc) := by
   cases node with
   | Const n us => exact packPlan_const_inr hst
@@ -1689,7 +1689,7 @@ private theorem packPlan_spec {sc : scope_backend.Storage} {node : expr_ast.Node
         | (exact ⟨_, by unfold packedTerm; dsimp only; rw [hps _ rfl]; rfl, NodeSame.refl _⟩)
 
 /-- The range step declines with no handle and the store it was given. -/
-private theorem packRange_inr {sc : scope_backend.Storage} {mt : scope_backend.Meta} {rng : U16}
+theorem packRange_inr {sc : scope_backend.Storage} {mt : scope_backend.Meta} {rng : U16}
     {p : Option U32 × scope_backend.Storage} (hs1 : packRange sc mt rng = ok (.inr p)) : p = (none, sc) := by
   unfold packRange at hs1
   split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
