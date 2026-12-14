@@ -156,7 +156,6 @@ private theorem fixed_mem_char : `Char ∈ fixedSpellings := by decide
 private theorem fixed_mem_list_nil : `List.nil ∈ fixedSpellings := by decide
 private theorem fixed_mem_list_cons : `List.cons ∈ fixedSpellings := by decide
 private theorem fixed_mem_char_of_nat : `Char.ofNat ∈ fixedSpellings := by decide
-private theorem fixed_mem_string : `String ∈ fixedSpellings := by decide
 private theorem fixed_mem_string_of_list : `String.ofList ∈ fixedSpellings := by decide
 private theorem fixed_mem_nat_zero : `Nat.zero ∈ fixedSpellings := by decide
 private theorem fixed_mem_nat_succ : `Nat.succ ∈ fixedSpellings := by decide
@@ -492,13 +491,10 @@ private theorem strList_repC_unique {W : World} {L : LogicalWorld} {Δ : Ctx}
     | _ => cases hf
 
 theorem sound_strNil {W : World} {g : GenContextC} {Δ : Ctx}
-    {check : Bool} {ch ni co cn ol : Std.U32} {chC niC r T : CVal}
+    {check : Bool} {ch ni : Std.U32} {chC niC r T : CVal}
     (hkm : GenKnownMatch W g)
     (hchK : W.Known W.known.char_ ch)
     (hniK : W.Known W.known.list_nil ni)
-    (_hco : W.known.list_cons = some co)
-    (_hcn : W.known.char_of_nat = some cn)
-    (_holK : W.Known W.known.string_of_list ol)
     (hchN : W.Named ch List.nil chC)
     (hniN : W.Named ni (Lvl.zero :: List.nil) niC)
     (hdApp : Derives W Δ (.apply niC chC r))
