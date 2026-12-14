@@ -153,7 +153,6 @@ theorem compare_sound (source : Kernel.verified_arena.Arena Kernel.level_ast.Uni
 /-- `verified_universe.less_or_equal` returning `true` implies `u ≤ v` in `Metalean.Level`. -/
 theorem less_or_equal_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (hv : UnivDenotes (arenaCell source) ps hnodup b v)
     (h : Kernel.verified_universe.less_or_equal source a b = ok true) :
@@ -168,7 +167,6 @@ theorem less_or_equal_sound {source : Kernel.verified_arena.Arena Kernel.level_a
 /-- `verified_universe.equivalent` returning `true` implies exact equality `u = v` in `Metalean.Level`. -/
 theorem equivalent_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (hv : UnivDenotes (arenaCell source) ps hnodup b v)
     (h : Kernel.verified_universe.equivalent source a b = ok true) :
@@ -178,17 +176,16 @@ theorem equivalent_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.
   cases answer with
   | false => simp at h
   | true =>
-    exact le_antisymm (less_or_equal_sound hw hu hv ha) (less_or_equal_sound hw hv hu h)
+    exact le_antisymm (less_or_equal_sound hu hv ha) (less_or_equal_sound hv hu h)
 
 /-- `universe.Terms.level_eq` returning `true` implies `u = v` in `Metalean.Level`. -/
 theorem terms_level_eq_sound {t : Kernel.term.Terms}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : ArenaWF t.u.levels)
     (hu : UnivDenotes (arenaCell t.u.levels) ps hnodup a u)
     (hv : UnivDenotes (arenaCell t.u.levels) ps hnodup b v)
     (h : Kernel.universe.Terms.level_eq t a b = ok true) :
     u = v :=
-  equivalent_sound hw hu hv h
+  equivalent_sound hu hv h
 
 /-! ### Positivity and zero characterization (`Positive.lean`, `PositiveDecision.lean`, `Zero.lean`) -/
 
