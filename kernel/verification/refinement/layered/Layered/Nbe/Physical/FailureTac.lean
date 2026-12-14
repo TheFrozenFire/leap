@@ -159,9 +159,8 @@ theorem engine_lookup_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {i : U32} {u 
     exact fail_lookup_plain hf
 
 /-- A refusal of the step budget is a plain error. -/
-theorem heartbeat_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+theorem heartbeat_errP {q : Cursor pureSignature}
     {en en' : nbe.Engine} {u : nbe.Fail}
-    (hq : AllReplies (LegalReply c o) q)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (.Err u, en')) :
     EngineFailurePlain en' := by
   obtain ⟨rest, h⟩ := of_bodyAt h
@@ -188,9 +187,8 @@ theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
 
 /-- `charge_probe_err` over the twin's pure core: its heartbeat (a poll site) enters through
 `heartbeat_errP`. -/
-theorem charge_probe_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+theorem charge_probe_errP {q : Cursor pureSignature}
     {en en' : nbe.Engine} {u : nbe.Fail}
-    (hq : AllReplies (LegalReply c o) q)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (.Err u, en')) :
     EngineFailurePlain en' := by
   obtain ⟨rest, h⟩ := of_bodyAt h
@@ -200,7 +198,7 @@ theorem charge_probe_errP {c : PureClosures} {o : Option InputId} {q : Cursor pu
   cases r1 with
   | Err e1 =>
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact heartbeat_errP hq (bodyAt_of hhbT)
+    exact heartbeat_errP (bodyAt_of hhbT)
   | Ok _ =>
     change (match en1.probe with
       | none => ok (core.result.Result.Ok (), en1)

@@ -90,27 +90,25 @@ theorem terms_subst_many_frame_unpackedHints
 
 /-- A returning generated run of `nbe.Engine.heartbeat` keeps the frame: it moves only the budget
 and the failure slot. -/
-theorem heartbeat_frame {c : PureClosures} {o : Option InputId} {q rest : Cursor pureSignature}
+theorem heartbeat_frame {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (laws : CheckerTermFrame keeps)
-    (legal : AllReplies (LegalReply c o) q)
     (run : (Twin.Body.Kernel.nbe.Engine.heartbeat en).eval
       (Twin.Body.Kernel.nbe.Engine.heartbeat en).entry q = Result.ok ((r, en'), rest)) :
     keeps en.t en'.t := by
-  obtain ⟨same, _⟩ := Layered.Nbe.heartbeat_specP legal (bodyAt_of run)
+  obtain ⟨same, _⟩ := Layered.Nbe.heartbeat_specP (bodyAt_of run)
   have ht : en'.t = en.t := by rw [same]
   exact laws.sameStores (a := en.t) (b := en'.t) (by rw [ht]) (by rw [ht])
 
 /-- A returning generated run of `nbe.Engine.charge_probe` keeps the frame, with no recursion-mode
 guard: it moves only the budget, probe, aborted and failure slots. -/
-theorem charge_probe_frame {c : PureClosures} {o : Option InputId} {q rest : Cursor pureSignature}
+theorem charge_probe_frame {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (laws : CheckerTermFrame keeps)
-    (legal : AllReplies (LegalReply c o) q)
     (run : (Twin.Body.Kernel.nbe.Engine.charge_probe en).eval
       (Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = Result.ok ((r, en'), rest)) :
     keeps en.t en'.t := by
-  obtain same := Layered.Nbe.charge_probe_specP legal (bodyAt_of run)
+  obtain same := Layered.Nbe.charge_probe_specP (bodyAt_of run)
   have ht : en'.t = en.t := by rw [same]
   exact laws.sameStores (a := en.t) (b := en'.t) (by rw [ht]) (by rw [ht])
 

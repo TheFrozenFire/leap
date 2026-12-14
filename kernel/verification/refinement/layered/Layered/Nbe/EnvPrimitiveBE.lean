@@ -919,7 +919,6 @@ private theorem extend_index_match {envs parent value handle}
       exact ⟨node, hget, parentEq', valueEq⟩
     · cases Result.ok_injective compared
 
-/-- Helper for the three `cons`-pushing exit paths of `nbe.Engine.extend`. -/
 private abbrev ExtendPost (e : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V)
     (σ : CEnv) (a : CVal) (r : nbe.EnvId) (e' : nbe.Engine) : Prop :=
   StoreExtends (EngineRd e) (EngineRd e') ∧
@@ -945,6 +944,7 @@ private abbrev ExtendPost (e : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V)
       (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v) ∧
     ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value))
 
+/-- Helper for the three `cons`-pushing exit paths of `nbe.Engine.extend`. -/
 private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.EnvId}
     {value : nbe.V} {len : U32} {p1 : nbe.EnvNode} {bn : Rd.EnvCore} {σ : CEnv} {a : CVal}
     {ei : nbe.env_index.IdIndex nbe.EnvId} {slot : Usize} {hash : U32} {r : nbe.EnvId}
@@ -970,28 +970,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
                   pruned := nbe.ROOT, presence := i5 ||| 1#u64 }
       let ei1 ← nbe.env_index.IdIndex.insert_at nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId ei slot hash i3
       ok (i3, { e with s := { e.s with envs := envs, extended := ei1 } })) = ok (r, e')) :
-    StoreExtends (EngineRd e) (EngineRd e') ∧
-    IdIndexReady e'.s.extended ∧
-    e'.s.envs.val.length ≤ U32.max ∧
-    EnvChainOK (EngineRd e') ∧
-    ExtendedOK (EngineRd e') ∧
-    EnvRep (EngineRd e') r (σ.push a) ∧
-    e' = { e with s := { e.s with envs := e'.s.envs, frame_values := e'.s.frame_values,
-                                  extended := e'.s.extended } } ∧
-    ((EnvIndexHas e.s.extended r ∧
-      (∀ e0, EnvIndexHas e'.s.extended e0 → EnvIndexHas e.s.extended e0) ∧
-      e'.s.envs = e.s.envs ∧ e'.s.frame_values = e.s.frame_values ∧
-      ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
-     ((EngineRd e).envAt r = none ∧
-      (∀ e0, EnvIndexHas e'.s.extended e0 → e0 = r ∨ EnvIndexHas e.s.extended e0) ∧
-      (∀ e0 nd, (EngineRd e').envAt e0 = some nd → e0 = r ∨ (EngineRd e).envAt e0 = some nd) ∧
-      (∀ (e0 : nbe.EnvId) raw, e'.s.envs.val[e0.val]? = some raw →
-        e.s.envs.val[e0.val]? = some raw ∨
-        (raw.pruned = nbe.ROOT ∧
-          (frameWord raw.link = nbe.NONE ∨ isDenseFrameWord (frameWord raw.link) = true))) ∧
-      (∀ j v, EnvHasCell (EngineRd e') r j v →
-        (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v) ∧
-      ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
+    ExtendPost e parent value σ a r e' := by
   let i5 := UScalar.wrapping_shl_IScalar p1.presence 1#i32
   obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
   have henvs1Val : envs1.val = e.s.envs.val ++ [_] := vec_push_val henvs1
@@ -2231,9 +2210,8 @@ theorem engine_fail_spec {T1 : Type} (inst : core.convert.Into T1 nbe.Failure)
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   rfl
 
-theorem heartbeat_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+theorem heartbeat_specP {q : Cursor pureSignature}
     {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    (_ : AllReplies (LegalReply c o) q)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat e) q = ok (r, e')) :
     e' = { e with budget := e'.budget, failure := e'.failure } ∧
     (r = .Ok () → e' = { e with budget := e'.budget }) := by
@@ -2297,15 +2275,14 @@ theorem charge_probe_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.F
 
 /-- `charge_probe_spec` over the twin's pure core: its heartbeat (a poll site) enters through
 `heartbeat_specP`, and the engine moves only in budget, probe, aborted and failure. -/
-theorem charge_probe_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+theorem charge_probe_specP {q : Cursor pureSignature}
     {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    (hq : AllReplies (LegalReply c o) q)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe e) q = ok (r, e')) :
     e' = { e with budget := e'.budget, probe := e'.probe, aborted := e'.aborted, failure := e'.failure } := by
   obtain ⟨rest, h⟩ := of_bodyAt h
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, e1⟩, q1, hhbT, h⟩ := body_bind_ok h
-  have he1 := (heartbeat_specP hq (bodyAt_of hhbT)).1
+  have he1 := (heartbeat_specP (bodyAt_of hhbT)).1
   obtain ⟨h, -⟩ := body_lift_ok h
   cases r1 with
   | Err _ =>
