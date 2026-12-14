@@ -67,17 +67,6 @@ theorem Derives.applySpine_neutral_append {W : World} {Δ : Ctx} {ch : CHead}
     rw [List.append_assoc, List.singleton_append] at htail
     exact .applySpineCons hstep htail
 
-private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
-  have hlt : i.val < s.val.length := by
-    unfold Slice.index_usize at h
-    cases hg : s.val[i.val]? with
-    | none => simp [hg] at h
-    | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
-  have hsp := Slice.index_usize_spec s i hlt
-  rw [h, WP.spec_ok] at hsp
-  rw [List.getElem?_eq_getElem hlt, ← hsp]
-
 private theorem usize_add_one_val {α : Type} {args : Slice α} {i i' : Usize} {v : α}
     (h : lift (Usize.wrapping_add i 1#usize) = ok i') (hentry : args.val[i.val]? = some v) :
     i'.val = i.val + 1 := by
@@ -543,7 +532,7 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
             obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
             simp only [hv2, hv3, bind_ok] at hs
             obtain ⟨opt, hopt, hs⟩ := bind_eq_ok hs
-            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq' hv3
+            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq hv3
             obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some hargs hgetV3
             cases opt with
             | none =>
@@ -655,7 +644,7 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
   obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   obtain ⟨v2, hv2, hs⟩ := bind_eq_ok hs
-  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
+  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq hv2
   obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some hargs hgetV2
   have hv2Mem : v2 ∈ args.val.drop i.val := by
     rw [drop_eq_cons_of_getElem? hgetV2]; exact List.mem_cons_self ..
@@ -927,7 +916,7 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
             obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
             simp only [hv2, hv3, bind_ok] at hs
             obtain ⟨opt, hopt, hs⟩ := bind_eq_ok hs
-            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq' hv3
+            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq hv3
             obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some hargs hgetV3
             cases opt with
             | none =>
@@ -1036,7 +1025,7 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
     ApplyManyResult W G Δ en en' args f i vf argCodes r := by
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
   obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
-  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
+  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq hv2
   obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some hargs hgetV2
   have hv2Mem : v2 ∈ args.val.drop i.val := by
     rw [drop_eq_cons_of_getElem? hgetV2]; exact List.mem_cons_self ..

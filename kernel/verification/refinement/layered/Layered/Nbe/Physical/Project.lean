@@ -21,17 +21,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 
 namespace Layered.Nbe.Physical
 
-private theorem slice_index_usize_eq {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
-  have hlt : i.val < s.val.length := by
-    unfold Slice.index_usize at h
-    cases hg : s.val[i.val]? with
-    | none => simp [hg] at h
-    | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
-  have hsp := Slice.index_usize_spec s i hlt
-  rw [h, WP.spec_ok] at hsp
-  rw [List.getElem?_eq_getElem hlt, ← hsp]
-
 private theorem field_index_val {params fields arity index offset : Usize}
     (h : lift (Usize.wrapping_add params index) = ok offset)
     (harity : arity.val = params.val + fields.val) (hlt : index.val < fields.val) :
@@ -454,30 +443,7 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 
 private abbrev ProjectIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev ProjectOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
-private noncomputable abbrev projectionTypeIndex := Twin.Body.Kernel.nbe.Engine.projection_type.index
-private abbrev ProjectionTypeArgs := nbe.Engine × nbe.V × nbe.V × U32 × U32 × Bool
-private abbrev ProjectionTypeResult := core.result.Result nbe.V nbe.Fail × nbe.Engine
-
-private theorem projectionType_in : ProjectIn projectionTypeIndex = ProjectionTypeArgs := by
-  simp only [ProjectIn, projectionTypeIndex, Twin.Body.Kernel.nbe.Engine.projection_type.index,
-    Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In, Fin.cases_succ']
-  rfl
-
-private theorem projectionType_out : ProjectOut projectionTypeIndex = ProjectionTypeResult := by
-  simp only [ProjectOut, projectionTypeIndex, Twin.Body.Kernel.nbe.Engine.projection_type.index,
-    Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out, Fin.cases_succ']
-  rfl
-
-private noncomputable abbrev projectProjectionTypeCall (args : ProjectionTypeArgs) :
-    MBody pureSignature _ ProjectIn ProjectOut ProjectionTypeResult :=
-  cast (congrArg (MBody pureSignature _ ProjectIn ProjectOut) projectionType_out)
-    (MBody.call projectionTypeIndex (projectionType_in.symm ▸ args))
-
-private noncomputable abbrev projectProjectionTypeAt
-    (cc : ∀ i, ProjectIn i → Core pureSignature (ProjectOut i))
-    (q : Cursor pureSignature) (args : ProjectionTypeArgs) : Result ProjectionTypeResult :=
-  cast (congrArg Result projectionType_out)
-    (atCursor (cc projectionTypeIndex) q (projectionType_in.symm ▸ args))
+private abbrev ProjectRunResult := core.result.Result nbe.V nbe.Fail × nbe.Engine
 
 /-- The stage-2 half of `nbe.Engine.project`'s member: the `Sum.inl` branch of the `Sum.casesOn`
 in `Body.Kernel.nbe.Engine.project.member.eq_body`, named so the source's `project_stage2`
@@ -575,7 +541,8 @@ private noncomputable def projectStage2 (en : nbe.Engine) (val : nbe.V) (n i : U
                                               (Occurrence.MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index (a.2, val)).bind fun a =>
                                                 Aeneas.Std.core.result.Result.casesOn a.1
                                                   (fun a_14 =>
-                                                    (projectProjectionTypeCall (a.2, val, a_14, n, i, true)).bind
+                                                    (Occurrence.MBody.call Twin.Body.Kernel.nbe.Engine.projection_type.index
+                                                          (a.2, val, a_14, n, i, true)).bind
                                                       fun a =>
                                                       Occurrence.MBody.lift
                                                         (let (r3, self5) := a
@@ -671,7 +638,6 @@ private noncomputable def projectStage2 (en : nbe.Engine) (val : nbe.V) (n i : U
               (Aeneas.Std.toStr "projection of a non-structure value")
         Aeneas.Std.Result.ok (Aeneas.Std.core.result.Result.Err f, self2))
 
-set_option maxRecDepth 1024 in
 /-- The source's `project_stage2` replayed over the twin's `projectStage2` body. -/
 private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -681,7 +647,7 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
       CheckedTypeSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (x1, x2)))
     (hProjType : ∀ q, AllReplies (LegalReply cl own) q →
       ProjTypeSpec W (fun x1 x2 x3 x4 x5 x6 =>
-        projectProjectionTypeAt cc q (x1, x2, x3, x4, x5, x6)))
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.projection_type.index) q (x1, x2, x3, x4, x5, x6)))
     (hDecl : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {out} {q q' : Cursor pureSignature},
       Inv W G Δ en →
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
@@ -824,9 +790,6 @@ private theorem projectStage2_spec {W : World} {cl : PureClosures} {own : Option
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
                               hp2.ghost.vals s _ hsv
                             obtain ⟨⟨r3, self4⟩, q5, hptT, h⟩ := bind_call_ok h
-                            have hq5 : AllReplies (LegalReply cl own) q5 := by
-                              obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hptT
-                              exact allReplies_suffix (cut ▸ hq4)
                             obtain ⟨G4, hp3, hptOut⟩ := (hProjType q4 hq4)
                               hp2.inv (hsRead2.mono hp2.ext) hval2R
                               (hp2.sameD.symm ▸ hbel) (hp2.sameD.symm ▸ hscA _ hbel)
@@ -959,7 +922,7 @@ private noncomputable abbrev projectMember (p : nbe.Engine × nbe.V × U32 × U3
 
 private noncomputable abbrev projectClassify (en : nbe.Engine) (val : nbe.V) (n i : U32)
     (value : nbe.Val) : MBody pureSignature _ ProjectIn ProjectOut
-      ((nbe.Engine × nbe.V) ⊕ ProjectionTypeResult) :=
+      ((nbe.Engine × nbe.V) ⊕ ProjectRunResult) :=
   let default := MBody.lift (ok (Sum.inl (en, val)))
   nbe.Val.casesOn value
     (fun _ _ => default)
@@ -987,10 +950,9 @@ private noncomputable abbrev projectClassify (en : nbe.Engine) (val : nbe.V) (n 
     default
 
 private noncomputable abbrev projectContinue (n i : U32) :
-    (nbe.Engine × nbe.V) ⊕ ProjectionTypeResult → MBody pureSignature _ ProjectIn ProjectOut ProjectionTypeResult :=
+    (nbe.Engine × nbe.V) ⊕ ProjectRunResult → MBody pureSignature _ ProjectIn ProjectOut ProjectRunResult :=
   fun result => Sum.casesOn result (fun ev => projectStage2 ev.1 ev.2 n i) (fun out => MBody.lift (ok out))
 
-set_option maxRecDepth 1024 in
 private theorem projectMember_eq (en : nbe.Engine) (v : nbe.V) (n i : U32) :
     projectMember (en, v, n, i) =
       (MBody.lift en.view).bind (fun view =>
@@ -1011,7 +973,6 @@ private theorem projectMember_eq (en : nbe.Engine) (v : nbe.V) (n i : U32) :
       unfold projectContinue projectStage2
       rfl
 
-set_option maxRecDepth 1024 in
 /-- The project member preserves the physical gate and returns projection evidence on a legal run. -/
 theorem project_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
