@@ -36,8 +36,7 @@ private theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 private theorem wk_sort {ζ : Sigs} {ℓ n : Nat} (u : Level ℓ) :
-    (Expr.sort u : Expr ζ ℓ n).wk = .sort u := by
-  rw [Expr.wk, Expr.wkFrom, ← Expr.subst_vars, Expr.subst_sort]
+    (Expr.sort u : Expr ζ ℓ n).wk = .sort u := rfl
 
 private theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
     (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
