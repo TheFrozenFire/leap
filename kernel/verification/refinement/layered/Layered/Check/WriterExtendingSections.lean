@@ -7434,10 +7434,6 @@ theorem extendingWriterDecodes_proved : ExtendingWriterDecodes :=
     packedDecodeRoundTripSpec writeLevelsExtendingSpec writeNamesExtendingSpec
     writeDeclsExtendingSpec storageTableSpec writeHintsExtendingSpec
 
-/-- Complete branch-dispatched `WriterDecodesAny` assembled from both proved writer branches. -/
-theorem writerDecodesAny_proved : WriterDecodesAny :=
-  writerDecodesAny_of_branches freshWriterDecodes_proved extendingWriterDecodes_proved
-
 private theorem nodup_length_le_of_subset {α : Type} :
     ∀ {l₁ l₂ : List α}, l₁.Nodup → (∀ x ∈ l₁, x ∈ l₂) → l₁.length ≤ l₂.length
   | [], _, _, _ => Nat.zero_le _

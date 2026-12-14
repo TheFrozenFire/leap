@@ -40264,7 +40264,7 @@ theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
     next _ => cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
-those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.load_spec`). -/
+those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.from_mapped_tail_spec`). -/
 theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U64 × U64}
     {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool) (w64 : System.Platform.numBits = 64)
     (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
@@ -40286,8 +40286,9 @@ theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U6
     change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
     have sameRead := Result.ok_injective (hasBytes.symm.trans readSame)
     subst read
-    have accepted := Leap.Image.load_spec backing src all observed hfp w64
-    rw [h] at accepted
+    have tailEq : Leap.Image.from_mapped_tail mapped src all = .ok (.Ok img) := run
+    have accepted := Leap.Image.from_mapped_tail_spec mapped src all hfp w64
+    rw [tailEq] at accepted
     have image := (WP.spec_ok _).mp accepted
     change ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) = .ok d
     cases dir : Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) with
@@ -41350,14 +41351,73 @@ private theorem loadedImageSource {backing : Backing} {img : flat.Image} {src : 
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     cases Result.ok_injective run
   | true =>
+    have tailEq : Leap.Image.from_mapped_tail mapped src all = .ok (.Ok img) := run
     obtain ⟨fp, fingerprint, _⟩ := bind_eq_ok run
     obtain ⟨read, hasBytes, backBytes⟩ := backed
     have readSame := Leap.Image.observe_read observed
     change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
     have same := Result.ok_injective (hasBytes.symm.trans readSame)
     subst read
-    obtain ⟨d, loaded, shape⟩ := loaded_of_from_mapped w64 observed fingerprint fromMapped
-    exact ⟨all, fp, d, backBytes, fingerprint, loaded, shape⟩
+    obtain ⟨r, hr, himg⟩ := spec_eq_ok (Leap.Image.from_mapped_tail_spec mapped src all fingerprint w64)
+    rw [tailEq] at hr
+    cases Result.ok_injective hr
+    rcases hl : loadDirectory (formatOf src fp) (bytesOf all) with _ | d
+    · rw [hl] at himg; exact himg.elim
+    · rw [hl] at himg
+      exact ⟨all, fp, d, backBytes, fingerprint, hl, mapped, formatOf src fp, readSame, hl, himg⟩
+
+/-- Generated-run specification of `flat::Image::load`: follows the actual `Mapped::new`,
+`Mapped::read`, and `.mappedAligned` reply on that same slice. A `false` alignment reply (or a
+rejected directory check) refuses the load; an accepting `.Ok img` run constructs `Loaded all d img`
+and the directory equation at `formatOf src fp` directly from the run without assuming
+`flat.observe = ok (all, true)`. -/
+theorem flat_image_load_run {backing : Backing} {src : U64 × U64} {bytes : List UInt8}
+    {r : core.result.Result (alloc.sync.Arc flat.Image) core.io.error.Error}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (backed : BackingBytes backing bytes) (w64 : System.Platform.numBits = 64)
+    (hrun : (Leap.Host.Twin.Body.Kernel.flat.Image.load backing src).eval
+      (Leap.Host.Twin.Body.Kernel.flat.Image.load backing src).entry q = .ok (r, rest)) :
+    (∃ e, r = .Err e) ∨
+    ∃ (img : alloc.sync.Arc flat.Image) (all : Slice U8) (fp : U64) (d : Directory),
+      r = .Ok img ∧ bytesOfU8List all.val = bytes ∧ _root_.flat.fingerprint = .ok fp ∧
+      loadDirectory (formatOf src fp) (bytesOf all) = .ok d ∧ Loaded all d img := by
+  rw [Leap.Host.Twin.Body.Kernel.flat.Image.load.eq_body] at hrun
+  obtain ⟨mapped, hnew, hrun⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
+  have hmapped : mapped = ⟨(alloc.sync.Arc.deref backing).inst.as_ref
+      (alloc.sync.Arc.deref backing).value⟩ :=
+    (Result.ok_injective (by simpa only [_root_.flat.mapped.Mapped.new] using hnew)).symm
+  subst hmapped
+  rw [Leap.Host.Twin.Body.Kernel.flat.Image.from_mapped.eq_body] at hrun
+  obtain ⟨⟨all, aligned⟩, _, hobsRun, hrun⟩ := Leap.Host.PureRun.body_bind_ok hrun
+  rw [Leap.Host.Twin.Body.Kernel.flat.observe.eq_body] at hobsRun
+  obtain ⟨all0, hread0, hobsRun⟩ := Leap.Host.PureRun.body_bind_lift_ok hobsRun
+  obtain ⟨al0, _, _, hobsRun⟩ := Leap.Host.PureRun.body_bind_ok hobsRun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (Leap.Host.PureRun.body_lift_ok hobsRun).1)
+  cases aligned with
+  | false =>
+    replace hrun := (Leap.Host.PureRun.body_dite_neg Bool.false_ne_true).symm.trans hrun
+    have herr := (Leap.Host.PureRun.body_lift_ok hrun).1
+    obtain ⟨e, _, herr⟩ := bind_eq_ok herr
+    exact .inl ⟨e, (Result.ok_injective herr).symm⟩
+  | true =>
+    replace hrun := (Leap.Host.PureRun.body_dite_pos (show (true : Bool) = true from rfl)).symm.trans hrun
+    have htail : Leap.Image.from_mapped_tail
+        (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped)
+        src all0 = .ok r := (Leap.Host.PureRun.body_lift_ok hrun).1
+    cases r with
+    | Err e => exact .inl ⟨e, rfl⟩
+    | Ok img =>
+      obtain ⟨fp, hfp, _⟩ := bind_eq_ok htail
+      obtain ⟨read, hasBytes, backBytes⟩ := backed
+      have same := Result.ok_injective (hasBytes.symm.trans hread0)
+      subst read
+      obtain ⟨r', hr', himg⟩ := spec_eq_ok (Leap.Image.from_mapped_tail_spec _ src all0 hfp w64)
+      rw [htail] at hr'
+      cases Result.ok_injective hr'
+      rcases hl : loadDirectory (formatOf src fp) (bytesOf all0) with _ | d
+      · rw [hl] at himg; exact himg.elim
+      · rw [hl] at himg
+        exact .inr ⟨img, all0, fp, d, rfl, backBytes, hfp, hl, _, formatOf src fp, hread0, hl, himg⟩
 
 private theorem sinkBytesOfBacking {buf : ByteBuf} {all : Slice U8}
     (bytes : bytesOfU8List all.val = buf.bytes) :
@@ -41377,9 +41437,9 @@ private theorem sinkBytesOfBacking {buf : ByteBuf} {all : Slice U8}
 private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : flat.Image} {boot : List UInt8}
     (image : Loaded all d img) (written : sectionBytes (bytesOf all) d BOOTSTRAP = some boot) :
     ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = boot := by
-  obtain ⟨mapped, fmt, observed, directory, fromMapped⟩ := image
+  obtain ⟨mapped, fmt, readBacking, directory, fromMapped⟩ := image
   have idVal : Kernel.flat.BOOTSTRAP.val = BOOTSTRAP := by simp [Kernel.flat.BOOTSTRAP, BOOTSTRAP]
-  obtain ⟨bs, read, content⟩ := spec_eq_ok (section_bytes_spec mapped all observed directory
+  obtain ⟨bs, read, content⟩ := spec_eq_ok (section_bytes_spec mapped all readBacking directory
     fromMapped Kernel.flat.BOOTSTRAP (by rw [idVal]; decide) (by rw [idVal]; decide))
   refine ⟨bs, read, ?_⟩
   rw [idVal] at content
@@ -41395,49 +41455,6 @@ private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : fla
   rw [lengthEq, ite_eq_left endFits] at written
   rw [content, bytesOfU8List]
   exact Option.some.inj written
-
-/-- Row 16's consumer, the proof route of `snapshot_encode_sim`: `WriteBootstrapDecodes` over
-`repM_writer_inputs`, `repM_bootstrap_views` and `byteBuf_sinkFollows`, with the directory checks from the
-loader's acceptance (`dirChecks_of_loadDirectory`), gives `ImageEncodesInput` with the registry as its
-bootstrap payload. -/
-theorem bootstrap_encode_sim_of_decodes (w64 : System.Platform.numBits = 64)
-    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
-    (hboot : Layered.Check.WriteBootstrapDecodes)
-    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8}
-    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
-    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
-    ∀ (backing : Backing) (img : flat.Image),
-      BackingBytes backing buf.bytes →
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  intro backing img hback hload
-  obtain ⟨all, fp, d, bytes, fingerprint, accepted, image⟩ := loadedImageSource hback hload w64
-  obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
-  have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
-      (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact accepted
-  have checks (count : U64) (secs : List (List U8)) (h20 : secs.length = 20)
-      (eq : buf.sink.bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE count secs) :
-      DirChecks (streamDir count.val secs) (bytesOfL buf.sink.bytes) := by
-    have dEq := acceptedStreamDirectory h20 (by rw [← eq]; exact length) (by rwa [← eq])
-    rw [← dEq]
-    exact dirChecks_of_loadDirectory accepted'
-  obtain ⟨hstore, hbase⟩ := repM_writer_inputs hrep hq
-  have hviews := repM_bootstrap_views hrep hinv hq hreg
-  obtain ⟨d', V, R, acceptedWriter, projection, derived, _, tables, rows, sections, _⟩ :=
-    hboot hkey hsort r _ _ ByteBuf.sink s rawSecs rawTc reg ByteBuf.empty buf
-      (byteBuf_sinkFollows ioErr) fingerprint hstore hviews hbase hreg hcall checks
-  have sameDir := Except.ok.inj (accepted'.symm.trans acceptedWriter)
-  subst d'
-  rw [← sameBytes] at projection derived tables sections
-  refine ⟨⟨all, _, d, V, image, projection, derived, tables, ?_, sections⟩,
-    loadedBootstrapBytes image sections.bootstrap⟩
-  rw [rows.registry]
-  exact rows
 
 /-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
 serializes `s`'s quiescent module views and artifact registry for `(sections, toolchain)` without
@@ -41511,9 +41528,30 @@ theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
     ∀ (backing : Backing) (img : flat.Image),
       BackingBytes backing buf.bytes →
       flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) :=
-  bootstrap_encode_sim_of_decodes w64 hkey hsort Layered.Check.writeBootstrapDecodes_proved
-    hrep hinv hq hreg hcall
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
+  intro backing img hback hload
+  obtain ⟨all, fp, d, bytes, fingerprint, accepted, image⟩ := loadedImageSource hback hload w64
+  obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
+  have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
+      (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact accepted
+  have checks (count : U64) (secs : List (List U8)) (h20 : secs.length = 20)
+      (eq : buf.sink.bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE count secs) :
+      DirChecks (streamDir count.val secs) (bytesOfL buf.sink.bytes) := by
+    have dEq := acceptedStreamDirectory h20 (by rw [← eq]; exact length) (by rwa [← eq])
+    rw [← dEq]
+    exact dirChecks_of_loadDirectory accepted'
+  obtain ⟨hstore, hbase⟩ := repM_writer_inputs hrep hq
+  have hviews := repM_bootstrap_views hrep hinv hq hreg
+  obtain ⟨d', V, R, acceptedWriter, projection, derived, _, tables, rows, sections, _⟩ :=
+    Layered.Check.writeBootstrapDecodes_proved hkey hsort r _ _ ByteBuf.sink s rawSecs rawTc reg
+      ByteBuf.empty buf (byteBuf_sinkFollows ioErr) fingerprint hstore hviews hbase hreg hcall checks
+  have sameDir := Except.ok.inj (accepted'.symm.trans acceptedWriter)
+  subst d'
+  rw [← sameBytes] at projection derived tables sections
+  refine ⟨⟨all, _, d, V, image, projection, derived, tables, ?_, sections⟩,
+    loadedBootstrapBytes image sections.bootstrap⟩
+  rw [rows.registry]
+  exact rows
 
 /-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
 `Layered.Check.encode_eq_some_reply`. -/
