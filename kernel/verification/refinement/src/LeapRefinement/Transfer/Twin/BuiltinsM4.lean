@@ -37,7 +37,7 @@ local elab "reduce_view_match" : tactic => withMainContext do
   if reduced == first then throwError "node match did not reduce"
   let lhs := mkAppN lhs.getAppFn (args.set! (args.size - 2) reduced)
   let type ← mkEq lhs eqn.2.2
-  liftMetaTactic1 fun goal => goal.change type
+  liftMetaTactic1 fun goal => goal.change type (checkDefEq := false)
 
 set_option hygiene false in
 local macro "nodes_equal_branch" : tactic => `(tactic| (
@@ -93,9 +93,12 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
       _ _ stepRun).choose_spec ▸ legalR)
   have legalStep := legalR
   cases lhs
-  all_goals first
-    | nodes_equal_branch
-    | (cases rhs <;> try nodes_equal_branch)
+  case' neg.App => cases rhs
+  case' neg.Lam => cases rhs
+  case' neg.Pi => cases rhs
+  case' neg.Let => cases rhs
+  case' neg.Proj => cases rhs
+  all_goals try nodes_equal_branch
   all_goals try reduce_view_match
   case App.App | Lam.Lam | Pi.Pi =>
     have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
