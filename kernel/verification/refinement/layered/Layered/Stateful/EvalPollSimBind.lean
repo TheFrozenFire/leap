@@ -1200,6 +1200,77 @@ private theorem free_at_flat_src {s : scope_backend.Storage}
 private abbrev RangeMemoFlat :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
 
+private abbrev RangeArgs := term.Terms × U32 × (U32 × U32) × U32 × RangeMemoFlat
+private abbrev RangeOutput := U32 × term.Terms × RangeMemoFlat
+private abbrev RangeMember := MBody pureSignature Unit (fun _ => RangeArgs) (fun _ => RangeOutput) RangeOutput
+
+private def abstractRangeSpec (o : Option InputId) (_ : Unit) (args : RangeArgs)
+    (q : Cursor pureSignature) (out : RangeOutput) (rest : Cursor pureSignature) : Prop :=
+  (∃ used, q = used ++ rest) ∧
+    (TermsFlatWF args.1 → AllReplies (LegalReply pureClosures o) q →
+      term.Terms.abstract_range.go args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2 = Result.ok out ∧
+        TermsFlatWF out.2.1 ∧ out.2.1.u = args.1.u ∧ TermsPrefix args.1 out.2.1)
+
+open Lean Meta Elab Term in
+local elab "abstract_range_node% " mode:ident t:term:max e:term:max lo:term:max hi:term:max
+    depth:term:max cache:term:max node:term:max : term => do
+  let t ← elabTermEnsuringType t (mkConst ``term.Terms)
+  let e ← elabTermEnsuringType e (mkConst ``U32)
+  let lo ← elabTermEnsuringType lo (mkConst ``U32)
+  let hi ← elabTermEnsuringType hi (mkConst ``U32)
+  let depth ← elabTermEnsuringType depth (mkConst ``U32)
+  let cache ← elabTermEnsuringType cache (mkConst ``RangeMemoFlat)
+  let node ← elabTermEnsuringType node (mkConst ``scope_backend.NodeView)
+  let bounds ← mkAppM ``Prod.mk #[lo, hi]
+  let scope := mkApp (mkConst ``term.Terms.scope) t
+  unless mode.getId == `twin || mode.getId == `source do
+    throwErrorAt mode "expected twin or source"
+  let twin := mode.getId == `twin
+  let eqName := if twin then ``Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body
+    else ``term.Terms.abstract_range.go.eq_def
+  let eqTerm := mkAppN (mkConst eqName) #[t, e, bounds, depth, cache]
+  let some (_, _, body) := (← inferType eqTerm).eq? | throwError "expected the range recursion equation"
+  let simplify (expr : Expr) : MetaM Expr := do
+    let rules ← SimpTheorems.addDeclToUnfold {} ``Aeneas.Std.uncurry
+    let ctx ← Simp.mkContext (simpTheorems := #[rules])
+    return (← Meta.dsimp expr ctx).1.cleanupAnnotations.headBeta
+  let body ← if twin then do
+    unless body.isAppOf ``Body.mutual do throwError "expected the Twin range recursion"
+    let args ← mkAppM ``Prod.mk #[depth, cache]
+    let args ← mkAppM ``Prod.mk #[bounds, args]
+    let args ← mkAppM ``Prod.mk #[e, args]
+    let args ← mkAppM ``Prod.mk #[t, args]
+    pure (mkApp2 body.getAppArgs[4]! (mkConst ``Unit.unit) args).headBeta
+  else simplify body
+  let advance (body value : Expr) : MetaM Expr := do
+    let body := body.cleanupAnnotations.headBeta
+    unless (if twin then body.isAppOf ``MBody.bind else body.isAppOf ``Aeneas.Std.bind || body.isAppOf ``Bind.bind) do
+      throwError "expected a range bind, found {body.getAppFn}"
+    return (mkApp body.appArg! value).cleanupAnnotations.headBeta
+  let free ← advance body scope
+  let freeBound ← mkFreshExprMVar (mkConst ``U32)
+  let branch ← advance free freeBound
+  let cacheMiss ← if branch.isAppOfArity ``ite 5 then pure branch.appArg! else do
+    unless branch.isAppOfArity ``dite 5 && branch.appArg!.isLambda do
+      throwError "expected the range free-bound conditional, found {branch.getAppFn}"
+    let tail := branch.appArg!.bindingBody!
+    if tail.hasLooseBVars then throwError "range cache lookup depends on the free-bound proof"
+    pure tail
+  let miss ← mkAppOptM ``Option.none #[some (mkConst ``U32)]
+  let view ← simplify (← advance cacheMiss miss)
+  let nodeStep ← advance view scope
+  let result ← advance nodeStep node
+  if result.hasExprMVar then throwError "the range node branch depends on the free-bound argument"
+  return result
+
+private noncomputable def abstractRangeNodeTwin (t : term.Terms) (e lo hi depth : U32)
+    (cache : RangeMemoFlat) (node : scope_backend.NodeView) : RangeMember :=
+  abstract_range_node% twin t e lo hi depth cache node
+
+private noncomputable def abstractRangeNodeSource (t : term.Terms) (e lo hi depth : U32)
+    (cache : RangeMemoFlat) (node : scope_backend.NodeView) : Result RangeOutput :=
+  abstract_range_node% source t e lo hi depth cache node
+
 set_option hygiene false in
 local macro "rangeRecFlat" : tactic => `(tactic| (
   obtain ⟨⟨_, _, _⟩, _, call, run⟩ := bind_call_ok run
@@ -1207,31 +1278,88 @@ local macro "rangeRecFlat" : tactic => `(tactic| (
   obtain ⟨_, preCall⟩ := before
   dsimp only at transfer
   have ⟨source, post, huStep, hpreStep⟩ := transfer pre legal
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  refine bind_ok_and source ?_
+  dsimp (config := { failIfUnchanged := false }) only [Aeneas.Std.uncurry_apply_pair]
   replace legal := allReplies_suffix (preCall ▸ legal)
   replace hpreAcc := TermsPrefix.trans hpreAcc hpreStep
   replace huAcc := huStep.trans huAcc
   clear pre
   have pre := post
+  clear * - t run ih legal pre huAcc hpreAcc
 ))
 
 set_option hygiene false in
 local macro "rangeNodeFlat" : tactic => `(tactic| (
   obtain ⟨⟨_, _⟩, _, node, run⟩ := bind_body_ok run
   have ⟨source, post, huStep, hpreStep⟩ := term_node_flat_src pre legal node
-  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  refine bind_ok_and source ?_
+  dsimp (config := { failIfUnchanged := false }) only [Aeneas.Std.uncurry_apply_pair]
   have finish := (MBody.evalWith_lift_ok run).1
-  refine ⟨finish, ?_, ?_, ?_⟩
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact post
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact huStep.trans huAcc
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
-    cases Result.ok_injective finish
-    exact TermsPrefix.trans hpreAcc hpreStep
+  refine ⟨finish, ?_⟩
+  clear * - finish post huStep huAcc hpreAcc hpreStep
+  obtain ⟨_, _, returned⟩ := bind_eq_ok finish
+  cases Result.ok_injective returned
+  exact ⟨post, huStep.trans huAcc, TermsPrefix.trans hpreAcc hpreStep⟩
 ))
+
+private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U32}
+    {cache : RangeMemoFlat} {node : scope_backend.NodeView} {out : RangeOutput}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {calls : (_ : Unit) → RangeArgs → Core pureSignature RangeOutput}
+    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures o) q)
+    (ih : ∀ i a q v m, calls i a q = Result.ok (v, m) → abstractRangeSpec o i a q v m)
+    (run : (abstractRangeNodeTwin t e lo hi depth cache node).evalWith calls
+      (abstractRangeNodeTwin t e lo hi depth cache node).entry q = Result.ok (out, rest)) :
+    abstractRangeNodeSource t e lo hi depth cache node = Result.ok out ∧
+      TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
+  have huAcc : t.u = t.u := rfl
+  have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
+  unfold abstractRangeNodeTwin at run
+  unfold abstractRangeNodeSource
+  cases node <;> dsimp only at run ⊢
+  case Bound | «Sort» | Const | Nat | Str =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case Free i =>
+    by_cases eligible : i ≤ hi
+    · rw [ite_eq_left eligible]
+      replace run := (evalWith_dite_pos eligible).symm.trans run
+      obtain ⟨_, offset, run⟩ := bind_lift_ok run
+      obtain ⟨_, add, run⟩ := bind_lift_ok run
+      obtain ⟨_, index, run⟩ := bind_lift_ok run
+      refine bind_ok_and offset ?_
+      refine bind_ok_and add ?_
+      refine bind_ok_and index ?_
+      rangeNodeFlat
+    · rw [ite_eq_right eligible]
+      have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
+      cases Result.ok_injective finish
+      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case App =>
+    rangeRecFlat
+    rangeRecFlat
+    rangeNodeFlat
+  case Lam | Pi =>
+    rangeRecFlat
+    obtain ⟨_, add, run⟩ := bind_lift_ok run
+    obtain ⟨_, index, run⟩ := bind_lift_ok run
+    refine bind_ok_and add ?_
+    refine bind_ok_and index ?_
+    rangeRecFlat
+    rangeNodeFlat
+  case Let =>
+    rangeRecFlat
+    rangeRecFlat
+    obtain ⟨_, add, run⟩ := bind_lift_ok run
+    obtain ⟨_, index, run⟩ := bind_lift_ok run
+    refine bind_ok_and add ?_
+    refine bind_ok_and index ?_
+    rangeRecFlat
+    rangeNodeFlat
+  case Proj =>
+    rangeRecFlat
+    rangeNodeFlat
 
 -- Mutual recursion over expression constructors.
 private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
@@ -1243,96 +1371,49 @@ private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
     term.Terms.abstract_range.go t e bounds depth cache = Result.ok out ∧
       TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
   rw [Twin.Body.Kernel.term.Terms.abstract_range.go.eq_body] at run
-  let spec : (i : Unit) → (term.Terms × U32 × (U32 × U32) × U32 × RangeMemoFlat) →
-      Cursor pureSignature → U32 × term.Terms × RangeMemoFlat → Cursor pureSignature → Prop :=
-    fun _ args cursor result tail =>
-      (∃ pre, cursor = pre ++ tail) ∧
-      (TermsFlatWF args.1 → AllReplies (LegalReply pureClosures o) cursor →
-        term.Terms.abstract_range.go args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2 = Result.ok result ∧
-          TermsFlatWF result.2.1 ∧ result.2.1.u = args.1.u ∧ TermsPrefix args.1 result.2.1)
-  exact (Body.mutual_spec (spec := spec) _ (by
-    intro _ ⟨t, e, ⟨lo, hi⟩, depth, cache⟩ calls ih cursor out tail run
-    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-    intro pre legal
-    have huAcc : t.u = t.u := rfl
-    have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
-    dsimp only at run pre ⊢
-    rw [term.Terms.abstract_range.go.eq_def]
-    simp only [Aeneas.Std.uncurry_apply_pair]
+  refine (Body.mutual_spec (spec := abstractRangeSpec o) _ ?_ ()
+    (t, e, bounds, depth, cache) q out rest run).2 pre legal
+  clear * - o
+  intro _ ⟨t, e, ⟨lo, hi⟩, depth, cache⟩ calls ih cursor out tail run
+  refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
+  intro pre legal
+  dsimp only at run pre ⊢
+  rw [term.Terms.abstract_range.go.eq_def]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
+  have same : t.scope = s := Result.ok_injective derefRun
+  subst s
+  refine bind_ok_and derefRun ?_
+  let wf := pre.storeWF
+  obtain ⟨bound, _, free, run⟩ := bind_body_ok run
+  refine bind_ok_and (free_at_flat_src wf legal free) ?_
+  obtain ⟨_, preFree⟩ := body_prefix _ _ free
+  replace legal := allReplies_suffix (preFree ▸ legal)
+  by_cases closed : bound ≤ lo
+  · rw [ite_eq_left closed]
+    have finish := (MBody.evalWith_lift_ok ((evalWith_dite_pos closed).symm.trans run)).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  rw [ite_eq_right closed]
+  replace run := (evalWith_dite_neg closed).symm.trans run
+  obtain ⟨hit, get, run⟩ := bind_lift_ok run
+  refine bind_ok_and get ?_
+  cases hit
+  all_goals dsimp only at run ⊢
+  case some _ =>
+    have finish := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective finish
+    exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
+  case none =>
     obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
     have same : t.scope = s := Result.ok_injective derefRun
     subst s
-    rw [derefRun, bind_ok]
-    let wf := pre.storeWF
-    obtain ⟨bound, _, free, run⟩ := bind_body_ok run
-    rw [free_at_flat_src wf legal free, bind_ok]
-    obtain ⟨_, preFree⟩ := body_prefix _ _ free
-    replace legal := allReplies_suffix (preFree ▸ legal)
-    by_cases closed : bound ≤ lo
-    · rw [ite_eq_left closed]
-      have finish := (MBody.evalWith_lift_ok ((evalWith_dite_pos closed).symm.trans run)).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    rw [ite_eq_right closed]
-    replace run := (evalWith_dite_neg closed).symm.trans run
-    obtain ⟨hit, get, run⟩ := bind_lift_ok run
-    rw [get, bind_ok]
-    cases hit
-    all_goals dsimp only at run ⊢
-    case some _ =>
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-    case none =>
-      obtain ⟨s, derefRun, run⟩ := bind_lift_ok run
-      have same : t.scope = s := Result.ok_injective derefRun
-      subst s
-      simp only [bind_ok]
-      obtain ⟨node, _, view, run⟩ := bind_body_ok run
-      erw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
-      obtain ⟨_, preView⟩ := body_prefix _ _ view
-      replace legal := allReplies_suffix (preView ▸ legal)
-      clear wf
-      cases node <;> dsimp only at run ⊢
-      all_goals try
-        have finish := (MBody.evalWith_lift_ok run).1
-        cases Result.ok_injective finish
-        exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      case Free i =>
-        by_cases eligible : i ≤ hi
-        · rw [ite_eq_left eligible]
-          replace run := (evalWith_dite_pos eligible).symm.trans run
-          obtain ⟨_, offset, run⟩ := bind_lift_ok run
-          obtain ⟨_, add, run⟩ := bind_lift_ok run
-          obtain ⟨_, index, run⟩ := bind_lift_ok run
-          rw [offset, bind_ok, add, bind_ok, index, bind_ok]
-          rangeNodeFlat
-        · rw [ite_eq_right eligible]
-          have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-      case App =>
-        rangeRecFlat
-        rangeRecFlat
-        rangeNodeFlat
-      case Lam | Pi =>
-        rangeRecFlat
-        obtain ⟨_, add, run⟩ := bind_lift_ok run
-        obtain ⟨_, index, run⟩ := bind_lift_ok run
-        rw [add, bind_ok, index, bind_ok]
-        rangeRecFlat
-        rangeNodeFlat
-      case Let =>
-        rangeRecFlat
-        rangeRecFlat
-        obtain ⟨_, add, run⟩ := bind_lift_ok run
-        obtain ⟨_, index, run⟩ := bind_lift_ok run
-        rw [add, bind_ok, index, bind_ok]
-        rangeRecFlat
-        rangeNodeFlat
-      case Proj =>
-        rangeRecFlat
-        rangeNodeFlat) () (t, e, bounds, depth, cache) q out rest run).2 pre legal
+    refine bind_ok_and derefRun ?_
+    obtain ⟨node, _, view, run⟩ := bind_body_ok run
+    refine bind_ok_and (scope_backend.Storage.view_node_src wf.packed wf.extra legal view) ?_
+    obtain ⟨_, preView⟩ := body_prefix _ _ view
+    replace legal := allReplies_suffix (preView ▸ legal)
+    exact abstractRange_node_flat_src pre legal ih run
 
 /-- Replay `term.Terms.abstract_range` under `TermsFlatWF`. -/
 theorem terms_abstract_range_flat_src {t : term.Terms} {e lo hi : U32}

@@ -260,7 +260,7 @@ theorem exprDenotes_unique_defeq_gen {L : LogicalWorld} {k n : Nat}
     | bound _ h' =>
       rw [h] at h'; cases h'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · simp only [Expr.subst_var] at hty ⊢; rw [← heq]; exact hty
       · exact Defeq.retype L.hE hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | free h hf =>
@@ -268,7 +268,7 @@ theorem exprDenotes_unique_defeq_gen {L : LogicalWorld} {k n : Nat}
     | free h' hf' =>
       rw [h] at h'; cases h'; rw [hf] at hf'; cases hf'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · simp only [Expr.subst_var] at hty ⊢; rw [← heq]; exact hty
       · exact Defeq.retype L.hE hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | sort h hu =>
@@ -550,13 +550,13 @@ theorem exprDenotes_avoids_defeq {W : World} {g : GenContextC} {K : Std.U32 → 
     have hne := avoids_bound_ne hndW hav
     have hne' : k' - 1 - (k' - 1 - idx.val) ≠ j := by omega
     rcases hagree ⟨k' - 1 - idx.val, by omega⟩ hne' with heq | ⟨Tv, hdv⟩
-    · simpa [InstLevel.inst, Expr.subst, heq] using h1
+    · simpa [Expr.inst_var, Expr.subst_var, heq] using h1
     · exact Defeq.retype L.hE hΓ hdv h1
   | free _ hf =>
     rcases hfree _ _ hf with heq | ⟨Tv, hdv⟩
-    · simpa [InstLevel.inst, Expr.subst, heq] using h1
+    · simpa [Expr.inst_var, Expr.subst_var, heq] using h1
     · exact Defeq.retype L.hE hΓ hdv h1
-  | sort _ _ => simpa [InstLevel.inst, Expr.subst] using h1
+  | sort _ _ => exact h1
   | const _ _ _ _ _ => simpa [Expr.wkClosed_instL_subst] using h1
   | natLit _ _ => simpa [Expr.wkClosed_instL_subst] using h1
   | strLit _ _ => simpa [Expr.wkClosed_instL_subst] using h1

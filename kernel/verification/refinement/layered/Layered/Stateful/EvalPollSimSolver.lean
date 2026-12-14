@@ -724,10 +724,85 @@ private meta def solveSimConditional (recurse : SimContinuation) (ctx : SimCtx)
     return true
   return false
 
+/-- Collect the unproved continuations of a structural proof segment. -/
+meta structure ProofParts where
+  steps : Option (IO.Ref Nat)
+  deferred : IO.Ref (Array (Expr × Expr))
+
+/-- Advance one structural solver step when the current segment still has work to do. -/
+meta def ProofParts.takeStep (parts : ProofParts) : BaseIO Bool := do
+  let some steps := parts.steps | return true
+  let count ← steps.get
+  if count == 0 then return false
+  steps.set (count - 1)
+  return true
+
+/-- Generalize a continuation over its local run and call hypotheses. Stable binder names allow
+resuming the proof with a fresh local context in a later declaration. -/
+meta def ProofParts.defer (parts : ProofParts) (names : Array (FVarId × Name))
+    (goal : MVarId) : MetaM Unit := goal.withContext do
+  let mut lctx ← getLCtx
+  for (id, binderName) in names do
+    lctx := lctx.setUserName id binderName
+  let ty ← withLCtx lctx (← getLocalInstances) do
+    instantiateMVars (← mkForallFVars lctx.getFVars (← goal.getType))
+  let args := lctx.foldl (init := #[]) fun args decl =>
+    if decl.isLet then args else args.push decl.toExpr
+  let premise := mkFVar (← mkFreshFVarId)
+  parts.deferred.modify (·.push (premise, ty))
+  goal.assign (mkAppN premise args)
+
+/-- Add one checked implication lemma, or finish the public theorem by discharging all
+remaining continuation premises. The premises precede the original theorem type. -/
+meta def assembleProofParts (theoremName : Name) (steps : Option Nat)
+    (start : ProofParts → TermElabM (Expr × Expr))
+    (resume : ProofParts → Expr → TermElabM Expr) : TermElabM Unit := do
+  let env ← getEnv
+  let partName := fun i => mkPrivateName env (.num (theoremName ++ `proofPart) i)
+  let mut part := 0
+  while env.contains (partName part) do part := part + 1
+  let stepsRef ← steps.mapM fun count => return ← IO.mkRef count
+  let parts : ProofParts := ⟨stepsRef, ← IO.mkRef #[]⟩
+  let (target, proof) ← if part == 0 then start parts else do
+    let prev := partName (part - 1)
+    let mut ty := (← getConstInfo prev).type
+    let mut body := mkConst prev
+    while ty.isForall && ty.bindingName! == `continuation do
+      let premise := ty.bindingDomain!
+      let arg ← if let some count := stepsRef then
+        if (← count.get) == 0 then do
+          let hole := mkFVar (← mkFreshFVarId)
+          parts.deferred.modify (·.push (hole, premise))
+          pure hole
+        else resume parts premise
+      else resume parts premise
+      body := mkApp body arg
+      ty := ty.bindingBody!
+    pure (ty, body)
+  let deferred ← parts.deferred.get
+  if steps.isSome == deferred.isEmpty then
+    throwError "{theoremName}: unexpected continuation count {deferred.size}"
+  let mut type := target
+  let mut value := proof.abstract (deferred.map Prod.fst)
+  for (_, ty) in deferred.reverse do
+    type := mkForall `continuation .implicit ty type
+    value := mkLambda `continuation .implicit ty value
+  if type.hasMVar || value.hasMVar then
+    throwError "{theoremName}: open metavariables in the proof segment"
+  addDecl (.thmDecl {
+    «name» := if deferred.isEmpty then theoremName else partName part,
+    levelParams := [], type, value
+  })
+
 /-- Core lockstep recursive solver for `MBody` false-poll simulation + `TEUCFrame`. -/
-meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
+private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : SimCtx)
     (hrun : FVarId) (hleg : FVarId) (hfalse : FVarId) (goal : MVarId) : TermElabM Unit :=
   goal.withContext do
+    unless ← parts.takeStep do
+      let names := #[(ctx.t₀.fvarId!, `simTerms), (ctx.env₀.fvarId!, `simEnv),
+        (ctx.ctx₀.fvarId!, `simContext), (ctx.tok₀.fvarId!, `simToken), (ctx.hst.fvarId!, `simStatic),
+        (ctx.hcc.fvarId!, `simCalls), (hrun, `simRun), (hleg, `simLegal), (hfalse, `simPolls)]
+      return ← parts.defer names goal
     if fuel == 0 then
       throwError "solveMBodySim: out of fuel on\n  hrun: {← hrun.getType}\n  goal: {← goal.getType}"
     let fuel := fuel - 1
@@ -745,21 +820,21 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
     if m.isLet then
       let m' := m.letBody!.instantiate1 m.letValue!
       let (hrun', goal) ← replaceMBodyInRun goal hrun m'
-      return ← solveMBodySim fuel ctx hrun' hleg hfalse goal
+      return ← solveMBodySim parts fuel ctx hrun' hleg hfalse goal
     if rhs.isLet then
       let rhs' := rhs.letBody!.instantiate1 rhs.letValue!
       let goal ← replaceRhsInGoal goal rhs'
-      return ← solveMBodySim fuel ctx hrun hleg hfalse goal
+      return ← solveMBodySim parts fuel ctx hrun hleg hfalse goal
 
     -- 2. `Aeneas.Std.uncurry` on `rhs`, or higher-order combinators (`guarded`, `under`, `FnOnce.call_once`)
     if rhs.isAppOf ``Aeneas.Std.uncurry then
       let [sub] ← applyWithHyps goal ``mbody_sim_uncurry_rhs #[]
         | throwError "solveMBodySim: mbody_sim_uncurry_rhs failed"
-      return ← solveMBodySim fuel ctx hrun hleg hfalse sub
+      return ← solveMBodySim parts fuel ctx hrun hleg hfalse sub
     if rhs.isAppOf ``nbe.Engine.guarded || rhs.isAppOf ``nbe.Engine.under then
       if let some rhs' ← unfoldDefinition? rhs then
         let goal ← replaceRhsInGoal goal rhs'.cleanupAnnotations
-        return ← solveMBodySim fuel ctx hrun hleg hfalse goal
+        return ← solveMBodySim parts fuel ctx hrun hleg hfalse goal
     if rhs.isAppOf ``core.ops.function.FnOnce.call_once then
       let args := rhs.getAppArgs
       if args.size ≥ 4 then
@@ -768,7 +843,7 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
           let field := inst.getArg! 3
           let rhs' := (mkAppN field (args.extract 4 args.size)).headBeta
           let goal ← replaceRhsInGoal goal rhs'.cleanupAnnotations
-          return ← solveMBodySim fuel ctx hrun hleg hfalse goal
+          return ← solveMBodySim parts fuel ctx hrun hleg hfalse goal
 
     -- 2b. `MBody.bind (MBody.lift (Result.ok v)) k` when `rhs` is NOT a `bind`
     if m.isAppOf ``MBody.bind then
@@ -781,7 +856,7 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
           let [sub] ← applyWithHyps goal ``mbody_sim_bind_lift_ok #[mkFVar hrun]
             | throwError "solveMBodySim: mbody_sim_bind_lift_ok failed"
           let (hrun2, sub) ← sub.intro1P
-          return ← solveMBodySim fuel ctx hrun2 hleg hfalse sub
+          return ← solveMBodySim parts fuel ctx hrun2 hleg hfalse sub
 
     -- 3. `MBody.lift m0`
     if m.isAppOf ``MBody.lift then
@@ -875,9 +950,9 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
 
     if m.isAppOf ``MBody.bind &&
        (rhs.isAppOf ``Aeneas.Std.bind || rhs.isAppOf ``Bind.bind) then
-      return ← solveSimBind (solveMBodySim fuel ctx) ctx hrun hleg hfalse goal m rhs
+      return ← solveSimBind (solveMBodySim parts fuel ctx) ctx hrun hleg hfalse goal m rhs
 
-    if ← solveSimConditional (solveMBodySim fuel ctx) ctx hrun hleg hfalse goal m rhs then
+    if ← solveSimConditional (solveMBodySim parts fuel ctx) ctx hrun hleg hfalse goal m rhs then
       return
 
     -- 8. Matcher / `casesOn` / `.rec` on `m`
@@ -915,7 +990,7 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
           let (hrunN', sub) ← retypeReducedHyp sub hrunN ht'
           let sub ← sub.withContext do sub.change gt' (checkDefEq := false)
           return (hrunN', sub)
-        solveMBodySim fuel ctx hrunN' hlegN hfalseN sub
+        solveMBodySim parts fuel ctx hrunN' hlegN hfalseN sub
       return
 
     -- 9. Fallback: unfold matcher head if `m` is an opaque matcher
@@ -925,13 +1000,11 @@ meta partial def solveMBodySim (fuel : Nat) (ctx : SimCtx)
         let rhs' := (← unfoldDefinition? rhs).getD rhs
         let (hrun', goal) ← replaceMBodyInRun goal hrun m'
         let goal ← replaceRhsInGoal goal rhs'
-        return ← solveMBodySim fuel ctx hrun' hleg hfalse goal
+        return ← solveMBodySim parts fuel ctx hrun' hleg hfalse goal
 
     throwError "solveMBodySim: stuck on\n  m fn: {m.getAppFn} ({m.getAppArgs.size})\n  rhs fn: {rhs.getAppFn} ({rhs.getAppArgs.size})\n  m:   {m}\n  rhs: {rhs}"
 
-/-- Derive the false-poll induction step for the selected evaluator member. -/
-elab "derive_l014_step " key:ident : command => liftTermElabM do
-  let owner ← l014MemberOwner key
+private meta def startSimProof (parts : ProofParts) (owner : Name) : TermElabM (Expr × Expr) := do
   let memName := owner ++ `member
   let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
@@ -1054,17 +1127,41 @@ elab "derive_l014_step " key:ident : command => liftTermElabM do
         let some rhsBody ← unfoldDefinition? rhsSrc | throwError "derive_l014_step {owner}: cannot unfold {srcName}"
         replaceRhsInGoal gMain rhsBody
     let ctx : SimCtx := { t₀, env₀, ctx₀, tok₀, hst, hpre, hcc }
-    solveMBodySim 400 ctx hrun1 hlegFV hfalseFV gMain
+    solveMBodySim parts 400 ctx hrun1 hlegFV hfalseFV gMain
+  return (thmTy, ← instantiateMVars mvar)
 
-  let proof ← instantiateMVars mvar
-  if ← hasAssignableMVar proof then
-    throwError "derive_l014_step {owner}: proof has unassigned mvars"
-  addDecl (.thmDecl {
-    «name» := `Layered.Stateful.EvalPollSim.L014.Step ++ l014MemberKey owner
-    levelParams := []
-    type := thmTy
-    value := proof
-  })
+private meta def resumeSimProof (parts : ProofParts) (ty : Expr) : TermElabM Expr := do
+  let proof ← mkFreshExprMVar ty
+  let (_, goal) ← proof.mvarId!.introNP ty.getForallArity
+  goal.withContext do
+    let arg (binderName : Name) : TermElabM Expr := return (← getLocalDeclFromUserName binderName).toExpr
+    let hcc ← arg `simCalls
+    let hpre ← forallTelescope (← inferType hcc) fun args _ =>
+      mkLambdaFVars args (mkProj ``And 0 (mkAppN hcc args))
+    let ctx : SimCtx := {
+      t₀ := ← arg `simTerms
+      env₀ := ← arg `simEnv
+      ctx₀ := ← arg `simContext
+      tok₀ := ← arg `simToken
+      hst := ← arg `simStatic
+      hcc, hpre }
+    solveMBodySim parts 400 ctx (← arg `simRun).fvarId! (← arg `simLegal).fvarId!
+      (← arg `simPolls).fvarId! goal
+  instantiateMVars proof
+
+private meta def deriveL014Step (owner : Name) (steps : Option Nat) : TermElabM Unit := do
+  let theoremName := `Layered.Stateful.EvalPollSim.L014.Step ++ l014MemberKey owner
+  assembleProofParts theoremName steps (startSimProof · owner) resumeSimProof
+
+/-- Derive the false-poll induction step for the selected evaluator member. -/
+elab "derive_l014_step " key:ident : command => liftTermElabM do
+  deriveL014Step (← l014MemberOwner key) none
+
+/-- Factor the false-poll induction step through its remaining run continuations. -/
+elab "split_l014_step " key:ident steps:num : command => liftTermElabM do
+  let count := steps.getNat
+  if count == 0 then throwErrorAt steps "a proof segment needs at least one solver step"
+  deriveL014Step (← l014MemberOwner key) (some count)
 
 /-! ### 3. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
 

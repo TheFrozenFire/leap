@@ -15,13 +15,41 @@ open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 
 namespace Layered.Check
 
+private theorem expr_map_var {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} (v : Var n) :
+    (Expr.var v : Expr ζ₁ ℓ n).map p = .var v := rfl
+private theorem expr_map_sort {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} (u : Level ℓ) :
+    (Expr.sort u : Expr ζ₁ ℓ n).map p = .sort u := rfl
+private theorem expr_map_app {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} (f a : Expr ζ₁ ℓ n) :
+    (Expr.app f a).map p = .app (f.map p) (a.map p) := rfl
+private theorem expr_map_forallE {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} (A : Expr ζ₁ ℓ n) (B : Expr ζ₁ ℓ (n + 1)) :
+    (Expr.forallE A B).map p = .forallE (A.map p) (B.map p) := rfl
+private theorem expr_map_ind {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (is : Fin (ι.nindices s) → Expr ζ₁ ℓ n) :
+    (Expr.ind η s ls ps is).map p =
+      .ind (η.map p) s ls (fun i => (ps i).map p) (fun i => (is i).map p) := rfl
+private theorem expr_map_ctor {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ₁ ℓ n)
+    (fds : Fin (ι.ctors s c).nfields → Expr ζ₁ ℓ n) (recFds : Fin (ι.ctors s c).nrecFields → Expr ζ₁ ℓ n) :
+    (Expr.ctor η s c ls ps fds recFds).map p =
+      .ctor (η.map p) s c ls (fun i => (ps i).map p) (fun i => (fds i).map p) (fun i => (recFds i).map p) := rfl
+private theorem expr_map_recr {ζ₁ ζ₂ : Sigs} (p : ζ₁ ⟶ ζ₂) {ℓ n : Nat} {ι : IndSig}
+    (η : Head ζ₁ (.inductive ι)) (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (ms : ι.SortIdx → Expr ζ₁ ℓ n)
+    (cs : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ₁ ℓ n)
+    (is : Fin (ι.allNindices s) → Expr ζ₁ ℓ n) (maj : Expr ζ₁ ℓ n) :
+    (Expr.recr η s ls l ps ms cs is maj).map p =
+      .recr (η.map p) s ls l (fun i => (ps i).map p) (fun t => (ms t).map p)
+        (fun t c => (cs t c).map p) (fun i => (is i).map p) (maj.map p) := rfl
+
 theorem indHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
     (s : Fin ι.nsorts) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
     (indHeadSpec E₁ η s ls).map pre.sigs = indHeadSpec E₂ (η.map pre.sigs) s ls := by
   unfold HeadSpec.map indHeadSpec Inductive.argTele
-  simp only [Ctx.map_instL, Ctx.map_append, Expr.map, Env.get_map pre, Entry.block_map,
-    Inductive.map]
+  simp only [Ctx.map_instL, Ctx.map_append, expr_map_ind, expr_map_var, expr_map_sort,
+    Env.get_map pre, Entry.block_map, Inductive.map]
 
 theorem ctorHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -31,8 +59,8 @@ theorem ctorHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
     (ctorHeadSpec E₁ η s c ls p fields).map pre.sigs =
       ctorHeadSpec E₂ (η.map pre.sigs) s c ls p (fields.map pre.sigs) := by
   unfold HeadSpec.map ctorHeadSpec
-  simp only [Ctx.map_append, Ctx.map_instL, Expr.map, Ctor.targetIndex_map,
-    Env.get_map pre, Entry.block_map, Inductive.map]
+  simp only [Ctx.map_append, Ctx.map_instL, expr_map_ctor, expr_map_ind, expr_map_var,
+    Ctor.targetIndex_map, Env.get_map pre, Entry.block_map, Inductive.map]
 
 theorem allIhType_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -139,7 +167,9 @@ theorem auxCtorExpr_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
         (B₂.auxLevels a ls) (B₂.auxParams (η.map pre.sigs) a ls (fun p => (ps p).map pre.sigs))
         (fun f => (fds (f.cast h₂.1)).map pre.sigs) (fun r => (recFds (r.cast h₂.2)).map pre.sigs) := by
     intro B₂ hB₂; subst hB₂
-    simp only [Expr.map, Inductive.auxParams_map]; rfl
+    dsimp only
+    rw [expr_map_ctor]
+    simp only [Inductive.auxParams_map]; rfl
   exact hAux (E₂.get (η.map pre.sigs)).block hblk
 
 theorem publicCaseType_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
@@ -153,11 +183,12 @@ theorem publicCaseType_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env �
   unfold Leap.EndStatement.publicCaseType
   rw [Ctx.map_pi, publicCaseTele_map pre]
   congr 1
-  simp only [Expr.map, Expr.map_apps, Expr.map_wkN, Env.allTargetIndex_map pre]
+  simp only [expr_map_app, Expr.map_apps, Expr.map_wkN, Env.allTargetIndex_map pre, expr_map_var]
   congr 1
   cases t with
   | inl s₀ =>
-    simp only [Expr.map, Expr.map_wkN]
+    rw [expr_map_ctor]
+    simp only [Expr.map_wkN, expr_map_var]
     rfl
   | inr a =>
     have h := auxCtorExpr_map pre η a c ls
@@ -166,7 +197,7 @@ theorem publicCaseType_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env �
         by have := ((d.ctorPerm (.inr a) c).toLean ⟨f.val, by dsimp [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
       (fun r => .var ⟨n + ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp [IndSig.allCtorArity]; omega⟩).val,
         by have := ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
-    simpa only [Expr.map_wkN, Expr.map, IndBlockDecor.map] using h
+    simpa only [Expr.map_wkN, expr_map_var, IndBlockDecor.map] using h
 
 theorem publicPrimaryCaseBinders_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -243,12 +274,14 @@ theorem recrHeadSpecWithPerm_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ :
   dsimp only
   rw [publicRecrTele_map pre]
   congr 1
-  · simp only [Expr.map]
+  · rw [expr_map_recr]
     congr 1
-    funext t c
-    rw [Ctx.map_lam, Env.allCaseTele_map pre, Expr.map_apps, Expr.map_apps]
+    · funext t c
+      rw [Ctx.map_lam, Env.allCaseTele_map pre, Expr.map_apps, Expr.map_apps]
+      rfl
+  · dsimp only [IndSig.recrBody]
+    rw [Inductive.motiveResult_map]
     rfl
-  · simp only [IndSig.recrBody, Inductive.motiveResult_map, Expr.map]
 
 theorem quotHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) (η : Head ζ₁ .quot) (kind : KQuotKind) {ℓ : Nat}
@@ -265,7 +298,7 @@ theorem quotHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
       | nil =>
         simp only [quotHeadSpec, Option.some.injEq] at hH ⊢
         subst hH
-        simp only [HeadSpec.map, Ctx.map, Tele.map, Quot.relType, Expr.map, Expr.wk, Expr.wkFrom, Expr.rename]
+        rfl
   | mk =>
     cases ls with
     | nil => cases hH
@@ -275,7 +308,7 @@ theorem quotHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
       | nil =>
         simp only [quotHeadSpec, Option.some.injEq] at hH ⊢
         subst hH
-        simp only [HeadSpec.map, Ctx.map, Tele.map, Quot.relType, Expr.map, Expr.wk, Expr.wkFrom, Expr.rename]
+        rfl
   | lift =>
     cases ls with
     | nil => cases hH
@@ -294,8 +327,9 @@ theorem quotHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
               (![] : Fin 0 → Expr ζ₂ ℓ (0 + 1 + 1 + 1 + 1 + 1 + 1 + 1)) :=
             funext fun i => i.elim0
           simp only [HeadSpec.map, Ctx.map, Tele.map, Quot.relType, Quot.compatType,
-            Quot.eqApp, Expr.appList, List.foldl, Expr.map, Expr.wk, Expr.wkFrom, Expr.rename,
-            Expr.prop, heqHead, Fin.fun_vecCons, hempty]
+            Quot.eqApp, Expr.appList, List.foldl, expr_map_forallE, expr_map_app, expr_map_ind,
+            expr_map_var, expr_map_sort, Expr.map_wk, Expr.prop, heqHead, Fin.fun_vecCons, hempty]
+          rfl
   | ind =>
     cases ls with
     | nil => cases hH
@@ -305,8 +339,7 @@ theorem quotHeadSpec_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
       | nil =>
         simp only [quotHeadSpec, Option.some.injEq] at hH ⊢
         subst hH
-        simp only [HeadSpec.map, Ctx.map, Tele.map, Quot.relType, Quot.motiveType,
-          Quot.minorType, Quot.minorQuotMk, Expr.map, Expr.wk, Expr.wkFrom, Expr.rename]
+        rfl
 
 theorem publicRuleRedexCtx_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -329,7 +362,7 @@ theorem publicRuleRedexRet_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂
     (Leap.EndStatement.publicRuleRedexRet E₁ η ls d t c).map pre.sigs =
       Leap.EndStatement.publicRuleRedexRet E₂ (η.map pre.sigs) ls (d.map pre) t c := by
   unfold Leap.EndStatement.publicRuleRedexRet
-  simp only [Expr.map, Expr.map_apps, Env.allTargetIndex_map pre]
+  simp only [expr_map_app, Expr.map_apps, Env.allTargetIndex_map pre, expr_map_var]
   congr 1
   · cases t <;> rfl
   · cases t with
@@ -341,7 +374,7 @@ theorem publicRuleRedexRet_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂
           by have := ((d.ctorPerm (.inr a) c).toLean ⟨f.val, by dsimp only [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
         (fun r => .var ⟨ι.casesEnd + ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp only [IndSig.allCtorArity]; omega⟩).val,
           by have := ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp only [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
-      simpa only [Expr.map, IndBlockDecor.map] using h
+      simpa only [expr_map_var, IndBlockDecor.map] using h
 
 theorem publicRuleRedexPiType_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -359,8 +392,8 @@ theorem publicRuleSaturatedRedex_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁}
     (Leap.EndStatement.publicRuleSaturatedRedex E₁ η ls l d t c).map pre.sigs =
       Leap.EndStatement.publicRuleSaturatedRedex E₂ (η.map pre.sigs) ls l (d.map pre) t c := by
   unfold Leap.EndStatement.publicRuleSaturatedRedex
-  simp only [Expr.map, Expr.map_apps, Expr.map_wkClosed, ← HeadSpec.term_map,
-    recrHeadSpecWithPerm_map pre, Env.allTargetIndex_map pre]
+  simp only [expr_map_app, Expr.map_apps, Expr.map_wkClosed, ← HeadSpec.term_map,
+    recrHeadSpecWithPerm_map pre, Env.allTargetIndex_map pre, expr_map_var]
   congr 1
   cases t with
   | inl s₀ => rfl
@@ -371,7 +404,7 @@ theorem publicRuleSaturatedRedex_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁}
         by have := ((d.ctorPerm (.inr a) c).toLean ⟨f.val, by dsimp only [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
       (fun r => .var ⟨ι.casesEnd + ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp only [IndSig.allCtorArity]; omega⟩).val,
         by have := ((d.ctorPerm (.inr a) c).toLean ⟨ι.allCtorNfields (.inr a) c + r.val, by dsimp only [IndSig.allCtorArity]; omega⟩).isLt; omega⟩)
-    simpa only [Expr.map, IndBlockDecor.map] using h
+    simpa only [expr_map_var, IndBlockDecor.map] using h
 
 /-- Map a `LocalTele` along a signature prefix `pre : ζ₀ ⟶ ζ₁`. -/
 def localTeleMap {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ : Nat} :
