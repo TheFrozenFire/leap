@@ -252,10 +252,10 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
   unfold nbe.Engine.constant
   obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
   rw [h1]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   obtain ⟨a1, h2, h⟩ := body_bind_lift_ok h
   rw [h2]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   cases a1 with
   | none =>
     dsimp only at h ⊢
@@ -265,10 +265,10 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
     obtain ⟨u0, hu0⟩ := body_prefix _ _ hcd
     have hqm : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu0 ▸ hq)
     rw [hcd']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     obtain ⟨a3, h3, h⟩ := body_bind_lift_ok h
     rw [h3]
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     obtain ⟨a4, mid4, hcl, h⟩ := body_bind_ok h
     have henv : a3.env = self.env := by
       unfold nbe.Engine.view at h3
@@ -286,7 +286,7 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
       exact hfm'
     have hcl' : nbe.View.class a3 n = ok a4 := nbe.View.class_src hfm'' hqm hcl
     rw [hcl']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
