@@ -926,17 +926,10 @@ theorem Ghost.withEnv_extends {G : Ghost} {R : Rd} {e : nbe.EnvId} {o : LocalOri
 
 /-! ### 4. Compact `*_engine_eq` Helpers for `AllocationBE` Primitives -/
 
-private theorem eq_spec_u32 : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
-
 private theorem eq_spec_biguint :
     KernelModel.EqSpec num_bigint.biguint.BigUint.Insts.CoreCmpEq := fun k q => by
   cases k with | mk a => cases q with | mk b =>
   by_cases h : a = b <;> simp [num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq, h]
-
-private theorem borrow_spec_u32 :
-    KernelModel.BorrowSpec (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32 id :=
-  ⟨fun _ => rfl, eq_spec_u32⟩
 
 private theorem borrow_spec_arc_biguint :
     KernelModel.BorrowSpec (core.borrow.BorrowArc num_bigint.biguint.BigUint)
@@ -1096,8 +1089,6 @@ theorem literal_engine_eq {e e' : nbe.Engine} {id : U32} {v : nbe.V}
         e'.s.vals.val = e.s.vals.val ++ [{ val := val0, whnf_or_domain := nbe.NONE, red := nbe.NONE }])) := by
   unfold nbe.Engine.literal at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  have heqU32 : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-    by_cases h' : k = q <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h']
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1122,7 +1113,7 @@ theorem literal_engine_eq {e e' : nbe.Engine} {id : U32} {v : nbe.V}
       obtain ⟨he1Eq, hnatIds, hvals1⟩ := nat_engine_eq hnat
       refine ⟨by rw [he1Eq], ?_, ?_, ?_⟩
       · intro k w hmem
-        rcases hashmap_insert_entries_mem heqU32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+        rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
         · exact .inl ⟨rfl, rfl⟩
         · rw [he1Eq] at hold; exact .inr hold
       · exact hnatIds
@@ -1137,7 +1128,7 @@ theorem literal_engine_eq {e e' : nbe.Engine} {id : U32} {v : nbe.V}
       refine ⟨by rw [he1], ?_, fun b w hm' => .inr (by rw [he1] at hm'; exact hm'),
         .inr ⟨hvLen, .Str id, .inl rfl, hvalsEq⟩⟩
       intro k w hmem
-      rcases hashmap_insert_entries_mem heqU32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+      rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
       · exact .inl ⟨rfl, rfl⟩
       · rw [he1] at hold; exact .inr hold
 
@@ -2274,7 +2265,7 @@ private theorem Inv.literalNat {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
   obtain ⟨G1, hp1, hr1, hgo1⟩ := Inv.of_nat hinv hnat
   have hx2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  have hlitMem := hashmap_insert_entries_mem eq_spec_u32 hhm
+  have hlitMem := hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm
   have hc2 : CacheOK W G1 (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
     hp1.inv.cache.of_growth hx2 (.refl _ _) rfl
       (same_vals_whnf hp1.inv.cache hx2 (.refl _ _) rfl)
@@ -2349,7 +2340,7 @@ private theorem Inv.literalStr {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
     have h1 := hcl1 hinv.clearable; cases h1; constructor <;> assumption
   have heq : { e1 with s := { e1.s with literals := hm } } =
       { en with s := { en.s with vals := e1.s.vals, literals := hm } } := by rw [he1]
-  have hlitMem := hashmap_insert_entries_mem eq_spec_u32 hhm
+  have hlitMem := hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm
   let G' := G.withVal v1 .independent
   have hg : GhostExtends G G' (EngineRd en) :=
     Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))

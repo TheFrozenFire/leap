@@ -27,9 +27,6 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. HashMap Lookup/Contains/Insert Helpers -/
 
-private theorem eq_spec_u32_c1 : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
-
 private theorem eq_spec_pair_u32_u32_c1 :
     KernelModel.EqSpec (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) := fun k q => by
   rcases k with ⟨k1, k2⟩; rcases q with ⟨q1, q2⟩
@@ -70,7 +67,7 @@ theorem hashmap_get_mem_u32 {V : Type}
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 m k = ok (some v)) :
     (k, v) ∈ m.contents.entries := by
-  obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem ⟨fun _ => rfl, eq_spec_u32_c1⟩ h
+  obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 h
   exact hk0 ▸ hmem
 
 theorem hashmap_insert_mem_u32 {V : Type}
@@ -79,7 +76,7 @@ theorem hashmap_insert_mem_u32 {V : Type}
     (h : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k v = ok (old, m')) :
     ∀ k' v', (k', v') ∈ m'.contents.entries → (k' = k ∧ v' = v) ∨ (k', v') ∈ m.contents.entries :=
-  hashmap_insert_entries_mem eq_spec_u32_c1 h
+  hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 h
 
 /-! ### 2. Batch C1 Cache and Store Update Lemmas -/
 

@@ -171,13 +171,6 @@ private theorem u64_zero_testBit (j : Nat) : (0#u64).val.testBit j = false := by
   change (0 : Nat).testBit j = false
   simp
 
-private theorem eq_spec_u32_sg : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [core.cmp.impls.PartialEqU32.eq, h]
-
-private theorem borrow_spec_u32_sg :
-    KernelModel.BorrowSpec (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 id :=
-  ⟨fun _ => rfl, eq_spec_u32_sg⟩
-
 private theorem evidence_of_extends {W T o f} {Δ' : Ctx}
     (h : Evidence W T o f) (hext : LocalsExtends (T Δ'.context) Δ'.locals) (hal : o.Allows Δ') :
     Derives W Δ' f :=
@@ -549,7 +542,7 @@ theorem signature_step {W : World} {fs : Proof.Core.Functions}
   cases o with
   | some sig =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_sg ho
+    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho
     have hkn : k = n := hk
     subst hkn
     exact ⟨G, EnginePost.refl hinv, hinv.extra.signatures k sig hmem⟩
@@ -1952,7 +1945,7 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
   | some sig =>
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_sg ho
+    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho
     have hkn : k = n := hk
     subst hkn
     exact ⟨G, EnginePost.refl hinv, hinv.extra.signatures k sig hmem⟩
