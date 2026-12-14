@@ -14,8 +14,9 @@ and text, in order, except that consecutive messages at one position compare as 
 logging code's, which can be the hash order of internal names (a linter iterating a `HashSet` of free variables), and
 no equality of auxiliary numbering is asked. (Lake's log gives a message's start position only.) The messages at a
 position message-deviations.tsv records for the module (module, line:column, reason; the orchestrator adds its rows)
-are left out on both sides; exact alternate message pairs in message-alternates.tsv (module, level, line:column,
-first, second, reason) match one-for-one at that exact severity, position and text. OUT gets one row per module: {module, messagesCompatible, firstMessageDifference}; a module
+are left out on both sides; exact alternate message pairs in message-alternates.tsv (workspace, project, module, level,
+line:column, first, second, reason) match one-for-one only for that workspace and project pin from
+LEAP/inputs.txt (failing closed when unknown), at that exact severity, position and text. OUT gets one row per module: {module, messagesCompatible, firstMessageDifference}; a module
 STOCK has no row of is not compatible."""
 import json, re, sys
 from pathlib import Path
@@ -61,21 +62,38 @@ def deviations(path=Path(__file__).with_name('message-deviations.tsv')):
         out.setdefault(module, set()).add((int(row), int(col)))
     return out
 
+def build_identity(leap):
+    """(Workspace, Project) from LEAP/inputs.txt, or (None, None) when missing or incomplete (fail closed)."""
+    path = Path(leap) / 'inputs.txt'
+    if not path.is_file():
+        return None, None
+    inputs = {}
+    for line in path.read_text().splitlines():
+        if ' ' in line:
+            k, v = line.split(' ', 1)
+            inputs[k] = v.strip()
+    workspace, project = inputs.get('Workspace'), inputs.get('Project')
+    if not workspace or not project or workspace == 'none' or project == 'none':
+        return None, None
+    return workspace, project
+
 def alternates(path=Path(__file__).with_name('message-alternates.tsv')):
-    """Exact alternate message pairs message-alternates.tsv records, by module."""
+    """Exact alternate message pairs message-alternates.tsv records, keyed by (workspace, project, module)."""
     out = {}
     if not path.is_file():
         return out
     for line in path.read_text().splitlines():
         if not line.strip():
             continue
-        module, level, position, first, second, _reason = line.split('\t', 5)
+        workspace, project, module, level, position, first, second, _reason = line.split('\t', 7)
+        if not workspace or not project or not module:
+            raise ValueError(f'missing workspace/project/module in {path}')
         if level not in ('info', 'warning', 'error'):
             raise ValueError(f'invalid message level {level!r} in {path}')
         row, col = position.split(':')
         if not first or not second:
             raise ValueError(f'empty alternate message text in {path}')
-        out.setdefault(module, []).append(
+        out.setdefault((workspace, project, module), []).append(
             ((level, int(row), int(col), first), (level, int(row), int(col), second))
         )
     return out
@@ -130,6 +148,7 @@ def compare(stock_file, leap, out):
     theirs = {r['module']: stock_messages(r['messages']) for r in map(json.loads, Path(stock_file).read_text().splitlines())}
     deviated = deviations()
     alt_map = alternates()
+    workspace, project = build_identity(leap)
     rows = {}
     for build in ('dependencies', 'build'):
         status = Path(leap) / '.lake/leap' / build / 'status.jsonl'
@@ -142,7 +161,8 @@ def compare(stock_file, leap, out):
             if r['status'] != 'built':
                 continue
             ours = leap_messages(messages)
-            diff = difference(theirs[module], ours, deviated.get(module, set()), alt_map.get(module, ())) if module in theirs \
+            pairs = alt_map.get((workspace, project, module), ()) if workspace and project else ()
+            diff = difference(theirs[module], ours, deviated.get(module, set()), pairs) if module in theirs \
                 else 'stock has no messages of the module'
             f.write(json.dumps({'module': module, 'messagesCompatible': diff is None, 'firstMessageDifference': diff}) + '\n')
 
