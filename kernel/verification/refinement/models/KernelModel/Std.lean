@@ -431,7 +431,7 @@ def U64.Insts.CoreOpsBitShlShared0U32U64.shl
     Visibility: public -/
 @[rust_fun "core::ops::range::{core::ops::range::Range<@Idx>}::contains"]
 def core.ops.range.Range.contains
-  {Idx : Type _} {U : Type _} (cmpPartialOrdInst : core.cmp.PartialOrd Idx Idx)
+  {Idx : Type _} {U : Type _} (_ : core.cmp.PartialOrd Idx Idx)
   (cmpPartialOrdInst1 : core.cmp.PartialOrd Idx U) (cmpPartialOrdInst2 :
   core.cmp.PartialOrd U Idx) :
   core.ops.range.Range Idx → U → Result Bool :=
@@ -446,7 +446,7 @@ def core.ops.range.Range.contains
 @[rust_fun
   "core::ops::range::{core::ops::range::RangeInclusive<@Idx>}::contains"]
 def core.ops.range.RangeInclusive.contains
-  {Idx : Type _} {U : Type _} (cmpPartialOrdInst : core.cmp.PartialOrd Idx Idx)
+  {Idx : Type _} {U : Type _} (_ : core.cmp.PartialOrd Idx Idx)
   (cmpPartialOrdInst1 : core.cmp.PartialOrd Idx U) (cmpPartialOrdInst2 :
   core.cmp.PartialOrd U Idx) :
   core.ops.range.RangeInclusive Idx → U → Result Bool :=
@@ -614,7 +614,7 @@ def core.option.Option.or_else {T F : Type _}
     Visibility: public -/
 @[rust_fun "core::option::{core::option::Option<&'0 @T>}::copied"]
 def core.option.OptionShared0T.copied
-  {T : Type _} (markerCopyInst : core.marker.Copy T) :
+  {T : Type _} (_ : core.marker.Copy T) :
   Option T → Result (Option T) :=
   fun x => Std.Result.ok x
 
@@ -844,7 +844,7 @@ def Str.Insts.CoreOpsIndexIndex.index
     Visibility: public -/
 @[rust_fun "alloc::boxed::{core::cmp::PartialEq<Box<@T>, Box<@T>>}::ne"]
 def Box.Insts.CoreCmpPartialEqBox.ne
-  {T : Type _} (A : Type _) (corecmpPartialEqInst : core.cmp.PartialEq T T) :
+  {T : Type _} (_ : Type _) (corecmpPartialEqInst : core.cmp.PartialEq T T) :
   T → T → Result Bool :=
   corecmpPartialEqInst.ne
 
@@ -854,7 +854,7 @@ def Box.Insts.CoreCmpPartialEqBox.ne
     Visibility: public -/
 @[rust_fun "alloc::boxed::{core::borrow::Borrow<Box<@T>, @T>}::borrow"]
 def Box.Insts.CoreBorrowBorrow.borrow
-  {T : Type _} (A : Type _) : T → Result T :=
+  {T : Type _} (_ : Type _) : T → Result T :=
   fun x => Std.Result.ok x
 
 /-- [alloc::borrow::{impl core::ops::deref::Deref<B> for alloc::borrow::Cow<'_0, B, Clause0_Owned>}::deref]:
@@ -907,7 +907,7 @@ def alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from
   "alloc::sync::{core::convert::AsRef<alloc::sync::Arc<@T>, @T>}::{core::ops::function::FnOnce<@, (&'0 alloc::sync::Arc<@T>), &'0 @T>}::call_once"]
 def
   alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once
-  {T : Type _} (A : Type _) : Unit → alloc.sync.Arc T → Result T :=
+  {T : Type _} (_ : Type _) : Unit → alloc.sync.Arc T → Result T :=
   fun _ x => Std.Result.ok x
 
 /-- [alloc::sync::{alloc::sync::Arc<T>}::make_mut]: `Arc T` is `T`, so the mutable reference is the
@@ -917,8 +917,8 @@ value itself and writing it back replaces the shared value.
     Visibility: public -/
 @[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::make_mut"]
 def alloc.sync.Arc.make_mut
-  {T : Type _} {A : Type _} (corecloneCloneToUninitInst :
-  core.clone.CloneToUninit T) (coreallocAllocatorCloneInst :
+  {T : Type _} {A : Type _} (_ :
+  core.clone.CloneToUninit T) (_ :
   core.alloc.AllocatorClone A) :
   alloc.sync.Arc T → Result (T × (T → alloc.sync.Arc T)) :=
   fun x => Std.Result.ok (x, fun y => y)
@@ -929,7 +929,7 @@ def alloc.sync.Arc.make_mut
     Visibility: public -/
 @[rust_fun "alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt"]
 def alloc.sync.Arc.Insts.CoreFmtDisplay.fmt
-  {T : Type _} (A : Type _) (corefmtDisplayInst : core.fmt.Display T) :
+  {T : Type _} (_ : Type _) (corefmtDisplayInst : core.fmt.Display T) :
   alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter) :=
   corefmtDisplayInst.fmt
@@ -940,7 +940,7 @@ def alloc.sync.Arc.Insts.CoreFmtDisplay.fmt
     Visibility: public -/
 @[rust_fun "alloc::sync::{core::fmt::Debug<alloc::sync::Arc<@T>>}::fmt"]
 def alloc.sync.Arc.Insts.CoreFmtDebug.fmt
-  {T : Type _} (A : Type _) (corefmtDebugInst : core.fmt.Debug T) :
+  {T : Type _} (_ : Type _) (corefmtDebugInst : core.fmt.Debug T) :
   alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter) :=
   corefmtDebugInst.fmt
@@ -962,7 +962,7 @@ def Shared0T.Insts.CoreFmtDisplay.fmt
     Visibility: public -/
 @[rust_fun "alloc::sync::{core::hash::Hash<alloc::sync::Arc<@T>>}::hash"]
 def alloc.sync.Arc.Insts.CoreHashHash.hash
-  {T : Type _} (A : Type _) {H : Type _} (corehashHashInst : core.hash.Hash T)
+  {T : Type _} (_ : Type _) {H : Type _} (corehashHashInst : core.hash.Hash T)
   (corehashHasherInst : core.hash.Hasher H) :
   alloc.sync.Arc T → H → Result H :=
   corehashHashInst.hash corehashHasherInst
@@ -1169,7 +1169,7 @@ def TupleVUT.Insts.CoreDefaultDefault.default
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::truncate"]
 def alloc.vec.Vec.truncate
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → Std.Usize → Result (alloc.vec.Vec T) :=
   fun v n => Std.Result.ok (.from (v.val.take n.val) (by have := v.property; simp))
 
@@ -1179,7 +1179,7 @@ def alloc.vec.Vec.truncate
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
 def alloc.vec.Vec.as_slice
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T) :=
+  {T : Type _} (_ : Type _) : alloc.vec.Vec T → Result (Slice T) :=
   fun v => Std.Result.ok v.slice
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::as_mut_slice]:
@@ -1188,7 +1188,7 @@ def alloc.vec.Vec.as_slice
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_mut_slice"]
 def alloc.vec.Vec.as_mut_slice
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → Result ((Slice T) × (Slice T → alloc.vec.Vec T)) :=
   fun v => Std.Result.ok (v.slice, fun s => ⟨s⟩)
 
@@ -1198,7 +1198,7 @@ def alloc.vec.Vec.as_mut_slice
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::pop"]
 def alloc.vec.Vec.pop
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → Result ((Option T) × (alloc.vec.Vec T)) :=
   fun v => Std.Result.ok (v.val.getLast?, .from (v.val.take (v.val.length - 1)) (by have := v.property; simp; omega))
 
@@ -1208,7 +1208,7 @@ def alloc.vec.Vec.pop
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::append"]
 def alloc.vec.Vec.append
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → alloc.vec.Vec T → Result ((alloc.vec.Vec T) ×
     (alloc.vec.Vec T)) :=
   fun v w =>
@@ -1222,7 +1222,7 @@ def alloc.vec.Vec.append
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::clear"]
 def alloc.vec.Vec.clear
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (alloc.vec.Vec T) :=
+  {T : Type _} (_ : Type _) : alloc.vec.Vec T → Result (alloc.vec.Vec T) :=
   fun _ => Std.Result.ok (.new T)
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::is_empty]:
@@ -1231,7 +1231,7 @@ def alloc.vec.Vec.clear
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::is_empty"]
 def alloc.vec.Vec.is_empty
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result Bool :=
+  {T : Type _} (_ : Type _) : alloc.vec.Vec T → Result Bool :=
   fun v => Std.Result.ok v.val.isEmpty
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::split_off]:
@@ -1240,7 +1240,7 @@ def alloc.vec.Vec.is_empty
     Visibility: public -/
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::split_off"]
 def alloc.vec.Vec.split_off
-  {T : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone A) :
+  {T : Type _} {A : Type _} (_ : core.clone.Clone A) :
   alloc.vec.Vec T → Std.Usize → Result ((alloc.vec.Vec T) × (alloc.vec.Vec T)) :=
   fun v n =>
   if n.val ≤ v.val.length then
@@ -1265,7 +1265,7 @@ def alloc.vec.Vec.Insts.CoreDefaultDefault.default
 @[rust_fun
   "alloc::vec::partial_eq::{core::cmp::PartialEq<alloc::vec::Vec<@T>, &'0 [@U]>}::ne"]
 def alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne
-  {T : Type _} {U : Type _} (A : Type _) (corecmpPartialEqInst :
+  {T : Type _} {U : Type _} (_ : Type _) (corecmpPartialEqInst :
   core.cmp.PartialEq T U) :
   alloc.vec.Vec T → Slice U → Result Bool :=
   fun v s => do
@@ -1279,7 +1279,7 @@ def alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne
 @[rust_fun
   "alloc::vec::{core::iter::traits::collect::IntoIterator<&'a alloc::vec::Vec<@T>, &'a @T, core::slice::iter::Iter<'a, @T>>}::into_iter"]
 def SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (core.slice.iter.Iter T) :=
+  {T : Type _} (_ : Type _) : alloc.vec.Vec T → Result (core.slice.iter.Iter T) :=
   fun v => core.slice.Slice.iter v.slice
 
 /-- [alloc::vec::{impl core::iter::traits::collect::IntoIterator::<&_ mut _, &_ mut _, core::slice::iter::IterMut<_, _>><'a, 'a, 'a, T, T> for alloc::vec::Vec<T>}::into_iter]:
@@ -1289,7 +1289,7 @@ def SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
 @[rust_fun
   "alloc::vec::{core::iter::traits::collect::IntoIterator<&'a mut alloc::vec::Vec<@T>, &'a mut @T, core::slice::iter::IterMut<'a, @T>>}::into_iter"]
 def MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → Result ((core.slice.iter.IterMut T) ×
     (core.slice.iter.IterMut T → alloc.vec.Vec T)) :=
   fun v => do
@@ -1366,9 +1366,9 @@ def core.iter.traits.iterator.Iterator.all.default
     Visibility: public -/
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::filter"]
 def core.iter.traits.iterator.Iterator.filter.default
-  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (IteratorInst :
+  {Self : Type _} {P : Type _} {Clause0_Item : Type _} (_ :
   core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  (_ : core.ops.function.FnMut P
   Clause0_Item Bool) :
   Self → P → Result (core.iter.adapters.filter.Filter Self P) :=
   fun self predicate => Std.Result.ok ⟨self, predicate⟩
@@ -1380,8 +1380,8 @@ def core.iter.traits.iterator.Iterator.filter.default
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::map"]
 def core.iter.traits.iterator.Iterator.map.default
   {Self : Type _} {B : Type _} {F : Type _} {Clause0_Item : Type _}
-  (IteratorInst : core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  (_ : core.iter.traits.iterator.Iterator Self Clause0_Item)
+  (_ : core.ops.function.FnMut F
   Clause0_Item B) :
   Self → F → Result (core.iter.adapters.map.Map Self F) :=
   fun self f => Std.Result.ok ⟨self, f⟩
@@ -1393,7 +1393,7 @@ def core.iter.traits.iterator.Iterator.map.default
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::chain"]
 def core.iter.traits.iterator.Iterator.chain.default
   {Self : Type _} {U : Type _} {Clause0_Item : Type _} {Clause1_IntoIter :
-  Type _} (IteratorInst : core.iter.traits.iterator.Iterator Self Clause0_Item)
+  Type _} (_ : core.iter.traits.iterator.Iterator Self Clause0_Item)
   (collectIntoIteratorInst : core.iter.traits.collect.IntoIterator U
   Clause0_Item Clause1_IntoIter) :
   Self → U → Result (core.iter.adapters.chain.Chain Self Clause1_IntoIter) :=
@@ -1435,7 +1435,7 @@ def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.chain
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::map"]
 def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
   {T : Type _} {B : Type _} {F : Type _} {N : Std.Usize}
-  (opsfunctionFnMutFTupleTBInst : core.ops.function.FnMut F T B) :
+  (_ : core.ops.function.FnMut F T B) :
   core.array.iter.IntoIter T N → F → Result (core.iter.adapters.map.Map
     (core.array.iter.IntoIter T N) F) :=
   fun self f => Std.Result.ok ⟨self, f⟩
@@ -1447,7 +1447,7 @@ def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
   "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::filter"]
 def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.filter
   {T : Type _} {P : Type _} {N : Std.Usize}
-  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P T Bool) :
+  (_ : core.ops.function.FnMut P T Bool) :
   core.array.iter.IntoIter T N → P → Result (core.iter.adapters.filter.Filter
     (core.array.iter.IntoIter T N) P) :=
   fun self predicate => Std.Result.ok ⟨self, predicate⟩
@@ -1600,9 +1600,9 @@ def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::chain"]
 def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {U : Type _}
-  {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
+  {Clause0_IntoIter : Type _} (_ :
   core.iter.traits.iterator.Iterator A Clause0_Item)
-  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
+  (_ : core.iter.traits.iterator.Iterator B
   Clause0_Item) (traitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
   core.iter.adapters.chain.Chain A B → U → Result
@@ -1619,10 +1619,10 @@ def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::map"]
 def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {B1 : Type _} {F : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
-  Clause0_Item) (traitsiteratorIteratorInst1 :
+  (_ : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (_ :
   core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  (_ : core.ops.function.FnMut F
   Clause0_Item B1) :
   core.iter.adapters.chain.Chain A B → F → Result (core.iter.adapters.map.Map
     (core.iter.adapters.chain.Chain A B) F) :=
@@ -1636,10 +1636,10 @@ def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map
 def
   core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.filter
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {P : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
-  Clause0_Item) (traitsiteratorIteratorInst1 :
+  (_ : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (_ :
   core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  (_ : core.ops.function.FnMut P
   Clause0_Item Bool) :
   core.iter.adapters.chain.Chain A B → P → Result
     (core.iter.adapters.filter.Filter (core.iter.adapters.chain.Chain A B) P) :=
@@ -1732,9 +1732,9 @@ def
 def
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.chain
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {U : Type _}
-  {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
+  {Clause0_IntoIter : Type _} (_ :
   core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  (_ : core.ops.function.FnMut P
   Clause0_Item Bool) (traitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
   core.iter.adapters.filter.Filter I P → U → Result
@@ -1751,10 +1751,10 @@ def
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::map"]
 def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
-  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  (_ : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (_ :
   core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  (_ : core.ops.function.FnMut F
   Clause0_Item B) :
   core.iter.adapters.filter.Filter I P → F → Result (core.iter.adapters.map.Map
     (core.iter.adapters.filter.Filter I P) F) :=
@@ -1768,10 +1768,10 @@ def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
 def
   core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
-  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  (_ : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (_ :
   core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
+  (_ : core.ops.function.FnMut
   P1 Clause0_Item Bool) :
   core.iter.adapters.filter.Filter I P → P1 → Result
     (core.iter.adapters.filter.Filter (core.iter.adapters.filter.Filter I P)
@@ -1880,9 +1880,9 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::chain"]
 def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {U : Type _}
-  {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
+  {Clause0_IntoIter : Type _} (_ :
   core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  (_ : core.ops.function.FnMut F
   Clause0_Item B) (traitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U B Clause0_IntoIter) :
   core.iter.adapters.map.Map I F → U → Result (core.iter.adapters.chain.Chain
@@ -1898,10 +1898,10 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::map"]
 def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {B1 : Type _}
-  {F1 : Type _} (traitsiteratorIteratorInst :
+  {F1 : Type _} (_ :
   core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
-  Clause0_Item B) (opsfunctionFnMutFTupleBBInst : core.ops.function.FnMut F1 B
+  (_ : core.ops.function.FnMut F
+  Clause0_Item B) (_ : core.ops.function.FnMut F1 B
   B1) :
   core.iter.adapters.map.Map I F → F1 → Result (core.iter.adapters.map.Map
     (core.iter.adapters.map.Map I F) F1) :=
@@ -1914,10 +1914,10 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::filter"]
 def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.filter
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
-  Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
+  (_ : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (_ :
   core.ops.function.FnMut F Clause0_Item B)
-  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P B Bool) :
+  (_ : core.ops.function.FnMut P B Bool) :
   core.iter.adapters.map.Map I F → P → Result (core.iter.adapters.filter.Filter
     (core.iter.adapters.map.Map I F) P) :=
   fun self predicate => Std.Result.ok ⟨self, predicate⟩
@@ -2003,9 +2003,9 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::chain"]
 def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.chain
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {U
-  : Type _} {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
+  : Type _} {Clause0_IntoIter : Type _} (_ :
   core.iter.traits.iterator.Iterator A Clause0_Item)
-  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
+  (_ : core.iter.traits.iterator.Iterator B
   Clause1_Item) (traitscollectIntoIteratorUPairClause0_IntoIterInst :
   core.iter.traits.collect.IntoIterator U (Clause0_Item × Clause1_Item)
   Clause0_IntoIter) :
@@ -2022,10 +2022,10 @@ def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.chain
   "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::map"]
 def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {B1
-  : Type _} {F : Type _} (traitsiteratorIteratorInst :
+  : Type _} {F : Type _} (_ :
   core.iter.traits.iterator.Iterator A Clause0_Item)
-  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
-  Clause1_Item) (opsfunctionFnMutFTuplePairBInst : core.ops.function.FnMut F
+  (_ : core.iter.traits.iterator.Iterator B
+  Clause1_Item) (_ : core.ops.function.FnMut F
   (Clause0_Item × Clause1_Item) B1) :
   core.iter.adapters.zip.Zip A B → F → Result (core.iter.adapters.map.Map
     (core.iter.adapters.zip.Zip A B) F) :=
@@ -2039,10 +2039,10 @@ def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map
 def
   core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.filter
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P
-  : Type _} (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
-  Clause0_Item) (traitsiteratorIteratorInst1 :
+  : Type _} (_ : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (_ :
   core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P
+  (_ : core.ops.function.FnMut P
   (Clause0_Item × Clause1_Item) Bool) :
   core.iter.adapters.zip.Zip A B → P → Result (core.iter.adapters.filter.Filter
     (core.iter.adapters.zip.Zip A B) P) :=
@@ -2160,7 +2160,7 @@ def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.chain
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::map"]
 def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.map
   {T : Type _} {A : Type _} {B : Type _} {F : Type _}
-  (coreopsfunctionFnMutFTupleTBInst : core.ops.function.FnMut F T B) :
+  (_ : core.ops.function.FnMut F T B) :
   alloc.vec.drain.Drain T A → F → Result (core.iter.adapters.map.Map
     (alloc.vec.drain.Drain T A) F) :=
   fun self f => Std.Result.ok ⟨self, f⟩
@@ -2172,7 +2172,7 @@ def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.map
   "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::filter"]
 def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.filter
   {T : Type _} {A : Type _} {P : Type _}
-  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T
+  (_ : core.ops.function.FnMut P T
   Bool) :
   alloc.vec.drain.Drain T A → P → Result (core.iter.adapters.filter.Filter
     (alloc.vec.drain.Drain T A) P) :=
@@ -2251,7 +2251,7 @@ def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.chain
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::map]:
     Source: 'src/json.rs', lines 358:0-371:1 -/
 def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.map
-  {B : Type _} {F : Type _} (coreopsfunctionFnMutFTupleValueBInst :
+  {B : Type _} {F : Type _} (_ :
   core.ops.function.FnMut F json.Value B) :
   json.Elements → F → Result (core.iter.adapters.map.Map json.Elements F) :=
   fun self f => Std.Result.ok ⟨self, f⟩
@@ -2259,7 +2259,7 @@ def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.map
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::filter]:
     Source: 'src/json.rs', lines 358:0-371:1 -/
 def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.filter
-  {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst :
+  {P : Type _} (_ :
   core.ops.function.FnMut P json.Value Bool) :
   json.Elements → P → Result (core.iter.adapters.filter.Filter json.Elements P) :=
   fun self predicate => Std.Result.ok ⟨self, predicate⟩
@@ -2375,7 +2375,7 @@ def Shared0Slice.Insts.CoreCmpPartialEqArray.ne
 @[rust_fun
   "alloc::vec::{core::iter::traits::collect::Extend<alloc::vec::Vec<@T>, @T>}::extend"]
 def alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend
-  {T : Type _} (A : Type _) {I : Type _} {Clause0_IntoIter : Type _}
+  {T : Type _} (_ : Type _) {I : Type _} {Clause0_IntoIter : Type _}
   (coreitertraitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator I T Clause0_IntoIter) :
   alloc.vec.Vec T → I → Result (alloc.vec.Vec T) :=
@@ -2390,8 +2390,8 @@ def alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend
 @[rust_fun
   "alloc::vec::{core::iter::traits::collect::Extend<alloc::vec::Vec<@T>, &'a @T>}::extend"]
 def alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend
-  {T : Type _} (A : Type _) {I : Type _} {Clause1_IntoIter : Type _}
-  (coremarkerCopyInst : core.marker.Copy T)
+  {T : Type _} (_ : Type _) {I : Type _} {Clause1_IntoIter : Type _}
+  (_ : core.marker.Copy T)
   (coreitertraitscollectIntoIteratorISharedATClause1_IntoIterInst :
   core.iter.traits.collect.IntoIterator I T Clause1_IntoIter) :
   alloc.vec.Vec T → I → Result (alloc.vec.Vec T) :=
