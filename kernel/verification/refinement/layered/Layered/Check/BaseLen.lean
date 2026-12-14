@@ -102,25 +102,17 @@ private theorem push_binary_inline_base_len {s : scope_backend.Storage} {kind : 
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
     r.2.base_len = s.base_len := by
-  unfold scope_backend.Storage.push_binary_inline at h
-  wind_using h [record_free_bound_base_len]
-  all_goals base_len_close h
+  exact (push_binary_inline_growth h).baseLen
 
--- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem try_push_inline_base_len {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : r.2.base_len = s.base_len := by
-  unfold scope_backend.Storage.try_push_inline at h
-  wind_using h [record_free_bound_base_len, push_binary_inline_base_len]
-  all_goals base_len_close h
+  exact (try_push_inline_growth h).baseLen
 
--- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem pack_and_push_base_len {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : r.2.base_len = s.base_len := by
-  unfold scope_backend.Storage.pack_and_push at h
-  wind_using h [record_free_bound_base_len, pack_and_push_loop_base_len']
-  all_goals base_len_close h
+  exact (pack_and_push_growth h).baseLen
 
 private theorem push_node_slow_base_len {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option U32 × scope_backend.Storage}
@@ -129,14 +121,11 @@ private theorem push_node_slow_base_len {s : scope_backend.Storage} {node : expr
   wind_using h [pack_and_push_base_len]
   all_goals first | exact pack_and_push_base_len h | base_len_close h
 
--- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem storage_node_base_len {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
     s'.base_len = s.base_len := by
-  unfold scope_backend.Storage.node at h
-  wind_using h [try_push_inline_base_len, push_node_slow_base_len]
-  all_goals first | exact storage_free_variable_base_len h | base_len_close h
+  exact (storage_node_growth h).baseLen
 
 private theorem construct_base_len {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {levels : verified_arena.Arena level_ast.Univ} {o : Option U32}
@@ -192,15 +181,12 @@ private theorem intern_bound_loop0_base_len (s : scope_backend.Storage) (i : U32
   wind_using h [push_node_slow_base_len, bound_candidates_base_len']
   all_goals first | exact ih _ _ h | base_len_close h
 
--- The binary interner unfolds both packed and inline node writes.
 private theorem intern_binary_loop0_base_len (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :
     ∀ next out, scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
       Result.ok out → (stepStore out).base_len = s.base_len := by
-  partial_induct scope_backend.Storage.intern_binary_loop0
-  intro loop ih next out h
-  wind_using h [push_binary_inline_base_len, push_node_slow_base_len, binary_candidates_base_len']
-  all_goals first | exact ih _ _ h | base_len_close h
+  intro next out h
+  exact (intern_binary_loop0_growth' h).baseLen
 
 private theorem intern_binary_loop0_base_len' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool} {next}
@@ -263,7 +249,7 @@ private theorem scope_shift_base_len (amount : U32) :
   partial_induct verified_scope_engine.shift
   intro go ih s e cutoff out h
   wind_using h [store_intern_base_len]
-  all_goals steps_with (ih _ _ _ _)
+  all_goals rec_steps go (ih _ _ _ _)
   all_goals base_len_close h
 
 private theorem scope_shift_base_len' {s : scope_backend.Storage} {e cutoff amount : U32}
@@ -280,7 +266,7 @@ private theorem scope_block_base_len :
   partial_induct verified_scope_engine.block
   intro go ih s e d out h
   wind_using h [scope_shift_base_len', store_intern_base_len, save_block_base_len]
-  all_goals steps_with (ih _ _ _ _)
+  all_goals rec_steps go (ih _ _ _ _)
   all_goals base_len_close h
 
 -- Single substitution unfolds each node shape and its memo updates.
@@ -291,7 +277,7 @@ private theorem scope_subst_base_len (v : U32) :
   partial_induct verified_scope_engine.subst
   intro go ih s e d out h
   wind_using h [scope_shift_base_len', store_intern_base_len, save_subst_base_len]
-  all_goals steps_with (ih _ _ _ _)
+  all_goals rec_steps go (ih _ _ _ _)
   all_goals base_len_close h
 
 private theorem scope_single_base_len {s s' : scope_backend.Storage} {e v d : U32}
@@ -388,7 +374,7 @@ private theorem instantiate_go_base_len (ps us : Slice U32) :
   partial_induct term.Terms.instantiate_levels.go
   intro go ih t e cache out h
   unwind h using [subst_level_base_len', subst_levels_base_len, terms_node_base_len]
-  all_goals steps_with (ih _ _ _ _)
+  all_goals rec_steps go (ih _ _ _ _)
   all_goals base_len_close h
 
 private theorem instantiate_go_base_len' {t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstMap}
@@ -443,11 +429,8 @@ private theorem close_atom_base_len (target : U32) :
       verified_scope_engine.close_atom
         scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res →
       res.2.base_len = s.base_len := by
-  partial_induct verified_scope_engine.close_atom
-  intro go ih s e depth res h
-  unwind h using [store_intern_base_len, save_abstract_base_len]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals base_len_close h
+  intro s e depth res h
+  exact (close_atom_growth' h).baseLen
 
 private theorem close_atom_base_len' {s : scope_backend.Storage} {e target depth : U32}
     {res : Option U32 × scope_backend.Storage}

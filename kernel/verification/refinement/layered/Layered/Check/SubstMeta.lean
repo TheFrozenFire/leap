@@ -12,11 +12,6 @@ namespace Layered.Check
 
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
-theorem StorageGrowth.trans {a b c : scope_backend.Storage} (h : StorageGrowth a b) (k : StorageGrowth b c) :
-    StorageGrowth a c :=
-  ⟨h.packed.trans k.packed, h.extra.trans k.extra, h.level_args.trans k.level_args,
-    h.wide_masks.trans k.wide_masks, h.nats.trans k.nats, h.strs.trans k.strs, k.freeBounds.trans h.freeBounds⟩
-
 private def growthStoreContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm) :
     ScopeStoreContract SI :=
   let C := storeContract L args

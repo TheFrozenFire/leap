@@ -144,6 +144,11 @@ structure StorageGrowth (s t : scope_backend.Storage) : Prop where
   strs : ArenaGrowth s.strs t.strs
   freeBounds : t.free_bounds = s.free_bounds
 
+theorem StorageGrowth.trans {a b c : scope_backend.Storage} (h : StorageGrowth a b) (k : StorageGrowth b c) :
+    StorageGrowth a c :=
+  ⟨h.packed.trans k.packed, h.extra.trans k.extra, h.level_args.trans k.level_args,
+    h.wide_masks.trans k.wide_masks, h.nats.trans k.nats, h.strs.trans k.strs, k.freeBounds.trans h.freeBounds⟩
+
 /-- The worker may append to the tails of its term and level arenas. -/
 structure TermArenaGrowth (a b : term.Terms) : Prop where
   scope : StorageGrowth a.scope b.scope
@@ -154,10 +159,7 @@ theorem TermArenaGrowth.refl (a : term.Terms) : TermArenaGrowth a a :=
 
 theorem TermArenaGrowth.trans {a b c : term.Terms} (h : TermArenaGrowth a b) (k : TermArenaGrowth b c) :
     TermArenaGrowth a c :=
-  ⟨⟨h.scope.packed.trans k.scope.packed, h.scope.extra.trans k.scope.extra,
-    h.scope.level_args.trans k.scope.level_args, h.scope.wide_masks.trans k.scope.wide_masks,
-    h.scope.nats.trans k.scope.nats, h.scope.strs.trans k.scope.strs,
-    k.scope.freeBounds.trans h.scope.freeBounds⟩, h.levels.trans k.levels⟩
+  ⟨h.scope.trans k.scope, h.levels.trans k.levels⟩
 
 theorem term_level_arena_growth {a b : term.Terms} {node i}
     (call : term.Terms.level a node = Result.ok (i, b)) : TermArenaGrowth a b := by
@@ -256,11 +258,12 @@ theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : 
         List.getElem?_eq_none (show a.tail.val.length ≤ _ by simp at hlenB; omega)]
       exact id
 
-private structure GrowthBL (s t : scope_backend.Storage) : Prop where
+/-- Growth of the scope storage that also keeps its base length. -/
+structure GrowthBL (s t : scope_backend.Storage) : Prop where
   growth : StorageGrowth s t
   baseLen : t.base_len = s.base_len
 
-private theorem GrowthBL.refl (s : scope_backend.Storage) : GrowthBL s s :=
+theorem GrowthBL.refl (s : scope_backend.Storage) : GrowthBL s s :=
   ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩, rfl⟩
 
 private theorem record_free_bound_base_len {s s' : scope_backend.Storage} {index free : U32}
@@ -378,12 +381,9 @@ private partial def storageFieldChain (field : Name) (fuel : Nat) : TacticM Unit
     catch _ => saved.restore
   throwError "storage_field_chain: no chain"
 
-private theorem GrowthBL.trans {a b c : scope_backend.Storage} (h : GrowthBL a b) (k : GrowthBL b c) :
+theorem GrowthBL.trans {a b c : scope_backend.Storage} (h : GrowthBL a b) (k : GrowthBL b c) :
     GrowthBL a c :=
-  ⟨⟨h.growth.packed.trans k.growth.packed, h.growth.extra.trans k.growth.extra,
-    h.growth.level_args.trans k.growth.level_args, h.growth.wide_masks.trans k.growth.wide_masks,
-    h.growth.nats.trans k.growth.nats, h.growth.strs.trans k.growth.strs,
-    k.growth.freeBounds.trans h.growth.freeBounds⟩, k.baseLen.trans h.baseLen⟩
+  ⟨h.growth.trans k.growth, k.baseLen.trans h.baseLen⟩
 
 open Lean Elab Tactic Meta in
 /-- Close `C X Y` for a transitive growth relation `C` by reflexivity or by chaining backward from `Y`
@@ -415,11 +415,11 @@ private partial def growthChain (cls : Name) (refl trans : Term) (fuel : Nat) : 
   throwError "growth_chain: no chain"
 
 /-- Chain the `GrowthBL` facts recorded in the context from `X` to `Y`. -/
-elab "growth_chain" : tactic => do
+local elab "growth_chain" : tactic => do
   growthChain ``GrowthBL (← `(GrowthBL.refl)) (← `(GrowthBL.trans)) 12
 
 /-- Chain the `TermArenaGrowth` facts recorded in the context from `X` to `Y`. -/
-elab "term_growth_chain" : tactic => do
+local elab "term_growth_chain" : tactic => do
   growthChain ``TermArenaGrowth (← `(TermArenaGrowth.refl)) (← `(TermArenaGrowth.trans)) 12
 
 /-- Chain the arena growth facts recorded in the context from `X` to `Y`. -/
@@ -442,7 +442,7 @@ elab "rec_steps " g:ident f:term : tactic => withMainContext do
     evalTactic (← `(tactic| have := $f $hv))
 
 /-- Close `GrowthBL s r` by one chain of recorded `GrowthBL` facts, or field by field. -/
-macro "growth_finish" : tactic => `(tactic| first
+local macro "growth_finish" : tactic => `(tactic| first
   | growth_chain
   | (refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> first | arena_chain | base_len_chain | free_bounds_chain))
 
@@ -526,7 +526,7 @@ private theorem binCommit_growth {s : scope_backend.Storage} {kind : scope_backe
   wind_using h [arena_push_growth, record_free_bound_growth]
   all_goals growth_close h
 
-private theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
     GrowthBL s r.2 := by
@@ -601,7 +601,7 @@ private theorem tryCommit_growth {s : scope_backend.Storage} {pn : scope_backend
   wind_using h [arena_push_growth]
   all_goals growth_close h
 
-private theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : GrowthBL s r.2 := by
   rw [try_push_inline_split] at h
@@ -686,7 +686,7 @@ private theorem packPush_growth {s : scope_backend.Storage} {mt : scope_backend.
   · cases Result.ok_injective h
     exact ⟨⟨g6, g1, g2, g5, g3, g4, rfl⟩, rfl⟩
 
-private theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_ast.Node}
+theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : GrowthBL s r.2 := by
   rw [pack_and_push_split] at h
@@ -744,7 +744,7 @@ private theorem storage_node_rest_growth {s s' : scope_backend.Storage} {nd : ex
     | exact storage_node_inline_growth h
     | (cases Result.ok_injective h; exact GrowthBL.refl _)
 
-private theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
     GrowthBL s s' := by
@@ -1021,7 +1021,7 @@ private theorem intern_binary_loop0_growth (s : scope_backend.Storage) (kind : s
     · cases Result.ok_injective h
       exact same ▸ GrowthBL.refl _
 
-private theorem intern_binary_loop0_growth' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem intern_binary_loop0_growth' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool} {next}
     {out}
     (h : scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
@@ -1102,7 +1102,7 @@ private theorem close_atom_growth (target : U32) :
   · cases Result.ok_injective h
     exact key
 
-private theorem close_atom_growth' {s : scope_backend.Storage} {e target depth : U32}
+theorem close_atom_growth' {s : scope_backend.Storage} {e target depth : U32}
     {res : Option U32 × scope_backend.Storage}
     (h : verified_scope_engine.close_atom
       scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res) :
