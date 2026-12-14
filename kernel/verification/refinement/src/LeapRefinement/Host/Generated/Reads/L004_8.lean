@@ -11,19 +11,11 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Terms.rewind_nodes
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Terms.same_structure
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Universes.level_eq
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Universes.subst_level
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.universe.Terms.level_le
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.verified_structural.head_arity
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.verified_structural.spine
-set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_8

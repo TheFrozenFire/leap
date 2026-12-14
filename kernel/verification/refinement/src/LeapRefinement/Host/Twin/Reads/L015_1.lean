@@ -14,33 +14,18 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_mutual_sites Twin Kernel.nbe.Engine.quote
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 0
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 1
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 2
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 3
-set_option maxRecDepth 100000 in
 derive_reads_mutual_finish Twin Kernel.nbe.Engine.quote
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_monotonic_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_string_literals
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_uninterpreted_expr
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst_many
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L015_1
