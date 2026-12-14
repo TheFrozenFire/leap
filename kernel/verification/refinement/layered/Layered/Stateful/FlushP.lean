@@ -6697,7 +6697,7 @@ private theorem ActiveBatch.of_dispatch_init
     terms_freeze_phys_frame hp.terms hp.termNames hFreeze
   have hBack := terms_freeze_backing hFreeze
   have hMapKeep : Layered.Session.MapKeep s₀.t tFrozen :=
-    Layered.Session.terms_freeze_map_flat arcGetMutLaw hFreeze
+    Layered.Session.terms_freeze_map_flat hFreeze
   have hFrozenLen : termLen tFrozen.scope = termLen s₀.t.scope := by
     change arenaLen tFrozen.scope.packed = arenaLen s₀.t.scope.packed
     rw [← arenaVals_length htPhys.store.terms.store.packed,
@@ -6733,8 +6733,8 @@ private theorem ActiveBatch.of_dispatch_init
   have hinj := Result.ok_injective hSnap10
   simp only [Prod.mk.injEq] at hinj
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hinj
-  obtain ⟨hAnWF, _, hAnCell⟩ := Layered.Check.arena_freeze_wf arcGetMutLaw hp.keys.tables.1 han
-  obtain ⟨hAkWF, _, hAkCell⟩ := Layered.Check.arena_freeze_wf arcGetMutLaw hp.keys.tables.2.1 hak
+  obtain ⟨hAnWF, _, hAnCell⟩ := Layered.Check.arena_freeze_wf hp.keys.tables.1 han
+  obtain ⟨hAkWF, _, hAkCell⟩ := Layered.Check.arena_freeze_wf hp.keys.tables.2.1 hak
   have hAnVals : arenaVals an = arenaVals s₀.env.names :=
     Layered.Check.arenaVals_eq_of_cells hp.keys.tables.1 hAnWF (fun i => congrFun hAnCell i)
   have hAkVals : arenaVals ak = arenaVals s₀.env.name_keys :=
@@ -7261,8 +7261,8 @@ private theorem dispatch_loop1_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, hcPhys, hcNames, hcFork, hcHints⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, hPoolPhys, hPoolEntry⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           have hAct2 : ActiveBatch s₀ k g batch midS disp1.val.length := by
             have hlen : disp1.val.length = disp.val.length + 1 := by
               rw [dispatch_vec_push_val hPush]; simp
@@ -7302,8 +7302,8 @@ private theorem dispatch_loop1_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, _, _, _, _⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, _, _⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           subst hMidEq
           have hAct2 : ActiveBatch s₀ k g batch { cur with t := owner, stores := rem } (disp.val.length + 1) :=
             hAct1.withPool hRemPool
@@ -7395,8 +7395,8 @@ private theorem dispatch_loop3_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, hcPhys, hcNames, hcFork, hcHints⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, hPoolPhys, hPoolEntry⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           have hAct2 : ActiveBatch s₀ k g batch midS disp1.val.length := by
             have hlen : disp1.val.length = disp.val.length + 1 := by
               rw [dispatch_vec_push_val hPush]; simp
@@ -7436,8 +7436,8 @@ private theorem dispatch_loop3_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, _, _, _, _⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, _, _⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           subst hMidEq
           have hAct2 : ActiveBatch s₀ k g batch { cur with t := owner, stores := rem } (disp.val.length + 1) :=
             hAct1.withPool hRemPool
@@ -9089,7 +9089,7 @@ theorem query_loop_simP
     rw [h1]
   -- Derive physical, Inv, OuterOK, EvalTransferWF on ck1
   obtain ⟨G0, storeInv0⟩ := hstate.inv
-  have hnat0 := hstate.nat authorizedNatReserved ck1₀.en hkn
+  have hnat0 := hstate.nat hkn
   obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, -, -, -, -⟩ :=
     query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat0 storeInv0
   have hinv1 : Inv (engineWorld ck1.en) G' Δ ck1.en := by
