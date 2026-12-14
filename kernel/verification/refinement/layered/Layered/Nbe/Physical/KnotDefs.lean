@@ -226,9 +226,9 @@ def Post.Engine_type_level (W : World) (x : In Engine.type_level.index) (w : Out
 def Post.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail_call_once (W : World) (x : In Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index) (w : Out Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index) : Prop :=
   TypeLevelClosureSpec W (fun a1 a2 => point x w (show In Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index from (a1, a2)))
 
-/-- `type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once` satisfies `TypeLevelInnerClosureSpec` at one call. -/
-def Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (W : World) (x : In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) (w : Out Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) : Prop :=
-  TypeLevelInnerClosureSpec W (fun a1 a2 => point x w (show In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2)))
+/-- `type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once` satisfies `TypeLevelInnerClosureSpec` at one call. -/
+def Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (W : World) (x : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) (w : Out Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) : Prop :=
+  TypeLevelInnerClosureSpec W (fun a1 a2 => point x w (show In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2)))
 
 /-- `value_sort_level` satisfies `ValueSortLevelSpec` at one call. -/
 def Post.Engine_value_sort_level (W : World) (x : In Engine.value_sort_level.index) (w : Out Engine.value_sort_level.index) : Prop :=
@@ -262,9 +262,9 @@ def Post.Engine_checked_type_closure_closure_2_Insts_CoreOpsFunctionFnOncePairMu
 def Post.Engine_checked_type_closure_closure_1_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail_call_once (W : World) (x : In Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index) (w : Out Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index) : Prop :=
   CheckedTypeClosure1Spec W (fun a1 a2 => point x w (show In Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index from (a1, a2)))
 
-/-- `checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once` satisfies `UnderInferFullClosureSpec` at one call. -/
-def Post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once (W : World) (x : In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) (w : Out Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) : Prop :=
-  UnderInferFullClosureSpec W (fun a1 a2 => point x w (show In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2)))
+/-- `checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once` satisfies `UnderInferFullClosureSpec` at one call. -/
+def Post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once (W : World) (x : In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) (w : Out Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) : Prop :=
+  UnderInferFullClosureSpec W (fun a1 a2 => point x w (show In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2)))
 
 /-- `pi_domain` satisfies `PiDomainSpec` at one call. -/
 def Post.Engine_pi_domain (W : World) (x : In Engine.pi_domain.index) (w : Out Engine.pi_domain.index) : Prop :=
@@ -338,9 +338,9 @@ def Post.Engine_is_prop_type (W : World) (x : In Engine.is_prop_type.index) (w :
 def Post.Engine_is_prop_type_closure_Insts_CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail_call_once (W : World) (x : In Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index) (w : Out Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index) : Prop :=
   IsPropTypeClosureSpec W (fun a1 a2 => point x w (show In Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index from (a1, a2)))
 
-/-- `is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once` satisfies `IsPropTypeInnerClosureSpec` at one call. -/
-def Post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once (W : World) (x : In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) (w : Out Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) : Prop :=
-  IsPropTypeInnerClosureSpec W (fun a1 a2 => point x w (show In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2)))
+/-- `is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once` satisfies `IsPropTypeInnerClosureSpec` at one call. -/
+def Post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once (W : World) (x : In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) (w : Out Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) : Prop :=
+  IsPropTypeInnerClosureSpec W (fun a1 a2 => point x w (show In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2)))
 
 /-- `static_proof` satisfies `StaticProofSpec` at one call. -/
 def Post.Engine_static_proof (W : World) (x : In Engine.static_proof.index) (w : Out Engine.static_proof.index) : Prop :=
@@ -1724,10 +1724,10 @@ theorem of_post.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3En
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
-theorem post_of.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {F : In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index → Core pureSignature (Out Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index)}
-    {q mid : Cursor pureSignature} {x : In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index} {w : Out Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index}
-    (hS : TypeLevelInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W x w := by
-  unfold Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once TypeLevelInnerClosureSpec at *
+theorem post_of.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {F : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index → Core pureSignature (Out Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index} {w : Out Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index}
+    (hS : TypeLevelInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W x w := by
+  unfold Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once TypeLevelInnerClosureSpec at *
   intros
   rename_i hp
   obtain ⟨hx, hw⟩ := point_ok hp
@@ -1735,15 +1735,15 @@ theorem post_of.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePai
   apply hS <;> (try exact atCursor_of hF)
   all_goals assumption
 
-theorem of_post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {F : In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index → Core pureSignature (Out Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index)}
+theorem of_post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {F : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index → Core pureSignature (Out Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x w) : TypeLevelInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x w) : TypeLevelInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2))) := by
   unfold TypeLevelInnerClosureSpec
   intros
   rename_i hfn
   obtain ⟨mid, hF⟩ := of_atCursor hfn
-  have hP : Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W _ _ := h _ _ _ hF
-  unfold Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once TypeLevelInnerClosureSpec at hP
+  have hP : Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W _ _ := h _ _ _ hF
+  unfold Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once TypeLevelInnerClosureSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
@@ -1931,10 +1931,10 @@ theorem of_post.Engine_checked_type_closure_closure_1_Insts_CoreOpsFunctionFnOnc
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
-theorem post_of.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once {W : World} {F : In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index → Core pureSignature (Out Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index)}
-    {q mid : Cursor pureSignature} {x : In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index} {w : Out Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index}
-    (hS : UnderInferFullClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once W x w := by
-  unfold Post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once UnderInferFullClosureSpec at *
+theorem post_of.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once {W : World} {F : In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index → Core pureSignature (Out Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index} {w : Out Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index}
+    (hS : UnderInferFullClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once W x w := by
+  unfold Post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once UnderInferFullClosureSpec at *
   intros
   rename_i hp
   obtain ⟨hx, hw⟩ := point_ok hp
@@ -1942,15 +1942,15 @@ theorem post_of.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOnceP
   apply hS <;> (try exact atCursor_of hF)
   all_goals assumption
 
-theorem of_post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once {W : World} {F : In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index → Core pureSignature (Out Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index)}
+theorem of_post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once {W : World} {F : In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index → Core pureSignature (Out Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index x w) : UnderInferFullClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index x w) : UnderInferFullClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index from (a1, a2))) := by
   unfold UnderInferFullClosureSpec
   intros
   rename_i hfn
   obtain ⟨mid, hF⟩ := of_atCursor hfn
-  have hP : Post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once W _ _ := h _ _ _ hF
-  unfold Post.Engine_checked_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once UnderInferFullClosureSpec at hP
+  have hP : Post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once W _ _ := h _ _ _ hF
+  unfold Post.Engine_checked_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut4EngineVResultVFail_call_once UnderInferFullClosureSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
@@ -2368,10 +2368,10 @@ theorem of_post.Engine_is_prop_type_closure_Insts_CoreOpsFunctionFnOnceTupleMut3
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
-theorem post_of.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once {W : World} {F : In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index → Core pureSignature (Out Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index)}
-    {q mid : Cursor pureSignature} {x : In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index} {w : Out Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index}
-    (hS : IsPropTypeInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once W x w := by
-  unfold Post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once IsPropTypeInnerClosureSpec at *
+theorem post_of.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once {W : World} {F : In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index → Core pureSignature (Out Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index} {w : Out Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index}
+    (hS : IsPropTypeInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once W x w := by
+  unfold Post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once IsPropTypeInnerClosureSpec at *
   intros
   rename_i hp
   obtain ⟨hx, hw⟩ := point_ok hp
@@ -2379,15 +2379,15 @@ theorem post_of.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOnceP
   apply hS <;> (try exact atCursor_of hF)
   all_goals assumption
 
-theorem of_post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once {W : World} {F : In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index → Core pureSignature (Out Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index)}
+theorem of_post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once {W : World} {F : In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index → Core pureSignature (Out Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x w) : IsPropTypeInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x w) : IsPropTypeInnerClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index from (a1, a2))) := by
   unfold IsPropTypeInnerClosureSpec
   intros
   rename_i hfn
   obtain ⟨mid, hF⟩ := of_atCursor hfn
-  have hP : Post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once W _ _ := h _ _ _ hF
-  unfold Post.Engine_is_prop_type_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once IsPropTypeInnerClosureSpec at hP
+  have hP : Post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once W _ _ := h _ _ _ hF
+  unfold Post.Engine_is_prop_type_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail_call_once IsPropTypeInnerClosureSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 

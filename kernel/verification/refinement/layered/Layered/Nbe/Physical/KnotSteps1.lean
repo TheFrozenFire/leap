@@ -940,7 +940,7 @@ theorem step.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3Engin
       (fun q hq => of_post.Engine_value_sort_level (fun x w mid h => (hcc Engine.value_sort_level.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_lam_domain (fun x w mid h => (hcc Engine.lam_domain.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_type_level (fun x w mid h => (hcc Engine.type_level.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (fun x w mid h => (hcc Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (fun x w mid h => (hcc Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x q w mid h).2 hq))
       (by intros; exact KnotSrc.universes_succ_src (by assumption) (by assumption) (by assumption))
       (by intros; exact KnotSrc.universes_imax_src (by assumption) (by assumption) (by assumption))
       q
@@ -948,23 +948,23 @@ theorem step.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3Engin
   change Post.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail_call_once W x w
   exact post_of.Engine_type_level_closure_Insts_CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail_call_once (F := fun arg => (members Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index arg).evalWith cc (members Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index arg).entry) hS run
 
-theorem step.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {o : Option InputId} (x : In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x) (members Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x) := by
+theorem step.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once {W : World} {o : Option InputId} (x : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x) (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
   have hS : TypeLevelInnerClosureSpec W (fun a1 a2 => atCursor
-      (fun arg => (members Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).evalWith cc (members Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).entry) q
-      (show In Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2))) :=
+      (fun arg => (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).evalWith cc (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).entry) q
+      (show In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index from (a1, a2))) :=
     Layered.Nbe.Physical.type_level_inner_closure_stepP
       hpre
       (fun q hq => of_post.Engine_instantiate (fun x w mid h => (hcc Engine.instantiate.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_type_level (fun x w mid h => (hcc Engine.type_level.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W x w
-  exact post_of.Engine_type_level_closure_closure_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (F := fun arg => (members Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).evalWith cc (members Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).entry) hS run
+  change Post.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once W x w
+  exact post_of.Engine_type_level_closure_closure'_Insts_CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail_call_once (F := fun arg => (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).evalWith cc (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index arg).entry) hS run
 
 theorem step.Engine_value_sort_level {W : World} {o : Option InputId} (x : In Engine.value_sort_level.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.value_sort_level.index x) (members Engine.value_sort_level.index x) := by
