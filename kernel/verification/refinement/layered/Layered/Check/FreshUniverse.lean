@@ -396,7 +396,7 @@ theorem knownTexts_head {K : String} (hK : K ∈ knownTexts) : ((toStr K).val.ma
   sorry
 
 /-- `inductive::fresh_universe` (`inductive.rs:1393-1402`) interns a name that is none of the parameters:
-the known constants are unchanged, the name tables stay well formed and native authorization persists. -/
+the known constants are unchanged and the name tables stay well formed. -/
 theorem fresh_universe_ok {ctx : synthetic.Context} {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
     (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :

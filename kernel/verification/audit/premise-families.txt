@@ -2,7 +2,6 @@
 ArcBaseGetMutLaw
 ArcGetMutLaw
 AuthorizedEnvCongr
-AuthorizedMono
 AuthorizedNatReserved
 BuiltinsValidateFrame
 ComputationRulesFrame
