@@ -2484,7 +2484,9 @@ theorem push_binary_inline_hints {sc s' : scope_backend.Storage}
     {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32} {o : Option (Option U32)}
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok (o, s')) : KeepsHints sc s' := by
   unfold scope_backend.Storage.push_binary_inline at h
-  unwind h
+  peel h as ⟨pa, hpa⟩
+  peel h as ⟨pb, hpb⟩
+  simp only [bind_ok, wide_bit_eq] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases st with
   | inl t =>
