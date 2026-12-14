@@ -135,8 +135,7 @@ theorem scope_find {scope : Slice (U32 × Usize)} {nm : U32} {p : U32 × Usize} 
       parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32UsizeBool
       it nm = Result.ok (some p, it')) : ∃ q ∈ scope.val, q.1 = nm := by
   have hq := find_some_spec (Q := fun q : U32 × Usize => q.1 = nm) (fun x b p' hc => by
-    simp only [parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32UsizeBool.call_mut,
-      lift, bind_ok] at hc
+    simp only [parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32UsizeBool.call_mut] at hc
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
     exact ⟨rfl, fun hb => by simpa using hb⟩) h
   have hrest : sliceRest it = scope.val := by

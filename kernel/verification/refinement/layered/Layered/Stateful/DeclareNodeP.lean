@@ -958,7 +958,7 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
             · simp only [different, ↓reduceIte] at finish ⊢
               cases Result.ok_injective finish
               exact ⟨rfl, pre⟩
-            · simp only [different, ↓reduceIte] at finish ⊢
+            · simp only [different] at finish ⊢
               cases Result.ok_injective finish
               exact ⟨rfl, pre⟩
           | App _ _ =>

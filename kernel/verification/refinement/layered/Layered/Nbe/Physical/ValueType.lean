@@ -220,7 +220,7 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
       obtain ⟨di, hdi, hdiP, hdiTy, _, _, _⟩ := hinv.world.decl vw n val hvw hrd'
       obtain ⟨sl, hsl, h⟩ := bind_lift_ok h
       by_cases hne : (alloc.vec.Vec.len val.params != Slice.len sl) = true
-      · rw [dif_pos hne] at h
+      · rw [dite_eq_left hne] at h
         obtain ⟨_, _, h⟩ := bind_lift_ok h
         obtain ⟨_, _, h⟩ := bind_lift_ok h
         obtain ⟨err, q3, herrT, h⟩ := bind_body_ok h
@@ -230,7 +230,7 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
         obtain ⟨⟨_, en2⟩, hf, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G, EnginePost.of_fail hinv hf, (by receipt)⟩
-      · rw [dif_neg hne] at h
+      · rw [dite_eq_right hne] at h
         have hlenVal : val.params.val.length = sl.val.length := by
           simpa [bne_iff_ne] using hne
         have ⟨sl0, hsl0, hfor0⟩ := hl
@@ -484,7 +484,7 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' v a r hinv hread hbel hallow h
   core_opaque dsimp only [Proof.Core.value_type.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  simp only [hvw, bind_ok] at h
+  simp only at h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv2
   cases v2 with

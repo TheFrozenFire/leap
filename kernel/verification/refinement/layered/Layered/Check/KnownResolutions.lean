@@ -120,10 +120,10 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
     have hv := u64_checked_add_expect hi1
     have hg := context_new_generation hc
     refine ⟨rfl, fun _ => knownResolutions_of_context_new hc, ?_, .inr ?_⟩
-    · show inp.generations.val ≤ i1.val
+    · change inp.generations.val ≤ i1.val
       have : (1#u64 : U64).val = 1 := rfl
       omega
-    · show inp.generations.val < c.generation.val
+    · change inp.generations.val < c.generation.val
       rw [hg]
       have : (1#u64 : U64).val = 1 := rfl
       omega

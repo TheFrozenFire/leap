@@ -46,7 +46,7 @@ theorem parse.views.ModuleViews.push_ready_loop_src
     rw [parse.views.ModuleViews.push_ready_loop]
     obtain ⟨sv0, mid1, hbr, hrun⟩ := MBody.evalWith_bind_ok hrun
     by_cases hc : (iv != 0#usize) = true
-    · rw [dif_pos hc] at hbr
+    · rw [dite_eq_left hc] at hbr
       obtain ⟨t1, ht1, hbr⟩ := bind_lift_ok hbr
       obtain ⟨par, hpar, hbr⟩ := bind_lift_ok hbr
       obtain ⟨pr, hpr, hbr⟩ := bind_lift_ok hbr
@@ -59,7 +59,7 @@ theorem parse.views.ModuleViews.push_ready_loop_src
       obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok hbr
       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid ▸ hqB
       by_cases hb1 : b1 = true
-      · rw [if_pos hb1] at hv
+      · rw [ite_eq_left hb1] at hv
         obtain ⟨i6, hi6, hv⟩ := bind_eq_ok hv
         obtain ⟨_, bk⟩ := i6
         have hsv : sv0 = Sum.inr (mv, bk pr, md, par) := (Result.ok_injective hv).symm
@@ -67,26 +67,26 @@ theorem parse.views.ModuleViews.push_ready_loop_src
         dsimp only at hrun ⊢
         have hcall1 : callCore () (mv, bk pr, md, par) mid1 = ok (w0, mid0) :=
           MBody.evalWith_call_ok hrun
-        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hpar, hpr, hnb', if_pos hb1,
+        simp only [bind_ok, ite_eq_left hc, ht1, hpar, hpr, hnb', ite_eq_left hb1,
           hi6] at ⊢
-        show Std.bind (ok (Sum.inr (mv, bk pr, md, par))) _ = ok w0
+        change Std.bind (ok (Sum.inr (mv, bk pr, md, par))) _ = ok w0
         rw [bind_ok]
-        show mv.push_ready_loop (bk pr) md par = ok w0
+        change mv.push_ready_loop (bk pr) md par = ok w0
         exact (hcall () _ _ _ _ hcall1).2 hb' hq1
-      · rw [if_neg hb1] at hv
+      · rw [ite_eq_right hb1] at hv
         have hsv : sv0 = Sum.inl () := (Result.ok_injective hv).symm
         subst sv0
         dsimp only at hrun ⊢
-        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hpar, hpr, hnb', if_neg hb1]
+        simp only [bind_ok, ite_eq_left hc, ht1, hpar, hpr, hnb', ite_eq_right hb1]
           at ⊢
         exact (MBody.evalWith_lift_ok hrun).1
-    · rw [dif_neg hc] at hbr
+    · rw [dite_eq_right hc] at hbr
       obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok hbr
       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid ▸ hq'
       have hsv : sv0 = Sum.inl () := (Result.ok_injective hv).symm
       subst sv0
       dsimp only at hrun ⊢
-      simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_neg hc] at ⊢
+      simp only [bind_ok, ite_eq_right hc] at ⊢
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
@@ -148,7 +148,7 @@ theorem parse.views.ModuleViews.release_dependents_loop_src
     dsimp only at hb' hrun ⊢
     rw [parse.views.ModuleViews.release_dependents_loop]
     by_cases hc : iv < dp.len
-    · rw [dif_pos hc] at hrun
+    · rw [dite_eq_left hc] at hrun
       obtain ⟨a1, h1, hrun⟩ := bind_lift_ok hrun
       obtain ⟨a2, h2, hrun⟩ := bind_lift_ok hrun
       obtain ⟨a3, h3, hrun⟩ := bind_lift_ok hrun
@@ -156,7 +156,7 @@ theorem parse.views.ModuleViews.release_dependents_loop_src
       obtain ⟨a5, h5, hrun⟩ := bind_lift_ok hrun
       obtain ⟨bp, midB, hbr, hrun⟩ := MBody.evalWith_bind_ok hrun
       by_cases hz : a5 = 0#usize
-      · rw [dif_pos hz] at hbr
+      · rw [dite_eq_left hz] at hbr
         have hpush : (Twin.Body.Kernel.parse.views.ModuleViews.push_ready mv rd a1).eval
             (Twin.Body.Kernel.parse.views.ModuleViews.push_ready mv rd a1).entry q0 = ok (bp, midB) :=
           MBody.evalWith_ofBody_ok hbr
@@ -168,11 +168,11 @@ theorem parse.views.ModuleViews.release_dependents_loop_src
         obtain ⟨a6, h6, hrun⟩ := bind_lift_ok hrun
         have hcall1 : callCore () (dp, mv, a4, bp, a6) midB = ok (w0, mid0) :=
           MBody.evalWith_call_ok hrun
-        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, h1, h2, h3, h4, h5, if_pos hz,
+        simp only [bind_ok, ite_eq_left hc, h1, h2, h3, h4, h5, ite_eq_left hz,
           hpush', h6] at ⊢
-        show parse.views.ModuleViews.release_dependents_loop dp mv a4 bp a6 = ok w0
+        change parse.views.ModuleViews.release_dependents_loop dp mv a4 bp a6 = ok w0
         exact (hcall () _ _ _ _ hcall1).2 hb' hqP
-      · rw [dif_neg hz] at hbr
+      · rw [dite_eq_right hz] at hbr
         obtain ⟨hbrv, hmidb⟩ := MBody.evalWith_lift_ok hbr
         have hbd : bp = rd := (Result.ok_injective hbrv).symm
         obtain ⟨a6, h6, hrun⟩ := bind_lift_ok hrun
@@ -180,12 +180,12 @@ theorem parse.views.ModuleViews.release_dependents_loop_src
         have hqB : AllReplies (LegalReply pureClosures own) midB := hmidb ▸ hq'
         have hcall1 : callCore () (dp, mv, a4, rd, a6) midB = ok (w0, mid0) :=
           MBody.evalWith_call_ok hrun
-        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, h1, h2, h3, h4, h5, if_neg hz,
+        simp only [bind_ok, ite_eq_left hc, h1, h2, h3, h4, h5, ite_eq_right hz,
           h6] at ⊢
-        show parse.views.ModuleViews.release_dependents_loop dp mv a4 rd a6 = ok w0
+        change parse.views.ModuleViews.release_dependents_loop dp mv a4 rd a6 = ok w0
         exact (hcall () _ _ _ _ hcall1).2 hb' hqB
-    · rw [dif_neg hc] at hrun
-      simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_neg hc] at ⊢
+    · rw [dite_eq_right hc] at hrun
+      simp only [ite_eq_right hc] at ⊢
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
@@ -239,13 +239,13 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
     dsimp only at hrun ⊢
     obtain ⟨sv0, mid1, hbr, hrun⟩ := MBody.evalWith_bind_ok hrun
     by_cases hc : iv < i2
-    · rw [dif_pos hc] at hbr
+    · rw [dite_eq_left hc] at hbr
       obtain ⟨t1, ht1, hbr⟩ := bind_lift_ok hbr
       obtain ⟨ch1, hch1, hbr⟩ := bind_lift_ok hbr
       obtain ⟨ri1, hri1, hbr⟩ := bind_lift_ok hbr
       obtain ⟨c1, midA, hbrA, hbr⟩ := MBody.evalWith_bind_ok hbr
       by_cases hc2 : ri1 < rd.len
-      · rw [dif_pos hc2] at hbrA
+      · rw [dite_eq_left hc2] at hbrA
         obtain ⟨vr, hvr, hbrA⟩ := bind_lift_ok hbrA
         obtain ⟨vc, hvc, hbrA⟩ := bind_lift_ok hbrA
         obtain ⟨b1, midB, hnb1, hbrA⟩ := bind_body_ok hbrA
@@ -257,7 +257,7 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
         obtain ⟨hv1c, hmid1c⟩ := MBody.evalWith_lift_ok hbrA
         have hqA : AllReplies (LegalReply pureClosures own) midA := hmid1c ▸ hqB
         by_cases hb1 : b1 = true
-        · rw [if_pos hb1] at hv1c
+        · rw [ite_eq_left hb1] at hv1c
           have hc1 : c1 = ri1 := (Result.ok_injective hv1c).symm
           subst c1
           obtain ⟨v1, hv1, hbr⟩ := bind_lift_ok hbr
@@ -272,7 +272,7 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
           obtain ⟨hv2, hmid2⟩ := MBody.evalWith_lift_ok hbr
           have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid2 ▸ hqC
           by_cases hb2 : b2 = true
-          · rw [if_pos hb2] at hv2
+          · rw [ite_eq_left hb2] at hv2
             obtain ⟨i6, hi6, hv2⟩ := bind_eq_ok hv2
             obtain ⟨⟨_, bk⟩, hbk, hv2⟩ := bind_eq_ok hv2
             have hi6v : i6 = vr := by rw [hvr] at hi6; exact (Result.ok_injective hi6).symm
@@ -281,24 +281,24 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
             dsimp only at hrun ⊢
             have hcall1 : callCore () (mv, bk i6, f0, ls, ri1, sv) mid1 = ok (w0, mid0) :=
               MBody.evalWith_call_ok hrun
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_pos hc2, hvr,
-              hvc, hnb1', hv1, if_pos hb1, hnb2', if_pos hb2, hi6] at ⊢
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, hbk] at ⊢
+            simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2, hvr,
+              hvc, hnb1', ite_eq_left hb1, hnb2', ite_eq_left hb2] at ⊢
+            simp only [bind_ok, hbk] at ⊢
             rw [← hi6v] at ⊢
             first
-              | show Std.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
+              | change Std.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
               | show Bind.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
             first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-            show mv.pop_ready_loop (bk i6) f0 ls ri1 sv = ok w0
+            change mv.pop_ready_loop (bk i6) f0 ls ri1 sv = ok w0
             exact (hcall () _ _ _ _ hcall1).2 hb' hq1
-          · rw [if_neg hb2] at hv2
+          · rw [ite_eq_right hb2] at hv2
             have hsv : sv0 = Sum.inl () := (Result.ok_injective hv2).symm
             subst sv0
             dsimp only at hrun ⊢
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_pos hc2, hvr,
-              hvc, hnb1', hv1, if_pos hb1, hnb2', if_neg hb2] at ⊢
+            simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2, hvr,
+              hvc, hnb1', ite_eq_left hb1, hnb2', ite_eq_right hb2] at ⊢
             exact (MBody.evalWith_lift_ok hrun).1
-        · rw [if_neg hb1] at hv1c
+        · rw [ite_eq_right hb1] at hv1c
           have hc1 : c1 = ch1 := (Result.ok_injective hv1c).symm
           subst c1
           obtain ⟨v1, hv1, hbr⟩ := bind_lift_ok hbr
@@ -313,7 +313,7 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
           obtain ⟨hv2, hmid2⟩ := MBody.evalWith_lift_ok hbr
           have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid2 ▸ hqC
           by_cases hb2 : b2 = true
-          · rw [if_pos hb2] at hv2
+          · rw [ite_eq_left hb2] at hv2
             obtain ⟨i6, hi6, hv2⟩ := bind_eq_ok hv2
             obtain ⟨⟨_, bk⟩, hbk, hv2⟩ := bind_eq_ok hv2
             have hiv : i6 = vc := by rw [hi6] at hvc; exact Result.ok_injective hvc
@@ -323,24 +323,24 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
             dsimp only at hrun ⊢
             have hcall1 : callCore () (mv, bk vc, f0, ls, ch1, sv) mid1 = ok (w0, mid0) :=
               MBody.evalWith_call_ok hrun
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_pos hc2, hvr,
-              hvc, hnb1', hv1, if_neg hb1, hnb2', if_pos hb2, hi6] at ⊢
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, hbk] at ⊢
+            simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2, hvr,
+              hvc, hnb1', ite_eq_right hb1, hnb2', ite_eq_left hb2] at ⊢
+            simp only [bind_ok, hbk] at ⊢
             trace_state
             first
-              | show Std.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
+              | change Std.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
               | show Bind.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
             first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-            show mv.pop_ready_loop (bk vc) f0 ls ch1 sv = ok w0
+            change mv.pop_ready_loop (bk vc) f0 ls ch1 sv = ok w0
             exact (hcall () _ _ _ _ hcall1).2 hb' hq1
-          · rw [if_neg hb2] at hv2
+          · rw [ite_eq_right hb2] at hv2
             have hsv : sv0 = Sum.inl () := (Result.ok_injective hv2).symm
             subst sv0
             dsimp only at hrun ⊢
-            simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_pos hc2, hvr,
-              hvc, hnb1', hv1, if_neg hb1, hnb2', if_neg hb2] at ⊢
+            simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2, hvr,
+              hvc, hnb1', ite_eq_right hb1, hnb2', ite_eq_right hb2] at ⊢
             exact (MBody.evalWith_lift_ok hrun).1
-      · rw [dif_neg hc2] at hbrA
+      · rw [dite_eq_right hc2] at hbrA
         obtain ⟨hv1c, hmid1c⟩ := MBody.evalWith_lift_ok hbrA
         have hqA : AllReplies (LegalReply pureClosures own) midA := hmid1c ▸ hq'
         have hc1 : c1 = ch1 := (Result.ok_injective hv1c).symm
@@ -355,7 +355,7 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
         obtain ⟨hv2, hmid2⟩ := MBody.evalWith_lift_ok hbr
         have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid2 ▸ hqC
         by_cases hb2 : b2 = true
-        · rw [if_pos hb2] at hv2
+        · rw [ite_eq_left hb2] at hv2
           obtain ⟨i6, hi6, hv2⟩ := bind_eq_ok hv2
           obtain ⟨⟨_, bk⟩, hbk, hv2⟩ := bind_eq_ok hv2
           have hiv : i6 = v1 := by rw [hi6] at hv1; exact Result.ok_injective hv1
@@ -365,29 +365,29 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
           dsimp only at hrun ⊢
           have hcall1 : callCore () (mv, bk v1, f0, ls, ch1, sv) mid1 = ok (w0, mid0) :=
             MBody.evalWith_call_ok hrun
-          simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_neg hc2,
-            hv1, hnb2', if_pos hb2] at ⊢
-          simp only [Aeneas.Std.bind_tc_ok, bind_ok, hbk] at ⊢
+          simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_right hc2,
+            hv1, hnb2', ite_eq_left hb2] at ⊢
+          simp only [bind_ok, hbk] at ⊢
           first
-            | show Std.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
+            | change Std.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
             | show Bind.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
           first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-          show mv.pop_ready_loop (bk v1) f0 ls ch1 sv = ok w0
+          change mv.pop_ready_loop (bk v1) f0 ls ch1 sv = ok w0
           exact (hcall () _ _ _ _ hcall1).2 hb' hq1
-        · rw [if_neg hb2] at hv2
+        · rw [ite_eq_right hb2] at hv2
           have hsv : sv0 = Sum.inl () := (Result.ok_injective hv2).symm
           subst sv0
           dsimp only at hrun ⊢
-          simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, ht1, hch1, hri1, if_neg hc2,
-            hv1, hnb2', if_neg hb2] at ⊢
+          simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_right hc2,
+            hv1, hnb2', ite_eq_right hb2] at ⊢
           exact (MBody.evalWith_lift_ok hrun).1
-    · rw [dif_neg hc] at hbr
+    · rw [dite_eq_right hc] at hbr
       obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok hbr
       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := hmid ▸ hq'
       have hsv : sv0 = Sum.inl () := (Result.ok_injective hv).symm
       subst sv0
       dsimp only at hrun ⊢
-      simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_neg hc] at ⊢
+      simp only [bind_ok, ite_eq_right hc] at ⊢
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
@@ -416,7 +416,7 @@ theorem parse.views.ModuleViews.pop_ready_src
     obtain ⟨pp, hpp, h⟩ := body_bind_lift_ok h
     rw [hpp, bind_ok]
     obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
-    show Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
+    change Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
     rw [hm1]
     first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     obtain ⟨e2, he2, h⟩ := body_bind_lift_ok h
@@ -479,13 +479,13 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
     have hqP : AllReplies (LegalReply pureClosures own) midP := by
       rw [hpre] at hq'; exact allReplies_suffix hq'
     obtain ⟨ao, ar⟩ := pr
-    first | show Std.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
+    first | change Std.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
           | show Bind.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
     rw [hpop']
     first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     cases ao with
     | none =>
-      show Result.ok rk = Result.ok w0
+      change Result.ok rk = Result.ok w0
       exact (MBody.evalWith_lift_ok hrun).1
     | some val =>
       obtain ⟨a1, hm1, hrun⟩ := bind_lift_ok hrun
@@ -500,12 +500,12 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
         rw [hpre2] at hqP; exact allReplies_suffix hqP
       have hcall1 : callCore () (bd.2, mvv, a4.2 bd.1, dp, a1.2 rn, a2) midB = ok (w0, mid0) :=
         MBody.evalWith_call_ok hrun
-      first | show Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
+      first | change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
             | show Bind.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
       rw [hm1]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
       try dsimp only
-      first | show Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
+      first | change Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
             | show Bind.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
       rw [h2]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
@@ -519,11 +519,11 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
       rw [h4]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
       try dsimp only
-      first | show Std.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
+      first | change Std.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
             | show Bind.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
       rw [hrel']
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      show parse.views.ModuleViews.canonical_ranks_loop1 (bd.2) mvv (a4.2 bd.1) dp (a1.2 rn) a2 = ok w0
+      change parse.views.ModuleViews.canonical_ranks_loop1 (bd.2) mvv (a4.2 bd.1) dp (a1.2 rn) a2 = ok w0
       exact (hcall () _ _ _ _ hcall1).2 hb' hqB
   exact key.2 hb hq
 
@@ -598,11 +598,11 @@ theorem parse.views.Input.refresh_context_loop_src
     dsimp only at hrun ⊢
     cases ao with
     | none =>
-      first | show Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      first | change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
             | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
       rw [hnx]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      show Result.ok na = Result.ok w0
+      change Result.ok na = Result.ok w0
       exact (MBody.evalWith_lift_ok hrun).1
     | some val =>
       obtain ⟨a1, midS, hspell, hrun⟩ := bind_body_ok hrun
@@ -611,21 +611,21 @@ theorem parse.views.Input.refresh_context_loop_src
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hspell
       have hqS : AllReplies (LegalReply pureClosures own) midS := by
         rw [hpre] at hq'; exact allReplies_suffix hq'
-      first | show Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      first | change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
             | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
       rw [hnx]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      first | show Std.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
+      first | change Std.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
             | show Bind.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
       rw [hspell']
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      first | show Std.bind (na.update val.1 a1) _ = Result.ok w0
+      first | change Std.bind (na.update val.1 a1) _ = Result.ok w0
             | show Bind.bind (na.update val.1 a1) _ = Result.ok w0
       obtain ⟨a2, hupd, hrun⟩ := bind_lift_ok hrun
       rw [hupd]
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
       have hcall1 : callCore () (ar, sl, a2) midS = ok (w0, mid0) := MBody.evalWith_call_ok hrun
-      show parse.views.Input.refresh_context_loop ar sl a2 = ok w0
+      change parse.views.Input.refresh_context_loop ar sl a2 = ok w0
       exact (hcall () _ _ _ _ hcall1).2 hN hL hD hC hqS
   exact key.2 hfmN hfmL hfmD hfmC hq
 

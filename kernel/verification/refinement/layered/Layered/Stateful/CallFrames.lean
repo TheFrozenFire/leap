@@ -309,7 +309,7 @@ private theorem record_new_name_keep {ev ev' : env.Environment} {n n' : U32} {ke
       unfold nameGet at hq ⊢
       simp only [alloc.sync.Arc.deref] at hq ⊢
       rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
-        lawfulEq_str hm2 q, if_neg (show ¬ q = id display from hne)]
+        lawfulEq_str hm2 q, ite_eq_right (show ¬ q = id display from hne)]
       exact hq
   · obtain ⟨⟨o, gb⟩, hgm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     rw [alloc.sync.Arc.get_mut.eq_source] at hgm
@@ -346,7 +346,7 @@ private theorem record_new_name_keep {ev ev' : env.Environment} {n n' : U32} {ke
         simp at hbo
       unfold nameGet at hq ⊢
       simp only [alloc.sync.Arc.deref, Option.getD] at hq ⊢
-      rw [heq q, if_neg (show ¬ q = id display from hne)]
+      rw [heq q, ite_eq_right (show ¬ q = id display from hne)]
       exact hq
     · rename_i hb1f
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1153,10 +1153,10 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
       rw [cellN] at hc'
       exact hc'
     · have h1 := he''.reservedNamed text n ht hres
-      show arenaCell a n.val = some text
+      change arenaCell a n.val = some text
       rw [cellN]
       exact h1
-    · show n.val < arenaLen a
+    · change n.val < arenaLen a
       rw [lenN]
       exact he''.rowsNamed n d hd
 

@@ -1109,7 +1109,7 @@ theorem congruent_body_stepP {W : World} {c : PureClosures} {own : Option InputI
   obtain ⟨b, hb, h⟩ := bind_lift_ok h
   cases b with
   | true =>
-    rw [dif_pos rfl] at h
+    rw [dite_eq_left rfl] at h
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hxy : x = y := by
@@ -1120,13 +1120,13 @@ theorem congruent_body_stepP {W : World} {c : PureClosures} {own : Option InputI
     subst haEq
     exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl .congBodyRefl⟩
   | false =>
-    rw [dif_neg Bool.false_ne_true] at h
+    rw [dite_eq_right Bool.false_ne_true] at h
     by_cases hbud0 : budget = 0#u32
-    · rw [dif_pos hbud0] at h
+    · rw [dite_eq_left hbud0] at h
       obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
-    · rw [dif_neg hbud0] at h
+    · rw [dite_eq_right hbud0] at h
       obtain ⟨bud1, hb1, h⟩ := bind_lift_ok h
       obtain ⟨⟨r1, self1⟩, q2, hscT, h⟩ := bind_body_ok h
       have hsc : nbe.Engine.same_closure en x y = ok (r1, self1) := hSameClosure hinv hscT hleg
@@ -1292,7 +1292,7 @@ theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
   obtain ⟨b, hb, h⟩ := bind_lift_ok h
   cases b with
   | true =>
-    rw [dif_pos rfl] at h
+    rw [dite_eq_left rfl] at h
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hxy : x = y := by
@@ -1303,13 +1303,13 @@ theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
     subst haEq
     exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl .congRefl⟩
   | false =>
-    rw [dif_neg Bool.false_ne_true] at h
+    rw [dite_eq_right Bool.false_ne_true] at h
     by_cases hbud0 : budget = 0#u32
-    · rw [dif_pos hbud0] at h
+    · rw [dite_eq_left hbud0] at h
       obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
-    · rw [dif_neg hbud0] at h
+    · rw [dite_eq_right hbud0] at h
       obtain ⟨bud1, hwsub, h⟩ := bind_lift_ok h
       obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
       obtain ⟨key, hkey, h⟩ := bind_lift_ok h

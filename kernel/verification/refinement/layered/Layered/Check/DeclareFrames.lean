@@ -2712,12 +2712,12 @@ theorem declare_inner_views_frame
             check_uninterpreted_expr_install_core]
           all_goals first
             | (cases Result.ok_injective checked; clear_steps; simp_all only [stageInput, Sum.elim_inl, Sum.elim_inr, InputInstallCoreEq, InputOuterEq, and_self]; done)
-            | (cases kindEq : decl.kind <;> try simp only [kindEq, bind_ok] at checked)
+            | (cases kindEq : decl.kind <;> try simp only [kindEq] at checked)
           all_goals
             unwind checked using [check_uninterpreted_expr_install_core, check_universe_scope_install_core]
             cases Result.ok_injective checked
             clear_steps
-            simp_all only [stageInput, Sum.elim_inl, Sum.elim_inr, InputInstallCoreEq, InputOuterEq, and_self, not_true_eq_false]
+            simp_all only [InputInstallCoreEq, InputOuterEq, not_true_eq_false]
         cases stage with
         | inr err =>
           rcases err with ⟨_, mid⟩

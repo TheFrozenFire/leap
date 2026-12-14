@@ -1259,7 +1259,7 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases view with
     | Const container empty =>
-      try simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+      try simp only at h
       obtain ⟨args, hargs, h⟩ := bind_eq_ok h
       have argsBound (t : term.Terms) (scopeEq : t.scope = inp.t.scope)
           (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by

@@ -1087,7 +1087,7 @@ private theorem mapInsert_unpacked_PairArcStrU32_L000_6
           PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key
         if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
       else Result.ok m.len) = .ok i := by
-      simp only [hnotSome, ↓reduceIte]
+      simp only [hnotSome]
       exact (body_lift_ok hi).1
     dsimp only
     rw [hi', bind_ok]
@@ -4033,7 +4033,7 @@ private theorem push_ready_loop_packed_src
       have hsv : sv0 = Sum.inr (mv, bk pr, md, par) := (Result.ok_injective hv).symm
       subst sv0; dsimp only at hrun ⊢
       simp only [bind_ok, ite_eq_left hc, ht1, hpar, hpr, hnb', ite_eq_left hb1, hi6]
-      show Std.bind (Result.ok (Sum.inr (self', bk pr, md, par))) _ = Result.ok w0
+      change Std.bind (Result.ok (Sum.inr (self', bk pr, md, par))) _ = Result.ok w0
       rw [bind_ok]
       exact (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
     · rw [ite_eq_right hb1] at hv
@@ -4192,7 +4192,7 @@ private theorem pop_ready_loop_packed_src
           simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2,
             hvr, hvc, hnb1', ite_eq_left hb1, hnb2', ite_eq_left hb2, hbk]
           rw [← hi6v]
-          show Std.bind (Result.ok (Sum.inr (self', bk i6, f0, ls, ri1, sv))) _ = Result.ok w0
+          change Std.bind (Result.ok (Sum.inr (self', bk i6, f0, ls, ri1, sv))) _ = Result.ok w0
           rw [bind_ok]
           exact (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
         · rw [ite_eq_right hb2] at hv2
@@ -4223,7 +4223,7 @@ private theorem pop_ready_loop_packed_src
           subst sv0; dsimp only at hrun ⊢
           simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2,
             hvr, hvc, hnb1', ite_eq_right hb1, hnb2', ite_eq_left hb2, hbk]
-          show Std.bind (Result.ok (Sum.inr (self', bk vc, f0, ls, ch1, sv))) _ = Result.ok w0
+          change Std.bind (Result.ok (Sum.inr (self', bk vc, f0, ls, ch1, sv))) _ = Result.ok w0
           rw [bind_ok]
           exact (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
         · rw [ite_eq_right hb2] at hv2
@@ -4254,7 +4254,7 @@ private theorem pop_ready_loop_packed_src
         subst sv0; dsimp only at hrun ⊢
         simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_right hc2,
           hv1, hnb2', ite_eq_left hb2, hbk]
-        show Std.bind (Result.ok (Sum.inr (self', bk v1, f0, ls, ch1, sv))) _ = Result.ok w0
+        change Std.bind (Result.ok (Sum.inr (self', bk v1, f0, ls, ch1, sv))) _ = Result.ok w0
         rw [bind_ok]
         exact (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
       · rw [ite_eq_right hb2] at hv2
@@ -4292,7 +4292,7 @@ private theorem pop_ready_packed_src
     obtain ⟨pp, hpp, h⟩ := body_bind_lift_ok h
     obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
     rw [hf1, bind_ok, hpp, bind_ok]
-    show Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
+    change Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
     rw [hm1, bind_ok]
     obtain ⟨e2, he2, h⟩ := body_bind_lift_ok h
     rw [he2, bind_ok]
@@ -4429,7 +4429,7 @@ private theorem canonical_ranks_loop1_packed_src
   have hpop' := pop_ready_packed_src hb hnm hq' hpop
   have hqP := cursor_after hq' hpop
   obtain ⟨ao, ar⟩ := pr
-  show Std.bind (parse.views.ModuleViews.pop_ready mv' rd) _ = Result.ok w0
+  change Std.bind (parse.views.ModuleViews.pop_ready mv' rd) _ = Result.ok w0
   rw [hpop', bind_ok]
   cases ao with
   | none => exact (MBody.evalWith_lift_ok hrun).1
@@ -5438,7 +5438,7 @@ theorem baseIndex_panic_OptionArcStr {own : Option InputId}
 
 private theorem usize_max_ge_u32 : U32.max ≤ Usize.max := by
   rcases System.Platform.numBits_eq with h | h <;>
-    simp [Usize.max, U32.max, Usize.numBits, U32.numBits, UScalar.size, UScalarTy.numBits, h]
+    simp [Usize.max, U32.max, Usize.numBits, U32.numBits, UScalarTy.numBits, h]
 
 private theorem one_le_usize_max : 1 ≤ Usize.max := by
   have := usize_max_ge_u32
@@ -5638,10 +5638,10 @@ private theorem lookupStrU32_of_eq_fields {m1 m2 : storage.Map (alloc.sync.Arc S
     cases hfl1 : m1.flat with
     | none =>
       have hfl2 : m2.flat = none := hfl.symm.trans hfl1
-      simp [hfl1, hfl2, core.option.Option.is_none]
+      simp [hfl2, core.option.Option.is_none]
     | some f1 =>
       have hfl2 : m2.flat = some f1 := hfl.symm.trans hfl1
-      simp only [hfl1, hfl2, core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte]
+      simp only [hfl2, core.option.Option.is_none]
       change (std.collections.hash.set.HashSet.contains _ _ _ _ _ _ m1.removed q >>= _) =
              (std.collections.hash.set.HashSet.contains _ _ _ _ _ _ m2.removed q >>= _)
       rw [hremEq]
@@ -5657,14 +5657,14 @@ private theorem lookupStrU32_hideKey_some {m : storage.Map (alloc.sync.Arc Str) 
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   change (std.collections.hash.map.HashMap.get _ _ _ _ _ _ m.local q >>= _) = _
   rw [ho]
-  simp only [bind_ok]
+  simp only
   cases o with
   | some v' => simpa using h
   | none =>
     cases hf : m.flat with
     | none => simp [hf, core.option.Option.is_none] at h
     | some fl =>
-      simp only [hideKey, hf, core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte] at h ⊢
+      simp only [hideKey, hf, core.option.Option.is_none] at h ⊢
       obtain ⟨b, hb, h⟩ := bind_eq_ok h
       have hremG : std.collections.hash.set.HashSet.contains
           (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
@@ -5936,7 +5936,7 @@ private theorem select_partial_axioms_loop0_congr
     obtain ⟨mod0, disp0⟩ := p
     obtain ⟨o1, hmod, hcall⟩ := bind_eq_ok hcall
     obtain ⟨r0, hr0, hcall⟩ := bind_eq_ok hcall
-    simp only [Std.uncurry_apply_pair, Function.uncurry_apply_pair]
+    simp only [Std.uncurry_apply_pair]
     rw [hmod, bind_ok, hr0, bind_ok]
     cases r0 with
     | Err _ =>
@@ -6080,7 +6080,7 @@ private theorem restore_partial_definitions_congr
   obtain ⟨⟨it, v⟩, hdr, hcall⟩ := bind_eq_ok hcall
   obtain ⟨e2, hl, hcall⟩ := bind_eq_ok hcall
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-  simp only [hdr, bind_ok, Std.uncurry_apply_pair, Function.uncurry_apply_pair, hl]
+  simp only [hdr, bind_ok, Std.uncurry_apply_pair, hl]
 
 private theorem add_module_loop_congr_ord_rep
     (ordG : storage.Map (alloc.sync.Arc Str) U32) (repG : storage.Base U32)
@@ -6131,7 +6131,7 @@ private theorem add_module_loop_congr_ord_rep
             (by have := imports.property; have h1 : (1#usize).val = 1 := rfl; omega)
         obtain ⟨hmvEq, hih⟩ := ih (imports.val.length - i3.val) (by omega) (back s2) par1 i3 rfl r hcall
         refine ⟨hmvEq, ?_⟩
-        simp only [hpar1, hs, bind_ok, Std.uncurry_apply_pair, Function.uncurry_apply_pair, hi2, hclo, hs2, hi3]
+        simp only [hpar1, hs, bind_ok, Std.uncurry_apply_pair, hi2, hclo, hs2, hi3]
         exact hih
     · rename_i hlt
       cases Result.ok_injective hcall
@@ -6162,7 +6162,7 @@ private theorem refresh_context_loop_congr_ord_rep
       unfold parse.views.Input.spelling parse.views.ModuleViews.visible parse.views.ModuleViews.includes at ho1 ⊢
       exact ho1
     obtain ⟨a, ha, hcall⟩ := bind_eq_ok hcall
-    simp only [Std.uncurry_apply_pair, Function.uncurry_apply_pair, ho1', bind_ok, ha]
+    simp only [Std.uncurry_apply_pair, ho1', bind_ok, ha]
     exact ih iter1 a out hcall
 
 private theorem refresh_context_congr_ord_rep
@@ -6700,7 +6700,7 @@ private theorem ordinals_hideKey_insert
       cases hf : m.flat with
       | none => simp [hideKey, hf, core.option.Option.is_none]
       | some f =>
-        simp only [hideKey, hf, core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte]
+        simp only [hideKey, hf, core.option.Option.is_none]
         have hrem : std.collections.hash.set.HashSet.contains
             (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
             (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
@@ -6725,7 +6725,7 @@ private theorem ordinals_hideKey_insert
       (onlyRemoved k) k = .ok p := by
     unfold std.collections.hash.set.HashSet.remove std.collections.hash.map.HashMap.remove
     rw [search_find (f := id) (fun _ => rfl) lawfulEq_arcStr k, bind_ok]
-    cases List.find? _ _ <;> simp [bind_ok, Std.bind_tc_ok]
+    cases List.find? _ _ <;> simp [bind_ok]
   obtain ⟨⟨remV, hsV⟩, hremV⟩ := hremEx
   obtain ⟨⟨oldV, hmV⟩, hhmV⟩ := hinsLoc
   have hcond : (decide ((alloc.vec.Vec.from (u.entries.val.map fun e => (e.1, e.2.1, decide (e.1 = k)))
@@ -6738,12 +6738,11 @@ private theorem ordinals_hideKey_insert
     simp only [hideKey, hf, hu, Option.map_some, core.option.Option.is_none, core.option.Option.is_some,
       Option.isNone_none, Option.isNone_some, Option.isSome_none,
       Bool.false_eq_true, ↓reduceIte, bind_ok, Std.bind_tc_ok,
-      Std.uncurry_apply_pair, Function.uncurry_apply_pair,
-      core.option.Option.as_ref, core.option.Option.map,
+      Std.uncurry_apply_pair, core.option.Option.as_ref, core.option.Option.map,
       storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once,
-      alloc.sync.Arc.clone, lift, hremV, hhmV, core.option.Option.as_mut,
+      alloc.sync.Arc.clone, hremV, hhmV, core.option.Option.as_mut,
       core.option.Option.unwrapMut0T0]
-    unfold alloc.vec.Vec.push; dsimp only; rw [dite_eq_left hcond]; simp only [bind_ok, Std.bind_tc_ok]
+    unfold alloc.vec.Vec.push; dsimp only; rw [dite_eq_left hcond]; simp only [bind_ok]
     exact ⟨_, rfl⟩
   | some fl =>
     simp only [hideKey, hf, hu, Option.map_some, core.option.Option.is_none, core.option.Option.is_some,
@@ -6766,12 +6765,11 @@ private theorem ordinals_hideKey_insert
               (u.entries.val.map fun e => (e.1, e.2.1, decide (e.1 = k)))
               (by rw [List.length_map]; exact u.entries.property) } } k = .ok false := by
       simpa only [hideKey, hf, hu, Option.map_some] using hckG
-    simp only [hckG', bind_ok, Std.bind_tc_ok, Std.uncurry_apply_pair, Function.uncurry_apply_pair,
-      Bool.false_eq_true, ↓reduceIte, core.option.Option.as_ref, core.option.Option.map,
+    simp only [hckG', bind_ok, Std.bind_tc_ok, Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte, core.option.Option.as_ref, core.option.Option.map,
       storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once,
-      alloc.sync.Arc.clone, lift, hremV, hhmV, core.option.Option.as_mut,
+      alloc.sync.Arc.clone, hremV, hhmV, core.option.Option.as_mut,
       core.option.Option.unwrapMut0T0]
-    unfold alloc.vec.Vec.push; dsimp only; rw [dite_eq_left hcond]; simp only [bind_ok, Std.bind_tc_ok]
+    unfold alloc.vec.Vec.push; dsimp only; rw [dite_eq_left hcond]; simp only [bind_ok]
     exact ⟨_, rfl⟩
 
 private theorem enter_module_view_twin_sim
@@ -7200,7 +7198,7 @@ private theorem enter_module_view_twin_sim
                       obtain ⟨rfl, h12⟩ := Prod.mk.inj (Result.ok_injective h1)
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h12
                       have h2 := (body_lift_ok handCall).1
-                      simp only [Std.uncurry_apply_pair, Function.uncurry_apply_pair, ↓reduceIte] at h2
+                      simp only [Std.uncurry_apply_pair, ↓reduceIte] at h2
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
                       refine ⟨mv1, rfl, by rw [hmv1Eq], by rw [hmv1Eq],
                         ⟨fun _ _ => rfl, fun h => by cases h⟩, ?_⟩
@@ -7217,7 +7215,7 @@ private theorem enter_module_view_twin_sim
                       erw [Twin.Body.Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_body] at hcallOnce
                       obtain ⟨⟨rSa', mv2⟩, _, hsaCall, hcallOnce⟩ := body_bind_ok hcallOnce
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hcallOnce).1)
-                      simp only [Bool.false_eq_true, ↓reduceIte] at hretAnd
+                      simp only at hretAnd
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hretAnd)
                       have hfmD1 : ∀ fm, (alloc.sync.Arc.deref e1.decls).flat = some fm →
                           FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
@@ -7501,7 +7499,7 @@ private theorem enter_module_view_twin_sim
                     have hsGCall : parse.views.Input.enter_module_view sG modIdx modName imports partialAxioms =
                         .ok (.Ok (), { s' with views := { s'.views with ordinals_by_name := mOrdG } }) := by
                       unfold parse.views.Input.enter_module_view
-                      rw [show core.option.Option.is_none sG.transaction = false by cases h : s.transaction <;> simp [sG, core.option.Option.is_none, h] at htx ⊢]
+                      rw [show core.option.Option.is_none sG.transaction = false by cases h : s.transaction <;> simp [core.option.Option.is_none, h] at htx ⊢]
                       simp only [Bool.false_eq_true, ↓reduceIte]
                       rw [show core.option.Option.is_some sG.views.current = false by simp [sG, hcurNone, core.option.Option.is_some]]
                       have hsSumG : ((if bPartEmpty = true then Result.ok (Sum.inl ())
@@ -7531,10 +7529,10 @@ private theorem enter_module_view_twin_sim
                       have hnatG : parse.views.Input.native_module_name sG modIdx = .ok oNat := hnatSrc
                       rw [hnatG, bind_ok, hb3, bind_ok, ite_eq_right hb3t]
                       simp only [sG, haddGhost s.views.repeated, bind_ok,
-                        Std.uncurry_apply_pair, Function.uncurry_apply_pair]
+                        Std.uncurry_apply_pair]
                       have hspaG := select_partial_axioms_congr mOrdG s.views.repeated hspaSrc
                       dsimp only [mv0] at hspaG
-                      simp only [hspaG, bind_ok, Std.uncurry_apply_pair, Function.uncurry_apply_pair]
+                      simp only [hspaG, bind_ok, Std.uncurry_apply_pair]
                       have handG' : core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
                           rSpa ((s.t, e1, { mv1 with ordinals_by_name := mOrdG }) :
                             parse.views.Input.enter_module_view.closure_1) =
@@ -7565,7 +7563,7 @@ private theorem enter_module_view_twin_sim
                           · rw [ite_eq_right hb5t'] at hs1Eq
                             rw [hclV, (refresh_context_congr_ord_rep mOrdG s.views.repeated hs1Eq).2.1]; exact hmv2Rep
                         cases s' with | mk a b c d e f g h i j k l m n o p q r t u v w =>
-                        cases c; simp only [parse.views.ModuleViews.mk.injEq] at hrepS' ⊢; simp [hrepS']
+                        cases c; simp only at hrepS' ⊢; simp [hrepS']
                       by_cases hb5t : bHasPart = true
                       · rw [ite_eq_left hb5t] at hs1Eq ⊢
                         unfold parse.transaction.Input.clear_checking_stores_for_mask at hs1Eq ⊢
@@ -8201,7 +8199,7 @@ theorem rollback_returns_ok_of_tx {s s' : parse.Input} {cp : parse.transaction.C
     unfold parse.transaction.Input.owns_checkpoint at hrOwn
     rw [htx] at hrOwn
     simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-      core.cmp.impls.PartialEqU64.eq, beq_self_eq_true, ↓reduceIte, bind_ok] at hrOwn
+      core.cmp.impls.PartialEqU64.eq, bind_ok] at hrOwn
     exact (Result.ok_injective hrOwn).symm
   subst hrOwnOk
   dsimp only at h
@@ -8294,7 +8292,7 @@ private theorem rollback_module_artifact_body_packed_src
       .rollback hkm hmInK
     exact Model.KM.inv_step hinv hstep
   obtain ⟨rows2, hrep2, hExt2, _, _⟩ := rollback_session_exact (blake3 := fun _ => default)
-    (by simp only [rollbackModel, Bool.false_eq_true, ↓reduceIte]; exact hrep1)
+    (by simp only [Bool.false_eq_true, ↓reduceIte]; exact hrep1)
     hinv1 rfl hmOutK
     (fun m hm => hrep.marks.owners.2 m (by rw [hgm]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm)))
     (hsmOutCp ▸ hrb2Src)
@@ -8601,7 +8599,7 @@ theorem open_module_artifact_checked
               have hrep2_g : if k2.failed then RepMFailed s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2
                   else RepM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
                 have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
-                cases hkf2 : k2.failed <;> simp only [hkf2, Bool.false_eq_true, ↓reduceIte]
+                cases hkf2 : k2.failed <;> simp only [Bool.false_eq_true, ↓reduceIte]
                 · have ho2 := hok2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact ho2
                 · have hf2 := hfail2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact hf2
               obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := blake3M6)
@@ -8619,7 +8617,7 @@ theorem open_module_artifact_checked
                 dsimp only at hkf0 hk2Marks
                 simp only [Model.KM.flushed, Model.KM.artifactsAt] at hk2Marks hkf0 ⊢
                 obtain ⟨_, he, ha, hn, hr0, hv, hm⟩ := hk2Marks
-                simp only [Model.KM.mk.injEq, he, ha, hn, hr0, hv, hm, hkf0, true_and, and_true]
+                simp only [Model.KM.mk.injEq, he, ha, hn, hr0, hkf0, true_and, and_true]
                 exact ⟨List.take_of_length_le (by simp), by simp⟩
               unfold rollbackModel at hrep3
               rw [hk3Eq] at hrep3

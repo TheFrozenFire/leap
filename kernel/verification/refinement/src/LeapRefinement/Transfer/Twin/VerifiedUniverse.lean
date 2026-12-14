@@ -59,17 +59,17 @@ theorem verified_universe.definitely_positive_src
       | Succ child =>
         dsimp only at hrun ⊢
         by_cases hc : child ≥ i0
-        · simpa only [hi, hu', bind_ok, if_pos hc] using (MBody.evalWith_lift_ok hrun).1
-        · simpa only [hi, hu', bind_ok, if_neg hc] using (MBody.evalWith_lift_ok hrun).1
+        · simpa only [hi, hu', bind_ok, ite_eq_left hc] using (MBody.evalWith_lift_ok hrun).1
+        · simpa only [hi, hu', bind_ok, ite_eq_right hc] using (MBody.evalWith_lift_ok hrun).1
       | Max a b =>
         dsimp only at hrun ⊢
         by_cases h1 : a ≥ i0
         · replace hrun := (evalWith_dite_pos h1).symm.trans hrun
-          simpa only [hi, hu', bind_ok, if_pos h1] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_left h1] using (MBody.evalWith_lift_ok hrun).1
         · replace hrun := (evalWith_dite_neg h1).symm.trans hrun
           by_cases h2 : b ≥ i0
           · replace hrun := (evalWith_dite_pos h2).symm.trans hrun
-            simpa only [hi, hu', bind_ok, if_neg h1, if_pos h2] using (MBody.evalWith_lift_ok hrun).1
+            simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_left h2] using (MBody.evalWith_lift_ok hrun).1
           · replace hrun := (evalWith_dite_neg h2).symm.trans hrun
             obtain ⟨left, mid2, hc1, hrun⟩ := bind_call_ok hrun
             have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -80,35 +80,35 @@ theorem verified_universe.definitely_positive_src
             have hleft' : Kernel.verified_universe.definitely_positive src a = ok left := hcA' hw' hq1
             have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
             by_cases hlt : left = true
-            · rw [dif_pos hlt] at hrun
+            · rw [dite_eq_left hlt] at hrun
               obtain ⟨right, hright, hrun⟩ := bind_lift_ok hrun
-              simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hleft', if_pos hlt, hright]
+              simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hleft', ite_eq_left hlt, hright]
                 using (MBody.evalWith_lift_ok hrun).1
-            · rw [dif_neg hlt] at hrun
+            · rw [dite_eq_right hlt] at hrun
               obtain ⟨right, mid3, hc2, hrun⟩ := bind_call_ok hrun
               have hcB : (∃ used, mid2 = used ++ mid3) ∧
                   (ArenaWF src → AllReplies (LegalReply pureClosures own) mid2 →
                     Kernel.verified_universe.definitely_positive src b = ok right) :=
                 hcall () (src, b) _ _ _ hc2
               have hright' : Kernel.verified_universe.definitely_positive src b = ok right := hcB.2 hw' hq2
-              simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hleft', if_neg hlt, hright']
+              simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hleft', ite_eq_right hlt, hright']
                 using (MBody.evalWith_lift_ok hrun).1
       | IMax a b =>
         dsimp only at hrun ⊢
         by_cases h1 : a ≥ i0
         · replace hrun := (evalWith_dite_pos h1).symm.trans hrun
-          simpa only [hi, hu', bind_ok, if_pos h1] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_left h1] using (MBody.evalWith_lift_ok hrun).1
         · replace hrun := (evalWith_dite_neg h1).symm.trans hrun
           by_cases h2 : b ≥ i0
           · replace hrun := (evalWith_dite_pos h2).symm.trans hrun
-            simpa only [hi, hu', bind_ok, if_neg h1, if_pos h2] using (MBody.evalWith_lift_ok hrun).1
+            simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_left h2] using (MBody.evalWith_lift_ok hrun).1
           · replace hrun := (evalWith_dite_neg h2).symm.trans hrun
             have hc1 : callCore () (src, b) mid1 = ok (w', mid') := MBody.evalWith_call_ok hrun
             have hcC : (∃ used, mid1 = used ++ mid') ∧
                 (ArenaWF src → AllReplies (LegalReply pureClosures own) mid1 →
                   Kernel.verified_universe.definitely_positive src b = ok w') :=
               hcall () (src, b) _ _ _ hc1
-            simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2] using hcC.2 hw' hq1
+            simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2] using hcC.2 hw' hq1
 
   exact key.2 hw hq
 
@@ -160,24 +160,24 @@ theorem verified_universe.normalize_src
         dsimp only at hrun ⊢
         by_cases hc : child ≥ i0
         · replace hrun := (evalWith_dite_pos hc).symm.trans hrun
-          simpa only [hi, hu', bind_ok, if_pos hc] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_left hc] using (MBody.evalWith_lift_ok hrun).1
         · replace hrun := (evalWith_dite_neg hc).symm.trans hrun
           obtain ⟨x1, mid2, hc1, hrun⟩ := bind_call_ok hrun
           have hcA : (∃ used, mid1 = used ++ mid2) ∧
               (ArenaWF src → AllReplies (LegalReply pureClosures own) mid1 →
                 Kernel.verified_universe.normalize src child ch = ok x1) :=
             hcall () (src, child, ch) _ _ _ hc1
-          simpa only [hi, hu', bind_ok, if_neg hc, (hcA.2 hw' hq1)]
+          simpa only [hi, hu', bind_ok, ite_eq_right hc, (hcA.2 hw' hq1)]
             using (MBody.evalWith_lift_ok hrun).1
       | Max a b =>
         dsimp only at hrun ⊢
         by_cases h1 : a ≥ i0
         · replace hrun := (evalWith_dite_pos h1).symm.trans hrun
-          simpa only [hi, hu', bind_ok, if_pos h1] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_left h1] using (MBody.evalWith_lift_ok hrun).1
         · replace hrun := (evalWith_dite_neg h1).symm.trans hrun
           by_cases h2 : b ≥ i0
           · replace hrun := (evalWith_dite_pos h2).symm.trans hrun
-            simpa only [hi, hu', bind_ok, if_neg h1, if_pos h2] using (MBody.evalWith_lift_ok hrun).1
+            simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_left h2] using (MBody.evalWith_lift_ok hrun).1
           · replace hrun := (evalWith_dite_neg h2).symm.trans hrun
             obtain ⟨x1, mid2, hc1, hrun⟩ := bind_call_ok hrun
             have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -189,13 +189,13 @@ theorem verified_universe.normalize_src
             have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
             cases x1 with
             | none =>
-              simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1]
+              simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1]
                 using (MBody.evalWith_lift_ok hrun).1
             | some v1 =>
               dsimp only at hrun ⊢
               cases v1 with
               | Err e =>
-                simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1]
+                simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1]
                   using (MBody.evalWith_lift_ok hrun).1
               | Ok poly =>
                 dsimp only at hrun ⊢
@@ -204,17 +204,17 @@ theorem verified_universe.normalize_src
                     (ArenaWF src → AllReplies (LegalReply pureClosures own) mid2 →
                       Kernel.verified_universe.normalize src b ch = ok x2) :=
                   hcall () (src, b, ch) _ _ _ hc2
-                simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1, hcB.2 hw' hq2]
+                simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1, hcB.2 hw' hq2]
                   using (MBody.evalWith_lift_ok hrun).1
       | IMax a b =>
         dsimp only at hrun ⊢
         by_cases h1 : a ≥ i0
         · replace hrun := (evalWith_dite_pos h1).symm.trans hrun
-          simpa only [hi, hu', bind_ok, if_pos h1] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_left h1] using (MBody.evalWith_lift_ok hrun).1
         · replace hrun := (evalWith_dite_neg h1).symm.trans hrun
           by_cases h2 : b ≥ i0
           · replace hrun := (evalWith_dite_pos h2).symm.trans hrun
-            simpa only [hi, hu', bind_ok, if_neg h1, if_pos h2] using (MBody.evalWith_lift_ok hrun).1
+            simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_left h2] using (MBody.evalWith_lift_ok hrun).1
           · replace hrun := (evalWith_dite_neg h2).symm.trans hrun
             obtain ⟨x1, mid2, hc1, hrun⟩ := bind_call_ok hrun
             have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -226,23 +226,23 @@ theorem verified_universe.normalize_src
             have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
             cases x1 with
             | none =>
-              simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1]
+              simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1]
                 using (MBody.evalWith_lift_ok hrun).1
             | some v1 =>
               dsimp only at hrun ⊢
               cases v1 with
               | Err e =>
-                simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1]
+                simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1]
                   using (MBody.evalWith_lift_ok hrun).1
               | Ok poly =>
                 dsimp only at hrun ⊢
                 obtain ⟨c4, hc4, hrun⟩ := bind_lift_ok hrun
                 cases c4 with
                 | Zero =>
-                  simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1, hc4]
+                  simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1, hc4]
                     using (MBody.evalWith_lift_ok hrun).1
                 | Variable nm =>
-                  simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1, hc4]
+                  simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1, hc4]
                     using (MBody.evalWith_lift_ok hrun).1
                 | Positive =>
                   obtain ⟨x2, mid3, hc2, hrun⟩ := bind_call_ok hrun
@@ -250,7 +250,7 @@ theorem verified_universe.normalize_src
                       (ArenaWF src → AllReplies (LegalReply pureClosures own) mid2 →
                         Kernel.verified_universe.normalize src a ch = ok x2) :=
                     hcall () (src, a, ch) _ _ _ hc2
-                  simpa only [hi, hu', bind_ok, if_neg h1, if_neg h2, hx1, hc4, hcB.2 hw' hq2]
+                  simpa only [hi, hu', bind_ok, ite_eq_right h1, ite_eq_right h2, hx1, hc4, hcB.2 hw' hq2]
                     using (MBody.evalWith_lift_ok hrun).1
   exact key.2 hw hq
 
@@ -285,7 +285,7 @@ theorem verified_universe.compare_src
     rw [Kernel.verified_universe.compare]
     by_cases heq : ia = ib
     · replace hrun := (evalWith_dite_pos heq).symm.trans hrun
-      simpa only [if_pos heq, bind_ok] using (MBody.evalWith_lift_ok hrun).1
+      simpa only [ite_eq_left heq, bind_ok] using (MBody.evalWith_lift_ok hrun).1
     · replace hrun := (evalWith_dite_neg heq).symm.trans hrun
       obtain ⟨x, mid2, hx, hrun⟩ := bind_body_ok hrun
       have hx' : Kernel.verified_universe.normalize src ia ch = ok x :=
@@ -295,7 +295,7 @@ theorem verified_universe.compare_src
         rw [hpre1] at hq'; exact allReplies_suffix hq'
       cases x with
       | none =>
-        simpa only [if_neg heq, bind_ok, hx'] using (MBody.evalWith_lift_ok hrun).1
+        simpa only [ite_eq_right heq, bind_ok, hx'] using (MBody.evalWith_lift_ok hrun).1
       | some v1 =>
         dsimp only at hrun ⊢
         obtain ⟨y, mid3, hy, hrun⟩ := bind_body_ok hrun
@@ -306,7 +306,7 @@ theorem verified_universe.compare_src
           rw [hpre2] at hq2; exact allReplies_suffix hq2
         cases y with
         | none =>
-          simpa only [if_neg heq, bind_ok, hx', hy'] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [ite_eq_right heq, bind_ok, hx', hy'] using (MBody.evalWith_lift_ok hrun).1
         | some v2 =>
           dsimp only at hrun ⊢
           obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
@@ -316,7 +316,7 @@ theorem verified_universe.compare_src
             obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
             cases o2 with
             | none =>
-              simpa only [if_neg heq, bind_ok, hx', hy', ho2]
+              simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2]
                 using (MBody.evalWith_lift_ok hrun).1
             | some c =>
               dsimp only at hrun ⊢
@@ -333,7 +333,7 @@ theorem verified_universe.compare_src
                 obtain ⟨o3, ho3, hrun⟩ := bind_lift_ok hrun
                 cases o3 with
                 | none =>
-                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                  simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_left hbt, ho3]
                     using (MBody.evalWith_lift_ok hrun).1
                 | some c1 =>
                   dsimp only at hrun ⊢
@@ -343,10 +343,10 @@ theorem verified_universe.compare_src
                       (ArenaWF src → AllReplies (LegalReply pureClosures own) mid4 →
                         Kernel.verified_universe.compare src ia ib c1.deref = ok w') :=
                     hcall () (src, ia, ib, c1.deref) _ _ _ hc1'
-                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                  simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_left hbt, ho3]
                     using hcB.2 hw' hq4
               · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
-                simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_neg hbt]
+                simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_right hbt]
                   using (MBody.evalWith_lift_ok hrun).1
           | Ok left =>
             cases v2 with
@@ -355,7 +355,7 @@ theorem verified_universe.compare_src
               obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
               cases o2 with
               | none =>
-                simpa only [if_neg heq, bind_ok, hx', hy', ho2]
+                simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2]
                   using (MBody.evalWith_lift_ok hrun).1
               | some c =>
                 dsimp only at hrun ⊢
@@ -372,7 +372,7 @@ theorem verified_universe.compare_src
                   obtain ⟨o3, ho3, hrun⟩ := bind_lift_ok hrun
                   cases o3 with
                   | none =>
-                    simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                    simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_left hbt, ho3]
                       using (MBody.evalWith_lift_ok hrun).1
                   | some c1 =>
                     dsimp only at hrun ⊢
@@ -382,16 +382,16 @@ theorem verified_universe.compare_src
                         (ArenaWF src → AllReplies (LegalReply pureClosures own) mid4 →
                           Kernel.verified_universe.compare src ia ib c1.deref = ok w') :=
                       hcall () (src, ia, ib, c1.deref) _ _ _ hc1'
-                    simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                    simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_left hbt, ho3]
                       using hcB.2 hw' hq4
                 · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
-                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_neg hbt]
+                  simpa only [ite_eq_right heq, bind_ok, hx', hy', ho2, hb1, ite_eq_right hbt]
                     using (MBody.evalWith_lift_ok hrun).1
             | Ok right =>
               obtain ⟨result, hres, hs⟩ := bind_eq_ok hs
               cases Result.ok_injective hs
               dsimp only at hrun ⊢
-              simpa only [if_neg heq, bind_ok, hx', hy', hres] using (MBody.evalWith_lift_ok hrun).1
+              simpa only [ite_eq_right heq, bind_ok, hx', hy', hres] using (MBody.evalWith_lift_ok hrun).1
   exact key.2 hw hq
 
 /-- `verified_universe.less_or_equal` is `compare` under the empty choice list. -/

@@ -725,7 +725,7 @@ private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
     cases Result.ok_injective run
     rcases accepted with same | impossible
     · cases Sum.inl.inj same
-      exact ⟨G, .refl inv outer, fun _ rule mem => by simp [remaining] at mem⟩
+      exact ⟨G, .refl inv outer, fun _ rule mem => by simp at mem⟩
     · cases impossible
   | cons rule rest =>
     simp only [remaining, List.head?_cons, List.tail_cons] at head tail

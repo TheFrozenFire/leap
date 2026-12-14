@@ -41,7 +41,7 @@ theorem nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOps
       (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args).entry q = ok (r, rest)) :
     nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args = ok r := by
   unfold Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
-  show (do
+  change (do
     let i1 ← lift (UScalar.cast UScalarTy.Usize tupled_args)
     let u ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       level_ast.Univ.Insts.Leap_kernelStoragePageRecord c.1.u.levels i1
@@ -286,7 +286,7 @@ theorem nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOps
     nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args = ok r := by
   unfold Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
   unfold nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
-  show (if tupled_args.len = 1#usize then
+  change (if tupled_args.len = 1#usize then
       (do
        let i2 ← tupled_args.index_usize 0#usize
        let i3 ← lift (UScalar.cast UScalarTy.Usize i2)
@@ -330,7 +330,7 @@ theorem nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOps
     nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args = ok r := by
   unfold Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
   unfold nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
-  show (if tupled_args.len = 1#usize then
+  change (if tupled_args.len = 1#usize then
       (do
        let i2 ← tupled_args.index_usize 0#usize
        nbe.string_schema.Syntax.zero c i2)
@@ -500,7 +500,7 @@ theorem nbe.string_schema.Syntax.app.matches_schema_closure_3_closure_matches_sc
       rw [hb2', bind_ok]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hb1).symm.trans h
-      simp only [hb1, ↓reduceIte]
+      simp only [hb1]
       exact (body_lift_ok h).1
   | Bound _ => exact (body_lift_ok h).1
   | Free _ => exact (body_lift_ok h).1
@@ -642,10 +642,10 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_6_closure_1_clo
     · replace h := (body_dite_pos rfl).symm.trans h
       simp only [↓reduceIte]
       by_cases hmn : m = n
-      · rw [if_pos hmn] at h
+      · rw [ite_eq_left hmn] at h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
-      · rw [if_neg hmn] at h
+      · rw [ite_eq_right hmn] at h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
   | Bound _ => exact (body_lift_ok h).1
@@ -739,7 +739,7 @@ theorem nbe.string_schema.Syntax.app.matches_schema_closure_6_closure_matches_sc
       rw [hb2', bind_ok]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hb1).symm.trans h
-      simp only [hb1, ↓reduceIte]
+      simp only [hb1]
       exact (body_lift_ok h).1
   | Bound _ => exact (body_lift_ok h).1
   | Free _ => exact (body_lift_ok h).1

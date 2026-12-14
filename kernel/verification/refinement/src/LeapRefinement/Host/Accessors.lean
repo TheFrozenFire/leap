@@ -614,9 +614,9 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_Blanket_PairArcStrU32 {own : Option In
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -631,10 +631,10 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_Blanket_PairArcStrU32 {own : Option In
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -642,7 +642,7 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_Blanket_PairArcStrU32 {own : Option In
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -658,7 +658,7 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_Blanket_PairArcStrU32 {own : Option In
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -703,9 +703,9 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_BorrowArc_PairArcStrU32 {own : Option 
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -720,10 +720,10 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_BorrowArc_PairArcStrU32 {own : Option 
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -731,7 +731,7 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_BorrowArc_PairArcStrU32 {own : Option 
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -747,7 +747,7 @@ theorem mapGetBaseLoop_Arc_Str_U32_Global_BorrowArc_PairArcStrU32 {own : Option 
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -792,9 +792,9 @@ theorem mapGetBaseLoop_NameKey_U32_Blanket_PairNameKeyU32 {own : Option InputId}
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -809,10 +809,10 @@ theorem mapGetBaseLoop_NameKey_U32_Blanket_PairNameKeyU32 {own : Option InputId}
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -820,7 +820,7 @@ theorem mapGetBaseLoop_NameKey_U32_Blanket_PairNameKeyU32 {own : Option InputId}
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -836,7 +836,7 @@ theorem mapGetBaseLoop_NameKey_U32_Blanket_PairNameKeyU32 {own : Option InputId}
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -881,9 +881,9 @@ theorem mapGetBaseLoop_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -898,10 +898,10 @@ theorem mapGetBaseLoop_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -909,7 +909,7 @@ theorem mapGetBaseLoop_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -925,7 +925,7 @@ theorem mapGetBaseLoop_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl {own : Option I
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -970,9 +970,9 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -987,10 +987,10 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -998,7 +998,7 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -1014,7 +1014,7 @@ theorem mapGetBaseLoop_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled {own 
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -1059,9 +1059,9 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -1076,10 +1076,10 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -1087,7 +1087,7 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -1103,7 +1103,7 @@ theorem mapGetBaseLoop_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr {own : Option Inp
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -1148,9 +1148,9 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -1165,10 +1165,10 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -1176,7 +1176,7 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -1192,7 +1192,7 @@ theorem mapGetBaseLoop_U32_EqU32_Blanket_PairU32U32 {own : Option InputId} {m : 
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -1237,9 +1237,9 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -1254,10 +1254,10 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -1265,7 +1265,7 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -1281,7 +1281,7 @@ theorem mapGetBaseLoop_U32_Vec_EqU32_Blanket_PairU32VecU32 {own : Option InputId
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -1326,9 +1326,9 @@ theorem mapGetBaseLoop_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : 
       subst ht
       have hX' := hX
       by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX'
+      · rw [dite_eq_left he] at hX'
         cases Result.ok_injective (MBody.evalWith_lift_ok hX').1
-      · rw [dif_neg he] at hX'
+      · rw [dite_eq_right he] at hX'
         obtain ⟨i, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨i1, -, hX'⟩ := bind_lift_ok hX'
         obtain ⟨s2, mid2, -, hX'⟩ := MBody.evalWith_bind_ok hX'
@@ -1343,10 +1343,10 @@ theorem mapGetBaseLoop_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : 
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
     refine (bind_ok_of (a := s1) ?_).trans ?_
     · by_cases he : entry = 0#u64
-      · rw [dif_pos he] at hX
+      · rw [dite_eq_left he] at hX
         simp only [he, ↓reduceIte]
         exact (MBody.evalWith_lift_ok hX).1
-      · rw [dif_neg he] at hX
+      · rw [dite_eq_right he] at hX
         simp only [he, ↓reduceIte]
         obtain ⟨i, hi, hX⟩ := bind_lift_ok hX
         obtain ⟨i1, hi1, hX⟩ := bind_lift_ok hX
@@ -1354,7 +1354,7 @@ theorem mapGetBaseLoop_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : 
         obtain ⟨s2, mid2, hY, hX⟩ := MBody.evalWith_bind_ok hX
         refine (bind_ok_of (a := s2) ?_).trans ?_
         · by_cases hh : i1 = hash
-          · rw [dif_pos hh] at hY
+          · rw [dite_eq_left hh] at hY
             simp only [hh, ↓reduceIte]
             obtain ⟨i2, hi2, hY⟩ := bind_lift_ok hY
             obtain ⟨o, ho, hY⟩ := bind_lift_ok hY
@@ -1370,7 +1370,7 @@ theorem mapGetBaseLoop_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : 
             rw [hidx', bind_ok]
             obtain ⟨k, v⟩ := kv
             exact (MBody.evalWith_lift_ok hY).1
-          · rw [dif_neg hh] at hY
+          · rw [dite_eq_right hh] at hY
             simp only [hh, ↓reduceIte]
             exact (MBody.evalWith_lift_ok hY).1
         · cases s2 <;> exact (MBody.evalWith_lift_ok hX).1
@@ -2355,12 +2355,12 @@ theorem mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32 {own : Option
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_Arc_Str_U32_Global_ArcStr_Blanket_PairArcStrU32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2384,12 +2384,12 @@ theorem mapInsert_NameKey_U32_PairNameKeyU32 {own : Option InputId} {m : Kernel.
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_NameKey_U32_Blanket_PairNameKeyU32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2413,12 +2413,12 @@ theorem mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl {own : Option Input
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2442,12 +2442,12 @@ theorem mapInsert_U32_Arc_Installed_EqU32_CloneU32_PairU32ArcInstalled {own : Op
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2471,12 +2471,12 @@ theorem mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr {own : Option InputId
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2500,12 +2500,12 @@ theorem mapInsert_U32_EqU32_CloneU32_PairU32U32 {own : Option InputId} {m : Kern
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2529,12 +2529,12 @@ theorem mapInsert_U32_EqU32_cloneInst_CopyU32_PairU32U32 {own : Option InputId} 
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2558,12 +2558,12 @@ theorem mapInsert_U32_Vec_EqU32_CloneU32_PairU32VecU32 {own : Option InputId} {m
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2587,12 +2587,12 @@ theorem mapInsert_Univ_U32_PairUnivU32 {own : Option InputId} {m : Kernel.storag
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_Univ_U32_Blanket_PairUnivU32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>
@@ -2616,12 +2616,12 @@ theorem mapInsert_Univ_U32_cloneInst_PairUnivU32 {own : Option InputId} {m : Ker
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
     refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
     by_cases hb : core.option.Option.is_some m.flat = true
-    · rw [dif_pos hb] at hi
+    · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
       obtain ⟨c, mid2, hc, hi⟩ := body_bind_ok hi
       first | rw [mapContainsKey_Univ_U32_Blanket_PairUnivU32 hfm hq hc, bind_ok]
       exact (body_lift_ok hi).1
-    · rw [dif_neg hb] at hi
+    · rw [dite_eq_right hb] at hi
       simp only [hb, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok hi).1
   | inr m2 =>

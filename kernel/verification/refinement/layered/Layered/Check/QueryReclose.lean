@@ -568,7 +568,7 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
       rw [hep.sameLocalsVec] at hget
       exact ⟨tyE, hget, Evidence.replays hev rfl⟩)
     (fun c hc => .inl (.inl hc)) (fun z hz c hc => .inr ⟨z, hz, hc⟩) hP hWF hlen
-    ((hob.mono hxA).congr hnd'') (by show zs <+: c1.en.locals.val; rw [hloc1])
+    ((hob.mono hxA).congr hnd'') (by change zs <+: c1.en.locals.val; rw [hloc1])
   exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
     Ξ.letSubst e₁ e₂ T T hΓ hEnvT (fun lvl hne => absurd (hrig lvl) hne) hlocOK hfree
     (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA.le (Nat.zero_le i))

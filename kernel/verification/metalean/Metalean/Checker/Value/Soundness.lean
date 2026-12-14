@@ -433,7 +433,7 @@ private theorem foldrSpineM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
   | nil =>
     cases sp' with
     | nil =>
-      simp only [foldrSpineMStore, Option.some.injEq, Prod.mk.injEq] at hfold
+      simp only [foldrSpineMStore] at hfold
       obtain ⟨rfl, rfl⟩ := hfold
       exact ⟨hst, e₀, hv₀, fun _ ht => ht⟩
     | cons _ _ => simp at hlen
@@ -1813,7 +1813,7 @@ private theorem apply_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     have h1 := hdefr T hright
     exact hbeta.trans (by rw [Expr.inst_subst_lift]; exact h1)
   | neutral h sp =>
-    simp only [applyM, Option.some.injEq, Prod.mk.injEq] at happ
+    simp only [applyM] at happ
     obtain ⟨rfl, rfl⟩ := happ
     refine ⟨?_, hst⟩
     intro n Γ f a hΓ hf ha
@@ -4440,7 +4440,7 @@ private theorem whnfToNat_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
         cases vsp with
         | cons _ _ => cases h; exact ⟨fun hres => absurd hres (by simp), hs1⟩
         | nil =>
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          simp only at h
           obtain ⟨rfl, rfl⟩ := h
           refine ⟨fun {n Γ e ηNat n'} hres hlu hΓ hctx hv ht0 T hT => ?_, hs1⟩
           split at hres
@@ -4465,7 +4465,7 @@ private theorem whnfToNat_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
               cases vsp with
               | cons _ _ => cases h; exact ⟨fun hres => absurd hres (by simp), hs1⟩
               | nil =>
-                simp only [Option.some.injEq, Prod.mk.injEq] at h
+                simp only at h
                 obtain ⟨rfl, rfl⟩ := h
                 refine ⟨fun {n Γ e ηNat n'} hres hlu hΓ hctx hv ht0 T hT => ?_, hs1⟩
                 split at hres; swap; · cases hres
@@ -4682,7 +4682,7 @@ private theorem inferVal_foldrSpine {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
   | nil =>
     cases sp' with
     | nil =>
-      simp only [foldrSpineMStore, Option.some.injEq, Prod.mk.injEq] at hfold'
+      simp only [foldrSpineMStore] at hfold'
       obtain ⟨rfl, _⟩ := hfold'
       exact ⟨Th, hTh, hheadTy⟩
     | cons _ _ => simp at hlen
@@ -7139,7 +7139,7 @@ private theorem foldrSpineM_quote_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
   | nil =>
     cases sp' with
     | nil =>
-      simp only [foldrSpineMStore, Option.some.injEq, Prod.mk.injEq] at hfold
+      simp only [foldrSpineMStore] at hfold
       obtain ⟨rfl, rfl⟩ := hfold
       exact ⟨hst, rh, hqh, hdefh⟩
     | cons _ _ => simp at hlen
@@ -9092,7 +9092,7 @@ private theorem fuelSound_strong {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
        fun _ h => by simp [applyM] at h,
        fun _ h => by simp [whnfM] at h,
        fun hst h => by
-         simp only [whnfToNatM, Option.some.injEq, Prod.mk.injEq] at h
+         simp only [whnfToNatM] at h
          obtain ⟨rfl, rfl⟩ := h
          exact ⟨fun hres => absurd hres (by simp), hst⟩,
        fun _ h => by simp [inferValM] at h,

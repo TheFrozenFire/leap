@@ -2502,7 +2502,7 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     (try (simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
       HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
       HostStateM6.dropInput, HostStateM6.allocFrozen, setFnM6, Nat.le_succ, le_refl,
-      EventM6.frozen?, true_and, false_and, reduceCtorEq, not_true_eq_false])) <;>
+      EventM6.frozen?, true_and, reduceCtorEq])) <;>
     (try (refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
           first
           | exact h.elim
@@ -2513,11 +2513,11 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     · by_cases hf : fid = st.nextFrozenId
       · right
         refine ⟨hf, by rw [hf], ?_⟩
-        show (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
+        change (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
         simp only [EventM6.frozen?]
         rw [hf, ← hidx]
       · left
-        rw [if_neg hf] at hfr
+        rw [ite_eq_right hf] at hfr
         exact hfr
     · change some fid0 = some fid at hf2
       have hff : fid0 = fid := Option.some.inj hf2
@@ -3054,7 +3054,7 @@ private theorem cpStackAt_succ (tr : TranscriptM6) (i : Nat) (iid : InputId) :
       rw [hget] at h'; cases h'
     rw [List.take_of_length_le (by omega), List.take_of_length_le hle]
   | some ev =>
-    rw [List.take_succ, hget, Option.toList_some, List.foldl_append]
+    rw [List.take_add_one, hget, Option.toList_some, List.foldl_append]
     rfl
 
 private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (st : AcceptedStateM6)
@@ -15491,8 +15491,8 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     ∀ r ∈ Model.allRows k.toK.entries, r ∈ Model.allRows k'.toK.entries := by
   unfold ModelEventSimM6 at hsim
   by_cases hinp : ev.input? ≠ some iid
-  · rw [if_pos hinp] at hsim; subst hsim; exact fun _ h => h
-  · rw [if_neg hinp] at hsim
+  · rw [ite_eq_left hinp] at hsim; subst hsim; exact fun _ h => h
+  · rw [ite_eq_right hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
     match c, ret with
@@ -15554,7 +15554,7 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       have hnoOwn : ¬ OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
-      rw [if_neg hnoOwn] at hsim
+      rw [ite_eq_right hnoOwn] at hsim
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
       · rw [h, Model.allRows_flushed]; exact fun _ h => h
@@ -15591,8 +15591,8 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     k'.failed = true ∧ k'.toK.entries = k.toK.entries := by
   unfold ModelEventSimM6 at hsim
   by_cases hinp : ev.input? ≠ some iid
-  · rw [if_pos hinp] at hsim; subst hsim; exact ⟨hf, rfl⟩
-  · rw [if_neg hinp] at hsim
+  · rw [ite_eq_left hinp] at hsim; subst hsim; exact ⟨hf, rfl⟩
+  · rw [ite_eq_right hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
     match c, ret with
@@ -15645,7 +15645,7 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
       have hnoOwn : ¬ OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
-      rw [if_neg hnoOwn] at hsim
+      rw [ite_eq_right hnoOwn] at hsim
       exact hsim.2 hf
     | .rollbackModuleArtifact iid' cp, .Ok () =>
       exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
@@ -15686,7 +15686,7 @@ private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       have hna : ¬ IsAllocEventM6 tr[t] := hsim.2.1 iid j t evJ tr[t] (by omega) hevJ hevt hinpJ hinpt
       exact modelEventSimM6_allRows hstep hnr hna hevt r ih'
     · unfold ModelEventSimM6 at hstep
-      rw [if_pos hinpt] at hstep
+      rw [ite_eq_left hinpt] at hstep
       rw [hstep]
       exact ih'
 
@@ -15711,7 +15711,7 @@ private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       obtain ⟨hf'', he''⟩ := modelEventSimM6_failed_frozen hstep hnr hna hevt hf'
       exact ⟨hf'', he''.trans he'⟩
     · unfold ModelEventSimM6 at hstep
-      rw [if_pos hinpt] at hstep
+      rw [ite_eq_left hinpt] at hstep
       rw [hstep]
       exact ⟨hf', he'⟩
 

@@ -1894,7 +1894,7 @@ private theorem discoverPrimaryCtors_inv {st : RawState} {lps sortNames : List N
     unfold discoverPrimaryCtors at h; injection h with hp; cases hp; exact hinv
   | cn :: rest, q, q', g, g', acc, acc', hinv, h => by
     unfold discoverPrimaryCtors at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hfind : ctors.find? (·.name == cn) with
     | none => rw [hfind] at h; cases h
     | some ctor =>
@@ -1920,7 +1920,7 @@ private theorem discoverPrimarySorts_inv {st : RawState} {lps sortNames : List N
     unfold discoverPrimarySorts at h; injection h with hp; cases hp; exact hinv
   | ty :: rest, q, q', g, g', acc, acc', hinv, h => by
     unfold discoverPrimarySorts at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases hc : discoverPrimaryCtors st lps sortNames nparams ctors ty.ctors q g #[] with
     | error _ => rw [hc] at h; cases h
     | «ok» r1 =>
@@ -1938,7 +1938,7 @@ private theorem discoverAuxCtors_inv {st : RawState} {lps sortNames : List Name}
     unfold discoverAuxCtors at h; injection h with hp; cases hp; exact hinv
   | (_, origTy) :: rest, q, q', g, g', acc, acc', hinv, h => by
     unfold discoverAuxCtors at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases hs : specializeContainerCtor lps src key.levels key.params origTy with
     | error _ => rw [hs] at h; cases h
     | «ok» bodySpec =>
@@ -1962,7 +1962,7 @@ private theorem drainAuxQueue_inv {st : RawState} {lps sortNames : List Name} {n
       cases fuel with
       | zero => cases h
       | succ fuel' =>
-        simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+        simp only [Bind.bind, Except.bind, throw_eq_error] at h
         cases hsrc : st.indSources.get? q[cursor].containerPos with
         | none => rw [hsrc] at h; cases h
         | some src =>
@@ -2014,7 +2014,7 @@ theorem runNestedDiscovery_sound {st : RawState} {lps sortNames : List Name} {np
       disc.groups[i]? = some gi → disc.groups[j]? = some gj →
       gi.base + gi.size ≤ gj.base) := by
   unfold runNestedDiscovery at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   cases hp : discoverPrimarySorts st lps sortNames nparams ctors types #[] #[] #[] with
   | error _ => rw [hp] at h; cases h
   | «ok» r1 =>
@@ -2300,7 +2300,7 @@ private theorem evalParamTeleInEnv_sound {ζ : Sigs} {E : Env ζ} {kE : KEnv} {k
   | p, k :: rest, Γ_syn, Γ_val, Δ, ctx, ctxOut, vs, vsOut, s, sOut,
       hs, hΓs, hΓv, hctx, hcv, hρ, hΔden, hΓΔ, h => by
     unfold evalParamTeleInEnv at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     obtain ⟨⟨vpty, s1⟩, hev, h⟩ := liftStore_bind_ok h
     -- Split `Δ : Ctx ζ ℓ p (p + (rest.length + 1))` into first entry `A` and tail `Δrest`
     have hsplit : ∀ {a b : Nat} (Δ₀ : Ctx ζ ℓ a b) (hlt : a < b),
@@ -2406,7 +2406,7 @@ private theorem checkDroppedArgsInF_sound {ζF : Sigs} {E_F : Env ζF} {kE : KEn
       hs, hlen, hΔden, hwfPrefRest, hσs, hσv, hσEq, hρDs, h => by
     simp only [List.zip_cons_cons] at h ⊢
     unfold checkDroppedArgsInF at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     obtain ⟨⟨vExpSort, s0⟩, hi0, h⟩ := liftStore_bind_ok h
     obtain ⟨_, s0b, hw0, h⟩ := liftWhnfSort_bind_ok h
     obtain ⟨⟨vExpTy, s1⟩, he1, h⟩ := liftStore_bind_ok h
@@ -2577,7 +2577,7 @@ private theorem translateAuxParams_sound {st stFPrimary : RawState} {lps : List 
     exact ⟨by simp, fun _ hj => by cases hj⟩
   | d :: rest, accF, accKI, paramsF, paramsKI, h => by
     unfold translateAuxParams at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases h1 : translateExportExpr stFPrimary lps List.nil false none nparams d with
     | error _ => rw [h1] at h; cases h
     | «ok» kdF =>
@@ -2600,7 +2600,7 @@ private theorem translateAuxParams_sound {st stFPrimary : RawState} {lps : List 
             | cons d' rs ih =>
               intro aF aKI pF pKI hp i x hx
               unfold translateAuxParams at hp
-              simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at hp
+              simp only [Bind.bind, Except.bind] at hp
               cases ht1 : translateExportExpr stFPrimary lps List.nil false none nparams d' with
               | error _ => rw [ht1] at hp; cases hp
               | «ok» _ =>
@@ -2635,7 +2635,7 @@ theorem checkCtorsInF_sound {ζF : Sigs} {E_F : Env ζF} {stFPrimary : RawState}
   | nil => intro _ hc; cases hc
   | cons ctor rest ih =>
     unfold checkCtorsInF at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases htr : translateExportExpr stFPrimary ctor.levelParams List.nil false none 0 ctor.type with
     | error _ => rw [htr] at h; cases h
     | «ok» kctyF =>
@@ -2678,7 +2678,7 @@ theorem checkRecsInC_sound {ζC : Sigs} {E_C : Env ζC} {stC : RawState} {kE' : 
   | cons pair rest ih =>
     rcases pair with ⟨recDecl, sNat⟩
     unfold checkRecsInC at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases htr : translateExportExpr stC recDecl.levelParams List.nil false none 0 recDecl.type with
     | error _ => rw [htr] at h; cases h
     | «ok» krtyC =>
@@ -2774,7 +2774,7 @@ private theorem checkStep8AuxLevels_sound {kE : KEnv} {ℓ : Nat} {blockLevel : 
   | List.nil, _, _, hmem => by cases hmem
   | kaux :: rest, h, k, hk => by
     unfold checkStep8AuxLevels at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hkIa : kE[kaux.containerPos]? with
     | none => rw [hkIa] at h; cases h
     | some ent =>
@@ -2814,7 +2814,7 @@ private theorem checkFieldSortsInFTemp_sound {ζFt : Sigs} {stFtemp : RawState} 
     exact ⟨hs, trivial⟩
   | idx, fExpr :: rest, Γ_syn, Γ_val, curCtx, curVs, s, s', hs, hΓs, hΓv, hctx, hcv, hρ, h => by
     unfold checkFieldSortsInFTemp at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases htr : translateExportExpr stFtemp lps List.nil false none (nparams + idx) fExpr with
     | error _ => rw [htr] at h; cases h
     | «ok» kField =>
@@ -2837,9 +2837,9 @@ private theorem checkFieldSortsInFTemp_sound {ζFt : Sigs} {stFtemp : RawState} 
               simp only [hdisj, ↓reduceIte] at h
               cases hev : evalM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel kField
                   (VEnv.mk (FLevel.params lps.length) curVs) s2 with
-              | error _ => simp [liftStore, hev] at h
+              | error _ => simp [hev] at h
               | «ok» p3 =>
-                rcases p3 with ⟨vField, s3⟩; simp only [liftStore, hev] at h
+                rcases p3 with ⟨vField, s3⟩; simp only [hev] at h
                 obtain ⟨hs1, t', T', hdt', htyRep, ht'Ty⟩ :=
                   inferM_sound hE hkE hka hs hΓv hctx hρ (envTyped_id hΓv) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
                 rw [expr_instL_param_subst_id] at ht'Ty
@@ -2954,7 +2954,7 @@ private theorem checkStep8RecElimFlags_sound {kI : KInductive} :
   | List.nil, _, _, hm => by cases hm
   | r :: rest, h, r', hr' => by
     unfold checkStep8RecElimFlags at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hok : (r.levelParams.length == (if kI.largeElim then kI.nlevels + 1 else kI.nlevels) && r.k == kI.isK) with
     | false => simp [hok] at h
     | true =>
@@ -2989,7 +2989,7 @@ theorem checkStep8Universes_sound {ζFt : Sigs} {st stFtemp : RawState} {E_Ftemp
         r.levelParams.length = (if kI.largeElim then first.levelParams.length + 1 else first.levelParams.length) ∧
         r.k = kI.isK) := by
   unfold checkStep8Universes at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+  simp only [Bind.bind, Except.bind, throw_eq_error] at h
   cases hlv : checkLevelValid first.levelParams.length kI.level with
   | false => simp [hlv] at h
   | true =>
@@ -3249,21 +3249,21 @@ private theorem classifyFieldInFTemp_sound {ζFt : Sigs} {stFtemp : RawState} {E
                 simp only [Bool.and_eq_true, Bool.not_eq_true'] at hclK
                 cases hiC : inferM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel fieldCtx kClean
                     (VEnv.mk (FLevel.params lps.length) fieldVs) s2 with
-                | error _ => simp [liftStore, hiC] at h
+                | error _ => simp [hiC] at h
                 | «ok» pC0 =>
-                  rcases pC0 with ⟨vCleanSort, sC0⟩; simp only [liftStore, hiC] at h
+                  rcases pC0 with ⟨vCleanSort, sC0⟩; simp only [hiC] at h
                   cases hwC : whnfM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel true fieldCtx vCleanSort sC0 with
-                  | error _ => simp [liftWhnfSort, hwC] at h
+                  | error _ => simp [hwC] at h
                   | «ok» pC1 =>
-                    rcases pC1 with ⟨wCS, sC1⟩; simp only [liftWhnfSort, hwC] at h
+                    rcases pC1 with ⟨wCS, sC1⟩; simp only [hwC] at h
                     cases wCS with
                     | sort flC =>
                       dsimp only at h
                       cases hevC : evalM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel kClean
                           (VEnv.mk (FLevel.params lps.length) fieldVs) sC1 with
-                      | error _ => simp [liftStore, hevC] at h
+                      | error _ => simp [hevC] at h
                       | «ok» pC =>
-                        rcases pC with ⟨vClean, sC⟩; simp only [liftStore, hevC] at h
+                        rcases pC with ⟨vClean, sC⟩; simp only [hevC] at h
                         cases hcvC : convM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel fieldCtx
                             vFieldFtemp vClean { sC with hitFuel := false } with
                         | mk eqOk sD =>
@@ -3327,21 +3327,21 @@ private theorem classifyFieldInFTemp_sound {ζFt : Sigs} {stFtemp : RawState} {E
                     set kRec := kPiTele xs (kApps (.const targetPos (FLevel.params lps.length)) (pVars ++ qIdxs))
                     cases hiR : inferM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel fieldCtx kRec
                         (VEnv.mk (FLevel.params lps.length) fieldVs) s2 with
-                    | error _ => simp [liftStore, hiR] at h
+                    | error _ => simp [hiR] at h
                     | «ok» pD0 =>
-                      rcases pD0 with ⟨vRecSort, sD0⟩; simp only [liftStore, hiR] at h
+                      rcases pD0 with ⟨vRecSort, sD0⟩; simp only [hiR] at h
                       cases hwR : whnfM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel true fieldCtx vRecSort sD0 with
-                      | error _ => simp [liftWhnfSort, hwR] at h
+                      | error _ => simp [hwR] at h
                       | «ok» pD1 =>
-                        rcases pD1 with ⟨wRS, sD1⟩; simp only [liftWhnfSort, hwR] at h
+                        rcases pD1 with ⟨wRS, sD1⟩; simp only [hwR] at h
                         cases wRS with
                         | sort flR =>
                           dsimp only at h
                           cases hevR : evalM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel kRec
                               (VEnv.mk (FLevel.params lps.length) fieldVs) sD1 with
-                          | error _ => simp [liftStore, hevR] at h
+                          | error _ => simp [hevR] at h
                           | «ok» pD =>
-                            rcases pD with ⟨vRec, sD⟩; simp only [liftStore, hevR] at h
+                            rcases pD with ⟨vRec, sD⟩; simp only [hevR] at h
                             cases hcvR : convM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel fieldCtx
                                 vFieldFtemp vRec { sD with hitFuel := false } with
                             | mk eqOk sE =>
@@ -3461,9 +3461,9 @@ private theorem checkPrimCtorFieldsInFTemp_sound {ζFt : Sigs} {st stFtemp : Raw
             | «ok» pO =>
               rcases pO with ⟨uO, st1⟩; rw [hinfO] at h; dsimp only at h
               cases hevO : evalM st.kE st.ka lps.length st.fuel kOrdTy (VEnv.mk (FLevel.params lps.length) ordVsE) st1 with
-              | error _ => simp [liftStore, hevO] at h
+              | error _ => simp [hevO] at h
               | «ok» pO2 =>
-                rcases pO2 with ⟨vOrdTy, st2⟩; simp only [liftStore, hevO] at h
+                rcases pO2 with ⟨vOrdTy, st2⟩; simp only [hevO] at h
                 obtain ⟨hfStOut, hrest⟩ := checkPrimCtorFieldsInFTemp_sound hE hkE hka
                   (leanPos := leanPos + 1) (Γ_syn := Γ_syn.snoc A) (Γ_val := Γ_val.snoc rA)
                   hfSt2 hΓs1 hΓv1 hctx1 hcv1 hρ1 hfsbRest h
@@ -3483,9 +3483,9 @@ private theorem checkPrimCtorFieldsInFTemp_sound {ζFt : Sigs} {st stFtemp : Raw
               | «ok» pO =>
                 rcases pO with ⟨uO, st1⟩; rw [hinfO] at h; dsimp only at h
                 cases hevO : evalM st.kE st.ka lps.length st.fuel kOrdTy (VEnv.mk (FLevel.params lps.length) ordVsE) st1 with
-                | error _ => simp [liftStore, hevO] at h
+                | error _ => simp [hevO] at h
                 | «ok» pO2 =>
-                  rcases pO2 with ⟨vOrdTy, st2⟩; simp only [liftStore, hevO] at h
+                  rcases pO2 with ⟨vOrdTy, st2⟩; simp only [hevO] at h
                   obtain ⟨hfStOut, hrest⟩ := checkPrimCtorFieldsInFTemp_sound hE hkE hka
                     (leanPos := leanPos + 1) (Γ_syn := Γ_syn.snoc A) (Γ_val := Γ_val.snoc rA)
                     hfSt2 hΓs1 hΓv1 hctx1 hcv1 hρ1 hfsbRest h
@@ -3561,7 +3561,7 @@ private theorem checkPrimSortCtorsInFTemp_sound {ζFt : Sigs} {st stFtemp : RawS
   | c, cname :: rest, sCtors, sCtorsOut, sOrders, sOrdersOut, fSt, fStOut, inferSt, inferStOut,
       hfSt, hcsz, hosz, h => by
     unfold checkPrimSortCtorsInFTemp at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hfind : ctors.find? (·.name == cname) with
     | none => rw [hfind] at h; cases h
     | some ctor =>
@@ -3718,7 +3718,7 @@ private theorem checkPrimSortsInFTemp_sound {ζFt : Sigs} {st stFtemp : RawState
   | s, ty :: rest, kCtors, kCtorsOut, metaOrders, metaOrdersOut, fSt, fStOut, inferSt, inferStOut,
       hfSt, hksz, hmsz, hniAll, h => by
     unfold checkPrimSortsInFTemp at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hsr : primReplaced[s]? with
     | none => rw [hsr] at h; cases h
     | some sRepl =>
@@ -3907,7 +3907,7 @@ private theorem checkAuxCtorsInFTemp_sound {ζFt : Sigs} {st stFtemp : RawState}
     exact ⟨hfSt, by simp [hsz], fun _ _ hx => hx, fun _ _ hi => by cases hi⟩
   | cA, kcA :: rest, auxCtors, auxCtorsOut, fSt, fStOut, hfSt, hsz, h => by
     unfold checkAuxCtorsInFTemp at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     set nTot := kcA.ordinary.size + kcA.recursive.size
     cases hmo : sOrdersA[cA]? with
     | none => rw [hmo] at h; cases h
@@ -4044,7 +4044,7 @@ private theorem checkAuxSortsInFTemp_sound {ζFt : Sigs} {st stFtemp : RawState}
     exact ⟨hfSt, by simp [hsz], fun _ _ hx => hx, fun _ hi => by cases hi⟩
   | a, _ :: rest, auxSorts, auxSortsOut, fSt, fStOut, hfSt, hsz, h => by
     unfold checkAuxSortsInFTemp at h
-    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind, throw_eq_error] at h
     cases hsp : auxKSpecs[a]? with
     | none => rw [hsp] at h; cases h
     | some spec =>
@@ -4196,7 +4196,7 @@ theorem checkStep5Positivity_sound {ζFt : Sigs} {st stFtemp : RawState} {E_Ftem
               hasOccActive (types.map (·.name)) ix = false ∧
               independentRec nTot earlierRec 0 ix = true) := by
   unfold checkStep5Positivity at h
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, throw_eq_error] at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   cases hev : evalParamTeleInEnv stFtemp.kE stFtemp.ka first.levelParams.length stFtemp.fuel 0
       kParams.toList VCtx.empty List.nil Store.empty with
   | error _ => rw [hev] at h; cases h
@@ -4348,9 +4348,9 @@ theorem checkIndTypesPost_sound {ζ₀ ζ : Sigs} {E₀ : Env ζ₀} {E : Env ζ
               cases uEq; simp only [liftStore, hteqRes] at h
               cases hckRes : checkKTermTypeRes st'.fuel st'.kE st'.ka kI.nlevels
                   (.head (.ind pos s₀ (FLevel.params kI.nlevels))) kty with
-              | error _ => simp [liftStore, hckRes] at h
+              | error _ => simp [hckRes] at h
               | «ok» uCk =>
-                cases uCk; simp only [liftStore, hckRes] at h
+                cases uCk; simp only [hckRes] at h
                 have hteq := checkKTypeEqRes_ok_iff.mp hteqRes
                 have hck := checkKTermTypeRes_ok_iff.mp hckRes
                 intro i ty₀ hi
@@ -4750,7 +4750,7 @@ theorem pushGenRecsInR0_sound {ζC ζCur : Sigs} {E_C : Env ζC} {E_Cur : Env ζ
     exact ⟨ζCur, E_Cur, hwfCur, hdenCur, hkaCur, by simp, fun _ hm => by cases hm⟩
   | cons gr rest ih =>
     unfold pushGenRecsInR0 at h
-    simp only [Bind.bind, Except.bind, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases htr : translateExportExpr stC elimLvls List.nil false none 0 gr.type with
     | error _ => rw [htr] at h; cases h
     | «ok» kGenTy =>
@@ -4761,9 +4761,9 @@ theorem pushGenRecsInR0_sound {ζC ζCur : Sigs} {E_C : Env ζC} {E_Cur : Env ζ
       cases uCl; simp only [liftStore, hclRes] at h
       have hcl := checkKClosedTypeRes_ok_iff.mp hclRes
       cases hckRes : checkDeclRes stC.fuel kECur (KDecl.axiom elimLvls.length kGenTy) stC.ka with
-      | error _ => simp [liftStore, hckRes] at h
+      | error _ => simp [hckRes] at h
       | «ok» kENext =>
-        simp only [liftStore, hckRes] at h
+        simp only [hckRes] at h
         have hck := checkDeclRes_ok_iff.mp hckRes
         obtain ⟨genTyC, uC, hdC, htsC⟩ := checkKClosedType_sound hwfC hdenC hkaC hcl
         obtain ⟨tNext, _, _, _, _, hwfNext, hdenNext, hpushNext⟩ :=
@@ -4795,7 +4795,7 @@ theorem checkGenRulesInR0_sound {ζR0 : Sigs} {E_R0 : Env ζR0}
   | nil => intro _ hm; cases hm
   | cons rule rest ih =>
     unfold checkGenRulesInR0 at h
-    simp only [Bind.bind, Except.bind, throw_eq_error] at h
+    simp only [Bind.bind, Except.bind] at h
     cases htr1 : translateExportExpr stR0 elimLvls List.nil false none 0 rule.symRedex with
     | error _ => rw [htr1] at h; cases h
     | «ok» kRedex =>
@@ -4812,10 +4812,10 @@ theorem checkGenRulesInR0_sound {ζR0 : Sigs} {E_R0 : Env ζR0}
           simp only [liftStore, hi1] at h
           cases hi2 : inferM stR0.kE stR0.ka elimLvls.length stR0.fuel VCtx.empty kRhs
               (VEnv.mk (FLevel.params elimLvls.length) List.nil) s1' with
-          | error _ => simp [liftStore, hi2] at h
+          | error _ => simp [hi2] at h
           | «ok» p2 =>
             rcases p2 with ⟨vRhsTy, s2'⟩
-            simp only [liftStore, hi2] at h
+            simp only at h
             cases hcv : convM stR0.kE stR0.ka elimLvls.length stR0.fuel VCtx.empty vRhsTy vRedexTy
                 { s2' with hitFuel := false } with
             | mk eqOk s3' =>

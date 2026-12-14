@@ -81,7 +81,7 @@ theorem leNat_bytesOf (all : Slice U8) (pos : Nat) :
       bytesOf_get all (by omega), bytesOf_get all (by omega)]
     simp only [Nat.add_zero, Nat.mul_zero]
   · rename_i h
-    simp []
+    simp
 
 /-- `flat::take`: the `len` bytes at the cursor and the advanced cursor, or a short read. -/
 theorem take_eq (all : Slice U8) (pos len : Usize) :
@@ -201,7 +201,7 @@ theorem leNat4_bytesOf (all : Slice U8) (pos : Nat) :
       bytesOf_get all (by omega)]
     simp only [Nat.add_zero, Nat.mul_zero]
   · rename_i h
-    simp []
+    simp
 
 /-- `flat::word`: the little-endian word at the cursor and the advanced cursor, or a short read. -/
 theorem word_eq (all : Slice U8) (pos : Usize) :
@@ -443,7 +443,7 @@ theorem idx_PACKED_NODES : Kernel.flat.PACKED_NODES.wrapping_sub 1#usize = 0#usi
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
   have hk : (1#usize : Usize).val = 1 := by scalar_tac
   have hr : (0#usize : Usize).val = 0 := by scalar_tac
-  simp only [Usize.wrapping_sub_val_eq, h1, hk, hr]
+  simp only [Usize.wrapping_sub_val_eq, h1, hr]
   rw [sub1_mod _ _ (by omega) (by omega)]
 
 theorem idx_EXTRA : Kernel.flat.EXTRA.wrapping_sub 1#usize = 1#usize := by
@@ -453,7 +453,7 @@ theorem idx_EXTRA : Kernel.flat.EXTRA.wrapping_sub 1#usize = 1#usize := by
   have h1 : (1#usize : Usize).val = 1 := by scalar_tac
   have hk : (2#usize : Usize).val = 2 := by scalar_tac
   have hr : (1#usize : Usize).val = 1 := by scalar_tac
-  simp only [Usize.wrapping_sub_val_eq, h1, hk, hr]
+  simp only [Usize.wrapping_sub_val_eq, h1, hk]
   rw [sub1_mod _ _ (by omega) (by omega)]
 
 theorem idx_LEVEL_ARGS : Kernel.flat.LEVEL_ARGS.wrapping_sub 1#usize = 2#usize := by
@@ -762,7 +762,7 @@ theorem append_get_lt {l : List Nat} {a j : Nat} (h : j < l.length) : (l ++ [a])
   simp [List.getElem!_eq_getElem?_getD, List.getElem?_append_left h]
 
 theorem append_get_eq {l : List Nat} {a : Nat} : (l ++ [a])[l.length]! = a := by
-  simp []
+  simp
 
 theorem shl_one_31_val : ((1#usize).wrapping_shl_IScalar 31#i32).val = 2 ^ 31 := by
   have := usize_size_ge

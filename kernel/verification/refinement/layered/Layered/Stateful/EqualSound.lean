@@ -390,7 +390,7 @@ private theorem equal_level_loop_checked :
         exact ⟨he, walk.visit inserted (fun _ hq => hq) (.inl (repeated rfl))⟩
       | true =>
         try dsimp only at h
-        try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, lift, bind_ok] at h
+        try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
         peel h as ⟨na, readA⟩
         peel h as ⟨nb, readB⟩
         cases na <;> cases nb <;> unwind h using [pair_push]
@@ -404,7 +404,7 @@ private theorem equal_level_loop_checked :
                dsimp only <;> first
                | exact True.intro
                | assumption
-               | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])
+               | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true])
                | (refine And.intro ?_ ?_ <;>
                   exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])))
 
@@ -461,7 +461,6 @@ private theorem equal_try_view {s : scope_backend.Storage} {e : U32} {nv : scope
   | none => cases Result.ok_injective h
   | some p =>
     simp only [core.option.Option.map,
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView,
       scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -972,8 +971,7 @@ theorem identical_constructor_sound_of_facts {s : parse.Input} {k : Model.K} {g 
       have fields : old.kind = .Constructor parent (UScalar.cast .Usize blockParams) (UScalar.cast .Usize c.fields) ∧
           old.unsafe_ = c.unsafe_ ∧ q = eq' := by
         have identOK := hrows.identityOK _ old hold
-        simp only [core.option.Option.as_deref, core.ops.deref.DerefArc, core.option.Option.map,
-          alloc.sync.Arc.deref, bind_ok] at hcall
+        simp only [core.option.Option.as_deref, alloc.sync.Arc.deref, bind_ok] at hcall
         cases hIdentity : old.identity <;> simp only [hIdentity, bind_ok] at hcall identOK
         all_goals unwind hcall
         all_goals subst_vars
@@ -1039,7 +1037,7 @@ private theorem equal_type_loop (k : Model.K) (g : RepGhost) (parent : Model.Nam
         rcases accepted with bad | bad <;> cases bad
       | Ok result =>
         cases result
-        simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at h
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at h
         obtain ⟨valid, sig, row, p, dn, dp, dt, parentRead, found, sigEq, npart, safe, knd⟩ :=
           identical_constructor_sound_of_facts hrep hinv call
         have sameParent := DenotesName.functional parentRead hparent
@@ -1140,8 +1138,7 @@ theorem identical_type_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGh
     · rw [ite_eq_right partialFlag] at hcall
       have partialOff : old.partial = false := Bool.eq_false_of_not_eq_true partialFlag
       have ident := hrows.identityOK _ old hold
-      simp only [core.option.Option.as_deref, core.ops.deref.DerefArc, core.option.Option.map,
-        alloc.sync.Arc.deref, bind_ok] at hcall
+      simp only [core.option.Option.as_deref, alloc.sync.Arc.deref, bind_ok] at hcall
       cases hid : old.identity with
       | none =>
         simp only [hid, bind_ok] at hcall
@@ -1237,7 +1234,7 @@ private theorem equal_ctor_scan (s : parse.Input) (block : declaration.Inductive
   | none =>
     cases Result.ok_injective h
     simp only [equal_next_nil read, List.map_nil, List.nodup_nil, List.not_mem_nil, or_false,
-      forall_const, false_implies, implies_true, and_true, and_self, iff_self]
+      forall_const, false_implies, and_self, iff_self]
   | some c =>
     have rest := equal_next_cons read
     peel h as ⟨step, insert⟩
@@ -1321,7 +1318,7 @@ private theorem equal_block_scan :
     have checked := equal_types_pass s block names _ _ _ solve accepted
     rw [equal_vec_iter start] at checked
     simp only [nil, blockNames, List.flatMap_nil, List.nodup_nil, List.not_mem_nil, List.map_nil,
-      List.append_nil, false_implies, implies_true, forall_const, and_true, true_and]
+      List.append_nil, false_implies, implies_true, true_and]
     exact ⟨names, eq, rfl, equal_default_inv fresh, checked⟩
   | some i =>
     have rest := equal_next_cons read
@@ -1513,7 +1510,7 @@ theorem identical_block_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepG
     cases Result.ok_injective hcall
   obtain ⟨unique, _, names, eq, named, valid, checked⟩ := equal_block_scan _ _ _ _ _ _ _ hcall
   rw [rest] at unique named
-  simp only [alloc.vec.Vec.new, List.nil_append] at named
+  simp only [alloc.vec.Vec.new] at named
   obtain ⟨ms, denNames⟩ := checked.names_denote hrep
   have namesOK : List.Forall₂ (DenotesName s) names.val ms := named.symm ▸ denNames
   obtain ⟨types, den, installed⟩ := checked.denotes hrep namesOK valid

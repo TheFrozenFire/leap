@@ -697,6 +697,7 @@ namespace Leap.Host.Generated.Rule""")
     for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*), (\(\)|\([\w, ]+\)|\w+) => (.+)$", calls, re.M):
         ctor, _, pattern, rhs = m.groups()
         params = binders[ctor]
+        head = f"def {ctor} {params}".rstrip()
         kinds = " ".join(re.findall(r"\((\w+) :", params))
         site_expr = f"(Site.{ctor} {kinds})" if kinds else f"Site.{ctor}"
         if pattern in kinds.split():
@@ -705,17 +706,17 @@ namespace Leap.Host.Generated.Rule""")
         if ctor == "onceLockGetMutBack":
             # The write-back applies the back function the `onceLockGetMut` reply handed out.
             value = "Option (OnceLockLevel.super.Value k)"
-            print(f"\ndef {ctor} {params} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
+            print(f"\n{head} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
                   f" (v : {value}) :\n    BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} (back, v)")
         elif pattern == "()":
-            print(f"\ndef {ctor} {params} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
+            print(f"\n{head} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
-            print(f"\ndef {ctor} {params} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  fun {vs} => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
         else:
-            print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.

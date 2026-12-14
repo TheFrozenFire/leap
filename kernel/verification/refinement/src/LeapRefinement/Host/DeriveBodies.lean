@@ -241,7 +241,7 @@ def staticArity (f : Expr) : MetaM Nat := do
       let d ← x.fvarId!.getDecl
       let nm := d.userName.eraseMacroScopes.toString
       let isSort := (← whnf d.type).isSort
-      let base := (nm.toList.reverse.dropWhile Char.isDigit).reverse.asString
+      let base := String.ofList (nm.toList.reverse.dropWhile Char.isDigit).reverse
       let dictionary ← if generated then pure (base.endsWith "Inst")
         else pure (← whnf d.type).isForall <||> isDictionary d.type
       if !(isSort || dictionary) then break
@@ -663,7 +663,7 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
     for (pos, hyp) in [(true, c), (false, mkNot c)] do
       let (branch, m) ← withLocalDeclD `h hyp fun h => do
         let value := if pos then (if dep then mkApp t h else t) else (if dep then mkApp e h else e)
-        let eq ← mkAppOptM (if dep then (if pos then ``dif_pos else ``dif_neg) else (if pos then ``if_pos else ``if_neg))
+        let eq ← mkAppOptM (if dep then (if pos then ``dite_eq_left else ``dite_eq_right) else (if pos then ``ite_eq_left else ``ite_eq_right))
           #[c, inst, h, α, t, e]
         let m ← mkFreshExprSyntheticOpaqueMVar (mkApp ty.appFn! value.headBeta)
         return (← mkLambdaFVars #[h] (← mkAppM (impl ++ `of_eq) #[eq, m]), m.mvarId!)

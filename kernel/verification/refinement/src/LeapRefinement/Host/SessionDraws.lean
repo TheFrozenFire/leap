@@ -49,7 +49,7 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     | returnCatchErr catchErr _ =>
       simp [isCatchErr] at catchErr
     | draw _ => exact .inl ⟨_, rfl⟩
-    | leaveUnwoundSite notLeaf => simp [isResourceSite, DrawSite] at notLeaf
+    | leaveUnwoundSite notLeaf => simp [isResourceSite] at notLeaf
   · exact .inl ⟨f, by rw [step.otherLanes lane (Ne.symm hl), htop]⟩
 
 /-- No draw state entry exists for a ticket not yet issued. -/

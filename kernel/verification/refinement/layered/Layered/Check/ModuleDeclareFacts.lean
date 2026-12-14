@@ -2106,7 +2106,7 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
                     validate_signature_store_ok (hT2.symm ▸ hok) (hT2.symm ▸ hlw) (hT2.symm ▸ hinst) hval1
                   cases unint with
                   | true =>
-                    simp only [↓reduceIte, lift, bind_ok] at h
+                    simp only [↓reduceIte] at h
                     obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -2121,7 +2121,7 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
                       exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
                         insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
                   | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
+                    simp only [Bool.false_eq_true, ↓reduceIte, alloc.sync.Arc.new, alloc.sync.Arc.clone] at h
                     obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -2230,7 +2230,7 @@ private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
                 | Ok _ =>
                   cases unint with
                   | true =>
-                    simp only [↓reduceIte, lift, bind_ok] at h
+                    simp only [↓reduceIte] at h
                     obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -2238,7 +2238,7 @@ private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
                       cases (Prod.mk.inj (Result.ok_injective h)).2
                       exact (insert_decl_compact hins).trans (congrArg env.Environment.compact_name_intern hEnv2)
                   | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
+                    simp only [Bool.false_eq_true, ↓reduceIte, alloc.sync.Arc.new, alloc.sync.Arc.clone] at h
                     obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1

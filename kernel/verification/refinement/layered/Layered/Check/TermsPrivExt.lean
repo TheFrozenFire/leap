@@ -215,7 +215,7 @@ theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : 
   obtain ⟨o, ho⟩ : ∃ o, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a
       (Usize.ofNatCore i hlt) = Result.ok o := by
     unfold arenaCell at hx
-    rw [dif_pos himax] at hx
+    rw [dite_eq_left himax] at hx
     dsimp only at hx
     split at hx
     · next hex => exact hex
@@ -231,7 +231,7 @@ theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : 
   have hlen : a.base.len.val ≤ Usize.max := by scalar_tac
   have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
   have hlenB : arenaLen b = a.base.len.val + (a.tail.val ++ t).length := by
-    show b.base.len.val + b.tail.val.length = _
+    change b.base.len.val + b.tail.val.length = _
     rw [h.base, ht]
   unfold verified_arena.Arena.try_get storage.Base.get_with_tail at ho ⊢
   simp only [alloc.sync.Arc.deref, lift, bind_ok, Leap.Refinement.Models.slice_get_usize_spec, alloc.vec.Vec.deref,

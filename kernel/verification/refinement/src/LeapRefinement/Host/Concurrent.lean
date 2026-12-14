@@ -314,7 +314,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
     · cases hra : receiverAccess c with
       | none => trivial
       | shared id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
         intro act' hmem
         obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
         obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.shared
@@ -322,7 +322,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
         exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
           (uses_input_exclusive_of hr)).2 (by simp)
       | exclusive id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
           (act', ReceiverAccess.shared id) ∉ OpenPublic pre
         intro act'
         constructor
@@ -367,7 +367,7 @@ theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracket
 private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l x : Label sessionABI p}
     (h : pre ++ [l] <+: [x]) : pre = [] ∧ l = x := by
   have hlen : (pre ++ [l]).length ≤ ([x] : List (Label sessionABI p)).length := List.IsPrefix.length_le h
-  simp only [List.length_append, List.length_singleton, List.length_cons, List.length_nil] at hlen
+  simp only [List.length_append, List.length_cons, List.length_nil] at hlen
   have h2 : pre.length = 0 := by omega
   have h3 : pre = [] := List.eq_nil_of_length_eq_zero h2
   subst h3
