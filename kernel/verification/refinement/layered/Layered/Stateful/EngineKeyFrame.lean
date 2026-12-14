@@ -519,15 +519,6 @@ elab "derive_key_frame " fn:ident : command => do
         intros
         name_key_call h
         core_opaque (expose_tuple_aliases; walk_loop_key h key loop ih)))
-  else if g == ``nbe.Engine.prune || g == ``nbe.Engine.prune_pushed then
-    elabCommand (← `(command|
-      theorem $theoremName:ident : $frame := by
-        unfold $frame
-        intro key
-        intros
-        name_key_call h
-        unfold $fn at h
-        core_opaque (expose_tuple_aliases; walk_external_key h key)))
   else
     elabCommand (← `(command|
       theorem $theoremName:ident : $frame := by
