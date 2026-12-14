@@ -77,7 +77,7 @@ def refused_present():
     """The refused symbols the stamped image defines."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     return sorted(n for n in REFUSED
-                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"(?![\w.'])", text, re.M))
 
 
 def refusal(extra):
@@ -115,7 +115,7 @@ def check_arc_reads(bodies):
         },
     }
     for operation, callers in expected.items():
-        call = re.compile(r"(?<![.\w])" + re.escape(operation) + r"(?![.\w])")
+        call = re.compile(r"(?<![.\w'])" + re.escape(operation) + r"(?![.\w'])")
         counts = {}
         open_helpers, owner_to_helper, _, _ = recursion_metadata()
         for name in bodies:
@@ -127,6 +127,19 @@ def check_arc_reads(bodies):
         if counts != callers:
             raise ValueError(f"{operation}: expected calls {callers}, found {counts}")
 
+
+
+# Qualified Lean identifier token: preserves apostrophes in primed names (e.g. `diagnostic'`, `closure'`).
+IDENT_TOKEN = re.compile(r"(?<![\w.'])([A-Za-z_][\w.«»']*)")
+
+
+def _no_dup_object_pairs(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate JSON key in aeneas-recursion metadata: {k!r}")
+        obj[k] = v
+    return obj
 
 
 @cache
@@ -142,7 +155,7 @@ def recursion_metadata(funs_path=None):
             m = re.fullmatch(r"-- aeneas-recursion (\{.*\})", line)
             if not m:
                 raise ValueError(f"malformed aeneas-recursion metadata line: {line!r}")
-            data = json.loads(m.group(1))
+            data = json.loads(m.group(1), object_pairs_hook=_no_dup_object_pairs)
             if not isinstance(data, dict):
                 raise ValueError(f"aeneas-recursion metadata must be a JSON object: {line!r}")
             raw_helpers = data.get("open_helpers")
@@ -261,7 +274,7 @@ def external_models(source):
     reach a site as the kernel's own code does, and a derivation unfolds them in place, as library functions, rather
     than deriving cores of their own. A boundary (`catch_worker` over `catch_unwind`) is a site itself."""
     result = {}
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     # The linked file puts commands in column zero and indents their bodies.
     for command in re.split(r"(?m)(?=^[A-Za-z#@])", strip_lean_comments(source)):
         found = re.match(r"^(?:@\[[^\n]*?\][ \t]*)*(?:noncomputable\s+)?def\s+([^\s:(]+)", command)
@@ -275,7 +288,7 @@ def external_models(source):
 def callees(bodies):
     """The generated functions each generated body names (with explicit-fixpoint open helpers attributed to their
     owners alongside the mutual callees from `derive_fix_eq`)."""
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     open_helpers, _, _, fix_callees = recursion_metadata()
     result = {}
     for name, body in bodies.items():
@@ -318,7 +331,7 @@ def pure_closure(bodies, roots, allowed, methods, label):
     refused or opaque symbol outside `allowed`, and calls no dictionary method outside `methods`."""
     graph = callees(bodies)
     _, linked = linked_declarations()
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     dictionary = {name for name, body in bodies.items() if body.partition(":=")[2].lstrip().startswith("{")}
     closure, stack = set(), list(roots)
     while stack:
@@ -329,7 +342,7 @@ def pure_closure(bodies, roots, allowed, methods, label):
         stack.extend(graph[name])
     for name in sorted(closure):
         body = bodies[name].partition(":=")[2]
-        if called := [m for m in re.findall(r"(?<![\w.])\w+Inst\d*\.(\w+)", body) if m not in methods]:
+        if called := [m for m in re.findall(r"(?<![\w.'])[\w']+Inst\d*\.([\w']+)", body) if m not in methods]:
             raise ValueError(f"{label} calls the dictionary methods {called} in {name}")
         for symbol in set(token.findall(body)) - dictionary - allowed - set(roots):
             if symbol in BOUNDARIES or symbol in REFUSED:
@@ -359,17 +372,17 @@ def check_site_functions(bodies):
     for name in wrappers:
         body = " ".join(bodies[name].partition(":=")[2].split())
         if not name.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes") or not re.fullmatch(
-                r"do snapshot\.pages\.decoded_bytes (?:[\w.]+|\([\w. ]+\)) page", body):
+                r"do snapshot\.pages\.decoded_bytes (?:[\w.']+|\([\w.' ]+\)) page", body):
             raise ValueError(f"{name} is not a page record's delegation to decoded_bytes: {body}")
     record_calls = sorted(name for name, body in bodies.items()
-                          if re.search(r"(?<![\w.])\w+Inst\d*\.decoded_bytes(?![\w.])", body.partition(":=")[2]))
+                          if re.search(r"(?<![\w.'])[\w']+Inst\d*\.decoded_bytes(?![\w.'])", body.partition(":=")[2]))
     if record_calls != ["storage.page_cache.Cache.decode_page"]:
         raise ValueError(f"PageRecord::decoded_bytes has callers besides Cache::decode_page: {record_calls}")
 
     # The write-back of `OnceLock::get_mut` is its borrow's end: `take_slot`, its one reader, applies the back
     # function exactly once on every returning arm, binds the result, and never returns the function itself.
     readers = sorted(n for n, b in bodies.items()
-                     if re.search(r"(?<![\w.])std\.sync\.once_lock\.OnceLock\.get_mut(?![\w.])", b.partition(":=")[2]))
+                     if re.search(r"(?<![\w.'])std\.sync\.once_lock\.OnceLock\.get_mut(?![\w.'])", b.partition(":=")[2]))
     if readers != ["storage.page_cache.take_slot"]:
         raise ValueError(f"OnceLock::get_mut has readers besides take_slot: {readers}")
     slot = bodies["storage.page_cache.take_slot"].partition(":=")[2]
@@ -410,7 +423,7 @@ def instructions(bodies):
                 continue
             helper = owner_to_helper.get(caller)
             body = bodies[helper] if helper is not None else bodies[caller]
-            uses = list(re.finditer(r"(?<![.\w])" + re.escape(target) + r"(?![.\w])", body))
+            uses = list(re.finditer(r"(?<![.\w'])" + re.escape(target) + r"(?![.\w'])", body))
             if not uses:
                 continue
             # The compiler tables name mutually recursive groups and their
@@ -507,7 +520,7 @@ def concrete_arguments(bodies, callee):
     for name, body in bodies.items():
         # Restrict to the RHS; the declaration header also names the callee.
         rhs = body.partition(":=")[2]
-        for m in re.finditer(re.escape(callee) + r"(?![.\w])\s+(\S+)", rhs):
+        for m in re.finditer(re.escape(callee) + r"(?![.\w'])\s+(\S+)", rhs):
             inst = m[1]
             if inst not in bodies:
                 raise ValueError(f"{name}: unresolved specialization of {callee}: {inst}")
@@ -520,7 +533,7 @@ def concrete_arguments(bodies, callee):
 
 def callback_instances(target, caller, body, bodies):
     if target == "parse.catch_worker":
-        m = re.search(r"parse\.catch_worker\s+(?:\(([\w.]+)\s+(\w+)\)|([\w.]+))", body)
+        m = re.search(r"parse\.catch_worker\s+(?:\(([\w.']+)\s+(\w+)\)|([\w.']+))", body)
         if not m:
             raise ValueError(f"{caller}: unrecognized catch dictionary")
         if m[3] in bodies:
@@ -886,7 +899,7 @@ MODULE_ENTRIES = [
     "snapshot.load_bootstrap_mapped",
     "snapshot.load_bootstrap_mapped_root",
     "snapshot.thaw.freeze",
-    "snapshot.thaw.thaw",
+    "snapshot.thaw.thaw'",
 ]
 
 
@@ -901,7 +914,7 @@ def site_reaching(bodies):
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
     # A checking thread's start closure (`threadEntryCode`) and `Staged::drop` (`Entry.stagedDrop`) are roots no body calls directly.
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {THREAD_START, STAGED_DROP} | set(MODULE_ENTRIES)
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.']+)", calls)) | {THREAD_START, STAGED_DROP} | set(MODULE_ENTRIES)
                    if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)
@@ -912,7 +925,7 @@ def site_reaching(bodies):
         reach.add(n)
         if n not in barrier and not n.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes"):
             stack.extend(graph[n])
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     symbols = set(BOUNDARIES) | REFUSED | {"limits.Budget.from"}
     open_helpers, owner_to_helper, _, _ = recursion_metadata()
     direct = {n for n in reach if n not in open_helpers and (
@@ -1268,8 +1281,8 @@ def session_sources():
     entry function."""
     text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
     code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
-    cores = set(re.findall(r"Leap\.Host\.Generated\.Body\.Kernel\.([\w.]+?)(?:\.recovers)?\s", code))
-    lifted = set(re.findall(r"Body\.lift \((?:Kernel\.)?([\w.]+)", code))
+    cores = set(re.findall(r"Leap\.Host\.Generated\.Body\.Kernel\.([\w.']+?)(?:\.recovers)?\s", code))
+    lifted = set(re.findall(r"Body\.lift \((?:Kernel\.)?([\w.']+)", code))
     if not cores or not lifted:
         raise ValueError("sessionEntryCode dispatches to no derived core or no lifted entry function")
     return cores | lifted
@@ -1591,7 +1604,7 @@ theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received :
   exact recover fun r hr => hm r (by rw [eq, List.append_nil]; exact hr)""".rstrip())
     # The Boundary does not open `Kernel`: the kernel's own refused functions take their namespace.
     funs = (GEN / "Funs.lean").read_text()
-    qualified = ["Kernel." + n if re.search(r"^def " + re.escape(n) + r"\b", funs, re.M) else n for n in refused_present()]
+    qualified = ["Kernel." + n if re.search(r"^def " + re.escape(n) + r"(?![\w.'])", funs, re.M) else n for n in refused_present()]
     print("\nrefuse_in_arms [" + ", ".join(qualified) + "] at armEquation")
     print("\nend Leap.EndStatement")
 
@@ -1633,7 +1646,7 @@ def pure_table():
     arg_types = {m[1]: (m[2].split(), m[3].strip()) for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*) => (.+)$", args_block, re.M)}
     calls = text.split(PURE_SOURCE_CALL, 1)[1].split("\n\n", 1)[0]
     arms = []
-    for m in re.finditer(r"^  \| \.(\w+)((?: [\w.]+)*), (\(\)|\([\w, ]+\)|\w+) =>(.*?)(?=^  \| |\Z)", calls, re.M | re.S):
+    for m in re.finditer(r"^  \| \.(\w+)((?: [\w.']+)*), (\(\)|\([\w, ]+\)|\w+) =>(.*?)(?=^  \| |\Z)", calls, re.M | re.S):
         ctor, kinds, pattern, rhs = m.groups()
         arms.append((ctor, kinds.split(), pattern, " ".join(rhs.split())))
     if len(arms) < len(binders):
@@ -1729,7 +1742,7 @@ def pure_reaching(bodies, heads):
         reach.add(n)
         if n not in heads:
             stack.extend(graph[n])
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     open_helpers, owner_to_helper, _, _ = recursion_metadata()
     direct = {n for n in reach if n not in heads and n not in open_helpers
               and set(token.findall(logical_rhs(bodies, owner_to_helper, n))) & heads}
@@ -1820,7 +1833,7 @@ def emit_pure():
         "def workerRunShared (s : parse.WorkerState parse.Shared) (o : parse.Progress) :=",
         "  parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges s o"]
     # Each kind's own record instance, not `PageRecordKind.record` (a lifted call would name every kind's instance).
-    instances = dict(re.findall(r"^  \| \.(\w+) => ([\w.]+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean")
+    instances = dict(re.findall(r"^  \| \.(\w+) => ([\w.']+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean")
                                 .read_text().split("def PageRecordKind.record", 1)[1], re.M))
     for k in kinds:
         sources += ["", f"/-- A `{k}` page cache's decode of a page. -/",
@@ -2009,8 +2022,8 @@ def refused_present_of(names):
     out by the refused leaves it calls."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     return sorted(n for n in names
-                  if re.search(r"^(?:@\[[^\]]*\]\s*)*axiom\s+" + re.escape(n) + r"\b", text, re.M)
-                  or re.search(r"^opaque\s+" + re.escape(n) + r"\.sealed\b", text, re.M))
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*axiom\s+" + re.escape(n) + r"(?![\w.'])", text, re.M)
+                  or re.search(r"^opaque\s+" + re.escape(n) + r"\.sealed(?![\w.'])", text, re.M))
 
 
 def pure_impl(call, mono):
@@ -2038,7 +2051,7 @@ def emit_coarse_entry():
     text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
     code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
     lines = code.split("  cases c with\n", 1)[1].split("\n\n", 1)[0].rstrip().split("\n")
-    core = re.compile(r"exact ⟨_, \(BodyImplementation\.mk \(Leap\.Host\.Generated\.Body\.([\w.]+) (.*?)\) "
+    core = re.compile(r"exact ⟨_, \(BodyImplementation\.mk \(Leap\.Host\.Generated\.Body\.([\w.']+) (.*?)\) "
                       r"\(Leap\.Host\.Generated\.Body\.\1\.recovers .*?\)\)\.body, fun p => .*⟩$")
     lifted = re.compile(r"exact ⟨_, (Body\.lift \(.+?\)), fun p => .*⟩$")
     arms = []
