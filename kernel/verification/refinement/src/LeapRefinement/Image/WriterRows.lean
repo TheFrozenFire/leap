@@ -12,7 +12,7 @@ public import LeapRefinement.Image.LoaderAgrees
 The rows of an input as the fresh branch of the encoder writes them, read off the input's arenas: the name keys
 and display strings of its name arenas, the levels of its universe arena and the nodes of its term store, each in
 handle order; its declarations, whose lookups the image's records reproduce at every key; its group count; and no
-registry. `WriterRows input r` says that decoded rows `r` are these; `Layered.Check.WriterDecodes` states that the
+registry. `WriterRows input r` says that decoded rows `r` are these; `Layered.Check.FreshWriterDecodes` states that the
 fresh writer's stream decodes to them.
 -/
 

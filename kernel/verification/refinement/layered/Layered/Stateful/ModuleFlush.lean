@@ -265,9 +265,12 @@ theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepG
     old.marks.model.of_same_entries_marks rfl rfl rfl
   have view := h.moduleViews old hrootView
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
-    h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩
+    h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant,
+    view.localFlatNone, view.copyMapsUnpacked, view.viewsBases.2⟩
   · exact ⟨fun n a hn => (view.displayRouting.2.1 n a hn).1,
-      fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1⟩
+      fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1,
+      fun n d hcop => (view.displayRouting.1 n d hcop).2.1,
+      fun n d hmint => (view.displayRouting.2.2.1 n d hmint).2.1⟩
   · intro i m mk hm hmk
     obtain ⟨cur, saved⟩ := old.marks.markViews i m mk hm hmk
     exact ⟨cur, moduleViews_failed saved⟩

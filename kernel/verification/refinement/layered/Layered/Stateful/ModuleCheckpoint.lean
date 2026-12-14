@@ -2123,6 +2123,7 @@ private theorem checkpoint_repViews {s s' : parse.Input} {k : Model.KM}
       rw [hmintEq, hcofFlat]
       exact hviews.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [hniEq]; exact hviews.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by rw [hOrdFr]; exact hviews.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hidsEq]; exact hviews.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ hmod hinc => by
       rw [hModGet] at hmod
@@ -3301,6 +3302,7 @@ private theorem repViews_commit_open
       modules := mMod, ordinals_by_name := mOrd, owners := om,
       artifacts := mArt, copies := mCop, copy_of := mCopOf })
     (huMod : mMod = { sFl.views.modules with undo := mMod.undo })
+    (huOrd : mOrd = { sFl.views.ordinals_by_name with undo := mOrd.undo })
     (huOm : om = { sFl.views.owners with undo := om.undo })
     (huCopOf : mCopOf = { sFl.views.copy_of with undo := mCopOf.undo })
     (hlookMod : ∀ x, lookupModU32 mv.modules x = lookupModU32 sFl.views.modules x)
@@ -3489,6 +3491,7 @@ private theorem repViews_commit_open
       dsimp only; rw [hmvBase.2.2.2.2.2.2.2.2.2.2.1, hmvEq]; dsimp only; rw [huCopOf]
       exact hv.copyMapsUnpacked
     nativeIndicesFlatNone := by dsimp only; rw [hmvBase.2.2.2.2.2.1]; exact hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by dsimp only; rw [hmvEq]; dsimp only; rw [huOrd]; exact hv.ordinalsByNameFlatNone
     identitiesFlatOK := by dsimp only; rw [hmvBase.2.2.2.1]; exact hv.identitiesFlatOK
     closureSupport := by
       dsimp only; simp only [hlookMod, hincEq]; exact hv.closureSupport
@@ -4151,7 +4154,7 @@ theorem commit_checkpoint_repM_sim
             (hkF hrepFl.packed.keys.keys) hlookOm
         have hviewsFl' : RepViews sFl k' g'.rows := repViews_same_marks hrepFl.views
         have hviews' : RepViews sOut k' g'.rows :=
-          repViews_commit_open hviewsFl' hrepFl.packed.envRows.names hagEnv he5Eq hmvEq huMod huOm huCopOf
+          repViews_commit_open hviewsFl' hrepFl.packed.envRows.names hagEnv he5Eq hmvEq huMod huOrd huOm huCopOf
             hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlenMod hlenArt hlookOm hnamesEq hExt2 hExt2Back
         have hmarks' : RepMarksM sOut k' g' ctr :=
           repMarks_commit_open hrepFl.marks (by simpa [Model.KM.flushed] using hkMarks) hgMarks hmCp

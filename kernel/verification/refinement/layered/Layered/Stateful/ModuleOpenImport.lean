@@ -533,7 +533,7 @@ private theorem import_rollback_pair_source
       (run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used rest (r,s')) :
       BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used ([] : Cursor pureSignature) (r, s') := by
     simpa only [BodyRun, List.append_nil] using run.truncate
-  have sourceIn := rollback_body_packed_src packed marked stack hIdleIn localFlat
+  have sourceIn := rollback_body_packed_src packed marked stack
     (by simpa only [List.append_nil] using inReplies) (truncate (innerToken.symm ▸ inRun))
   have owner : before.transaction = some smIn.cp.owner := by
     rw [marked.transaction]
@@ -2207,6 +2207,7 @@ private theorem import_replay_close_views
     viewsBases := by simpa only [namesEq, closuresEq] using rep.views.viewsBases
     copyOfFlatNone := by rw [copyFlat, prefixViews]; exact rep.views.copyMapsUnpacked.2
     nativeIndicesFlatNone := nativeIndicesEq.symm ▸ rep.views.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := ordinalsEq.symm ▸ rep.views.ordinalsByNameFlatNone
     identitiesFlatOK := identitiesEq.symm ▸ rep.views.identitiesFlatOK
     closureSupport := by
       simpa only [k', Model.closureOfAt, modules, includeFrame] using rep.views.closureSupport

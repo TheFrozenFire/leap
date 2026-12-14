@@ -4680,10 +4680,14 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
     rwa [arenaVals_length hrep.packed.keys.keys.tables.1, arenaVals_length hcore'.keys.tables.1] at le
   have hrouting₁ :
       (∀ n h, lookupModU32 s₁.views.«local» n = .ok (some h) → h.val < arenaLen s₁.env.names) ∧
-      (∀ d cs, lookupCopiesMap s₁.views.copies d = .ok (some cs) → ∀ h ∈ cs.val, h.val < arenaLen s₁.env.names) := by
+      (∀ d cs, lookupCopiesMap s₁.views.copies d = .ok (some cs) → ∀ h ∈ cs.val, h.val < arenaLen s₁.env.names) ∧
+      (∀ n d, lookupModU32 s₁.views.copy_of n = .ok (some d) → d.val < arenaLen s₁.env.names) ∧
+      (∀ n d, lookupModU32 s₁.views.minted n = .ok (some d) → d.val < arenaLen s₁.env.names) := by
     rw [hfail.frame.1]
     exact ⟨fun n h hr => Nat.lt_of_lt_of_le (hrep.views.displayRouting.2.1 n h hr).1 hnamesLe,
-      fun d cs hr h hm => Nat.lt_of_lt_of_le (hrep.views.displayRouting.2.2.2 d cs hr h hm).1 hnamesLe⟩
+      fun d cs hr h hm => Nat.lt_of_lt_of_le (hrep.views.displayRouting.2.2.2 d cs hr h hm).1 hnamesLe,
+      fun n d hr => Nat.lt_of_lt_of_le (hrep.views.displayRouting.1 n d hr).2.1 hnamesLe,
+      fun n d hr => Nat.lt_of_lt_of_le (hrep.views.displayRouting.2.2.1 n d hr).2.1 hnamesLe⟩
   have hpacked' : RepPacked s' rows' := by
     rw [hs'Eq]
     refine { hpacked₁ with bounded := { hpacked₁.bounded with }, baseCoherence := ?_ }
@@ -4708,7 +4712,9 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
       caches := by
         rw [hs'Eq]
         exact ⟨hfail.caches.baseHolder, hfail.caches.constant⟩
-      localFlatNone := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.localFlatNone }
+      localFlatNone := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.localFlatNone
+      copyMapsUnpacked := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.copyMapsUnpacked
+      closuresFlatOK := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.viewsBases.2 }
 
 /-! ### Active-view inductive block registration helpers -/
 
@@ -7086,6 +7092,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
       localFlatNone := hlocalFlat
       copyMapsUnpacked := ⟨hmintedCol.symm ▸ rep.views.copyMapsUnpacked.1, hcopyFlat⟩
       nativeIndicesFlatNone := hnativeIdx.symm ▸ rep.views.nativeIndicesFlatNone
+      ordinalsByNameFlatNone := hordinals'.symm ▸ rep.views.ordinalsByNameFlatNone
       identitiesFlatOK := hids'.symm ▸ rep.views.identitiesFlatOK
       closureSupport := by simpa only [k', Model.closureOfAt, hmodules, hincFrame] using rep.views.closureSupport
       copyOfInstalled := ?_
@@ -9925,9 +9932,13 @@ private theorem check_dependencies_repM_frame {s s' : parse.Input} {k : Model.KM
         obtain ⟨h, raw, found, den⟩ := hrep.views.effectiveForward r hr
         exact ⟨h, raw, found, den.mono (by unfold ArenasExtend NamesPrefix; rw [ht, he]; exact ArenasExtend.refl s)⟩,
       ⟨fun d h atLoc => by rw [views, he]; exact (hrep.views.displayRouting.2.1 d h (views ▸ atLoc)).1,
-       fun d cs got h found => by rw [views, he]; exact (hrep.views.displayRouting.2.2.2 d cs (views ▸ got) h found).1⟩,
+       fun d cs got h found => by rw [views, he]; exact (hrep.views.displayRouting.2.2.2 d cs (views ▸ got) h found).1,
+       fun n d hcop => by rw [views, he]; exact (hrep.views.displayRouting.1 n d (views ▸ hcop)).2.1,
+       fun n d hmint => by rw [views, he]; exact (hrep.views.displayRouting.2.2.1 n d (views ▸ hmint)).2.1⟩,
       hfailMarks, ⟨by rw [ht, he, base]; exact hrep.caches.baseHolder, ⟨plain', by rw [he]; exact hrep.caches.constant.2⟩⟩,
-      by rw [views]; exact hrep.views.localFlatNone⟩
+      by rw [views]; exact hrep.views.localFlatNone,
+      by rw [views]; exact hrep.views.copyMapsUnpacked,
+      by rw [views]; exact hrep.views.viewsBases.2⟩
 
 /-- Replay `fingerprint_of` under `RepM` and preserve `RepM` while updating the fingerprint cache. -/
 private theorem fingerprint_of_repM_frame {s s' : parse.Input} {k : Model.KM}

@@ -1757,6 +1757,7 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   copyOfFlatNone : s.views.copy_of.flat = none
   nativeIndicesFlatNone : s.views.native_indices.flat = none
+  ordinalsByNameFlatNone : s.views.ordinals_by_name.flat = none
   identitiesFlatOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities
   closureSupport :
     ∀ idx₁ ord₁ ord₂ : U32,
@@ -1834,6 +1835,7 @@ theorem repViewsPrePublish_commit_close_core
     (hmintFlat : sOut.views.minted.flat = none)
     (hmintEmpty : ∀ x, lookupModU32 sOut.views.minted x = .ok none)
     (hcopOfFlat : sOut.views.copy_of.flat = sFl.views.copy_of.flat)
+    (hordFlat : sOut.views.ordinals_by_name.flat = sFl.views.ordinals_by_name.flat)
     (hartFlat : sOut.views.artifacts.flat = sFl.views.artifacts.flat)
     (hviewsBase : sOut.views.names = sFl.views.names ∧ sOut.views.closures = sFl.views.closures ∧
       sOut.views.parents = sFl.views.parents ∧ sOut.views.identities = sFl.views.identities ∧
@@ -2104,6 +2106,7 @@ theorem repViewsPrePublish_commit_close_core
     localFlatNone := hlocFlat
     copyMapsUnpacked := ⟨hmintFlat, hcopOfFlat.trans hv.copyOfFlatNone⟩
     nativeIndicesFlatNone := by rw [hviewsBase.2.2.2.2.2.1]; exact hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hordFlat.trans hv.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hviewsBase.2.2.2.1]; exact hv.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 hinc => by
       rw [hlookMod] at h1; rw [hincEq] at hinc
@@ -2227,6 +2230,7 @@ private theorem repViewsCloseInput_of_views
     viewsBases := hv.viewsBases
     copyOfFlatNone := hv.copyMapsUnpacked.2
     nativeIndicesFlatNone := hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hv.ordinalsByNameFlatNone
     identitiesFlatOK := hv.identitiesFlatOK
     closureSupport := hv.closureSupport
     copyOfPlacement := hv.displayRouting.1
@@ -3086,10 +3090,14 @@ private theorem rollback_prepublish_outer
       obtain ⟨h, raw, _, hrow, hden⟩ := hrep'.views.effectiveBackward r hrEff'
       exact ⟨h, raw, hrow, hden.mono hExtFailed⟩
     routingBounds := ⟨(fun n h hh => by rw [hextra.localEmpty n] at hh; cases Result.ok_injective hh),
-      fun d cs hcs h hh => (hextra.copiesRouting d cs hcs h hh).1⟩
+      fun d cs hcs h hh => (hextra.copiesRouting d cs hcs h hh).1,
+      fun n d hcop => (hrep'.views.copyOfPlacement n d hcop).2.1,
+      fun n d hmint => by rw [hrep'.views.mintedEmpty n] at hmint; cases Result.ok_injective hmint⟩
     marks := hdummyMarks
     caches := ⟨hrep'.caches.baseHolder, hrep'.caches.constant⟩
-    localFlatNone := hrep'.views.localFlatNone }
+    localFlatNone := hrep'.views.localFlatNone
+    copyMapsUnpacked := hrep'.views.copyMapsUnpacked
+    closuresFlatOK := hrep'.views.viewsBases.2 }
   have htx : s'.transaction = some mcp.publication.owner := by
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
   have hcall' : parse.transaction.Input.rollback { s' with transaction_failed := true } mcp.publication = .ok (rr, sf) :=
@@ -3108,7 +3116,7 @@ private theorem rollback_prepublish_outer
     (sm := EnterViewProof.clearMarkDeps smOut) (srest := srest.map EnterViewProof.clearMarkDeps)
     (rows := g'.rows) (mk := { mOut with kind := .session }) (ms := ms)
     (by simp only [kDummy, ↓reduceIte]; cases g'; cases hgMarks; exact hrepDummy)
-    hinvDummy rfl rfl hsmOutIdle hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
+    hinvDummy rfl rfl hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
   have hkOutEq : rollbackModel kDummy { mOut with kind := .session } ms = kBase := by
     have hdrop := Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen (Nat.le_refl _)
     simp only [rollbackModel, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
@@ -3478,6 +3486,7 @@ theorem commit_close_after_flush_core
       (by rw [hsOutViews, hmvEq]; exact hlocFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hlocEmpty x)
       (by rw [hsOutViews, hmvEq]; exact hmintFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hmintEmpty x)
       (by rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf])
+      (by rw [hsOutViews, hmvEq]; dsimp only; rw [huOrd])
       (by rw [hsOutViews, hmvEq]; dsimp only; rw [huArt])
       (by
         rw [hsOutViews, hmvEq]
@@ -3665,7 +3674,7 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
   obtain ⟨hEnvJ1, hag1, hwNm2, hwNk2, _⟩ := env_rollback_journaled hjEnv0
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen1 hnkLen1 henv1
   obtain ⟨hModJ1, hOrdJ1, hArtJ1, hCopJ1, hCofJ1, hOwnJ1, hClo1, hId1, hNm1, hPar1, hRep1, hBlk1,
-    hNatMod1, hNatIdx1⟩ := rollback_views_maps_journaled hm' rfl rfl hidleIn hviewsRb1
+    hNatMod1, hNatIdx1, _⟩ := rollback_views_maps_journaled hm' rfl rfl hviewsRb1
   -- Step 2 (`s2 → sf` at `smOut`)
   obtain ⟨⟨tf2, hfz2, hrw2⟩, henv2, ⟨iter2, nm2, hdrain2, hloop2, htrunc2⟩,
     _, _, htx2, _, _, _, _, _, hbase2, hroot2, hthreads2, _, _, _, hviewsRb2, _, _, _⟩ :=
@@ -4323,8 +4332,8 @@ private theorem commit_module_inner_for_encode_sim_strong
       rw [hMidViews]; exact hlocMid
     have hlegal2 := SimpleReplies.allLegal hq2
     have hrbSrc0 : parse.transaction.Input.rollback sMid0 mcp.module = .ok (rRb, s2) :=
-      hsmInCp ▸ rollback_body_packed_src hMid0Packed hMid0Marks (hMidMarks.trans hkMarks) (hsmInCp ▸ hmInCpCurNone)
-        hlocFlat0 (used := u2) (rest := []) (by rw [List.append_nil]; exact hlegal2)
+      hsmInCp ▸ rollback_body_packed_src hMid0Packed hMid0Marks (hMidMarks.trans hkMarks)
+        (used := u2) (rest := []) (by rw [List.append_nil]; exact hlegal2)
         (by
           rw [hsmInCp]
           show (Twin.Body.Kernel.parse.transaction.Input.rollback sMid0 mcp.module).eval
@@ -6124,7 +6133,7 @@ theorem rollback_module_artifact_twin_src {o : Option InputId}
       obtain ⟨u1, hu1⟩ := body_prefix _ _ hrb1
       have hrb1Src : parse.transaction.Input.rollback s mcp.module = .ok (r1, s1) := by
         rw [← hsmInCp] at hrb1 ⊢
-        exact rollback_body_packed_src hp hm1 hkMarks hIdleIn hlocFlat (hu1 ▸ hq)
+        exact rollback_body_packed_src hp hm1 hkMarks (hu1 ▸ hq)
           (by unfold BodyRun; rw [← hu1]; exact hrb1)
       have hr1Ok : r1 = .Ok () := rollback_returns_ok_of_tx htx hrb1Src
       subst hr1Ok
@@ -6497,6 +6506,7 @@ private theorem repViews_publish_open
     localFlatNone := hrep1.views.localFlatNone
     copyMapsUnpacked := hrep1.views.copyMapsUnpacked
     nativeIndicesFlatNone := hrep1.views.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hrep1.views.ordinalsByNameFlatNone
     identitiesFlatOK := hrep1.views.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 hinc => by
       obtain ⟨idx₂, h2, hcond⟩ := hrep1.views.closureSupport idx₁ ord₁ ord₂ h1 hinc
@@ -6616,6 +6626,7 @@ private theorem repViews_commit_open_transport
       modules := mMod, ordinals_by_name := mOrd, owners := om,
       artifacts := mArt2, copies := mCop, copy_of := mCopOf })
     (huCopOfFlat : mCopOf.flat = sPub.views.copy_of.flat)
+    (huOrdFlat : mOrd.flat = sPub.views.ordinals_by_name.flat)
     (hExtPubOut : ArenasExtend sPub sOut) (hExtOutPub : ArenasExtend sOut sPub)
     (hlookMod : ∀ x, lookupModU32 mv.modules x = lookupModU32 sPub.views.modules x)
     (hlookOrd : ∀ q, lookupStrU32 mv.ordinals_by_name q = lookupStrU32 sPub.views.ordinals_by_name q)
@@ -6754,6 +6765,7 @@ private theorem repViews_commit_open_transport
     copyMapsUnpacked := by
       rw [hsOutViews, hmvBase.2.2.2.2.2.2.2.2.2.2.1, hmvEq]; dsimp only; rw [huCopOfFlat]; exact hvPub.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [hsOutViews, hmvBase.2.2.2.2.2.1]; exact hvPub.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by rw [hsOutViews, hmvEq]; dsimp only; rw [huOrdFlat]; exact hvPub.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hsOutViews, hmvBase.2.2.2.1]; exact hvPub.identitiesFlatOK
     closureSupport := by rw [hsOutViews]; simp only [hlookMod, hincEq]; exact hvPub.closureSupport
     copyOfInstalled := fun c disp h => by rw [hsOutViews, hlookCopOf] at h; exact hvPub.copyOfInstalled c disp h
@@ -7462,7 +7474,7 @@ theorem commit_outer_publication_sim
       (vPub := sPub.views) (mv := mv) (om := om) (mCopOf := mCopOf)
       rfl rfl rfl rfl rfl
       (by rw [he5Eq]; rfl) (by rw [huOm]; rfl) hnames5
-      hmvEq (by rw [huCopOf]) hExtPubOut hExtOutPub hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlookOm
+      hmvEq (by rw [huCopOf]) (by rw [huOrd]) hExtPubOut hExtOutPub hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlookOm
       hlenArt hlenMod (by rw [hkFinalDef]; exact hrep1.views.viewClosed.2) (by rw [hkFinalDef]; exact hk1Mask)
       hextra.partialEmpty hextra.blocksEmpty
       hrep1.views.mintedEmpty hvPub
@@ -7558,7 +7570,7 @@ private theorem rollback_empty_blocks_failed_src
     rw [hsmInCp, hblksNil, List.length_nil] at hvm
     exact UScalar.eq_of_val_eq hvm
   have hrb0 : parse.transaction.Input.rollback s0 mcp.module = .ok (rRb, s2) :=
-    hsmInCp ▸ rollback_body_packed_src hp0 hm0 hkMarks hIdleIn hrep.localFlatNone hq (hsmInCp.symm ▸ hrbRun)
+    hsmInCp ▸ rollback_body_packed_src hp0 hm0 hkMarks hq (hsmInCp.symm ▸ hrbRun)
   have htx : s.transaction = some mcp.module.owner := by
     rw [hrep.marks.transaction, hgMarks]; simp [hsmInCp]
   exact (rollback_congr_installed_blocks (blks := alloc.vec.Vec.new _) htx hmInBlks0).trans hrb0
@@ -7977,7 +7989,6 @@ theorem commit_encodes
                     simpa [EnterViewProof.clearMarkDeps] using hsmOutCp
                   rw [← hcpEq] at hrbRun ⊢
                   exact rollback_body_packed_src hrep1.packed hm1' rfl
-                    (by simpa [EnterViewProof.clearMarkDeps] using hIdleOut) hrep1.views.localFlatNone
                     (used := uAfterEnc) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterEnc)
                     (by
                       show (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).eval

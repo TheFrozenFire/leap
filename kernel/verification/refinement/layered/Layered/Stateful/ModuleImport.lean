@@ -2104,6 +2104,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [views]; exact h.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by rw [views]; exact h.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [views]; exact h.identitiesFlatOK
     closureSupport := by rw [views]; exact h.closureSupport
     copyOfInstalled := by rw [views]; exact h.copyOfInstalled
@@ -12649,7 +12650,8 @@ private theorem poisonAfterDeclaration {s s' : parse.Input}
     RepMFailed { s' with transaction_failed := true } { k with failed := true } { g with rows } ctr := by
   have names := grow.2.1.1.length_le
   rw [arenaVals_length rep.packed.keys.keys.tables.1, arenaVals_length packed.keys.keys.tables.1] at names
-  refine ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, ?_⟩
+  refine ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩,
+    ?_, ?_, ?_⟩
   · intro r hr
     obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
     exact ⟨key, row, keep key row found,
@@ -12657,12 +12659,16 @@ private theorem poisonAfterDeclaration {s s' : parse.Input}
   · change (∀ n h, lookupModU32 s'.views.local n = .ok (some h) → h.val < arenaLen s'.env.names) ∧ _
     rw [views]
     exact ⟨fun n h read => (rep.views.displayRouting.2.1 n h read).1.trans_le names,
-      fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1.trans_le names⟩
+      fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1.trans_le names,
+      fun n d read => (rep.views.displayRouting.1 n d read).2.1.trans_le names,
+      fun n d read => (rep.views.displayRouting.2.2.1 n d read).2.1.trans_le names⟩
   · refine { marks with model := { marks.model with }, markViews := ?_ }
     intro i m mk hi hm
     obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
     exact ⟨active, { saved with }⟩
   · simpa only [views] using rep.views.localFlatNone
+  · simpa only [views] using rep.views.copyMapsUnpacked
+  · simpa only [views] using rep.views.viewsBases.2
 
 /-- A quotient checker that grew a packed input preserves the representation used on refusal. -/
 theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
