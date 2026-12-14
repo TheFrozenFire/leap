@@ -361,6 +361,9 @@ fn advise(map: &memmap2::Mmap) -> io::Result<()> {
     map.advise(memmap2::Advice::Random)
 }
 
+/// Reusable buffer size for streaming artifact verification (sequential kernel readahead without mmap page faults).
+pub const VERIFY_BUF: usize = 256 * 1024;
+
 impl Artifact {
     /// Map the artifact with hash `hash` in the store `dir`.
     pub fn open(dir: &Path, hash: &Hash) -> Result<Artifact, String> {
@@ -424,15 +427,80 @@ impl Artifact {
     }
 
     /// Check that the header and directory hash to the artifact's name and every section to its directory entry.
+    ///
+    /// Streams `self.file` sequentially with `read_at` into a bounded buffer rather than scanning `self.map` (which
+    /// uses `Advice::Random`), so full verification gets kernel readahead without faulting lazy sections into process
+    /// page tables.
     pub fn verify(&self) -> Result<(), String> {
-        let hash = *blake3::hash(&self.map[..self.directory.header_len]).as_bytes();
+        let mut buf = vec![0u8; VERIFY_BUF];
+        self.verify_with_buf(&mut buf)
+    }
+
+    /// Like [`Artifact::verify`], reusing caller-provided scratch storage `buf` (at least one byte).
+    pub fn verify_with_buf(&self, buf: &mut [u8]) -> Result<(), String> {
+        use std::os::unix::fs::FileExt;
+        assert!(!buf.is_empty(), "verify buffer must be non-empty");
+        let fail = |e: String| format!("{}: {e}", self.path.display());
+        let expected_end = self.directory.entries.last().map_or(self.directory.header_len, |e| e.offset + e.len);
+        if self.map.len() != expected_end {
+            return Err(fail(format!("{} bytes, not the {expected_end} its directory names", self.map.len())));
+        }
+        struct Stream<'a> {
+            file: &'a std::fs::File,
+            path: &'a Path,
+            buf: &'a mut [u8],
+            file_pos: usize,
+            buf_pos: usize,
+            buf_end: usize,
+        }
+        impl<'a> Stream<'a> {
+            fn pos(&self) -> usize {
+                self.file_pos - (self.buf_end - self.buf_pos)
+            }
+            fn advance_to(&mut self, target: usize, mut hasher: Option<&mut blake3::Hasher>) -> Result<(), String> {
+                while self.pos() < target {
+                    if self.buf_pos == self.buf_end {
+                        let n = self.file.read_at(self.buf, self.file_pos as u64)
+                            .map_err(|e| format!("{}: {e}", self.path.display()))?;
+                        if n == 0 {
+                            return Err(format!("{}: artifact truncated at {}", self.path.display(), self.file_pos));
+                        }
+                        self.file_pos += n;
+                        self.buf_pos = 0;
+                        self.buf_end = n;
+                    }
+                    let take = (target - self.pos()).min(self.buf_end - self.buf_pos);
+                    if let Some(h) = hasher.as_deref_mut() {
+                        h.update(&self.buf[self.buf_pos..self.buf_pos + take]);
+                    }
+                    self.buf_pos += take;
+                }
+                Ok(())
+            }
+        }
+        let mut s = Stream { file: &self.file, path: &self.path, buf, file_pos: 0, buf_pos: 0, buf_end: 0 };
+        let mut header_hasher = blake3::Hasher::new();
+        s.advance_to(self.directory.header_len, Some(&mut header_hasher))?;
+        let hash = *header_hasher.finalize().as_bytes();
         if hash != self.hash {
             return Err(format!("{}: its header hashes to {}", self.path.display(), hex(&hash)));
         }
         for e in &self.directory.entries {
-            if blake3::hash(&self.map[e.offset..e.offset + e.len]).as_bytes() != &e.hash {
+            if e.offset > s.pos() {
+                s.advance_to(e.offset, None)?;
+            }
+            let mut sec_hasher = blake3::Hasher::new();
+            s.advance_to(e.offset + e.len, Some(&mut sec_hasher))?;
+            if sec_hasher.finalize().as_bytes() != &e.hash {
                 return Err(format!("{}: {:?} content hash mismatch", self.path.display(), e.section));
             }
+        }
+        if s.buf_pos < s.buf_end {
+            return Err(fail("trailing module artifact bytes".into()));
+        }
+        let mut extra = [0u8; 1];
+        if self.file.read_at(&mut extra, expected_end as u64).map_err(|e| fail(e.to_string()))? != 0 {
+            return Err(fail("trailing module artifact bytes".into()));
         }
         Ok(())
     }
@@ -699,6 +767,7 @@ mod tests {
     #[test]
     fn verification_refuses_a_section_whose_bytes_do_not_match_its_digest() {
         let dir = std::env::temp_dir().join(format!("leap-artifact-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let sections: [(Section, &[u8]); 1] = [(Section::Entries, b"entries")];
         let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
         let path = path(&dir, &hash);
@@ -707,7 +776,83 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let artifact = Artifact::open(&dir, &hash).unwrap();
         assert!(artifact.verify().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn streaming_verification_covers_header_manifest_eager_lazy_truncation_and_large_sections() {
+        let dir = std::env::temp_dir().join(format!("leap-artifact-stream-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let module_bytes = b"{\"module\":\"A.B\"}".to_vec();
+        let kernel_bytes = vec![0x22u8; 4096];
+        let records_bytes = vec![0x33u8; 512];
+        let entries_bytes = vec![0x44u8; 6000];
+        // Lazy/never-read sections larger than VERIFY_BUF to exercise multi-chunk streaming across alignment padding.
+        let const_bytes = vec![0x55u8; VERIFY_BUF + 13_337];
+        let cold_bytes = vec![0x66u8; VERIFY_BUF + 4_097];
+        let ir_bytes = vec![0x77u8; 8192];
+        let states_bytes = vec![0x88u8; 4096];
+        let sections: [(Section, &[u8]); 8] = [
+            (Section::Module, &module_bytes),
+            (Section::Constants, &const_bytes),
+            (Section::Kernel, &kernel_bytes),
+            (Section::Records, &records_bytes),
+            (Section::Entries, &entries_bytes),
+            (Section::ColdEntries, &cold_bytes),
+            (Section::Ir, &ir_bytes),
+            (Section::States, &states_bytes),
+        ];
+        let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
+        let art_path = path(&dir, &hash);
+        let orig = std::fs::read(&art_path).unwrap();
+        let mut buf = vec![0u8; VERIFY_BUF];
+
+        // Baseline valid artifact verifies cleanly (also with a tiny buffer to test boundary chunking).
+        let a = Artifact::open(&dir, &hash).unwrap();
+        a.verify_with_buf(&mut buf).unwrap();
+        let mut small = [0u8; 73];
+        a.verify_with_buf(&mut small).unwrap();
+
+        // 1. Corrupt header (module name byte) -> header hash mismatch.
+        let mut bad_hdr = orig.clone();
+        let mod_pos = orig.windows(3).position(|w| w == b"A.B").unwrap();
+        bad_hdr[mod_pos] ^= 1;
+        std::fs::write(&art_path, &bad_hdr).unwrap();
+        let err = Artifact::open(&dir, &hash).unwrap().verify_with_buf(&mut buf).unwrap_err();
+        assert!(err.contains("its header hashes to"), "unexpected header err: {err}");
+
+        // 2. Corrupt manifest (import hash byte) -> header hash mismatch.
+        let mut bad_man = orig.clone();
+        bad_man[a.directory.manifest_at + 4] ^= 1;
+        std::fs::write(&art_path, &bad_man).unwrap();
+        let err = Artifact::open(&dir, &hash).unwrap().verify_with_buf(&mut buf).unwrap_err();
+        assert!(err.contains("its header hashes to"), "unexpected manifest err: {err}");
+
+        // 3. Corrupt every eager and lazy/never-read section individually (start, middle, end).
+        for &(sec, _) in &sections {
+            let (off, len, _) = a.place(sec).unwrap();
+            for flip_at in [off, off + len / 2, off + len - 1] {
+                let mut bad = orig.clone();
+                bad[flip_at] ^= 0x80;
+                std::fs::write(&art_path, &bad).unwrap();
+                let err = Artifact::open(&dir, &hash).unwrap().verify_with_buf(&mut buf).unwrap_err();
+                assert!(err.contains(&format!("{sec:?} content hash mismatch")), "sec={sec:?} flip={flip_at}: {err}");
+            }
+        }
+
+        // 4. Truncation after open (between prefetch/open and verify) fails cleanly without SIGBUS.
+        std::fs::write(&art_path, &orig).unwrap();
+        let opened = Artifact::open(&dir, &hash).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&art_path).unwrap().set_len((orig.len() - 17) as u64).unwrap();
+        assert!(opened.verify_with_buf(&mut buf).is_err());
+
+        // 5. Replacement with trailing bytes fails cleanly.
+        let mut trailing = orig.clone();
+        trailing.push(0);
+        std::fs::write(&art_path, &trailing).unwrap();
+        assert!(Artifact::open(&dir, &hash).is_err());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
