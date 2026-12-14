@@ -931,7 +931,6 @@ derive_tx_frame Kernel.inductive.Nested.replace_uncached_loop
 private abbrev NestedReplaceOut :=
   core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
 
-set_option maxHeartbeats 4000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.replace.kept :
     ∀ self input e (out : NestedReplaceOut),
       inductive.Nested.replace self input e = Result.ok out → KeepsTx.keeps input.transaction out := by
@@ -998,7 +997,6 @@ private abbrev RestoreP4 := fun (fn : inductive.Nested → parse.Input → U32 �
     fn n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok out →
     KeepsTx.keeps input.transaction out
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore_all.kept
     (self : inductive.Nested) (input : parse.Input) (es : Slice U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreAllOut)
@@ -1068,7 +1066,6 @@ theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductiv
       all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
   exact hAll self input es out h
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore.kept
     (self : inductive.Nested) (input : parse.Input) (e : U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreOut)
