@@ -113,6 +113,21 @@ theorem engine_instantiate_soundP (W : World) (o : Option InputId) (q : Cursor p
     InstantiateSpec W (fun en p x => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate en p x) q) :=
   of_post.Engine_instantiate (fun x w mid h => (evaluator_twin_spec W o Engine.instantiate.index x q w mid h).2 hq)
 
+theorem engine_ty_value_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
+    (hq : AllReplies (LegalReply pureClosures o) q) :
+    TyValueSpec W (fun en t => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value en t) q) :=
+  of_post.Engine_ty_value (fun x w mid h => (evaluator_twin_spec W o Engine.ty_value.index x q w mid h).2 hq)
+
+theorem engine_lam_domain_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
+    (hq : AllReplies (LegalReply pureClosures o) q) :
+    LamDomainSpec W (fun en v => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
+  of_post.Engine_lam_domain (fun x w mid h => (evaluator_twin_spec W o Engine.lam_domain.index x q w mid h).2 hq)
+
+theorem engine_source_sort_level_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
+    (hq : AllReplies (LegalReply pureClosures o) q) :
+    SourceSortLevelSpec W (fun en v env e => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.source_sort_level en v env e) q) :=
+  of_post.Engine_source_sort_level (fun x w mid h => (evaluator_twin_spec W o Engine.source_sort_level.index x q w mid h).2 hq)
+
 #print axioms evaluator_twin_spec
 #print axioms engine_eval_soundP
 #print axioms engine_whnf_soundP

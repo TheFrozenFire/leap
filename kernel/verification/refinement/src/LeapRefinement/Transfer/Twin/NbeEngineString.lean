@@ -11,9 +11,9 @@ public import LeapRefinement.Host.Twin.Bodies.L009_0
 public import LeapRefinement.Host.Twin.Bodies.L010_0
 public import LeapRefinement.Host.Twin.Bodies.L012_0
 public import LeapRefinement.Host.Twin.Bodies.L013_0
+import LeapRefinement.Transfer.Twin.StringSchemaM4
 
-/-! Pure-run transfers for `nbe.string_schema.matches_schema`, `nbe.string_schema.supported`,
-`nbe.Engine.impl.string_expansion_supported`, and `nbe.Engine.string_type`. -/
+/-! Pure-run transfers for `nbe.Engine.impl.string_expansion_supported` and `nbe.Engine.string_type`. -/
 
 @[expose] public section
 
@@ -28,6 +28,7 @@ namespace Leap.Host.Transfer
 private theorem ite_true_eq {α : Type} (a b : α) : (if true = true then a else b) = a := rfl
 private theorem ite_false_eq {α : Type} (a b : α) : (if false = true then a else b) = b := rfl
 
+<<<<<<< HEAD
 /-! ## Generic `Syntax` combinator transfer helpers -/
 
 private theorem syntax_pi_body_src {T1 T2 : Type}
@@ -1065,6 +1066,8 @@ private theorem string_schema_supported_src {t : term.Terms} {env1 : env.Environ
     refine (ite_false_eq _ _).trans ?_
     exact (body_lift_ok h).1
 
+=======
+>>>>>>> origin/w2-heartbeats
 /-- 14a. `nbe.Engine.impl.string_expansion_supported_src` -/
 theorem nbe.Engine.impl.string_expansion_supported_src {self : nbe.Engine}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
@@ -1086,7 +1089,7 @@ theorem nbe.Engine.impl.string_expansion_supported_src {self : nbe.Engine}
     rw [hses] at h
     dsimp only at h ⊢
     obtain ⟨sup, mid, hsup, h⟩ := body_bind_ok h
-    have hsup' := string_schema_supported_src hfmD hp he ha hl hq hsup
+    have hsup' := nbe.string_schema.supported_src hp he ha hl hfmD hq hsup
     rw [hsup', bind_ok]
     exact (body_lift_ok h).1
 
