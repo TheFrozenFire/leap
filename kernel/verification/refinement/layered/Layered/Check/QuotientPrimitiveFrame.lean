@@ -91,13 +91,13 @@ theorem quotient_primitive_frame {inp out : parse.Input} {d : env.Decl} {kind : 
         | inl p =>
           clear guardEq
           obtain ⟨terms, eqName⟩ := p
-          obtain ⟨⟨takenTerms, -⟩, -, call⟩ := bind_eq_ok call
+          obtain ⟨⟨takenTerms, defaultTerms⟩, -, call⟩ := bind_eq_ok call
           obtain ⟨store, -, call⟩ := bind_eq_ok call
           obtain ⟨levelParams, -, call⟩ := bind_eq_ok call
           obtain ⟨checker, -, call⟩ := bind_eq_ok call
-          obtain ⟨eqName, -, call⟩ := bind_eq_ok call
+          obtain ⟨eqId, -, call⟩ := bind_eq_ok call
           obtain ⟨⟨verdict, checked⟩, -, call⟩ := bind_eq_ok call
-          obtain ⟨⟨checkedTerms, -⟩, -, call⟩ := bind_eq_ok call
+          obtain ⟨⟨checkedTerms, checkerState⟩, -, call⟩ := bind_eq_ok call
           cases (Prod.mk.inj (Result.ok_injective call)).2
           rfl
 

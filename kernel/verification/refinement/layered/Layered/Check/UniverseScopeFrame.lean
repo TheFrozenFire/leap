@@ -42,7 +42,8 @@ elab "restore_frames " saved:ident : tactic => withMainContext do
   let original := (← getLocalDeclFromUserName saved.getId).toExpr
   let mut frames := #[]
   for decl in (← getLCtx) do
-    let some (_, lhs, _) := decl.type.eq? | continue
+    let type ← whnfR decl.type
+    let some (_, lhs, _) := type.eq? | continue
     unless lhs.consumeMData.getAppFn.isConstOf ``restoreUniverseScopeCaches do continue
     frames := frames.push decl.toExpr
   for evidence in frames.reverse do
@@ -321,6 +322,7 @@ private theorem params_within_loop_frame (params : Slice U32) (root : U32) :
     first
       | scope_return h
       | have hrec := ih _ _ _ _ h
+    clear_steps
     try simp only [Sum.elim_inl, Sum.elim_inr, id_eq]
     restore_frames self
     all_goals first | rfl | (cases self; subst_vars; rfl) | close_restore
