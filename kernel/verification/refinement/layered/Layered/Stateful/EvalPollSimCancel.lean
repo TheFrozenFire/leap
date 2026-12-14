@@ -406,7 +406,7 @@ private meta def cancelTable (family result : Name) (extract : Name → Expr →
   let motive ← withLocalDeclD `i iTy fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp family i) (mkConst result))
   buildFin147 motive fun owner => do
-    let ty ← reduceFin147Table (mkApp family (mkConst (owner ++ `index)))
+    let ty ← withTransparency .default (whnf (mkApp family (mkConst (owner ++ `index))))
     withLocalDeclD `x ty fun x => do
       mkLambdaFVars #[x] (← extract owner ty x)
 
@@ -1965,6 +1965,74 @@ private theorem checker_sort_poll_in_level_of_sort
     · exact (noPoll _ after rfl).elim
   exact ⟨status, sorted, afterSort, usedSort, extra, sortRun, sortCut, extraCut, sortPolled, noPoll, usedEq⟩
 
+private theorem l014_cancel_conv_lambdas_step (own : Option InputId) (x : In Engine.conv_lambdas.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_lambdas.index x)
+      (members Engine.conv_lambdas.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_lambdas.index = Engine.conv_lambdas.member from
+    member_eq% Engine.conv_lambdas.index] at run
+  rcases x with ⟨en, left, right⟩
+  unfold Engine.conv_lambdas.member at run
+  dsimp only at run
+  obtain ⟨⟨res, c, backArg₀, backArg₁, back⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index ((left, right, en, en.d), PUnit.unit) q
+    (res, c, backArg₀, backArg₁, back) rest (MBody.evalWith_call_ok call)).2 legal ready
+
+private theorem l014_cancel_conv_lambdas_writeback_step (own : Option InputId) (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
+  rcases x with ⟨⟨left, right, en, depth⟩, ⟨⟩⟩
+  unfold Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
+  dsimp only at run
+  obtain ⟨⟨res, leftOut, rightOut, enOut⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index (left, right, en, depth) q
+    (res, leftOut, rightOut, enOut) rest (MBody.evalWith_call_ok call)).2 legal ready
+
+private theorem l014_cancel_conv_pis_step (own : Option InputId) (x : In Engine.conv_pis.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_pis.index x)
+      (members Engine.conv_pis.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_pis.index = Engine.conv_pis.member from
+    member_eq% Engine.conv_pis.index] at run
+  rcases x with ⟨en, left, right⟩
+  unfold Engine.conv_pis.member at run
+  dsimp only at run
+  obtain ⟨⟨res, c, backArg₀, backArg₁, back⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index ((left, right, en, en.d), PUnit.unit) q
+    (res, c, backArg₀, backArg₁, back) rest (MBody.evalWith_call_ok call)).2 legal ready
+
+private theorem l014_cancel_conv_pis_writeback_step (own : Option InputId) (x : In Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
+  rcases x with ⟨⟨left, right, en, depth⟩, ⟨⟩⟩
+  unfold Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
+  dsimp only at run
+  obtain ⟨⟨res, leftOut, rightOut, enOut⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index (left, right, en, depth) q
+    (res, leftOut, rightOut, enOut) rest (MBody.evalWith_call_ok call)).2 legal ready
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.sort_level.index
@@ -1994,6 +2062,18 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.conv.index
   · subst i
     exact l014_cancel_conv_step own x
+  by_cases member : i = Engine.conv_lambdas.index
+  · subst i
+    exact l014_cancel_conv_lambdas_step own x
+  by_cases member : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+  · subst i
+    exact l014_cancel_conv_lambdas_writeback_step own x
+  by_cases member : i = Engine.conv_pis.index
+  · subst i
+    exact l014_cancel_conv_pis_step own x
+  by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+  · subst i
+    exact l014_cancel_conv_pis_writeback_step own x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact l014_cancel_native_operands_step own x
