@@ -254,14 +254,14 @@ vm_wait_disk() {
 
 # vm_prune_worktrees ID: remove VM ID's checkouts whose path no longer exists on the host (nothing runs in them again,
 # and their builds take most of a disk): the worktrees of its clone, which remote-run makes at the callers' paths, and
-# the directories under ~/kp-wt. The validation's own checkout on the VM (~/validate/tree) has no host path and stays.
+# the directories under ~/code/leap-kernel-worktrees. The validation's own checkout on the VM (~/validate/tree) has no host path and stays.
 vm_prune_worktrees() {
   local id=$1 checkouts p gone=()
   # Another slot's job may have made a checkout on the VM alone (a same-VM A/B's base): pruning waits for a VM no other
   # job uses.
   ! vm_busy "$id" || return 0
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
-      ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
+      ls -d /home/agent/code/leap-kernel-worktrees/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
     # The lanes' trees (/home/agent/validate/: validation's, the probes' and their bases') exist on VMs alone.
     case $p in /home/agent/code/leap | /home/agent/validate/* | /home/agent/land) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
@@ -300,14 +300,14 @@ vm_prepare_disk() {
     # A disk too full for the list first loses its least recently used kernel build (never while the other slot's job
     # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too).
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
         vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
     # Below the lease minimum after setup, a kernel VM no other job uses loses its least recently used kernel builds,
     # one at a time.
     local k
     vm_busy "$id" || for k in 1 2 3; do
       vm_setup "$id" 2> /dev/null && return 0
-      vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
+      vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
     done
   fi
   vm_setup "$id"
@@ -1054,7 +1054,7 @@ sync_packages() {
   key=$(echo "$project" | sha256sum | cut -c1-16)
   [ "$(cat "$R/shared/$id-$key" 2>/dev/null)" = "$sig" ] && return 0
   say "syncing $project/.lake/packages to $id"
-  other=$(vm_ssh "$id" "ls -d /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/packages 2>/dev/null | grep -vx '$project/.lake/packages' | head -1" || true)
+  other=$(vm_ssh "$id" "ls -d /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/packages 2>/dev/null | grep -vx '$project/.lake/packages' | head -1" || true)
   vm_ssh "$id" "mkdir -p '$project/.lake'"
   vm_rsync "$id" -aH --delete ${other:+--link-dest="$other/"} "$project/.lake/packages/" "$id:$project/.lake/packages/"
   echo "$sig" > "$R/shared/$id-$key"
