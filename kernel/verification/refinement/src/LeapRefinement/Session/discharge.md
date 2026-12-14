@@ -48,7 +48,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `checkpointErr` | as above | the refusals after a successful flush (identity exhaustion, `begin_transaction`) | W4 | 2 |
 | `commitOk`, `commitErrOwned` | `Transaction.lean` commit lemmas, `nested_transaction_trace` (`Transaction.lean:1142`) | the owned refusal is the flush's | W4 | 2 |
 | `rollbackOk` | `input_rollback_world` (`Transaction.lean:989`) | the busy case (`finish` before rewinding); PhysInv's per-frame snapshot agreement (`EnvJournaled`) with the checkpoint event | W4 | 2 |
-| `whnfOk`, `inferOk`, `defEqOk` | `whnf_pass_sound`, `infer_pass_sound` (`QueryRead.lean`), `defeq_pass_sound` (`QueryReclose.lean`) | drained, `MapSame` and `ArenasKeep` read off them | W4 | 2 |
+| `whnfOk`, `inferOk`, `defEqOk` | `query_simP` (`Stateful/FlushP.lean`): `QueryPost.growth` and `QueryPost.answer` (`FlushFrame`, `k.FlushOK`, `FlushInput out k.flushed g`), through `QueryLoopPost.toFlushFrame` | the bridge from the source calls `whnf_under`, `infer_under` and `is_def_eq_under` to these physical fields, giving `SettledPost ∧ ArenasKeep` (`Obligations.lean`) including `.Ok false` for `defEqOk` | W4 | 2 |
 | `whnfErr`, `inferErr`, `defEqErr` | the queries' opening flush | the split into drained-after-flush and poisoned | W4 | 2 |
 
 ## Semantic fields (23)
@@ -70,7 +70,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `settleFlagged` | `coupled_install_unsafe`; flagged arm of `StepDeclCore` | the bridge (zero logical entries) | W4 | 7 |
 | `settleInductive` | `InductiveEndToEnd.lean`, `RecursorIH.lean`, `CheckBlock.lean` | the recursor bridge for `ctors ≠ []`; restriction (B); literal-Π families | W1 | 9 |
 | `settleNestedInductive` | `CheckBlockNested.lean`, `NestedRestore.lean` | the nested frames (`NestedPassFrame`, `NestedPrefixFrame`, `RestoredFrame`) | W1 | 10 |
-| `queryWhnf`, `queryInfer`, `queryDefEq` | the M3 per-call lemmas above | the bridge at C's target | W4 | 8 |
+| `queryWhnf`, `queryInfer`, `queryDefEq` | `query_answer_soundP` (`Stateful/QueryLoopP.lean`), which concludes `Model.Answers`, with the `queryPeel*` lemmas (`Stateful/Query.lean`) | the bridge at C's target | W4 | 8 |
 
 ## Closed transcripts
 
