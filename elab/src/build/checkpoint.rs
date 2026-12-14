@@ -57,7 +57,7 @@ impl Stripe {
         local[k] = true;
         Lane { selected: Vec::new(), priority: Vec::new(), importers: Vec::new(), unpublished_imports: Vec::new(),
             newly_published: Vec::new(), newly_ready: Vec::new(), changes: 0, owned, local, queue: [k].into(), deps: layout.deps,
-            prefer_dep_end: 0, imports: Vec::new(), published: Vec::new(), claimed: Vec::new(), watch: None,
+            imports: Vec::new(), published: Vec::new(), claimed: Vec::new(), watch: None,
             gone: Vec::new(), released: false, held: false, starved: None }
     }
 
@@ -495,6 +495,7 @@ struct PendingKernelRestage {
     snapshot_replayed_len: usize,
     start: (u64, u64),
     dep_cache: Option<(std::path::PathBuf, String)>,
+    swap_worker: bool,
 }
 
 struct PendingFileRestage {
@@ -848,22 +849,26 @@ impl<'a> Zygote<'a> {
                         eprintln!("dependency kernel image skipped: boundary snapshot did not match 0..{}", self.layout.dep_end);
                     }
                 }
-                let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
-                let res = self.cx.e.m.kernel.as_mut()
-                    .expect("live kernel worker during restage")
-                    .restage(&pending.image, pending.snapshot_sections, &tail);
-                match res {
-                    Ok(()) => {
-                        self.cx.e.m.kernel_replayed = tail;
-                        if let Some(trace) = &mut self.trace {
-                            let unit = serde_json::json!({"unit": format!("kernel-restage-{}", pending.number), "module": null, "stage": "restore",
-                                "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
-                                "after": [], "resource": "zygote"});
-                            std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                if pending.swap_worker {
+                    let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
+                    let res = self.cx.e.m.kernel.as_mut()
+                        .expect("live kernel worker during restage")
+                        .restage(&pending.image, pending.snapshot_sections, &tail);
+                    match res {
+                        Ok(()) => {
+                            self.cx.e.m.kernel_replayed = tail;
+                            if let Some(trace) = &mut self.trace {
+                                let unit = serde_json::json!({"unit": format!("kernel-restage-{}", pending.number), "module": null, "stage": "restore",
+                                    "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
+                                    "after": [], "resource": "zygote"});
+                                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                            }
+                            eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", pending.number, pending.replayed_bytes >> 20);
                         }
-                        eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", pending.number, pending.replayed_bytes >> 20);
+                        Err(e) => eprintln!("kernel restage {} skipped: {e}", pending.number),
                     }
-                    Err(e) => eprintln!("kernel restage {} skipped: {e}", pending.number),
+                } else {
+                    let _ = fs::remove_file(&pending.image);
                 }
             }
         }
@@ -1059,6 +1064,7 @@ impl<'a> Zygote<'a> {
                     snapshot_replayed_len,
                     start,
                     dep_cache: None,
+                    swap_worker: true,
                 });
             }
             Err(e) => eprintln!("kernel restage {number} skipped: {e}"),
@@ -1306,6 +1312,7 @@ impl<'a> Zygote<'a> {
         let number = self.restages;
         let image = self.root.join(format!("kernel-{number}.image"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        let swap_worker = restage_threshold(self.remaining_unpublished()).is_some_and(|t| replayed >= t);
         let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
         match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
             Ok(snapshot_sections) => {
@@ -1318,6 +1325,7 @@ impl<'a> Zygote<'a> {
                     snapshot_replayed_len,
                     start,
                     dep_cache: Some((cache_source, cache_key)),
+                    swap_worker,
                 });
             }
             Err(e) => eprintln!("dependency kernel image boundary restage skipped: {e}"),
@@ -1725,9 +1733,6 @@ pub(super) struct Lane {
     local: Vec<bool>,
     queue: std::collections::VecDeque<usize>,
     deps: usize,
-    /// When all dependencies in `deps..dep_end` are selected, prefer ready `< dep_end` modules so the
-    /// dependency boundary completes early while still dispatching ready workspace modules whenever no dep is ready.
-    prefer_dep_end: usize,
     imports: Vec<Vec<usize>>,
     /// Modules known published or claimed: both only ever become true.
     published: Vec<bool>,
@@ -1803,14 +1808,9 @@ impl Lane {
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
         let unpublished_imports = imports.iter().map(|is| is.len() as u32).collect();
-        let prefer_dep_end = if layout.dep_end > layout.deps && (layout.deps..layout.dep_end).all(|k| selected[k]) {
-            layout.dep_end
-        } else {
-            0
-        };
         let mut lane = Lane { selected: selected.to_vec(), priority, importers, unpublished_imports, newly_published: Vec::new(),
             newly_ready: Vec::new(), changes: 0, owned: vec![false; n], local: held.to_vec(),
-            queue: Default::default(), deps: layout.deps, prefer_dep_end, imports, published: vec![false; n], claimed: vec![false; n],
+            queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
             watch: Some(Watch::new(&stripe.dir)), gone: vec![false; stripe.count], released: false, held: false, starved: None };
         lane.scan(stripe);
         lane.newly_ready = (layout.deps..n).filter(|&k| lane.unpublished_imports[k] == 0).collect();
@@ -1883,9 +1883,7 @@ impl Lane {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
-            if best.is_none_or(|b| (k < self.prefer_dep_end, self.priority[k]) > (b < self.prefer_dep_end, self.priority[b])) {
-                best = Some(k);
-            }
+            if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
         }
         (best, unfinished)
     }
@@ -1981,10 +1979,10 @@ impl Lane {
     fn is_claimed(&self, k: usize) -> bool { self.claimed[k] }
 }
 
-fn validate_dep_sections(
+fn validate_dep_sections_with(
     sections: &[(u32, crate::artifact::Hash)],
     dep_end: usize,
-    artifacts: &super::artifacts::Artifacts,
+    kernel_hash: impl Fn(usize) -> Option<crate::artifact::Hash>,
 ) -> bool {
     if sections.len() != dep_end {
         return false;
@@ -1995,11 +1993,19 @@ fn validate_dep_sections(
         if i >= dep_end || std::mem::replace(&mut seen[i], true) {
             return false;
         }
-        if artifacts.kernel_hash(i) != Some(hash) {
+        if kernel_hash(i) != Some(hash) {
             return false;
         }
     }
     true
+}
+
+fn validate_dep_sections(
+    sections: &[(u32, crate::artifact::Hash)],
+    dep_end: usize,
+    artifacts: &super::artifacts::Artifacts,
+) -> bool {
+    validate_dep_sections_with(sections, dep_end, |i| artifacts.kernel_hash(i))
 }
 
 fn publish_kernel_image_file(
@@ -2036,37 +2042,22 @@ fn publish_kernel_image_file(
 mod tests {
     use super::*;
     #[test]
-    fn lane_best_prefers_deps_when_all_selected_and_falls_back_to_workspace() {
-        let dir = std::env::temp_dir().join(format!("leap-lane-prefer-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let stripe = Stripe::lane(dir.clone(), 0, 2);
-        let layout = Layout {
-            deps: 1,
-            dep_end: 3,
-            names: ["Base", "DepA", "DepB", "WsA", "WsB"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![(0, String::new())], vec![(1, String::new())], vec![(0, String::new())], vec![(3, String::new())]],
-            stock: vec![0; 5],
-            files: vec![PathBuf::new(); 5],
-            module: vec![false; 5],
-            unbuildable: Default::default(),
-            sourceless: vec![false; 5],
-            oleans: vec![None; 5],
-        };
-        let selected = vec![true; 5];
-        let held = vec![true, false, false, false, false];
-        let mut lane = Lane::new(&stripe, &layout, &selected, &held);
-        lane.priority[3] = 10_000;
-        lane.priority[1] = 10;
-        assert_eq!(lane.best(&stripe, |j| j == 0).0, Some(1));
-        lane.claimed[1] = true;
-        assert_eq!(lane.best(&stripe, |j| j == 0).0, Some(3));
-        let partial = vec![true, true, false, true, false];
-        let mut partial_lane = Lane::new(&stripe, &layout, &partial, &held);
-        partial_lane.priority[3] = 10_000;
-        partial_lane.priority[1] = 10;
-        assert_eq!(partial_lane.best(&stripe, |j| j == 0).0, Some(3));
-        let _ = fs::remove_dir_all(&dir);
+    fn validate_dep_sections_checks_exact_boundary() {
+        let h0 = [0x10u8; 32];
+        let h1 = [0x20u8; 32];
+        let h2 = [0x30u8; 32];
+        let hashes = [Some(h0), Some(h1), Some(h2)];
+        let lookup = |i: usize| hashes.get(i).copied().flatten();
+        // Exact 0..2 in arbitrary permutation passes.
+        assert!(validate_dep_sections_with(&[(1, h1), (0, h0)], 2, lookup));
+        // Missing dependency fails.
+        assert!(!validate_dep_sections_with(&[(0, h0)], 2, lookup));
+        // Workspace index >= dep_end fails.
+        assert!(!validate_dep_sections_with(&[(0, h0), (2, h2)], 2, lookup));
+        // Duplicate index fails.
+        assert!(!validate_dep_sections_with(&[(0, h0), (0, h0)], 2, lookup));
+        // Wrong hash fails.
+        assert!(!validate_dep_sections_with(&[(0, h0), (1, [0x99u8; 32])], 2, lookup));
     }
 
     #[test]
