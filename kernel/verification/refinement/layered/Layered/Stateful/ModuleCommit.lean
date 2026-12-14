@@ -3090,10 +3090,14 @@ private theorem rollback_prepublish_outer
       obtain ⟨h, raw, _, hrow, hden⟩ := hrep'.views.effectiveBackward r hrEff'
       exact ⟨h, raw, hrow, hden.mono hExtFailed⟩
     routingBounds := ⟨(fun n h hh => by rw [hextra.localEmpty n] at hh; cases Result.ok_injective hh),
-      fun d cs hcs h hh => (hextra.copiesRouting d cs hcs h hh).1⟩
+      fun d cs hcs h hh => (hextra.copiesRouting d cs hcs h hh).1,
+      fun n d hcop => (hrep'.views.copyOfPlacement n d hcop).2.1,
+      fun n d hmint => by rw [hrep'.views.mintedEmpty n] at hmint; cases Result.ok_injective hmint⟩
     marks := hdummyMarks
     caches := ⟨hrep'.caches.baseHolder, hrep'.caches.constant⟩
-    localFlatNone := hrep'.views.localFlatNone }
+    localFlatNone := hrep'.views.localFlatNone
+    copyMapsUnpacked := hrep'.views.copyMapsUnpacked
+    closuresFlatOK := hrep'.views.viewsBases.2 }
   have htx : s'.transaction = some mcp.publication.owner := by
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
   have hcall' : parse.transaction.Input.rollback { s' with transaction_failed := true } mcp.publication = .ok (rr, sf) :=

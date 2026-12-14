@@ -2666,7 +2666,7 @@ private theorem repMFailed_rekind_marks {s : parse.Input} {k : Model.KM} {g : Re
         obtain ⟨mk0, hmk0, _, _, hmv, _⟩ := hget i mk hmk
         exact hrep.marks.rootView i m mk0 hm hmk0 (hmv ▸ hsome) }
   exact ⟨hrep.failed, hrep.packed, hrep.effectiveForward, hrep.routingBounds, hmarks, hrep.caches,
-    hrep.localFlatNone⟩
+    hrep.localFlatNone, hrep.copyMapsUnpacked, hrep.closuresFlatOK⟩
 
 
 theorem basePagesMatch_congr {T : Type} {b b' : storage.Base T}
