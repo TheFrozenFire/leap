@@ -2435,7 +2435,8 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         (Twin.Body.Kernel.parse.Input.level args u).entry q = Result.ok (out, []) := by
       simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
         simplePack, SimpleOutput] using hrun
-    exact Leap.Host.Transfer.parse.Input.level_src (Leap.Host.Transfer.TermReplayOK.fromPhys hphys) hq hrun'
+    exact Leap.Host.Transfer.parse.Input.level_src hphys.terms.levels.mem
+      (fun _ hf => by rw [(Leap.Host.Transfer.TermReplayOK.fromPhys hphys).universeMap] at hf; cases hf) hq hrun'
   case node iid e =>
     have hin : hst.inputs iid = some args := hresolve
     obtain ⟨hphys, _⟩ := hostSim_input hsim hin
@@ -2443,7 +2444,8 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
         (Twin.Body.Kernel.parse.Input.node args e).entry q = Result.ok (out, []) := by
       simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
         simplePack, SimpleOutput] using hrun
-    exact Leap.Host.Transfer.parse.Input.node_src (Leap.Host.Transfer.TermReplayOK.fromPhys hphys) hq hrun'
+    exact Leap.Host.Transfer.parse.Input.node_src hphys.terms.store.terms.store
+      hphys.terms.levels.mem hphys.hintBasesUnpacked hq hrun'
   case inspect iid op =>
     cases op <;> try exact hcall.elim
     case nameKey n =>

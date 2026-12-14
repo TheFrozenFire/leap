@@ -43,6 +43,7 @@ import Layered.Check.EntryPhysNew
 import Layered.Check.ModuleEncoder
 import Layered.Check.ModuleTableWrites
 import Layered.Check.ModuleNameWrites
+import LeapRefinement.Transfer.Twin.BootstrapLoad
 import Layered.Check.ModuleLevelWrites
 import Layered.Stateful.FlushP
 import LeapRefinement.Host.Twin.Bodies.L046_0
@@ -2819,23 +2820,6 @@ theorem nativeIdxOf_cons {k : Model.KM} {i : Model.ModIdx} {n : String} {q : Str
 /-- Native registration does not change the underlying 1a state `K`. -/
 theorem toK_natives_cons {k : Model.KM} {i : Model.ModIdx} {n : String} :
     ({ k with natives := (i, n) :: k.natives } : Model.KM).toK = k.toK := rfl
-
-/-- Membership in the artifact list determines the model artifact slot. -/
-theorem artifactOf_of_mem {k : Model.KM} {a : Model.ModIdx × Nat × Model.Installed}
-    (ha : a ∈ k.artifacts) (hnd : (k.artifacts.map Prod.fst).Nodup) :
-    k.artifactOf a.1 = some a.2.2 := by
-  unfold Model.KM.artifactOf
-  have hex : (k.artifacts.find? (fun q => q.1 == a.1)).isSome := by
-    rw [List.find?_isSome]
-    exact ⟨a, ha, by simp⟩
-  obtain ⟨q0, hq0⟩ := Option.isSome_iff_exists.mp hex
-  rw [hq0]
-  have hmem : q0 ∈ k.artifacts := List.mem_of_find?_eq_some hq0
-  have hpred := List.find?_some hq0
-  have hq1 : q0.1 = a.1 := by simpa using hpred
-  have hqp : q0 = a := nodup_fst_inj hnd hmem ha hq1
-  rw [hqp]
-  rfl
 
 /-! ### Spellings -/
 
@@ -38644,6 +38628,93 @@ private theorem freeze_arena_freeze_pair {o : Option InputId} {a : verified_aren
     verified_arena.Arena.freeze a = .ok out := by
   freeze_replay_arena_freeze .pairBase with freeze_base_append_pair using Leap.Host.Twin.Body.Kernel.verified_arena.Arena.freeze.i1212831201.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
 
+private theorem from_image_parts_twin_src {o : Option InputId}
+    {packed : verified_arena.Arena scope_backend.PackedNode}
+    {extra : verified_arena.Arena (Array U32 2#usize)}
+    {level_args : verified_arena.Arena U32}
+    {wide_masks : verified_arena.Arena U64}
+    {nats : verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    {strs : verified_arena.Arena (alloc.sync.Arc String)}
+    {hints : hint_index.HintIndex}
+    {free_names_pairs free_bounds_pairs : Slice U32}
+    {q rest : Cursor pureSignature}
+    {out : core.result.Result scope_backend.Storage core.io.error.Error}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts packed extra level_args
+        wide_masks nats strs hints free_names_pairs free_bounds_pairs).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts packed extra level_args
+        wide_masks nats strs hints free_names_pairs free_bounds_pairs).entry q = .ok (out, rest)) :
+    scope_backend.Storage.from_image_parts packed extra level_args wide_masks nats strs hints
+      free_names_pairs free_bounds_pairs = .ok out := by
+  have hloop1 : ∀ (fb : Slice U32) (plen : Usize) (st : scope_backend.Storage)
+      (prev : Option U32) (j : Usize) {q1 rest1 : Cursor pureSignature}
+      {r1 : core.result.Result scope_backend.Storage core.io.error.Error},
+      AllReplies (LegalReply pureClosures o) q1 →
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts_loop1 fb plen st prev j).eval
+        (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts_loop1 fb plen st prev j).entry q1 =
+        .ok (r1, rest1) →
+      scope_backend.Storage.from_image_parts_loop1 fb plen st prev j = .ok r1 := by
+    intro fb plen st prev j q1 rest1 r1 hq1 hrun1
+    rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts_loop1.eq_body] at hrun1
+    refine Leap.Host.Occurrence.Body.mutual_spec
+      (spec := fun _ (p : Slice U32 × Usize × scope_backend.Storage × Option U32 × Usize) q' r' _ =>
+        AllReplies (LegalReply pureClosures o) q' →
+        scope_backend.Storage.from_image_parts_loop1 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = .ok r') _
+      (fun idx p calls ih q' r' rest' hrun' hq' => ?_) () (fb, plen, st, prev, j) q1 r1 rest1 hrun1 hq1
+    cases idx
+    obtain ⟨i1, hi1, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+    unfold scope_backend.Storage.from_image_parts_loop1
+    rw [hi1, Std.bind_ok]
+    by_cases hlt : i1 < p.1.len
+    · rw [Leap.Host.PureRun.evalWith_dite_pos hlt] at hrun'
+      simp only [hlt, ↓reduceIte]
+      obtain ⟨id, hid, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+      obtain ⟨i2, hi2, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+      obtain rfl : i2 = i1 := Result.ok_injective (hi2.symm.trans hi1)
+      obtain ⟨bd, hbd, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+      obtain ⟨i3, hi3, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+      rw [hid, Std.bind_ok, Std.bind_ok, hbd, Std.bind_ok, hi3, Std.bind_ok]
+      by_cases hge : i3 ≥ p.2.1
+      · rw [Leap.Host.PureRun.evalWith_dite_pos hge] at hrun'
+        simp only [hge, ↓reduceIte]
+        exact (Leap.Host.Occurrence.MBody.evalWith_lift_ok hrun').1
+      · rw [Leap.Host.PureRun.evalWith_dite_neg hge] at hrun'
+        simp only [hge, ↓reduceIte]
+        obtain ⟨i4, hi4, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+        rw [hi4, Std.bind_ok]
+        by_cases hbdLt : bd < i4
+        · rw [Leap.Host.PureRun.evalWith_dite_pos hbdLt] at hrun'
+          simp only [hbdLt, ↓reduceIte]
+          exact (Leap.Host.Occurrence.MBody.evalWith_lift_ok hrun').1
+        · rw [Leap.Host.PureRun.evalWith_dite_neg hbdLt] at hrun'
+          simp only [hbdLt, ↓reduceIte]
+          obtain ⟨b, hb, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+          rw [hb, Std.bind_ok]
+          by_cases hbt : b = true
+          · rw [Leap.Host.PureRun.evalWith_dite_pos hbt] at hrun'
+            simp only [hbt, ↓reduceIte]
+            exact (Leap.Host.Occurrence.MBody.evalWith_lift_ok hrun').1
+          · rw [Leap.Host.PureRun.evalWith_dite_neg hbt] at hrun'
+            simp only [hbt]
+            obtain ⟨a6, ha6, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+            obtain ⟨j1, hj1, hrun'⟩ := Leap.Host.PureRun.bind_lift_ok hrun'
+            rw [ha6, Std.bind_ok, hj1, Std.bind_ok]
+            exact ih () _ q' r' rest' (Leap.Host.Occurrence.MBody.evalWith_call_ok hrun') hq'
+    · rw [Leap.Host.PureRun.evalWith_dite_neg hlt] at hrun'
+      simp only [hlt, ↓reduceIte]
+      obtain ⟨⟨b, a⟩, mid, hfrz, hrun'⟩ := Leap.Host.PureRun.bind_body_ok hrun'
+      have hfrz' := freeze_arena_freeze_pair hq' hfrz
+      rw [hfrz', Std.bind_ok]
+      exact (Leap.Host.Occurrence.MBody.evalWith_lift_ok hrun').1
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.from_image_parts.eq_body] at run
+  unfold scope_backend.Storage.from_image_parts
+  obtain ⟨plen, hplen, run⟩ := Leap.Host.PureRun.body_bind_lift_ok run
+  obtain ⟨th, hth, run⟩ := Leap.Host.PureRun.body_bind_lift_ok run
+  obtain ⟨s0, hs0, run⟩ := Leap.Host.PureRun.body_bind_lift_ok run
+  obtain ⟨s1, hs1, run⟩ := Leap.Host.PureRun.body_bind_lift_ok run
+  rw [hplen, Std.bind_ok, hth, Std.bind_ok, hs0, Std.bind_ok, hs1, Std.bind_ok]
+  exact hloop1 free_bounds_pairs plen s1 none 0#usize legal run
+
 private theorem freeze_base_append_level_args {base : storage.Base U32}
     {tail : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     {out : storage.Base U32 × alloc.vec.Vec U32}
@@ -40517,38 +40588,6 @@ theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
       exact ⟨u64OfPos _ valid, rfl⟩
     next _ => cases (Prod.mk.inj (Result.ok_injective h)).1
 
-/-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
-those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.from_mapped_tail_spec`). -/
-theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U64 × U64}
-    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool) (w64 : System.Platform.numBits = 64)
-    (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
-    (h : flat.Image.load backing src = .ok (.Ok img)) :
-    ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOfWith boot src fp) ⟨bytes.toArray⟩ = .ok d := by
-  let mapped : _root_.flat.mapped.Mapped := ⟨(alloc.sync.Arc.deref backing).inst.as_ref
-    (alloc.sync.Arc.deref backing).value⟩
-  have run : Kernel.flat.Image.from_mapped mapped src = .ok (.Ok img) := by
-    simpa only [Kernel.flat.Image.load, _root_.flat.mapped.Mapped.new, bind_ok] using h
-  unfold Kernel.flat.Image.from_mapped at run
-  obtain ⟨⟨all, aligned⟩, observed, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  cases aligned with
-  | false =>
-    obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    cases Result.ok_injective run
-  | true =>
-    obtain ⟨read, hasBytes, rfl⟩ := hb
-    have readSame := Leap.Image.observe_read observed
-    change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
-    have sameRead := Result.ok_injective (hasBytes.symm.trans readSame)
-    subst read
-    have tailEq : Leap.Image.from_mapped_tail mapped src all = .ok (.Ok img) := run
-    have accepted := Leap.Image.from_mapped_tail_spec mapped src all hfp w64
-    rw [tailEq] at accepted
-    have image := (WP.spec_ok _).mp accepted
-    change ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) = .ok d
-    cases dir : Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) with
-    | error err => rw [dir] at image; exact (False.elim image)
-    | «ok» d => exact ⟨d, rfl⟩
-
 section
 
 open Result Layered.Terms
@@ -41587,39 +41626,6 @@ private theorem acceptedStreamDirectory {f : ImageFormat} {fp : U64} {source : U
   iterate 4 obtain ⟨_, load⟩ := Leap.Image.ite_ok load
   exact (Except.ok.inj load).symm
 
-private theorem loadedImageSource {backing : Backing} {img : flat.Image} {src : U64 × U64}
-    {bytes : List UInt8} (backed : BackingBytes backing bytes)
-    (call : flat.Image.load backing src = .ok (.Ok img)) (w64 : System.Platform.numBits = 64) :
-    ∃ (all : Slice U8) (fp : U64) (d : Directory),
-      bytesOfU8List all.val = bytes ∧ _root_.flat.fingerprint = .ok fp ∧
-        loadDirectory (formatOf src fp) (bytesOf all) = .ok d ∧ Loaded all d img := by
-  let mapped : _root_.flat.mapped.Mapped := ⟨(alloc.sync.Arc.deref backing).inst.as_ref
-    (alloc.sync.Arc.deref backing).value⟩
-  have fromMapped : Kernel.flat.Image.from_mapped mapped src = .ok (.Ok img) := by
-    simpa only [Kernel.flat.Image.load, _root_.flat.mapped.Mapped.new, Std.bind_ok] using call
-  have run := fromMapped
-  unfold flat.Image.from_mapped at run
-  obtain ⟨⟨all, aligned⟩, observed, run⟩ := bind_eq_ok run
-  cases aligned with
-  | false =>
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    cases Result.ok_injective run
-  | true =>
-    have tailEq : Leap.Image.from_mapped_tail mapped src all = .ok (.Ok img) := run
-    obtain ⟨fp, fingerprint, _⟩ := bind_eq_ok run
-    obtain ⟨read, hasBytes, backBytes⟩ := backed
-    have readSame := Leap.Image.observe_read observed
-    change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
-    have same := Result.ok_injective (hasBytes.symm.trans readSame)
-    subst read
-    obtain ⟨r, hr, himg⟩ := spec_eq_ok (Leap.Image.from_mapped_tail_spec mapped src all fingerprint w64)
-    rw [tailEq] at hr
-    cases Result.ok_injective hr
-    rcases hl : loadDirectory (formatOf src fp) (bytesOf all) with _ | d
-    · rw [hl] at himg; exact himg.elim
-    · rw [hl] at himg
-      exact ⟨all, fp, d, backBytes, fingerprint, hl, mapped, formatOf src fp, readSame, hl, himg⟩
-
 /-- Generated-run specification of `flat::Image::load`: follows the actual `Mapped::new`,
 `Mapped::read`, and `.mappedAligned` reply on that same slice. A `false` alignment reply (or a
 rejected directory check) refuses the load; an accepting `.Ok img` run constructs `Loaded all d img`
@@ -41766,9 +41772,9 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
 /-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I), on the one
 call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
 record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
-`RepM` input by either the fresh or the extending path, is such that any `flat.Image.load` over a `Backing`
-exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
-theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
+`RepM` input by either the fresh or the extending path, certifies any `Loaded all d img` (as produced by
+`flat_image_load_run`) over `buf.bytes` to satisfy `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
+theorem snapshot_encode_sim
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
@@ -41777,13 +41783,13 @@ theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
     (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
-    ∀ (backing : Backing) (img : flat.Image),
-      BackingBytes backing buf.bytes →
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  intro backing img hback hload
-  obtain ⟨all, fp, d, bytes, fingerprint, accepted, image⟩ := loadedImageSource hback hload w64
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
+    {all : Slice U8} {fp : U64} {d : Directory} {img : flat.Image}
+    (bytes : bytesOfU8List all.val = buf.bytes)
+    (fingerprint : _root_.flat.fingerprint = .ok fp)
+    (accepted : loadDirectory (formatOf snapshot.BOOTSTRAP_SOURCE fp) (bytesOf all) = .ok d)
+    (image : Loaded all d img) :
+    ImageEncodesInput img s (bytesOfU8List reg.val) := by
   obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
   have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
       (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact accepted
@@ -41805,24 +41811,6 @@ theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
     loadedBootstrapBytes image sections.bootstrap⟩
   rw [rows.registry]
   exact rows
-
-/-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
-`Layered.Check.encode_eq_some_reply`. -/
-theorem snapshot_encode_sim_source (w64 : System.Platform.numBits = 64)
-    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
-    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
-    (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
-    ∀ (backing : Backing) (img : flat.Image),
-      BackingBytes backing buf.bytes →
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
-  exact snapshot_encode_sim w64 hkey hsort hrep hinv hq hreg hr
 
 end
 
@@ -43037,9 +43025,31 @@ private theorem mappedHashFirst (w64 : System.Platform.numBits = 64)
     rw [hashSound k value hash vk hashRead, eqTest, wireFirst] at observed
     cases o <;> simpa only [probeReply, Option.some.injEq] using observed.symm
 
+/-- A flat base produced from a legal `.pagesNew` reply and `storage.Base.from_packed`. -/
+private def ThawedBase {T : Type} (R : storage.PageRecord T) (img : flat.Image) (n : Usize)
+    (b : storage.Base T) : Prop :=
+  ∃ pg : storage.page_cache.Pages T,
+    pg.cache.image = img ∧ pg.cache.len = n ∧ Leap.Host.CacheLayoutOK pg.cache ∧
+    storage.Base.from_packed R n pg = .ok b
+
+private theorem flatBaseOK_of_thawed {T : Type} {R : storage.PageRecord T}
+    {img : flat.Image} {n : Usize} {b : storage.Base T}
+    (hthaw : ThawedBase R img n b)
+    (decodes : ∀ i : Usize, i.val < n.val → ∃ v, R.decode img i = .ok v)
+    (endFits : ∀ i : Usize, i.val < n.val → i.val / 64 * 64 + 64 ≤ Usize.max)
+    (charges : ∀ s : Slice T, (∀ v ∈ s.val, ∃ i, R.decode img i = .ok v) →
+      ∃ bytes, R.decoded_bytes s = .ok bytes) :
+    FlatBaseOK R b := by
+  obtain ⟨pg, himg, hlen, hlay, hfrom⟩ := hthaw
+  exact FlatBaseOK.of_from_packed hfrom hlen
+    { layout := hlay
+      decodes := fun i hi => by rw [himg]; exact decodes i (by rw [← hlen]; exact hi)
+      pageEnd := fun i hi => endFits i (by rw [← hlen]; exact hi)
+      bytes := fun _ => by rw [himg]; exact charges }
+
 private theorem loadedBaseReads {T : Type} {R : storage.PageRecord T}
     {img : flat.Image} {n : Usize} {b : storage.Base T}
-    (call : snapshot.thaw.base R img n = .ok b)
+    (call : ThawedBase R img n b)
     (decodes : ∀ i : Usize, i.val < n.val → ∃ v, R.decode img i = .ok v)
     (endFits : ∀ i : Usize, i.val < n.val → i.val / 64 * 64 + 64 ≤ Usize.max)
     (charges : ∀ s : Slice T, (∀ v ∈ s.val, ∃ i, R.decode img i = .ok v) →
@@ -43048,20 +43058,10 @@ private theorem loadedBaseReads {T : Type} {R : storage.PageRecord T}
     (∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → pg.cache.image = img) ∧
     ∀ i : Usize, i.val < n.val → ∀ v, R.decode img i = .ok v →
       storage.Base.get R b i = .ok (some v) ∧ BaseUncached R b i v := by
-  have wf := FlatBaseOK.thaw_base call decodes endFits charges
-  unfold snapshot.thaw.base at call
-  obtain ⟨pages, new, call⟩ := bind_eq_ok call
-  unfold storage.Base.from_packed at call
-  have shape := (Result.ok_injective call).symm
-  have image : pages.cache.image = img := by
-    unfold storage.page_cache.Pages.new at new
-    obtain ⟨cache, built, new⟩ := bind_eq_ok new
-    simp only [lift, Std.bind_ok, alloc.sync.Arc.new] at new
-    cases Result.ok_injective new
-    unfold storage.page_cache.Cache.new at built
-    iterate 8 obtain ⟨_, _, built⟩ := bind_eq_ok built
-    cases Result.ok_injective built
-    rfl
+  have wf := flatBaseOK_of_thawed call decodes endFits charges
+  obtain ⟨pages, image, _, _, hfrom⟩ := call
+  unfold storage.Base.from_packed at hfrom
+  have shape := (Result.ok_injective hfrom).symm
   refine ⟨wf, by rw [shape], ?_, ?_⟩
   · intro flat flatEq pg pgEq
     rw [shape] at flatEq
@@ -43099,7 +43099,7 @@ private theorem loadedHashMapOK (w64 : System.Platform.numBits = 64)
     (width : widths.getD (sec.val - 1) 0 = 8)
     (made : storage.packed.HashSlots.new img sec = .ok slots)
     (cap : (d.countOf sec.val).isPowerOfTwo)
-    (baseCall : snapshot.thaw.base R img n = .ok base)
+    (baseCall : ThawedBase R img n base)
     (endFits : ∀ i : Usize, i.val < n.val → i.val / 64 * 64 + 64 ≤ Usize.max)
     (charges : ∀ s : Slice (K × U32), (∀ v ∈ s.val, ∃ i, R.decode img i = .ok v) →
        ∃ bytes, R.decoded_bytes s = .ok bytes)
@@ -43239,7 +43239,7 @@ private theorem loadedHashComplete {K A : Type} [DecidableEq A] (lookup : K → 
 private def ImageHashMap {K : Type} (R : storage.PageRecord (K × U32)) (H : core.hash.Hash K)
     (E : core.cmp.Eq K) (S : storage.StableHash K) (img : flat.Image) (entries table : Usize)
     (m : storage.Map K U32) : Prop :=
-  ∃ n b slots, flat.Image.records img entries = .ok n ∧ snapshot.thaw.base R img n = .ok b ∧
+  ∃ n b slots, flat.Image.records img entries = .ok n ∧ ThawedBase R img n b ∧
     storage.packed.HashSlots.new img table = .ok slots ∧ storage.Map.from_mapped_hash H E S b slots = .ok m
 
 private theorem loadedSectionCount {all : Slice U8} {d : Directory} {img : flat.Image} {sec n : Usize}
@@ -43318,27 +43318,16 @@ private theorem loadedArenaReads {T : Type} [ArenaRecord T] {a source : verified
     (pageEnd : ∀ i : Usize, i.val < n.val → (i.val / 64) * 64 + 64 ≤ Usize.max)
     (pageBytes : ∀ s : Slice T, (∀ v ∈ s.val, ∃ i, ArenaRecord.record.decode image i = .ok v) →
       ∃ bytes, ArenaRecord.record.decoded_bytes s = .ok bytes)
-    (base : snapshot.thaw.base ArenaRecord.record image n = .ok b)
+    (base : ThawedBase ArenaRecord.record image n b)
     (arena : verified_arena.Arena.from_base b = .ok a) :
     FlatBaseOK ArenaRecord.record a.base ∧ arenaLen a = arenaLen source ∧
       ∀ i, arenaCell a i = arenaCell source i := by
-  have mapped := FlatBaseOK.thaw_base base (fun i hi => by
+  have mapped := flatBaseOK_of_thawed base (fun i hi => by
     obtain ⟨v, hd, _⟩ := decode i hi
     exact ⟨v, hd⟩) pageEnd pageBytes
-  have makeBase := base
-  unfold snapshot.thaw.base at makeBase
-  obtain ⟨page, created, makeBase⟩ := bind_eq_ok makeBase
+  obtain ⟨page, imageEq, _, _, makeBase⟩ := base
   unfold storage.Base.from_packed at makeBase
   have shape := (Result.ok_injective makeBase).symm
-  have imageEq : page.cache.image = image := by
-    unfold storage.page_cache.Pages.new at created
-    obtain ⟨cache, built, created⟩ := bind_eq_ok created
-    simp only [lift, alloc.sync.Arc.new, Std.bind_ok] at created
-    cases Result.ok_injective created
-    unfold storage.page_cache.Cache.new at built
-    iterate 8 obtain ⟨_, _, built⟩ := bind_eq_ok built
-    cases Result.ok_injective built
-    rfl
   refine ⟨by rw [arenaFromBase arena]; exact mapped,
     arenaFromBaseReads mapped sourceWf (by simpa only [shape] using len) ?_ arena⟩
   intro i hi
@@ -43371,7 +43360,7 @@ private def PageCharges {T : Type} (R : storage.PageRecord T) (img : flat.Image)
 private def ImageArena {T : Type} (R : storage.PageRecord T)
     (img : flat.Image) (sec : Usize) (a : verified_arena.Arena T) : Prop :=
   ∃ n b, flat.Image.records img sec = .ok n ∧
-    snapshot.thaw.base R img n = .ok b ∧ verified_arena.Arena.from_base b = .ok a
+    ThawedBase R img n b ∧ verified_arena.Arena.from_base b = .ok a
 
 private theorem certifiedArenaReads (w64 : System.Platform.numBits = 64)
     {T : Type} [ArenaRecord T] {a source : verified_arena.Arena T}
@@ -44765,7 +44754,7 @@ private theorem declProjectionDecode (w64 : System.Platform.numBits = 64)
   simpa only [← atRow, same] using hdecl
 
 private def ImageDenseMap (img : flat.Image) (m : storage.Map U32 (alloc.sync.Arc env.Decl)) : Prop :=
-  ∃ n b slots, flat.Image.records img flat.DECLS = .ok n ∧ snapshot.thaw.base DeclInst img n = .ok b ∧
+  ∃ n b slots, flat.Image.records img flat.DECLS = .ok n ∧ ThawedBase DeclInst img n b ∧
     storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok slots ∧
     storage.Map.from_mapped_dense U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash b slots = .ok m
@@ -45045,23 +45034,15 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
 
 private theorem loadedBaseImage {T : Type} {R : storage.PageRecord T}
     {img : flat.Image} {n : Usize} {b : storage.Base T}
-    (call : snapshot.thaw.base R img n = .ok b) :
+    (call : ThawedBase R img n b) :
     ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → pg.cache.image = img := by
-  unfold snapshot.thaw.base at call
-  obtain ⟨pages, new, call⟩ := bind_eq_ok call
-  unfold storage.Base.from_packed at call
-  cases Result.ok_injective call
+  obtain ⟨pages, himg, _, _, hfrom⟩ := call
+  unfold storage.Base.from_packed at hfrom
+  cases Result.ok_injective hfrom
   intro fl eq pg eqPg
   cases Option.some.inj eq.symm
   cases Option.some.inj eqPg.symm
-  unfold storage.page_cache.Pages.new at new
-  obtain ⟨cache, built, new⟩ := bind_eq_ok new
-  simp only [lift, Std.bind_ok, alloc.sync.Arc.new] at new
-  cases Result.ok_injective new
-  unfold storage.page_cache.Cache.new at built
-  iterate 8 obtain ⟨_, _, built⟩ := bind_eq_ok built
-  cases Result.ok_injective built
-  rfl
+  exact himg
 
 private theorem loadedArenaFrame {T : Type} {R : storage.PageRecord T}
     {img : flat.Image} {a : verified_arena.Arena T} {sec : Usize}
@@ -46154,8 +46135,95 @@ private theorem extendingBaseOfLoaded {src inp : parse.Input} {img : flat.Image}
   · intro i hi x read
     exact sections.strs i (by rwa [← sections.countStrs]) x (by rwa [strs.cell] at read)
 
-private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : NonZeroUsize}
-    (call : snapshot.thaw.from_image img threads = .ok (.Ok s)) :
+private theorem thawedBase_of_read {k : Leap.Host.Generated.PageRecordKind}
+    {own : Option InputId}
+    {img : alloc.sync.Arc flat.Image} {n : Usize}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature} {b : storage.Base k.Elem}
+    (hq : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (hrun : ((Leap.Host.Occurrence.Body.read (σ := Leap.Statement.pureSignature) (Leap.Statement.PureSite.pagesNew k) (img, n)).bind fun a =>
+        Leap.Host.Occurrence.Body.lift (Result.ok
+          (storage.Base.mk (alloc.vec.Vec.new k.Elem) n
+            (some (storage.Flat.mk n (alloc.vec.Vec.new (storage.Chunk k.Elem)) n
+              (alloc.vec.Vec.new k.Elem) (some a)))))).eval
+      ((Leap.Host.Occurrence.Body.read (σ := Leap.Statement.pureSignature) (Leap.Statement.PureSite.pagesNew k) (img, n)).bind fun a =>
+        Leap.Host.Occurrence.Body.lift (Result.ok
+          (storage.Base.mk (alloc.vec.Vec.new k.Elem) n
+            (some (storage.Flat.mk n (alloc.vec.Vec.new (storage.Chunk k.Elem)) n
+              (alloc.vec.Vec.new k.Elem) (some a)))))).entry q =
+      .ok (b, rest)) :
+    ThawedBase k.record img n b ∧
+      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) rest := by
+  obtain ⟨pg, mid, hread, hlift⟩ := Leap.Host.PureRun.body_bind_ok hrun
+  obtain ⟨t, rfl⟩ := Leap.Host.PureRun.body_read_ok hread
+  obtain ⟨hb, rfl⟩ := Leap.Host.PureRun.body_lift_ok hlift
+  cases Result.ok_injective hb
+  obtain ⟨σ, σ', hrep⟩ := hq _ (List.mem_cons_self ..)
+  cases hrep with
+  | pagesNew hlegal =>
+    exact ⟨⟨pg, hlegal.1, hlegal.2.1, hlegal.2.2, rfl⟩, fun r hr => hq r (List.mem_cons_of_mem _ hr)⟩
+
+private theorem terms_new_twin_src {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature} {out : term.Terms}
+    (hq : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.term.Terms.new).eval
+      (Leap.Host.Twin.Body.Kernel.term.Terms.new).entry q = .ok (out, rest)) :
+    term.Terms.new = .ok out ∧
+      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) rest := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Terms.new.eq_body,
+    Leap.Host.Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.eq_body] at hrun
+  obtain ⟨sc, hsc, hrun1⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
+  obtain ⟨u, mid, huRun, hrun2⟩ := Leap.Host.PureRun.body_bind_ok hrun1
+  have hu := Leap.Host.Transfer.term.Universes.Insts.CoreDefaultDefault.default_src hq huRun
+  obtain ⟨pref, hpref⟩ := Leap.Host.PureRun.body_prefix _ _ huRun
+  have hmid : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) mid :=
+    Leap.Host.PureRun.allReplies_suffix (hpref ▸ hq)
+  obtain ⟨hfinal, rfl⟩ := Leap.Host.PureRun.body_lift_ok hrun2
+  refine ⟨?_, hmid⟩
+  unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default
+  rw [hsc, Std.bind_ok, hu, Std.bind_ok]
+  exact hfinal
+
+private theorem loadedMapUndo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
+    {S : storage.StableHash K} {b : storage.Base (K × V)} {layout : storage.Lookup}
+    {map : storage.Map K V} (call : storage.Map.from_lookup H E S b layout = .ok map) : map.undo = none := by
+  unfold storage.Map.from_lookup at call
+  simp only [lift, Std.bind_ok, alloc.sync.Arc.new] at call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  rfl
+
+private theorem viewsAllUnpacked_of_default {v : parse.views.ModuleViews}
+    (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok v) :
+    Leap.Host.Transfer.ViewsAllUnpacked v ∧ v.current = none := by
+  have baseFlatNone : ∀ {T : Type} {b : storage.Base T},
+      storage.Base.Insts.CoreDefaultDefault.default T = .ok b → b.flat = none := by
+    intro T b hb
+    unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at hb
+    cases Result.ok_injective hb; rfl
+  obtain ⟨hcur, hloc, hmint, hcop, _, hco, _, _⟩ := Layered.Session.views_default_idle h
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
+  obtain ⟨modules, hmod, h⟩ := bind_eq_ok h
+  obtain ⟨ordinals, hord, h⟩ := bind_eq_ok h
+  obtain ⟨names, hnam, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨closures, hclo, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨natMod, hnm, h⟩ := bind_eq_ok h
+  obtain ⟨natIdx, hni, h⟩ := bind_eq_ok h
+  obtain ⟨arts, hart, h⟩ := bind_eq_ok h
+  iterate 11 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨⟨(Layered.Session.mapEmpty_default hmod).1.1, (Layered.Session.mapEmpty_default hord).1.1,
+    baseFlatNone hnam, baseFlatNone hclo, (Layered.Session.mapEmpty_default hnm).1.1,
+    (Layered.Session.mapEmpty_default hni).1.1, (Layered.Session.mapEmpty_default hart).1.1,
+    hcop.1, hco.1, hloc.1, hmint.1⟩, hcur⟩
+
+private theorem fromImageCalls {img : alloc.sync.Arc flat.Image} {s : parse.Input}
+    {threads : NonZeroUsize} {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (hq : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (call : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).entry q = .ok (.Ok s, rest)) :
     ∃ (init : parse.Input) (terms : term.Terms) (scope : scope_backend.Storage)
       (levels : verified_arena.Arena level_ast.Univ) (levelMap : verified_interner.Interner level_ast.Univ U32)
       (names : verified_arena.Arena (alloc.sync.Arc Str))
@@ -46168,7 +46236,8 @@ private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : N
       (hints : hint_index.HintIndex) (freeNames freeBounds : Slice U32)
       (levelTable : storage.Map level_ast.Univ U32)
       (displayTable : storage.Map (alloc.sync.Arc Str) U32)
-      (nameTable : storage.Map env.NameKey U32) (decls : storage.Map U32 (alloc.sync.Arc env.Decl)),
+      (nameTable : storage.Map env.NameKey U32) (decls : storage.Map U32 (alloc.sync.Arc env.Decl))
+      (qRef : Leap.Host.Cursor Leap.Statement.pureSignature),
       parse.Input.new threads = .ok init ∧ term.Terms.new = .ok terms ∧
       ImageArena scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord img flat.PACKED_NODES packed ∧
       ImageArena ArrayU322.Insts.Leap_kernelStoragePageRecord img flat.EXTRA extra ∧
@@ -46198,68 +46267,165 @@ private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : N
         level_ast.Univ.Insts.Leap_kernelStorageStableHash levelTable = .ok levelMap ∧
       ImageDenseMap img decls ∧
       env.Environment.from_loaded names keys displayTable nameTable decls = .ok ev ∧
-      parse.views.Input.refresh_context
+      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) qRef ∧
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context
         { init with t := { terms with scope := scope, u := { levels := levels, map := levelMap } }
-                    env := ev, count := img.count } false = .ok s := by
-  simp only [snapshot.thaw.from_image, lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, Std.bind_ok] at call
-  obtain ⟨npacked, countpacked, call⟩ := bind_eq_ok call
-  obtain ⟨bpacked, basepacked, call⟩ := bind_eq_ok call
-  obtain ⟨packed, arenapacked, call⟩ := bind_eq_ok call
-  obtain ⟨nextra, countextra, call⟩ := bind_eq_ok call
-  obtain ⟨bextra, baseextra, call⟩ := bind_eq_ok call
-  obtain ⟨extra, arenaextra, call⟩ := bind_eq_ok call
-  obtain ⟨nargs, countargs, call⟩ := bind_eq_ok call
-  obtain ⟨bargs, baseargs, call⟩ := bind_eq_ok call
-  obtain ⟨args, arenaargs, call⟩ := bind_eq_ok call
-  obtain ⟨nmasks, countmasks, call⟩ := bind_eq_ok call
-  obtain ⟨bmasks, basemasks, call⟩ := bind_eq_ok call
-  obtain ⟨masks, arenamasks, call⟩ := bind_eq_ok call
-  obtain ⟨nnats, countnats, call⟩ := bind_eq_ok call
-  obtain ⟨bnats, basenats, call⟩ := bind_eq_ok call
-  obtain ⟨nats, arenanats, call⟩ := bind_eq_ok call
-  obtain ⟨nstrs, countstrs, call⟩ := bind_eq_ok call
-  obtain ⟨bstrs, basestrs, call⟩ := bind_eq_ok call
-  obtain ⟨strs, arenastrs, call⟩ := bind_eq_ok call
-  obtain ⟨hints, hHints, call⟩ := bind_eq_ok call
-  obtain ⟨nlevels, countlevels, call⟩ := bind_eq_ok call
-  obtain ⟨blevels, baselevels, call⟩ := bind_eq_ok call
-  obtain ⟨levels, arenalevels, call⟩ := bind_eq_ok call
-  obtain ⟨nlevelTable, levelCount, call⟩ := bind_eq_ok call
-  obtain ⟨blevelTable, levelBase, call⟩ := bind_eq_ok call
-  obtain ⟨levelSlots, levelSlotsRead, call⟩ := bind_eq_ok call
-  obtain ⟨levelTable, levelMapRead, call⟩ := bind_eq_ok call
-  obtain ⟨terms, ht, call⟩ := bind_eq_ok call
-  obtain ⟨freeNames, hfn, call⟩ := bind_eq_ok call
-  obtain ⟨freeBounds, hfb, call⟩ := bind_eq_ok call
-  obtain ⟨r, hr, call⟩ := bind_eq_ok call
+                    env := ev, count := img.count } false).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context
+        { init with t := { terms with scope := scope, u := { levels := levels, map := levelMap } }
+                    env := ev, count := img.count } false).entry qRef = .ok (s, rest) := by
+  have cloneOk : ∀ {a : alloc.sync.Arc flat.Image}, lift (alloc.sync.Arc.clone img) = .ok a → a = img := by
+    intro a h; simp only [lift, alloc.sync.Arc.clone] at h; exact (Result.ok_injective h).symm
+  have derefOk : ∀ {a : flat.Image}, lift (alloc.sync.Arc.deref img) = .ok a → a = img := by
+    intro a h; simp only [lift, alloc.sync.Arc.deref] at h; exact (Result.ok_injective h).symm
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image.eq_body] at call
+  -- 1. PACKED_NODES
+  obtain ⟨a0, ha0, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha0
+  obtain ⟨i0, hi0, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi0
+  obtain ⟨npacked, countpacked, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bpacked, q1, hbpacked, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i2320189867.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbpacked
+  obtain ⟨basepacked, hq1⟩ := thawedBase_of_read hq hbpacked
+  obtain ⟨packed, arenapacked, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 2. EXTRA
+  obtain ⟨a1, ha1, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha1
+  obtain ⟨i1, hi1, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi1
+  obtain ⟨nextra, countextra, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bextra, q2, hbextra, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i737426373.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbextra
+  obtain ⟨baseextra, hq2⟩ := thawedBase_of_read hq1 hbextra
+  obtain ⟨extra, arenaextra, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 3. LEVEL_ARGS
+  obtain ⟨a2, ha2, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha2
+  obtain ⟨i2, hi2, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi2
+  obtain ⟨nargs, countargs, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bargs, q3, hbargs, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i1775435334.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbargs
+  obtain ⟨baseargs, hq3⟩ := thawedBase_of_read hq2 hbargs
+  obtain ⟨args, arenaargs, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 4. WIDE_MASKS
+  obtain ⟨a3, ha3, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha3
+  obtain ⟨i3, hi3, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi3
+  obtain ⟨nmasks, countmasks, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bmasks, q4, hbmasks, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i2177402146.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbmasks
+  obtain ⟨basemasks, hq4⟩ := thawedBase_of_read hq3 hbmasks
+  obtain ⟨masks, arenamasks, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 5. NATS
+  obtain ⟨a4, ha4, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha4
+  obtain ⟨i4, hi4, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi4
+  obtain ⟨nnats, countnats, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bnats, q5, hbnats, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i3064813227.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbnats
+  obtain ⟨basenats, hq5⟩ := thawedBase_of_read hq4 hbnats
+  obtain ⟨nats, arenanats, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 6. STRS
+  obtain ⟨a5, ha5, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha5
+  obtain ⟨i5, hi5, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi5
+  obtain ⟨nstrs, countstrs, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨bstrs, q6, hbstrs, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i3464820253.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbstrs
+  obtain ⟨basestrs, hq6⟩ := thawedBase_of_read hq5 hbstrs
+  obtain ⟨strs, arenastrs, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- hints
+  obtain ⟨a6, ha6, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha6
+  obtain ⟨hints, hHints, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 7. LEVELS
+  obtain ⟨a7, ha7, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha7
+  obtain ⟨i7, hi7, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi7
+  obtain ⟨nlevels, countlevels, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨blevels, q7, hblevels, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i4230875002.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hblevels
+  obtain ⟨baselevels, hq7⟩ := thawedBase_of_read hq6 hblevels
+  obtain ⟨levels, arenalevels, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- 8. LEVEL_TABLE
+  obtain ⟨a8, ha8, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha8
+  obtain ⟨i8, hi8, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi8
+  obtain ⟨nlevelTable, levelCount, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨blevelTable, q8, hblevelTable, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i3823517280.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hblevelTable
+  obtain ⟨levelBase, hq8⟩ := thawedBase_of_read hq7 hblevelTable
+  obtain ⟨i8s, hi8s, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi8s
+  obtain ⟨levelSlots, levelSlotsRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨levelTable, levelMapRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  -- Terms.new + FREE_NAMES + FREE_BOUNDS + from_image_parts
+  obtain ⟨terms, q9, htRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  obtain ⟨ht, hq9⟩ := terms_new_twin_src hq8 htRun
+  obtain ⟨ifn, hifn, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hifn
+  obtain ⟨freeNames, hfn, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨ifb, hifb, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hifb
+  obtain ⟨freeBounds, hfb, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+  obtain ⟨r, q10, hrRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
+  have hr := from_image_parts_twin_src hq9 hrRun
+  obtain ⟨pref10, hpref10⟩ := Leap.Host.PureRun.body_prefix _ _ hrRun
+  have hq10 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q10 :=
+    Leap.Host.PureRun.allReplies_suffix (hpref10 ▸ hq9)
   cases r with
-  | Err err => cases Result.ok_injective call
+  | Err err =>
+    cases Result.ok_injective (Leap.Host.PureRun.body_lift_ok call).1
   | Ok sc =>
-    obtain ⟨levelMap, hlm, call⟩ := bind_eq_ok call
-    obtain ⟨nnames, countnames, call⟩ := bind_eq_ok call
-    obtain ⟨bnames, basenames, call⟩ := bind_eq_ok call
-    obtain ⟨names, arenanames, call⟩ := bind_eq_ok call
-    obtain ⟨nkeys, countkeys, call⟩ := bind_eq_ok call
-    obtain ⟨bkeys, basekeys, call⟩ := bind_eq_ok call
-    obtain ⟨keys, arenakeys, call⟩ := bind_eq_ok call
-    obtain ⟨ndisplayTable, displayCount, call⟩ := bind_eq_ok call
-    obtain ⟨bdisplayTable, displayBase, call⟩ := bind_eq_ok call
-    obtain ⟨displaySlots, displaySlotsRead, call⟩ := bind_eq_ok call
-    obtain ⟨displayTable, displayMapRead, call⟩ := bind_eq_ok call
-    obtain ⟨nnameTable, nameCount, call⟩ := bind_eq_ok call
-    obtain ⟨bnameTable, nameBase, call⟩ := bind_eq_ok call
-    obtain ⟨nameSlots, nameSlotsRead, call⟩ := bind_eq_ok call
-    obtain ⟨nameTable, nameMapRead, call⟩ := bind_eq_ok call
-    obtain ⟨nd, declCount, call⟩ := bind_eq_ok call
-    obtain ⟨bd, declBase, call⟩ := bind_eq_ok call
-    obtain ⟨ixd, declIndex, call⟩ := bind_eq_ok call
-    obtain ⟨decls, declMap, call⟩ := bind_eq_ok call
-    obtain ⟨init, hi, call⟩ := bind_eq_ok call
-    obtain ⟨ev, he, call⟩ := bind_eq_ok call
-    obtain ⟨out, hc, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
+    obtain ⟨levelMap, hlm, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- 9. NAMES
+    obtain ⟨a9, ha9, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha9
+    obtain ⟨i9, hi9, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi9
+    obtain ⟨nnames, countnames, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨bnames, q11, hbnames, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i3652997580.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbnames
+    obtain ⟨basenames, hq11⟩ := thawedBase_of_read hq10 hbnames
+    obtain ⟨names, arenanames, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- 10. NAME_KEYS
+    obtain ⟨a10, ha10, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha10
+    obtain ⟨i10, hi10, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi10
+    obtain ⟨nkeys, countkeys, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨bkeys, q12, hbkeys, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i3336110650.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbkeys
+    obtain ⟨basekeys, hq12⟩ := thawedBase_of_read hq11 hbkeys
+    obtain ⟨keys, arenakeys, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- 11. DISPLAY_TABLE
+    obtain ⟨a11, ha11, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha11
+    obtain ⟨i11, hi11, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi11
+    obtain ⟨ndisplayTable, displayCount, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨bdisplayTable, q13, hbdisplayTable, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i2617647199.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbdisplayTable
+    obtain ⟨displayBase, hq13⟩ := thawedBase_of_read hq12 hbdisplayTable
+    obtain ⟨i11s, hi11s, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi11s
+    obtain ⟨displaySlots, displaySlotsRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨displayTable, displayMapRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- 12. NAME_TABLE
+    obtain ⟨a12, ha12, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha12
+    obtain ⟨i12, hi12, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi12
+    obtain ⟨nnameTable, nameCount, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨bnameTable, q14, hbnameTable, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i1560864556.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbnameTable
+    obtain ⟨nameBase, hq14⟩ := thawedBase_of_read hq13 hbnameTable
+    obtain ⟨i12s, hi12s, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi12s
+    obtain ⟨nameSlots, nameSlotsRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨nameTable, nameMapRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- 13. DECLS
+    obtain ⟨a13, ha13, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := cloneOk ha13
+    obtain ⟨i13, hi13, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi13
+    obtain ⟨nd, declCount, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨bd, q15, hbd, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.base.i890055022.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hbd
+    obtain ⟨declBase, hq15⟩ := thawedBase_of_read hq14 hbd
+    obtain ⟨i13s, hi13s, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hi13s
+    obtain ⟨ixd, declIndex, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨decls, declMap, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    -- parse.Input.new + Environment.from_loaded + refresh_context
+    obtain ⟨init, q16, hiRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
+    have hi := Leap.Host.Transfer.input_new_src hq15 hiRun
+    obtain ⟨pref16, hpref16⟩ := Leap.Host.PureRun.body_prefix _ _ hiRun
+    have hq16 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q16 :=
+      Leap.Host.PureRun.allReplies_suffix (hpref16 ▸ hq15)
+    obtain ⟨ev, he, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain ⟨i14, hi14, call'⟩ := Leap.Host.PureRun.body_bind_lift_ok call
+    obtain rfl := derefOk hi14
+    obtain ⟨out, q17, hcRun, call''⟩ := Leap.Host.PureRun.body_bind_ok call'
+    obtain ⟨hout, rfl⟩ := Leap.Host.PureRun.body_lift_ok call''
+    cases core.result.Result.Ok.inj (Result.ok_injective hout)
     exact ⟨init, terms, sc, levels, levelMap, names, keys, ev, packed, extra, args, masks,
-      nats, strs, hints, freeNames, freeBounds, levelTable, displayTable, nameTable, decls, hi, ht,
+      nats, strs, hints, freeNames, freeBounds, levelTable, displayTable, nameTable, decls, q16,
+      hi, ht,
       ⟨_, _, countpacked, basepacked, arenapacked⟩, ⟨_, _, countextra, baseextra, arenaextra⟩,
       ⟨_, _, countargs, baseargs, arenaargs⟩, ⟨_, _, countmasks, basemasks, arenamasks⟩,
       ⟨_, _, countnats, basenats, arenanats⟩, ⟨_, _, countstrs, basestrs, arenastrs⟩, hHints,
@@ -46268,13 +46434,12 @@ private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : N
       ⟨_, _, _, levelCount, levelBase, levelSlotsRead, levelMapRead⟩,
       ⟨_, _, _, displayCount, displayBase, displaySlotsRead, displayMapRead⟩,
       ⟨_, _, _, nameCount, nameBase, nameSlotsRead, nameMapRead⟩, hlm,
-      ⟨nd, bd, ixd, declCount, declBase, declIndex, declMap⟩, he, hc⟩
-
-
+      ⟨nd, bd, ixd, declCount, declBase, declIndex, declMap⟩, he, hq16, hcRun⟩
 
 /-- Successful flat loading retains the producer's declaration and arena relations.
 The bootstrap registry is restored on top of these physical tables. -/
-private structure FromImageRep (img : flat.Image) (s₀ s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+private structure FromImageRep (img : flat.Image) (threads : NonZeroUsize) (s₀ s : parse.Input)
+    (rows : U32 → Option env.Decl) : Prop where
   packed : RepPacked s rows
   terms : TermsCellsEq s.t s₀.t
   names : NamesCellsEq s.env s₀.env
@@ -46291,17 +46456,23 @@ private structure FromImageRep (img : flat.Image) (s₀ s : parse.Input) (rows :
   absentSlot : ∀ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di →
     ∀ words, storage.packed.DenseIndex.as_slice di = .ok words →
     ∀ h, rows h = none → words.val[h.val]?.getD 0#u32 = 0#u32
+  seed : ∃ init ctx gen, parse.Input.new threads = .ok init ∧
+    s = { init with t := s.t, env := s.env, count := s.count, context := ctx, generations := gen } ∧
+    s.root = false ∧ EnvJournaled s.env (List.nil : List env.Environment) ∧ s.env.written = none
 
 private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
     (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
     {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
-    {threads : NonZeroUsize}
-    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
+    {threads : NonZeroUsize} {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (hrep₀ : RepM s₀ k₀ g₀ ctr₀)
     (henc : ImageEncodesInput img s₀ bootstrap)
-    (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
-    FromImageRep img s₀ s' g₀.rows := by
+    (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (hcall : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).entry q = .ok (.Ok s', rest)) :
+    FromImageRep img threads s₀ s' g₀.rows := by
   obtain ⟨all, fmt, d, v, image, projected, derived, tables, written, sections⟩ := henc.certified
   have checked := image
   obtain ⟨_, _, _, decodedDir, _⟩ := checked
@@ -46313,9 +46484,9 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   have oldN := old.keys.keys.tables.1
   have oldK := old.keys.keys.tables.2.1
   obtain ⟨init, terms, sc, levels, lm, names, keys, ev, packed, extra, args, masks,
-    nats, strs, hints, freeNames, freeBounds, levelTable, displayTable, nameTable, decls,
+    nats, strs, hints, freeNames, freeBounds, levelTable, displayTable, nameTable, decls, qRef,
     hi, ht, hp, he, ha, hw, hn, hs, hh, hl, hfn, hfb, hsc, hd, hk, hlevelTable,
-    hdisplayTable, hnameTable, hlm, hdecls, hev, refresh⟩ := fromImageCalls hcall
+    hdisplayTable, hnameTable, hlm, hdecls, hev, hqRef, refreshRun⟩ := fromImageCalls hlegal hcall
   have pRead := loadedPackedArena w64 image directory projected sections oldStore.terms.store hp
   obtain ⟨eRead, aRead, wRead, nRead, sRead⟩ :=
     loadedAuxiliaryArenas w64 hsize hsizeUsize image sections oldStore.terms.store he ha hw hn hs
@@ -46376,9 +46547,35 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨declMapOK, declSound, declImage, declRecords, mapShape, absentSlot⟩ :=
     loadedDenseMapOfImage w64 hsize hsizeUsize image directory projected written derived old.envRows hdecls
   obtain ⟨evRows, _, _⟩ := env_from_loaded_ok declSound old.envRows.names hev
-  obtain ⟨evNames, evKeys, evDisplay, evIntern, evDecls, compact, _, _, undo, declLeases, nameLeases⟩ :=
+  obtain ⟨evNames, evKeys, evDisplay, evIntern, evDecls, compact, _, unwritten, undo, declLeases, nameLeases⟩ :=
     loadedEnvReadFields hev
   obtain ⟨levelEq, levelLease⟩ := loadedLevelMapFields hlm
+  have hdefViews : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views := by
+    have made := hi
+    unfold parse.Input.new at made
+    iterate 16 obtain ⟨_, _, made⟩ := bind_eq_ok made
+    obtain ⟨views, hv, made⟩ := bind_eq_ok made
+    obtain ⟨_, _, made⟩ := bind_eq_ok made
+    cases Result.ok_injective made
+    exact hv
+  obtain ⟨hUnpInit, hCurInit⟩ := viewsAllUnpacked_of_default hdefViews
+  have refresh : parse.views.Input.refresh_context
+      { init with t := { terms with scope := sc, u := { levels := levels, map := lm } }
+                  env := ev, count := img.count } false = .ok s' :=
+    Leap.Host.Transfer.parse.views.Input.refresh_context_src
+      (fun m hm fm hfm => by
+        unfold env.Environment.impl.name_map at hm
+        have hmEq := Result.ok_injective hm
+        rw [← hmEq] at hfm
+        exact (nameMapOK.flatOK fm (by simpa [evDisplay, alloc.sync.Arc.deref] using hfm)).1)
+      (fun _ _ _ fm hfm => by rw [hUnpInit.2.2.2.2.2.2.2.2.2.1] at hfm; cases hfm)
+      (fun m hm fm hfm => by
+        unfold env.Environment.impl.decls at hm
+        have hmEq := Result.ok_injective hm
+        rw [← hmEq] at hfm
+        exact (declMapOK.flatOK fm (by simpa [evDecls, alloc.sync.Arc.deref] using hfm)).1)
+      (fun _ hcur => by rw [hCurInit] at hcur; cases hcur)
+      hqRef refreshRun
   obtain ⟨ctx, gen, rfl⟩ := Leap.Image.refresh_context_shape refresh
   let out : parse.Input :=
     { init with t := { terms with scope := sc, u := { levels := levels, map := lm } }
@@ -46521,7 +46718,24 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       t := out.t
       env := out.env
       count := out.count }) built refresh).2.2.1
-  refine ⟨hPacked, cells, nameCells, failed, noTx, noJobs, live, partialShape, grow, back, initialContext, ?_, absentSlot⟩
+  have hSeed : ∃ init ctx gen, parse.Input.new threads = .ok init ∧
+      out = { init with t := out.t, env := out.env, count := out.count, context := ctx, generations := gen } ∧
+      out.root = false ∧ EnvJournaled out.env (List.nil : List env.Environment) ∧ out.env.written = none := by
+    obtain ⟨_, _, _, _, _, _, mapCall⟩ := hdisplayTable
+    obtain ⟨_, _, _, _, _, _, internCall⟩ := hnameTable
+    obtain ⟨_, _, _, _, _, _, declCall⟩ := hdecls
+    have rootFalse : init.root = false := by
+      have made := hi
+      unfold parse.Input.new at made
+      iterate 18 obtain ⟨_, _, made⟩ := bind_eq_ok made
+      cases Result.ok_injective made
+      rfl
+    exact ⟨init, ctx, gen, hi, rfl, rootFalse, EnvJournaled.nil
+      (by rw [eShape, evDecls]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_dense] using declCall))
+      (by rw [eShape, evDisplay]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_hash] using mapCall))
+      (by rw [eShape, evIntern]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_hash] using internCall)),
+      unwritten⟩
+  refine ⟨hPacked, cells, nameCells, failed, noTx, noJobs, live, partialShape, grow, back, initialContext, ?_, absentSlot, hSeed⟩
   obtain ⟨fa, onlyFlat⟩ := mapShape
   rw [eShape, evDecls, onlyFlat]
   exact flatOnly_decl_keys (onlyFlat ▸ declMapOK) (onlyFlat ▸ declSound)
@@ -46535,13 +46749,16 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
     (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
     {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
-    {threads : NonZeroUsize}
-    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
+    {threads : NonZeroUsize} {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (hrep₀ : RepM s₀ k₀ g₀ ctr₀)
     (henc : ImageEncodesInput img s₀ bootstrap)
-    (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
+    (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (hcall : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).entry q = .ok (.Ok s', rest)) :
     RepPacked s' g₀.rows ∧ TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
       s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
-  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ hq₀ henc hcall
+  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ henc hlegal hcall
   exact ⟨loaded.packed, loaded.terms, loaded.names, loaded.failed, loaded.transaction, loaded.jobs⟩
 
 end
@@ -51630,39 +51847,94 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
 
 private theorem mappedBootstrapCalls {backing : Backing}
     {sections : Slice (U32 × BootstrapDigest)} {toolchain : BootstrapDigest}
-    {threads : NonZeroUsize} {out : parse.Input}
-    (h : snapshot.load_bootstrap_mapped backing sections toolchain threads = .ok (.Ok out)) :
-    ∃ (img : flat.Image) (input : parse.Input),
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) ∧
-      snapshot.thaw.from_image img threads = .ok (.Ok input) ∧
-      parse.artifact.io.bootstrap.decode_bootstrap_registry input img sections toolchain = .ok (.Ok (), out) ∧
-      parse.views.Input.check_quotient_members out = .ok (.Ok ()) := by
-  unfold snapshot.load_bootstrap_mapped at h
-  simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, Std.bind_ok] at h
-  unwind h
-  all_goals first | (cases Result.ok_injective h; exact ⟨_, _, by assumption, by assumption, by assumption, by assumption⟩) |
-    (cases Result.ok_injective h)
+    {threads : NonZeroUsize} {out : parse.Input} {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (hq : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped backing sections toolchain threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped backing sections toolchain threads).entry q =
+      .ok (.Ok out, rest)) :
+    ∃ (img : alloc.sync.Arc flat.Image) (input : parse.Input)
+      (q1 q2 q3 : Leap.Host.Cursor Leap.Statement.pureSignature),
+      (Leap.Host.Twin.Body.Kernel.flat.Image.load backing snapshot.BOOTSTRAP_SOURCE).eval
+        (Leap.Host.Twin.Body.Kernel.flat.Image.load backing snapshot.BOOTSTRAP_SOURCE).entry q =
+        .ok (.Ok img, q1) ∧
+      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q1 ∧
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).eval
+        (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).entry q1 =
+        .ok (.Ok input, q2) ∧
+      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q2 ∧
+      (Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry input img sections toolchain).eval
+        (Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry input img sections toolchain).entry q2 =
+        .ok ((.Ok (), out), q3) := by
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped.eq_body] at h
+  obtain ⟨rImg, q1, hImg, h⟩ := Leap.Host.PureRun.body_bind_ok h
+  obtain ⟨pref1, hpref1⟩ := Leap.Host.PureRun.body_prefix _ _ hImg
+  have hq1 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q1 :=
+    Leap.Host.PureRun.allReplies_suffix (hpref1 ▸ hq)
+  cases rImg with
+  | Err _ => cases Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1
+  | Ok img =>
+    obtain ⟨img1, himg1, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+    simp only [lift, alloc.sync.Arc.clone] at himg1
+    cases Result.ok_injective himg1
+    obtain ⟨rInp, q2, hInp, h⟩ := Leap.Host.PureRun.body_bind_ok h
+    obtain ⟨pref2, hpref2⟩ := Leap.Host.PureRun.body_prefix _ _ hInp
+    have hq2 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q2 :=
+      Leap.Host.PureRun.allReplies_suffix (hpref2 ▸ hq1)
+    cases rInp with
+    | Err _ => cases Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1
+    | Ok inp =>
+      obtain ⟨imgD, himgD, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+      simp only [lift, alloc.sync.Arc.deref] at himgD
+      cases Result.ok_injective himgD
+      obtain ⟨⟨rDec, inpDec⟩, q3, hDec, h⟩ := Leap.Host.PureRun.body_bind_ok h
+      cases rDec with
+      | Err _ =>
+        have hlift := (Leap.Host.PureRun.body_lift_ok h).1
+        iterate 3 obtain ⟨_, _, hlift⟩ := bind_eq_ok hlift
+        cases Result.ok_injective hlift
+      | Ok u =>
+        cases u
+        obtain ⟨rQuot, q4, _, h⟩ := Leap.Host.PureRun.body_bind_ok h
+        have hlift := (Leap.Host.PureRun.body_lift_ok h).1
+        cases rQuot with
+        | Err _ =>
+          iterate 3 obtain ⟨_, _, hlift⟩ := bind_eq_ok hlift
+          cases Result.ok_injective hlift
+        | Ok _ =>
+          cases core.result.Result.Ok.inj (Result.ok_injective hlift)
+          exact ⟨img, inp, q1, q2, q3, hImg, hq1, hInp, hq2, hDec⟩
 
 private theorem mappedBootstrapRootCalls {backing : Backing}
     {sections : Slice (U32 × BootstrapDigest)} {toolchain : BootstrapDigest}
     {threads : NonZeroUsize} {out : parse.Input} {root : Bool}
-    (h : (if root then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)
-      backing sections toolchain threads = .ok (.Ok out)) :
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    (h : ((if root then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
+        else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
+      backing sections toolchain threads).eval
+      ((if root then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
+        else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
+      backing sections toolchain threads).entry q = .ok (.Ok out, rest)) :
     ∃ (plain : parse.Input),
-      snapshot.load_bootstrap_mapped backing sections toolchain threads = .ok (.Ok plain) ∧
+      (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped backing sections toolchain threads).eval
+        (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped backing sections toolchain threads).entry q =
+        .ok (.Ok plain, rest) ∧
       out = if root then { plain with root := true } else plain := by
   cases root
   · exact ⟨out, h, rfl⟩
-  · simp only [↓reduceIte] at h
-    unfold snapshot.load_bootstrap_mapped_root at h
-    obtain ⟨r, loaded, h⟩ := bind_eq_ok h
+  · change (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root backing sections toolchain threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root backing sections toolchain threads).entry q =
+      .ok (.Ok out, rest) at h
+    rw [Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root.eq_body] at h
+    obtain ⟨r, mid, loaded, h⟩ := Leap.Host.PureRun.body_bind_ok h
+    obtain ⟨hmap, rfl⟩ := Leap.Host.PureRun.body_lift_ok h
     cases r with
-    | Err e => cases Result.ok_injective h
+    | Err _ => cases Result.ok_injective hmap
     | Ok inp =>
       simp only [core.result.Result.map, parse.Input.into_root.Insts.CoreOpsFunctionFnOnceTupleInputInput,
         parse.Input.into_root.Insts.CoreOpsFunctionFnOnceTupleInputInput.call_once, parse.Input.into_root,
-        Std.bind_ok] at h
-      exact ⟨inp, loaded, (core.result.Result.Ok.inj (Result.ok_injective h)).symm⟩
+        Std.bind_ok] at hmap
+      exact ⟨inp, loaded, (core.result.Result.Ok.inj (Result.ok_injective hmap)).symm⟩
 
 
 private theorem BootstrapRegistryReplay.ownerTable
@@ -52106,39 +52378,6 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     obtain ⟨r, hr, den⟩ := rep.effectiveBackward h raw row
     exact ⟨r, loadedRows.symm ▸ hr, den.mono grow⟩
 
-private theorem loadedMapUndo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
-    {S : storage.StableHash K} {b : storage.Base (K × V)} {layout : storage.Lookup}
-    {map : storage.Map K V} (call : storage.Map.from_lookup H E S b layout = .ok map) : map.undo = none := by
-  unfold storage.Map.from_lookup at call
-  simp only [lift, Std.bind_ok, alloc.sync.Arc.new] at call
-  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  rfl
-
-private theorem fromImageBootstrapSeed {img : flat.Image} {input : parse.Input} {threads : NonZeroUsize}
-    (call : snapshot.thaw.from_image img threads = .ok (.Ok input)) :
-    ∃ init, parse.Input.new threads = .ok init ∧ input.views = init.views ∧ input.root = false ∧
-      FreshLoadedFields init input ∧ EnvJournaled input.env (List.nil : List env.Environment) ∧ input.env.written = none := by
-  obtain ⟨init, terms, sc, levels, lm, names, keys, ev, packed, extra, args, masks,
-    nats, strs, hints, freeNames, freeBounds, levelTable, displayTable, nameTable, decls,
-    hi, ht, hp, he, ha, hw, hn, hs, hh, hl, hfn, hfb, hsc, hd, hk, hlevelTable,
-    hdisplayTable, hnameTable, hlm, hdecls, hev, refresh⟩ := fromImageCalls call
-  obtain ⟨_, _, mapEq, internEq, declEq, _, _, unwritten, _, _, _⟩ := loadedEnvReadFields hev
-  obtain ⟨_, _, _, _, _, _, mapCall⟩ := hdisplayTable
-  obtain ⟨_, _, _, _, _, _, internCall⟩ := hnameTable
-  obtain ⟨_, _, _, _, _, _, declCall⟩ := hdecls
-  obtain ⟨ctx, gen, rfl⟩ := Leap.Image.refresh_context_shape refresh
-  have root : init.root = false := by
-    have made := hi
-    unfold parse.Input.new at made
-    iterate 18 obtain ⟨_, _, made⟩ := bind_eq_ok made
-    cases Result.ok_injective made
-    rfl
-  exact ⟨init, hi, rfl, root, rfl, EnvJournaled.nil
-    (by rw [declEq]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_dense] using declCall))
-    (by rw [mapEq]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_hash] using mapCall))
-    (by rw [internEq]; exact loadedMapUndo (by simpa only [storage.Map.from_mapped_hash] using internCall)), unwritten⟩
-
 /-- Transport `RepViews` across `Input::into_root` (`snapshot.rs:166-172`) on a loaded bootstrap
 input: `k.loadBootstrap true` has `view = none` while every installed declaration is owned by a
 loaded artifact module (`Model.NoUnowned k`), so `rootQuotEqTether` holds vacuously. -/
@@ -52228,10 +52467,11 @@ private theorem bootstrapRootPacked {s : parse.Input} {rows : U32 → Option env
   exact ⟨{ witness with }⟩
 
 /-- Bootstrap registry decoder (`parse.artifact.io.bootstrap.decode_bootstrap_registry`) paired
-with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: takes separate writer
-`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, quantifies over any `PtrEqReplies`
-record `r` on `Layered.Check.encodeReply r`, proves that a successful load verifies the loader's
-sections and toolchain against the encoded bootstrap registry, and restores
+with `flat_image_load_run` and `from_image_sim` inside the generated Twin run of
+`load_bootstrap_mapped{,_root}`: takes separate writer `(rawSecsW, rawTcW)` and loader
+`(rawSecsL, rawTcL)` arguments, quantifies over any `PtrEqReplies` record `r` on
+`Layered.Check.encodeReply r`, proves that an accepting run verifies the loader's sections and
+toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
@@ -52243,24 +52483,52 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     {rawTcW rawTcL : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    {threads : NonZeroUsize} (isRoot : Bool)
+    {threads : NonZeroUsize} (isRoot : Bool) {own : Option InputId}
+    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hinv₀ : Model.KM.Inv k₀) (hq₀ : k₀.Quiescent)
     (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
     (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s₀ (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
-    (hload : (if isRoot then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)
-      backing rawSecsL rawTcL threads = .ok (.Ok s')) :
+    (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
+    (hload : ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
+        else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
+      backing rawSecsL rawTcL threads).eval
+      ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
+        else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
+      backing rawSecsL rawTcL threads).entry q = .ok (.Ok s', rest)) :
     (rawSecsL.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
       (rawSecsW.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) ∧
     digestOfArray rawTcL = digestOfArray rawTcW ∧
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
       RepM s' (k₀.loadBootstrap isRoot) g' 0 := by
   obtain ⟨plain, call, rootShape⟩ := mappedBootstrapRootCalls hload
-  obtain ⟨img, input, imageCall, fromImage, registryCall, _⟩ := mappedBootstrapCalls call
-  have encoded := snapshot_encode_sim w64 hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc backing img hback imageCall
-  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ hq₀ encoded fromImage
-  obtain ⟨init, made, inputViews, plainSeed, freshSeed, journal, written⟩ := fromImageBootstrapSeed fromImage
+  obtain ⟨img, input, q1, q2, q3, imageCall, hq1, fromImage, hq2, registryRun⟩ :=
+    mappedBootstrapCalls hlegal call
+  rcases flat_image_load_run hback w64 imageCall with ⟨_, herr⟩ |
+    ⟨img', allImg, fpImg, dImg, himgEq, hbytesImg, hfpImg, hdirImg, hloadedImg⟩
+  · cases herr
+  cases core.result.Result.Ok.inj himgEq
+  have encoded := snapshot_encode_sim hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc hbytesImg hfpImg hdirImg hloadedImg
+  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ encoded hq1 fromImage
+  obtain ⟨init, ctxSeed, genSeed, made, inputShape, plainSeed, journal, written⟩ := loaded.seed
+  have inputViews : input.views = init.views := by rw [inputShape]
+  have hctxSeed : input.context = ctxSeed := by rw [inputShape]
+  have hgenSeed : input.generations = genSeed := by rw [inputShape]
+  have hfpSeed : input.fingerprints = init.fingerprints := by rw [inputShape]
+  have hrtSeed : input.root = init.root := by rw [inputShape]
+  have freshSeed : FreshLoadedFields init input := by
+    unfold FreshLoadedFields
+    rw [hctxSeed, hgenSeed, inputViews, hfpSeed, hrtSeed]
+    exact inputShape
+  have hvUnpacked : Leap.Host.Transfer.ViewsAllUnpacked input.views :=
+    (viewsAllUnpacked_of_default (inputViews.symm ▸ bootstrapDefaultViews made)).1
+  have registryCall : parse.artifact.io.bootstrap.decode_bootstrap_registry input img rawSecsL rawTcL =
+      .ok (.Ok (), plain) :=
+    Leap.Host.Transfer.parse.artifact.io.bootstrap.decode_bootstrap_registry_src
+      (fun fm hfm => (loaded.packed.declsFlat.flatOK fm hfm).1)
+      (fun fm hfm => (loaded.packed.nameMapFlat.flatOK fm hfm).1)
+      hvUnpacked hq2 registryRun
   obtain ⟨sectionsEq, toolchainEq, core, mapping, range, count, seenInit, seenOut, replay,
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ownerLength⟩ :=
     bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc encoded registryCall

@@ -1,5 +1,6 @@
 import Layered.Stateful.EvalPollSimBind
 import Layered.Stateful.CallFrames
+import Layered.Stateful.DeclareNodeP
 import LeapRefinement.Transfer.Twin.TermLevels
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 
@@ -61,12 +62,12 @@ theorem TermReplayOK.level_src {t : term.Terms} {u : level_ast.Univ}
   exact ⟨source, pre.level source⟩
 
 /-- A returning pure run of `parse::Input::level` on a cursor of legal replies gives the source
-equation. The `Param` arm casts the parameter index, reads the name count and replays its assertion,
-then interns the universe through `TermReplayOK.level_src`; the remaining arms are the
-`Terms::level` call alone, followed by the record rebuild. -/
+equation, for both unpacked and packed inputs. -/
 theorem parse.Input.level_src {self : parse.Input} {u : level_ast.Univ} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U32 × parse.Input}
-    (pre : TermReplayOK self.t)
+    (hlv : ArenaWF self.t.u.levels)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.t.u.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures own) q)
     (run : (Twin.Body.Kernel.parse.Input.level self u).eval
       (Twin.Body.Kernel.parse.Input.level self u).entry q = Result.ok (r, rest)) :
@@ -78,25 +79,27 @@ theorem parse.Input.level_src {self : parse.Input} {u : level_ast.Univ} {own : O
     obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
     obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨index, t'⟩, mid, levelRun, run⟩ := body_bind_ok run
-    have source := TermReplayOK.level_src pre legal levelRun
+    have source := term.Terms.level_src hlv hfm legal levelRun
     unfold parse.Input.level
     rw [castRun, countRun]
     simp only [bind_ok]
-    rw [assertRun, bind_ok, source.1, bind_ok]
+    rw [assertRun, bind_ok, source, bind_ok]
     exact (body_lift_ok run).1
   | Zero | Succ _ | Max _ _ | IMax _ _ =>
     obtain ⟨⟨index, t'⟩, mid, levelRun, run⟩ := body_bind_ok run
-    have source := TermReplayOK.level_src pre legal levelRun
+    have source := term.Terms.level_src hlv hfm legal levelRun
     unfold parse.Input.level
-    rw [source.1, bind_ok]
+    rw [source, bind_ok]
     exact (body_lift_ok run).1
 
-/-- The public `node` entry on a legal run is its source equation. `Const` and `Proj` cast the name index, read the
-name count and replay its assertion before interning the node through `TermReplayOK.node_src`; every other node
-interns directly, and the record rebuild follows. -/
+/-- The public `node` entry on a legal run is its source equation, for both unpacked and packed
+inputs. `Const` and `Proj` cast the name index, read the name count and replay its assertion before
+interning the node through `term.Terms.node_src`; every other node interns directly. -/
 theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U32 × parse.Input}
-    (pre : TermReplayOK self.t)
+    (hts : TermStoreWF self.t.scope)
+    (hlv : ArenaWF self.t.u.levels)
+    (hhb : HintBasesUnpacked self.t.scope.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures own) q)
     (run : (Twin.Body.Kernel.parse.Input.node self node).eval
       (Twin.Body.Kernel.parse.Input.node self node).entry q = Result.ok (r, rest)) :
@@ -114,10 +117,10 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
     obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, run⟩ := body_bind_ok run
-    have source := TermReplayOK.node_src pre legal nodeRun
+    have source := term.Terms.node_src hts hlv hhb legal nodeRun
     unfold parse.Input.node
     simp only [bind_ok]
-    show (do
+    change (do
           let i ← lift (UScalar.cast .Usize nm)
           let i1 ← self.name_count
           massert (i < i1)
@@ -125,7 +128,7 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
           Result.ok (i2, { self with t }) : Result (U32 × parse.Input)) = _
     rw [castRun, countRun]
     simp only [bind_ok]
-    rw [assertRun, bind_ok, source.1, bind_ok]
+    rw [assertRun, bind_ok, source, bind_ok]
     exact (body_lift_ok run).1
   case Proj nm ix ex =>
     simp only at run
@@ -138,10 +141,10 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
     obtain ⟨cnt, countRun, run⟩ := body_bind_lift_ok run
     obtain ⟨_, assertRun, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, run⟩ := body_bind_ok run
-    have source := TermReplayOK.node_src pre legal nodeRun
+    have source := term.Terms.node_src hts hlv hhb legal nodeRun
     unfold parse.Input.node
     simp only [bind_ok]
-    show (do
+    change (do
           let i ← lift (UScalar.cast .Usize nm)
           let i1 ← self.name_count
           massert (i < i1)
@@ -149,20 +152,20 @@ theorem parse.Input.node_src {self : parse.Input} {node : expr_ast.Node} {own : 
           Result.ok (i2, { self with t }) : Result (U32 × parse.Input)) = _
     rw [castRun, countRun]
     simp only [bind_ok]
-    rw [assertRun, bind_ok, source.1, bind_ok]
+    rw [assertRun, bind_ok, source, bind_ok]
     exact (body_lift_ok run).1
   all_goals
     simp only at run
     obtain ⟨s, mid, sRun, run⟩ := body_bind_ok run
     obtain ⟨⟨index, t'⟩, mid2, nodeRun, sRun⟩ := body_bind_ok sRun
-    have source := TermReplayOK.node_src pre legal nodeRun
+    have source := term.Terms.node_src hts hlv hhb legal nodeRun
     obtain ⟨hs, -⟩ := body_lift_ok sRun
     cases Result.ok_injective hs
     simp only at run
     have fin := (body_lift_ok run).1
     unfold parse.Input.node
-    simp only [source.1, bind_ok]
-    show (Aeneas.Std.bind (Aeneas.Std.Result.ok (Sum.inr (index, { self with t := t' }) : Sum (expr_ast.Node × U32) (U32 × parse.Input))) _) = _
+    simp only [source, bind_ok]
+    change (Aeneas.Std.bind (Aeneas.Std.Result.ok (Sum.inr (index, { self with t := t' }) : Sum (expr_ast.Node × U32) (U32 × parse.Input))) _) = _
     rw [bind_ok]
     exact fin
 
