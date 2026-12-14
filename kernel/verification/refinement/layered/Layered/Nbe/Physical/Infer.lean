@@ -9645,7 +9645,7 @@ theorem infer_stepP {W : World}
     | Err e0 =>
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G, hp1, FailureIn.of_plain (heartbeat_errP hqP (bodyAt_of hhbT))⟩
+      exact ⟨G, hp1, FailureIn.of_plain (heartbeat_errP (bodyAt_of hhbT))⟩
     | Ok u0 =>
       cases u0
       obtain ⟨b, hb, hcall⟩ := bind_lift_ok hcall

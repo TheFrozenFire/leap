@@ -403,7 +403,8 @@ theorem memo_truncate_flag {memo memo' : node_memo.NodeMemo Bool} {len : Usize}
         by_cases hqa : j / 4096 = at_.val
         · have hlen_at : at_.val < P.length := (List.getElem?_eq_some_iff.mp hpa).1
           rw [hqa, set_opt_some, List.getElem?_set_self (by simp; omega)]
-          split_ifs <;> (try rw [hpa]) <;> rfl
+          split_ifs <;> (try rw [hpa])
+          rfl
         · rw [set_opt_some, List.getElem?_set_ne (Ne.symm hqa)]
           by_cases hj : j < len.val
           · rw [ite_eq_left hj, List.getElem?_take_of_lt (by rw [hatv]; rw [hatv] at hqa; omega)]
