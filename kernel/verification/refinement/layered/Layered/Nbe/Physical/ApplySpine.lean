@@ -637,7 +637,7 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
         let (r1, self1) ← Proof.Core.apply fs en f v2
         match r1 with
         | core.result.Result.Ok val =>
-          let i2 ← lift (i.wrapping_add nbe.evaluatorUsize1)
+          let i2 ← lift (i.wrapping_add 1#usize)
           ok (Sum.inl (self1, val, i2))
         | core.result.Result.Err _ =>
           ok (Sum.inr (Sum.inr (r1, self1)))) = ok s)
@@ -1030,7 +1030,7 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
     (hv2 : Slice.index_usize args i = ok v2)
     (happT : cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index (en, f, v2) q = ok ((r1, self1), qA))
     (hErr : ∀ e0, r1 = .Err e0 → r = .Err e0 ∧ en' = self1)
-    (hOk : ∀ val, r1 = .Ok val → ∃ i2, lift (i.wrapping_add nbe.evaluatorUsize1) = ok i2 ∧
+    (hOk : ∀ val, r1 = .Ok val → ∃ i2, lift (i.wrapping_add 1#usize) = ok i2 ∧
       cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many_loop0.index
         (args, self1, val, i2, e1, c1) qA = ok ((r, en'), rest)) :
     ApplyManyResult W G Δ en en' args f i vf argCodes r := by

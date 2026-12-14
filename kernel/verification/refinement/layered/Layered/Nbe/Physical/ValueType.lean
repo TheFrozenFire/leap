@@ -703,7 +703,7 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 
 set_option maxRecDepth 100000 in
 /-- The `Neutral` cache arm of `nbe.Engine.value_type`'s member: the type-cache lookup, the guarded
-closure call at index 49, the depth bookkeeping around it, and the cache insert. Written with record
+closure call, the depth bookkeeping around it, and the cache insert. Written with record
 updates, which are definitionally the twin's field-by-field literals (`rfl`), and linked to the
 member's `Sum.casesOn` arm by `rfl` at the use site. -/
 private noncomputable abbrev valueTypeCacheBody (en : nbe.Engine) (v : nbe.V) (sp : U32)
