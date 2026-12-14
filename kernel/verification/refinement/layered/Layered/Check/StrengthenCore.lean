@@ -1095,9 +1095,6 @@ private theorem mask_isPi {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat 
     (h : IsPi v) : IsPi (maskVal W₀ S_new F_ok v) := by
   cases v <;> exact h
 
-private theorem mask_not_isPi {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal}
-    (h : ¬ IsPi v) : ¬ IsPi (maskVal W₀ S_new F_ok v) := fun hp => h (by cases v <;> exact hp)
-
 private theorem mask_isLam {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal}
     (h : IsLam v) : IsLam (maskVal W₀ S_new F_ok v) := by
   cases v <;> exact h
