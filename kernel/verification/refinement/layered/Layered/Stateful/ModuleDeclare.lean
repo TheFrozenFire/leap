@@ -10031,7 +10031,7 @@ private theorem validate_signature_repM_frame {s : parse.Input} {k : Model.KM}
      arenaVals_prefix_of_extends orig.levels.mem ht.levels.mem grow.levelsExt⟩
   have keep := builtins_validate_backing validate
   have valBases : Layered.Session.TermsFlatBasesKept s.t checked :=
-    (Layered.Session.TermsRun.validate Layered.Check.arcGetMutLaw orig.store orig.levels orig.inst validate).backing
+    (Layered.Session.TermsRun.validate orig.store orig.levels orig.inst validate).backing
   have baseLen : checked.scope.base_len.val ≤ termLen s.t.scope := by
     rw [grow.2.2.2.2.2.2.2]
     exact orig.store.terms.freeBounds.baseLen
@@ -10518,7 +10518,7 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
     exact hj.imp id (fun heq => congrArg parse.Job.context heq)
   have hcachesJobs : RepCaches { inserted with jobs := before.jobs } g' :=
     insert_decl_caches_jobs_of_routes hrepP.packed.envRows hrepP.packed.keys.keys.tables
-      hrepP.packed.terms.phys.store (repM_active_route_total hrepP hinv)
+      (repM_active_route_total hrepP hinv)
       (fun q => hrepP.packed.nameMapFlat.total q trivial)
       hrepP.caches hliveIns hinsGrow ins before.jobs hcovered hdcIns
   have hcachesBefore : RepCaches before g' :=
