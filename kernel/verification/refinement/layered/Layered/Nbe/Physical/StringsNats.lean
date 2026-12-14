@@ -585,7 +585,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
   | Err err =>
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, hpS, (by receipt)⟩
+    exact ⟨G, hpS, hpartsPost⟩
   | Ok parts =>
     have hself1Eq := hself1Ok parts rfl
     subst hself1Eq
@@ -642,7 +642,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
     | Err err =>
       obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G6, hp06, (by receipt)⟩
+      exact ⟨G6, hp06, happ1Post⟩
     | Ok val1 =>
       obtain ⟨l0, hl0R, hl0Sc, hl0U, hl0Ev⟩ := happ1Post
       rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
@@ -668,7 +668,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
       | Err err =>
         obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G8, hp08, (by receipt)⟩
+        exact ⟨G8, hp08, happ2Post⟩
       | Ok val2 =>
         obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
         rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
@@ -1083,7 +1083,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                   cases r1 with
                   | Err err =>
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G1, hpc.trans hp1, (by receipt)⟩
+                    exact ⟨G1, hpc.trans hp1, hwhnfPost⟩
                   | Ok val =>
                     obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
                     have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hPredBelc)
@@ -1091,7 +1091,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨G2, hp2, hrecPost⟩ := hc.nat_from_whnf_loop hp1.inv hNatRes hbR hbBel hbAllow hcall
                     refine ⟨G2, (hpc.trans hp1).trans hp2, ?_⟩
                     cases r with
-                    | Err _ => receipt
+                    | Err _ => exact hrecPost
                     | Ok opt =>
                       cases opt with
                       | none => trivial
@@ -1501,7 +1501,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                   | Err err =>
                     obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G1, hpc.trans hp1, (by receipt)⟩
+                    exact ⟨G1, hpc.trans hp1, hwhnfPost⟩
                   | Ok val =>
                     obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
                     have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hPredBelc)
@@ -1509,7 +1509,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                     obtain ⟨G2, hp2, hrecPost⟩ := hLoop q1 hq1 hp1.inv hNatRes hbR hbBel hbAllow (atCursor_of (MBody.evalWith_call_ok hcall))
                     refine ⟨G2, (hpc.trans hp1).trans hp2, ?_⟩
                     cases r with
-                    | Err _ => receipt
+                    | Err _ => exact hrecPost
                     | Ok opt =>
                       cases opt with
                       | none => trivial
