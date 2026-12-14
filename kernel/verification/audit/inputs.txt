@@ -3,7 +3,7 @@ kernel/verification/refinement
 kernel/verification/metalean
 kernel/verification/aeneas/extract-refinement.sh
 kernel/verification/aeneas/gen-host-graph.py
-kernel/verification/aeneas/patches
+kernel/verification/aeneas/selection.txt
 kernel/verification/aeneas/translate.sh
 kernel/verification/aeneas/unused-opaque.tsv
 kernel/src

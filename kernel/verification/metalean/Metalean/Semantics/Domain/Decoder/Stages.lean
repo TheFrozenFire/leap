@@ -333,11 +333,17 @@ noncomputable def piLimit (E : Env ζ) (ℓ : Nat) : CodeAssignment E ℓ where
 @[simp] theorem piLimit_app (a : CoherentShape Γ₁) :
     (piLimit E ℓ).app _ a = (piStage E ℓ (a.1.rank + 1)).app _ a := rfl
 
-theorem piLimit_isIdempotent : (piLimit E ℓ).IsIdempotent :=
-  fun _ ⟨a, ha⟩ => piStage_isIdempotent (a.rank + 1) ⟨a, ha⟩
+theorem piLimit_isIdempotent : (piLimit E ℓ).IsIdempotent := by
+  intro _ ⟨a, ha⟩
+  change IdealAction.IsIdempotent ((piLimit E ℓ).app _ ⟨a, ha⟩)
+  rw [piLimit_app]
+  exact piStage_isIdempotent (a.rank + 1) ⟨a, ha⟩
 
-theorem piLimit_isPayloadStrict : (piLimit E ℓ).IsPayloadStrict :=
-  fun _ ⟨a, ha⟩ => piStage_isPayloadStrict (a.rank + 1) ⟨a, ha⟩
+theorem piLimit_isPayloadStrict : (piLimit E ℓ).IsPayloadStrict := by
+  intro _ ⟨a, ha⟩
+  change IdealAction.IsStrict ((piLimit E ℓ).app _ ⟨a, ha⟩)
+  rw [piLimit_app]
+  exact piStage_isPayloadStrict (a.rank + 1) ⟨a, ha⟩
 
 theorem piLimit_value_bottom : (piLimit E ℓ).app _ (⊥ : CoherentShape Γ₁) = IdealAction.bottom := rfl
 

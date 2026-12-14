@@ -20,7 +20,6 @@ private theorem sourceBudget_eq : limits.Budget.unlimited = Result.ok sourceBudg
   unfold limits.Budget.unlimited limits.CancelToken.never limits.NEVER sourceBudget
   simp only [bind_ok]
 
-set_option maxHeartbeats 1500000 in
 -- The generated initializer exposes the source updates around its known-name lookup.
 theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}

@@ -19,7 +19,9 @@ path = "../metalean"
 
 [[require]]
 name = "aeneas"
-path = ".lake/aeneas"
+git = "https://github.com/zksecurity/aeneas-pp"
+rev = "579cc20d8da81e9f6aea31b6c23b42332bcbc8a1"
+subDir = "backends/lean"
 
 [[require]]
 name = "mathlib"

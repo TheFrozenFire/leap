@@ -7,7 +7,6 @@ import all Init.Internal.Order.Basic
 /-!
 # Partial-fixpoint induction machinery for Aeneas-extracted `Result` functions
 
-Lifted from `origin/kernel-proof@163810d336:kernel/verification/aeneas/lean/Proof/Fixpoint.lean`.
 Provides `bind_eq_ok`, `admissible_ok_imp`, and `partial_induct` for partial-correctness
 induction over extracted `partial_fixpoint` definitions in `Kernel.Funs`.
 -/
