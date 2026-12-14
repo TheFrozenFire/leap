@@ -76,9 +76,14 @@ shard() {
   local name=$1 profile=$2 build_mode=$3
   shift 3
   # The project shards' leap builds run under LEAP_PROFILE_BUILD for the heartbeat report: its meter slows a build about
-  # twofold, so their wall times are not leap's, and no other shard runs under it.
+  # twofold, so their wall times are not leap's, and no other shard runs under it. After its build, a project shard runs
+  # the report's synchronous pass (LEAP_HEARTBEAT_SYNC, mathlib-cold.sh); the heartbeat-lanes shard keeps the default
+  # task policy for G3.
   local envs=()
-  case $name in mathlib-* | heartbeat-lanes) envs=(--env "LEAP_PROFILE_BUILD=1") ;; esac
+  case $name in
+    mathlib-*) envs=(--env "LEAP_PROFILE_BUILD=1" --env "LEAP_HEARTBEAT_SYNC=1") ;;
+    heartbeat-lanes) envs=(--env "LEAP_PROFILE_BUILD=1") ;;
+  esac
   while [ "${1:-}" = "--env" ]; do envs+=(--env "$2"); shift 2; done
   read -r -u "$semfd"
   local t=$SECONDS status=0

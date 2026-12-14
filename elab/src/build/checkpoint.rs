@@ -617,6 +617,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
+        super::startup_files::snapshot_before_release();
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
         self.cx.e.m.env.release_mapped_pages();
     }

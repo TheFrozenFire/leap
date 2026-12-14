@@ -303,7 +303,16 @@ fn build_with(
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let (mut settings, leap_only, olean_only) = match inputs {
-        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false, false),
+        super::Inputs::Stock { project, .. } => {
+            let mut settings = super::options::resolve(project, lake_workspace, &targets);
+            if super::plan::synchronous_pass() {
+                for &m in &targets {
+                    let row = super::plan::synchronous(settings.get(m).map(|raw| &**raw));
+                    settings.insert(m.to_owned(), row);
+                }
+            }
+            (settings, false, false)
+        }
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
@@ -1251,8 +1260,9 @@ fn command_status(errors: &[String]) -> &'static str {
 /// lines report it), with the build thread's instruction counters there: without the import work the meta layer does on
 /// first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count (`IO.getNumHeartbeats`) the command's
 /// budgets are measured against, with its engine parts, the meta layer's instructions in interpreted Lean code and in
-/// the native callbacks it makes, the native work units per path, and the times Lean code took an object's address
-/// (`obj::addr_uses`). A command's last end adds how it ended (`command_status`).
+/// the native callbacks it makes, the native work units per path, the times Lean code took an object's address
+/// (`obj::addr_uses`), and whether the command elaborates under `Elab.async` (its proofs and linters in tasks of their
+/// own, which its heartbeats do not include). A command's last end adds how it ended (`command_status`).
 fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
     let heartbeats = m.heartbeats();
     let [meta_native, meta_ir] = meta_instructions();
@@ -1265,8 +1275,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     };
     let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {}{status}", clock.tv_sec, clock.tv_nsec,
-        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses());
+        meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {} elab_async {}{status}", clock.tv_sec, clock.tv_nsec,
+        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
 }
 
 /// Hold the published dependency snapshot for the duration of the build.

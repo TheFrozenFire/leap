@@ -122,13 +122,35 @@ impl Plan {
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
-    /// package and whether Lake precompiles it.
+    /// package and whether Lake precompiles it; in the heartbeat report's synchronous pass ([`synchronous`]) the root
+    /// package's with `Elab.async` false.
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
+        let sync = synchronous_pass();
         self.modules.iter().map(|m| {
             let row = serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile});
-            (m.name.clone(), RawValue::from_string(row.to_string()).expect("a module's settings"))
+            let row = RawValue::from_string(row.to_string()).expect("a module's settings");
+            (m.name.clone(), if sync && m.package == self.root { synchronous(Some(&row)) } else { row })
         }).collect()
     }
+}
+
+/// Whether this build is the heartbeat report's synchronous pass (`LEAP_ELAB_SYNC`; ideas/heartbeats.md, G2).
+pub(crate) fn synchronous_pass() -> bool {
+    std::env::var_os("LEAP_ELAB_SYNC").is_some()
+}
+
+/// A root module's Lake settings `row` (none: no Lake settings) as the synchronous pass elaborates it: `Elab.async` false
+/// unless Lake sets it, so that a command's proofs and linters run inside the command, as on stock's side of the report
+/// (`bench/heartbeats/stock-heartbeats.lean`). Its module key changes with its settings; other modules' do not.
+pub(crate) fn synchronous(row: Option<&RawValue>) -> Box<RawValue> {
+    let mut row: serde_json::Value = row.map_or_else(
+        || serde_json::json!({"settings": [], "package": null, "precompile": false}),
+        |raw| serde_json::from_str(raw.get()).expect("a module's Lake settings"));
+    let list = row.get_mut("settings").and_then(|s| s.as_array_mut()).expect("a module's Lake settings list");
+    if !list.iter().any(|s| s.get("name").and_then(|n| n.as_str()) == Some("Elab.async")) {
+        list.push(serde_json::json!({"name": "Elab.async", "value": false, "frontend": true}));
+    }
+    serde_json::value::to_raw_value(&row).expect("a module's Lake settings")
 }
 
 /// A module's header as Lake's build reads it (`Lean.parseImports'`, `Lean.Elab.ParseImportsFast`): whether it is a
