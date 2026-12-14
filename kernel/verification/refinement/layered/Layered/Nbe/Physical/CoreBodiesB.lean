@@ -10,7 +10,6 @@ Invokes `core_component_body` once for each of the 19 Batch B components:
   `type_level` + 2 closures, `is_prop_type` + 2 closures.
 -/
 
-set_option maxRecDepth 20000
 
 core_component_body Proof.Core.lam_domain
 core_component_body Proof.Core.ty_value

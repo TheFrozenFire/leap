@@ -573,7 +573,6 @@ private noncomputable abbrev scopedWhnfMember := Leap.Host.Twin.Body.Kernel.nbe.
 private noncomputable abbrev observeWhnfMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.observe_whnf.member
 private noncomputable abbrev whnfMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.member
 
-set_option maxRecDepth 100000 in
 theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -753,7 +752,6 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
             cases hc'
             exact ⟨G1, b1, hp1, hb1R, hsc1, hu1, hwhnf1, htrail1⟩
 
-set_option maxRecDepth 100000 in
 theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -796,7 +794,6 @@ theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     exact ⟨G1, hp1.trans hp2, b, hcurR.mono hp2.ext, hsc1, hu1,
       Evidence.mono_locals hp2.ghost.locals hwhnf1⟩
 
-set_option maxRecDepth 100000 in
 theorem scoped_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -904,7 +901,6 @@ theorem scoped_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         · cases Result.ok_injective hs1
       · cases Result.ok_injective hs1
 
-set_option maxRecDepth 100000 in
 theorem observe_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -1029,7 +1025,6 @@ theorem observe_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId
     obtain ⟨q', hsc⟩ := hscoped
     exact hScoped q hleg hinv hget hneu hread hbel hallow (atCursor_of hsc)
 
-set_option maxRecDepth 100000 in
 theorem whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
