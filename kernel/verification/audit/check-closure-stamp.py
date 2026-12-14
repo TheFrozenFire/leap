@@ -53,9 +53,7 @@ def stamp_errors(read, ls):
             rows[m.group(2)] = m.group(1)
     models = [p for p in ls("models/KernelModel") if PurePosixPath(p).parent == PurePosixPath("models/KernelModel")
               and p.endswith(".lean")]
-    patches = [p for p in ls("../aeneas/patches") if PurePosixPath(p).parent == PurePosixPath("../aeneas/patches")
-               and re.fullmatch(r"[^/]*-aeneas-pp-[^/]*\.patch", posixpath.basename(p))]
-    expected = set(closure_digest_names(models, patches))
+    expected = set(closure_digest_names(models))
     for path in sorted(expected - rows.keys()):
         errors.append(f"{path}: no [sha256] row")
     for path in sorted(rows.keys() - expected):

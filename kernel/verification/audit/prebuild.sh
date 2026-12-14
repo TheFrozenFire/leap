@@ -29,5 +29,3 @@ python3 -I ../audit/fixtures/host-graph.py >"$build/host-graph-controls.log" 2>&
   fail "Host graph control failed; see build/host-graph-controls.log" 1
 python3 -I ../audit/fixtures/inputs.py >"$build/inputs-controls.log" 2>&1 ||
   fail "A checked input lies outside inputs.txt; see build/inputs-controls.log" 1
-bash ../aeneas/extract-refinement.sh --setup-only >"$build/setup.log" 2>&1 ||
-  fail "Could not prepare the pinned Aeneas backend" 2

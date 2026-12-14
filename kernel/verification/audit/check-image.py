@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Compare the end statement's kernel identity, and the translate.sh that ran, with the extraction at one Git revision."""
+"""Compare the end statement's kernel identity with the extraction at one Git revision: the stamp's sources digest is
+recomputed from the stamped kernel tree and the revision's translation recipe, its generated digest from the committed
+image."""
 import hashlib
 import io
 import json
@@ -11,6 +13,7 @@ import tarfile
 ROOT = "kernel/verification/refinement"
 STAMP = ROOT + "/generated/Kernel/Generated.stamp"
 TRANSLATE = "kernel/verification/aeneas/translate.sh"
+SELECTION = "kernel/verification/aeneas/selection.txt"
 CALLS = ROOT + "/src/LeapRefinement/EndStatement/Calls.lean"
 FIELDS = {"commit": "commit", "sourceDigest": "sources", "generatedDigest": "generated",
           "charon": "charon", "aeneas": "aeneas", "lean": "lean"}
@@ -25,6 +28,23 @@ def generated_digest(read):
         digest = hashlib.sha256(read(ROOT + "/generated/Kernel/" + name)).hexdigest()
         manifest.update(f"{digest}  {name}\n".encode())
     return manifest.hexdigest()
+
+
+def sources_digest(commit, translate, selection):
+    """extract-refinement.sh hashes the sha256sum lines of every file under the kernel's src (sorted bytewise), its
+    Cargo files and build.rs at the stamped commit, then translate.sh and selection.txt."""
+    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+    data = subprocess.check_output(["git", "-C", top, "archive", commit, "kernel/src", "kernel/Cargo.toml",
+                                    "kernel/Cargo.lock", "kernel/build.rs"])
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        files = {entry.name.removeprefix("kernel/"): archive.extractfile(entry).read()
+                 for entry in archive if entry.isfile()}
+    lines = [f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n"
+             for name in sorted((n for n in files if n.startswith("src/")), key=lambda n: n.encode())]
+    lines += [f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    lines += [f"{hashlib.sha256(translate).hexdigest()}  translate.sh\n",
+              f"{hashlib.sha256(selection).hexdigest()}  selection.txt\n"]
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
 def check_fingerprint(commit, source):
@@ -65,14 +85,13 @@ def check_kernel_tree(revision, commit, top=None):
             )
 
 
-def check(stamp, source, digest, translate):
+def check(stamp, source, digest, translate, selection):
     entries = [line.split(" ", 1) for line in stamp.splitlines()]
     values = dict(entries)
     if len(values) != len(entries):
         raise ValueError("duplicate key in Generated.stamp")
-    for field, required in (("patches", "none"), ("mode", "whole")):
-        if values[field] != required:
-            raise ValueError(f"expected {field} {required} in Generated.stamp")
+    if values["patches"] != "none":
+        raise ValueError("expected patches none in Generated.stamp")
     # Match the entire declaration so a field from a later declaration cannot count.
     headers = list(re.finditer(r"^def extractedImage\b.*$", source, re.M))
     if len(headers) != 1 or headers[0][0] != HEADER:
@@ -89,6 +108,8 @@ def check(stamp, source, digest, translate):
         raise ValueError("Generated.stamp differs from the committed Types.lean and Funs.lean")
     if values["translate"] != hashlib.sha256(translate).hexdigest():
         raise ValueError("Generated.stamp's translate.sh differs from the committed translate.sh")
+    if values["sources"] != sources_digest(values["commit"], translate, selection):
+        raise ValueError("Generated.stamp's sources differ from the stamped kernel tree and translation recipe")
     return values["commit"]
 
 
@@ -99,10 +120,11 @@ if __name__ == "__main__":
         return subprocess.check_output(["git", "show", f"{revision}:{path}"])
 
     try:
-        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read), read(TRANSLATE))
+        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read), read(TRANSLATE),
+                       read(SELECTION))
         check_fingerprint(commit, read(ROOT + "/generated/Kernel/FunsExternal.lean").decode())
         check_kernel_tree(revision, commit)
     except (KeyError, ValueError) as error:
         sys.exit(str(error))
-    print("End-statement identity, generated files, translate.sh, kernel tree and linked ABI fingerprint match the "
-          "stamped kernel")
+    print("End-statement identity, sources, generated files, translate.sh, kernel tree and linked ABI fingerprint match "
+          "the stamped kernel")

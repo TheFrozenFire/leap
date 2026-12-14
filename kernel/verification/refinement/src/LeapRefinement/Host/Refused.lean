@@ -16,7 +16,7 @@ A generated core is therefore a definition that does not mention the source it i
 `Body α`, and its link to the source is a theorem in a module of its own. `gen-host-graph.py` emits the command, with
 its `REFUSED` set, at the end of every core module it generates.
 
-Every refused symbol is an axiom, an opaque constant, or a definition sealed by `aeneas/seal-stand-ins.py`: its value
+Every refused symbol is an axiom, an opaque constant, or a definition sealed by a `seal` directive of `aeneas/selection.txt`: its value
 is projection 0 of an opaque constant applied to its own binders. The kernel cannot unfold any of them, so a core
 cannot type against a source occurrence of one without a read. The opaque constant and the `source` definition of a
 sealed symbol are refused with it.
