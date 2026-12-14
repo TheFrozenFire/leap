@@ -899,7 +899,7 @@ MODULE_ENTRIES = [
     "snapshot.load_bootstrap_mapped",
     "snapshot.load_bootstrap_mapped_root",
     "snapshot.thaw.freeze",
-    "snapshot.thaw.thaw",
+    "snapshot.thaw.thaw'",
 ]
 
 

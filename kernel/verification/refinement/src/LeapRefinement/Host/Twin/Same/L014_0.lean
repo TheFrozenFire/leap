@@ -379,8 +379,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.declare
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.conv_structure_eta_loop Kernel.nbe.Engine.conv_structure_eta Kernel.nbe.Engine.conv_unit
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.conv_loop1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.parse.Input.check_dependencies_loop_loop
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.parse.Input.check_dependencies_monotonic_loop_loop

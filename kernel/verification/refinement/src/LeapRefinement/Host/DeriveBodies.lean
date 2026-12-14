@@ -325,11 +325,12 @@ def nameScore (inst : Expr) (args : Array Expr) : MetaM (Option Nat) := do
         return none
     return some score
 
-/-- A dictionary type: a structure whose fields are all functions or dictionaries. -/
+/-- A dictionary type: a non-empty structure whose fields are all functions or dictionaries. -/
 partial def isDictionary (type : Expr) : MetaM Bool := do
   let type ← whnf type
   let some n := type.getAppFn.constName? | return false
   let some info := getStructureInfo? (← getEnv) n | return false
+  if info.fieldNames.isEmpty then return false
   let some ctor := (← getEnv).find? (n ++ `mk) | return false
   forallTelescope (← instantiateForall ctor.type type.getAppArgs) fun fields _ => do
     if fields.size != info.fieldNames.size then return false
@@ -338,7 +339,8 @@ partial def isDictionary (type : Expr) : MetaM Bool := do
       pure (← whnf t).isForall <||> isDictionary t
 
 /-- The type and dictionary arguments that select a generic function's instance: a prefix of its binders, which are
-types, or dictionaries (named `…Inst` in generated code; in a library function, dictionaries and functions). -/
+types, or dictionaries (named `…Inst`, or wildcarded `_` of dictionary type, in generated code; in a library function,
+dictionaries and functions). -/
 def staticArity (f : Expr) : MetaM Nat := do
   let generated := f.getAppFn.constName?.any kernelName
   forallTelescope (← inferType f) fun xs _ => do
@@ -348,8 +350,11 @@ def staticArity (f : Expr) : MetaM Nat := do
       let nm := d.userName.eraseMacroScopes.toString
       let isSort := (← whnf d.type).isSort
       let base := String.ofList (nm.toList.reverse.dropWhile Char.isDigit).reverse
-      let dictionary ← if generated then pure (base.endsWith "Inst")
-        else pure (← whnf d.type).isForall <||> isDictionary d.type
+      let dictionary ← if generated then
+        if base.endsWith "Inst" then pure true
+        else if d.userName.isAnonymous || d.userName.hasMacroScopes || nm == "_" then isDictionary d.type
+        else pure false
+      else pure (← whnf d.type).isForall <||> isDictionary d.type
       if !(isSort || dictionary) then break
       n := n + 1
     return n
