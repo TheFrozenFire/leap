@@ -532,8 +532,143 @@ macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
        | exact ⟨rfl, rfl, rfl, rfl, rfl⟩
        | (refine keeps_rec ‹_› ?_ ?_ <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩))))
 
-set_option maxHeartbeats 8000000 in
--- the inline binary write has some forty returning paths, each closed by the same commit argument
+/-- A committing inline write that pushes only its packed cell. -/
+theorem inline_commit_direct {sc : scope_backend.Storage} {node : expr_ast.Node} {len : Usize}
+    {index : U32} {pn : scope_backend.PackedNode} {a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hdec : ∃ old, packedTerm { sc with packed := a1 } pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), { sc with packed := a1 }) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  exact and_keep (commit_packed' (S := { sc with packed := a1 }) hwf hval hroom hpush (.same hwf.extra)
+    (.same hwf.nats) (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
+    ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl hdec) ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A committing inline write that pushes its packed cell and then records a free bound. -/
+theorem inline_commit_rec {sc s1 : scope_backend.Storage} {node : expr_ast.Node} {len : Usize}
+    {index free : U32} {pn : scope_backend.PackedNode} {a1}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a1)
+    (hrec : scope_backend.Storage.record_free_bound { sc with packed := a1 } index free = ok s1)
+    (hdec : ∃ old, packedTerm { sc with packed := a1 } pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), s1) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  exact and_keep (commit_packed_rec (S := { sc with packed := a1 }) hrec ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    hwf hval hroom hpush (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+    ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl hdec)
+    (keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _))
+
+/-- A wide mask pushed at an index below the wide bit keeps the wide-mask arena below it. -/
+theorem wide_push_ok {sc : scope_backend.Storage} {n : Usize} {w i12 i13 : U32} {m : U64} {a1}
+    (hwf : TermStoreWF sc) (hlw : verified_arena.Arena.len sc.wide_masks = ok n)
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok w))
+    (hsub : lift (U32.wrapping_sub i12 1#u32) = ok i13) (hwb : scope_backend.WIDE_BIT = ok i12)
+    (hlt : ¬ w ≥ i13) (hpush : verified_arena.Arena.push sc.wide_masks m = ok a1) :
+    ArenaWF a1 ∧ ArenaExtends sc.wide_masks a1 ∧ arenaLen a1 < 2 ^ 31 := by
+  cases Result.ok_injective (wide_bit_eq.symm.trans hwb)
+  cases Result.ok_injective hsub
+  have hnv := arena_len_of_bounded hwf.wide_masks.bounded hlw
+  obtain ⟨hwv, -⟩ := try_from_ok hr
+  have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ w.val := hlt
+  rw [u32_wide_sub_one, u32_wide_low_val] at hlt'
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks (by have := u32_max_le_usize_max; omega) hpush
+  exact ⟨st.wf, st.ext, by omega⟩
+
+/-- A committing inline write that pushes a new wide mask and its packed cell. -/
+theorem inline_commit_wide {sc : scope_backend.Storage} {node : expr_ast.Node} {len : Usize}
+    {index : U32} {pn : scope_backend.PackedNode} {a1 a2}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hwide : ArenaWF a1 ∧ ArenaExtends sc.wide_masks a1 ∧ arenaLen a1 < 2 ^ 31)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a2)
+    (hdec : ∃ old, packedTerm { sc with packed := a2, wide_masks := a1 } pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), { sc with packed := a2, wide_masks := a1 }) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  exact and_keep (commit_packed' (S := { sc with packed := a2, wide_masks := a1 }) hwf hval hroom hpush
+    (.same hwf.extra) (.same hwf.nats) (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
+    hwide rfl hdec) ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- A committing inline write that pushes a new wide mask and its packed cell, then records a free
+bound. -/
+theorem inline_commit_wide_rec {sc s1 : scope_backend.Storage} {node : expr_ast.Node} {len : Usize}
+    {index free : U32} {pn : scope_backend.PackedNode} {a1 a2}
+    (hwf : TermStoreWF sc) (hlen : verified_arena.Arena.len sc.packed = ok len)
+    (hidx : scope_backend.next_index len = ok (some index))
+    (hwide : ArenaWF a1 ∧ ArenaExtends sc.wide_masks a1 ∧ arenaLen a1 < 2 ^ 31)
+    (hpush : verified_arena.Arena.push sc.packed pn = ok a2)
+    (hrec : scope_backend.Storage.record_free_bound { sc with packed := a2, wide_masks := a1 } index free = ok s1)
+    (hdec : ∃ old, packedTerm { sc with packed := a2, wide_masks := a1 } pn = some old ∧ NodeSame old node) :
+    PushResult sc node (some (some index), s1) := by
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨hval, -, hroom⟩ := next_index_some hidx
+  rw [hlenv] at hval hroom
+  exact and_keep (commit_packed_rec (S := { sc with packed := a2, wide_masks := a1 }) hrec
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hwf hval hroom hpush (.same hwf.extra) (.same hwf.nats)
+    (.same hwf.strs) ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ hwide rfl hdec)
+    (keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _))
+
+-- `push_binary_inline` split at its planning step (`binPlan`), the commit of a new wide mask inside it
+-- (`binWide`), and the commit after it (`binCommit`).
+#decompose Kernel.scope_backend.Storage.push_binary_inline push_binary_inline_split
+  letAt 7 (branch 1 (branch 0 (branch 0 (letAt 0 (branch 1 (branch 1 (afterLets (branch 1 (branch 1
+    (afterLets (branch 0 (afterLets (branch 0 full))))))))))))) => binWide
+  letAt 7 (full) => binPlan
+  letAt 8 (branch 0 full) => binCommit
+
+/-- A returning path of an inline write: it declined and left the store alone, or committed its packed
+cell (and then recorded a free bound) decoding to `node`. -/
+macro "narrow_close " hwf:ident hk:ident : tactic => `(tactic| first
+  | rfl
+  | exact inline_commit_direct $hwf ‹_› ‹_› ‹_› ⟨_, $hk _ _ _ _, NodeSame.refl _⟩
+  | exact inline_commit_rec $hwf ‹_› ‹_› ‹_› ‹_› ⟨_, $hk _ _ _ _, NodeSame.refl _⟩)
+
+/-- A returning path of an inline write with a new wide mask: it declined and left the store alone, or
+pushed the mask and committed its packed cell (and then recorded a free bound) decoding to `node`. -/
+macro "wide_close " hwf:ident hk:ident : tactic => `(tactic| first
+  | rfl
+  | exact inline_commit_wide $hwf ‹_› ‹_› (wide_push_ok $hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›) ‹_›
+      ⟨_, $hk _ _ _ _, NodeSame.refl _⟩
+  | exact inline_commit_wide_rec $hwf ‹_› ‹_› (wide_push_ok $hwf ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›) ‹_› ‹_›
+      ⟨_, $hk _ _ _ _, NodeSame.refl _⟩)
+
+/-- The commit of a new wide mask inside `push_binary_inline`'s planning step. -/
+theorem binWide_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {combined : U64} {node : expr_ast.Node}
+    {p : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
+    (h : binWide sc kind binder a b pa pb combined = ok (.inr p)) : PushResult sc node p := by
+  unfold binWide at h
+  unwind h <;> (cases Result.ok_injective h; wide_close hwf hk)
+
+/-- The planning step of `push_binary_inline`: a returning plan declined or committed through
+`binWide`. -/
+theorem binPlan_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {i4 : U32} {node : expr_ast.Node}
+    {p : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
+    (h : binPlan sc kind binder a b pa pb i4 = ok (.inr p)) : PushResult sc node p := by
+  unfold binPlan at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first | rfl | exact binWide_spec hwf hk ‹_›
+
+/-- The commit after `push_binary_inline`'s planning step. -/
+theorem binCommit_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {t : scope_backend.PackedNode × scope_backend.PackedNode × U32} {node : expr_ast.Node}
+    {r : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
+    (h : binCommit sc kind binder a b t = ok r) : PushResult sc node r := by
+  unfold binCommit at h
+  unwind h <;> (cases Result.ok_injective h; narrow_close hwf hk)
+
 /-- `push_binary_inline` (`scope_backend.rs`): an `App`/`Lam`/`Pi` cell written inline reads the
 node its kind, `a` and `b` describe. -/
 theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind}
@@ -541,26 +676,15 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
     (hwf : TermStoreWF sc)
     (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok r) : PushResult sc node r := by
-  unfold scope_backend.Storage.push_binary_inline at h
+  rw [push_binary_inline_split] at h
   peel h as ⟨pa, hpa⟩
   peel h as ⟨pb, hpb⟩
   simp only [bind_ok, wide_bit_eq] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl t =>
-    unwind h
-    all_goals inline_close hwf h (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    rcases ite_ok hst with ⟨-, hst⟩ | ⟨-, hst⟩
-    · unwind hst
-      all_goals cases Result.ok_injective hst
-    · wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
-        inline_close hwf hst2 (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
+  rcases st with t | p
+  · exact binCommit_spec hwf hk h
+  · cases Result.ok_injective h
+    exact binPlan_spec hwf hk hst
 
 theorem let_dec {S : scope_backend.Storage} {t v body b u : U32} {flags : U8} {rng : U16}
     {h2 : ([v, body] : List U32).length = (2#usize : Usize).val}
