@@ -298,16 +298,17 @@ vm_prepare_disk() {
   if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
     # A disk too full for the list first loses its least recently used kernel build (never while the other slot's job
-    # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too).
+    # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too); a VM whose
+    # worktrees have none (the kernel's Lean project retired) has none to lose.
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+      { ! vm_busy "$id" && vm_ssh "$id" 'b=$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build 2> /dev/null | tail -1); [ -z "$b" ] || rm -rf "$b"' &&
         vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
     # Below the lease minimum after setup, a kernel VM no other job uses loses its least recently used kernel builds,
     # one at a time.
     local k
     vm_busy "$id" || for k in 1 2 3; do
       vm_setup "$id" 2> /dev/null && return 0
-      vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
+      vm_ssh "$id" 'b=$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build 2> /dev/null | tail -1); [ -n "$b" ] && rm -rf "$b"' || break
     done
   fi
   vm_setup "$id"
