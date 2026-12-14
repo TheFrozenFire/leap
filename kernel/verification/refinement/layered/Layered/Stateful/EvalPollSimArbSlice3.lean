@@ -17,9 +17,40 @@ derive_l014_teuc Engine.same_family_instance
 derive_l014_teuc Engine.same_family_instance_loop
 derive_l014_teuc Engine.major_premise
 derive_l014_teuc Engine.major_premise_loop
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
+split_l014_teuc Engine.iota 12
 derive_l014_teuc Engine.iota
 derive_l014_teuc Engine.constructor_of_family
 derive_l014_teuc Engine.constructor_of_family_loop
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
+split_l014_teuc Engine.structure_eta 12
 derive_l014_teuc Engine.structure_eta
 derive_l014_teuc Engine.structure_eta_loop
 derive_l014_teuc Engine.proof_only_structure
@@ -31,6 +62,15 @@ derive_l014_teuc Engine.unfold
 derive_l014_teuc Engine.unfold_body
 derive_l014_teuc Engine.apply_spine
 derive_l014_teuc Engine.definition
+split_l014_teuc Engine.native_arithmetic 12
+split_l014_teuc Engine.native_arithmetic 12
+split_l014_teuc Engine.native_arithmetic 12
+split_l014_teuc Engine.native_arithmetic 8
+split_l014_teuc Engine.native_arithmetic 2
+split_l014_teuc Engine.native_arithmetic 2
+split_l014_teuc Engine.native_arithmetic 12
+split_l014_teuc Engine.native_arithmetic 12
+split_l014_teuc Engine.native_arithmetic 12
 derive_l014_teuc Engine.native_arithmetic
 derive_l014_teuc Engine.native_operands
 derive_l014_teuc Engine.increment_operand
