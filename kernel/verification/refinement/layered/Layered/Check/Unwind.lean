@@ -109,17 +109,35 @@ meta def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext d
     return l.consumeMData.getAppFn.constName?
 
 open Lean Elab Tactic Meta in
+/-- Replace `h` by the equation `proof` proves from it. -/
+meta def unwindReplace (h : Ident) (proof : Expr → MetaM Expr) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName h.getId
+  let p ← proof decl.toExpr
+  liftMetaTactic1 fun g => do return (← g.replace decl.fvarId p).mvarId
+
+open Lean Elab Tactic Meta in
 /-- One step of decomposing an accepted call `h : e = Result.ok v`: reduce or reassociate a bind of a value
 or of a bind, split a bound or outer branch, or bind an opaque first step and split the bound value
 into its components; fails once `e` is a value or an opaque call. -/
 meta def unwindStepCore (h : Ident) (lems : Array Ident) (ty : Expr) : TacticM Unit := withMainContext do
-  let some (_, lhs, _) := ty.eq? | throwError "unwind: not an equation"
+  let some (_, lhs, rhs) := ty.eq? | throwError "unwind: not an equation"
   let lhs := lhs.consumeMData
+  -- A leading let or beta-redex reduces in place: the new equation is definitionally the old one.
+  if lhs.isLet || lhs.getAppFn.isLambda then
+    let reduced := if lhs.isLet then lhs.letBody!.instantiate1 lhs.letValue! else lhs.headBeta
+    let decl ← getLocalDeclFromUserName h.getId
+    let newTy ← mkEq reduced rhs
+    liftMetaTactic1 fun g => g.replaceLocalDeclDefEq decl.fvarId newTy
+    return
   if ← unwindLet h lhs then return
   else if lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind then
     let x := (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData
     if x.isAppOf ``Aeneas.Std.Result.ok then
-      evalTactic (← `(tactic| simp only [bind_ok, bind_tc_ok] at $h:ident))
+      -- Rewrite only the leading bind of a value, by the instance of its equation.
+      let k := lhs.getArg! (lhs.getAppNumArgs - 1)
+      let eqn := if lhs.isAppOf ``Aeneas.Std.bind then ``Aeneas.Std.bind_ok else ``Aeneas.Std.bind_tc_ok
+      unwindReplace h fun e => do
+        mkEqTrans (← mkEqSymm (← mkAppM eqn #[x.appArg!, k])) e
     else if ← unwindLet h x then return
     else if x.isAppOf ``Bind.bind || x.isAppOf ``Aeneas.Std.bind then
       evalTactic (← `(tactic| simp only [bind_assoc_eq, Aeneas.Std.bind_assoc] at $h:ident))
