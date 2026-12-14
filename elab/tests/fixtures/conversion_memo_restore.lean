@@ -32,8 +32,8 @@ meta def heldUniverseMVars : MetaM Unit := do
   let s ← saveState
   let u ← mkFreshLevelMVar
   let held := mkSort u
-  guard (← isDefEq held (mkSort levelOne))
-  guard ((← instantiateMVars held) == mkSort levelOne)
+  guard (← isDefEq held (mkSort (.succ .zero)))
+  guard ((← instantiateMVars held) == mkSort (.succ .zero))
   s.restore
   guard ((← instantiateMVars held) == held)
   setNGen ngen
