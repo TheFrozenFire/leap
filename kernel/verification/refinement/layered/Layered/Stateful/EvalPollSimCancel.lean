@@ -2033,6 +2033,61 @@ private theorem l014_cancel_conv_pis_writeback_step (own : Option InputId) (x : 
   exact (ih Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index (left, right, en, depth) q
     (res, leftOut, rightOut, enOut) rest (MBody.evalWith_call_ok call)).2 legal ready
 
+private theorem cancel_no_reads {exit : CancelMemberExit} {q rest : Cursor pureSignature}
+    (cursor : q = rest) (ready : exit.refused = false → exit.aborted = false) :
+    CancelMemberPost exit q rest := by
+  refine ⟨ready, ?_⟩
+  intro used cut hasPoll
+  have empty : used = [] := List.append_cancel_right (cut.symm.trans cursor)
+  obtain ⟨_, _, _, mem⟩ := empty ▸ hasPoll
+  cases mem
+
+private theorem l014_cancel_apply_many_step (own : Option InputId) (x : In Engine.apply_many.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.apply_many.index x)
+      (members Engine.apply_many.index x) := by
+  intro calls ih q out rest run
+  rw [show members Engine.apply_many.index = Engine.apply_many.member from
+    member_eq% Engine.apply_many.index] at run
+  rcases x with ⟨en, fn, args⟩
+  unfold Engine.apply_many.member at run
+  exact ih Engine.apply_many_loop0.index (args, en, fn, 0#usize, en.env, en.context) q out rest
+    (MBody.evalWith_call_ok run)
+
+private theorem l014_cancel_eval_under_args_step (own : Option InputId)
+    (x : In Engine.eval_under_args.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_under_args.index x)
+      (members Engine.eval_under_args.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.eval_under_args.index = Engine.eval_under_args.member from
+    member_eq% Engine.eval_under_args.index] at run
+  rcases x with ⟨en, env₁, args, body⟩
+  unfold Engine.eval_under_args.member at run
+  obtain ⟨⟨res, en', env', count⟩, mid, step, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.eval_under_args_mut.index (en, env₁, args, Slice.len args, body) q
+    (res, en', env', count) rest (MBody.evalWith_call_ok step)).2 legal ready
+
+private theorem l014_cancel_conv_types_step (own : Option InputId) (x : In Engine.conv_types.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_types.index x)
+      (members Engine.conv_types.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_types.index = Engine.conv_types.member from
+    member_eq% Engine.conv_types.index] at run
+  rcases x with ⟨en, left, right⟩
+  unfold Engine.conv_types.member at run
+  obtain ⟨equal, _, run⟩ := bind_lift_ok run
+  by_cases same : equal = true
+  · obtain ⟨returned, cursor⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos same).symm.trans run)
+    cases Result.ok_injective returned
+    exact cancel_no_reads cursor.symm (fun _ => ready)
+  · exact (ih Engine.conv.index (en, left, right) q out rest
+      (MBody.evalWith_call_ok ((evalWith_dite_neg same).symm.trans run))).2 legal ready
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.sort_level.index
@@ -2074,6 +2129,15 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
   · subst i
     exact l014_cancel_conv_pis_writeback_step own x
+  by_cases member : i = Engine.apply_many.index
+  · subst i
+    exact l014_cancel_apply_many_step own x
+  by_cases member : i = Engine.eval_under_args.index
+  · subst i
+    exact l014_cancel_eval_under_args_step own x
+  by_cases member : i = Engine.conv_types.index
+  · subst i
+    exact l014_cancel_conv_types_step own x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact l014_cancel_native_operands_step own x
