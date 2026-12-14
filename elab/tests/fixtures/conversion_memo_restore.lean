@@ -1,11 +1,12 @@
-import Lean
-open Lean Meta
+module
+public meta import Lean.Elab.Command
+open Lean Meta Elab Command
 
 /-! Terms Lean code holds across a restore of the metavariable context mean what their metavariables name then: after
 the restore retires the names and undoes their assignments, after the names are declared again with other types, for
 universe metavariables and for native terms inside Lean's. -/
 
-#eval show MetaM Unit from do
+meta def heldExpressionMVars : MetaM Unit := do
   let stable := mkApp2 (mkConst ``Nat.add) (mkNatLit 2) (mkNatLit 3)
   guard (← isDefEq stable (mkNatLit 5))
   let ngen ← getNGen
@@ -26,7 +27,7 @@ universe metavariables and for native terms inside Lean's. -/
   guard (← isDefEq m (mkConst ``true))
   guard ((← instantiateMVars held) == mkApp2 (mkConst ``Nat.add) (mkConst ``true) (mkConst ``true))
 
-#eval show MetaM Unit from do
+meta def heldUniverseMVars : MetaM Unit := do
   let ngen ← getNGen
   let s ← saveState
   let u ← mkFreshLevelMVar
@@ -41,7 +42,7 @@ universe metavariables and for native terms inside Lean's. -/
   guard (← isDefEq held (mkSort levelZero))
   guard ((← instantiateMVars held) == mkSort levelZero)
 
-#eval show MetaM Unit from do
+meta def heldNativeTerms : MetaM Unit := do
   let list (α : Expr) := mkApp (mkConst ``List [levelZero]) α
   let ngen ← getNGen
   let s ← saveState
@@ -55,3 +56,10 @@ universe metavariables and for native terms inside Lean's. -/
   guard (α' == α)
   guard (← isDefEq held (list (mkConst ``Bool)))
   guard ((← instantiateMVars held) == list (mkConst ``Bool))
+
+elab "held_terms_follow_restores" : command => liftTermElabM do
+  heldExpressionMVars
+  heldUniverseMVars
+  heldNativeTerms
+
+held_terms_follow_restores
