@@ -17,12 +17,12 @@ namespace Metalean
 variable {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {ℓ n m : Nat}
   (Γ₁ : Ctx ζ ℓ 0 n) (Γ₂ : Ctx ζ ℓ 0 m) (σ : Subst ζ ℓ n m)
 
-private inductive SubstImage (v : Var n) : Prop where
+inductive SubstImage (v : Var n) : Prop where
   | typed (h : E[Γ₂] ⊢[K] σ v : (Γ₁.get v).subst σ)
   | renamed (w : Var m) (hσ : σ v = .var w)
       (htype : Γ₂.get w = (Γ₁.get v).subst σ)
 
-private def SubstRen : Prop :=
+def SubstRen : Prop :=
   ∀ v : Var n, SubstImage E K Γ₁ Γ₂ σ v
 
 variable {E K Γ₁ Γ₂ σ} {σ₁ σ₂ : Subst ζ ℓ n m} {σ' σ₁' σ₂' : Subst ζ ℓ (n + 1) m}
@@ -177,7 +177,7 @@ theorem wk {e₁ e₂ t : Expr ζ ℓ m} (t₁ : Expr ζ ℓ m) :
 
 end DefeqR
 
-private theorem SubstRen.lift {t : Expr ζ ℓ n} (h : SubstRen E K Γ₁ Γ₂ σ) :
+theorem SubstRen.lift {t : Expr ζ ℓ n} (h : SubstRen E K Γ₁ Γ₂ σ) :
     SubstRen E K (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift := fun v => by
   cases v using Fin.lastCases with
   | last =>
@@ -215,7 +215,7 @@ private theorem SubstRen.inst
 
 namespace DefeqR
 
-private theorem substRen {e₁ e₂ t : Expr ζ ℓ n} :
+theorem substRen {e₁ e₂ t : Expr ζ ℓ n} :
     SubstRen E K Γ₁ Γ₂ σ →
     E[Γ₁] ⊢[K] e₁ ≡ e₂ : t →
     E[Γ₂] ⊢[K] e₁.subst σ ≡ e₂.subst σ : t.subst σ :=
