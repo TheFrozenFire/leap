@@ -1215,8 +1215,9 @@ private theorem quote_node_finish {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine
   · cases he
     exact lit_foundIn hfd hX (hLit W T F hX hT hW hL hP)
 
-private noncomputable def quoteBinderRun (fs : Proof.Quote.Functions) (original : nbe.Engine)
-    (v : nbe.V) : Result QuoteReply := do
+/-- The binder branch of the generated quote closure, with its recursive calls exposed. -/
+noncomputable def quoteBinderRun (fs : Proof.Quote.Functions) (original : nbe.Engine)
+    (v : nbe.V) : Result (core.result.Result U32 nbe.Fail × nbe.Engine) := do
   let (r, en) ← nbe.Engine.lam_domain original v
   match r with
   | core.result.Result.Ok val =>
