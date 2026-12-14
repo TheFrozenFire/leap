@@ -157,7 +157,7 @@ macro "names_core_close" : tactic =>
     | exact const_name_of_packed (by assumption) (by assumption) (by assumption) (by assumption) | phys_bool_absurd | with_reducible rfl
     | exact decl_params_slice_names (by assumption)
     | names_decide_true
-    | (names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
+    | (phys_clear_calls; names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
 
 def namesCoreAssertFact (proof : Expr) : TacticM Unit :=
   namesRecordFact proof fun ob => do
