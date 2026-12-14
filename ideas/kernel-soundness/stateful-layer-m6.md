@@ -506,6 +506,8 @@ Under no collision, proceed by strong induction on `W.rank ⟨k, i⟩` (well-fou
 
 These proofs keep the interfaces of `DagStepPost` and `dag_trace_sim` fixed. No uniqueness or counter premise is required from `DagWiring`, layer (B) or the public theorem.
 
+**Model-level companion (`Model.dag_model_sound`).** `theory/Model/Module/Dag.lean` proves a statement about models alone. It is not part of the proof of `kernel_sound_dag`. Take any digest function, any list of emitted byte strings, a well-founded order on sites that increases along each run, and one `KM` per site. Every run starts at `KM.init`, and each later site is reached by a `DagTransition` from the site before it. A transition is a local step that is not a successful import and whose committed sections are in the emitted list, a certified import of emitted bytes from an earlier site, a bootstrap load from an earlier quiescent state with `NoUnowned`, or a thaw of an earlier quiescent state. Then either the emitted list holds two distinct byte strings with the same digest, or every site satisfies `KM.Inv`, `ArtifactsCertified` and `Sound`. Here `Sound` gives a `Pred` whose rows are the logical rows of the checked prefix. The proof is well-founded induction on the site order with `dag_transition_preserves`. The statement mentions no `RunsM6`, host, mapped bytes or publication. `dag_trace_sim` does not apply it. It builds a model for each input from the wired executions and shares only the preservation lemmas `KM.inv_step`, `KM.inv_loadBootstrap`, `KM.inv_thaw` and those of `ArtifactsCertified`.
+
 ---
 
 ## 5. Rust simulation lemmas and `RepViews` / `RepPacked` / `RepFrozen`
