@@ -45,7 +45,8 @@ timed() {
 clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
-# Each release-audit root reports its registered exports once per build, with the reviewed number.
+# Each release-audit root reports its registered exports once per build, with the reviewed number, and one axiom
+# report per export.
 EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
@@ -91,6 +92,8 @@ build() {
   for root in $EXPORTS; do
     [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of ${root#*:} registered exports\.$" "$out/$name.log") == 1 ]] ||
       failed+=("$name-exports:${root%%:*}")
+    [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: axioms [^ :]+: \[" "$out/$name.log") == "${root#*:}" ]] ||
+      failed+=("$name-export-axioms:${root%%:*}")
   done
 }
 build default

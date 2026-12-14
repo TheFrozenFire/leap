@@ -79,6 +79,10 @@ def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", ex
              "info: audit/ReleaseAudit/Statement.lean:22:0: Checked the semantic contracts of 1 registered exports.",
              "info: audit/ReleaseAudit/DagStatement.lean:20:0: Checked the semantic contracts of 1 registered exports.",
              "info: audit/ReleaseAudit/Claims.lean:94:0: Checked the semantic contracts of 5 registered exports.",
+             "info: audit/ReleaseAudit/Statement.lean:22:0: axioms Leap.Statement.kernel_sound: [propext]",
+             "info: audit/ReleaseAudit/DagStatement.lean:20:0: axioms Layered.Stateful.kernel_sound_dag: [propext]",
+             *(f"info: audit/ReleaseAudit/Claims.lean:{17 + i}:0: axioms Layered.Check.claim{i}: [propext]"
+               for i in range(5)),
              *(f"info: {AT}: {n} reaches sorryAx" for n in open_names),
              f"info: x.lean:1:0: 'A.first' depends on axioms: [{axioms}]",
              "warning: layered/L.lean:3:2: declaration uses `sorry`", *warnings, extra]
@@ -285,9 +289,16 @@ run("counts differ between builds", {"extra": (1, BUILD.replace("2 refinement th
     ["open-names"])
 run("new axiom on a continuation line", {"default": (1, build_log(axioms="propext,\n Classical.choice,\n Foo.ax"))},
     ["axioms-new"])
-run("new axiom only in an export's axiom report", {"default": (1, build_log(
-    extra="info: audit/ReleaseAudit/Statement.lean:22:0: axioms Leap.Statement.kernel_sound: [propext,\n Foo.ext]"))},
+run("new axiom only in an export's axiom report", {"default": (1, BUILD.replace(
+    "axioms Leap.Statement.kernel_sound: [propext]", "axioms Leap.Statement.kernel_sound: [propext,\n Foo.ext]"))},
     ["axioms-new"])
+run("export axiom report missing", {"default": (1, "\n".join(
+    l for l in BUILD.split("\n") if "axioms Layered.Stateful.kernel_sound_dag" not in l) + "\n")},
+    ["default-export-axioms:DagStatement"])
+run("export axiom report twice", {"extra": (1, BUILD.replace(
+    "axioms Layered.Check.claim0: [propext]",
+    "axioms Layered.Check.claim0: [propext]\ninfo: audit/ReleaseAudit/Claims.lean:16:0: axioms Layered.Check.claim5: [propext]"))},
+    ["extra-export-axioms:Claims"])
 run("missing boundary line", {"extra": (1, BUILD.replace("against the library axiom boundary", "against"))},
     ["extra-audit-lines"])
 run("missing DAG export check", {"default": (1, "\n".join(l for l in BUILD.split("\n") if "DagStatement" not in l))},
