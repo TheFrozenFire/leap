@@ -510,7 +510,7 @@ theorem IChecked.dep_mono {inp s s' : parse.Input} {root self : U32} (hk : IChec
   sorry
 
 theorem IChecked.uninterp {inp s s' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-    {rej : Bool} (hk : IChecked inp s) (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
+    {rej : Bool} (hk : IChecked inp s) (hnt : NameTablesOK inp.env)
     (h : parse.Input.check_uninterpreted_expr s root params scope rej = Result.ok (.Ok (), s')) :
     IChecked inp s' ∧ (∀ n, ConstReach (termCell inp.t.scope) root n → Declared inp n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
       ∀ nm, LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm := by
