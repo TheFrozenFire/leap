@@ -106,7 +106,7 @@ def check(stamp, source, digest, translate, selection):
     if len(body) != len(expected):
         raise ValueError("unexpected extractedImage body")
     if values["generated"] != digest:
-        raise ValueError("Generated.stamp differs from the committed Types.lean and Funs.lean")
+        raise ValueError("Generated.stamp differs from the committed Types.lean, Funs.lean and Monotonicity.lean")
     if values["translate"] != hashlib.sha256(translate).hexdigest():
         raise ValueError("Generated.stamp's translate.sh differs from the committed translate.sh")
     if values["sources"] != sources_digest(values["commit"], translate, selection):

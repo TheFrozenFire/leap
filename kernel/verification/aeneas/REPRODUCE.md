@@ -20,6 +20,9 @@
 Run on a VM (never on the host; run at most one `aeneas` process at a time on a 15 GB VM):
 
 ```bash
+cd kernel/verification/refinement
+lake env true   # clones the manifest's pinned Aeneas checkout, whose charon-pin translate.sh checks Charon against
+cd -
 CHARON=<charon> AENEAS=<aeneas> kernel/verification/aeneas/extract-refinement.sh
 cd kernel/verification/refinement
 lake build
