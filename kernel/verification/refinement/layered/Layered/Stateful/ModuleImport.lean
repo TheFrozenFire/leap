@@ -9281,21 +9281,6 @@ private theorem quotientCheckerNewRun
 
 open Leap.Host.Transfer
 
-private noncomputable def quotientPackedTailBody
-    (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
-    Body pureSignature (BlockVerdict × parse.Input) :=
-  ((Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
-    Body.lift (.ok (input.t, replacement))).bind fun terms =>
-      Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
-        (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 d.params)).bind fun params =>
-          (Twin.Body.Kernel.check.Checker.new terms.1 input.env synthetic.Context.LIVE store params).bind fun ck =>
-            (Body.lift (lift (core.option.Option.unwrap_or eq 0#u32))).bind fun key =>
-              (Twin.Body.Kernel.quotient.check_quotient_type ck d kind quot mk key u v).bind fun checked =>
-                Body.lift (let (verdict, ck) := checked
-                  do
-                    let (t, _) ← ck.into_parts
-                    .ok (verdict, { input with t })))
-
 private theorem quotientPrimitiveTailRunPacked
     {input output : parse.Input} {d : env.Decl} {kind : Str} {quot mk u v : U32} {eq : Option U32}
     {rows : U32 → Option env.Decl} {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -9304,12 +9289,12 @@ private theorem quotientPrimitiveTailRunPacked
     (quotBound : quot.val < arenaLen input.env.names) (mkBound : mk.val < arenaLen input.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen input.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (quotientPackedTailBody input d kind quot mk u v eq).eval
-      (quotientPackedTailBody input d kind quot mk u v eq).entry q = .ok ((status, output), rest)) :
+    (run : (quotientPrimitiveTailBody input d kind quot mk u v eq).eval
+      (quotientPrimitiveTailBody input d kind quot mk u v eq).entry q = .ok ((status, output), rest)) :
     (status = .Ok () → quotientPrimitiveTail input d kind quot mk u v eq = .ok (status, output)) ∧
       ArenasExtend input output ∧ RepPacked output rows ∧ ReplayTermBacking input.t output.t ∧
         output = { input with t := output.t } := by
-  unfold quotientPackedTailBody at run
+  unfold quotientPrimitiveTailBody at run
   unfold quotientPrimitiveTail
   obtain ⟨terms, _, takeTerms, run⟩ := body_bind_ok run
   obtain ⟨_, _, makeTerms, takeTerms⟩ := body_bind_ok takeTerms
@@ -9751,7 +9736,7 @@ private noncomputable def quotientAfterEq (s : parse.Input) (d : env.Decl) (kind
 private noncomputable def quotientAfterEqBody (s : parse.Input) (d : env.Decl) (kind : Str)
     (quot mk u v : U32) (gate : QuotientEqGate) : Body pureSignature (BlockVerdict × parse.Input) :=
   Sum.casesOn gate
-    (fun selected => quotientPackedTailBody { s with t := selected.1 } d kind quot mk u v selected.2)
+    (fun selected => quotientPrimitiveTailBody { s with t := selected.1 } d kind quot mk u v selected.2)
     (fun stopped => Body.lift (.ok stopped))
 
 private theorem quotient_after_eq_frame {owner : Option InputId}
