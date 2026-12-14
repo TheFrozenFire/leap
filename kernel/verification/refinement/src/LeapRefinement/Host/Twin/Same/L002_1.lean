@@ -15,29 +15,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_block_closed_loop1_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_recursor_names_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.declare_supplied_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.fresh_universe_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_inductive_metadata_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_rules_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.reserve_names_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.absent_arguments_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.apply_many_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.charge_probe
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_1

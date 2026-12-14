@@ -29,41 +29,22 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.builtins.check_signature
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.error.KernelException.import_exprs
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.add_auxiliary_ctor
-set_option maxRecDepth 100000 in
 derive_reads_mutual_sites Twin Kernel.inductive.Nested.restore_all_loop
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.inductive.Nested.restore_all_loop 0
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.inductive.Nested.restore_all_loop 1
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.inductive.Nested.restore_all_loop 2
-set_option maxRecDepth 100000 in
 derive_reads_mutual_member Twin Kernel.inductive.Nested.restore_all_loop 3
-set_option maxRecDepth 100000 in
 derive_reads_mutual_finish Twin Kernel.inductive.Nested.restore_all_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.restore_all_loop Kernel.inductive.Nested.restore_all Kernel.inductive.Nested.restore_loop Kernel.inductive.Nested.restore
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.Recursors.rule
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.check_block_literals
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.inductive.validate_all_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.descent
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.euclid_on_false
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.fix_go
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L018_0 Kernel.native.Verifier.if_true
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L018_0

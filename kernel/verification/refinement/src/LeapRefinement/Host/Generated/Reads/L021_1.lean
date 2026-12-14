@@ -22,23 +22,13 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.eval_term
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.infer_term
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.is_sort_zero
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.level_of_sort
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.read_back
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.types_agree
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.nbe.Engine.weak_head
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.parse.Input.install
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_1 Kernel.parse.Input.mutual_definitions
-set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L021_1

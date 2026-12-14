@@ -13,9 +13,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.inductive.add_typed_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.parse.Input.flush_with_order
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L042_0

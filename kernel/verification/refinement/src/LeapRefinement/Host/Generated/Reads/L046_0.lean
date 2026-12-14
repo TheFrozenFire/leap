@@ -9,7 +9,5 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L046_0 Kernel.parse.Input.check_queued_with_order
-set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L046_0

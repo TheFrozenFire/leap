@@ -3,7 +3,6 @@ public import Kernel.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result Error
 open Kernel
-set_option maxRecDepth 2048
 
 namespace num_bigint.biguint.BigUint
 

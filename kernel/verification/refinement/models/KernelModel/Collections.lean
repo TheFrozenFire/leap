@@ -6,7 +6,6 @@ open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
 open Aeneas.Std.WP
 set_option autoImplicit true
-set_option maxRecDepth 2048
 noncomputable section
 
 namespace KernelModel

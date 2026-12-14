@@ -353,9 +353,8 @@ theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
     obtain ⟨e, he, _, _⟩ := hcat.2.2 xKey dX hmap2x
     cases he
 
-/-- Negative separator (M2·B3 — dropped-row fresh `declare` followed by input drop):
-even when input `0` is dropped at event 2 (so `(endState p).inputs 0 = none`), `PhysicalAt p`
-on `freshReceipt 1` checks event 1's post-state and refutes an empty `installedDelta = []`! -/
+/-- A fresh axiom receipt at event 1 with no installed rows refutes `PhysicalAt`
+for any three-event prefix. The receipt must contain the submitted axiom's installed row. -/
 theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent)
     (aKey : U32) (arenas : CapturedArenas) :
     let p : RustPrefix := [ev0, ev1, ev2]
