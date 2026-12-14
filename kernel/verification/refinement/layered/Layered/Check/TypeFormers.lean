@@ -723,7 +723,7 @@ theorem former_tele_loop_ok :
             obtain ⟨⟨a1, ckg⟩, hun, hF1⟩ := bind_eq_ok hs2
             obtain ⟨⟨r, ck2⟩, hcl, hF2⟩ := bind_eq_ok hF1
             obtain ⟨g, rfl, hsome, hgOK, hunr⟩ :=
-              unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hgI hun
+              unannotated_gadgets ho.env.table ho.store.terms.store hgI hun
             obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
             cases r with
             | Err _ =>
@@ -887,7 +887,7 @@ theorem former_tele_loop_ok :
                 hgI'⟩
           obtain ⟨uM, hqM, hevM, hgM⟩ := hqM
           obtain ⟨g, rfl, hsome, hgOK, hunr⟩ := unannotated_gadgets hqM.outer.env.table hqM.outer.store.terms.store
-            hqM.outer.levels.mem (by rw [hgM]; exact hgI.mono hqM.xN hqM.xL) hun
+            (by rw [hgM]; exact hgI.mono hqM.xN hqM.xL) hun
           obtain ⟨ra1, hra1, hUn⟩ := hunr ra (hra.mono hqM.xN.cells)
           obtain ⟨xi, hxi, hlocL, hcellL, hgadL, hqL⟩ := checker_local_post (ck := { ckM with gadgets := some g })
             hqM.inv hqM.outer hloc
@@ -1919,7 +1919,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   have hresM := hq13.lvl hres
                   have hu1 : ul1 = ul := by
                     unfold universe.Terms.level_eq term.Universes.level_eq at hle
-                    exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
+                    exact verified_universe_equivalent_sound_lvlEval hul1 hresM hle
                   subst hu1
                   obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
                     ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer
