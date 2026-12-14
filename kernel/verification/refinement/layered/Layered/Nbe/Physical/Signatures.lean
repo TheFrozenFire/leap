@@ -343,7 +343,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, htl0Post⟩
     | Ok l0 =>
       obtain ⟨u0, hu0R, _⟩ := htl0Post
       obtain ⟨⟨b0, self2⟩, hleq0, h⟩ := bind_eq_ok h
@@ -385,7 +385,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G4, hp14, (by receipt)⟩
+        exact ⟨G4, hp14, hwhPost⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
         have hG1t : G1.handles.val t = G.handles.val t := hp12.ghost.valOrigin htR
@@ -406,7 +406,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err e2 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G5, hp15, (by receipt)⟩
+            exact ⟨G5, hp15, hdomPost⟩
           | Ok val2 =>
             obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
             have hDUt : UsableBy (G.handles.val t) (G5.handles.val val2) := hDU.trans hPU
@@ -417,7 +417,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
             cases r3 with
             | Err e3 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G6, hp16, (by receipt)⟩
+              exact ⟨G6, hp16, htlDPost⟩
             | Ok val3 =>
               obtain ⟨uD, huDR, huDEv⟩ := htlDPost
               obtain ⟨⟨b2, self7⟩, hleqD, h⟩ := bind_eq_ok h
