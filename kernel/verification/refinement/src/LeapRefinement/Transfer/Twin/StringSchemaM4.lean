@@ -894,13 +894,8 @@ private abbrev SlotBindings (keys : List (Option U32)) :=
 private noncomputable def stringBindingList : (keys : List (Option U32)) → env.Environment →
     Body pureSignature (SlotBindings keys)
   | [], _ => .lift (ok ⟨[], rfl⟩)
-  | [key], ev => (twinStringBinding ev key).bind fun result =>
-    .lift (let (row, _) := result
-      do
-        let tail ← ok (⟨[], rfl⟩ : SlotBindings [])
-        ok ⟨row :: tail.val, by simp [tail.property]⟩)
-  | key :: next :: keys, ev => (twinStringBinding ev key).bind fun result =>
-    (stringBindingList (next :: keys) result.2).bind fun tail =>
+  | key :: keys, ev => (twinStringBinding ev key).bind fun result =>
+    (stringBindingList keys result.2).bind fun tail =>
       .lift (ok ⟨result.1 :: tail.val, by simp [tail.property]⟩)
 
 private theorem string_binding_list_src {keys : List (Option U32)} {ev : env.Environment}
@@ -917,30 +912,18 @@ private theorem string_binding_list_src {keys : List (Option U32)} {ev : env.Env
     exact (body_lift_ok run).1
   | cons key keys ih =>
     rw [StdModel.mapList]
-    cases keys with
-    | nil =>
-      rw [stringBindingList] at run
-      obtain ⟨⟨row, ev'⟩, mid, lookup, run⟩ := body_bind_ok run
-      obtain ⟨source, _⟩ := string_binding_src declMap legal lookup
-      dsimp only [stringBinding] at source
-      dsimp only [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl]
-      rw [source, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      rw [StdModel.mapList, bind_ok]
-      simpa only [Aeneas.Std.uncurry_apply_pair, bind_ok] using (body_lift_ok run).1
-    | cons next keys =>
-      rw [stringBindingList] at run
-      obtain ⟨⟨row, ev'⟩, mid, lookup, afterLookup⟩ := body_bind_ok run
-      obtain ⟨source, kept⟩ := string_binding_src declMap legal lookup
-      subst ev'
-      dsimp only [stringBinding] at source
-      dsimp only [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl]
-      rw [source, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-      obtain ⟨_, _, tailRun, finish⟩ := body_bind_ok afterLookup
-      rw [ih declMap (allReplies_suffix (pre ▸ legal)) tailRun, bind_ok]
-      exact (body_lift_ok finish).1
+    rw [stringBindingList] at run
+    obtain ⟨⟨row, ev'⟩, mid, lookup, afterLookup⟩ := body_bind_ok run
+    obtain ⟨source, kept⟩ := string_binding_src declMap legal lookup
+    subst ev'
+    dsimp only [stringBinding] at source
+    dsimp only [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl]
+    rw [source, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+    obtain ⟨_, _, tailRun, finish⟩ := body_bind_ok afterLookup
+    rw [ih declMap (allReplies_suffix (pre ▸ legal)) tailRun, bind_ok]
+    exact (body_lift_ok finish).1
 
 
 
