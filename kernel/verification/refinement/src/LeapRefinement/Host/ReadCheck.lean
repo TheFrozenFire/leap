@@ -213,6 +213,11 @@ partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
     checkFamily inst e.getAppArgs[2]!
     checkFamily inst e.getAppArgs[3]!
   else if e.isAppOf ``Fin.elim0 then return
+  else if let .const c [] := e then
+    if (← isRecovery inst c) && c.getPrefix.getString! == "members" then return
+    unless ← isRecovery inst c do
+      throwError "a mutual recovery family member {e} is no recovery of {inst}"
+    return
   else
     let some c := e.getAppFn.constName? | throwError "expected a member's recovery, got {e}"
     unless (← isRecovery inst c) && (c.getPrefix.getString! == "member") do throwError "{c} is not a member's recovery"
@@ -281,8 +286,11 @@ def checkConfined (recovery : Name) : MetaM Unit := do
 def checkRecovery (inst n : Name) : MetaM Unit := do
   checkConfined n
   let .thmInfo t ← getConstInfo n | throwError "{n} is not a theorem"
-  let ownEqn ← ownEquation t.type
   let v := (stripLams t.value).headBeta
+  if n.getPrefix.getString! == "members" then
+    checkFamily inst v
+    return
+  let ownEqn ← ownEquation t.type
   if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
     walk inst ownEqn {} (← argNamed v `self)
   else if v.isAppOf ``Body.mutual_recovers then

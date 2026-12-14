@@ -239,7 +239,7 @@ end
 /-- A comparison `Body.SameHistories G (T.expand op)` or `MBody.Equiv G (T.expand op)`, by the shape the two sides
 share. -/
 elab "same_histories" : tactic => Tactic.liftMetaTactic fun g => do
-  withCurrHeartbeats (prove g)
+  prove g
   return []
 
 /-- Prove and declare each member's local comparison `Leap.Host.Same.<f>.member` and the block's combined
@@ -260,7 +260,7 @@ def deriveMutualMembers (fs : Array Name) : MetaM Bool := do
     let sMem := sameName (`Leap.Host.Twin.Body ++ f) ++ `member
     if (← getEnv).contains sMem then continue
     let ok ← tryCatchRuntimeEx
-      (withCurrHeartbeats do
+      (do
         let stmt ← forallTelescope (← inferType (mkConst tMem)) fun xs _ => do
           let expanded ← mkAppM ``MBody.expand #[mkAppN (mkConst tMem) xs, op]
           let fine := mkAppN (mkConst gMem) xs
@@ -277,7 +277,7 @@ def deriveMutualMembers (fs : Array Name) : MetaM Bool := do
     unless ok do allOk := false
   unless allOk do return false
   tryCatchRuntimeEx
-    (withCurrHeartbeats do
+    (do
       let I := mkApp (mkConst ``Fin) (mkNatLit n)
       let gIn := mkConst (baseG ++ `In)
       let gMembers := mkConst (baseG ++ `members)
@@ -310,6 +310,7 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
   let mut failedBlocks : Std.HashSet Name := {}
   for c in env.header.moduleData[idx.toNat]!.constNames do
     let some key := keyOf[c]? | continue
+    if (← getEnv).contains (sameName c) then continue
     -- For a mutual block with cores on both sides, prove its members once and share the block theorem.
     let mut skipBlock := false
     if cores[(`Generated, key)]?.isSome then
@@ -327,7 +328,7 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
       continue
     -- A comparison that fails, runs out of heartbeats or recursion, is reported for its core alone.
     let proved ← tryCatchRuntimeEx
-      (withCurrHeartbeats do
+      (do
         -- A function the fine host lifts whole has no `Generated` core: its comparison is against the lifted call.
         let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
           let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
@@ -346,5 +347,104 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
         pure false
     if proved then done := done + 1 else failed := failed + 1
   logInfo m!"{done} comparisons, {failed} failed"
+
+
+/-- Prove and declare `Same.<fⱼ>.member` for one member of a mutual block. -/
+def deriveSameMutualMember (f0 : Name) (j : Nat) : MetaM Unit := do
+  let ci ← getConstInfo f0
+  let fs := ci.all.toArray
+  let baseT := `Leap.Host.Twin.Body ++ fs[0]!
+  let baseG := `Leap.Host.Generated.Body ++ fs[0]!
+  let env ← getEnv
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return
+  let f := fs[j]!
+  let tMem := `Leap.Host.Twin.Body ++ f ++ `member
+  let gMem := `Leap.Host.Generated.Body ++ f ++ `member
+  let sMem := sameName (`Leap.Host.Twin.Body ++ f) ++ `member
+  if env.contains sMem then return
+  let op := mkConst ``Leap.Host.Twin.fineOp
+  let stmt ← forallTelescope (← inferType (mkConst tMem)) fun xs _ => do
+    let expanded ← mkAppM ``MBody.expand #[mkAppN (mkConst tMem) xs, op]
+    let fine := mkAppN (mkConst gMem) xs
+    mkForallFVars xs (← mkAppM ``MBody.Equiv #[fine, expanded])
+  let mvar ← mkFreshExprMVar stmt
+  prove mvar.mvarId!
+  let value ← instantiateMVars mvar
+  if value.hasMVar then throwError "{tMem}: the member comparison has metavariables"
+  addDecl (.thmDecl (TheoremVal.mk ⟨sMem, [], stmt⟩ value [sMem]))
+
+/-- Prove and declare `Same.<f₀>.members` combining all member comparisons. -/
+def deriveSameMutualFinish (f0 : Name) : MetaM Unit := do
+  let ci ← getConstInfo f0
+  let fs := ci.all.toArray
+  let n := fs.size
+  let baseT := `Leap.Host.Twin.Body ++ fs[0]!
+  let baseG := `Leap.Host.Generated.Body ++ fs[0]!
+  let baseS := sameName baseT
+  let env ← getEnv
+  if env.contains (baseS ++ `members) then return
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return
+  let op := mkConst ``Leap.Host.Twin.fineOp
+  let I := mkApp (mkConst ``Fin) (mkNatLit n)
+  let gIn := mkConst (baseG ++ `In)
+  let gMembers := mkConst (baseG ++ `members)
+  let tMembers := mkConst (baseT ++ `members)
+  let motive ← withLocalDeclD `i I fun i => do
+    mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp gIn i) fun x => do
+      let expanded ← mkAppM ``MBody.expand #[mkApp (mkApp tMembers i) x, op]
+      let fine := mkApp (mkApp gMembers i) x
+      mkForallFVars #[x] (← mkAppM ``MBody.Equiv #[fine, expanded]))
+  let stmt ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp motive i).headBeta
+  let value ← instantiateMVars (← DeriveBodies.finFamily n motive
+    (fs.map fun f => mkConst (sameName (`Leap.Host.Twin.Body ++ f) ++ `member)))
+  if value.hasMVar then throwError "{baseT ++ `members}: the block comparison has metavariables"
+  addDecl (.thmDecl (TheoremVal.mk ⟨baseS ++ `members, [], stmt⟩ value [baseS ++ `members]))
+
+/-- Prove and declare `Same.<c>` for the named twin cores (and any unproved local callee cores in `mod`). -/
+partial def deriveSameFor (mod : Name) (targets : Array Name) : MetaM Unit := do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? mod | throwError "{mod} is not imported"
+  let cores := DeriveBodies.coreExt.getState env
+  let mut keyOf : Std.HashMap Name Expr := {}
+  for ((inst, key), n) in cores.toList do
+    if inst == `Twin then keyOf := keyOf.insert n key
+  let modCoreSet : Std.HashSet Name :=
+    env.header.moduleData[idx.toNat]!.constNames.foldl (fun s c => if keyOf[c]?.isSome then s.insert c else s) {}
+  let visited ← IO.mkRef ({} : Std.HashSet Name)
+  let order ← IO.mkRef (#[] : Array Name)
+  let rec visit (c : Name) : MetaM Unit := do
+    if (← visited.get).contains c || (← getEnv).contains (sameName c) then return
+    visited.modify (·.insert c)
+    if let some v := ((← getEnv).find? c).bind (·.value?) then
+      for u in v.getUsedConstants do
+        if modCoreSet.contains u && u != c then visit u
+    order.modify (·.push c)
+  for f in targets do
+    let c := `Leap.Host.Twin.Body ++ f
+    if modCoreSet.contains c then visit c
+  for c in ← order.get do
+    if (← getEnv).contains (sameName c) then continue
+    let some key := keyOf[c]? | continue
+    let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
+      let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
+      let fine ← match cores[(`Generated, key)]? with
+        | some gen => pure (mkAppN (mkConst gen) xs)
+        | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
+      mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
+    let mvar ← mkFreshExprMVar stmt
+    prove mvar.mvarId!
+    let value ← instantiateMVars mvar
+    if value.hasMVar then throwError "{c}: the comparison has metavariables"
+    addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
+
+elab "derive_same_mutual_member " f0:ident j:num : command => liftTermElabM do
+  deriveSameMutualMember (← realizeGlobalConstNoOverloadWithInfo f0) j.getNat
+
+elab "derive_same_mutual_finish " f0:ident : command => liftTermElabM do
+  deriveSameMutualFinish (← realizeGlobalConstNoOverloadWithInfo f0)
+
+elab "derive_same_for " mod:ident fs:(ppSpace ident)* : command => liftTermElabM do
+  let nms ← fs.mapM fun f => realizeGlobalConstNoOverloadWithInfo f
+  deriveSameFor mod.getId nms
 
 end Leap.Host.SameCores
