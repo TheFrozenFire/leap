@@ -5719,7 +5719,6 @@ private theorem installed_fields_length_eq {P : Pred} {b : BlockDecl} {syn : Blo
     rw [← bev.dims_ctor]; exact bev.dims_aux_nf a c
   exact h1.trans h2.symm
 
-set_option maxHeartbeats 400000 in
 -- Elaborating the combined `PartialRepl` and `SpecOrigin` unpacking over `BlockLayoutPos` projections.
 /-- Unpacked version of `specOrigin_init` avoiding dependent casts across `inst.sig_eq`. -/
 private theorem specOrigin_init_unpacked
@@ -6032,7 +6031,6 @@ private theorem replaceBodyAt_peelPis_bwd {Hd Pl : Type} {containers primary pri
   | _, _, .proj _ _ _, _, _, _, _ + 1, _, hpeel | _, _, .natLit _, _, _, _, _ + 1, _, hpeel
   | _, _, .strLit _, _, _, _, _ + 1, _, hpeel => by simp [DExpr.peelPis] at hpeel
 
-set_option maxHeartbeats 400000 in
 -- Elaborating the combined `PartialRepl` and `SpecOrigin` return-type unpacking over `BlockLayoutPos`.
 private theorem specOrigin_init_ret_unpacked
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}

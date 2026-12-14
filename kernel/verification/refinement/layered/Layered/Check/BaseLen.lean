@@ -97,7 +97,6 @@ private theorem pack_and_push_loop_base_len' {s : scope_backend.Storage} {mt : s
       Result.ok s') : s'.base_len = s.base_len :=
   pack_and_push_loop_base_len _ s s' i rfl h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem push_binary_inline_base_len {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
@@ -107,7 +106,6 @@ private theorem push_binary_inline_base_len {s : scope_backend.Storage} {kind : 
   wind_using h [record_free_bound_base_len]
   all_goals base_len_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem try_push_inline_base_len {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
@@ -116,7 +114,6 @@ private theorem try_push_inline_base_len {s : scope_backend.Storage} {node : exp
   wind_using h [record_free_bound_base_len, push_binary_inline_base_len]
   all_goals base_len_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem pack_and_push_base_len {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
@@ -132,7 +129,6 @@ private theorem push_node_slow_base_len {s : scope_backend.Storage} {node : expr
   wind_using h [pack_and_push_base_len]
   all_goals first | exact pack_and_push_base_len h | base_len_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining base lengths
 private theorem storage_node_base_len {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
@@ -186,7 +182,6 @@ private theorem binary_candidates_base_len' {s : scope_backend.Storage} {kind : 
       ph nd hi = Result.ok out) : (foundStore s out).base_len = s.base_len :=
   binary_candidates_base_len s kind binder tw a b len hash tag ib ph nd hi iter out h
 
-set_option maxHeartbeats 4000000 in
 -- The bound interner unfolds the packed hint and append paths.
 private theorem intern_bound_loop0_base_len (s : scope_backend.Storage) (i : U32) (hash : U64)
     (tag : U32) :
@@ -197,7 +192,6 @@ private theorem intern_bound_loop0_base_len (s : scope_backend.Storage) (i : U32
   wind_using h [push_node_slow_base_len, bound_candidates_base_len']
   all_goals first | exact ih _ _ h | base_len_close h
 
-set_option maxHeartbeats 4000000 in
 -- The binary interner unfolds both packed and inline node writes.
 private theorem intern_binary_loop0_base_len (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :
@@ -261,7 +255,6 @@ private theorem save_subst_base_len {s s' : scope_backend.Storage} {e v d r : U3
   wind_using run []
   all_goals base_len_close run
 
-set_option maxHeartbeats 4000000 in
 -- The scope traversal unfolds every node shape and its recursive returns.
 private theorem scope_shift_base_len (amount : U32) :
     ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
@@ -279,7 +272,6 @@ private theorem scope_shift_base_len' {s : scope_backend.Storage} {e cutoff amou
     out.2.base_len = s.base_len :=
   scope_shift_base_len amount s e cutoff out h
 
-set_option maxHeartbeats 4000000 in
 -- Block substitution unfolds each node shape and its memo updates.
 private theorem scope_block_base_len :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
@@ -291,7 +283,6 @@ private theorem scope_block_base_len :
   all_goals steps_with (ih _ _ _ _)
   all_goals base_len_close h
 
-set_option maxHeartbeats 4000000 in
 -- Single substitution unfolds each node shape and its memo updates.
 private theorem scope_subst_base_len (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),

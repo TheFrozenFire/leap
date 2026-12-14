@@ -15,6 +15,122 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel
 
+private theorem setInput_frames_subset {s : Journal} {iid i : InputId} {ij0 ij1 ij' : InputJournal} {fr : FrameState}
+    (h0 : s.inputs iid = some ij0) (h : (s.setInput iid ij1).inputs i = some ij') (hfr : fr ∈ ij'.frames)
+    (hsub : ∀ f ∈ ij1.frames, f ∈ ij0.frames) :
+    ∃ ij, s.inputs i = some ij ∧ fr ∈ ij.frames := by
+  simp only [Journal.setInput] at h
+  by_cases heq : i = iid
+  · subst heq; rw [ite_eq_left rfl] at h; cases Option.some.inj h; exact ⟨ij0, h0, hsub _ hfr⟩
+  · rw [ite_eq_right heq] at h; exact ⟨ij', h, hfr⟩
+
+private theorem eraseDropped_inputs_some {s : Journal} {dropped : List InputId} {i : InputId} {ij : InputJournal}
+    (h : (eraseDropped s dropped).inputs i = some ij) : s.inputs i = some ij := by
+  simp only [eraseDropped] at h
+  by_cases hmem : i ∈ dropped
+  · rw [ite_eq_left hmem] at h; cases h
+  · rw [ite_eq_right hmem] at h; exact h
+
+private theorem advanceAt_frames {s : Journal} {idx : Nat} {ev : CallEvent} {i : InputId} {ij' : InputJournal}
+    {fr : FrameState}
+    (h : (advanceAt s idx ev).1.inputs i = some ij') (hfr : fr ∈ ij'.frames) :
+    (∃ ij, s.inputs i = some ij ∧ fr ∈ ij.frames) ∨
+      (match ev with
+        | ⟨.checkpoint j, _, .Ok tid, post, _⟩ => j = i ∧ fr.tokenId = tid ∧ (post.inputs i).isSome
+        | _ => False) := by
+  rcases ev with ⟨call, pre, ret, post, obs⟩
+  unfold advanceAt at h
+  cases call with
+  | newInput _ =>
+    dsimp only at h
+    cases hp : post.inputs ret <;> rw [hp] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · simp only [Journal.setInput] at h
+      by_cases heq : i = ret
+      · subst heq; rw [ite_eq_left rfl] at h; cases Option.some.inj h; simp at hfr
+      · rw [ite_eq_right heq] at h; exact .inl ⟨ij', h, hfr⟩
+  | strName iid _ _ | numName iid _ _ | level iid _ | node iid _
+  | inspect iid _ | viewOp iid _ | releaseMem iid | takeRelease iid =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · cases hp : post.inputs iid <;> rw [hp] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · dsimp only at h; exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+  | declare iid decl =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · cases hpre : pre.inputs iid <;> rw [hpre] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · cases hp : post.inputs iid <;> rw [hp] at h
+        · exact .inl ⟨ij', h, hfr⟩
+        · cases ret with
+          | Err _ => dsimp only at h; exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+          | Ok _ =>
+            dsimp only at h
+            split at h <;> exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+  | flush iid =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · cases hp : post.inputs iid <;> rw [hp] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · cases ret <;> (dsimp only at h; exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf))
+  | checkpoint iid =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · cases hp : post.inputs iid <;> rw [hp] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · cases ret with
+        | Err _ =>
+          dsimp only at h
+          split at h <;> exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+        | Ok tid =>
+          dsimp only at h
+          cases ho : post.tokenOwnerIds tid <;> rw [ho] at h
+          · exact .inl ⟨ij', h, hfr⟩
+          · simp only [Journal.setInput] at h
+            by_cases heq : i = iid
+            · subst heq; rw [ite_eq_left rfl] at h; cases Option.some.inj h
+              rcases List.mem_cons.mp hfr with rfl | hmem
+              · exact .inr ⟨rfl, rfl, by simp [hp]⟩
+              · exact .inl ⟨_, hs, hmem⟩
+            · rw [ite_eq_right heq] at h; exact .inl ⟨ij', h, hfr⟩
+  | commitCp iid tid | rollbackCp iid tid =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · rename_i ij
+      cases hp : post.inputs iid <;> rw [hp] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · cases ret with
+        | Err _ => dsimp only at h; exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+        | Ok _ =>
+          dsimp only at h
+          cases hfr0 : ij.frames with
+          | nil => rw [hfr0] at h; exact .inl ⟨ij', h, hfr⟩
+          | cons top rest =>
+            rw [hfr0] at h
+            dsimp only at h
+            split at h
+            · exact .inl (setInput_frames_subset hs h hfr fun f hf => by rw [hfr0]; exact List.mem_cons_of_mem _ hf)
+            · exact .inl ⟨ij', h, hfr⟩
+  | whnfUnder iid _ _ _ | inferUnder iid _ _ _ | defEqUnder iid _ _ _ _ =>
+    dsimp only at h
+    cases hs : s.inputs iid <;> rw [hs] at h
+    · exact .inl ⟨ij', h, hfr⟩
+    · cases hpre : pre.inputs iid <;> rw [hpre] at h
+      · exact .inl ⟨ij', h, hfr⟩
+      · cases hp : post.inputs iid <;> rw [hp] at h
+        · exact .inl ⟨ij', h, hfr⟩
+        · cases ret with
+          | Ok _ => dsimp only at h; exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+          | Err _ =>
+            dsimp only at h
+            split at h <;> exact .inl (setInput_frames_subset hs h hfr fun _ hf => hf)
+
 /-- A frame on an input's stack after M1's `advance` was on its stack before, or is the frame a successful
 `checkpoint` of that input pushed, with the returned token. -/
 theorem advance_frames {s : Journal} {ev : CallEvent} {i : InputId} {ij' : InputJournal} {fr : FrameState}
@@ -23,13 +139,11 @@ theorem advance_frames {s : Journal} {ev : CallEvent} {i : InputId} {ij' : Input
       (match ev with
         | ⟨.checkpoint j, _, .Ok tid, post, _⟩ => j = i ∧ fr.tokenId = tid ∧ (post.inputs i).isSome
         | _ => False) := by
-  rcases ev with ⟨call, pre, ret, post, obs⟩
-  unfold advance advanceAt at h
-  cases call <;> simp only at h <;> (repeat' split at h) <;>
-    simp_all [Journal.setInput, eraseDropped] <;> (repeat' split at h) <;> simp_all [Journal.setInput, eraseDropped]
-  all_goals (try subst h)
-  all_goals (try simp_all)
-  all_goals (rcases hfr with rfl | hfr <;> simp_all)
+  rcases advanceAt_frames h hfr with ⟨ij, hij, hmem⟩ | hnew
+  · exact .inl ⟨ij, eraseDropped_inputs_some hij, hmem⟩
+  · cases ev with | mk call pre ret post obs =>
+    cases call <;> try exact .inr hnew
+    cases ret <;> exact .inr hnew
 
 /-- M1's `advance` emits no saved-frame observation; those come from `current`. -/
 theorem advance_no_savedFrame {s : Journal} {ev : CallEvent} {o : Obs} (h : o ∈ (advance s ev).2)

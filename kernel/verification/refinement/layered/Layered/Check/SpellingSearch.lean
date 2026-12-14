@@ -46,7 +46,6 @@ private theorem searchHit {T : Type _} {cmp : T → T → Result Ordering}
 termination_by size
 decreasing_by omega
 
-set_option maxHeartbeats 6000000 in
 -- the search is evaluated over the whole sorted table of 25 spellings
 theorem spelling_search_indexed (i : Fin 25) :
     StdModel.binarySearchAux (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp

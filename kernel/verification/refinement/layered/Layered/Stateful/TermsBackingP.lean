@@ -1673,7 +1673,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_boun
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0_loop0
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Storage.node` across its hint, inline, and slow push branches.
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.node
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.construct
@@ -1682,7 +1681,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.close
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.single
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.many
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Storage.rewind` across its seven arena truncations and hint cleanup branches.
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.scope_adapter.close
@@ -1693,7 +1691,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.constant
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.app
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.apps_loop
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.apps
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Terms.abstract_range.go` across all expression node constructors.
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.abstract_range.go
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.abstract_range
@@ -1703,7 +1700,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.subst
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.subst_many
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels_loop
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Terms.instantiate_levels.go` across all expression node constructors.
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.go
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels

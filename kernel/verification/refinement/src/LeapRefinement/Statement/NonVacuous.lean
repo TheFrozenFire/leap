@@ -11993,7 +11993,6 @@ private theorem extendAtom_quiet_of_split {p : Nat} (atom : AtomicExecution p) (
       (extendAtom atom n0 events).event (hlen + 2 * i + 1) = some ⟨lane, [], siteAction (q[i]'hi)⟩ := by
   subst heq hpos; rw [← List.append_assoc]; exact extendAtom_quietEvents atom n0 pre post lane q
 
-set_option maxHeartbeats 800000 in
 -- Assembling the concrete worker-pool trace and its replay invariants exceeds the default budget.
 /-- Master 2-lane concurrent replay for a 1-job, 1-thread `flush` on `input 0`.
 Replays caller `enterABI` → `qPre` → 9 dispatch/spawn sites (`lane₀`), pauses the caller,

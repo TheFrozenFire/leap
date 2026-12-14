@@ -80,7 +80,6 @@ theorem mutual_insert_reach (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (
         (by rw [hframe])
       exact ih _ _ _ h (fun p hp => hk p (by rw [he]; exact .tail _ hp)) _ k h1
 
-set_option maxHeartbeats 1000000 in
 -- Unwinding a pass of the check loop takes more than the default budget: the extracted body has many nested binds.
 /-- The check loop keeps the core when every remaining member is flagged and every member has a plain kind. -/
 theorem mutual_check_reach :

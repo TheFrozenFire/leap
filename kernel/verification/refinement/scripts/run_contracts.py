@@ -16,7 +16,7 @@ MODULE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*")
 
 def run_lean(script, variables=None):
     result = subprocess.run(
-        ["lake", "env", "lean", str(HERE / script)], cwd=HERE.parent, text=True,
+        ["lake", "env", "lean", "-DmaxHeartbeats=20000", str(HERE / script)], cwd=HERE.parent, text=True,
         stdout=subprocess.PIPE, env={**os.environ, **(variables or {})},
     )
     if result.returncode:

@@ -156,7 +156,6 @@ private def mkFrameAdm (getter : Name) : TermElabM (Expr × Expr) := do
     pure (pred, mkApp lift proof)
 
 -- Assemble admissibility from every component of the generated tuple.
-set_option maxHeartbeats 6000000 in
 -- one elaboration checks the admissibility of every component of the evaluator block
 run_cmd do
   liftTermElabM do
@@ -584,13 +583,9 @@ open Layered.Check
 
 
 
-/-- Elaborate a generated command with a heartbeat budget of `n` thousand. -/
-def elabVerdictWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
-  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
-
 /-- Prove the verdict-field frame of a non-mutual helper. A recursive
 helper uses its generated partial fixpoint induction. Each frame unwinds one
-extracted body, beyond the default heartbeat budget. -/
+extracted body. -/
 elab "derive_verdicts_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let frameType := mkIdent (declName ++ `VerdictsFrame)
@@ -600,7 +595,7 @@ elab "derive_verdicts_frame " fn:ident : command => do
     pure (PartialFixpoint.eqnInfoExt.find? env declName).isSome
   elabCommand (← `(command| helper_verdict_frame_type $fn))
   if recursive then
-    elabVerdictWithHeartbeats 1000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ theoremName.getId)):ident : $frameType := by
         unfold $frameType
         intro_fixed_verdict_frame $fn
@@ -611,7 +606,7 @@ elab "derive_verdicts_frame " fn:ident : command => do
         unwind call
         all_goals finish_loop_verdict_frame call loop ih))
   else
-    elabVerdictWithHeartbeats 1000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ theoremName.getId)):ident : $frameType := by
         unfold $frameType
         intros
@@ -756,7 +751,7 @@ private theorem under_keeps_verdicts {α β : Type}
 
 /- Read the flattened evaluator bodies from the same fixpoint metadata as
 the induction principle, keeping each recursive call opaque. Each step unwinds
-a whole component body, beyond the default heartbeat budget. -/
+a whole component body. -/
 -- the generated names extend the extracted closures' names, which repeat `closure`
 set_option linter.dupNamespace false in
 run_cmd do
@@ -770,7 +765,7 @@ run_cmd do
     let eqBody := mkIdent (component ++ `eq_body)
     let frame := mkIdent (component ++ `verdicts_frame)
     let step := mkIdent (component ++ `verdicts_step)
-    elabVerdictWithHeartbeats 15000000 (← `(command|
+    elabCommand (← `(command|
       theorem $(mkIdent (`_root_ ++ step.getId)):ident {fs : Proof.Core.Functions} (frames : CoreVerdictFrames fs) :
           $frame (Proof.Core.body fs) := by
         unfold $frame
@@ -791,7 +786,6 @@ elab "assemble_verdict_frames " frames:ident : tactic => do
 
 
 -- The induction hypothesis and conclusion are both the full component tuple.
-set_option maxHeartbeats 8000000 in
 -- the induction carries the full component tuple through every component's step
 private theorem evaluator_keeps_verdicts : CoreVerdictFrames Proof.Core.functions := by
   apply Proof.Core.induct CoreVerdictFrames CoreVerdictFrames.admissible
@@ -930,7 +924,7 @@ elab "derive_checker_verdict_frame " fn:ident : command => do
     return info.declNames.size == 1
   elabCommand (← `(command| helper_verdict_frame_type $fn))
   if fixed then
-    elabVerdictWithHeartbeats 1500000 (← `(command|
+    elabCommand (← `(command|
       theorem $thm:ident : $frame := by
         unfold $frame
         intro_fixed_verdict_frame $fn
@@ -942,7 +936,7 @@ elab "derive_checker_verdict_frame " fn:ident : command => do
         all_goals finish_loop_verdict_frame call loop ih
         all_goals repeat' first | trivial | constructor | intro))
   else
-    elabVerdictWithHeartbeats 1500000 (← `(command|
+    elabCommand (← `(command|
       theorem $thm:ident : $frame := by
         unfold $frame
         intros
