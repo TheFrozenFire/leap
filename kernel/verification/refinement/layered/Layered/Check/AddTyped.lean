@@ -286,24 +286,6 @@ theorem ordered_ctors_mem {inds : Slice inductive.Ind} {ctors ctorsO : alloc.vec
     (h : inductive.ordered_ctors inds ctors = Result.ok (.Ok ctorsO)) : ∀ c ∈ ctorsO.val, c ∈ ctors.val :=
   fun _ hc => (ordered_ctors_ok h).1.subset hc
 
-/-- The member link `ordered_ctors`' acceptance gives (`inductive.rs:669-677`): when the block's names are
-distinct, each constructor's name is among the types' constructor names and those are as many as the
-constructors, every constructor name a type lists is some constructor's name. -/
-theorem ordered_ctors_member_link {inds : List inductive.Ind} {ctors : List inductive.Ctor}
-    (hnd : (blockNames inds ctors ([])).Nodup) (hmem : ∀ c ∈ ctors, c.d.name ∈ inds.flatMap (·.ctors.val))
-    (hlen : (inds.flatMap (·.ctors.val)).length = ctors.length) :
-    ∀ x ∈ inds, ∀ n ∈ x.ctors.val, ∃ c ∈ ctors, c.d.name = n := by
-  have hnd' : (ctors.map (·.d.name)).Nodup := by
-    unfold blockNames at hnd
-    exact (List.nodup_append.mp (List.nodup_append.mp hnd).1).2.1
-  have hsub : ctors.map (·.d.name) ⊆ inds.flatMap (·.ctors.val) := by
-    intro n hn
-    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
-    exact hmem c hc
-  have hperm := (hnd'.subperm hsub).perm_of_length_le (by rw [List.length_map, hlen])
-  intro x hx n hn
-  exact List.mem_map.mp (hperm.symm.subset (List.mem_flatMap.mpr ⟨x, hx, hn⟩))
-
 /-- `inductive::add_typed`'s constructor loop (`inductive.rs:703-713`) stops early only on an error. -/
 theorem add_typed_ctors_err (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32)
     (inds : alloc.vec.Vec inductive.Ind) (iter1 : alloc.vec.into_iter.IntoIter declaration.Inductive) (i1 : U32)
