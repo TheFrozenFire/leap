@@ -538,8 +538,9 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
     simp only [core.option.Option.ok_or, bind_ok, alloc.string.String.as_str, encoded] at call
     obtain ⟨elim, kelim, call⟩ := bind_eq_ok call
     have eflags : elim = decide (kind = toStr "lift" ∨ kind = toStr "ind") := by
+      clear call
       by_cases lift : kind = toStr "lift" <;> by_cases ind : kind = toStr "ind" <;>
-        simp_all
+        simp [lift, ind] at kelim ⊢ <;> exact kelim
     subst elim
     obtain ⟨stage, choice, call⟩ := bind_eq_ok call
     have picked : (∃ e mk, stage = .inl (e, mk) ∧
