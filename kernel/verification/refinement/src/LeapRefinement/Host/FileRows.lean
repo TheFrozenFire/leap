@@ -285,7 +285,7 @@ theorem fileOpen_ok_fresh {fs fs' : FileState} {p : std.path.PathBuf} {o : std.f
         exact .inr ⟨hsel.2.1, by rw [hsel.1]; exact hP _ _ hi⟩
       · exact .inl ⟨hsel.2.2.1, hsel.2.1⟩
   have lt : inode < (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
-    rcases key with ⟨rfl, rfl⟩ | ⟨rfl, h⟩ <;> simp <;> omega
+    rcases key with ⟨rfl, rfl⟩ | ⟨rfl, h⟩ <;> simp; exact h
   have le : fs.nextInode ≤ (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
     split <;> omega
   refine ⟨fun i hi => ?_, fun j hj => ?_, hB, fun q i e => ?_, fun j fh e => ?_, fun b h pending e => ?_⟩

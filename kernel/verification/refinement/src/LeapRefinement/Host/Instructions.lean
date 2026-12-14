@@ -107,7 +107,7 @@ def Arg : Site → Type
   | .cacheCapacity => std.collections.hash.map.HashMap Std.U128 Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global
   | .storeSize => nbe.Store
   | .decodedBytes k => Slice k.Elem
-  | .onceLockNew k l => Unit
+  | .onceLockNew _ _ => Unit
   | .onceLockGetOrInit k l => std.sync.once_lock.OnceLock (l.Value k) × l.Closure k
   | .onceLockGetMut k => std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)
   | .onceLockGetMutBack k => (Option (OnceLockLevel.super.Value k) → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) × Option (OnceLockLevel.super.Value k)

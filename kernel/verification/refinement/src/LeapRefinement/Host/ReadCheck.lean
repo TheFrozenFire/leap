@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 public meta import Lean
+public meta import Lean.Elab.PreDefinition.PartialFixpoint.Eqns
 
 /-!
 # One read per site occurrence
@@ -103,7 +104,7 @@ partial def enter (hyps : FVarIdSet) (e : Expr) (hyp : Bool) : MetaM (FVarIdSet 
 /-- An equation `of_eq` may rewrite with. A conditional's equation takes the hypothesis of the branch it sits in: a
 proof built from anything else (a stand-in's equation) could carry an equation between source terms into the
 rewrite. -/
-def checkEquation (ownEqn : Option Name) (hyps : FVarIdSet) (h : Expr) : MetaM Unit := do
+def checkEquation (getOwnEqn : MetaM (Option Name)) (hyps : FVarIdSet) (h : Expr) : MetaM Unit := do
   let h := h.headBeta
   let some c := h.getAppFn.constName? | throwError "of_eq with a non-constant equation {h}"
   for (cond, hyp) in [(``if_pos, `hc), (``if_neg, `hnc), (``dif_pos, `hc), (``dif_neg, `hnc)] do
@@ -117,9 +118,10 @@ def checkEquation (ownEqn : Option Name) (hyps : FVarIdSet) (h : Expr) : MetaM U
     | .fvar x => if hyps.contains x then return
     | _ => pure ()
     throwError "of_eq with {c} at a hypothesis that is not the branch's: {h}"
-  if [``Leap.Host.Occurrence.eqRec_const, ``Leap.Host.Occurrence.eqRec_const_apply].contains c || ownEqn == some c then
+  if [``Leap.Host.Occurrence.eqRec_const, ``Leap.Host.Occurrence.eqRec_const_apply].contains c then
     return
   if c == ``Eq.symm && h.appArg!.headBeta.isAppOf ``Aeneas.Std.bind_ok then return
+  if (← getOwnEqn) == some c then return
   throwError "of_eq with the equation {c}, which is not a conditional's, `bind_ok`'s or the source's unfolding"
 
 /-- A case split a recovery may take: the `casesOn` of an inductive type with no indices that is never a
@@ -136,7 +138,7 @@ def checkCaseSplit (c : Name) : MetaM InductiveVal := do
 mutual
 
 /-- Walk a term where a `BodyImplementation` or `MBodyImpl` (possibly under binders) is expected. -/
-partial def walk (inst : Name) (ownEqn : Option Name) (hyps : FVarIdSet) (e : Expr) : MetaM Unit := do
+partial def walk (inst : Name) (getOwnEqn : MetaM (Option Name)) (hyps : FVarIdSet) (e : Expr) : MetaM Unit := do
   let (hyps, e) ← enter hyps e false
   let some c := e.getAppFn.constName? | throwError "expected a host combinator, got {e}"
   if (ruleNs inst).isPrefixOf c then
@@ -149,31 +151,31 @@ partial def walk (inst : Name) (ownEqn : Option Name) (hyps : FVarIdSet) (e : Ex
     let _ ← argNamed e (if c == ``MBodyImpl.call then `arg else `original)
     return
   if c == ``BodyImplementation.bind || c == ``MBodyImpl.bind then
-    walk inst ownEqn hyps (← argNamed e `f)
-    walk inst ownEqn hyps (← argNamed e `g)
+    walk inst getOwnEqn hyps (← argNamed e `f)
+    walk inst getOwnEqn hyps (← argNamed e `g)
   else if c == ``BodyImplementation.of_eq then
-    checkEquation ownEqn hyps (← argNamed e `h)
-    walk inst ownEqn hyps (← argNamed e `b)
+    checkEquation getOwnEqn hyps (← argNamed e `h)
+    walk inst getOwnEqn hyps (← argNamed e `b)
   else if c == ``MBodyImpl.of_eq then
-    checkEquation ownEqn hyps (← argNamed e `h)
-    walk inst ownEqn hyps (← argNamed e `m)
+    checkEquation getOwnEqn hyps (← argNamed e `h)
+    walk inst getOwnEqn hyps (← argNamed e `m)
   else if c == ``BodyImplementation.dite || c == ``MBodyImpl.dite then
     for branch in [← argNamed e `t, ← argNamed e `e] do
       let (inner, body) ← enter hyps branch true
-      walk inst ownEqn inner body
+      walk inst getOwnEqn inner body
   else if c == ``BodyImplementation.fix then
-    walk inst ownEqn hyps (← argNamed e `member)
+    walk inst getOwnEqn hyps (← argNamed e `member)
   else if c == ``MBodyImpl.ofBody then
-    walk inst ownEqn hyps (← argNamed e `b)
+    walk inst getOwnEqn hyps (← argNamed e `b)
   else if c == ``BodyImplementation.mk || c == ``MBodyImpl.mk then
-    walkProof inst ownEqn hyps (← argNamed e `body) (← argNamed e `recovers)
+    walkProof inst getOwnEqn hyps (← argNamed e `body) (← argNamed e `recovers)
   else
     throwError "{c} is not a host combinator, in {e}"
 
 /-- Walk the recovery field of a structure instance against its body: another core's recovery, or a case split whose
 cases are the recoveries of walked trees, on the same discriminant as the body's own case split. The body is part of
 the core, so the discriminant passes the core's refusal gate. -/
-partial def walkProof (inst : Name) (ownEqn : Option Name) (hyps : FVarIdSet) (body p : Expr) : MetaM Unit := do
+partial def walkProof (inst : Name) (getOwnEqn : MetaM (Option Name)) (hyps : FVarIdSet) (body p : Expr) : MetaM Unit := do
   let (hyps, p) ← enter hyps p false
   let some c := p.getAppFn.constName? | throwError "expected a recovery, got {p}"
   if ← isRecovery inst c then return
@@ -189,20 +191,27 @@ partial def walkProof (inst : Name) (ownEqn : Option Name) (hyps : FVarIdSet) (b
       let (inner, m) ← enter hyps m false
       unless m.isAppOf ``BodyImplementation.recovers || m.isAppOf ``MBodyImpl.recovers do
         throwError "a case of {c} is not a combinator tree's recovery: {m}"
-      walk inst ownEqn inner (← argNamed m `self)
+      walk inst getOwnEqn inner (← argNamed m `self)
     return
   throwError "the recovery {p} is neither another core's recovery nor a casesOn of combinator trees"
 
 end
 
 /-- The unfolding equation of the source function a recovery's statement names. -/
-def ownEquation (type : Expr) : MetaM (Option Name) :=
-  forallTelescope type fun _ stmt => do
-    let original ← if stmt.isAppOf ``Leap.Host.Recovers then argNamed stmt `original
-      else if stmt.isAppOf ``Leap.Host.Occurrence.MBodyRecovers then argNamed stmt `original
-      else throwError "a recovery states {stmt}"
-    let some f := original.headBeta.getAppFn.constName? | return none
-    try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
+def stripForalls : Expr → Expr
+  | .forallE _ _ b _ => stripForalls b
+  | e => e
+
+def ownEquation (type : Expr) : MetaM (Option Name) := do
+  let stmt := stripForalls type
+  let original ← if stmt.isAppOf ``Leap.Host.Recovers then argNamed stmt `original
+    else if stmt.isAppOf ``Leap.Host.Occurrence.MBodyRecovers then argNamed stmt `original
+    else throwError "a recovery states {stmt}"
+  let some f := original.headBeta.getAppFn.constName? | return none
+  let env ← getEnv
+  if PartialFixpoint.eqnInfoExt.contains env f && env.contains (f ++ `eq_def) then
+    return some (f ++ `eq_def)
+  try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
 
 /-- The members of a mutual block's recovery family: recoveries of local members, indexed by nested `Fin.cases`. -/
 partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
@@ -215,9 +224,8 @@ partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
   else if e.isAppOf ``Fin.elim0 then return
   else if let .const c [] := e then
     if (← isRecovery inst c) && c.getPrefix.getString! == "members" then return
-    unless ← isRecovery inst c do
-      throwError "a mutual recovery family member {e} is no recovery of {inst}"
-    return
+    unless (← isRecovery inst c) && c.getPrefix.getString! == "member" do
+      throwError "{c} is not a member's recovery"
   else
     let some c := e.getAppFn.constName? | throwError "expected a member's recovery, got {e}"
     unless (← isRecovery inst c) && (c.getPrefix.getString! == "member") do throwError "{c} is not a member's recovery"
@@ -290,9 +298,14 @@ def checkRecovery (inst n : Name) : MetaM Unit := do
   if n.getPrefix.getString! == "members" then
     checkFamily inst v
     return
-  let ownEqn ← ownEquation t.type
   if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
-    walk inst ownEqn {} (← argNamed v `self)
+    let cache ← IO.mkRef (none : Option (Option Name))
+    let getOwnEqn : MetaM (Option Name) := do
+      if let some res := ← cache.get then return res
+      let res ← ownEquation t.type
+      cache.set (some res)
+      return res
+    walk inst getOwnEqn {} (← argNamed v `self)
   else if v.isAppOf ``Body.mutual_recovers then
     checkFamily inst (← argNamed v `hrec)
   else
@@ -507,7 +520,7 @@ elab "check_site_heads " inst:ident &"except" "[" confined:ident,* "]" : command
 /-- Walk an elaborated combinator tree of the host instance `I` (the controls). -/
 elab "check_host_tree " inst:ident t:term : command => liftTermElabM do
   let e ← instantiateMVars (← Term.elabTermAndSynthesize t none)
-  walk inst.getId none {} e
+  walk inst.getId (pure none) {} e
   logInfo m!"a combinator tree"
 
 /-- Check an elaborated core term's confinement (the controls). -/
