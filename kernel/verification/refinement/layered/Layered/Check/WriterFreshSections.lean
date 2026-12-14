@@ -3050,7 +3050,7 @@ private theorem written_prefix_sections (views : Nat → Nat → List U8) (paylo
   intro j hj
   rw [invariant count le_rfl j, ite_eq_left hj]
 
-theorem written_first_eight_sections
+private theorem written_first_eight_sections
     {v₁ v₂ v₃ v₄ v₅ v₆ v₇ v₈ : Nat → List U8}
     {p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : List U8}
     (write₁ : v₁ 0 = List.nil ++ p₀)
