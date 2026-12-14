@@ -217,7 +217,6 @@ private theorem primitive_universes {t t₀ t₁ : term.Terms} {u v first : U32}
     {count : Usize} {kind : Str}
     (storeOK : StoreOK t.u.levels t.scope) (wf : LevelArenaWF t.u.levels) (inst : InstOK t)
     (cnt : count = if kind = toStr "lift" then 2#usize else 1#usize)
-    (_len : ps.val.length = (if kind = toStr "lift" then 2 else 1))
     (idx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) ps 0#usize = .ok first)
     (got : t.level (.Param first) = .ok (u, t₀))
     (rest : (if count = 2#usize then do
@@ -939,7 +938,7 @@ private theorem quotient_declare_primitive_tail
   obtain ⟨⟨u, t₀⟩, levelP, prim⟩ := bind_eq_ok prim
   obtain ⟨⟨t₁, v⟩, rest, prim⟩ := bind_eq_ok prim
   obtain ⟨scope₁, store₁, wf₁, inst₁, levels₁, levelU, levelV⟩ :=
-    primitive_universes hok hlw hinst arity len readP levelP rest
+    primitive_universes hok hlw hinst arity readP levelP rest
   obtain ⟨_, _, prim⟩ := bind_eq_ok prim
   obtain ⟨familyGate, familyRun, prim⟩ := bind_eq_ok prim
   cases familyGate with
