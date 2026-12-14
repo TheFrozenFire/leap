@@ -893,7 +893,7 @@ theorem u32_sub_one_val {x y : U32}
   rw [← Result.ok_injective h]
   exact Leap.Refinement.Models.uscalar_wrapping_sub_val x 1#u32 hx
 
-private theorem quote_fail_str_post {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
+theorem quote_fail_str_post {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {msg : Str} {f : nbe.Fail} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (h : nbe.Engine.fail_str en msg = Result.ok (f, en')) :
     ReadbackPostIn A rows G Δ en en' G ∧ FailureAt G Δ en' f := by

@@ -525,7 +525,7 @@ theorem PendingDone.mono {W : World} {T T' : LocalTable} {Δ : Ctx} {R R' : Rd} 
   obtain ⟨h1, h2⟩ := hd _ hs
   exact ⟨h1.mono_locals he, h2.imp (fun h3 => h3.mono_locals he) (fun h3 => h3.mono_locals he)⟩
 
-private theorem packedKind_ne_false_ov {k k' : scope_backend.PackedKind}
+theorem packedKind_ne_false_ov {k k' : scope_backend.PackedKind}
     (h : core.cmp.PartialEq.ne.trait_default scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind
       k k' = ok false) : k = k' := by
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
@@ -544,13 +544,6 @@ private theorem packed_lam_node {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Eng
     (hp : nbe.View.impl.packed vw e = ok p) (hk : p.kind = .Lam) : W.node e = some (.Lam p.a p.b) := by
   obtain ⟨nd, hW, -, -, -, -, -, hL, -⟩ := hinv.world.packed vw e p hvw hp
   rw [hL hk] at hW; exact hW
-
-/-- A packed `Pi` read through the engine's view is a `Pi` node of the world. -/
-private theorem packed_pi_node {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View}
-    {e : U32} {p : scope_backend.PackedNode} (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
-    (hp : nbe.View.impl.packed vw e = ok p) (hk : p.kind = .Pi) : W.node e = some (.Pi p.a p.b) := by
-  obtain ⟨nd, hW, -, -, -, -, -, -, hP, -⟩ := hinv.world.packed vw e p hvw hp
-  rw [hP hk] at hW; exact hW
 
 /-- The deferred domain checks and the final type check of `check_value` (`nbe.rs:5634-5642`). -/
 private theorem check_value_pending_loop {W : World}
@@ -1142,7 +1135,7 @@ theorem ScopedEvidence.of_oreplay {W : World} {G : Ghost} {o : LocalOrigin} {Δ 
     ScopedEvidence W G o Δ.scope f :=
   ⟨_, hsc, fun Δ' hcur hp hs hu hpa hal => h Δ' ⟨hcur, hp, hs, hu, hpa, hal⟩⟩
 
-private theorem foldr_take_last {α β : Type} (f : α → β → β) (b : β) (us : List α)
+theorem foldr_take_last {α β : Type} (f : α → β → β) (b : β) (us : List α)
     (h : 0 < us.length) :
     (us.take (us.length - 1)).foldr f (f (us[us.length - 1]'(by omega)) b) = us.foldr f b := by
   have hne : us ≠ [] := List.ne_nil_of_length_pos h
@@ -1231,27 +1224,27 @@ private theorem tele_fold0_spec {W : World} : TeleFoldSpec W nbe.Engine.check_te
   intro loop ih iter self l out h G Δ us U hinv hi0 hfor hl
   exact tele_fold_body ih hinv hi0 hfor hl h
 
-private theorem scopedEvidence_mono_origin' {W : World} {G : Ghost} {o₁ o₂ : LocalOrigin} {sc : Nat}
+theorem scopedEvidence_mono_origin' {W : World} {G : Ghost} {o₁ o₂ : LocalOrigin} {sc : Nat}
     {f : Form} (href : o₁.Refines o₂) (h : ScopedEvidence W G o₁ sc f) :
     ScopedEvidence W G o₂ sc f := by
   obtain ⟨info, hsc, hd⟩ := h
   exact ⟨info, hsc, fun Δ' hcur hp hsc' hu hpa hΔ' => hd Δ' hcur hp hsc' hu hpa (href Δ' hΔ')⟩
 
-private theorem evidence_mono_origin' {W : World} {T : LocalTable} {o₁ o₂ : LocalOrigin} {f : Form}
+theorem evidence_mono_origin' {W : World} {T : LocalTable} {o₁ o₂ : LocalOrigin} {f : Form}
     (href : o₁.Refines o₂) (h : Evidence W T o₁ f) : Evidence W T o₂ f :=
   fun Δ' hcur hΔ' => h Δ' hcur (href Δ' hΔ')
 
-private theorem refines_trans {a b c : LocalOrigin} (h1 : a.Refines b) (h2 : b.Refines c) :
+theorem refines_trans {a b c : LocalOrigin} (h1 : a.Refines b) (h2 : b.Refines c) :
     a.Refines c := fun Δ h => h1 Δ (h2 Δ h)
 
-private theorem packedKind_eq_false_ov {k k' : scope_backend.PackedKind}
+theorem packedKind_eq_false_ov {k k' : scope_backend.PackedKind}
     (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = ok false) : k ≠ k' := by
   unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at h
   have := Result.ok_injective h
   intro hk; subst hk
   cases k <;> exact absurd this (by decide)
 
-private theorem packedKind_ne_true_ov {k k' : scope_backend.PackedKind}
+theorem packedKind_ne_true_ov {k k' : scope_backend.PackedKind}
     (h : core.cmp.PartialEq.ne.trait_default scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind
       k k' = ok true) : k ≠ k' := by
   unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
@@ -1260,7 +1253,7 @@ private theorem packedKind_ne_true_ov {k k' : scope_backend.PackedKind}
   | true => simp at h
   | false => exact packedKind_eq_false_ov hc
 
-private theorem packed_meta_has_free_ov {p : scope_backend.PackedNode}
+theorem packed_meta_has_free_ov {p : scope_backend.PackedNode}
     {m : scope_backend.PackedMeta} {b : Bool} (hm : scope_backend.PackedNode.meta p = ok m)
     (hb : scope_backend.PackedMeta.has_free m = ok b) :
     scope_backend.PackedNode.has_free p = ok b := by
@@ -1268,7 +1261,7 @@ private theorem packed_meta_has_free_ov {p : scope_backend.PackedNode}
   cases Result.ok_injective hm
   exact hb
 
-private theorem packed_meta_polymorphic_ov {p : scope_backend.PackedNode}
+theorem packed_meta_polymorphic_ov {p : scope_backend.PackedNode}
     {m : scope_backend.PackedMeta} {b : Bool} (hm : scope_backend.PackedNode.meta p = ok m)
     (hb : scope_backend.PackedMeta.polymorphic m = ok b) :
     scope_backend.PackedNode.polymorphic p = ok b := by
@@ -1358,7 +1351,7 @@ private theorem tele_leaf {W : World}
       · exact (scopedEvidence_mono_origin' hoR hvalEv').mono hp2.ghost.locals hp2.ghost.scopes
       · exact evidence_mono_origin' (refines_trans hvalUs hoR) hwh
 
-private theorem evalOrigin_post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
+theorem evalOrigin_post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
     (hp : EnginePost W G Δ en en' G') (hrep : EnvRep (EngineRd en) env1 σ) :
     evalOrigin W Δ G'.handles env1 e = evalOrigin W Δ G.handles env1 e := by
@@ -1366,11 +1359,11 @@ private theorem evalOrigin_post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : 
   · rw [evalOrigin_has_free hf, evalOrigin_has_free hf]
   · rw [evalOrigin_no_free hf, evalOrigin_no_free hf, hp.ghost.envOrigin hrep]
 
-private theorem allows_refines_dep {o : LocalOrigin} {Δ : Ctx} (h : o.Allows Δ) :
+theorem allows_refines_dep {o : LocalOrigin} {Δ : Ctx} (h : o.Allows Δ) :
     o.Refines (.dependent Δ.context) := fun _ hΔ' => allows_of_context h hΔ'
 
 /-- The environment's origin refines the origin of any term evaluated in it. -/
-private theorem env_refines_evalOrigin {W : World} {Δ : Ctx} {H : Handles} {env1 : nbe.EnvId}
+theorem env_refines_evalOrigin {W : World} {Δ : Ctx} {H : Handles} {env1 : nbe.EnvId}
     {e : U32} (h : (H.env env1).Allows Δ) : (H.env env1).Refines (evalOrigin W Δ H env1 e) := by
   by_cases hf : HasFree W e
   · rw [evalOrigin_has_free hf]; exact allows_refines_dep h
@@ -1558,7 +1551,7 @@ private theorem tele_inner_loop {W : World}
                 (fun _ _ _ h' => h') Δ' hf)
               (Evidence.oreplay hwhB (fun _ h' => h') (fun _ _ _ h' => h') Δ' hf)
 
-private theorem scopedEvidence_to_anyScope' {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+theorem scopedEvidence_to_anyScope' {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {o : LocalOrigin} {σ : CEnv} {e : U32} {τ : CVal}
     (hinv : Inv W G Δ en) (hunsafe : Δ.unsafe_ = false) (hmono : TermMonomorphic W e)
     (h : ScopedEvidence W G o Δ.scope (.infer .full σ e τ)) :
