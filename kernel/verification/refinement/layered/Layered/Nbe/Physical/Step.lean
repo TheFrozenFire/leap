@@ -465,7 +465,7 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     · replace h := (evalWith_dite_pos (p := (s.3.bv = 4294967295#32)) hn).symm.trans h
       obtain ⟨⟨r0, self1⟩, q2, hcpT, h⟩ := bind_body_ok h
       have hp1 : EnginePost W G Δ en self1 G :=
-        charge_probe_specP (q := q) hinv hleg (bodyAt_of hcpT)
+        charge_probe_specP (q := q) hinv (bodyAt_of hcpT)
       have hq2 : AllReplies (LegalReply cl own) q2 := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hcpT; exact allReplies_suffix hleg
       dsimp only at h

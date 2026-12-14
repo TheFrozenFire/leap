@@ -4821,7 +4821,7 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
           obtain ⟨⟨rCh, e2⟩, qCh, hchB, hs⟩ := bind_body_ok hs
           have hqCh : AllReplies (LegalReply cl own) qCh := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hchB; exact allReplies_suffix hqSc
-          have hp2 : EnginePost W G Δ en e2 G := charge_probe_step_specP hinv hqSc (bodyAt_of hchB)
+          have hp2 : EnginePost W G Δ en e2 G := charge_probe_step_specP hinv (bodyAt_of hchB)
           cases rCh with
           | Err eCh =>
             obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
