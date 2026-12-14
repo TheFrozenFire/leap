@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Terms.Store
 public import LeapRefinement.Transfer.AgreePost
+public import LeapRefinement.Transfer.Twin.StorageNodeReplay
 public import LeapRefinement.Host.Twin.Bodies.L046_0
 public import LeapRefinement.Host.Twin.Recovers.L046_0
 meta import LeapRefinement.Transfer.Derive
@@ -45,16 +46,7 @@ derive_transfer_source Leap.Host.Transfer.env.Environment.get_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.get
   with "0.0" "0.1.0"
 
--- Reads `scope_backend.Storage.view_node` (`packed` and `extra`).
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.view_node_encode_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node
-  with "0.0.0" "0.1.0"
-
 -- Unpacks leaf nodes from the term store when computing deduplication keys.
-derive_transfer_source Leap.Host.Transfer.scope_backend.PackedNode.decode_view_encode_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i3403169984.LeapRefinement.Host.Twin.Bodies.L003_7
-  with "1.1.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.const_universe_args_from_packed_encode_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed
   with "0.1.0" "0.2.0"
@@ -1082,7 +1074,7 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
         exact (Result.ok_injective hstDeref).symm
       refine AgreePost.mbind
         (AgreePost.membed (AgreePost.of_agree (hstEq ▸
-          scope_backend.Storage.view_node_encode_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
+          scope_backend.Storage.view_node_flat_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
         fun nv _ => ?_
       refine AgreePost.mdite (fun _ => ?_) fun _ => ?_
       · refine AgreePost.mbind
