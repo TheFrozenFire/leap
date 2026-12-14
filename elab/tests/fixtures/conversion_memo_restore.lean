@@ -39,11 +39,11 @@ meta def heldUniverseMVars : MetaM Unit := do
   setNGen ngen
   let u' ← mkFreshLevelMVar
   guard (u' == u)
-  guard (← isDefEq held (mkSort levelZero))
-  guard ((← instantiateMVars held) == mkSort levelZero)
+  guard (← isDefEq held (mkSort .zero))
+  guard ((← instantiateMVars held) == mkSort .zero)
 
 meta def heldNativeTerms : MetaM Unit := do
-  let list (α : Expr) := mkApp (mkConst ``List [levelZero]) α
+  let list (α : Expr) := mkApp (mkConst ``List [.zero]) α
   let ngen ← getNGen
   let s ← saveState
   let α ← mkFreshTypeMVar
