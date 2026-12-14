@@ -2857,21 +2857,21 @@ set_option maxRecDepth 100000 in
 theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply c o) q →
-      EvalFnSpec W (fun x1 x2 x3 => atCursor (cc ⟨31, by decide⟩) q (x1, x2, x3)))
+      EvalFnSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (x1, x2, x3)))
     (hApply : ∀ q, AllReplies (LegalReply c o) q →
-      ApplySpec W (fun x1 x2 x3 => atCursor (cc ⟨8, by decide⟩) q (x1, x2, x3)))
+      ApplySpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (x1, x2, x3)))
     (hL0 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc ⟨117, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
     (hL1 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc ⟨116, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
     (hL2 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc ⟨115, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
+      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
     (hL3 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc ⟨114, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
     (hL4 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 => atCursor (cc ⟨113, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8)))
+      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.index) q (x1, x2, x3, x4, x5, x6, x7, x8)))
     (hL5 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc ⟨106, by decide⟩) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
+      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
     (hpacked : ∀ {G Δ} {en : nbe.Engine} {v : nbe.View} {e : U32} {q q' : Cursor pureSignature}
       {fp : scope_backend.PackedNode}, Inv W G Δ en → en.view = ok v →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v e).eval
