@@ -157,16 +157,130 @@ elab "kernel_monotonicity" : tactic => liftMetaTactic fun goal => do
   solve goal
   return []
 
-/-- Apply a factored body proof with the mutual group's existing order instance. -/
-elab "kernel_monotonicity_using " lemma:ident : tactic => do
-  let name ← realizeGlobalConstNoOverloadWithInfo lemma
-  liftMetaTactic fun goal => goal.withContext do
-    let type ← instantiateMVars (← goal.getType)
-    let_expr Lean.Order.monotone domain order _ _ _ := type |
-      throwError "expected a monotonicity goal"
-    let proof ← mkAppOptM name #[domain, order]
-    let goals ← goal.apply proof (cfg := { synthAssignedInstances := false })
-    goals.forM solve
-    return []
+declare_syntax_cat openEntry
+syntax ident "[" num,* "]" : openEntry
+
+private meta def projectionMono (ty order : Expr) (size i : Nat) : Expr :=
+  let rel := mkApp4 (mkConst ``Lean.Order.PartialOrder.rel [1]) ty order (.bvar 1) (.bvar 0)
+  let tail := (List.range i).foldl (fun p _ => mkProj ``And 1 p) (mkBVar 0)
+  let p := if i+1 == size then tail else mkProj ``And 0 tail
+  mkLambda `x .default ty <| mkLambda `y .default ty <| mkLambda `h .default rel p
+
+/-- Pack the emitted open bodies in declaration order. Each slot is the index
+of a component of the same tuple. Its order proof projects the corresponding
+conjunct of the pointwise order hypothesis. -/
+elab "aeneas_fix% " "[" entries:openEntry,* "]" : term => do
+  let rows ← entries.getElems.mapM fun row => do
+    let `(openEntry| $fn:ident [$slots:num,*]) := row | throwError "expected a body"
+    let name ← realizeGlobalConstNoOverloadWithInfo fn
+    let mut ty := (← getConstInfo name).type
+    for _ in slots.getElems do
+      unless ty.isForall && !ty.bindingBody!.hasLooseBVars do
+        throwError "invalid callee signature on {name}"
+      ty := ty.bindingBody!
+    let inst ← forallTelescope ty fun xs result => do
+      mkInstPiOfInstsForall xs (← synthInstance (← mkAppM ``Lean.Order.CCPO #[result]))
+    return (name, slots.getElems.map (·.getNat), ty, inst)
+  let n := rows.size
+  unless n ≥ 2 do throwError "expected a mutual group"
+  let domain ← PProdN.pack 1 (rows.map (·.2.2.1))
+  let inst ← PProdN.genMk mkInstCCPOPProd (rows.map (·.2.2.2))
+  let order ← toPartialOrder inst domain
+  let parts ← rows.mapM fun (name, slots, ty, leafInst) => do
+    let mut value := mkConst name
+    let mut proof := mkApp2 (mkConst (name.appendAfter "_mono")) domain order
+    for i in slots do
+      unless i < n do throwError "callee {i} outside block"
+      let proj := PProdN.proj n i domain (mkBVar 0)
+      value := mkApp value proj
+      proof := mkApp2 proof (mkLambda `r .default domain proj) (projectionMono domain order n i)
+    return (ty, ← toPartialOrder leafInst ty, value, proof)
+  let (ty, _, body, mono) ← PProdN.genMk (fun (a, ia, f, hf) (b, ib, g, hg) => do
+    let prod := mkApp2 (mkConst ``PProd [1,1]) a b
+    let pair := mkApp4 (mkConst ``PProd.mk [1,1]) a b f g
+    let po := mkApp4 (mkConst ``Lean.Order.instPartialOrderPProd [1,1]) a b ia ib
+    let proof := mkAppN (mkConst ``Lean.Order.PProd.monotone_mk [1,1,1])
+      #[a,b,domain,ia,ib,order,mkLambda `r .default domain f,mkLambda `r .default domain g,hf,hg]
+    return (prod, po, pair, proof)) parts
+  return mkApp4 (mkConst ``Lean.Order.fix [1]) ty inst (mkLambda `r .default domain body) mono
+
+private meta def unpackFix (name : Name) : CoreM (Expr × Expr × Expr × Expr) := do
+  let some value := (← getConstInfo name).value? | throwError "expected a definition {name}"
+  let_expr Lean.Order.fix ty inst fn mono := value | throwError "expected a fixpoint {name}"
+  return (ty, inst, fn, mono)
+
+private meta def components (fn : Expr) : Array Expr := Id.run do
+  let mut parts := #[]
+  let mut body := fn.bindingBody!
+  while body.isAppOfArity ``PProd.mk 4 do
+    parts := parts.push body.appFn!.appArg!
+    body := body.appArg!
+  return parts.push body
+
+elab "aeneas_proj% " pack:ident idx:num : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo pack
+  let (ty, _, fn, _) ← unpackFix name
+  let n := (components fn).size
+  unless idx.getNat < n do throwError "projection outside {name}"
+  return PProdN.proj n idx.getNat ty (mkConst name)
+
+private meta def projection (name : Name) : CoreM Expr := do
+  let some value := (← getConstInfo name).value? | throwError "expected a getter {name}"
+  let mut body := value
+  let mut n := 0
+  while body.isLambda do
+    body := body.bindingBody!
+    n := n + 1
+  let args := body.getAppArgs
+  unless args.size == n do throwError "invalid getter arity on {name}"
+  for arg in args, i in [:n] do
+    unless arg == mkBVar (n - i - 1) || arg.isConstOf ``Unit.unit do
+      throwError "invalid getter argument on {name}"
+  return body.getAppFn
+
+private meta def projectionPack (proj : Expr) : CoreM Name := do
+  let mut e := proj
+  while e.isProj do
+    e := e.projExpr!
+  let some name := e.constName? | throwError "expected a packed constant"
+  return name
+
+private meta def ownerOf (part : Expr) : CoreM Name := do
+  let .const (.str ns leaf) _ := part.getAppFn | throwError "expected an open body"
+  unless leaf.endsWith "_open" do throwError "unexpected open body {leaf}"
+  return .str ns (leaf.dropEnd 5).toString
+
+/-- Project the fixed-point equation at the original arguments. The right
+side names each actual callee, retaining repeated calls in the open body. -/
+elab "derive_fix_eq " member:ident helper:ident "[" callees:ident,* "]" : command =>
+    Command.liftTermElabM do
+  let name ← realizeGlobalConstNoOverloadWithInfo member
+  let openName ← realizeGlobalConstNoOverloadWithInfo helper
+  let calls ← callees.getElems.mapM fun c => realizeGlobalConstNoOverloadWithInfo c
+  let proj ← projection name
+  let pack ← projectionPack proj
+  let (ty, inst, fn, mono) ← unpackFix pack
+  let parts := components fn
+  let some i := parts.findIdx? (·.getAppFn.isConstOf openName) |
+    throwError "missing body for {name}"
+  unless (← ownerOf parts[i]!) == name && proj == PProdN.proj parts.size i ty (mkConst pack) do
+    throwError "wrong projection for {name}"
+  let slots := parts[i]!.getAppArgs
+  unless calls.size == slots.size do throwError "wrong callee count for {name}"
+  for call in calls, slot in slots do
+    unless (← projection call) == slot.instantiate1 (mkConst pack) do
+      throwError "wrong callee {call} for {name}"
+  let eq := mkApp4 (mkConst ``Lean.Order.fix_eq [1]) ty inst fn mono
+  forallTelescope (← getConstInfo name).type fun xs _ => do
+    let obs ← withLocalDeclD `fs ty fun fs =>
+      mkLambdaFVars #[fs] (mkAppN (PProdN.proj parts.size i ty fs) xs)
+    let proof ← mkAppM ``congrArg #[obs, eq]
+    let lhs := mkAppN (mkConst name) xs
+    let rhs := mkAppN (mkAppN (mkConst openName) (calls.map mkConst)) xs
+    addDecl (.thmDecl {
+      name := name ++ `eq_def
+      levelParams := []
+      type := ← mkForallFVars xs (← mkEq lhs rhs)
+      value := ← mkLambdaFVars xs proof })
 
 end Kernel.Monotonicity
