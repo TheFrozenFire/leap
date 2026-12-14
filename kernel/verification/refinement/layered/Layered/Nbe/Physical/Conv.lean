@@ -4828,7 +4828,7 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
             cases Result.ok_injective hs'
             exact ⟨hqSEq ▸ hqCh, (fun _ hc => by cases hc), (fun _ _ _ _ _ _ _ _ _ hc => by cases hc),
               (fun _ _ _ _ _ hc => by cases hc),
-              (fun _ _ hc => by cases hc; exact ⟨G, hp2, (fun _ hok => by cases hok), (fun _ hf => by cases hf; exact FailureIn.of_plain (charge_probe_errP hqSc (bodyAt_of hchB)))⟩)⟩
+              (fun _ _ hc => by cases hc; exact ⟨G, hp2, (fun _ hok => by cases hok), (fun _ hf => by cases hf; exact FailureIn.of_plain (charge_probe_errP (bodyAt_of hchB)))⟩)⟩
           | Ok _ =>
             obtain ⟨bLt, hbLt, hs⟩ := bind_lift_ok hs
             obtain ⟨key, hkey, hs⟩ := bind_lift_ok hs

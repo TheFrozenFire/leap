@@ -106,7 +106,7 @@ def maskSlot (s : Array U64 2#usize) : Array U64 2#usize :=
 
 /-- A masked slot is at epoch zero. -/
 theorem slotEpoch_mask (s : Array U64 2#usize) : slotEpoch (maskSlot s) = 0#u32 := by
-  have hl : s.val.length = 2 := by simpa using s.property
+  have hl : s.val.length = 2 := by simp
   have hp : slotPacked (maskSlot s) = slotPacked s &&& core.convert.num.FromU64U32.from core.num.U32.MAX := by
     have h1 : (1#usize : Usize).val = 1 := by simp
     simp only [slotPacked, maskSlot, Aeneas.Std.Array.set_val_eq, List.getD_eq_getElem?_getD, h1]
@@ -275,7 +275,7 @@ private def LossySlotsMasked (before after : List (Array U64 2#usize)) (start : 
 
 private theorem lossy_index_one (slot : Array U64 2#usize) :
     Array.index_usize slot 1#usize = ok (slotPacked slot) := by
-  have hl : slot.val.length = 2 := by simpa using slot.property
+  have hl : slot.val.length = 2 := by simp
   have h1 : (1#usize : Usize).val = 1 := by simp
   have h : slot.val[(1#usize : Usize).val]? = some (slotPacked slot) := by
     rw [h1, slotPacked, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]

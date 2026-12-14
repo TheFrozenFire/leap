@@ -473,7 +473,7 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       | Err e0 =>
         obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, hp1, FailureIn.of_plain (charge_probe_errP hleg (bodyAt_of hcpT))⟩
+        exact ⟨G, hp1, FailureIn.of_plain (charge_probe_errP (bodyAt_of hcpT))⟩
       | Ok _ =>
         obtain ⟨⟨r1, guarded⟩, q3, guardRun, afterGuard⟩ := MBody.evalWith_bind_ok h
         have hstepRes : StepResult W G Δ self1 guarded v a r1 := by

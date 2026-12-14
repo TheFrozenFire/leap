@@ -239,8 +239,7 @@ def storeContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm
       all_goals first
         | (subst hr; rfl)
         | (exfalso
-           rcases hk with hk | hk | hk | hk | hk <;> simp [packedTerm, hk, Option.bind_eq_some_iff] at hn'
-           done)
+           rcases hk with hk | hk | hk | hk | hk <;> simp [packedTerm, hk, Option.bind_eq_some_iff] at hn')
     | Bind k a b =>
       cases k <;> simp only [ShapeAt, ↓reduceIte, Bool.false_eq_true] at hsh <;> exact raw_inv hsh hd
     | Bound i =>
