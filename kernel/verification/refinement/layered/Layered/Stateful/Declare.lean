@@ -1576,7 +1576,6 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
 /-- Inserting a row and appending jobs covered by existing or captured contexts preserves caches. -/
 theorem insert_decl_caches_jobs_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
     (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
-    (inputStore : StoreOK s.t.u.levels s.t.scope)
     (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
     (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
     (grow : ArenasExtend s s')
@@ -1585,7 +1584,7 @@ theorem insert_decl_caches_jobs_of_routes {s s' : parse.Input} {g : RepGhost} {d
     (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context)
     (closed : DeclsClosed s'.t s'.env) :
     RepCaches { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } :=
-  (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
+  (install_caches_jobs_frame_open_of_routes inputRows inputKeys route nameMapTotal
     hc.toOpen live grow call jobs' covered).toRepCaches closed
 
 /-- Inserting a row preserves the caches using the actual name and spelling routes. -/
@@ -1597,7 +1596,7 @@ theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : en
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) (closed : DeclsClosed s'.t s'.env) :
     RepCaches s' { g with rows := Function.update g.rows d.name (some d) } := by
   have kept : s'.jobs = s.jobs := congrArg (·.jobs) (insert_decl_frame call).1
-  exact insert_decl_caches_jobs_of_routes inputRows inputKeys inputStore route nameMapTotal
+  exact insert_decl_caches_jobs_of_routes inputRows inputKeys route nameMapTotal
     hc live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem)) closed
 
 private theorem install_caches_jobs_frame {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
