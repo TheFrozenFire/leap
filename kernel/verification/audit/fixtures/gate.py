@@ -285,6 +285,9 @@ run("counts differ between builds", {"extra": (1, BUILD.replace("2 refinement th
     ["open-names"])
 run("new axiom on a continuation line", {"default": (1, build_log(axioms="propext,\n Classical.choice,\n Foo.ax"))},
     ["axioms-new"])
+run("new axiom only in an export's axiom report", {"default": (1, build_log(
+    extra="info: audit/ReleaseAudit/Statement.lean:22:0: axioms Leap.Statement.kernel_sound: [propext,\n Foo.ext]"))},
+    ["axioms-new"])
 run("missing boundary line", {"extra": (1, BUILD.replace("against the library axiom boundary", "against"))},
     ["extra-audit-lines"])
 run("missing DAG export check", {"default": (1, "\n".join(l for l in BUILD.split("\n") if "DagStatement" not in l))},
