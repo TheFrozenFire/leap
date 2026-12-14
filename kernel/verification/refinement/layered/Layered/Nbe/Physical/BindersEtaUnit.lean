@@ -250,6 +250,43 @@ private theorem scoped_evidence_mono_be {W G1 G2} {o1 o2 : LocalOrigin} {sc : Na
 
 /-! ### 1. `conv_pis_loop` -/
 
+private theorem convPi_finish {W : World} {Δ' : Ctx} {ax ay dx dy va bx by' : CVal} {k : Nat}
+    (hvaCase : (va = .unused ∧ PiAvoids W ax ∧ PiAvoids W ay) ∨ va = .rigidVar k dx)
+    (hpiX : IsPi ax) (hpiY : IsPi ay)
+    (haxB : ax.Below k) (hayB : ay.Below k) (hdxB0 : dx.Below k) (hdyB0 : dy.Below k)
+    (hdomX' : Derives W Δ' (.dom ax dx)) (hdomY' : Derives W Δ' (.dom ay dy))
+    (hinstX' : Derives W Δ' (.inst ax va bx)) (hinstY' : Derives W Δ' (.inst ay va by'))
+    (hdomC' : Derives W Δ' (.conv dx dy) ∨ Derives W Δ' (.conv dy dx))
+    (hbodyC' : Derives W Δ' (.conv bx by') ∨ Derives W Δ' (.conv by' bx)) :
+    Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax) := by
+  rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
+  · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
+    · exact .inl (.convPiUnused (dirD := true) (dirB := true)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPiUnused (dirD := true) (dirB := false)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+    · exact .inl (.convPiUnused (dirD := false) (dirB := true)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPiUnused (dirD := false) (dirB := false)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+  · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
+    · exact .inl (.convPi (dirD := true) (dirB := true)
+        hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPi (dirD := true) (dirB := false)
+        hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+    · exact .inl (.convPi (dirD := false) (dirB := true)
+        hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPi (dirD := false) (dirB := false)
+        hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+
 private theorem convLam_finish {W : World} {Δ : Ctx} {σ₁ σ₂ : CEnv} {d₁ d₂ b₁ b₂ : U32}
     {dx dy bx by' : CVal} {k : Nat}
     (domX : Derives W Δ (.dom (.lam d₁ σ₁ b₁) dx)) (domY : Derives W Δ (.dom (.lam d₂ σ₂ b₂) dy))
@@ -645,35 +682,8 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
                       have hinstY' := (Evidence.mono_locals hp8.ghost.locals hbyEv)
                         Δ' hcur (LocalOrigin.join_allows_refines (huV1 Δ' hal') (hv2Us Δ' hal')).1
                       have hbodyC' := hBodyConv (by rw [hbRes]) Δ' hcur hal'
-                      rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
-                      · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                        · exact .inl (.convPiUnused (dirD := true) (dirB := true)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPiUnused (dirD := true) (dirB := false)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                        · exact .inl (.convPiUnused (dirD := false) (dirB := true)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPiUnused (dirD := false) (dirB := false)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                      · have hdxB0 : dx.Below en.d.val := hdxSc en.d.val haxB
-                        have hdyB0 : dy.Below en.d.val := hdySc en.d.val hayB
-                        rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                        · exact .inl (.convPi (dirD := true) (dirB := true)
-                            hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPi (dirD := true) (dirB := false)
-                            hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                        · exact .inl (.convPi (dirD := false) (dirB := true)
-                            hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPi (dirD := false) (dirB := false)
-                            hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+                      exact convPi_finish hvaCase hpiX hpiY haxB hayB (hdxSc en.d.val haxB)
+                        (hdySc en.d.val hayB) hdomX' hdomY' hinstX' hinstY' hdomC' hbodyC'
 
 /-! ### 2. `conv_pis.closure` -/
 
@@ -1358,7 +1368,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
         cases r2 with
         | Err eErr =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hld1Post⟩
         | Ok dlV =>
           obtain ⟨dl, hdlR, hdlSc, hdlUs, hdlEv⟩ := hld1Post
           rw [hG2lam] at hdlUs hdlEv
@@ -1372,7 +1382,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
           cases r3 with
           | Err eErr =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G4, hp14, (by receipt)⟩
+            exact ⟨G4, hp14, hld2Post⟩
           | Ok dtV =>
             obtain ⟨dt, hdtR, hdtSc, hdtUs, hdtEv⟩ := hld2Post
             rw [hG3pv] at hdtUs hdtEv
@@ -1388,7 +1398,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
             cases r4 with
             | Err eErr =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G5, hp15, (by receipt)⟩
+              exact ⟨G5, hp15, hcvDPost⟩
             | Ok b4 =>
               cases b4 with
               | false =>
@@ -2332,35 +2342,8 @@ private theorem instantiatePiBodies_postP {W : World} {cl : PureClosures} {own :
         have hinstY' := (Evidence.mono_locals hp8.ghost.locals hbyEv)
           Δ' hcur (LocalOrigin.join_allows_refines (huV1 Δ' hal') (hv2Us Δ' hal')).1
         have hbodyC' := hBodyConv (by rw [hbRes]) Δ' hcur hal'
-        rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
-        · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-          · exact .inl (.convPiUnused (dirD := true) (dirB := true)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPiUnused (dirD := true) (dirB := false)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-          · exact .inl (.convPiUnused (dirD := false) (dirB := true)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPiUnused (dirD := false) (dirB := false)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-        · have hdxB0 : dx.Below en.d.val := hdxSc en.d.val haxB
-          have hdyB0 : dy.Below en.d.val := hdySc en.d.val hayB
-          rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-          · exact .inl (.convPi (dirD := true) (dirB := true)
-              hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPi (dirD := true) (dirB := false)
-              hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-          · exact .inl (.convPi (dirD := false) (dirB := true)
-              hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPi (dirD := false) (dirB := false)
-              hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+        exact convPi_finish hvaCase hpiX hpiY haxB hayB (hdxSc en.d.val haxB)
+          (hdySc en.d.val hayB) hdomX' hdomY' hinstX' hinstY' hdomC' hbodyC'
 
 /-! #### 1. `conv_pis.closure.call_mut_loop` -/
 
