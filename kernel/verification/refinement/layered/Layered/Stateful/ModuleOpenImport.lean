@@ -2207,6 +2207,7 @@ private theorem import_replay_close_views
     viewsBases := by simpa only [namesEq, closuresEq] using rep.views.viewsBases
     copyOfFlatNone := by rw [copyFlat, prefixViews]; exact rep.views.copyMapsUnpacked.2
     nativeIndicesFlatNone := nativeIndicesEq.symm ▸ rep.views.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := ordinalsEq.symm ▸ rep.views.ordinalsByNameFlatNone
     identitiesFlatOK := identitiesEq.symm ▸ rep.views.identitiesFlatOK
     closureSupport := by
       simpa only [k', Model.closureOfAt, modules, includeFrame] using rep.views.closureSupport

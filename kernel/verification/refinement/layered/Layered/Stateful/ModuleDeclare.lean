@@ -7086,6 +7086,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
       localFlatNone := hlocalFlat
       copyMapsUnpacked := ⟨hmintedCol.symm ▸ rep.views.copyMapsUnpacked.1, hcopyFlat⟩
       nativeIndicesFlatNone := hnativeIdx.symm ▸ rep.views.nativeIndicesFlatNone
+      ordinalsByNameFlatNone := hordinals'.symm ▸ rep.views.ordinalsByNameFlatNone
       identitiesFlatOK := hids'.symm ▸ rep.views.identitiesFlatOK
       closureSupport := by simpa only [k', Model.closureOfAt, hmodules, hincFrame] using rep.views.closureSupport
       copyOfInstalled := ?_

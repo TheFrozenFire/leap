@@ -5682,6 +5682,249 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
     · intro _ _ _ _ _ _ h; cases h
     · intro _ _ _ _ _ h; cases h
 
+/-- Simple-host single-step proof for `.enterRootView` (both `Ok` and `Err`, poisoned or healthy). -/
+private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+    {k i : Nat} {tr : TranscriptM6} {j : InputId} {idx : U32} {nm : String}
+    {imports : List U32} {mask : List (U32 × U32)}
+    {ret : CallReturnM6 (.enterRootView j idx nm imports mask)}
+    {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.enterRootView j idx nm imports mask, ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+      ⟨.enterRootView j idx nm imports mask, ret⟩ post draws')
+    {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
+    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hmsPre : MeaningMatchesStateM6 pre (ms k i))
+    (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
+      | some inp => meaningOfInput inp | none => ms k i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
+    DagStepPost F W ms ren k i tr ⟨.enterRootView j idx nm imports mask, ret⟩ post draws' kPre cpStackPre := by
+  classical
+  cases hstep with
+  | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
+  | intro args used out staged published live run replies _ leave =>
+    dsimp only [Layered.Host.simpleArgsAtM6] at live
+    have hpost : post = pre.updateInput j out := (Option.some.inj leave).symm
+    let s : parse.Input := args.down.val
+    have hn : nm.toUTF8.size ≤ Usize.max := args.down.property.1
+    have hi : imports.length ≤ Usize.max := args.down.property.2.1
+    have hm : mask.length ≤ Usize.max := args.down.property.2.2
+    have hrun' : (Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view s idx
+        (stringToStr nm hn) (abiSlice imports hi) (abiSlice mask hm)).eval
+        (Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view s idx
+          (stringToStr nm hn) (abiSlice imports hi) (abiSlice mask hm)).entry used =
+        .ok ((ret, out), []) := run
+    have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
+    obtain ⟨k', g', axioms, hExtF, _, hgMarksRel, hstepK, hrep'⟩ :=
+      enter_root_view_twin_sim (blake3 := blake3M6) (hsim.liveInv j s live) (hsim.allModelInv j).1
+        (abi_strToUTF8_eq nm hn) (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
+    have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
+    have hstepInfo : k'.entries = (kPre j).entries ∧ k'.marks = (kPre j).marks ∧
+        k'.artifacts = (kPre j).artifacts ∧ k'.failed = (kPre j).failed ∧ k'.isRoot = (kPre j).isRoot ∧
+        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' := by
+      have hcert := (hsim.allModelInv j).2.2
+      cases ret with
+      | Ok u =>
+        cases u; dsimp only at hstepK
+        cases hstepK with
+        | enterRootView hnf _ _ _ _ _ => exact ⟨rfl, rfl, rfl, rfl, rfl, hcert⟩
+      | Err _ =>
+        dsimp only at hstepK
+        cases hstepK with
+        | enterRootViewRefused => exact ⟨rfl, rfl, rfl, rfl, rfl, hcert⟩
+    obtain ⟨hkEnt, hkMks, hkArt, hkFail, hkRoot, hcert'⟩ := hstepInfo
+    have hquot' : QuotEqNameM6 k' := fun e he => by
+      rw [hkEnt] at he; rw [hkRoot]; exact (hsim.allModelInv j).2.1 e he
+    have hmodB' : ModOuterBoundsArtifacts k' := fun m hm0 hk p hp => by
+      rw [hkMks] at hm0; rw [hkArt] at hp; exact hsim.modOuterBound j m hm0 hk p hp
+    have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+      funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
+    have hcpEq : ∀ x, cpStep x ⟨.enterRootView j idx nm imports mask, ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold cpStep; split <;> rfl
+    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+      intro x; conv_lhs => rw [acceptedDagState]
+      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, stepOwn]
+      by_cases h : ¬ (some j = some x) <;> simp [h]
+    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      intro j0 ⟨ev', hev', h⟩
+      rw [hevAt] at hev'; cases Option.some.inj hev'
+      rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
+    have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
+      intro x hne
+      rw [hmsPost, hpost]
+      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      cases hx : pre.inputs x with
+      | none => rfl
+      | some inpX => exact (hmsPre.1 x inpX hx).symm
+    have hmsJ : ms k (i + 1) j = meaningOfInput out := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+    have hsync' : AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) := by
+      have hs0 := hsync j
+      have htoK : k'.toK.entries = (kPre j).toK.entries := by simp [Model.KM.toK, hkEnt]
+      exact
+        { declsEq := by rw [htoK]; exact hs0.declsEq
+          settledPrefix := hs0.settledPrefix
+          settledLeChecked := by rw [htoK]; exact hs0.settledLeChecked
+          savedLen := by rw [hkMks]; exact hs0.savedLen
+          savedAt := fun r hr => by
+            have hr0 : r < (kPre j).marks.length := hkMks ▸ hr
+            obtain ⟨htag, htake, htrue, hle⟩ := hs0.savedAt r hr0
+            refine ⟨by simpa only [hkMks] using htag, ?_, htrue, ?_⟩
+            · simpa only [htoK, hkMks] using htake
+            · simpa only [htoK, hkMks] using hle }
+    have hmarkAt : ∀ (pos : Nat) (m : SavedMark), g'.marks[pos]? = some m →
+        ∃ m0 : SavedMark, (gPre j).marks[pos]? = some m0 ∧ m.cp = m0.cp ∧ m.tokenId = m0.tokenId ∧
+          meaningOfInput m.inpC = meaningOfInput m0.inpC := by
+      intro pos m hm0
+      rcases hgMarksRel with hEq | hMap
+      · rw [hEq] at hm0; exact ⟨m, hm0, rfl, rfl, rfl⟩
+      · rw [hMap, List.getElem?_map] at hm0
+        cases h0 : (gPre j).marks[pos]? with
+        | none => rw [h0] at hm0; cases hm0
+        | some m0 =>
+          rw [h0] at hm0
+          have hmEq : m = EnterViewProof.clearMarkDeps m0 := (Option.some.inj hm0).symm
+          subst hmEq
+          obtain ⟨hEF, hEB⟩ := EnterViewProof.arenasExtend_of_eq (s := (EnterViewProof.clearMarkDeps m0).inpC) (s' := m0.inpC) rfl rfl rfl
+          exact ⟨m0, rfl, rfl, rfl, meaningOfInput_eq_of_mutual_arenasExtend hEF hEB⟩
+    have hmarksLen : g'.marks.length = (gPre j).marks.length := by
+      rcases hgMarksRel with hEq | hMap
+      · rw [hEq]
+      · rw [hMap, List.length_map]
+    refine ⟨ren ⟨k, i⟩, Function.update kPre j k', Function.update gPre j g', cpStackPre, ctrPre, fmPre, fmsPre,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · subst hpost
+      have hpreInp : ∀ x inpX, (pre.updateInput j out).inputs x = some inpX →
+          (x = j ∧ inpX = out) ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
+        intro x inpX hx
+        simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+        by_cases hxj : x = j
+        · subst hxj; simp only [↓reduceIte] at hx; exact Or.inl ⟨rfl, (Option.some.inj hx).symm⟩
+        · simp only [hxj, ↓reduceIte] at hx; exact Or.inr ⟨hxj, hx⟩
+      refine
+        { freshInputs := fun x hx => by
+            have hfx := hsim.freshInputs x hx
+            have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
+            refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
+            · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+            · simpa only [Function.update_of_ne hne] using hfx.2.1
+            · simpa only [Function.update_of_ne hne] using hfx.2.2.1
+          liveInv := fun x inpX hx => by
+            rcases hpreInp x inpX hx with ⟨hxj, rfl⟩ | ⟨hne, hx'⟩
+            · subst x; simpa only [Function.update_self] using hrep'
+            · simpa only [Function.update_of_ne hne] using hsim.liveInv x inpX hx'
+          allModelInv := fun x => by
+            by_cases hxj : x = j
+            · subst hxj; simpa only [Function.update_self] using ⟨hinv', hquot', hcert'⟩
+            · simpa only [Function.update_of_ne hxj] using hsim.allModelInv x
+          modOuterBound := fun x => by
+            by_cases hxj : x = j
+            · subst hxj; simpa only [Function.update_self] using hmodB'
+            · simpa only [Function.update_of_ne hxj] using hsim.modOuterBound x
+          frozenCert := hsim.frozenCert
+          tokens :=
+            { tokenOwnerInj := hsim.tokens.tokenOwnerInj
+              modOwnerInj := hsim.tokens.modOwnerInj
+              modDistinct := hsim.tokens.modDistinct
+              disjointOwners := hsim.tokens.disjointOwners
+              heldDrawn := fun o ho => by
+                obtain ⟨x, hx⟩ := hsim.tokens.heldDrawn o ho; exact ⟨x, hdrawsSub _ hx⟩
+              markDrawn := fun x inpX m hx hm0 => by
+                rcases hpreInp x inpX hx with ⟨hxj, rfl⟩ | ⟨hne, hx'⟩
+                · subst x; rw [Function.update_self] at hm0
+                  obtain ⟨pos, hpos⟩ := List.mem_iff_getElem?.mp hm0
+                  obtain ⟨m0, hm0', hcp0, _, _⟩ := hmarkAt pos m hpos
+                  obtain ⟨x', hx'⟩ := hsim.tokens.markDrawn j s m0 live (List.mem_of_getElem? hm0')
+                  exact ⟨x', hcp0 ▸ hdrawsSub _ hx'⟩
+                · rw [Function.update_of_ne hne] at hm0
+                  obtain ⟨x', hx'⟩ := hsim.tokens.markDrawn x inpX m hx' hm0
+                  exact ⟨x', hdrawsSub _ hx'⟩
+              ctrDrawn := fun x =>
+                (hsim.tokens.ctrDrawn x).imp id fun ⟨v, hv, hle⟩ => ⟨v, hdrawsSub _ hv, hle⟩
+              tokensLt := hsim.tokens.tokensLt
+              modTokensLt := hsim.tokens.modTokensLt
+              inputMarks := fun x inpX hx => by
+                rcases hpreInp x inpX hx with ⟨hxj, rfl⟩ | ⟨hne, hx'⟩
+                · subst x; rw [Function.update_self]
+                  obtain ⟨hlen, hses, hmodM⟩ := hsim.tokens.inputMarks j s live
+                  refine ⟨hlen.trans hmarksLen.symm, fun pos tid m hcpP hmP => ?_,
+                    fun pos cp mIn mOut a1 a2 a3 a4 mcp hmt => ?_⟩
+                  · obtain ⟨m0, hm0, hcp0, htid0, _⟩ := hmarkAt pos m hmP
+                    obtain ⟨h1, h2⟩ := hses pos tid m0 hcpP hm0
+                    exact ⟨htid0.trans h1, fun c hc => (h2 c hc).trans hcp0.symm⟩
+                  · obtain ⟨mIn0, hmIn0, hcpIn0, _, _⟩ := hmarkAt pos mIn a3
+                    obtain ⟨mOut0, hmOut0, hcpOut0, _, _⟩ := hmarkAt (pos + 1) mOut a4
+                    obtain ⟨h1, h2⟩ := hmodM pos cp mIn0 mOut0 a1 a2 hmIn0 hmOut0 mcp hmt
+                    exact ⟨h1.trans hcpIn0.symm, h2.trans hcpOut0.symm⟩
+                · rw [Function.update_of_ne hne]; exact hsim.tokens.inputMarks x inpX hx'
+              openMarkSessionDisjoint := fun x inpX pos m tid cp hx hmP hne htok => by
+                rcases hpreInp x inpX hx with ⟨hxj, rfl⟩ | ⟨hneX, hx'⟩
+                · subst x; rw [Function.update_self] at hmP
+                  obtain ⟨m0, hm0, hcp0, _, _⟩ := hmarkAt pos m hmP
+                  exact hcp0 ▸ hsim.tokens.openMarkSessionDisjoint j s pos m0 tid cp live hm0 hne htok
+                · rw [Function.update_of_ne hneX] at hmP
+                  exact hsim.tokens.openMarkSessionDisjoint x inpX pos m tid cp hx' hmP hne htok
+              openMarkModDisjoint := fun x inpX pos m mId mcp hx hmP htok => by
+                rcases hpreInp x inpX hx with ⟨hxj, rfl⟩ | ⟨hneX, hx'⟩
+                · subst x; rw [Function.update_self] at hmP
+                  obtain ⟨m0, hm0, hcp0, _, _⟩ := hmarkAt pos m hmP
+                  exact hcp0 ▸ hsim.tokens.openMarkModDisjoint j s pos m0 mId mcp live hm0 htok
+                · rw [Function.update_of_ne hneX] at hmP
+                  exact hsim.tokens.openMarkModDisjoint x inpX pos m mId mcp hx' hmP htok } }
+    · intro x; exact (hcpEq x).symm
+    · intro x; rw [hrenEq, haccEq x]
+      by_cases hxj : x = j
+      · subst x; simpa only [Function.update_self] using hsync'
+      · simpa only [Function.update_of_ne hxj] using hsync x
+    · intro x; unfold ModelEventSimM6
+      by_cases hxj : x = j
+      · subst x
+        simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+          Function.update_self, Model.KM.toK, hkEnt, hkFail]
+        exact ⟨trivial, id⟩
+      · have hne' : ¬ (EventM6.input? ⟨.enterRootView j idx nm imports mask, ret⟩ = some x) := by
+          simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+        simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+    · refine
+        { built := fun _ _ h => by cases h
+          inspected := fun _ _ h => by cases h
+          named := fun _ _ _ h => by cases h
+          kept := fun x _ => by
+            by_cases hxj : x = j
+            · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExtF
+            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+          otherInput := fun x hx => by
+            have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+            exact hmsOther x hne
+          restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
+          declared := fun _ _ h => by cases h
+          thawInherits := fun _ _ _ _ _ h => by cases h
+          loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
+    · intro x pos m hm0
+      by_cases hxj : x = j
+      · subst x; rw [Function.update_self] at hm0
+        obtain ⟨m0, hm0', _, _, hmean⟩ := hmarkAt pos m hm0
+        obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks j pos m0 hm0'
+        exact ⟨j0, Nat.lt_succ_of_lt hj0, hmean.trans hmj0, hcpj0⟩
+      · rw [Function.update_of_ne hxj] at hm0
+        obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks x pos m hm0
+        exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
+    · intro fid fr hfr
+      rw [hrenEq]
+      obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ :=
+        hfrozens fid fr (by simpa only [hpost, Layered.Host.SimpleStateM6.updateInput] using hfr)
+      exact ⟨jF, Nat.lt_succ_of_lt hjF, iidF, hevF, hfmsF, hsyncF⟩
+    · intro x _; rw [hrenEq, haccEq x]
+      by_cases hxj : x = j
+      · subst x; simp only [Function.update_self, Model.KM.toK, hkEnt, le_rfl, and_self]
+      · rw [Function.update_of_ne hxj]; exact ⟨le_rfl, rfl⟩
+    · intro _ _ _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
+
 /-- `AcceptedSyncM6` after popping the top paired `(modInner, modOuter)` checkpoints by truncating
 to `mOut.len` (shared by `rollbackModuleArtifact Ok` and owned `commitModuleArtifact Err`). -/
 private theorem acceptedSyncM6_of_modRollback {k : Model.KM} {st : AcceptedStateM6}
@@ -12072,6 +12315,9 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isRbCp : ∃ j tid ret, ev = ⟨.session (.rollbackCp j tid), ret⟩
     · obtain ⟨j, tid, ret, rfl⟩ := isRbCp
       exact dag_step_local_session_rollbackCp hFk hevAt hstep hsim hmsPre hmsPost hsync hcp hmarks hfrozens huniqRoll
+    by_cases isEnterRoot : ∃ j idx nm imports mask ret, ev = ⟨.enterRootView j idx nm imports mask, ret⟩
+    · obtain ⟨j, idx, nm, imports, mask, ret, rfl⟩ := isEnterRoot
+      exact dag_step_local_enterRootView hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     sorry
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`

@@ -1757,6 +1757,7 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   copyOfFlatNone : s.views.copy_of.flat = none
   nativeIndicesFlatNone : s.views.native_indices.flat = none
+  ordinalsByNameFlatNone : s.views.ordinals_by_name.flat = none
   identitiesFlatOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities
   closureSupport :
     ∀ idx₁ ord₁ ord₂ : U32,
@@ -1834,6 +1835,7 @@ theorem repViewsPrePublish_commit_close_core
     (hmintFlat : sOut.views.minted.flat = none)
     (hmintEmpty : ∀ x, lookupModU32 sOut.views.minted x = .ok none)
     (hcopOfFlat : sOut.views.copy_of.flat = sFl.views.copy_of.flat)
+    (hordFlat : sOut.views.ordinals_by_name.flat = sFl.views.ordinals_by_name.flat)
     (hartFlat : sOut.views.artifacts.flat = sFl.views.artifacts.flat)
     (hviewsBase : sOut.views.names = sFl.views.names ∧ sOut.views.closures = sFl.views.closures ∧
       sOut.views.parents = sFl.views.parents ∧ sOut.views.identities = sFl.views.identities ∧
@@ -2104,6 +2106,7 @@ theorem repViewsPrePublish_commit_close_core
     localFlatNone := hlocFlat
     copyMapsUnpacked := ⟨hmintFlat, hcopOfFlat.trans hv.copyOfFlatNone⟩
     nativeIndicesFlatNone := by rw [hviewsBase.2.2.2.2.2.1]; exact hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hordFlat.trans hv.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hviewsBase.2.2.2.1]; exact hv.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 hinc => by
       rw [hlookMod] at h1; rw [hincEq] at hinc
@@ -2227,6 +2230,7 @@ private theorem repViewsCloseInput_of_views
     viewsBases := hv.viewsBases
     copyOfFlatNone := hv.copyMapsUnpacked.2
     nativeIndicesFlatNone := hv.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hv.ordinalsByNameFlatNone
     identitiesFlatOK := hv.identitiesFlatOK
     closureSupport := hv.closureSupport
     copyOfPlacement := hv.displayRouting.1
@@ -3478,6 +3482,7 @@ theorem commit_close_after_flush_core
       (by rw [hsOutViews, hmvEq]; exact hlocFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hlocEmpty x)
       (by rw [hsOutViews, hmvEq]; exact hmintFlat) (fun x => by rw [hsOutViews, hmvEq]; exact hmintEmpty x)
       (by rw [hsOutViews, hmvEq]; dsimp only; rw [huCopOf])
+      (by rw [hsOutViews, hmvEq]; dsimp only; rw [huOrd])
       (by rw [hsOutViews, hmvEq]; dsimp only; rw [huArt])
       (by
         rw [hsOutViews, hmvEq]
@@ -6497,6 +6502,7 @@ private theorem repViews_publish_open
     localFlatNone := hrep1.views.localFlatNone
     copyMapsUnpacked := hrep1.views.copyMapsUnpacked
     nativeIndicesFlatNone := hrep1.views.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := hrep1.views.ordinalsByNameFlatNone
     identitiesFlatOK := hrep1.views.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 hinc => by
       obtain ⟨idx₂, h2, hcond⟩ := hrep1.views.closureSupport idx₁ ord₁ ord₂ h1 hinc
@@ -6616,6 +6622,7 @@ private theorem repViews_commit_open_transport
       modules := mMod, ordinals_by_name := mOrd, owners := om,
       artifacts := mArt2, copies := mCop, copy_of := mCopOf })
     (huCopOfFlat : mCopOf.flat = sPub.views.copy_of.flat)
+    (huOrdFlat : mOrd.flat = sPub.views.ordinals_by_name.flat)
     (hExtPubOut : ArenasExtend sPub sOut) (hExtOutPub : ArenasExtend sOut sPub)
     (hlookMod : ∀ x, lookupModU32 mv.modules x = lookupModU32 sPub.views.modules x)
     (hlookOrd : ∀ q, lookupStrU32 mv.ordinals_by_name q = lookupStrU32 sPub.views.ordinals_by_name q)
@@ -6754,6 +6761,7 @@ private theorem repViews_commit_open_transport
     copyMapsUnpacked := by
       rw [hsOutViews, hmvBase.2.2.2.2.2.2.2.2.2.2.1, hmvEq]; dsimp only; rw [huCopOfFlat]; exact hvPub.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [hsOutViews, hmvBase.2.2.2.2.2.1]; exact hvPub.nativeIndicesFlatNone
+    ordinalsByNameFlatNone := by rw [hsOutViews, hmvEq]; dsimp only; rw [huOrdFlat]; exact hvPub.ordinalsByNameFlatNone
     identitiesFlatOK := by rw [hsOutViews, hmvBase.2.2.2.1]; exact hvPub.identitiesFlatOK
     closureSupport := by rw [hsOutViews]; simp only [hlookMod, hincEq]; exact hvPub.closureSupport
     copyOfInstalled := fun c disp h => by rw [hsOutViews, hlookCopOf] at h; exact hvPub.copyOfInstalled c disp h
@@ -7462,7 +7470,7 @@ theorem commit_outer_publication_sim
       (vPub := sPub.views) (mv := mv) (om := om) (mCopOf := mCopOf)
       rfl rfl rfl rfl rfl
       (by rw [he5Eq]; rfl) (by rw [huOm]; rfl) hnames5
-      hmvEq (by rw [huCopOf]) hExtPubOut hExtOutPub hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlookOm
+      hmvEq (by rw [huCopOf]) (by rw [huOrd]) hExtPubOut hExtOutPub hlookMod hlookOrd hlookArt hlookCop hlookCopOf hlookOm
       hlenArt hlenMod (by rw [hkFinalDef]; exact hrep1.views.viewClosed.2) (by rw [hkFinalDef]; exact hk1Mask)
       hextra.partialEmpty hextra.blocksEmpty
       hrep1.views.mintedEmpty hvPub
