@@ -9,8 +9,7 @@ import Metalean.Semantics.Inversion
 Proves `SoundnessMotive` preservation for the provable Group C rules against the exact
 `Judgments.lean` + `Motives.lean` (with Neon's signed-off D1/D2/M1–M3):
 - `repC_unique_defeq` & `cHeadRep_unique_defeq` (uniqueness of `RepC`/`CHeadRep` up to `Defeq`)
-- `sound_ctorProjNever` (`Derives.ctorProjNever` → `MotiveProject`)
-- `sound_ctorProjChecked` (`Derives.ctorProjChecked` → `MotiveProject`)
+- `sound_ctorProj` (constructor projections under both owner rules)
 - `sound_inferProj` (`Derives.inferProj` at both `.io` and `.full` → `MotiveInferIO` / `MotiveInferFull`)
 - `sound_projFieldsDone` (`Derives.projFieldsDone` → `MotiveProjFields`)
 - `sound_propGuardSkip`, `sound_propGuardCheck`, `sound_projPropIO`, `sound_projPropDeclared`,
@@ -961,7 +960,7 @@ theorem repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
 
 /-! ### 2. `ctorProjNever` and `ctorProjChecked` (`MotiveProject`) -/
 
-private theorem applyArgs_eq_apps {ζ : Sigs} {ℓ n k : Nat}
+theorem applyArgs_eq_apps {ζ : Sigs} {ℓ n k : Nat}
     (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) (hlen : args.length = k) :
     applyArgs h args = h.apps (fun i : Fin k => args[i.val]'(by omega)) := by
   induction args using List.reverseRecOn generalizing k with
@@ -984,7 +983,7 @@ private theorem applyArgs_eq_apps {ζ : Sigs} {ℓ n k : Nat}
 /-- Shared core for `ctorProjNever` and `ctorProjChecked`: `CHeadRep.proj` already carries
 `GenericProjOK`, so `HeadSpec.term_saturate_defeq` + `Defeq.ctor_inv` + `Defeq.ind_inj` +
 `GenericProjOK.congr` + `GenericProjOK.iota` prove `MotiveProject` directly. -/
-private theorem sound_ctorProj_core {W : World} {g : GenContextC} {Δ : Ctx}
+theorem sound_ctorProj {W : World} {g : GenContextC} {Δ : Ctx}
     {c : Std.U32} {us : List Lvl} {args : List CVal} {n : Std.U32} {i : Nat}
     {d : DeclInfo} {p f : Std.Usize} {r : CVal}
     (hdecl : W.decl c = some d)
@@ -1121,32 +1120,6 @@ private theorem sound_ctorProj_core {W : World} {g : GenContextC} {Δ : Ctx}
           refine ⟨hrB, args'[p.val + i]'(hlenArgs ▸ hltIdx), hrepR, fun U hU => ?_⟩
           have hchain := hcongr.trans (Defeq.retype L.hE hΓ hiota hcongr.right)
           exact Defeq.retype L.hE hΓ hchain hU
-
-theorem sound_ctorProjNever {W : World} {g : GenContextC} {Δ : Ctx}
-    {c : Std.U32} {us : List Lvl} {args : List CVal} {n : Std.U32} {i : Nat}
-    {d : DeclInfo} {p f : Std.Usize} {r : CVal}
-    (hdecl : W.decl c = some d)
-    (hkind : d.kind = .Constructor n p f)
-    (hlen : args.length = p.val + f.val)
-    (hget : args[p.val + i]? = some r)
-    (_hnever : NeverZeroOwner W n) :
-    SoundnessMotive W g Δ (.project (.neutral (.const c us .Constructor) args) n i r) :=
-  sound_ctorProj_core hdecl hkind hlen hget
-
-theorem sound_ctorProjChecked {W : World} {g : GenContextC} {Δ : Ctx}
-    {c : Std.U32} {us : List Lvl} {args : List CVal} {n : Std.U32} {i : Nat}
-    {d : DeclInfo} {p f : Std.Usize} {r : CVal}
-    {ps : List Std.U32} {sc : Nat} {u pa : Bool} {A τ : CVal}
-    (hdecl : W.decl c = some d)
-    (hkind : d.kind = .Constructor n p f)
-    (hlen : args.length = p.val + f.val)
-    (hget : args[p.val + i]? = some r)
-    (_ihVT : SoundnessMotive W g (Δ.rescope ps sc u pa)
-      (.vtype .full (.neutral (.const c us .Constructor) args) A))
-    (_ihPT : SoundnessMotive W g (Δ.rescope ps sc u pa)
-      (.projType .full (.neutral (.const c us .Constructor) args) A n i τ)) :
-    SoundnessMotive W g Δ (.project (.neutral (.const c us .Constructor) args) n i r) :=
-  sound_ctorProj_core hdecl hkind hlen hget
 
 /-! ### 3. `inferProj` (`.io` and `.full`) -/
 
@@ -1345,14 +1318,12 @@ theorem sound_projPropIO {W : World} {g : GenContextC} {Δ : Ctx} {st : CVal} :
   fun h => by cases h
 
 theorem sound_projPropDeclared {W : World} {g : GenContextC} {Δ : Ctx}
-    {n : Std.U32} {us : List Lvl} {cs : nbe.Class} {args : List CVal}
-    (_h : ProjectionOwnerSort W n true) :
+    {n : Std.U32} {us : List Lvl} {cs : nbe.Class} {args : List CVal} :
     SoundnessMotive W g Δ (.projProp .full (.neutral (.const n us cs) args) true) :=
   fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h
 
 theorem sound_projPropCheck {W : World} {g : GenContextC} {Δ : Ctx}
     {n : Std.U32} {us : List Lvl} {cs : nbe.Class} {args : List CVal} {b : Bool}
-    (_h : ProjectionOwnerSort W n false)
     (ih : SoundnessMotive W g Δ (.isProp (.neutral (.const n us cs) args) b)) :
     SoundnessMotive W g Δ (.projProp .full (.neutral (.const n us cs) args) b) := by
   intro _ L hL d _ Γ ρ st' hΓ hρ hloc hstB hstRep hSort hb
@@ -1919,7 +1890,7 @@ private theorem tele_snoc_of_succ {T : Nat → Type _} {a b : Nat}
   | nil => omega
   | snoc Δ' t => exact ⟨Δ', t, rfl⟩
 
-private theorem applyArgs_append_eq_apps {ζ : Sigs} {ℓ n a b : Nat}
+theorem applyArgs_append_eq_apps {ζ : Sigs} {ℓ n a b : Nat}
     (h : Expr ζ ℓ n) (xs ys : List (Expr ζ ℓ n))
     (hx : xs.length = a) (hy : ys.length = b) :
     applyArgs (applyArgs h xs) ys =
@@ -1934,42 +1905,6 @@ private theorem applyArgs_append_eq_apps {ζ : Sigs} {ℓ n a b : Nat}
   | right q =>
     have hq : xs.length ≤ a + q.val := by omega
     simp [Fin.append_right, List.getElem_append_right hq, hx]
-
-private theorem ctx_entry_instL {ζ : Sigs} {ℓ₁ ℓ₂ m₁ m₂ : Nat}
-    (ls : Param ℓ₁ → Level ℓ₂) (T : Metalean.Ctx ζ ℓ₁ m₁ m₂) (q : Nat) (h1 : m₁ ≤ q) (h2 : q < m₂) :
-    Ctx.entry (T{ls}) h1 h2 = (Ctx.entry T h1 h2){ls} := by
-  induction T with
-  | nil => omega
-  | @snoc n T₀ t ih =>
-    change Ctx.entry (Ctx.snoc (T₀{ls}) (t{ls})) h1 h2 = (Ctx.entry (Ctx.snoc T₀ t) h1 h2){ls}
-    by_cases hq : q = n
-    · subst hq; simp [Ctx.entry]
-    · simp only [Ctx.entry, hq, ↓reduceDIte]
-      exact ih (by omega)
-
-private theorem perm_teleMatch_instL {ζ : Sigs} {ℓ₁ ℓ₂ a k : Nat}
-    (ls : Param ℓ₁ → Level ℓ₂) {p : Metalean.Checker.Value.Perm k}
-    {Δ Δ' : Metalean.Ctx ζ ℓ₁ a (a + k)} (h : p.TeleMatch Δ Δ') :
-    p.TeleMatch (Δ{ls}) (Δ'{ls}) := fun j => by
-  have hj := congrArg (fun e => e{ls}) (h j)
-  rw [Expr.instL_rename, Expr.instL_rename, Expr.instL_rename] at hj
-  change (Ctx.entry (Δ'{ls}) _ _).rename _ = ((Ctx.entry (Δ{ls}) _ _).rename _).rename p.toRen
-  rw [ctx_entry_instL, ctx_entry_instL]
-  exact hj
-
-private theorem ctx_instL_castEnd {ζ : Sigs} {ℓ₁ ℓ₂ a b c : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    (h : b = c) (Δ : Metalean.Ctx ζ ℓ₁ a b) :
-    (Δ.castEnd h){ls} = (Δ{ls}).castEnd h := by
-  subst h; rfl
-
-private theorem ctx_instL_param {ζ : Sigs} {ℓ a b : Nat} (Δ : Metalean.Ctx ζ ℓ a b) :
-    Δ{(Level.param : Param ℓ → Level ℓ)} = Δ := by
-  induction Δ with
-  | nil => rfl
-  | snoc Δ₀ t ih =>
-    change Ctx.snoc (Δ₀{(Level.param : Param ℓ → Level ℓ)}) (t{(Level.param : Param ℓ → Level ℓ)}) =
-      Ctx.snoc Δ₀ t
-    rw [ih, Expr.instL_param]
 
 private theorem canonicalMotive_inst {L : LogicalWorld} {n : Nat}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
@@ -2073,7 +2008,7 @@ private theorem canonicalFields_wf {L : LogicalWorld} {n : Nat}
     rw [← hfun]; exact h1
   exact h1'
 
-private theorem etaConstructor_apps {L : LogicalWorld} {n : Nat}
+theorem etaConstructor_apps {L : LogicalWorld} {n : Nat}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
     {c : Fin (ι.nctors sSort)} {hi : IsEmpty (Fin (ι.nindices sSort))}
     {lsFun : Fin ι.nlevels → Level L.ps.length}

@@ -43,8 +43,8 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | neutralApp h1 => exact sound_neutralApp h1
   | applySpineNil => exact sound_applySpineNil
   | applySpineCons _ _ ih1 ih2 => exact sound_applySpineCons ih1 ih2
-  | ctorProjNever h1 h2 h3 h4 h5 => exact sound_ctorProjNever h1 h2 h3 h4 h5
-  | ctorProjChecked h1 h2 h3 h4 _ _ ih1 ih2 => exact sound_ctorProjChecked h1 h2 h3 h4 ih1 ih2
+  | ctorProjNever h1 h2 h3 h4 _ => exact sound_ctorProj h1 h2 h3 h4
+  | ctorProjChecked h1 h2 h3 h4 _ _ _ _ => exact sound_ctorProj h1 h2 h3 h4
   | neutralProj _ => exact sound_neutralProj
   | strProj _ _ _ ih1 ih2 ih3 => exact sound_strProj ih1 ih2 ih3
   | strNil h1 h2 h3 h4 h5 h6 h7 d1 _ _ ih2 =>
@@ -65,7 +65,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | stepProj _ _ _ ih1 ih2 ih3 => exact sound_stepProj ih1 ih2 ih3
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => exact sound_stepNative hkm h1 h2 h3 ih1 ih2 h6
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => exact sound_stepDelta h1 h2 h3 h4 h5 ih1 ih2
-  | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 => exact sound_stepIota h1 h2 h3 h4 ih1 ih2 ih3 ih4 h9 h10 h11 h12 h13 ih5 h15 ih6 ih7
+  | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 _ ih6 ih7 => exact sound_stepIota h1 h2 h3 h4 ih1 ih2 ih3 ih4 h9 h10 h11 h12 h13 h15 ih6 ih7
   | stepQuot h1 h2 h3 _ _ h6 _ _ h9 ih1 _ ih3 ih4 =>
     exact sound_stepQuot h1 h2 h3 ih1 h6 ih3 ih4 h9
   | iotaPlain => exact sound_iotaPlain
@@ -216,8 +216,8 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | propGuardSkip => exact sound_propGuardSkip
   | propGuardCheck _ ih => exact sound_propGuardCheck ih
   | projPropIO => exact sound_projPropIO
-  | projPropDeclared h1 => exact sound_projPropDeclared h1
-  | projPropCheck h1 _ ih => exact sound_projPropCheck h1 ih
+  | projPropDeclared _ => exact sound_projPropDeclared
+  | projPropCheck _ _ ih => exact sound_projPropCheck ih
   | projType _ h2 _ h3 h4 h5 _ d3 d4 d5 d6 h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact sound_projType ih1 h2 h3 h4 h5 ih2 d3 ih3 d4 ih4 d5 ih5 d6 ih6 h11 ih7 ih8
   | projFieldsDone => exact sound_projFieldsDone
