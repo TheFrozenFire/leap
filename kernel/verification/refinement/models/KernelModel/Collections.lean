@@ -8,7 +8,6 @@ open Aeneas.Std.WP
 set_option autoImplicit true
 set_option maxRecDepth 2048
 noncomputable section
-open Classical
 
 namespace KernelModel
 
@@ -17,11 +16,11 @@ namespace FiniteMap
 def empty : FiniteMap K V := ⟨[], by simp⟩
 
 def lookup (m : FiniteMap K V) (k : K) : Option V :=
-  (m.entries.find? (fun p => p.1 = k)).map Prod.snd
+  (m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _))).map Prod.snd
 
 def erase (m : FiniteMap K V) (k : K) : FiniteMap K V :=
-  ⟨m.entries.filter (fun p => p.1 ≠ k), by
-    exact m.unique.sublist ((show (m.entries.filter (fun p => decide (p.1 ≠ k))).Sublist m.entries from List.filter_sublist).map Prod.fst)⟩
+  ⟨m.entries.filter (fun p => @decide (p.1 ≠ k) (@instDecidableNot _ (Classical.propDecidable _))), by
+    exact m.unique.sublist ((show (m.entries.filter (fun p => @decide (p.1 ≠ k) (@instDecidableNot _ (Classical.propDecidable _)))).Sublist m.entries from List.filter_sublist).map Prod.fst)⟩
 
 def put (m : FiniteMap K V) (k : K) (v : V) : FiniteMap K V :=
   ⟨(k, v) :: (m.erase k).entries, by
@@ -88,11 +87,12 @@ theorem mapCapacity_bound (m : std.collections.hash.map.HashMap K V S A) :
   (mapCapacityVal m).2
 
 def updateValue (m : FiniteMap K V) (k : K) (v : V) : FiniteMap K V :=
-  ⟨m.entries.map (fun p => (p.1, if p.1 = k then v else p.2)), by
+  ⟨m.entries.map (fun p => (p.1, @ite _ (p.1 = k) (Classical.propDecidable _) v p.2)), by
     simpa only [List.map_map, Function.comp_def] using m.unique⟩
 
 /-- The mathematical finite map made by cloning entries. A non-lawful Clone may identify distinct keys; such a dictionary is outside the HashMap contract. -/
 def clonedContents (entries : List (K × V)) : Result (FiniteMap K V) :=
+  letI : DecidableEq K := fun a b => Classical.propDecidable (a = b)
   if h : (entries.map Prod.fst).Nodup then ok ⟨entries, h⟩ else fail panic
 
 def cloneEntries (ck : core.clone.Clone K) (cv : core.clone.Clone V) :
@@ -906,7 +906,7 @@ namespace KernelModel
 
 /-- Lawfulness required for the identity-key specifications. It is a hypothesis about the translated Rust comparison, not an axiom about arbitrary Eq dictionaries. -/
 def EqSpec (eq : core.cmp.Eq K) : Prop :=
-  ∀ k q, eq.partialEqInst.eq k q = ok (decide (k = q))
+  ∀ k q, eq.partialEqInst.eq k q = ok (@decide (k = q) (Classical.propDecidable _))
 
 /-- Lawfulness of a borrowed-key view, including termination of Borrow and Eq. -/
 def BorrowSpec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K → Q) : Prop :=
@@ -914,8 +914,8 @@ def BorrowSpec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K 
 
 theorem search_spec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eq view) (q : Q) (entries : List (K × V)) :
-    FiniteMap.search borrow eq q entries = ok (entries.find? (fun p => view p.1 = q)) := by
-  have heq : ∀ k q, eq.partialEqInst.eq k q = ok (decide (k = q)) := h.2
+    FiniteMap.search borrow eq q entries = ok (entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))) := by
+  have heq : ∀ k q, eq.partialEqInst.eq k q = ok (@decide (k = q) (Classical.propDecidable _)) := h.2
   induction entries with
   | nil => rfl
   | cons p ps ih =>
@@ -933,7 +933,7 @@ theorem withContents_spec (m : std.collections.hash.map.HashMap K V S A) (c : Fi
     (hashQ : core.hash.Hash Q) (eqQ : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eqQ view) (m : std.collections.hash.map.HashMap K V S A) (q : Q) :
     std.collections.hash.map.HashMap.get eqK hashK build borrow hashQ eqQ m q
-      ⦃ r => r = (m.contents.entries.find? (fun p => view p.1 = q)).map Prod.snd ⦄ := by
+      ⦃ r => r = (m.contents.entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))).map Prod.snd ⦄ := by
   simp [std.collections.hash.map.HashMap.get, search_spec borrow eqQ view h]
 
 @[step] theorem map_contains_spec (eqK : core.cmp.Eq K) (hashK : core.hash.Hash K)
@@ -941,16 +941,16 @@ theorem withContents_spec (m : std.collections.hash.map.HashMap K V S A) (c : Fi
     (hashQ : core.hash.Hash Q) (eqQ : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eqQ view) (m : std.collections.hash.map.HashMap K V S A) (q : Q) :
     std.collections.hash.map.HashMap.contains_key eqK hashK build borrow hashQ eqQ m q
-      ⦃ r => r = (m.contents.entries.find? (fun p => view p.1 = q)).isSome ⦄ := by
+      ⦃ r => r = (m.contents.entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))).isSome ⦄ := by
   simp [std.collections.hash.map.HashMap.contains_key, search_spec borrow eqQ view h]
 
 theorem search_identity (eqK : core.cmp.Eq K) (h : EqSpec eqK) (m : FiniteMap K V) (k : K) :
     FiniteMap.search ⟨fun k => ok k⟩ eqK k m.entries =
-      ok (m.entries.find? (fun p => p.1 = k)) :=
+      ok (m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _))) :=
   search_spec _ _ id ⟨fun _ => rfl, h⟩ k m.entries
 
 theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
-    (h : entries.find? (fun p => decide (p.1 = k)) = some p) : p.1 = k := by
+    (h : entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = some p) : p.1 = k := by
   have := List.find?_some h
   simpa using this
 
@@ -966,7 +966,7 @@ theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
     (Nat.le_trans (FiniteMap.put_length_le _ _ _) hSize)
   obtain ⟨m', hret, hc⟩ := hp
   simp only [std.collections.hash.map.HashMap.insert, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [hret, bind_ok, spec_ok]
@@ -989,7 +989,7 @@ theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
     std.collections.hash.map.HashMap.remove eqK hashK build ⟨fun k => ok k⟩ hashK eqK m k
       ⦃ old m' => old = m.contents.lookup k ∧ m'.contents.lookup k = none ⦄ := by
   simp only [std.collections.hash.map.HashMap.remove, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [spec_ok]
@@ -1066,14 +1066,14 @@ namespace KernelModel
 
 theorem lookup_updateValue (m : FiniteMap K V) (k q : K) (v : V) :
     (updateValue m k v).lookup q =
-      (m.entries.find? (fun p => decide (p.1 = q))).map
-        (fun p => if p.1 = k then v else p.2) := by
+      (m.entries.find? (fun p => @decide (p.1 = q) (Classical.propDecidable _))).map
+        (fun p => @ite _ (p.1 = k) (Classical.propDecidable _) v p.2) := by
   simp [FiniteMap.lookup, updateValue, List.find?_map, Function.comp_def]
 
 theorem lookup_updateValue_same (m : FiniteMap K V) (k : K) (old v : V)
     (h : m.lookup k = some old) : (updateValue m k v).lookup k = some v := by
   rw [lookup_updateValue]
-  generalize hf : m.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none => simp only [FiniteMap.lookup, hf, Option.map_none] at h; contradiction
   | some p => simp [find_key _ _ _ hf]
@@ -1090,7 +1090,7 @@ theorem lookup_updateValue_same (m : FiniteMap K V) (k : K) (old v : V)
           | .Occupied o => .Occupied {o with value := v}
           | .Vacant o => .Vacant {o with value := some v})).contents.lookup k = some v ⦄ := by
   simp only [std.collections.hash.map.HashMap.entry, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [hSize, ↓reduceDIte, spec_ok]
@@ -1201,7 +1201,7 @@ theorem FiniteMap.lookup_erase_other (m : FiniteMap K V) (k q : K) (h : q ≠ k)
     std.collections.hash.map.HashMap.remove eqK hashK build ⟨fun k => ok k⟩ hashK eqK m k
       ⦃ _ m' => m'.contents.lookup q = m.contents.lookup q ⦄ := by
   simp only [std.collections.hash.map.HashMap.remove, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none => simp
   | some p =>
