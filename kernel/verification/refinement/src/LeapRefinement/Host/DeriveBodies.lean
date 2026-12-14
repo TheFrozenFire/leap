@@ -504,7 +504,7 @@ def finTypeFamily (m : Nat) (cases : Array Expr) : Expr :=
     let i0 := Expr.bvar 0
     .lam `i I
       (mkApp2 (mkConst ``Fin.elim0 [Level.succ (Level.succ Level.zero)])
-        (.lam `_ I (mkSort Level.one) .default) i0) .default
+        (mkSort Level.one) i0) .default
   else if m == 1 then
     .lam `_ I cases[0]! .default
   else
