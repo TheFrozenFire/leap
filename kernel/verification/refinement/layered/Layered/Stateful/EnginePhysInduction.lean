@@ -25,18 +25,10 @@ open Aeneas Aeneas.Std Result Kernel
 open Layered.Stateful
 
 elab "assemble_phys_frames " frames:ident : tactic => do
-  let components ← physCoreComponents
-  let steps ← components.mapM fun component => do
-    let step := mkIdent (component ++ `phys_step)
-    `(term| $step:ident $frames:ident)
-  let some last := steps.back? | throwError "empty evaluator block"
-  let proof ← (steps.pop.toList.reverse).foldlM
-    (fun rest step => `(term| And.intro $step $rest)) last
-  evalTactic (← `(tactic| exact $proof))
+  Layered.Check.EvaluatorFrame.assemble (← Layered.Check.EvaluatorFrame.evaluatorComponents) `phys_step frames
 
 namespace Layered.Stateful
 
-set_option maxHeartbeats 8000000 in
 private theorem evaluator_keeps_phys : CorePhysFrames Proof.Core.functions := by
   apply Proof.Core.induct CorePhysFrames CorePhysFrames.admissible
   intro fs frames
@@ -45,9 +37,9 @@ private theorem evaluator_keeps_phys : CorePhysFrames Proof.Core.functions := by
 
 elab "phys_from_core " getter:ident : tactic => withMainContext do
   let component ← realizeGlobalConstNoOverloadWithInfo getter
-  let components ← physCoreComponents
+  let components ← Layered.Check.EvaluatorFrame.evaluatorComponents
   let some index := components.idxOf? component | throwError "expected evaluator component"
-  let proof := physProjection index components.size (mkConst ``evaluator_keeps_phys)
+  let proof := Layered.Check.EvaluatorFrame.frameProjection index components.size (mkConst ``evaluator_keeps_phys)
   closeMainGoal `phys_from_core proof
 
 /-- Expose a component's frame under the evaluator function's extracted name. -/
@@ -99,7 +91,6 @@ private theorem packed_kind_ne (a b : scope_backend.PackedKind) :
 derive_phys_frame Kernel.nbe.Engine.check_value_binders_loop0_loop0
 
 helper_phys_type Kernel.nbe.Engine.check_value_binders_loop0
-set_option maxHeartbeats 4000000 in
 theorem Kernel.nbe.Engine.check_value_binders_loop0.phys_kept : Kernel.nbe.Engine.check_value_binders_loop0.PhysFrame := by
   unfold Kernel.nbe.Engine.check_value_binders_loop0.PhysFrame
   intro t
@@ -117,7 +108,6 @@ derive_phys_frame Kernel.nbe.Engine.check_value
 derive_phys_frame Kernel.nbe.Engine.check_telescope_inner_loop0_loop0
 
 helper_phys_type Kernel.nbe.Engine.check_telescope_inner_loop0
-set_option maxHeartbeats 4000000 in
 theorem Kernel.nbe.Engine.check_telescope_inner_loop0.phys_kept : Kernel.nbe.Engine.check_telescope_inner_loop0.PhysFrame := by
   unfold Kernel.nbe.Engine.check_telescope_inner_loop0.PhysFrame
   intro t

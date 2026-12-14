@@ -333,9 +333,16 @@ macro "names_normalize" : tactic =>
      try names_simp
      repeat' first | assumption | rfl | apply And.intro))
 
+elab "names_direct" : tactic => directFrame #[``KeepsNames.keeps, ``EngineNamesIn, ``ViewNamesIn, ``StoreNamesIn]
+
 macro "names_close" : tactic =>
   `(tactic| first
-    | exact True.intro | assumption | phys_bool_absurd | with_reducible rfl
+    | exact True.intro | assumption | names_direct | phys_bool_absurd | with_reducible rfl
+    | (intro f hf; first
+      | exact names_from_error hf
+      | exact names_from_str hf
+      | exact names_from_string hf
+      | exact names_from_failure hf (by assumption))
     | (names_normalize; all_goals names_close_leaf))
 
 def namesResidue (g : MVarId) : TacticM MessageData := do
@@ -369,7 +376,6 @@ def namesRecordFact (proof : Expr) (close : MVarId → TacticM Unit) : TacticM U
     setGoals [ob]
     close ob
   setGoals [newGoal]
-  evalTactic (← `(tactic| names_split_pairs))
 
 def namesAssertFact (proof : Expr) : TacticM Unit :=
   namesRecordFact proof fun ob => do
@@ -425,21 +431,29 @@ def namesFrameContext : TacticM (Expr × Expr × Expr) := withMainContext do
   let (some c, some ht, some hk) := (found, phys, key) | throwError "missing name frame context"
   return (c, ht, hk)
 
+private theorem namesReturn {α : Type} [KeepsNames α] {x y : α}
+    (t : NamesFrameContext) (h : Result.ok x = Result.ok y) (hx : KeepsNames.keeps t x) :
+    KeepsNames.keeps t y := by
+  cases Result.ok_injective h
+  exact hx
+
+def exposeNamesReturn (call : Ident) : TacticM Unit := withMainContext do
+  let g ← getMainGoal
+  let decl ← getLocalDeclFromUserName call.getId
+  let some (_, lhs, rhs) := decl.type.eq? | return
+  let lhs := lhs.headBeta.consumeMData
+  let target ← g.getType
+  if lhs.isAppOf ``Result.ok && target.isAppOf ``KeepsNames.keeps && target.appArg! == rhs.appArg! then
+    let pf := mkAppN (mkConst ``namesReturn)
+      #[target.getArg! 0, target.getArg! 1, lhs.appArg!, rhs.appArg!, target.getArg! 2, decl.toExpr]
+    let m ← mkFreshExprSyntheticOpaqueMVar (mkApp target.appFn! lhs.appArg!)
+    g.assign (mkApp pf m)
+    replaceMainGoal [m.mvarId!]
+  else
+    evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
+
 def finishNames (call : Ident) (loopName ihName : Name) (recursive : Bool) : TacticM Unit := do
-  let impossible ← withMainContext do
-    for ld in ← getLCtx do
-      let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | continue
-      if rhs.isAppOf ``Result.ok then
-        if lhs.isAppOf ``Result.fail then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (vis_not_ok $h:ident).elim))
-          return true
-        if lhs.isAppOf ``Result.div then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (div_not_ok $h:ident).elim))
-          return true
-    return false
-  if impossible then return
+  if ← EvaluatorFrame.closeImpossible call then return
   let (c, ht, hk) ← namesFrameContext
   let loop ← if recursive then withMainContext do pure (some (← getLocalDeclFromUserName loopName).toExpr) else pure none
   let ih ← if recursive then withMainContext do pure (some (← getLocalDeclFromUserName ihName).toExpr) else pure none
@@ -455,7 +469,7 @@ def finishNames (call : Ident) (loopName ihName : Name) (recursive : Bool) : Tac
     if let some (frame, args) := frame then
       namesAssertFact (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
     namesAddCallFact lhs c h
-  evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
+  exposeNamesReturn call
   let saved ← saveState
   try evalTactic (← `(tactic| names_close))
   catch _ =>
@@ -483,6 +497,22 @@ theorem names_packed_kind_ne (a b : scope_backend.PackedKind) :
     simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
       scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq, scope_backend.PackedKind.read_discriminant]
 
+theorem names_bind {α β : Type} [KeepsNames α] [KeepsNames β] {t : NamesFrameContext} {a : Result α}
+    {k : α → Result β} {out : β} (call : Aeneas.Std.bind a k = .ok out)
+    (bound : ∀ v, a = .ok v → KeepsNames.keeps t v)
+    (then_ : ∀ v, KeepsNames.keeps t v → k v = .ok out → KeepsNames.keeps t out) :
+    KeepsNames.keeps t out := by
+  obtain ⟨v, h, h'⟩ := bind_eq_ok call
+  exact then_ v (bound v h) h'
+
+elab "walk_names_external " call:ident : tactic =>
+  EvaluatorFrame.walk call (do evalTactic (← `(tactic| refine names_bind $call:ident ?_ ?_)))
+    (finishNames call `_ `_ false) 500
+
+elab "walk_names_loop " call:ident loop:ident ih:ident : tactic =>
+  EvaluatorFrame.walk call (do evalTactic (← `(tactic| refine names_bind $call:ident ?_ ?_)))
+    (finishNames call loop.getId ih.getId true) 500
+
 elab "derive_names_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let frameType := mkIdent (declName ++ `NamesFrame)
@@ -491,7 +521,7 @@ elab "derive_names_frame " fn:ident : command => do
     Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) declName
   elabCommand (← `(command| helper_names_type $fn))
   if recursive then
-    elabWithHeartbeats 4000000 (← `(command|
+    elabCommand (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intro c
@@ -503,10 +533,9 @@ elab "derive_names_frame " fn:ident : command => do
         try simp only [scope_backend.PackedNode.binary, scope_backend.PackedNode.unary,
           scope_backend.PackedNode.impl.kind, scope_backend.PackedNode.extra_index,
           core.option.Option.as_mut, core.option.Option.as_ref, core.option.Option.take] at call
-        unwind call
-        all_goals finish_names_loop call loop ih))
+        walk_names_loop call loop ih))
   else
-    elabWithHeartbeats 4000000 (← `(command|
+    elabCommand (← `(command|
       theorem $theoremName:ident : $frameType := by
         unfold $frameType
         intro c
@@ -516,8 +545,7 @@ elab "derive_names_frame " fn:ident : command => do
         try simp only [scope_backend.PackedNode.binary, scope_backend.PackedNode.unary,
           scope_backend.PackedNode.impl.kind, scope_backend.PackedNode.extra_index,
           core.option.Option.as_mut, core.option.Option.as_ref, core.option.Option.take] at call
-        unwind call
-        all_goals finish_names_external call))
+        walk_names_external call))
 
 helper_names_type Kernel.nbe.Engine.push
 theorem Kernel.nbe.Engine.push.names_kept : Kernel.nbe.Engine.push.NamesFrame := by
@@ -594,7 +622,46 @@ derive_names_frame Kernel.nbe.Engine.sparse_frame
 derive_names_frame Kernel.nbe.Engine.prune_sparse_loop0
 derive_names_frame Kernel.nbe.Engine.prune_sparse
 derive_names_frame Kernel.nbe.Engine.neutral_proj
-derive_names_frame Kernel.nbe.Engine.import_level
+helper_names_type Kernel.nbe.Engine.import_level
+theorem Kernel.nbe.Engine.import_level.names_kept : Kernel.nbe.Engine.import_level.NamesFrame := by
+  intro c
+  partial_induct Kernel.nbe.Engine.import_level
+  intro loop ih en l out call ht hk held
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨o, _, call⟩ := bind_eq_ok call
+  cases o with
+  | some _ =>
+    cases Result.ok_injective call
+    exact ⟨trivial, held⟩
+  | none =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨u, read, call⟩ := bind_eq_ok call
+    have hu := term_level_names c read held.1 hk
+    refine names_bind call ?_ ?_
+    · intro pair run
+      cases u with
+      | Zero | Param _ => cases Result.ok_injective run; exact ⟨held, hu⟩
+      | Succ _ =>
+        obtain ⟨⟨_, _⟩, h, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨(ih _ _ _ h ht hk held).2, trivial⟩
+      | Max _ _ | IMax _ _ =>
+        obtain ⟨⟨_, _⟩, h, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, h', run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨(ih _ _ _ h' ht hk (ih _ _ _ h ht hk held).2).2, trivial⟩
+    · rintro ⟨en', node⟩ ⟨he, hn⟩ run
+      obtain ⟨⟨_, _⟩, level, run⟩ := bind_eq_ok run
+      have levels := (term.Universes.level.names_kept c _ _ _ level ht hk he.2.2.2.2.1.1 hn).2
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨ht', env, packed, extra, ⟨_, slots⟩, fail⟩ := he
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨trivial, ht', env, packed, extra, ⟨levels, slots⟩, fail⟩
+      · cases Result.ok_injective run
+        exact ⟨trivial, ht', env, packed, extra, ⟨levels, slots⟩, fail⟩
 derive_names_frame Kernel.nbe.Engine.subst_level
 derive_names_frame Kernel.nbe.Engine.sort
 derive_names_frame Kernel.nbe.Engine.const_levels_loop
@@ -611,7 +678,13 @@ derive_names_frame Kernel.nbe.Engine.levels_eq
 derive_names_frame Kernel.nbe.Engine.same_head
 derive_names_frame Kernel.nbe.View.spine
 derive_names_frame Kernel.nbe.Engine.neutral_apply
-derive_names_frame Kernel.nbe.Engine.eval_const_head
+helper_names_type Kernel.nbe.Engine.eval_const_head
+theorem Kernel.nbe.Engine.eval_const_head.names_kept : Kernel.nbe.Engine.eval_const_head.NamesFrame := by
+  intro c en env head p out call ht hk hen hp kind
+  have bound := const_name_of_packed ht hk hp kind
+  unfold nbe.Engine.eval_const_head at call
+  simp only [scope_backend.PackedNode.unary, bind_ok] at call
+  walk_names_external call
 derive_names_frame Kernel.nbe.Engine.native_count
 derive_names_frame Kernel.nbe.Engine.extend_loop
 derive_names_frame Kernel.nbe.Engine.exact_vars_loop0
