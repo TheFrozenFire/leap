@@ -87,9 +87,9 @@ meta def unwindLead (h : Ident) (m m' : Expr) : TacticM Unit := withMainContext 
   liftMetaTactic1 fun g => g.replaceLocalDeclDefEq decl.fvarId newTy
 
 open Lean Elab Tactic Meta in
-/-- Split on the condition of the `if` that heads `h`'s left side, or heads the first step of its leading bind,
-and reduce that `if` alone in each case: goals `isTrue` and `isFalse`, each with the condition as an
-inaccessible hypothesis. -/
+/-- Reduce the `if` that heads `h`'s left side, or heads the first step of its leading bind: by a hypothesis that
+already decides its condition, or else by splitting on the condition with the `if`'s own decision procedure into
+goals tagged `isTrue` and `isFalse`, each with the condition as an inaccessible hypothesis. -/
 elab "unwind_cond " h:ident : tactic => withMainContext do
   let decl ← getLocalDeclFromUserName h.getId
   let some (_, lhs, _) := (← instantiateMVars decl.type).eq? | throwError "unwind_cond: not an equation"
@@ -100,26 +100,31 @@ elab "unwind_cond " h:ident : tactic => withMainContext do
   let dep := m.isAppOf ``dite
   let c := m.getArg! 1
   let g ← getMainGoal
-  let hc ← mkFreshUserName `h
-  let (pos, neg) ← g.byCases c hc
-  let mut goals := []
-  for (sub, positive) in [(pos, true), (neg, false)] do
-    let next ← sub.mvarId.withContext do
-      let eqn := if dep then (if positive then ``dite_eq_left else ``dite_eq_right)
-        else (if positive then ``ite_eq_left else ``ite_eq_right)
-      let mEq ← mkAppOptM eqn #[c, m.getArg! 2, mkFVar sub.fvarId, m.getArg! 0, m.getArg! 3, m.getArg! 4]
-      let hDecl ← getLocalDeclFromUserName h.getId
-      let lhsEq ← if isBind then
-          let motive ← withLocalDeclD `z (← inferType m) fun z =>
-            mkLambdaFVars #[z] (mkAppN lhs.getAppFn (lhs.getAppArgs.set! (lhs.getAppNumArgs - 2) z))
-          mkCongrArg motive mEq
-        else pure mEq
-      let proof ← mkEqTrans (← mkEqSymm lhsEq) hDecl.toExpr
-      let r ← sub.mvarId.replace hDecl.fvarId proof
-      r.mvarId.setTag (if positive then `isTrue else `isFalse)
-      pure r.mvarId
-    goals := goals ++ [next]
-  replaceMainGoal goals
+  -- Reduce the `if` in `g` by the hypothesis `hc : c` (positive) or `hc : ¬c`.
+  let reduce (g : MVarId) (positive : Bool) (hc : Expr) : MetaM MVarId := g.withContext do
+    let eqn := if dep then (if positive then ``dite_eq_left else ``dite_eq_right)
+      else (if positive then ``ite_eq_left else ``ite_eq_right)
+    let mEq ← mkAppOptM eqn #[c, m.getArg! 2, hc, m.getArg! 0, m.getArg! 3, m.getArg! 4]
+    let hDecl ← getLocalDeclFromUserName h.getId
+    let lhsEq ← if isBind then
+        let motive ← withLocalDeclD `z (← inferType m) fun z =>
+          mkLambdaFVars #[z] (mkAppN lhs.getAppFn (lhs.getAppArgs.set! (lhs.getAppNumArgs - 2) z))
+        mkCongrArg motive mEq
+      else pure mEq
+    let proof ← mkEqTrans (← mkEqSymm lhsEq) hDecl.toExpr
+    return (← g.replace hDecl.fvarId proof).mvarId
+  -- A condition already decided by a hypothesis in context reduces without a split.
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty := (← instantiateMVars d.type).consumeMData
+    if ty == c then
+      replaceMainGoal [← reduce g true d.toExpr]
+      return
+    if ty.isAppOfArity ``Not 1 && ty.appArg!.consumeMData == c then
+      replaceMainGoal [← reduce g false d.toExpr]
+      return
+  let (pos, neg) ← g.byCasesDec c (m.getArg! 2) (← mkFreshUserName `h)
+  replaceMainGoal [← reduce pos.mvarId true (mkFVar pos.fvarId), ← reduce neg.mvarId false (mkFVar neg.fvarId)]
 
 open Lean Elab Tactic Meta in
 /-- Reduce or split a branch `m` of `h`: a match with a single alternative (a tuple pattern) on a
