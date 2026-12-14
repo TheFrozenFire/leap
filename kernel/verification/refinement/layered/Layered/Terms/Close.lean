@@ -87,7 +87,7 @@ theorem may_contain_false {s : scope_backend.Storage} {e target v : U32} (hok : 
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   rw [hkt] at hb
   cases packedKind_self hb
-  rw [if_pos rfl] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨pn, hpn, h⟩ := bind_eq_ok h
   have hcn := arenaCell_of_index (a := s.packed) hpn
   rw [cast_usize_val] at hcn
@@ -96,14 +96,14 @@ theorem may_contain_false {s : scope_backend.Storage} {e target v : U32} (hok : 
   apply RawTerm.close_of_freeBound_le
   rw [← hat]
   by_cases hf : inlineFree pn < scope_backend.FREE_SAT
-  · rw [if_pos hf] at h
+  · rw [ite_eq_left hf] at h
     have hle : ¬ (core.convert.num.FromU32U8.from (inlineFree pn) > pt.a) := by
       simpa using Result.ok_injective h
     simp only [gt_iff_lt, not_lt] at hle
     have hv : (core.convert.num.FromU32U8.from (inlineFree pn)).val ≤ pt.a.val := hle
     rw [core.convert.num.FromU32U8.from_val_eq, hm.freeInline hf] at hv
     exact hv
-  · rw [if_neg hf] at h
+  · rw [ite_eq_right hf] at h
     obtain ⟨f, hfs, hfv, -⟩ := hm.freeSat hf
     rcases ite_ok h with ⟨-, h⟩ | ⟨-, h⟩
     · cases Result.ok_injective h

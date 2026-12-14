@@ -39,7 +39,6 @@ Coverage:
 
 namespace Metalean.Checker.Value.Test
 
-set_option linter.hashCommand false
 
 open Metalean.Checker.Fast (FLevel)
 

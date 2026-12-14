@@ -21,7 +21,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.error.ErrorDiagnostic.refresh_storage
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.error.ErrorDiagnostic.with_provisional_constants
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.inductive.Nested.replace_uncached_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.inductive.Nested.restore_recursor_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.inductive.Recursors.declarations_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.inductive.validate_all
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.bits_context
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.bits_on_false
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.euclid_lam
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.fix_context
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.nbe.Engine.check_decl_type
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.nbe.Engine.check_decl_value
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L021_0

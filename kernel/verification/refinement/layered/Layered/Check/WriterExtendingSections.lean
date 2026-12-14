@@ -2554,7 +2554,7 @@ theorem extending_writer_decodes_of_sections
       simp [widths] at hsbWl; omega
     have hbb : pool4.bytes_base.val = (bytesN sbB.val).length := by
       rw [hpe.2.1]
-      show (UScalar.cast UScalarTy.U64 rB0).val = _
+      change (UScalar.cast UScalarTy.U64 rB0).val = _
       rw [hcB0, hbnB]
       simp only [bytesN, List.length_map]
       simp [widths] at hsbBl; omega

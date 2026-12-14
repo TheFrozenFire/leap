@@ -33,7 +33,7 @@ theorem interner_insert_flat {K V : Type} {hH : core.hash.Hash K}
       obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
       obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      show (back m1).flat = _
+      change (back m1).flat = _
       rw [hback]
       exact Leap.Image.map_insert_flat hm1
   · obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -124,7 +124,7 @@ theorem interner_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.E
   obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
   obtain ⟨⟨_, m1⟩, hm1, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  show (back m1).flat = _
+  change (back m1).flat = _
   rw [hback]
   exact map_remove_flat hm1
 
@@ -160,7 +160,7 @@ theorem terms_rewind_map_flat {t t' : term.Terms} {mark : term.TermsCheckpoint}
   obtain ⟨⟨b, a, i⟩, hr, hu⟩ := bind_eq_ok hu
   obtain ⟨_, -, hu⟩ := bind_eq_ok hu
   cases Result.ok_injective hu
-  show i.base.flat = _
+  change i.base.flat = _
   rw [← hu1]
   unfold verified_level_store.rewind at hr
   obtain ⟨⟨o, s1⟩, -, hr⟩ := bind_eq_ok hr

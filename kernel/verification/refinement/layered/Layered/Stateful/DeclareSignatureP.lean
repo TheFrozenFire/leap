@@ -429,8 +429,7 @@ private theorem bind_loop0_budget
   unwind call
   all_goals
     try have recursive := ih _ _ _ _ call newBudget
-    simp only [withBudget, bindLoop0WithBudget, bindLoop1WithBudget,
-      nbe.Engine.impl.locals] at *
+    simp only [withBudget, bindLoop0WithBudget, nbe.Engine.impl.locals] at *
     simp only [*, bind_ok, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
       Bool.false_eq_true, ↓reduceIte]
   all_goals first | exact call | exact recursive | rfl | simpa only [*] using recursive
@@ -452,10 +451,9 @@ private theorem bind_loop1_budget
   unwind call
   all_goals
     try have recursive := ih _ _ _ _ call newBudget
-    simp only [withBudget, bindLoop0WithBudget, bindLoop1WithBudget,
+    simp only [withBudget, bindLoop1WithBudget,
       nbe.Engine.impl.locals] at *
-    simp only [*, bind_ok, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
-      Bool.false_eq_true, ↓reduceIte]
+    simp only [*, bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte]
   all_goals first | exact call | exact recursive | rfl | simpa only [*] using recursive
 
 private noncomputable def consecutiveLoopWithBudget := check.Checker.consecutive_loop

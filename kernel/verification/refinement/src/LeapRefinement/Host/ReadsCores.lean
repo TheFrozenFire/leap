@@ -399,7 +399,7 @@ def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array N
     let memR := readsName inst memB
     if (← getEnv).contains memR then continue
     let ok ← tryCatchRuntimeEx
-      (withCurrHeartbeats do
+      (do
         let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
           let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
           withLocalDeclD `h allPTy fun h => do
@@ -421,7 +421,7 @@ def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array N
     unless ok do allOk := false
   unless allOk do return false
   tryCatchRuntimeEx
-    (withCurrHeartbeats do
+    (do
       let I := mkApp (mkConst ``Fin) (mkNatLit n)
       let bIn := mkConst (baseB ++ `In)
       let bMembers := mkConst membersB
@@ -445,13 +445,12 @@ def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array N
 
 /-- Prove `Body.ReadsWithin P B` over any entry body, closure, or derived core using the generated tables. -/
 elab "reads_within" : tactic => Tactic.liftMetaTactic fun g => do
-  withCurrHeartbeats do
-    let (_, g) ← g.intros
-    let ty ← instantiateMVars (← g.getType)
-    unless ty.isAppOf ``Body.ReadsWithin || ty.isAppOf ``MBody.ReadsWithin do
-      throwError "reads_within: expected Body.ReadsWithin or MBody.ReadsWithin, got {ty}"
-    let P := ty.appFn!.appArg!
-    prove none P none g
+  let (_, g) ← g.intros
+  let ty ← instantiateMVars (← g.getType)
+  unless ty.isAppOf ``Body.ReadsWithin || ty.isAppOf ``MBody.ReadsWithin do
+    throwError "reads_within: expected Body.ReadsWithin or MBody.ReadsWithin, got {ty}"
+  let P := ty.appFn!.appArg!
+  prove none P none g
   return []
 
 /-- Topologically sort a module's cores so callees within the same module come before callers (including callees
@@ -505,6 +504,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
   let mut failedBlocks : Std.HashSet Name := {}
   for c in modCores do
     let some key := keyOf[c]? | continue
+    if (← getEnv).contains (readsName instName c) then continue
     let sig ← forallTelescope (← inferType (mkConst c)) fun _ ret => do
       let ret ← whnfR ret
       unless ret.isAppOfArity ``Body 2 do throwError "{c} does not return a Body: {ret}"
@@ -526,7 +526,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
       failed := failed + 1
       continue
     let proved ← tryCatchRuntimeEx
-      (withCurrHeartbeats do
+      (do
         let some val := ((← getEnv).find? c).bind (·.value?) | throwError "{c} has no value"
         let sites ← collectSites instName (({} : Std.HashSet Name).insert c) val
         let sitesNm := sitesName instName c
@@ -552,5 +552,153 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
         pure false
     if proved then done := done + 1 else failed := failed + 1
   logInfo m!"{done} read bounds, {failed} failed"
+
+
+/-- Declare the deduplicated site list `Reads.<f₀>.members.sites` for a mutual block. -/
+def deriveMutualSites (inst : Name) (f0 : Name) : MetaM Unit := do
+  let ci ← getConstInfo f0
+  let fs := ci.all.toArray
+  let baseB := bodyNs inst ++ fs[0]!
+  let membersB := baseB ++ `members
+  let membersSitesNm := sitesName inst membersB
+  let env ← getEnv
+  if env.contains membersSitesNm || !env.contains membersB then return
+  let siteTy := mkConst (`Leap.Host ++ inst ++ `Site)
+  let mut selfNames : Std.HashSet Name := ({} : Std.HashSet Name).insert membersB
+  for f in fs do
+    selfNames := selfNames.insert (bodyNs inst ++ f)
+    selfNames := selfNames.insert (bodyNs inst ++ f ++ `member)
+  let mut allSites : Array Expr := #[]
+  for f in fs do
+    let memB := bodyNs inst ++ f ++ `member
+    if let some val := (env.find? memB).bind (·.value?) then
+      for s in ← collectSites inst selfNames val do
+        allSites := allSites.push s
+  let sites ← sortUniqueSites allSites
+  declareSites membersSitesNm siteTy sites
+
+/-- Prove and declare `Reads.<fⱼ>.member` for one member of a mutual block. -/
+def deriveMutualMember (inst : Name) (f0 : Name) (j : Nat) : MetaM Unit := do
+  let ci ← getConstInfo f0
+  let fs := ci.all.toArray
+  let baseB := bodyNs inst ++ fs[0]!
+  let membersB := baseB ++ `members
+  let membersSitesNm := sitesName inst membersB
+  let memB := bodyNs inst ++ fs[j]! ++ `member
+  let memR := readsName inst memB
+  let env ← getEnv
+  if env.contains memR || !env.contains membersB then return
+  let sig := mkConst (`Leap.Host ++ inst ++ `signature)
+  let siteTy := mkConst (`Leap.Host ++ inst ++ `Site)
+  let predTy ← mkArrow siteTy (mkSort Level.zero)
+  let sites ← readSiteList membersSitesNm
+  let sitesConst := mkConst membersSitesNm
+  let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
+    let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
+    withLocalDeclD `h allPTy fun h => do
+      forallTelescope (← inferType (mkConst memB)) fun xs _ => do
+        let goalTy ← mkAppOptM ``MBody.ReadsWithin #[some sig, none, none, none, none, some P, some (mkAppN (mkConst memB) xs)]
+        let stmt ← mkForallFVars (#[P, h] ++ xs) goalTy
+        let bodyProof ← withUnpackedAllP P h siteTy sites fun siteMap => do
+          let mvar ← mkFreshExprMVar goalTy
+          prove (some inst) P (some siteMap) mvar.mvarId!
+          instantiateMVars mvar
+        let value ← mkLambdaFVars (#[P, h] ++ xs) bodyProof
+        return (stmt, value)
+  if value.hasMVar then throwError "{memB}: the member ReadsWithin proof has metavariables"
+  addDecl (.thmDecl (TheoremVal.mk ⟨memR, [], stmt⟩ value [memR]))
+
+/-- Prove and declare `Reads.<f₀>.members` combining all member bounds. -/
+def deriveMutualFinish (inst : Name) (f0 : Name) : MetaM Unit := do
+  let ci ← getConstInfo f0
+  let fs := ci.all.toArray
+  let n := fs.size
+  let baseB := bodyNs inst ++ fs[0]!
+  let membersB := baseB ++ `members
+  let membersR := readsName inst membersB
+  let membersSitesNm := sitesName inst membersB
+  let env ← getEnv
+  if env.contains membersR || !env.contains membersB then return
+  let sig := mkConst (`Leap.Host ++ inst ++ `signature)
+  let siteTy := mkConst (`Leap.Host ++ inst ++ `Site)
+  let predTy ← mkArrow siteTy (mkSort Level.zero)
+  let sitesConst := mkConst membersSitesNm
+  let I := mkApp (mkConst ``Fin) (mkNatLit n)
+  let bIn := mkConst (baseB ++ `In)
+  let bMembers := mkConst membersB
+  let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
+    let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
+    withLocalDeclD `h allPTy fun h => do
+      let motive ← withLocalDeclD `i I fun i => do
+        mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp bIn i) fun x => do
+          mkForallFVars #[x] (← mkAppOptM ``MBody.ReadsWithin #[some sig, none, none, none, none, some P, some (mkApp (mkApp bMembers i) x)]))
+      let famStmt ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp motive i).headBeta
+      let memberProofs := fs.map fun f =>
+        mkApp2 (mkConst (readsName inst (bodyNs inst ++ f ++ `member))) P h
+      let famVal ← instantiateMVars (← DeriveBodies.finFamily n motive memberProofs)
+      return (← mkForallFVars #[P, h] famStmt, ← mkLambdaFVars #[P, h] famVal)
+  if value.hasMVar then throwError "{membersB}: the block ReadsWithin proof has metavariables"
+  addDecl (.thmDecl (TheoremVal.mk ⟨membersR, [], stmt⟩ value [membersR]))
+
+/-- Prove and declare `Reads.<c>` for one core `c` (and any unproved local callee cores in `mod`). -/
+partial def deriveReadsFor (instName mod : Name) (targets : Array Name) : MetaM Unit := do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? mod | throwError "{mod} is not imported"
+  let cores := DeriveBodies.coreExt.getState env
+  let mut keyOf : Std.HashMap Name Expr := {}
+  for ((inst, key), n) in cores.toList do
+    if inst == instName then keyOf := keyOf.insert n key
+  let modCoreSet : Std.HashSet Name :=
+    env.header.moduleData[idx.toNat]!.constNames.foldl (fun s c => if keyOf[c]?.isSome then s.insert c else s) {}
+  let visited ← IO.mkRef ({} : Std.HashSet Name)
+  let order ← IO.mkRef (#[] : Array Name)
+  let rec visit (c : Name) : MetaM Unit := do
+    if (← visited.get).contains c || (← getEnv).contains (readsName instName c) then return
+    visited.modify (·.insert c)
+    if let some v := ((← getEnv).find? c).bind (·.value?) then
+      for u in v.getUsedConstants do
+        if modCoreSet.contains u && u != c then visit u
+    order.modify (·.push c)
+  for f in targets do
+    let c := bodyNs instName ++ f
+    if modCoreSet.contains c then visit c
+  let sig := mkConst (`Leap.Host ++ instName ++ `signature)
+  let siteTy := mkConst (`Leap.Host ++ instName ++ `Site)
+  let predTy ← mkArrow siteTy (mkSort Level.zero)
+  for c in ← order.get do
+    if (← getEnv).contains (readsName instName c) then continue
+    let some val := ((← getEnv).find? c).bind (·.value?) | throwError "{c} has no value"
+    let sites ← collectSites instName (({} : Std.HashSet Name).insert c) val
+    let sitesNm := sitesName instName c
+    declareSites sitesNm siteTy sites
+    let sitesConst := mkConst sitesNm
+    let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
+      let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
+      withLocalDeclD `h allPTy fun h => do
+        forallTelescope (← inferType (mkConst c)) fun xs _ => do
+          let goalTy ← mkAppOptM ``Body.ReadsWithin #[some sig, none, some P, some (mkAppN (mkConst c) xs)]
+          let stmt ← mkForallFVars (#[P, h] ++ xs) goalTy
+          let bodyProof ← withUnpackedAllP P h siteTy sites fun siteMap => do
+            let mvar ← mkFreshExprMVar goalTy
+            prove (some instName) P (some siteMap) mvar.mvarId!
+            instantiateMVars mvar
+          let value ← mkLambdaFVars (#[P, h] ++ xs) bodyProof
+          return (stmt, value)
+    if value.hasMVar then throwError "{c}: the ReadsWithin proof has metavariables"
+    let rNm := readsName instName c
+    addDecl (.thmDecl (TheoremVal.mk ⟨rNm, [], stmt⟩ value [rNm]))
+
+elab "derive_reads_mutual_sites " inst:ident f0:ident : command => liftTermElabM do
+  deriveMutualSites inst.getId (← realizeGlobalConstNoOverloadWithInfo f0)
+
+elab "derive_reads_mutual_member " inst:ident f0:ident j:num : command => liftTermElabM do
+  deriveMutualMember inst.getId (← realizeGlobalConstNoOverloadWithInfo f0) j.getNat
+
+elab "derive_reads_mutual_finish " inst:ident f0:ident : command => liftTermElabM do
+  deriveMutualFinish inst.getId (← realizeGlobalConstNoOverloadWithInfo f0)
+
+elab "derive_reads_for " inst:ident mod:ident fs:(ppSpace ident)* : command => liftTermElabM do
+  let nms ← fs.mapM fun f => realizeGlobalConstNoOverloadWithInfo f
+  deriveReadsFor inst.getId mod.getId nms
 
 end Leap.Host.ReadsCores

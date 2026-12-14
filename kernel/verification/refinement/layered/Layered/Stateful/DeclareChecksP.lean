@@ -436,7 +436,7 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
               have read := MBody.evalWith_ofBody_ok levelsRun
               simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
               erw [scope_backend.Storage.const_universe_args_src wf.terms.packed wf.terms.level_args legal read]
-              simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+              simp only [bind_ok]
               obtain ⟨_, pre⟩ := body_prefix _ _ read
               replace legal := allReplies_suffix (pre ▸ legal)
             all_goals

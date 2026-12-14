@@ -3,7 +3,6 @@ import Layered.Check.VerifierOpMethodsP
 /-! Run-level frames of the verifier's four loops, by `Body.mutual_spec` and `vrunLoopP`. -/
 
 set_option autoImplicit false
-set_option linter.unusedVariables false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical

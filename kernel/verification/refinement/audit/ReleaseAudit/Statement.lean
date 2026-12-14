@@ -10,7 +10,7 @@ namespace ReleaseAudit.StatementAudit
 open Leap.Statement Leap.EndStatement
 
 #audit_export Leap.Statement.kernel_sound :
-    ∀ (b : BuildIdentity) (host : ExtractionAndHostPremises b),
+    ∀ (b : BuildIdentity), auditArg% host (ExtractionAndHostPremises b) →
       NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr
 
 #audit_statement_files "audit/contracts/statement-declarations.tsv"

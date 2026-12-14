@@ -12,7 +12,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.check_block_closed_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.check_recursor_names
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.constructor_field_origins_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.declare_supplied
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.dependencies.DependencyWalk.expressions_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.dependencies.DependencyWalk.expressions_resolving_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.has_occ_walk_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.has_recursive_ctor_loop0_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32.call_mut
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.install_inductive_metadata
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.may_have_nested_loop0_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_1

@@ -542,7 +542,7 @@ private theorem usize_shr6 (idx : Usize) : (UScalar.wrapping_shr_IScalar idx 6#i
     rcases System.Platform.numBits_eq with hb | hb <;> simp [UScalarTy.numBits, hb]
   change (idx.bv.ushiftRight ((6#i32).bv.toNat % UScalarTy.Usize.numBits)).toNat = _
   rw [h6]
-  show (idx.bv >>> 6).toNat = _
+  change (idx.bv >>> 6).toNat = _
   rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
   rfl
 
@@ -557,7 +557,7 @@ private theorem u64_mask_val (k : Usize) (hk : k.val < 64) :
   rw [hkb, Nat.mod_eq_of_lt hk, BitVec.shiftLeft_eq, BitVec.toNat_shiftLeft]
   have h1 : (1#u64).bv.toNat = 1 := rfl
   rw [h1, Nat.one_shiftLeft]
-  show 2 ^ k.val % 2 ^ 64 = _
+  change 2 ^ k.val % 2 ^ 64 = _
   exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hk)
 
 private theorem nat_and_two_pow (w k : Nat) : (w &&& 2 ^ k ≠ 0) ↔ w.testBit k = true := by

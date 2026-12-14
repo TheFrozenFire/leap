@@ -3,7 +3,6 @@ import Layered.Check.VerifierFrameMethods
 /-! Frames of the verifier's loops, by induction on their fixed points. -/
 
 set_option autoImplicit false
-set_option linter.unusedVariables false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical

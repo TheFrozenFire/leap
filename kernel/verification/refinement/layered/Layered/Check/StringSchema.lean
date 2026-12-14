@@ -70,7 +70,7 @@ theorem const_view_args {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
     · simp [UniverseArgs.toList, nil]
   · obtain ⟨args, hargs⟩ : ∃ args, universeArgsOfList us.data.val = some args := by
       exact ⟨some ⟨Slice.from us.data.val bounded⟩, by
-        simp only [universeArgsOfList, nil, ↓reduceIte, dif_pos bounded]⟩
+        simp only [universeArgsOfList, nil, ↓reduceIte, dite_eq_left bounded]⟩
     refine ⟨args, ?_, universeArgsOfList_toList hargs⟩
     simp only [termCell_eq, hp, Option.bind_some, packedTerm, kind, hn, decode]
     simp only [Option.bind_eq_bind, Option.bind_some, hargs]

@@ -1634,10 +1634,10 @@ private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
     obtain ⟨h, raw, present, den⟩ := rows.complete r mem
     obtain ⟨i, lit, lookup, named, installed⟩ := queryRowNatSpelled rows.envRows closed present den nat member
     have fixed : sp ∈ fixedSpellings := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl <;> decide
     have res : toStr (sp.toStringWithSep "." false) ∈ reservedTexts := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl
       · change toStr "Nat" ∈ reservedTexts
         simp [reservedTexts]
@@ -2450,7 +2450,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
       cases ot with
       | none => cases Result.ok_injective run
       | some d =>
-        simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+        simp only [alloc.sync.Arc.deref] at run
         split at run
         · rename_i parent np nf kind
           peel run as ⟨ds', dsRead'⟩
@@ -2458,7 +2458,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
           cases of_ with
           | none => cases Result.ok_injective run
           | some fDecl =>
-            simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+            simp only at run
             split at run
             · rename_i other np' nf' kind'
               by_cases eq : (parent != other) = true
@@ -2751,7 +2751,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
           rw [native.spelling_loop0]
           simp only [lift, bind_ok, readRoot]
         unfold native.spelling env.Environment.impl.name_keys
-        simp only [bind_ok, alloc.sync.Arc.deref, readKeys, Aeneas.Std.uncurry_apply_pair]
+        simp only [bind_ok, readKeys, Aeneas.Std.uncurry_apply_pair]
         have len : alloc.vec.Vec.len parts2 = 2#usize := by
           apply UScalar.eq_of_val_eq
           rfl
@@ -2781,7 +2781,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
             simp only [bv, toStr_ascii (s := "Nat") (lit_fits _ (by decide)) (by simp),
               toStr_ascii (s := "_private") (lit_fits _ (by decide)) (by simp)] at bytes
             cases bytes
-          simp [Str.Insts.CoreCmpPartialEqStr.eq, different]
+          simp [different]
         simp only [len, gt2, ↓reduceIte, lift, bind_ok, one, read1, Aeneas.Std.uncurry_apply_pair,
           Bool.false_eq_true, noPrivate, alloc.string.String.new]
         rw [native.spelling_loop2]
@@ -2795,7 +2795,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
           alloc.string.String.push_str, queryStringOfStr bytes, ngt0]
         change native.spelling_loop2 parts2 0#usize ("Nat." ++ label) = _
         rw [native.spelling_loop2]
-        simp [ngt0]
+        simp
 
 private def queryOpSuffix : native.Op → String
   | .Add => "add"

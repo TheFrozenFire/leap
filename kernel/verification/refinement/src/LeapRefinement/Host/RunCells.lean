@@ -46,7 +46,7 @@ theorem RefStep.mutexNew_handle {A : ABI} {p : Nat} {atom : AtomicExecution p} {
     (h : RefStep atom pos s (⟨act, .returnSite ⟨.mutexNew .handle, a, m, tk⟩⟩ : Label A p) t) :
     m.cell = s.stdMutexes.nextId ∧ t.stdMutexes.nextId = s.stdMutexes.nextId + 1 := by
   obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := h
-  rw [if_neg (by simp [Label.group, Site.group])] at heff
+  rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
   obtain ⟨tls, -, heff⟩ := heff
   unfold SiteEffect at heff
   obtain ⟨hm, ht, -⟩ := heff

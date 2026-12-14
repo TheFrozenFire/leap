@@ -52,10 +52,10 @@ private theorem format_str_display_extend {a b : verified_arena.Arena (alloc.syn
   unfold env.format_str_display at h ⊢
   split at h
   · rename_i h0
-    rw [if_pos h0]
+    rw [ite_eq_left h0]
     exact h
   · rename_i h0
-    rw [if_neg h0]
+    rw [ite_eq_right h0]
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
     rw [hi, bind_ok, names_index_extends hx hpf, bind_ok]
@@ -70,13 +70,13 @@ private theorem format_num_display_extend {a b : verified_arena.Arena (alloc.syn
   rw [hb1, bind_ok]
   split at h
   · rename_i h0
-    rw [if_pos h0]
+    rw [ite_eq_left h0]
     obtain ⟨j, hj, h⟩ := bind_eq_ok h
     obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
     rw [hj, bind_ok, names_index_extends hx hpf, bind_ok]
     exact h
   · rename_i h0
-    rw [if_neg h0]
+    rw [ite_eq_right h0]
     exact h
 
 theorem keyDisplay_extend {ev ev' : env.Environment}
@@ -611,24 +611,24 @@ private theorem format_str_display_buf {names : verified_arena.Arena (alloc.sync
   unfold env.format_str_display at h ⊢
   split at h
   · rename_i h0
-    rw [if_pos h0]
+    rw [ite_eq_left h0]
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     rw [hs, bind_ok]
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
     rw [hb, bind_ok]
     split at h
     · rename_i hb1
-      rw [if_pos hb1]
+      rw [ite_eq_left hb1]
       simp only [alloc.string.String.clear, bind_ok, hs] at h ⊢
       exact ⟨_, h⟩
     · rename_i hb1
-      rw [if_neg hb1]
+      rw [ite_eq_right hb1]
       obtain ⟨a, ha, h⟩ := bind_eq_ok h
       rw [ha, bind_ok]
       cases Result.ok_injective h
       exact ⟨_, rfl⟩
   · rename_i h0
-    rw [if_neg h0]
+    rw [ite_eq_right h0]
     simp only [alloc.string.String.clear, bind_ok] at h ⊢
     exact ⟨_, h⟩
 

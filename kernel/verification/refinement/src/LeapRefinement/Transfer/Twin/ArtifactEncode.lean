@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Terms.Store
 public import LeapRefinement.Transfer.AgreePost
+public import LeapRefinement.Transfer.Twin.StorageNodeReplay
 public import LeapRefinement.Host.Twin.Bodies.L046_0
 public import LeapRefinement.Host.Twin.Recovers.L046_0
 meta import LeapRefinement.Transfer.Derive
@@ -18,61 +19,102 @@ namespace Leap.Host.Transfer
 
 /-! ### 1. Leaf transfers derived via `derive_transfer_source` -/
 
-set_option maxHeartbeats 600000 in
 -- Reads `input.env.names.base` to check whether a relocated display name is fixed.
 derive_transfer_source Leap.Host.Transfer.parse.artifact.decls.check_relocation_src
   from Leap.Host.Twin.Body.Kernel.parse.artifact.decls.check_relocation
   with "0.1.1.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `env.name_keys.base`.
 derive_transfer_source Leap.Host.Transfer.env.Environment.name_key_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.name_key
   with "0.3.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `env.decls` and `env.names.base`.
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_0_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_0
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_decls_L000_0_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_0
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.env.Environment.get_opt_encode_src
+  from Leap.Host.Twin.Body.Kernel.env.Environment.get_opt
+  with "0.0"
+
 derive_transfer_source Leap.Host.Transfer.env.Environment.get_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.get
   with "0.0" "0.1.0"
 
-set_option maxHeartbeats 600000 in
--- Reads `scope_backend.Storage.view_node` (`packed` and `extra`).
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.view_node_encode_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node
-  with "0.0.0" "0.1.0"
-
-set_option maxHeartbeats 800000 in
 -- Unpacks leaf nodes from the term store when computing deduplication keys.
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.const_universe_args_from_packed_encode_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed
+  with "0.1.0" "0.2.0"
+
+derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_nats_L000_9_encode_src
+  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2805640494.LeapRefinement.Host.Twin.Bodies.L000_9
+  with "0.0"
+
+derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_strs_L000_10_encode_src
+  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1803398216.LeapRefinement.Host.Twin.Bodies.L000_10
+  with "0.0"
+
+derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_packed_L000_9_encode_src
+  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Twin.Bodies.L000_9
+  with "0.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_packed_encode_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed
+  with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_encode_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack
+  with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
+
 derive_transfer_source Leap.Host.Transfer.parse.artifact.arena.Encoder.term_key_src
   from Leap.Host.Twin.Body.Kernel.parse.artifact.arena.Encoder.term_key
   with "0.0.0.0.0.0" "0.0.0.0.1.0" "0.0.0.0.2.0" "0.0.0.0.3.0" "0.0.0.0.4.0" "0.0.0.0.5.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `u.levels.base`.
 derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.get_univ_encode_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.get.i821694334.LeapRefinement.Host.Twin.Bodies.L000_4
   with "0.0"
 
-set_option maxHeartbeats 600000 in
 -- Reads `decls` (guarded flat map) and `views.identities`.
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.contains_key_decls_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_identity
   with "0.1.0" "0.31.10"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.native_indices` (guarded flat map, discharged by `flat = none`).
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.native_module_index_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.native_module_index
   with "0.31.8"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.copy_of` (guarded flat map, discharged by `flat = none`).
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_copy_of_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_copy_of_L000_6_encode_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6
+  with "0"
+
 derive_transfer_source Leap.Host.Transfer.parse.views.Input.committed_display_name_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.committed_display_name
   with "0.31.15"
 
-set_option maxHeartbeats 600000 in
 -- Reads `views.closures`.
 derive_transfer_source Leap.Host.Transfer.parse.views.ModuleViews.includes_encode_src
   from Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.includes
@@ -1032,7 +1074,7 @@ private theorem Encoder.term_loop_agree {own : Option InputId}
         exact (Result.ok_injective hstDeref).symm
       refine AgreePost.mbind
         (AgreePost.membed (AgreePost.of_agree (hstEq ▸
-          scope_backend.Storage.view_node_encode_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
+          scope_backend.Storage.view_node_flat_src.agreement (hst ▸ h).packed (hst ▸ h).extra)))
         fun nv _ => ?_
       refine AgreePost.mdite (fun _ => ?_) fun _ => ?_
       · refine AgreePost.mbind

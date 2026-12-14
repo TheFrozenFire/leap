@@ -7,7 +7,7 @@
 
 ## 1. Toolchain pins
 
-- **Rust toolchain (for Charon):** `nightly-2026-09-17` (`rustc 1.100.0-nightly`) with components `rustc-dev`, `llvm-tools`, `rust-src`, and `miri`:
+- **Rust toolchain (for Charon):** `nightly-2026-09-17` (`rustc 1.100.0-nightly`) with components `rustc-dev`, `llvm-tools`, `rust-src`, and `miri`. Charon pins this toolchain and runs cargo with it through rustup:
   ```bash
   rustup toolchain install nightly-2026-09-17 -c rustc-dev -c llvm-tools -c rust-src -c miri
   ```
@@ -34,7 +34,7 @@ The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Ru
 
 1. Runs `translate.sh`: Charon on the whole crate with the item selection of `selection.txt`, the boundary checks on the drop-elaborated MIR and the opaque sources, then Aeneas. Aeneas's output is final: no script rewrites it.
 2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
-3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the `rustc` it ran with, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
+3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
 
 ## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 2b744668`)
 

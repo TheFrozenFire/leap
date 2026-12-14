@@ -6,10 +6,6 @@ open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
 open Aeneas.Std.WP
 set_option autoImplicit true
-set_option linter.dupNamespace false
-set_option linter.hashCommand false
-set_option linter.unusedVariables false
-set_option linter.style.longLine false
 set_option maxRecDepth 2048
 noncomputable section
 open Classical

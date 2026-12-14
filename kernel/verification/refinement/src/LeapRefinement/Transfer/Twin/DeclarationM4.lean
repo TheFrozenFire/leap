@@ -68,7 +68,7 @@ theorem declaration.Input.valid_expr_src {s : parse.Input} {e : U32}
     simp only [missing, ↓reduceIte]
     exact (body_lift_ok afterRead).1
   · replace afterRead := (body_dite_neg missing).symm.trans afterRead
-    simp only [missing, ↓reduceIte, bind_ok]
+    simp only [missing, bind_ok]
     have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
       obtain ⟨_, rfl⟩ := body_prefix _ _ readRun
       exact allReplies_suffix legal

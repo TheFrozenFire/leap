@@ -216,57 +216,11 @@ private theorem directory_member_fields {r r₁ r₂ r₃ : parse.artifact.wire.
     simp [reads, readDirMember, readRow, Bind.bind, StateT.bind, Functor.map, StateT.map, Pure.pure, StateT.pure, display, flag, parent, arity]
 
 open Lean Elab Tactic Meta in
-elab "directory_next_call" h:ident fn:ident : tactic => withMainContext do
-  let type ← inferType (mkFVar (← getFVarId h))
-  let some (_, lhs, _) := type.eq? | throwError "expected a call equation"
-  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
-    throwError "expected a monadic bind"
-  let args := lhs.getAppArgs
-  let called := args[args.size - 2]!
-  unless called.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
-    throwError "different first call"
-
-open Lean Elab Tactic Meta in
 elab "directory_next_bind" h:ident : tactic => withMainContext do
   let type ← inferType (mkFVar (← getFVarId h))
   let some (_, lhs, _) := type.eq? | throwError "expected a call equation"
   unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
     throwError "expected a monadic bind"
-
-local macro "directory_advance " h:ident : tactic => `(tactic|
-  first
-  | dsimp! (config := {zeta := true, iota := true, proj := true}) only at $h:ident
-  | simp only [lift, bind_ok, bind_tc_ok, Aeneas.Std.bind_assoc] at $h:ident
-  | split at $h:ident
-  | (directory_next_bind $h
-     obtain ⟨stepValue, stepAt, $h⟩ := bind_eq_ok $h))
-
-private theorem flag_if_true {r tail : parse.artifact.wire.Reader} {flag : Bool}
-    (read : r.flag = Result.ok (.Ok flag, tail)) (tested : flag = true) :
-    r.flag = Result.ok (.Ok true, tail) := by simpa only [tested] using read
-
-private theorem flag_if_false {r tail : parse.artifact.wire.Reader} {flag : Bool}
-    (read : r.flag = Result.ok (.Ok flag, tail)) (tested : ¬ flag = true) :
-    r.flag = Result.ok (.Ok false, tail) := by
-  simpa only [Bool.eq_false_of_not_eq_true tested] using read
-
-private theorem prepend_directory_member {r r₁ r₂ r₃ tail : parse.artifact.wire.Reader}
-    {ref : parse.artifact.wire.Row} {arity : U32} {count : Nat} {members : List DirMember}
-    {parent : Option Nat}
-    (row : r.row = Result.ok (.Ok ref, r₁)) (readArity : r₂.u32 = Result.ok (.Ok arity, r₃))
-    (rest : reads (readMany count readDirMember) (remainingBytes r₃) members (remainingBytes tail))
-    (readParent : DirectoryParentFields r₁ parent r₂) :
-    reads (readMany (count + 1) readDirMember) (remainingBytes r)
-      (⟨wireRow ref, parent, arity.val⟩ :: members) (remainingBytes tail) := by
-  have member := directory_member_fields row readParent readArity
-  simp only [reads] at member rest
-  simp [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure, member, rest, wireRow]
-
-private def readMemberRow {r tail : parse.artifact.wire.Reader} {ref : parse.artifact.wire.Row}
-    (_ : r.row = Result.ok (.Ok ref, tail)) : parse.artifact.wire.Row := ref
-
-private def readMemberWord {r tail : parse.artifact.wire.Reader} {word : U32}
-    (_ : r.u32 = Result.ok (.Ok word, tail)) : U32 := word
 
 /-- Physical member fields in the order in which the directory reserves them. -/
 structure DirectoryMemberRead where
@@ -472,12 +426,6 @@ inductive DirectoryNameEffects (imported : Slice parse.artifact.InstalledRows) (
         (position + 1) final) :
       DirectoryNameEffects imported names start s displays keys position final
 
-private def namedState {s : parse.Input} {key : U32} {out : U32 × parse.Input}
-    (_ : parse.views.Input.replay_declaration_name s key = .ok out) : parse.Input := out.2
-
-private def generatedState {s : parse.Input} {key : U32} {part : Str} {out : U32 × env.Environment}
-    (_ : s.env.str_name key part = .ok out) : parse.Input := { s with env := out.2 }
-
 private theorem directoryGeneratedName {s : parse.Input} {d k : List U32}
     {start : Usize} {position : Nat} {display key row expected before actual : U32}
     {part : alloc.sync.Arc Str} {ev : env.Environment}
@@ -535,27 +483,670 @@ private def directoryMemberResult (imported : Slice parse.artifact.InstalledRows
       DirectoryKeysExact reserved final (placed.map (·.key)) ∧
       DirectoryPlacementSteps start input prior.display.val rows.declarations.val first placed output
 
-open Lean Elab Tactic Meta in
-elab "directory_push_proof " vec:term " as " found:ident : tactic => withMainContext do
-  let base ← elabTerm vec none
-  for decl in (← getLCtx) do
-    let some (_, lhs, _) := decl.type.eq? | continue
-    unless lhs.getAppFn.isConstOf ``alloc.vec.Vec.push do continue
-    let args := lhs.getAppArgs
-    unless ← isDefEq args[args.size - 2]! base do continue
-    let goal ← (← getMainGoal).assert found.getId decl.type decl.toExpr
-    let (_, goal) ← goal.intro1P
-    replaceMainGoal [goal]
-    return
-  throwError "expected a push from the indicated directory vector"
+-- The extracted loop uses the same member tail for generated and replayed names.
+private abbrev DirectoryMemberStop :=
+  core.result.Result Unit (error_ast.Error error.Diagnostic) × alloc.vec.Vec U32 × alloc.vec.Vec Usize ×
+    alloc.vec.Vec U32 × alloc.vec.Vec Bool × parse.Input × parse.artifact.wire.Reader ×
+    alloc.vec.Vec U32 × ReservedKeys
 
-private def pushedValue {T : Type} {old new : alloc.vec.Vec T} {value : T}
-    (_ : old.push value = Result.ok new) : T := value
+private abbrev DirectoryMemberNext :=
+  parse.artifact.decls.Directory × parse.Input × parse.artifact.wire.Reader × parse.artifact.arena.Rows ×
+    ReservedKeys × U32 × parse.artifact.manifest.Provenance × parse.artifact.decls.Group × Usize ×
+    Array U8 32#usize × Usize × Usize × parse.artifact.decls.Group × Slice U8 × Slice U8
 
-set_option maxHeartbeats 1200000 in
--- The extracted member loop represents each early return with nested sums.
-set_option linter.unusedTactic false in
--- The call guards select a bind without modifying the proof state.
+private abbrev DirectoryNameStep :=
+  (parse.Input × parse.artifact.wire.Reader × U32) ⊕ DirectoryMemberStop
+
+private abbrev DirectoryGeneratedNameResult :=
+  (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.artifact.wire.Reader) ⊕
+    (parse.Input × parse.artifact.wire.Reader × U32)
+
+private noncomputable def directory_generated_name
+    (prior : parse.artifact.decls.Directory) (input : parse.Input) (reader : parse.artifact.wire.Reader)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys) (start index : Usize)
+    (display : U32) : Result DirectoryNameStep := do
+  let (readParent, tail) ← reader.u32
+  let nameResult : DirectoryGeneratedNameResult ←
+    match readParent with
+    | .Ok word => do
+      let parent ← lift (UScalar.cast .Usize word)
+      if parent ≥ index then do
+        let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+          (toStr "kernel artifact name parent must precede its child")
+        Result.ok (Sum.inl (.Err err, tail))
+      else do
+        let actualIndex ← lift (start.wrapping_add parent)
+        let actualParent ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) rows.declarations actualIndex
+        let displayIndex ← lift (start.wrapping_add parent)
+        let displayParent ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) prior.display displayIndex
+        let found ← input.env.name_key display
+        let cloned ← env.NameKey.Insts.CoreCloneClone.clone found
+        let named : parse.artifact.wire.Reader ⊕ (parse.Input × parse.artifact.wire.Reader × U32) ←
+          match cloned with
+          | .Str expectedParent suffix =>
+            if expectedParent = displayParent then do
+              let part ← lift (alloc.sync.Arc.deref suffix)
+              let (key, env) ← input.env.str_name actualParent part
+              Result.ok (Sum.inr ({ input with env }, tail, key))
+            else Result.ok (Sum.inl tail)
+          | _ => Result.ok (Sum.inl tail)
+        match named with
+        | .inl rejectedTail => do
+          let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+            (toStr "kernel artifact generated name does not extend its parent")
+          Result.ok (Sum.inl (.Err err, rejectedTail))
+        | .inr next => Result.ok (Sum.inr next)
+    | .Err err => Result.ok (Sum.inl (.Err err, tail))
+  match nameResult with
+  | .inl stopped =>
+    let (status, stoppedTail) := stopped
+    Result.ok (Sum.inr (status, prior.blocks, prior.arities, prior.display, prior.generated, input,
+      stoppedTail, rows.declarations, reserved))
+  | .inr named => Result.ok (Sum.inl named)
+
+private theorem directory_generated_name_fields
+    {prior : parse.artifact.decls.Directory} {input : parse.Input} {reader : parse.artifact.wire.Reader}
+    {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys} {start index : Usize}
+    {display : U32} {step : DirectoryNameStep}
+    (call : directory_generated_name prior input reader rows reserved start index display = Result.ok step) :
+    (∃ err tail, step = .inr (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+      tail, rows.declarations, reserved)) ∨
+    ∃ word named tail key, step = .inl (named, tail, key) ∧ reader.u32 = Result.ok (.Ok word, tail) ∧
+      DirectoryNameRead input prior.display.val rows.declarations.val start index.val display key (some word.val) named ∧
+      DeclarationFrame input named ∧ named.t = input.t := by
+  unfold directory_generated_name at call
+  obtain ⟨⟨read, tail⟩, readAt, call⟩ := bind_eq_ok call
+  cases read with
+  | Err err =>
+    simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at call
+    exact .inl ⟨err, tail, (Result.ok_injective call).symm⟩
+  | Ok word =>
+    simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at call
+    by_cases tooLate : UScalar.cast .Usize word ≥ index
+    · simp only [tooLate, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+      obtain ⟨err, errorAt, call⟩ := bind_eq_ok call
+      simp only [bind_ok] at call
+      exact .inl ⟨err, tail, (Result.ok_injective call).symm⟩
+    · simp only [tooLate, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+      obtain ⟨actualParent, actualAt, call⟩ := bind_eq_ok call
+      obtain ⟨displayParent, displayAt, call⟩ := bind_eq_ok call
+      obtain ⟨found, keyAt, call⟩ := bind_eq_ok call
+      rw [nameKey_clone found, bind_ok] at call
+      have reject {result : DirectoryNameStep}
+          (run : (do
+            let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+              (toStr "kernel artifact generated name does not extend its parent")
+            Result.ok (.inr (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+              tail, rows.declarations, reserved))) = Result.ok result) :
+          ∃ err, result = .inr (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+            tail, rows.declarations, reserved) := by
+        obtain ⟨err, errorAt, resultAt⟩ := bind_eq_ok run
+        exact ⟨err, (Result.ok_injective resultAt).symm⟩
+      cases found with
+      | Root =>
+        simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+        obtain ⟨err, stopped⟩ := reject call
+        exact .inl ⟨err, tail, stopped⟩
+      | Num expectedParent value =>
+        simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+        obtain ⟨err, stopped⟩ := reject call
+        exact .inl ⟨err, tail, stopped⟩
+      | Str expectedParent suffix =>
+        by_cases same : expectedParent = displayParent
+        · simp only [same, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+          obtain ⟨⟨key, env⟩, namedAt, call⟩ := bind_eq_ok call
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at call
+          have nameRead := generatedNameBeforeMember namedAt keyAt same tooLate (indexGet displayAt) (indexGet actualAt)
+          exact .inr ⟨word, { input with env }, tail, key, (Result.ok_injective call).symm, readAt, nameRead,
+            .str namedAt (.suffix keyAt), rfl⟩
+        · simp only [same, ↓reduceIte, bind_ok, Aeneas.Std.bind_assoc] at call
+          obtain ⟨err, stopped⟩ := reject call
+          exact .inl ⟨err, tail, stopped⟩
+
+private noncomputable def directory_member_after_name
+    (prior : parse.artifact.decls.Directory) (named : parse.Input) (reader : parse.artifact.wire.Reader)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys) (block : U32)
+    (provenance : parse.artifact.manifest.Provenance) (group : parse.artifact.decls.Group)
+    (size : Usize) (address : Array U8 32#usize) (start index : Usize)
+    (savedGroup : parse.artifact.decls.Group) (savedReader savedTail : Slice U8)
+    (display key : U32) (generated : Bool) : Result (DirectoryMemberStop ⊕ DirectoryMemberNext) := do
+  let relocated ← parse.artifact.decls.check_relocation named display key
+  match relocated with
+  | .Ok accepted =>
+    let map ← env.Environment.impl.decls named.env
+    let present ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord map key
+    let placed : ReservedKeys ⊕ (DirectoryMemberNext ⊕ DirectoryMemberStop) ←
+      if present then .ok (.inl reserved)
+      else do
+        let (fresh, nextReserved) ← std.collections.hash.set.HashSet.insert
+          core.cmp.EqU32 U32.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          reserved key
+        if fresh then do
+          let decls ← rows.declarations.push key
+          let displays ← prior.display.push display
+          let generatedFlags ← prior.generated.push generated
+          let blocks ← prior.blocks.push block
+          let (readArity, tail) ← reader.u32
+          match readArity with
+          | .Ok word =>
+            let arity ← lift (UScalar.cast .Usize word)
+            let arities ← prior.arities.push arity
+            let readIndex ← parse.artifact.wire.index32 index
+            match readIndex with
+            | .Ok member =>
+              let addresses ← prior.addresses.push (address, member)
+              let nextIndex ← lift (index.wrapping_add 1#usize)
+              .ok (.inr (.inl ({ prior with
+                blocks := blocks
+                arities := arities
+                addresses := addresses
+                display := displays
+                generated := generatedFlags }, named, tail, { rows with declarations := decls },
+                nextReserved, block, provenance, group, size, address, start, nextIndex,
+                savedGroup, savedReader, savedTail)))
+            | .Err err =>
+              .ok (.inr (.inr (.Err err, blocks, arities, displays, generatedFlags,
+                named, tail, decls, nextReserved)))
+          | .Err err =>
+            .ok (.inr (.inr (.Err err, blocks, prior.arities, displays, generatedFlags,
+              named, tail, decls, nextReserved)))
+        else .ok (.inl nextReserved)
+    match placed with
+    | .inl nextReserved =>
+      let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+        (toStr "duplicate kernel artifact declaration")
+      .ok (.inl (.Err err, prior.blocks, prior.arities, prior.display, prior.generated,
+        named, reader, rows.declarations, nextReserved))
+    | .inr placed =>
+      match placed with
+      | .inl next => .ok (.inr next)
+      | .inr stopped => .ok (.inl stopped)
+  | .Err _ =>
+    .ok (.inl (relocated, prior.blocks, prior.arities, prior.display, prior.generated,
+      named, reader, rows.declarations, reserved))
+
+private theorem directory_member_after_name_fields
+    {prior : parse.artifact.decls.Directory} {named : parse.Input} {reader : parse.artifact.wire.Reader}
+    {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys} {block display key : U32}
+    {provenance : parse.artifact.manifest.Provenance} {group savedGroup : parse.artifact.decls.Group}
+    {size start index : Usize} {address}
+    {savedReader savedTail : Slice U8} {generated : Bool} {step : DirectoryMemberStop ⊕ DirectoryMemberNext}
+    (call : directory_member_after_name prior named reader rows reserved block provenance group size address
+      start index savedGroup savedReader savedTail display key generated = Result.ok step) :
+    (∃ err blocks arities displays flags tail decls finalReserved,
+      step = .inl (.Err err, blocks, arities, displays, flags, named, tail, decls, finalReserved)) ∨
+    ∃ (word member : U32) (tail : parse.artifact.wire.Reader) (nextReserved : ReservedKeys)
+      (decls displays blocks : alloc.vec.Vec U32) (flags : alloc.vec.Vec Bool)
+      (arities : alloc.vec.Vec Usize) (addresses : alloc.vec.Vec (_ × U32)),
+      step = .inr ({ prior with
+        blocks := blocks
+        arities := arities
+        addresses := addresses
+        display := displays
+        generated := flags }, named, tail, { rows with declarations := decls },
+        nextReserved, block, provenance, group, size, address, start, index.wrapping_add 1#usize,
+        savedGroup, savedReader, savedTail) ∧
+      parse.artifact.decls.check_relocation named display key = Result.ok (.Ok ()) ∧
+      Leap.EndStatement.lookupDeclInMap named.env.decls key = Result.ok none ∧
+      DirectoryKeysAdded reserved nextReserved ([key]) ∧ DirectoryKeysExact reserved nextReserved ([key]) ∧
+      reader.u32 = Result.ok (.Ok word, tail) ∧ parse.artifact.wire.index32 index = Result.ok (.Ok member) ∧
+      decls.val = rows.declarations.val ++ [key] ∧ displays.val = prior.display.val ++ [display] ∧
+      flags.val = prior.generated.val ++ [generated] ∧ blocks.val = prior.blocks.val ++ [block] ∧
+      arities.val = prior.arities.val ++ [UScalar.cast .Usize word] ∧
+      addresses.val = prior.addresses.val ++ [(address, member)] := by
+  unfold directory_member_after_name at call
+  obtain ⟨status, relocated, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err =>
+    exact .inl ⟨err, _, _, _, _, _, _, _, (Result.ok_injective call).symm⟩
+  | Ok accepted =>
+    have relocatedOK : parse.artifact.decls.check_relocation named display key = Result.ok (.Ok ()) :=
+      (Subsingleton.elim accepted ()) ▸ relocated
+    obtain ⟨map, mapAt, call⟩ := bind_eq_ok call
+    obtain ⟨present, presentAt, call⟩ := bind_eq_ok call
+    cases present with
+    | true =>
+      simp only [↓reduceIte, bind_ok] at call
+      obtain ⟨err, errorAt, call⟩ := bind_eq_ok call
+      exact .inl ⟨err, _, _, _, _, _, _, _, (Result.ok_injective call).symm⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+      obtain ⟨⟨fresh, nextReserved⟩, inserted, call⟩ := bind_eq_ok call
+      cases fresh with
+      | false =>
+        simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte, bind_ok] at call
+        obtain ⟨err, errorAt, call⟩ := bind_eq_ok call
+        exact .inl ⟨err, _, _, _, _, _, _, _, (Result.ok_injective call).symm⟩
+      | true =>
+        simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+        obtain ⟨decls, declAt, call⟩ := bind_eq_ok call
+        obtain ⟨displays, displayAt, call⟩ := bind_eq_ok call
+        obtain ⟨flags, flagAt, call⟩ := bind_eq_ok call
+        obtain ⟨blocks, blockAt, call⟩ := bind_eq_ok call
+        obtain ⟨⟨arity, tail⟩, arityAt, call⟩ := bind_eq_ok call
+        cases arity with
+        | Err err =>
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at call
+          exact .inl ⟨err, _, _, _, _, _, _, _, (Result.ok_injective call).symm⟩
+        | Ok word =>
+          simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok, Aeneas.Std.bind_assoc] at call
+          obtain ⟨arities, aritiesAt, call⟩ := bind_eq_ok call
+          obtain ⟨readIndex, indexAt, call⟩ := bind_eq_ok call
+          cases readIndex with
+          | Err err =>
+            simp only [bind_ok] at call
+            exact .inl ⟨err, _, _, _, _, _, _, _, (Result.ok_injective call).symm⟩
+          | Ok member =>
+            simp only [bind_ok, Aeneas.Std.bind_assoc] at call
+            obtain ⟨addresses, addressAt, call⟩ := bind_eq_ok call
+            obtain ⟨added, exactKeys⟩ := directory_reservation_fields inserted
+            exact .inr ⟨word, member, tail, nextReserved, decls, displays, blocks, flags, arities, addresses,
+              (Result.ok_injective call).symm, relocatedOK, directory_key_absent mapAt presentAt, added,
+              exactKeys, arityAt, indexAt, vec_push_val declAt, vec_push_val displayAt, vec_push_val flagAt,
+              vec_push_val blockAt, vec_push_val aritiesAt, vec_push_val addressAt⟩
+
+private def finishDirectoryMember (prior : parse.artifact.decls.Directory) (rows : parse.artifact.arena.Rows)
+    (recurse : DirectoryMemberNext → Result DirectoryLoopReturn) :
+    DirectoryMemberStop ⊕ DirectoryMemberNext → Result DirectoryLoopReturn
+  | .inl stopped =>
+    let (status, blocks, arities, display, generated, input, reader, decls, reserved) := stopped
+    .ok (.inl (status, { prior with
+      blocks := blocks
+      arities := arities
+      display := display
+      generated := generated }, input, reader, { rows with declarations := decls }, reserved))
+  | .inr next => recurse next
+
+private def directory_next_placement (imported : Slice parse.artifact.InstalledRows) :
+    DirectoryMemberNext → DirectoryLoopReturn → Prop
+  | (directory, input, reader, rows, reserved, block, _, _, size, address, start, index, _, _, _) =>
+    directoryMemberResult imported input reader directory rows reserved block address start index.val
+      (size.val - index.val)
+
+private def directory_next_remaining : DirectoryMemberNext → Nat
+  | (_, _, _, _, _, _, _, _, size, _, _, index, _, _, _) => size.val - index.val
+
+private theorem directory_members_cons {imported : Slice parse.artifact.InstalledRows}
+    {input named final : parse.Input} {reader nextReader tail : parse.artifact.wire.Reader}
+    {prior directory : parse.artifact.decls.Directory} {rows installed : parse.artifact.arena.Rows}
+    {reserved nextReserved finalReserved : ReservedKeys} {block : U32}
+    {address : Array U8 32#usize} {start : Usize} {first count : Nat}
+    {member : DirectoryMemberRead} {decls displays blocks : alloc.vec.Vec U32}
+    {generated : alloc.vec.Vec Bool} {arities : alloc.vec.Vec Usize}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (wireRead : reads readDirMember (remainingBytes reader) member.wire (remainingBytes nextReader))
+    (indexAt : member.member.val = first) (digestAt : member.digest = address)
+    (fieldsAt : DirectoryMemberFields rows imported member)
+    (declAt : decls.val = rows.declarations.val ++ [member.key])
+    (displayAt : displays.val = prior.display.val ++ [member.display])
+    (generatedAt : generated.val = prior.generated.val ++ [member.generated])
+    (arityAt : arities.val = prior.arities.val ++ [member.arity])
+    (blockAt : blocks.val = prior.blocks.val ++ [block])
+    (addressAt : addresses.val = prior.addresses.val ++ [(member.digest, member.member)])
+    (fresh : DirectoryKeysAdded reserved nextReserved ([member.key]))
+    (exactKeys : DirectoryKeysExact reserved nextReserved ([member.key]))
+    (frame : DirectoryReserveFrame input named rows { rows with declarations := decls } ([member.key]))
+    (nonzero : member.display ≠ 0#u32)
+    (noCopy : parse.views.Input.artifact_has_copy_component input member.display = Result.ok false)
+    (nameAt : DirectoryNameRead input prior.display.val rows.declarations.val start first
+      member.display member.key member.wire.parent named)
+    (relocated : parse.artifact.decls.check_relocation named member.display member.key = Result.ok (.Ok ()))
+    (rest : directoryMemberResult imported named nextReader
+      { prior with
+        display := displays
+        generated := generated
+        arities := arities
+        blocks := blocks
+        addresses := addresses }
+      { rows with declarations := decls } nextReserved block address start (first + 1) count
+      (.inr (directory, final, tail, installed, finalReserved))) :
+    directoryMemberResult imported input reader prior rows reserved block address start first (count + 1)
+      (.inr (directory, final, tail, installed, finalReserved)) := by
+  obtain ⟨members, placed, len, readRest, indices, digests, declarations, finalDisplay, finalGenerated,
+    finalArities, finalBlocks, finalAddresses, groups, sizes, wire, finalFresh, fields, namesKept,
+    tailFrame, finalExact, steps⟩ := rest
+  refine ⟨member.wire :: members, member :: placed, by simp only [List.length_cons, len],
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, groups, sizes, by simp only [List.map_cons, wire],
+    fresh.cons finalFresh, ?_, namesKept, DirectoryReserveFrame.append frame tailFrame,
+    exactKeys.cons finalExact, ?_⟩
+  · simp only [reads] at wireRead readRest
+    simp [reads, readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure, wireRead, readRest]
+  · simp only [List.map_cons, indexAt, indices, List.range'_succ]
+  · intro other contains
+    rcases List.mem_cons.mp contains with rfl | old
+    · exact digestAt
+    · exact digests other old
+  · rw [declarations, declAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · rw [finalDisplay, displayAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · rw [finalGenerated, generatedAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · rw [finalArities, arityAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · rw [finalBlocks, blockAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · rw [finalAddresses, addressAt, List.map_cons, List.append_assoc, List.singleton_append]
+  · intro other contains
+    rcases List.mem_cons.mp contains with rfl | old
+    · exact fieldsAt
+    · exact DirectoryMemberFields.declarations.mp (fields other old)
+  · apply DirectoryPlacementSteps.cons nonzero noCopy nameAt relocated
+    simpa only [displayAt, declAt] using steps
+
+private theorem directory_member_read_tail
+    {imported : Slice parse.artifact.InstalledRows} {input named : parse.Input}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {reader afterDisplay beforeArity : parse.artifact.wire.Reader} {displayRef : parse.artifact.wire.Row}
+    {parent : Option Nat} {block display key : U32}
+    {provenance : parse.artifact.manifest.Provenance} {group savedGroup : parse.artifact.decls.Group}
+    {size start index : Usize} {address : Array U8 32#usize}
+    {savedReader savedTail : Slice U8} {generated : Bool} {returned : DirectoryLoopReturn}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn}
+    (more : index < size)
+    (readDisplay : reader.row = Result.ok (.Ok displayRef, afterDisplay))
+    (resolved : parse.artifact.arena.resolve displayRef rows imported .Names = Result.ok (.Ok display))
+    (readParent : DirectoryParentFields afterDisplay parent beforeArity)
+    (generatedAt : parent.isSome = generated)
+    (nonzero : display ≠ 0#u32)
+    (noCopy : parse.views.Input.artifact_has_copy_component input display = Result.ok false)
+    (nameAt : DirectoryNameRead input prior.display.val rows.declarations.val start index.val display key
+      parent named)
+    (nameFrame : DeclarationFrame input named) (termFrame : named.t = input.t)
+    (recurseOK : ∀ next out, recurse next = Result.ok out →
+      directory_next_remaining next < size.val - index.val → directory_next_placement imported next out)
+    (call : (Aeneas.Std.bind (directory_member_after_name prior named beforeArity rows reserved block provenance group size
+      address start index savedGroup savedReader savedTail display key generated) (finishDirectoryMember prior rows recurse)) =
+      Result.ok returned) :
+    directoryMemberResult imported input reader prior rows reserved block address start index.val
+      (size.val - index.val) returned := by
+  obtain ⟨step, stepAt, call⟩ := bind_eq_ok call
+  have displayFound : DirectoryDisplayRead rows.names imported display := ⟨displayRef, rows, rfl, resolved⟩
+  rcases directory_member_after_name_fields stepAt with
+    ⟨err, blocks, arities, displays, flags, tail, decls, finalReserved, rfl⟩ |
+    ⟨word, member, suffix, nextReserved, decls, displays, blocks, flags, arities, addresses, rfl,
+      relocated, vacantAt, fresh, exactKeys, arityAt, indexAt, declAt, displayAt, flagAt, blockAt,
+      aritiesAt, addressAt⟩
+  · cases Result.ok_injective call
+    exact .last displayFound nameAt
+  · have advanced : (index.wrapping_add 1#usize).val = index.val + 1 :=
+      usize_wrapping_succ_val index more (by scalar_tac)
+    have shorter : size.val - (index.wrapping_add 1#usize).val < size.val - index.val := by
+      have bound : index.val < size.val := more
+      omega
+    simp only [finishDirectoryMember] at call
+    have observed := recurseOK _ _ call shorter
+    dsimp only [directory_next_placement] at observed
+    rw [advanced] at observed
+    cases returned with
+    | inl stopped =>
+      rcases stopped with ⟨status, rejectedDirectory, out, tail, rejectedRows, rejectedKeys⟩
+      cases status with
+      | Ok accepted => exact observed.elim
+      | Err err =>
+        refine .cons displayFound nameAt ?_
+        simpa only [directoryMemberResult, displayAt, declAt] using observed
+    | inr completed =>
+      rcases completed with ⟨directory, out, tail, installed, finalReserved⟩
+      let head : DirectoryMemberRead :=
+        ⟨key, display, generated, UScalar.cast .Usize word, address, member,
+          ⟨wireRow displayRef, parent, word.val⟩⟩
+      have wordValue : (UScalar.cast .Usize word).val = word.val := by scalar_tac
+      have headFields : DirectoryMemberFields rows imported head :=
+        ⟨generatedAt, wordValue.symm, displayRef, rfl, resolved⟩
+      have headFrame : DirectoryReserveFrame input named rows { rows with declarations := decls } ([head.key]) := by
+        refine ⟨⟨nameFrame, ?_⟩, termFrame, rfl, rfl, rfl, rfl⟩
+        simpa only [List.mem_singleton, forall_eq, head, nameFrame.1.1] using vacantAt
+      have remaining : size.val - index.val = (size.val - (index.val + 1)) + 1 := by
+        have bound : index.val < size.val := more
+        omega
+      rw [remaining]
+      exact directory_members_cons (member := head) (directory_member_fields readDisplay readParent arityAt)
+        (index32_value indexAt) rfl headFields declAt displayAt flagAt aritiesAt blockAt addressAt fresh exactKeys
+        headFrame nonzero noCopy nameAt relocated observed
+
+private noncomputable def directory_member_with_name
+    (prior : parse.artifact.decls.Directory) (input : parse.Input) (reader : parse.artifact.wire.Reader)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys) (block : U32)
+    (provenance : parse.artifact.manifest.Provenance) (group : parse.artifact.decls.Group)
+    (size : Usize) (address : Array U8 32#usize) (start index : Usize)
+    (savedGroup : parse.artifact.decls.Group) (savedReader savedTail : Slice U8)
+    (display : U32) (generated : Bool) : Result (DirectoryMemberStop ⊕ DirectoryMemberNext) := do
+  let nameStep : DirectoryNameStep ←
+    if generated then directory_generated_name prior input reader rows reserved start index display
+    else do
+      let (key, named) ← parse.views.Input.replay_declaration_name input display
+      .ok (.inl (named, reader, key))
+  let step : DirectoryMemberStop ⊕ DirectoryMemberNext ←
+    match nameStep with
+    | .inl named =>
+      let (named, tail, key) := named
+      directory_member_after_name prior named tail rows reserved block provenance group size address
+        start index savedGroup savedReader savedTail display key generated
+    | .inr stopped => .ok (.inl stopped)
+  match step with
+  | .inl _ => .ok step
+  | .inr _ => .ok step
+
+private theorem directory_member_name_exit {step : DirectoryMemberStop ⊕ DirectoryMemberNext}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn} :
+    (do
+      let next ← (match step with | .inl _ => Result.ok step | .inr _ => Result.ok step)
+      finishDirectoryMember prior rows recurse next) = finishDirectoryMember prior rows recurse step := by
+  cases step <;> simp only [bind_ok]
+
+private theorem directory_member_with_name_read
+    {imported : Slice parse.artifact.InstalledRows} {input : parse.Input}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {reader afterDisplay afterFlag : parse.artifact.wire.Reader} {displayRef : parse.artifact.wire.Row}
+    {block display : U32} {provenance : parse.artifact.manifest.Provenance}
+    {group savedGroup : parse.artifact.decls.Group} {size start index : Usize} {address : Array U8 32#usize}
+    {savedReader savedTail : Slice U8} {generated : Bool} {returned : DirectoryLoopReturn}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn}
+    (more : index < size)
+    (readDisplay : reader.row = Result.ok (.Ok displayRef, afterDisplay))
+    (resolved : parse.artifact.arena.resolve displayRef rows imported .Names = Result.ok (.Ok display))
+    (readFlag : afterDisplay.flag = Result.ok (.Ok generated, afterFlag))
+    (nonzero : display ≠ 0#u32)
+    (noCopy : parse.views.Input.artifact_has_copy_component input display = Result.ok false)
+    (recurseOK : ∀ next out, recurse next = Result.ok out →
+      directory_next_remaining next < size.val - index.val → directory_next_placement imported next out)
+    (call : (Aeneas.Std.bind (directory_member_with_name prior input afterFlag rows reserved block provenance group size
+      address start index savedGroup savedReader savedTail display generated) (finishDirectoryMember prior rows recurse)) =
+      Result.ok returned) :
+    directoryMemberResult imported input reader prior rows reserved block address start index.val
+      (size.val - index.val) returned := by
+  unfold directory_member_with_name at call
+  simp only [Aeneas.Std.bind_assoc] at call
+  cases generated with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+    obtain ⟨⟨key, named⟩, replayed, call⟩ := bind_eq_ok call
+    obtain ⟨frame, terms⟩ := view_declaration_name_frame replayed
+    simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, directory_member_name_exit] at call
+    exact directory_member_read_tail more readDisplay resolved (.none readFlag) rfl nonzero noCopy
+      (.replay replayed) frame terms recurseOK call
+  | true =>
+    simp only [↓reduceIte] at call
+    obtain ⟨step, nameAt, call⟩ := bind_eq_ok call
+    rcases directory_generated_name_fields nameAt with
+      ⟨err, tail, rfl⟩ | ⟨word, named, tail, key, rfl, readWord, nameRead, frame, terms⟩
+    · simp only [bind_ok, finishDirectoryMember] at call
+      cases Result.ok_injective call
+      exact .nil
+    · simp only [directory_member_name_exit] at call
+      exact directory_member_read_tail more readDisplay resolved (.some readFlag readWord) rfl nonzero noCopy
+        nameRead frame terms recurseOK call
+
+private abbrev DirectoryDisplayStep :=
+  parse.artifact.wire.Reader ⊕ (DirectoryMemberNext ⊕ DirectoryMemberStop)
+
+private noncomputable def directory_member_display
+    (prior : parse.artifact.decls.Directory) (input : parse.Input) (reader : parse.artifact.wire.Reader)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys) (block : U32)
+    (provenance : parse.artifact.manifest.Provenance) (group : parse.artifact.decls.Group)
+    (size : Usize) (address : Array U8 32#usize) (start index : Usize)
+    (savedGroup : parse.artifact.decls.Group) (savedReader savedTail : Slice U8)
+    (display : U32) : Result DirectoryDisplayStep := do
+  if display = 0#u32 then .ok (.inl reader)
+  else
+    let hasCopy ← parse.views.Input.artifact_has_copy_component input display
+    if hasCopy then .ok (.inl reader)
+    else
+      let names ← env.Environment.impl.names input.env
+      let length ← verified_arena.Arena.len names
+      let checkedLength ← parse.artifact.wire.index32 length
+      match checkedLength with
+      | .Ok _ =>
+        let (flag, tail) ← reader.flag
+        let step : DirectoryMemberStop ⊕ DirectoryMemberNext ←
+          match flag with
+          | .Ok generated =>
+            directory_member_with_name prior input tail rows reserved block provenance group size address
+              start index savedGroup savedReader savedTail display generated
+          | .Err err =>
+            .ok (.inl (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+              tail, rows.declarations, reserved))
+        match step with
+        | .inl stopped => .ok (.inr (.inr stopped))
+        | .inr next => .ok (.inr (.inl next))
+      | .Err err =>
+        .ok (.inr (.inr (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+          reader, rows.declarations, reserved)))
+
+private abbrev DirectoryPrefixStep :=
+  (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.artifact.wire.Reader) ⊕
+    (DirectoryMemberNext ⊕ DirectoryMemberStop)
+
+private noncomputable def directory_display_to_prefix (prior : parse.artifact.decls.Directory)
+    (input : parse.Input) (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys) :
+    DirectoryDisplayStep → Result DirectoryPrefixStep
+  | .inl tail => do
+    let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+      (toStr "invalid kernel artifact display name")
+    .ok (.inr (.inr (.Err err, prior.blocks, prior.arities, prior.display, prior.generated, input,
+      tail, rows.declarations, reserved)))
+  | .inr step => .ok (.inr step)
+
+private def finishDirectoryPrefix
+    (prior : parse.artifact.decls.Directory) (input : parse.Input)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys)
+    (recurse : DirectoryMemberNext → Result DirectoryLoopReturn) (step : DirectoryPrefixStep) :
+    Result DirectoryLoopReturn := do
+  let after : DirectoryMemberStop ⊕ DirectoryMemberNext ←
+    match step with
+    | .inl stopped =>
+      let (status, tail) := stopped
+      .ok (.inl (status, prior.blocks, prior.arities, prior.display, prior.generated, input, tail,
+        rows.declarations, reserved))
+    | .inr checked =>
+      match checked with
+      | .inl next => .ok (.inr next)
+      | .inr stopped => .ok (.inl stopped)
+  finishDirectoryMember prior rows recurse after
+
+private noncomputable def finishDirectoryDisplay
+    (prior : parse.artifact.decls.Directory) (input : parse.Input)
+    (rows : parse.artifact.arena.Rows) (reserved : ReservedKeys)
+    (recurse : DirectoryMemberNext → Result DirectoryLoopReturn) (step : DirectoryDisplayStep) :
+    Result DirectoryLoopReturn := do
+  let checked ← directory_display_to_prefix prior input rows reserved step
+  finishDirectoryPrefix prior input rows reserved recurse checked
+
+private theorem directory_display_step_exit
+    {prior : parse.artifact.decls.Directory} {input : parse.Input}
+    {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn} (step : DirectoryMemberStop ⊕ DirectoryMemberNext) :
+    (do
+      let after ← (match step with
+        | .inl stopped => Result.ok (.inr (.inr stopped))
+        | .inr next => Result.ok (.inr (.inl next)))
+      finishDirectoryDisplay prior input rows reserved recurse after) = finishDirectoryMember prior rows recurse step := by
+  cases step <;> simp only [bind_ok, finishDirectoryDisplay, directory_display_to_prefix, finishDirectoryPrefix]
+
+private theorem directory_display_rejected
+    {imported : Slice parse.artifact.InstalledRows} {input : parse.Input}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {reader tail : parse.artifact.wire.Reader} {block : U32} {address : Array U8 32#usize}
+    {start : Usize} {index count : Nat} {returned : DirectoryLoopReturn}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn}
+    (call : finishDirectoryDisplay prior input rows reserved recurse (.inl tail) = Result.ok returned) :
+    directoryMemberResult imported input reader prior rows reserved block address start index count returned := by
+  unfold finishDirectoryDisplay directory_display_to_prefix at call
+  simp only [Aeneas.Std.bind_assoc] at call
+  obtain ⟨err, errAt, call⟩ := bind_eq_ok call
+  simp only [bind_ok, finishDirectoryPrefix, finishDirectoryMember] at call
+  change Result.ok (.inl (.Err err, prior, input, tail, rows, reserved)) = Result.ok returned at call
+  cases Result.ok_injective call
+  exact .nil
+
+private theorem directory_member_display_read
+    {imported : Slice parse.artifact.InstalledRows} {input : parse.Input}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {reader afterDisplay : parse.artifact.wire.Reader} {displayRef : parse.artifact.wire.Row}
+    {block display : U32} {provenance : parse.artifact.manifest.Provenance}
+    {group savedGroup : parse.artifact.decls.Group} {size start index : Usize} {address : Array U8 32#usize}
+    {savedReader savedTail : Slice U8} {returned : DirectoryLoopReturn}
+    {recurse : DirectoryMemberNext → Result DirectoryLoopReturn}
+    (more : index < size)
+    (readDisplay : reader.row = Result.ok (.Ok displayRef, afterDisplay))
+    (resolved : parse.artifact.arena.resolve displayRef rows imported .Names = Result.ok (.Ok display))
+    (recurseOK : ∀ next out, recurse next = Result.ok out →
+      directory_next_remaining next < size.val - index.val → directory_next_placement imported next out)
+    (call : (Aeneas.Std.bind (directory_member_display prior input afterDisplay rows reserved block provenance group size
+      address start index savedGroup savedReader savedTail display)
+      (finishDirectoryDisplay prior input rows reserved recurse)) =
+      Result.ok returned) :
+    directoryMemberResult imported input reader prior rows reserved block address start index.val
+      (size.val - index.val) returned := by
+  unfold directory_member_display at call
+  by_cases zero : display = 0#u32
+  · rw [ite_eq_left zero, bind_ok] at call
+    exact directory_display_rejected call
+  · rw [ite_eq_right zero] at call
+    simp only [Aeneas.Std.bind_assoc] at call
+    obtain ⟨hasCopy, copyAt, call⟩ := bind_eq_ok call
+    cases hasCopy with
+    | true =>
+      simp only [↓reduceIte, bind_ok] at call
+      exact directory_display_rejected call
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at call
+      obtain ⟨names, namesAt, call⟩ := bind_eq_ok call
+      obtain ⟨length, lenAt, call⟩ := bind_eq_ok call
+      obtain ⟨status, checkedAt, call⟩ := bind_eq_ok call
+      cases status with
+      | Err err =>
+        simp only [bind_ok, finishDirectoryDisplay, directory_display_to_prefix, finishDirectoryPrefix,
+          finishDirectoryMember] at call
+        cases Result.ok_injective call
+        exact .nil
+      | Ok checked =>
+        simp only [Aeneas.Std.bind_assoc] at call
+        obtain ⟨⟨flag, afterFlag⟩, flagAt, call⟩ := bind_eq_ok call
+        cases flag with
+        | Err err =>
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, finishDirectoryDisplay,
+            directory_display_to_prefix, finishDirectoryPrefix, finishDirectoryMember] at call
+          cases Result.ok_injective call
+          exact .nil
+        | Ok generated =>
+          simp only [Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, directory_display_step_exit] at call
+          exact directory_member_with_name_read more readDisplay resolved flagAt zero copyAt recurseOK call
+
+private theorem directory_members_done
+    {imported : Slice parse.artifact.InstalledRows} {input : parse.Input}
+    {prior : parse.artifact.decls.Directory} {rows : parse.artifact.arena.Rows} {reserved : ReservedKeys}
+    {reader : parse.artifact.wire.Reader} {block : U32}
+    {start index size : Usize} {address : Array U8 32#usize}
+    (done : ¬ index < size) :
+    directoryMemberResult imported input reader prior rows reserved block address start index.val
+      (size.val - index.val) (.inr (prior, input, reader, rows, reserved)) := by
+  have bound : size.val ≤ index.val := Nat.le_of_not_gt done
+  rw [Nat.sub_eq_zero_of_le bound]
+  refine ⟨[], [], rfl, rfl, rfl, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl,
+    ⟨⟨by simp, by simp⟩, by simp, fun key unchanged => unchanged⟩, List.forall_mem_nil _, rfl,
+    ⟨⟨DeclarationFrame.refl _, by simp⟩, rfl, rfl, rfl, rfl, rfl⟩, by simp [DirectoryKeysExact], .nil⟩
+
 private theorem directory_members_read (imported : Slice parse.artifact.InstalledRows) :
     ∀ directory input reader rows reserved block provenance group size address start index g s s1 returned,
       parse.artifact.decls.Directory.read_block_loop imported directory input reader rows reserved
@@ -569,174 +1160,53 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
   | h remaining ih =>
     intro call
     rw [parse.artifact.decls.Directory.read_block_loop] at call
-    split at call
-    · rename_i more
-      repeat' first
-        | (directory_next_call call parse.artifact.wire.Reader.row
-           obtain ⟨⟨status, next⟩, displayAt, call⟩ := bind_eq_ok call
-           cases status)
-        | (directory_next_call call parse.artifact.wire.Reader.flag
-           obtain ⟨⟨status, next⟩, flagAt, call⟩ := bind_eq_ok call
-           cases status)
-        | (directory_next_call call parse.artifact.wire.Reader.u32
-           obtain ⟨⟨status, next⟩, wordAt, call⟩ := bind_eq_ok call
-           cases status)
-        | (directory_next_call call parse.artifact.arena.resolve
-           obtain ⟨resolved, resolvedAt, call⟩ := bind_eq_ok call
-           cases resolved)
-        | (directory_next_call call parse.views.Input.artifact_has_copy_component
-           obtain ⟨hasCopy, copyChecked, call⟩ := bind_eq_ok call)
-        | (directory_next_call call parse.artifact.decls.check_relocation
-           obtain ⟨status, relocated, call⟩ := bind_eq_ok call
-           cases status)
-        | (directory_next_call call std.collections.hash.set.HashSet.insert
-           obtain ⟨⟨freshKey, nextReserved⟩, reservationAt, call⟩ := bind_eq_ok call)
-        | (directory_next_call call env.Environment.name_key
-           obtain ⟨nameKey, keyAt, call⟩ := bind_eq_ok call
-           rw [nameKey_clone nameKey, bind_ok] at call
-           cases nameKey)
-        | (directory_next_call call env.Environment.str_name
-           obtain ⟨⟨actualKey, namedEnv⟩, generatedNameAt, call⟩ := bind_eq_ok call)
-        | (directory_next_call call parse.views.Input.replay_declaration_name
-           obtain ⟨⟨actualKey, namedInput⟩, replayNameAt, call⟩ := bind_eq_ok call)
-        | (directory_next_call call env.Environment.impl.decls
-           obtain ⟨declMap, readDeclMap, call⟩ := bind_eq_ok call)
-        | (directory_next_call call storage.Map.contains_key
-           obtain ⟨presentKey, lookupKey, call⟩ := bind_eq_ok call)
-        | directory_advance call
-      all_goals first
-      | (have following := call
-         guard_hyp following :~ parse.artifact.decls.Directory.read_block_loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = _
-         clear following)
-      | (cases Result.ok_injective call
-         first
-         | exact DirectoryNameEffects.nil
-         | have named : DirectoryNameRead input directory.display.val rows.declarations.val start
-               index.val _ _ _ _ := .replay replayNameAt
-           exact .last ⟨_, rows, rfl, resolvedAt⟩ named
-         | have named : DirectoryNameRead input directory.display.val rows.declarations.val start
-               index.val _ _ _ _ := generatedNameBeforeMember (s := input) (index := index) generatedNameAt keyAt
-                 (by assumption) (by assumption) (indexGet (by assumption)) (indexGet (by assumption))
-           exact .last ⟨_, rows, rfl, resolvedAt⟩ named)
-      all_goals
-        let next := index.wrapping_add 1#usize
-        have more : index.val < size.val := more
-        have advanced : next.val = index.val + 1 := usize_wrapping_succ_val index more (by scalar_tac)
-        have shorter : size.val - next.val < remaining := by omega
-        have following := ih _ shorter _ _ _ _ _ _ _ _ _ _ _ next _ _ _ _ rfl call
-        rcases returned with error | ⟨out, final, tail, result, seen⟩
-        · rcases error with ⟨status, _, _, _, _, _⟩
-          cases status
-          · cases following
-          · directory_push_proof rows.declarations as pushKey
-            directory_push_proof directory.display as pushDisplay
-            have shown : DirectoryDisplayRead rows.names imported (pushedValue pushDisplay) :=
-              ⟨_, rows, rfl, resolvedAt⟩
-            first
-            | refine .cons shown (.replay replayNameAt) ?_
-              simpa only [directoryMemberResult, advanced, vec_push_val pushDisplay, vec_push_val pushKey, pushedValue]
-                using following
-            | refine .cons shown (generatedNameBeforeMember (index := index) generatedNameAt keyAt (by assumption)
-                (by assumption) (indexGet (by assumption)) (indexGet (by assumption))) ?_
-              simpa only [directoryMemberResult, advanced, vec_push_val pushDisplay, vec_push_val pushKey, pushedValue]
-                using following
-        · obtain ⟨members, placed, len, rest, indices, digests, declarations, displays, generated,
-              arities, blocks, addresses, groups, sizes, wire, fresh, fields, namesKept, frame, exactKeys, steps⟩ := following
-          have count : remaining = (size.val - next.val) + 1 := by omega
-          directory_push_proof rows.declarations as pushKey
-          rw [show freshKey = true from by assumption] at reservationAt
-          obtain ⟨headFresh, headExact⟩ := directory_reservation_fields reservationAt
-          directory_push_proof directory.display as pushDisplay
-          directory_push_proof directory.generated as pushGenerated
-          directory_push_proof directory.arities as pushArity
-          directory_push_proof directory.blocks as pushBlock
-          directory_push_proof directory.addresses as pushAddress
-          let displayRef := readMemberRow displayAt
-          let arityWord := readMemberWord wordAt
-          obtain ⟨parent, named, parsed, generatedAt, callName, checkedPlacement, nextSteps⟩ :
-              ∃ (parent : Option Nat) (named : parse.Input),
-                reads (readMany remaining readDirMember) (remainingBytes reader)
-                  (⟨wireRow displayRef, parent, arityWord.val⟩ :: members) (remainingBytes tail) ∧
-                parent.isSome = pushedValue pushGenerated ∧
-                DirectoryNameRead input directory.display.val rows.declarations.val start index.val
-                  (pushedValue pushDisplay) (pushedValue pushKey) parent named ∧
-                parse.artifact.decls.check_relocation named (pushedValue pushDisplay) (pushedValue pushKey) =
-                  .ok (.Ok ()) ∧
-                DirectoryPlacementSteps start named (directory.display.val ++ [pushedValue pushDisplay])
-                  (rows.declarations.val ++ [pushedValue pushKey]) (index.val + 1) placed final := by
-            rw [count]
-            first
-            | refine ⟨none, namedState replayNameAt, prepend_directory_member displayAt wordAt rest
-                (.none (flag_if_false flagAt ‹_›)), (Bool.eq_false_of_not_eq_true ‹_›).symm,
-                .replay replayNameAt, ?_, ?_⟩
-              · simpa only [pushedValue, namedState, Subsingleton.elim (α := Unit) _ ()] using relocated
-              · simpa only [pushedValue, namedState, advanced, vec_push_val pushDisplay, vec_push_val pushKey] using steps
-            | refine ⟨some _, generatedState generatedNameAt,
-                prepend_directory_member displayAt wordAt rest
-                  (.some (flag_if_true flagAt ‹_›) (by assumption)),
-                (show pushedValue pushGenerated = true from by assumption).symm, ?_, ?_, ?_⟩
-              · exact directoryGeneratedName generatedNameAt keyAt (by assumption)
-                  (by scalar_tac) (indexGet (by assumption)) (indexGet (by assumption))
-              · simpa only [pushedValue, generatedState, Subsingleton.elim (α := Unit) _ ()] using relocated
-              · simpa only [pushedValue, generatedState, advanced, vec_push_val pushDisplay, vec_push_val pushKey] using steps
-          let wireMember : DirMember := ⟨wireRow displayRef, parent, arityWord.val⟩
-          let member := (pushedValue pushAddress).2
-          have atIndex : parse.artifact.wire.index32 index = Result.ok (.Ok member) := by assumption
-          let head : DirectoryMemberRead :=
-            ⟨pushedValue pushKey, pushedValue pushDisplay, pushedValue pushGenerated,
-             pushedValue pushArity, address, member, wireMember⟩
-          refine ⟨wireMember :: members, head :: placed, by simp only [List.length_cons, len, count],
-            parsed, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, groups, sizes, by simp only [List.map_cons, head, wire], headFresh.cons fresh, ?_, namesKept, ?_, headExact.cons exactKeys, ?_⟩
-          · simp only [List.map_cons, head, index32_value atIndex, indices, advanced, count, List.range'_succ]
-          · intro p contains
-            rcases List.mem_cons.mp contains with rfl | old
-            · rfl
-            · exact digests p old
-          · dsimp only at declarations
-            rw [declarations, vec_push_val pushKey, List.map_cons, List.append_assoc, List.singleton_append]
-            rfl
-          · dsimp only at displays
-            rw [displays, vec_push_val pushDisplay, List.map_cons, List.append_assoc, List.singleton_append]
-            rfl
-          · dsimp only at generated
-            rw [generated, vec_push_val pushGenerated, List.map_cons, List.append_assoc, List.singleton_append]
-            rfl
-          · dsimp only at arities
-            rw [arities, vec_push_val pushArity, List.map_cons, List.append_assoc, List.singleton_append]
-            rfl
-          · dsimp only at blocks
-            rw [blocks, vec_push_val pushBlock, List.map_cons, List.append_assoc, List.singleton_append]
-          · dsimp only at addresses
-            rw [addresses, vec_push_val pushAddress, List.map_cons, List.append_assoc, List.singleton_append]
-            rfl
-          · intro p present
-            rcases List.mem_cons.mp present with rfl | earlier
-            · refine ⟨generatedAt, ?_, displayRef, rfl, resolvedAt⟩
-              dsimp only [head, wireMember, arityWord, readMemberWord, pushedValue]
-              scalar_tac
-            · exact DirectoryMemberFields.declarations.mp (fields p earlier)
-          · rw [show presentKey = false from Bool.eq_false_of_not_eq_true (by assumption)] at lookupKey
-            have vacant := directory_key_absent readDeclMap lookupKey
-            refine DirectoryReserveFrame.append (left := [head.key]) ?_ frame
-            first
-            | have kept := str_name_decl_frame generatedNameAt
-              refine ⟨⟨.str generatedNameAt (.suffix keyAt), ?_⟩, rfl, rfl, rfl, rfl, rfl⟩
-              simpa only [List.mem_singleton, forall_eq, head, pushedValue, kept.1] using vacant
-            | obtain ⟨named, terms⟩ := view_declaration_name_frame replayNameAt
-              refine ⟨⟨named, ?_⟩, terms, rfl, rfl, rfl, rfl⟩
-              simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1.1] using vacant
-          · refine .cons (out := named) ?_ ?_ callName checkedPlacement nextSteps
-            · exact (by assumption : pushedValue pushDisplay ≠ 0#u32)
-            · have rejected : hasCopy = false := Bool.eq_false_of_not_eq_true (by assumption)
-              exact rejected ▸ copyChecked
-    · rename_i done
+    by_cases more : index < size
+    · rw [ite_eq_left more] at call
+      let recurse := fun next : DirectoryMemberNext =>
+        let (directory, input, reader, rows, reserved, block, provenance, group, size, address, start,
+          index, g, s, s1) := next
+        parse.artifact.decls.Directory.read_block_loop imported directory input reader rows reserved
+          block provenance group size address start index g s s1
+      have recurseOK (next : DirectoryMemberNext) (out : DirectoryLoopReturn)
+          (run : recurse next = Result.ok out)
+          (shorter : directory_next_remaining next < size.val - index.val) :
+          directory_next_placement imported next out := by
+        rcases next with ⟨d, i, r, table, seen, b, p, k, n, a, base, current, tag, field, suffix⟩
+        change directoryMemberResult imported i r d table seen b a base current.val (n.val - current.val) out
+        change n.val - current.val < size.val - index.val at shorter
+        exact ih _ (measured ▸ shorter) d i r table seen b p k n a base current tag field suffix out rfl run
+      obtain ⟨⟨row, tail⟩, rowAt, call⟩ := bind_eq_ok call
+      rw [← measured]
+      cases row with
+      | Err err =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at call
+        cases Result.ok_injective call
+        exact .nil
+      | Ok ref =>
+        simp only [Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc] at call
+        obtain ⟨found, resolved, call⟩ := bind_eq_ok call
+        cases found with
+        | Err err =>
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at call
+          cases Result.ok_injective call
+          exact .nil
+        | Ok display =>
+          dsimp! only at call
+          obtain ⟨prefixStep, prefixAt, finished⟩ := bind_eq_ok call
+          obtain ⟨step, stepAt, checked⟩ := bind_eq_ok prefixAt
+          have displayAt : directory_member_display directory input tail rows reserved block provenance group size
+              address start index g s s1 display = Result.ok step := stepAt
+          have checkedAt : directory_display_to_prefix directory input rows reserved step = Result.ok prefixStep := checked
+          have finishedAt : finishDirectoryPrefix directory input rows reserved recurse prefixStep = Result.ok returned :=
+            finished
+          apply directory_member_display_read more rowAt resolved recurseOK
+          unfold finishDirectoryDisplay
+          rw [displayAt, bind_ok, checkedAt, bind_ok]
+          exact finishedAt
+    · rw [ite_eq_right more] at call
       cases Result.ok_injective call
-      have count : remaining = 0 := by
-        have bound : size.val ≤ index.val := Nat.le_of_not_gt done
-        omega
-      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, ⟨⟨DeclarationFrame.refl _, by simp⟩, rfl, rfl, rfl, rfl, rfl⟩, by intro _; simp, .nil⟩
-      · rw [count]; rfl
-      · rw [count]; rfl
+      rw [← measured]
+      exact directory_members_done more
 
 /-- The actual directory rows of one independently decoded block. -/
 structure DirectoryBlockRead where
@@ -1372,7 +1842,7 @@ theorem ReaderBinds.directory_members {H : Type} {inst : parse.artifact.SectionH
   exact (columns.localMember hit).2.2.2.2.2
 
 /-- Through the declaration directory, the independent decoder reads exactly
-the prefix consumed by a successful acquisition. -/
+the prefixStep consumed by a successful acquisition. -/
 theorem ReaderBinds.directory_prefix {H : Type} {inst : parse.artifact.SectionHasher H}
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}

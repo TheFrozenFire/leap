@@ -18,7 +18,6 @@ engine. Each component's proof follows the extracted binds.
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Lean Elab Meta Command Tactic
 set_option maxRecDepth 20000
-set_option linter.unusedTactic false
 
 /-- Returned engines and bare term stores, including those inside a product
 or sum, retain the input terms. A returned closure preserves the same
@@ -670,8 +669,6 @@ end Layered.Check
 /- Read the flattened evaluator bodies from the same fixpoint metadata as
 the induction principle, keeping each recursive call opaque. Each step unwinds
 a whole component body, beyond the default heartbeat budget. -/
--- the generated names extend the extracted closures' names, which repeat `closure`
-set_option linter.dupNamespace false in
 run_cmd do
   let components ← liftTermElabM do return ← evaluatorComponents
   for component in components do

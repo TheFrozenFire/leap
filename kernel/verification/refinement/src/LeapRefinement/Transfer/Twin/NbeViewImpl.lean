@@ -484,7 +484,7 @@ theorem nbe.Engine.absent_arguments_loop0_src {self : nbe.Engine} {t : term.Term
       obtain ⟨⟨_, body1⟩, hbinary, run⟩ := bind_lift_ok run
       obtain ⟨arity1, harity, run⟩ := bind_lift_ok run
       rw [hbinary, bind_ok, harity]
-      show Std.bind (Result.ok arity1) (fun i5 =>
+      change Std.bind (Result.ok arity1) (fun i5 =>
           nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4
             v4 o2 b4 o3 body1 i5) = Result.ok out
       rw [bind_ok]

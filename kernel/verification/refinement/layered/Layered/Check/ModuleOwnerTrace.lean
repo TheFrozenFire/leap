@@ -297,7 +297,7 @@ private theorem registration_text {s : String} {text : Str}
         (fun b => b.val.toUInt8)) = s.toByteArray := by
       apply ByteArray.ext
       apply Array.ext'
-      simp only [Slice.from_val, Array.toList_map, List.toList_toArray, List.map_map]
+      simp only [Slice.from_val, Array.toList_map, List.map_map]
       rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
       simp [Function.comp_def]
     rw [bytes]

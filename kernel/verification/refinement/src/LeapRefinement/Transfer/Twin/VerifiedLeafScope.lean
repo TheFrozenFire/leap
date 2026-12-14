@@ -60,7 +60,7 @@ theorem verified_leaf_scope.parameters_loop_src {source : verified_arena.Arena l
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
       exact (MBody.evalWith_lift_ok hrun).1
   · replace hrun := (evalWith_dite_neg hi).symm.trans hrun
-    simp only [hi, Bool.false_eq_true, ↓reduceIte]
+    simp only [hi, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
 /-- A returning twin run of `verified_leaf_scope::parameters` is the source's parameter check: a `Sort` consults

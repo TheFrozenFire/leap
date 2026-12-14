@@ -300,7 +300,7 @@ theorem constLevels_pooled {S : scope_backend.Storage} {p : scope_backend.Packed
     constLevels S p = some l := by
   unfold constLevels
   have hne : p.b ≠ 0#u32 := fun h0 => by rw [h0] at hb0; simp at hb0
-  rw [if_neg hne, if_neg (by rw [and_wide_zero hb]; simp)]
+  rw [ite_eq_right hne, ite_eq_right (by rw [and_wide_zero hb]; simp)]
   simp only [hlen, Option.bind_eq_bind, Option.bind_some, hn]
   have : ∀ m (hm : m ≤ l.length), (List.range' (l.length - m) m).mapM
       (fun j => arenaCell S.level_args (p.b.val - 1 + 1 + j)) = some (l.drop (l.length - m)) := by
@@ -390,15 +390,15 @@ elab "gather_store_facts " hwf:ident : tactic => withMainContext do
 theorem ite_ok {α : Type} {c : Prop} [Decidable c] {x y : Result α} {r : α}
     (h : (if c then x else y) = ok r) : (c ∧ x = ok r) ∨ (¬ c ∧ y = ok r) := by
   by_cases hc : c
-  · exact .inl ⟨hc, by rwa [if_pos hc] at h⟩
-  · exact .inr ⟨hc, by rwa [if_neg hc] at h⟩
+  · exact .inl ⟨hc, by rwa [ite_eq_left hc] at h⟩
+  · exact .inr ⟨hc, by rwa [ite_eq_right hc] at h⟩
 
 theorem bind_ite_ok {α β : Type} {c : Prop} [Decidable c] {x y : Result α} {f : α → Result β} {r : β}
     (h : Aeneas.Std.bind (if c then x else y) f = ok r) :
     (c ∧ Aeneas.Std.bind x f = ok r) ∨ (¬ c ∧ Aeneas.Std.bind y f = ok r) := by
   by_cases hc : c
-  · exact .inl ⟨hc, by rwa [if_pos hc] at h⟩
-  · exact .inr ⟨hc, by rwa [if_neg hc] at h⟩
+  · exact .inl ⟨hc, by rwa [ite_eq_left hc] at h⟩
+  · exact .inr ⟨hc, by rwa [ite_eq_right hc] at h⟩
 
 open Lean Elab Tactic Meta in
 /-- Split `h : (if c then x else y) = ok r` or `h : (do let v ← if c then x else y; f v) = ok r` by
@@ -542,7 +542,9 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
     (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok r) : PushResult sc node r := by
   unfold scope_backend.Storage.push_binary_inline at h
-  unwind h
+  peel h as ⟨pa, hpa⟩
+  peel h as ⟨pb, hpb⟩
+  simp only [bind_ok, wide_bit_eq] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases st with
   | inl t =>
@@ -619,10 +621,10 @@ theorem const_single_dec {S : scope_backend.Storage} {n u l1 l2 : U32} {flags : 
   have h1 : [l1].length ≤ Usize.max := by simp only [List.length_singleton]; scalar_tac
   refine ⟨.Const n (some ⟨Slice.from [l1] h1⟩), ?_, ?_⟩
   · simp only [packedTerm, constLevels]
-    rw [if_neg (by intro h0; apply hwide; rw [h0]; rfl), if_pos hwide, hlow]
+    rw [ite_eq_right (by intro h0; apply hwide; rw [h0]; rfl), ite_eq_left hwide, hlow]
     simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
       ↓reduceIte, List.length_singleton]
-    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+    rw [dite_eq_left (show 1 ≤ Usize.max from h1)]
     rfl
   · simp only [NodeSame, true_and]
     rw [← hslv, hsl1]; rfl
@@ -918,10 +920,10 @@ theorem same_const_single {S : scope_backend.Storage} {p : scope_backend.PackedN
   have h1 : [v].length ≤ Usize.max := by simp only [List.length_singleton]; scalar_tac
   refine ⟨.Const pa (some ⟨Slice.from [v] h1⟩), ?_, ?_⟩
   · simp only [packedTerm, constLevels]
-    rw [if_neg h0, if_pos hw, ← hl]
+    rw [ite_eq_right h0, ite_eq_left hw, ← hl]
     simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
       ↓reduceIte, List.length_singleton]
-    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+    rw [dite_eq_left (show 1 ≤ Usize.max from h1)]
     rfl
   · simp only [NodeSame, true_and]
     rw [← hslv, hsl1]; rfl
@@ -959,9 +961,9 @@ theorem same_const_pooled {S : scope_backend.Storage} {p : scope_backend.PackedN
     simp only [NodeSame, true_and]; rw [← hslv, hnil]; rfl
   · have h1 : sl.val.length ≤ Usize.max := sl.property
     refine ⟨.Const n (some ⟨Slice.from sl.val h1⟩), ?_, ?_⟩
-    · rw [hpt]; simp only [universeArgsOfList, hnil, ↓reduceIte]; rw [dif_pos h1]; simp [hpa]
+    · rw [hpt]; simp only [universeArgsOfList, hnil, ↓reduceIte]; rw [dite_eq_left h1]; simp [hpa]
     · simp only [NodeSame, true_and]; rw [← hslv]
-      show Slice.val (Slice.from sl.val h1) = _
+      change Slice.val (Slice.from sl.val h1) = _
       exact Slice.from_val _ _
 
 /-- `same_packed` (`scope_backend.rs`): a cell compared equal to `node` reads a node `NodeSame` to
@@ -999,21 +1001,21 @@ theorem same_packed_true {sc : scope_backend.Storage} {p : scope_backend.PackedN
   case Nat.Nat =>
     simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
     obtain ⟨arr, harr, h⟩ := bind_eq_ok h
-    simp only [alloc.sync.Arc.deref, lift, bind_ok, num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq] at h
+    simp only [alloc.sync.Arc.deref, bind_ok, num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq] at h
     have hx := arenaCell_of_index (a := sc.nats) harr
     rw [cast_usize_val] at hx
     exact ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, by simp only [NodeSame]; exact @of_decide_eq_true _ _ (Result.ok_injective h)⟩
   case Str.Str =>
     simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
     obtain ⟨arr, harr, h⟩ := bind_eq_ok h
-    simp only [alloc.sync.Arc.deref, lift, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq] at h
+    simp only [alloc.sync.Arc.deref, bind_ok, alloc.string.String.Insts.CoreCmpPartialEqString.eq] at h
     have hx := arenaCell_of_index (a := sc.strs) harr
     rw [cast_usize_val] at hx
     exact ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, by simpa [NodeSame] using Result.ok_injective h⟩
   case Const.Const =>
     rcases bind_ite_ok h with ⟨-, h⟩ | ⟨hne, h⟩
     · simp at h
-    · simp only [bne_iff_ne, ne_eq, not_not, Bool.not_eq_true, bne_eq_false_iff_eq] at hne
+    · simp only [bne_iff_ne, ne_eq, not_not] at hne
       subst hne
       wind h
       all_goals try (simp at h; done)
@@ -1126,10 +1128,10 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
                   refine ⟨rfl, by simp, by simp, by simp, by simp, fun S u flags rng _ _ _ _ =>
                     ⟨.Const a (some ⟨Slice.from [l] h1⟩), ?_, ?_⟩⟩
                   · simp only [packedTerm, constLevels]
-                    rw [if_neg (by intro h0; apply hwide; rw [h0]; rfl), if_pos hwide, hlow]
+                    rw [ite_eq_right (by intro h0; apply hwide; rw [h0]; rfl), ite_eq_left hwide, hlow]
                     simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
                       ↓reduceIte, List.length_singleton]
-                    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+                    rw [dite_eq_left (show 1 ≤ Usize.max from h1)]
                     rfl
                   · simp only [NodeSame, true_and]
                     rw [← hslv, hsl1]; rfl
@@ -1163,7 +1165,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
                     rw [ho3] at hs3
                     have hv2 := usize_checked_add_some ho3
                     dsimp only at hs3
-                    simp only [wide_bit_eq, lift, bind_ok] at hs3
+                    simp only [wide_bit_eq, bind_ok] at hs3
                     split at hs3
                     · cases Result.ok_injective hs3
                     · rename_i hle
@@ -1210,10 +1212,10 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
                           refine ⟨.Const a (some ⟨Slice.from (UniverseArgs.toList us) h1⟩), ?_, ?_⟩
                           · simp only [packedTerm, hl, Option.bind_eq_bind, Option.bind_some, universeArgsOfList,
                               hne, ↓reduceIte]
-                            rw [dif_pos h1]
+                            rw [dite_eq_left h1]
                             rfl
                           · simp only [NodeSame, true_and]
-                            show Slice.val (Slice.from (UniverseArgs.toList us) h1) = _
+                            change Slice.val (Slice.from (UniverseArgs.toList us) h1) = _
                             exact Slice.from_val _ _
       | Let t v body | Proj t v body =>
         obtain ⟨n1, hn1, hst⟩ := bind_eq_ok hst
@@ -1322,7 +1324,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
                   simp only [core.result.Result.ok] at ho2
                   cases Result.ok_injective ho2
                   obtain ⟨hv1, -⟩ := try_from_ok hr
-                  simp only [wide_bit_eq, lift, bind_ok] at hs2
+                  simp only at hs2
                   split at hs2
                   · cases Result.ok_injective hs2
                   · rename_i hlt

@@ -642,7 +642,7 @@ private theorem commit_transaction_twin_src_local {e e' : env.Environment} {own 
   obtain ⟨hv, -⟩ := body_lift_ok h
   unfold env.Environment.commit_transaction
   simp only [hb, hu, hs1, bind_ok]
-  show Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
+  change Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
     Result.ok e'
   rw [hm1, bind_ok]
   simp only [hb1, hu1, hs2, bind_ok]
@@ -1042,7 +1042,7 @@ private theorem unmaskedRows_same_dom {pds : List env.Decl} {rows : U32 → Opti
     obtain ⟨d', hd'⟩ := hin d hd
     rw [hd']
     simp
-  · push_neg at hmem
+  · push Not at hmem
     rw [unmaskedRows_of_not_mem hmem]
 
 private theorem termClosed_lt_termLen {t : term.Terms} {e : U32}
@@ -1169,15 +1169,15 @@ private theorem restore_partial_definitions_unmask_full
     have hrows2Eq : rows2 = g.rows := by
       funext h; simp [rows2, unmaskedRows, hpdsNil]
     subst hs2Eq
-    refine ⟨rfl, hpdsNil, by show EnvRows sFl.env rows2; rw [hrows2Eq]; exact packed.envRows,
+    refine ⟨rfl, hpdsNil, by change EnvRows sFl.env rows2; rw [hrows2Eq]; exact packed.envRows,
       EnvNonDeclEq.refl _, packed.keys.keys, fun _ h => h, rfl,
       fun m d hd => ⟨d, hd, RowKept.refl d⟩,
-      partialShape, by show EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact live,
+      partialShape, by change EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact live,
       declsClosed,
-      by show EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact packed.envHandles,
-      by show EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact packed.envNames,
-      by show QuotKindValid rows2; rw [hrows2Eq]; exact packed.quotValid,
-      by show DeclIdentityOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } kFl.toK.entries rows2
+      by change EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact packed.envHandles,
+      by change EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact packed.envNames,
+      by change QuotKindValid rows2; rw [hrows2Eq]; exact packed.quotValid,
+      by change DeclIdentityOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } kFl.toK.entries rows2
          rw [hrows2Eq]
          exact DeclIdentityOK.of_arenasExtend (s₀ := sFl) (arenasExtend_of_eq rfl rfl rfl).1 identity,
       context, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
@@ -1875,7 +1875,7 @@ theorem repViewsPrePublish_commit_close_core
     exact ⟨d', hrow⟩
   -- Effective rows of `k'` (= `Model.allRows kFl.toK.entries`) correspond exactly to `rows2`!
   have hk'Eff : k'.effectiveRows = Model.allRows kFl.toK.entries := by
-    simp only [k', Model.KM.effectiveRows, Model.KM.toK, Model.maskRow, List.any_nil, Bool.false_eq_true, ↓reduceIte]
+    simp only [k', Model.KM.effectiveRows, Model.KM.toK]
     exact List.map_id _
   have hUnownedEq : parse.views.Input.has_unowned_declarations sOut =
       parse.views.Input.has_unowned_declarations sFl := by
@@ -1904,7 +1904,7 @@ theorem repViewsPrePublish_commit_close_core
         unfold Model.findRow at hfind
         exact List.mem_of_find?_eq_some hfind
       exact ⟨r, by rw [hk'Eff]; exact hrMem, (hreq ▸ hdenD).mono hExtF⟩
-    · push_neg at hmem
+    · push Not at hmem
       rw [unmaskedRows_of_not_mem hmem] at hr2
       obtain ⟨rEff, hrEffMem, hdenEff⟩ := hv.effectiveBackward h raw hr2
       unfold Model.KM.effectiveRows at hrEffMem
@@ -2075,7 +2075,7 @@ theorem repViewsPrePublish_commit_close_core
           obtain ⟨r0, _, hden0⟩ := hv.effectiveBackward d.«name» d' hrow'
           have hd'Nm : d'.«name» = d.«name» := hrowNames d.«name» d' hrow'
           exact ⟨d', hrow', r0, hden0, DenotesName.functional (hd'Nm ▸ hden0.«name») ((hden.«name»).mono hExtB)⟩
-        · push_neg at hmem
+        · push Not at hmem
           rw [unmaskedRows_of_not_mem hmem] at hr2
           exact ⟨raw, hr2, r, hden.mono hExtB, rfl⟩
       obtain ⟨o, hownO, hnoneO, hsomeO⟩ := hv.ownersMatch.2 h raw0 r0 hrow0 hden0
@@ -2426,7 +2426,7 @@ private theorem repMarks_commit_close
           tailG.reverse.map (fun m => ModuleCodec.ownerSnapshot m.inpC.views.owners) := by
         simp [List.map_reverse, List.map_map, Function.comp_def, EnterViewProof.clearMarkDeps]
       rw [hviewsField.2.2.2.1, hrev]
-      refine ⟨hownJ', fun m' hm' => ?_, fun hemp => by simp [tailG] at hemp⟩
+      refine ⟨hownJ', fun m' hm' => ?_, fun hemp => by simp at hemp⟩
       obtain ⟨m0, hm0, rfl⟩ := List.mem_map.mp hm'
       exact hownBase.trans (hmFl.ownerUndo.2.1 m0 (by rw [hgMarks]; exact List.mem_cons_of_mem _ hm0))
     repeatedWF := by rw [hviewsField.2.2.2.2.2.2.2.2.2.2.1]; exact hmFl.repeatedWF
@@ -2472,7 +2472,7 @@ private theorem repMarks_commit_close
       obtain ⟨m0, hm0, rfl⟩ := List.mem_map.mp hm'
       refine ⟨by rw [hdepUndo]; exact (hmFl.depUndo m0 (by rw [hgMarks]; exact List.mem_cons_of_mem _ hm0)).1,
         fun j => by dsimp only [EnterViewProof.clearMarkDeps]; rw [EnterViewProof.memoFlag_clear_pages, hdepFalse j]; rfl⟩
-    outermost := fun hemp => by simp [tailG] at hemp
+    outermost := fun hemp => by simp at hemp
     depUndoDesc := by
       have hd := hmFl.depUndoDesc; rw [hgMarks] at hd
       have hmap : (tailG.map EnterViewProof.clearMarkDeps).map (·.cp.dependency_undo.val) =
@@ -4336,7 +4336,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         (used := u2) (rest := []) (by rw [List.append_nil]; exact hlegal2)
         (by
           rw [hsmInCp]
-          show (Twin.Body.Kernel.parse.transaction.Input.rollback sMid0 mcp.module).eval
+          change (Twin.Body.Kernel.parse.transaction.Input.rollback sMid0 mcp.module).eval
             (Twin.Body.Kernel.parse.transaction.Input.rollback sMid0 mcp.module).entry (u2 ++ []) = .ok ((rRb, s2), [])
           rw [List.append_nil]
           exact BodyRun.truncate hrbRun)
@@ -4382,7 +4382,7 @@ private theorem commit_module_inner_for_encode_sim_strong
   rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hcpRun
   obtain ⟨rOwn, hOwn, hcpRun⟩ := BodyRun.lift_bind hcpRun
   have htx0 : s0.transaction = some mcp.module.owner := by
-    show s.transaction = some mcp.module.owner
+    change s.transaction = some mcp.module.owner
     rw [hrep.marks.transaction, hgMarks]; simp [hsmInCp]
   have hrOwnOk : rOwn = .Ok () := by
     unfold parse.transaction.Input.owns_checkpoint at hOwn
@@ -4397,7 +4397,7 @@ private theorem commit_module_inner_for_encode_sim_strong
   obtain ⟨closes, hcl, hcpRun⟩ := BodyRun.lift_bind hcpRun
   have hclosesTrue : closes = true := by
     simp only [hmInCpCurNone, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
-      parse.views.Input.in_module, core.option.Option.is_some, s0, hcur, Option.isSome_some,
+      parse.views.Input.in_module, core.option.Option.is_some, hcur, Option.isSome_some,
       Result.ok.injEq] at hcl
     exact hcl.symm
   subst hclosesTrue
@@ -4819,7 +4819,7 @@ private theorem installedRows_from_owned_loop_twin_src {s : parse.Input}
   rw [parse.artifact.InstalledRows.from_owned_loop]
   dsimp only at run ⊢
   by_cases hlt : i0 < alloc.vec.Vec.len r0.declarations
-  · rw [dif_pos hlt] at run; rw [if_pos hlt]
+  · rw [dite_eq_left hlt] at run; rw [ite_eq_left hlt]
     obtain ⟨i2, hi2, run⟩ := bind_lift_ok run
     obtain ⟨i3, mid, hi3, run⟩ := bind_body_ok run
     have hi3Src := committed_display_name_twin_src hf0 hi3
@@ -4827,7 +4827,7 @@ private theorem installedRows_from_owned_loop_twin_src {s : parse.Input}
     obtain ⟨i4, hi4, run⟩ := bind_lift_ok run
     rw [hi2, bind_ok, hi3Src, bind_ok, hd1, bind_ok, hi4, bind_ok]
     exact hcc () (s0, r0, d1, i4) mid out0 rest0 (MBody.evalWith_call_ok run) hf0
-  · rw [dif_neg hlt] at run; rw [if_neg hlt]
+  · rw [dite_eq_right hlt] at run; rw [ite_eq_right hlt]
     exact (MBody.evalWith_lift_ok run).1
 
 theorem installedRows_from_owned_twin_src {s : parse.Input}
@@ -4886,7 +4886,7 @@ private theorem installed_rows_pack_local {input : parse.Input} {rows : parse.ar
           have hltSz : i.val + 1 < UScalar.size .Usize := by
             have hltMax : i.val + 1 ≤ Usize.max := by omega
             have hmax : Usize.max + 1 = UScalar.size .Usize := by
-              simp only [Usize.max, UScalar.max, UScalar.size, Usize.numBits, UScalarTy.Usize_numBits_eq]
+              simp only [Usize.max, UScalar.size, Usize.numBits, UScalarTy.Usize_numBits_eq]
               have := Nat.one_le_two_pow (n := System.Platform.numBits)
               omega
             omega
@@ -5463,10 +5463,10 @@ private theorem mappedArtifactRows_encoded_tables_decode
         by_cases hlt : key.val < nb.val
         · have hlt' : (UScalar.cast .Usize key) < nb := by
             change (UScalar.cast .Usize key).val < nb.val; rwa [U32.cast_Usize_val_eq]
-          simp [hlt, hlt', outM]
+          simp [hlt, hlt']
         · have hlt' : ¬ ((UScalar.cast .Usize key) < nb) := by
             change ¬ ((UScalar.cast .Usize key).val < nb.val); rwa [U32.cast_Usize_val_eq]
-          simp [hlt, hlt', outM]
+          simp [hlt, hlt']
   · -- `outM.level i`
     intro i
     obtain ⟨o, hrow, ho⟩ := packed_row_local outM (alloc.sync.Arc.new buf8) rfl buf3.val
@@ -5503,7 +5503,7 @@ private theorem mappedArtifactRows_encoded_tables_decode
         by_cases hlt : kp1.val < lb.val
         · have hge : ¬ ((UScalar.cast .Usize kp1) ≥ lb) := by
             change ¬ ((UScalar.cast .Usize kp1).val ≥ lb.val); rw [U32.cast_Usize_val_eq]; omega
-          simp only [outM, hge, ↓reduceIte]
+          simp only [hge, ↓reduceIte]
           rw [hbit, bind_ok]
           cases kp2 with
           | false =>
@@ -5518,7 +5518,7 @@ private theorem mappedArtifactRows_encoded_tables_decode
             · simp only [bind_ok]; rfl
         · have hge : (UScalar.cast .Usize kp1) ≥ lb := by
             change (UScalar.cast .Usize kp1).val ≥ lb.val; rw [U32.cast_Usize_val_eq]; omega
-          simp [outM, hlt, hge]
+          simp [hlt, hge]
   · -- `outM.declaration i`
     intro i
     obtain ⟨o, hrow, ho⟩ := packed_row_local outM (alloc.sync.Arc.new buf8) rfl buf7.val ([] : List U8)
@@ -6351,7 +6351,7 @@ private theorem repViews_publish_open
   have hltMax : nArt.val + 1 ≤ Usize.max := by
     have hnb : nMod.val ≤ Usize.max := by
       have := nMod.hBounds
-      simp only [Usize.max, UScalar.max, UScalar.size, Usize.numBits, UScalarTy.Usize_numBits_eq] at this ⊢
+      simp only [Usize.max, Usize.numBits, UScalarTy.Usize_numBits_eq] at this ⊢
       have := Nat.one_le_two_pow (n := System.Platform.numBits)
       omega
     omega
@@ -6398,7 +6398,7 @@ private theorem repViews_publish_open
       refine ⟨hrep1.views.registryMatch.1, hrep1.views.registryMatch.2.1,
         hrep1.views.registryMatch.2.2.1,
         ⟨nArt', hnArt', by rw [hnArt'Val, hnArtVal, hkfArt]; rfl⟩,
-        ⟨nMod, hnMod, by rw [hnModVal, hkfView, hkfArt]; simp [hrep1.views.viewClosed.2]⟩,
+        ⟨nMod, hnMod, by rw [hnModVal, hkfView, hkfArt]; simp⟩,
         ?_, ?_, ?_, fun v _ _ _ hv => by rw [hkfView] at hv; cases hv⟩
       · intro idx
         rw [hrep1.views.registryMatch.2.2.2.2.2.1 idx, hkfArtOf idx, hkfView]
@@ -6412,8 +6412,8 @@ private theorem repViews_publish_open
         change parse.views.ModuleViews.includes s1.views ord₁ ord₂ = .ok true ↔ _
         rw [hinc]
         by_cases hEq : UInt32.ofNat idx₁.val = M.index
-        · rw [if_pos hEq, hEq, hcloM]
-        · rw [if_neg hEq]
+        · rw [ite_eq_left hEq, hEq, hcloM]
+        · rw [ite_eq_right hEq]
           exact (hcloAtK1 _ hEq _).symm
       · intro idx ord art h1 h2
         rw [hkfArtOf idx] at h2
@@ -6430,12 +6430,12 @@ private theorem repViews_publish_open
       exact ⟨hrep1.views.ownersMatch.1, fun h raw r hr hd => by
         simpa only [hkfOwn] using hrep1.views.ownersMatch.2 h raw r hr (hd.mono hExtPub1)⟩
     viewMatch := by
-      refine ⟨by simp [sPub, hrep1.views.viewClosed.1, hkfView],
+      refine ⟨by simp [hrep1.views.viewClosed.1, hkfView],
         (fun _ => ⟨hextra.dirImportsEmpty, hextra.blocksEmpty⟩),
         (fun v hv => by rw [hkfView] at hv; cases hv),
         (fun h nm _ _ => by
           unfold parse.views.ModuleViews.visible Model.Visible
-          simp [sPub, hrep1.views.viewClosed.1, hkfView])⟩
+          simp [hrep1.views.viewClosed.1, hkfView])⟩
     displayRouting := ⟨
       (fun c disp h => let ⟨h1, h2, cn, dn, hc, hd, hp⟩ := hrep1.views.copyOfPlacement c disp h
         ⟨h1, h2, cn, dn, hc.mono hExt1Pub, hd.mono hExt1Pub, hp⟩),
@@ -6512,9 +6512,9 @@ private theorem repViews_publish_open
       obtain ⟨idx₂, h2, hcond⟩ := hrep1.views.closureSupport idx₁ ord₁ ord₂ h1 hinc
       refine ⟨idx₂, h2, ?_⟩
       by_cases hEq : UInt32.ofNat idx₁.val = M.index
-      · rw [if_pos hEq] at hcond
+      · rw [ite_eq_left hEq] at hcond
         rw [hEq, hcloM]; exact hcond
-      · rw [if_neg hEq] at hcond
+      · rw [ite_eq_right hEq] at hcond
         exact (hcloAtK1 _ hEq _).mpr hcond
     copyOfInstalled := hrep1.views.copyOfInstalled
     copyOfMintedAgree := fun c d₁ d₂ _ h2 => by rw [hrep1.views.mintedEmpty] at h2; cases Result.ok_injective h2
@@ -7183,8 +7183,8 @@ private theorem repMarksM_commit_open_transport
       exact ⟨ha.lengths, ha.closures, ha.names, ha.parents, ha.identities, ha.repeated, ha.blocks, ha.active⟩
     chain := pairwise_drop_mid hchain (fun _ h => h)
     nameChain := pairwise_drop_mid hnchain (fun a ha =>
-      ⟨by show arenaVals a.names <+: arenaVals e5.names; rw [hnames5]; exact ha.1,
-       by show arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeys5]; exact ha.2⟩)
+      ⟨by change arenaVals a.names <+: arenaVals e5.names; rw [hnames5]; exact ha.1,
+       by change arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeys5]; exact ha.2⟩)
     depUndo := fun m' hm' => by
       have hne : cp.parent ≠ none := by rw [hpar]; cases srest' with | nil => cases hm' | cons _ _ => simp
       have huEq := hundoSome hne
@@ -7818,7 +7818,7 @@ theorem commit_encodes
         have hrbSrc := rollback_module_artifact_twin_src hrep hinv hkind
           (used := used) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hq)
           (by
-            show (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
+            change (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
               (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).entry (used ++ []) = .ok ((rRb, s1), [])
             rw [List.append_nil]; exact BodyRun.truncate hrbRun)
         obtain ⟨g', hrRbOk, hgfMarks, hExtF, hExtB, hrep'⟩ :=
@@ -7844,7 +7844,7 @@ theorem commit_encodes
           have hrbSrc := rollback_module_artifact_twin_src hrep hinv hkind
             (used := uAfterImp) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterImp)
             (by
-              show (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
+              change (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
                 (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).entry (uAfterImp ++ []) = .ok ((rRb, s1), [])
               rw [List.append_nil]; exact BodyRun.truncate hrbRun)
           obtain ⟨g', hrRbOk, hgfMarks, hExtF, hExtB, hrep'⟩ :=
@@ -7883,7 +7883,7 @@ theorem commit_encodes
               rollback_empty_blocks_failed_src hrep hinv hkMarks hgMarks hmInV hsmInCp
                 (used := uRb1) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqRb1)
                 (by
-                  show (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).eval
+                  change (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).eval
                     (Twin.Body.Kernel.parse.transaction.Input.rollback s0 mcp.module).entry (uRb1 ++ []) = .ok ((rRb1, sMid1), [])
                   rw [List.append_nil]; exact BodyRun.truncate hrb1Run)
             have hrRb1Ok : rRb1 = .Ok () := rollback_returns_ok_of_tx htx hrb1Src
@@ -7904,7 +7904,7 @@ theorem commit_encodes
                 (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterIn)
                 (by
                   rw [hsmOutCp]
-                  show (Twin.Body.Kernel.parse.transaction.Input.rollback sMid1 mcp.publication).eval
+                  change (Twin.Body.Kernel.parse.transaction.Input.rollback sMid1 mcp.publication).eval
                     (Twin.Body.Kernel.parse.transaction.Input.rollback sMid1 mcp.publication).entry (uAfterIn ++ []) = .ok ((rRb2, sFinal), [])
                   rw [List.append_nil]; exact BodyRun.truncate hrb2Run)
             have hrbModSrc : parse.artifact.Input.rollback_module_artifact s mcp = .ok (rRb2, sFinal) := by
@@ -7951,7 +7951,7 @@ theorem commit_encodes
                 hrbOutTwin o uAfterIn ([] : Cursor pureSignature) sFinal rRb
                   (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterIn)
                   (by
-                    show (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).eval
+                    change (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).eval
                       (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).entry (uAfterIn ++ []) =
                       .ok ((rRb, sFinal), [])
                     rw [List.append_nil]; exact BodyRun.truncate hrbRun)
@@ -7991,7 +7991,7 @@ theorem commit_encodes
                   exact rollback_body_packed_src hrep1.packed hm1' rfl
                     (used := uAfterEnc) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterEnc)
                     (by
-                      show (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).eval
+                      change (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).eval
                         (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).entry (uAfterEnc ++ []) =
                         .ok ((rRb, sFinal), [])
                       rw [List.append_nil]; exact BodyRun.truncate hrbRun)
@@ -8111,7 +8111,7 @@ theorem commit_encodes
                 obtain ⟨hr4Ok, hExtOut, hrepFinal⟩ :=
                   commit_outer_publication_sim hrep1 hextra1 hinvFl.artifactsClosed
                     (fun e he => by
-                      simp only [k1, Model.KM.flushed, List.mem_map] at he
+                      simp only [Model.KM.flushed, List.mem_map] at he
                       obtain ⟨_, _, rfl⟩ := he; rfl)
                     hmod.indexEq rfl rfl hg1Marks hsmOutCp rfl
                     rfl rfl hinsSrc hmatch hnoCopy1 hNoFixedCopy1

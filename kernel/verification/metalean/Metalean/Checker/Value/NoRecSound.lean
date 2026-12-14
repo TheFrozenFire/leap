@@ -1033,7 +1033,7 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
             rename_i p₁ s₁ ls₁ ps₁ is₁ p₂ s₂ ls₂ ps₂ is₂
             split at h; swap; cases h
             rename_i hhd
-            simp only [Bool.and_eq_true, beq_iff_eq] at hhd
+            simp only [beq_iff_eq] at hhd
             obtain ⟨⟨rfl, rfl⟩, hlsEq⟩ := hhd
             cases hdw₁ with | @ind _ _ _ ι₁ _ _ _ _ rls₁ ps₁' hs₁ is₁' hlu₁ hfls₁ hdfls₁ hps₁ hdps₁ his₁ hdis₁ =>
             cases hdw₂ with | @ind _ _ _ _ _ _ _ _ rls₂ ps₂' hs₂ is₂' hlu₂ hfls₂ hdfls₂ hps₂ hdps₂ his₂ hdis₂ =>
@@ -1146,7 +1146,7 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
             rename_i p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁ p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂
             split at h; swap; cases h
             rename_i hhd
-            simp only [Bool.and_eq_true, beq_iff_eq] at hhd
+            simp only [beq_iff_eq] at hhd
             obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hlsEq⟩ := hhd
             cases hdw₁ with | @ctor _ _ _ _ ι₁ _ _ _ _ _ rls₁ ps₁' hs₁ hc₁ fds₁' rec₁' hlu₁ hfls₁ hdfls₁ hps₁ hdps₁ hfds₁ hdfds₁ hrec₁ hdrec₁ =>
             cases hdw₂ with | @ctor _ _ _ _ _ _ _ _ _ _ rls₂ ps₂' hs₂ hc₂ fds₂' rec₂' hlu₂ hfls₂ hdfls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ =>
@@ -1453,7 +1453,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           rename_i p₁ s₁ ls₁ ps₁ is₁ p₂ s₂ ls₂ ps₂ is₂
           split at h; swap; cases h
           rename_i hhd
-          simp only [Bool.and_eq_true, beq_iff_eq] at hhd
+          simp only [beq_iff_eq] at hhd
           obtain ⟨⟨⟨⟨rfl, rfl⟩, hlsEq⟩, hpsSz⟩, hisSz⟩ := hhd
           cases hdw₁ with | @ind _ _ _ _ _ _ _ _ rls₁ ps₁' hs₁ is₁' hlu₁ hfls₁ hdfls₁ hps₁ hdps₁ his₁ hdis₁ =>
           cases hdw₂ with | @ind _ _ _ _ _ _ _ _ rls₂ ps₂' hs₂ is₂' hlu₂ hfls₂ hdfls₂ hps₂ hdps₂ his₂ hdis₂ =>
@@ -1462,7 +1462,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           have hls' := kLevelsEq_sound hlsEq hfls₁ hfls₂ hdfls₁ hdfls₂
           split at h
           · rename_i hsyn
-            simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range, beq_iff_eq] at hsyn
+            simp only [List.all_eq_true, List.mem_range, beq_iff_eq] at hsyn
             have hps' : ps₁' = ps₂' := by
               funext p
               have hp := hsyn.1 p.val (by omega)
@@ -1569,7 +1569,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           rename_i p₁ l₁ α₁ r₁ p₂ l₂ α₂ r₂
           split at h; swap; cases h
           rename_i hhd
-          simp only [Bool.and_eq_true, beq_iff_eq] at hhd
+          simp only [beq_iff_eq] at hhd
           obtain ⟨rfl, hlEq⟩ := hhd
           cases hke : kE₀[p₁]? with
           | none => rw [hke] at h; cases h
@@ -1649,7 +1649,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
   subst w₀; subst ty₀
   cases e with
   | bvar idx =>
-    simp only [Bind.bind] at h
+    simp only at h
     cases hlu : ctxLookupType ctx idx with
     | none => rw [hlu] at h; cases h
     | some ty₀ =>
@@ -1661,7 +1661,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       exact ⟨.var ⟨n - 1 - idx, by omega⟩, .var ⟨n - 1 - idx, by omega⟩, Γ.get ⟨n - 1 - idx, by omega⟩, u,
         .bvar hlt, .bvar hlt, htyDen, .var hgetTy, hgetTy⟩
   | sort fl =>
-    simp only [Bind.bind] at h
+    simp only at h
     by_cases hv : checkLevelValid ℓ fl = true
     · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -1734,7 +1734,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | «axiom» nlevels cty =>
-        simp only [Bind.bind] at h
+        simp only at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
@@ -1759,7 +1759,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «theorem» nlevels cty =>
-        simp only [Bind.bind] at h
+        simp only at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
@@ -1784,7 +1784,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «opaque» nlevels cty =>
-        simp only [Bind.bind] at h
+        simp only at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
@@ -1809,7 +1809,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «def» nlevels cty cval height =>
-        simp only [Bind.bind] at h
+        simp only at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, ↓reduceIte] at h
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
@@ -1844,7 +1844,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             simpa [E', snoc_defValue_there, Env.Prefix.sigs] using h1
           cases reduce with
           | false =>
-            simp only [Bool.not_false, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at h
+            simp only [Bool.not_false, ↓reduceIte, pure] at h
             obtain ⟨rfl, rfl⟩ := h
             exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
               .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
@@ -1861,7 +1861,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 obtain ⟨rfl, rfl⟩ := h
                 exact ⟨.const (.there η) (fun j => ⟦rls j⟧), _, _, u,
                   .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
-              · simp only [hnpV, ↓reduceIte] at h
+              · simp only [hnpV] at h
                 obtain ⟨rfl, rfl⟩ := h
                 exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
                   .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
@@ -1881,7 +1881,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
     simp only [getNoRecIndHeader] at h
     by_cases hself : pos = kE₀.size
     · subst hself
-      simp only [beq_self_eq_true, ↓reduceIte, Bind.bind] at h
+      simp only [beq_self_eq_true, ↓reduceIte] at h
       by_cases hv : (fls.size == kI.nlevels && checkLevelsValid ℓ fls) = true
       · simp only [hv, guard, ↓reduceIte] at h
         simp only [Bool.and_eq_true, beq_iff_eq] at hv
@@ -1940,7 +1940,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         rw [hke] at h
         cases ent with
         | «inductive» kIa =>
-          simp only [Bind.bind] at h
+          simp only at h
           by_cases hv : (fls.size == kIa.nlevels && checkLevelsValid ℓ fls) = true
           · simp only [hv, guard, ↓reduceIte] at h
             simp only [Bool.and_eq_true, beq_iff_eq] at hv
@@ -2003,7 +2003,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | «inductive» kIa =>
-        simp only [Bind.bind] at h
+        simp only at h
         by_cases hv : (fls.size == kIa.nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, ↓reduceIte] at h
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
@@ -2250,7 +2250,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | forallE t b =>
-    simp only [Bind.bind] at h
+    simp only at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2270,7 +2270,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .forallE hdt hdb, .forallE hdt hdb, .sort (.imax hrlu hrlv),
           .forallEDF hdeft.left hdefb.left hdefb.left, .sortDF⟩
   | lam t b =>
-    simp only [Bind.bind] at h
+    simp only at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2291,7 +2291,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           .lamDF hdeft.left htbSort htbSort hdefb.left hdefb.left,
           .forallEDF hdeft.left htbSort htbSort⟩
   | letE t v b =>
-    simp only [Bind.bind] at h
+    simp only at h
     cases ht : noRecWhnfType kE₀ kI ℓ fuel ctx t with
     | none => rw [ht] at h; cases h
     | some pt =>
@@ -2316,7 +2316,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             (DefeqR.zeta hdeft.left hdefv hrSort hdefbv.left).trans hdefbv, hrSort⟩
       · simp only [Bool.not_eq_true] at hcv; simp [hcv, guard] at h
   | app f a =>
-    simp only [Bind.bind] at h
+    simp only at h
     cases hf : noRecInferWhnf kE₀ kI ℓ fuel reduce ctx f with
     | none => rw [hf] at h; cases h
     | some pf =>
@@ -2430,7 +2430,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | «inductive» kIa =>
-        simp only [Bind.bind] at h
+        simp only at h
         obtain ⟨hv, h⟩ := guard_bind_some h
         simp only [Bool.and_eq_true, beq_iff_eq] at hv
         obtain ⟨⟨⟨hflsSz, hflsVal⟩, hflVal⟩, hrecAl⟩ := hv
@@ -3591,7 +3591,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | quot _ =>
-        simp only [Bind.bind] at h
+        simp only at h
         obtain ⟨hflVal, h⟩ := guard_bind_some h
         obtain ⟨hcα, h⟩ := guard_bind_some h
         obtain ⟨hcr, h⟩ := guard_bind_some h
@@ -3616,7 +3616,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | quot _ =>
-        simp only [Bind.bind] at h
+        simp only at h
         obtain ⟨hflVal, h⟩ := guard_bind_some h
         obtain ⟨hcα, h⟩ := guard_bind_some h
         obtain ⟨hcr, h⟩ := guard_bind_some h
@@ -3644,7 +3644,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | quot eqPos =>
-        simp only [Bind.bind] at h
+        simp only at h
         obtain ⟨hv, h⟩ := guard_bind_some h
         simp only [Bool.and_eq_true] at hv
         obtain ⟨hfl₁Val, hfl₂Val⟩ := hv
@@ -3749,7 +3749,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | quot _ =>
-        simp only [Bind.bind] at h
+        simp only at h
         obtain ⟨hflVal, h⟩ := guard_bind_some h
         obtain ⟨hcα, h⟩ := guard_bind_some h
         obtain ⟨hcr, h⟩ := guard_bind_some h

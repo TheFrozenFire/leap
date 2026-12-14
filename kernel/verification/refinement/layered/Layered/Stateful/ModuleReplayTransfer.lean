@@ -351,7 +351,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                               (Q := fun value => ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
                         ∀ named, value = .inl named → ReplayNameBasesOK named.1) ?_ ?_
                       · replace internRun := (evalWith_dite_pos rfl).symm.trans internRun
-                        simp only [ite_true, ite_eq_left rfl]
+                        simp only [ite_true]
                         obtain ⟨⟨part, tail⟩, partAt, internRun⟩ := bind_lift_ok internRun
                         try dsimp only
                         rw [partAt, bind_ok]
@@ -381,7 +381,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                           cases Result.ok_injective same
                         | inl decoded =>
                           obtain ⟨after, tail, key⟩ := decoded
-                          simp only [ih, bind_ok] at same
+                          simp only [ih] at same
                           obtain ⟨mid, midAt, same⟩ := bind_eq_ok same
                           change Result.ok (Sum.inr ({ s with env := after }, tail, key)) = Result.ok mid at midAt
                           cases (Result.ok_injective midAt)
@@ -399,10 +399,10 @@ private theorem replay_name_loop_src {owner : Option InputId}
                 | inr result =>
                   cases result with
                   | inl refused =>
-                    simp only [rh, Aeneas.Std.uncurry_apply_pair, bind_ok] at same
+                    simp only [rh, bind_ok] at same
                     cases Result.ok_injective same
                   | inr placed =>
-                    simp only [rh, Aeneas.Std.uncurry_apply_pair, bind_ok] at same
+                    simp only [rh, bind_ok] at same
                     cases Sum.inl.inj (Result.ok_injective same)
                     exact preserve _ rh
             · replace candidateRun := (evalWith_dite_neg one).symm.trans candidateRun
@@ -453,7 +453,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                               (Q := fun value => ∀ named, value = .inr (.inr named) → ReplayNameBasesOK named.1.env ∧ ReplayLevelsOK named.1.t.u) (P := fun value =>
                           ∀ named, value = .inl named → ReplayNameBasesOK named.1) ?_ ?_
                         · replace internRun := (evalWith_dite_neg (by decide : (2#u8 : U8) ≠ 1#u8)).symm.trans internRun
-                          simp only [ite_false, ite_eq_right (by decide : (2#u8 : U8) ≠ 1#u8)]
+                          simp only [ite_eq_right (by decide : (2#u8 : U8) ≠ 1#u8)]
                           obtain ⟨⟨part, tail⟩, partAt, internRun⟩ := bind_lift_ok internRun
                           try dsimp only
                           rw [partAt, bind_ok]
@@ -483,7 +483,7 @@ private theorem replay_name_loop_src {owner : Option InputId}
                             cases Result.ok_injective same
                           | inl decoded =>
                             obtain ⟨after, tail, key⟩ := decoded
-                            simp only [ih, bind_ok] at same
+                            simp only [ih] at same
                             obtain ⟨mid, midAt, same⟩ := bind_eq_ok same
                             change Result.ok (Sum.inr ({ s with env := after }, tail, key)) = Result.ok mid at midAt
                             cases (Result.ok_injective midAt)
@@ -501,10 +501,10 @@ private theorem replay_name_loop_src {owner : Option InputId}
                   | inr result =>
                     cases result with
                     | inl refused =>
-                      simp only [rh, Aeneas.Std.uncurry_apply_pair, bind_ok] at same
+                      simp only [rh, bind_ok] at same
                       cases Result.ok_injective same
                     | inr placed =>
-                      simp only [rh, Aeneas.Std.uncurry_apply_pair, bind_ok] at same
+                      simp only [rh, bind_ok] at same
                       cases Sum.inl.inj (Result.ok_injective same)
                       exact preserve _ rh
               · replace candidateRun := (evalWith_dite_neg two).symm.trans candidateRun
@@ -1094,10 +1094,10 @@ private theorem replay_directory_read_block_src {owner : Option InputId}
     | Ok size =>
       by_cases empty : size = 0#usize
       · replace ran := (body_dite_pos empty).symm.trans ran
-        simp only [empty, ↓reduceIte]
+        simp only [empty]
         exact (body_lift_ok ran).1
       · replace ran := (body_dite_neg empty).symm.trans ran
-        simp only [empty]
+        simp only
         obtain ⟨single, singleAt, ran⟩ := body_bind_lift_ok ran
         obtain ⟨blockStart, guarded, ran⟩ := body_bind_lift_ok ran
         rw [singleAt]
