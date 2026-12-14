@@ -622,21 +622,21 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
   -- first operand: opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hta .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
     (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
   -- second operand: no new binders, same locals
   have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
   obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
   obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
-    openSteps_post nativeAuthorizedFrame hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
+    openSteps_post hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
       (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
-  obtain ⟨hqB, hrawB⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
+  obtain ⟨hqB, hrawB⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
     (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
   -- the final store and the logical world's nodes
   have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
