@@ -2690,7 +2690,7 @@ private theorem scope_free_at_src' {s : scope_backend.Storage}
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact Leap.Host.Transfer.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
+  exact Leap.Host.Transfer.FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
     (allReplies_suffix (pre ▸ legal)) run
 
 private theorem scope_intern_replay' {s : scope_backend.Storage} {shape : scope_store.Shape}
