@@ -313,7 +313,6 @@ private theorem intern_name_in_cases {ev ev' : env.Environment} {key : env.NameK
       cases Result.ok_injective hi1
       obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
       obtain ⟨entry2, -, h⟩ := bind_eq_ok h
-      try dsimp only at h
       obtain ⟨⟨found, self1⟩, hrec, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨rfl, hkeys, hnames, hget, -⟩ := record_new_name_spec hrec
