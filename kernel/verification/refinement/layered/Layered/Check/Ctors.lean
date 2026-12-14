@@ -493,7 +493,7 @@ theorem ctor_step_ok
           | true =>
             left
             unfold universe.Terms.level_eq term.Universes.level_eq at hb1
-            exact verified_universe_equivalent_sound_lvlEval hqA.outer.levels.mem hulA
+            exact verified_universe_equivalent_sound_lvlEval hulA
               (LvlEval.zero (l := 0#u32) (by simpa using hqA.outer.levels.zeroAt0)) hb1
           | false =>
             right
@@ -502,7 +502,7 @@ theorem ctor_step_ok
             cases b2 with
             | true =>
               unfold universe.Terms.level_le term.Universes.level_le at hb2
-              exact verified_universe_less_or_equal_sound_lvlEval hqA.outer.levels.mem hlu hulA hb2
+              exact verified_universe_less_or_equal_sound_lvlEval hlu hulA hb2
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte] at hs4
               unwind hs4
@@ -587,7 +587,7 @@ theorem ctor_step_ok
           try simp only [Aeneas.Std.uncurry_apply_pair] at h
           obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hqB.outer.store.terms.store hun
           have hgg : GadgetsInv ckB.en.t rows (some g) := gadgets_after hqB.outer.env.table
-            hqB.outer.store.terms.store hqB.outer.levels.mem (hgAB hgIA) hsomeg hnoneg
+            (hgAB hgIA) hsomeg hnoneg
           obtain ⟨⟨x, ckD⟩, hloc, h⟩ := bind_eq_ok h
           try simp only [Aeneas.Std.uncurry_apply_pair] at h
           obtain ⟨ra1, hra1, hUn⟩ := hunr ra (ha.mono hqB.xN.cells)
