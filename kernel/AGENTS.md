@@ -13,6 +13,7 @@ The goal and the layers are in [`verification/README.md`](verification/README.md
 - The metalean copy here is the development: change it in place. Its `README.md` and licence stay.
 - All builds run on the worker's Boat VM, never on the host.
 - Fix Lean warnings at the source as soon as they appear, including style and unused-binder warnings. Do not suppress diagnostics or disable linters to get a clean build.
+- Never raise or disable Lean's heartbeat limit, including in generated commands, tactics and elaborators. If a proof times out, isolate the expensive step and rewrite it to fit the default budget.
 - Before landing proof changes, reviewers check the Git diff against the proof plan for unexpected premises, weakened statements and proof gaps. One builder confirms that a full `lake build` in `kernel/verification/refinement` passes without warnings on the exact landing tree. Merge, never rebase.
 - A proof starts from a paper blueprint: an idea page with the statement and the proof's structure, reviewed by two reviewers of different model families. No large formalisation without one.
 - The Lean kernel is the intermediate specification for the Rust kernel, not a product: no work on its speed, on reading export files, or on running it over real libraries.
