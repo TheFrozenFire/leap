@@ -31,8 +31,7 @@ four polling `check.Checker.telescope` instantiations.
    `probe`/`aborted`/`wanted`/`native`.
 3. **Token comparison across the 147-member group (`InEqModToken` / `OutEqModToken`):**
    - `limits.CancelToken` sits only at `budget.cancel` within `nbe.Engine` / `check.Checker`, and
-     inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`
-     (`Types.lean:1774-1778`). Explicit `EqModToken` instances on both closure aliases cover all
+     inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`. Explicit `EqModToken` instances on both closure aliases cover all
      147 member inputs (`InEqModToken`).
    - For 145 of the 147 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
      at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
@@ -220,7 +219,7 @@ instance : EqModToken check.Checker where
   trans := CheckerEqModToken.trans
 
 /-- Explicit `EqModToken` on the `def` closure alias `nbe.Engine.conv_pis.closure`
-(`Types.lean:1778`, `nbe.V × nbe.V × nbe.Engine × U32`). -/
+(`nbe.V × nbe.V × nbe.Engine × U32`). -/
 instance : EqModToken nbe.Engine.conv_pis.closure where
   rel := fun c₁ c₂ =>
     c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2
@@ -230,7 +229,7 @@ instance : EqModToken nbe.Engine.conv_pis.closure where
     ⟨h₁.1.trans h₂.1, h₁.2.1.trans h₂.2.1, h₁.2.2.1.trans h₂.2.2.1, h₁.2.2.2.trans h₂.2.2.2⟩
 
 /-- Explicit `EqModToken` on the `def` closure alias `nbe.Engine.conv_lambdas.closure`
-(`Types.lean:1774`, `nbe.V × nbe.V × nbe.Engine × U32`). -/
+(`nbe.V × nbe.V × nbe.Engine × U32`). -/
 instance : EqModToken nbe.Engine.conv_lambdas.closure where
   rel := fun c₁ c₂ =>
     c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2
@@ -277,9 +276,8 @@ instance {α β : Type} [EqModToken α] [EqModToken β] : EqModToken (_root_.Sum
   trans := fun {x y z} h₁ h₂ => by
     cases x <;> cases y <;> cases z <;> first | exact EqModToken.trans h₁ h₂ | cases h₁ | cases h₂
 
-/-- Output relation for the `conv_lambdas` closure writeback (`call_mut`,
-`Funs.lean:46309-46332`): equal verdict and `EqModToken` on all four fields of `back2 c`,
-discarding `back` and `back1`. -/
+/-- The `conv_lambdas` closure's `call_mut` writeback compares the verdict and the four fields of
+`back2 c`, using `EqModToken` for the closure's engine. -/
 def ConvLambdasCallMutOutRel
     (w₁ w₂ : core.result.Result Bool nbe.Fail × nbe.Engine.conv_lambdas.closure ×
       (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
@@ -289,9 +287,8 @@ def ConvLambdasCallMutOutRel
   let (r₂, c₂, _, _, back2₂) := w₂
   r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
 
-/-- Output relation for the `conv_pis` closure writeback (`call_mut`,
-`Funs.lean:46146-46169`): equal verdict and `EqModToken` on all four fields of `back2 c`,
-discarding `back` and `back1`. -/
+/-- The `conv_pis` closure's `call_mut` writeback compares the verdict and the four fields of
+`back2 c`, using `EqModToken` for the closure's engine. -/
 def ConvPisCallMutOutRel
     (w₁ w₂ : core.result.Result Bool nbe.Fail × nbe.Engine.conv_pis.closure ×
       (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
@@ -618,7 +615,7 @@ def CheckerContinuingSimSpec : Prop :=
     ∃ ck₀, check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1
 
-/-- Row-T transfer specification for `check.Checker.local` (`Funs.lean:50535`, calls
+/-- Row-T transfer specification for `check.Checker.local` (calls
 `nbe.Engine.push_local` + `term.Terms.node`; reaches no `cancelPoll`). Physical and name
 preservation are supplied by pairing this transfer with `EngineFrame.checker_local_terms_phys_frame`
 (`EngineFrame.lean:3602`), restated in run form by `CheckerLocalNamesRunSpec` below. -/
@@ -632,7 +629,7 @@ def CheckerLocalTransferSpec : Prop :=
     check.Checker.local ck ty val binder = .ok (out, ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en
 
-/-- Row-T transfer specification for `check.Checker.bind` (`Funs.lean:50452`; reaches no
+/-- Row-T transfer specification for `check.Checker.bind` (reaches no
 `cancelPoll`). Physical and name preservation are supplied by pairing this transfer with
 `EngineFrame.checker_bind_frame` / `checker_bind_phys_frame` (`EngineFrame.lean:3484-3551`),
 restated in run form by `CheckerBindNamesRunSpec` below. -/
@@ -922,7 +919,7 @@ The four polling `Checker.telescope` bodies in the Twin inventory are:
 3. `telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0` (`inductive.rs:1373`,
    `inductive.check_ctor_param_domains.closure`);
 4. `telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0` (`inductive.rs:1801`,
-   `inductive.minor_premise.closure`, `Funs.lean:71484-71486`). -/
+   `inductive.minor_premise.closure`). -/
 
 /-- Polling telescope 1 (`inductive.rs:1547`, `check_ctor`): false-poll simulation. -/
 def CheckerTelescopeCheckCtorFalsePollSimSpec : Prop :=
@@ -1352,7 +1349,7 @@ def CheckerEnsureSortNamesRunSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []) →
     EngineNamesRunPost rows P ck.en ck'.en
 
-/-- `Checker.pi` returns `(w, a, b)` = `(whnf Pi, domain, body)` (`check.rs:368-371`, `Funs.lean:68556`);
+/-- `Checker.pi` returns `(w, a, b)` = `(whnf Pi, domain, body)` (`check.rs:368-371`);
 on `.Ok (w, a, b)`, all three expressions are in bounds and closed under `P`. -/
 def CheckerPiNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
