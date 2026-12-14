@@ -35,13 +35,17 @@ private theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
   | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
+private theorem wk_sort {ζ : Sigs} {ℓ n : Nat} (u : Level ℓ) :
+    (Expr.sort u : Expr ζ ℓ n).wk = .sort u := by
+  rw [Expr.wk, Expr.wkFrom, ← Expr.subst_vars, Expr.subst_sort]
+
 private theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
     (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
     E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    exact .ofDefEq (by simpa only [wk_sort] using d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 private theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
@@ -79,7 +83,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
           have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+            simpa only [wk_sort] using ht₂.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
@@ -89,7 +93,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
           have ⟨u, hw2⟩ := hget2.right
           have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+            simpa only [wk_sort] using hw2.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
           have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
@@ -105,7 +109,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         | last =>
           have ⟨u, ht₁⟩ := ht.left
           have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+            simpa only [wk_sort] using ht₁.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
@@ -115,7 +119,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
           have ⟨u, hw1⟩ := hget.left
           have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+            simpa only [wk_sort] using hw1.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
           have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
@@ -249,7 +253,7 @@ private theorem exprDenotes_unique_defeq_gen {L : LogicalWorld H} {k n : Nat}
     | bound _ h' =>
       rw [h] at h'; cases h'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype L.hE hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | free h hf =>
@@ -257,7 +261,7 @@ private theorem exprDenotes_unique_defeq_gen {L : LogicalWorld H} {k n : Nat}
     | free h' hf' =>
       rw [h] at h'; cases h'; rw [hf] at hf'; cases hf'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype L.hE hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | sort h hu =>
