@@ -10021,7 +10021,6 @@ theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hstage : BlockStagePhys s₀ k g ctr ds s checks)
     (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (_hres : res.val < arenaLen s.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
       BlockStagePhys s₀ k g ctr ds s' checks := by
@@ -10047,12 +10046,11 @@ theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} 
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : BlockStageInv s k g ctr ds cur checks)
     (hnst : NestedTermsWF nst cur.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (hres : result.val < arenaLen cur.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
     cur' = { cur with t := cur'.t } ∧ ArenasExtend cur cur' ∧ ArenasExtend cur' cur ∧
       BlockStageInv s k g ctr ds cur' checks := by
   obtain ⟨shape, grow, back, post⟩ :=
-    check_zero_rank_restores_stage_phys h.toPhys hnst hnd hres hcall
+    check_zero_rank_restores_stage_phys h.toPhys hnst hnd hcall
   refine ⟨shape, grow, back, ?_⟩
   let next := cur'.t
   have eq : cur' = { cur with t := next } := shape
@@ -13005,7 +13003,7 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                 have distinct : (nst'.mapping.val.map Prod.fst).Nodup := by
                   rw [mapping]
                   exact nested_discovery_mapping_distinct opening replaced
-                obtain ⟨_, grow5, _, stage5⟩ := check_zero_rank_restores_stage_phys stage4 nst4.terms distinct res4 zero
+                obtain ⟨_, grow5, _, stage5⟩ := check_zero_rank_restores_stage_phys stage4 nst4.terms distinct zero
                 cases rank with
                 | Err e =>
                   cases Result.ok_injective hcall
@@ -13650,10 +13648,9 @@ theorem checker_infer_cone_reachable {s : parse.Input} {rows : U32 → Option en
 
 /-- §2.9 item 2 (set-level glue): any output whose mentions fall in `sp`, an input term, or the
 cone stays in `ConeReachable`. -/
-theorem engine_output_cone_reachable {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem engine_output_cone_reachable {k : Model.K}
     {d : Model.Decl} {sp blockHeads privHeads : List Model.Name}
     {inputs : List Model.Term} {out : Model.Term}
-    (_hrep : Rep s k g ctr)
     (hin : ∀ t ∈ inputs, ∀ n ∈ t.mentions, ConeReachable k.entries d sp blockHeads privHeads n)
     (hfoot : ∀ n ∈ out.mentions, n ∈ sp ∨ (∃ t ∈ inputs, n ∈ t.mentions) ∨
       ∃ r ∈ Model.cone sp k.entries d List.nil, r.name = n) :
@@ -18108,7 +18105,6 @@ variable {host : Pred} {ν : Renaming} {b : BlockDecl} {roots : BlockExpandedRoo
   {sorts : Fin (memberCountT b List.nil) → GenSortT (memberCountT b List.nil)}
   {pkg : GeneratedPackageT} {keep : Model.Name → Bool}
 
-set_option backward.isDefEq.respectTransparency false in
 private noncomputable def block_route_flat_host_support_src
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18157,7 +18153,6 @@ private noncomputable def block_route_flat_host_support_src
   · simp only [List.getElem?_map, hget', Option.map_some, OpenBinderT.rename]
   · rw [hPubIds]; exact hread'
 
-set_option backward.isDefEq.respectTransparency false in
 private noncomputable def block_route_flat_host_support
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18237,7 +18232,6 @@ private noncomputable def block_route_flat_host_support
   rw [hL, hP]
   exact flatCastSupportData (j := j) (ec := e) (pc := pc) (nf' := nfHost j c) hLen heNames hpNames hSource
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_roots
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18290,14 +18284,12 @@ private theorem block_route_flat_reads_roots
       (primNamesFn_inj hPrimNdHost) hfree _ (hReadPublic.1 (j.cast hLen) (c.cast (hPubCtors j)))
   · intro j c
     have hefree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-        host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-      rw [heNames]
-      exact hExpFree _
+        host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+      (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
     exact block_flat_cast_ctor_root (host := host) hLen _ _ heNames hExpInj hExpFree
       (expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)) hefree _
         (hReadExpanded.1 (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_fields
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18341,9 +18333,8 @@ private theorem block_route_flat_reads_fields
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18427,9 +18418,8 @@ private theorem block_route_flat_reads_exits
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c g
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18543,7 +18533,6 @@ private theorem block_route_flat_reads_exits
       | recursive arity Δ t' κ _ _ => exact hNew
     · exact Fin.elim0 a
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_ret
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18583,9 +18572,8 @@ private theorem block_route_flat_reads_ret
     flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   dsimp only
   intro j c
   let j₀ := j.cast (congrArg (· + 0) hLen)
@@ -18626,7 +18614,6 @@ private theorem block_route_flat_reads_ret
   rw [hRet, hIds]
   exact hNew
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_reads_pub
     {hps : ps.Nodup} {priv : Nat → Model.Name}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -18709,9 +18696,9 @@ private theorem block_route_flat_reads_binders
     obtain ⟨D, u, hD, hEq⟩ := hBind i
     refine ⟨D, u, ?_, hEq⟩
     simpa [synHost, flatSynHost, BlockSyn.rename, BlockSyn.keep, blockFlatSyn, feHost, flatCastFormer,
-      GenSortT.rename, j₀, ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename, Function.comp_def] using hD
+      GenSortT.rename, j₀, ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename,
+      Function.comp_def] using hD
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_elim
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
     {expCtor : (j : Fin (memberCountT b List.nil)) → Fin (ctorsOfT roots.outss j.val) → CtorEv fe j}
@@ -18781,7 +18768,6 @@ private theorem block_rename_primNamesFn {b : BlockDecl} {ν : Renaming}
     (List.getElem_map (f := IndDecl.rename ν) (l := b.types) (i := j.val)
       (h := (j.isLt : j.val < (b.types.map (IndDecl.rename ν)).length)))
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
     {b : BlockDecl} {roots : BlockExpandedRoots b List.nil}
     {trees : BlockOpenedCtors roots} {pub : BlockPublicCtors b}
@@ -18888,9 +18874,8 @@ private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
     | right a => exact Fin.elim0 a
   have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
   have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
-      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
-    rw [heNames]
-    exact hExpFree _
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none :=
+    (congrArg host.ρ.coord (heNames i)).trans (hExpFree _)
   have hpInj := primNamesFn_inj hPrimNdHost
   have hpFree := fun j => coord_none_of_not_mem_rows host (hHostNames _
     (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
@@ -18970,7 +18955,6 @@ private theorem block_route_flat_host_ev_pack {host : Pred} {ν : Renaming}
              (indices := indices) (containers := containers) (seeds := seeds) (P := P) (genP := genP)
              (sorts := sorts) (pkg := pkg) (keep := keep) hLen hCtors dimExpHost hElimination }⟩
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {rs : List Model.Row}
     {b : BlockDecl} {roots : BlockExpandedRoots b List.nil}
     {trees : BlockOpenedCtors roots} {pub : BlockPublicCtors b}
@@ -19100,7 +19084,6 @@ private theorem block_route_flat_host_ev {k : Model.K} {sp : List Model.Name} {r
     hLen hPrimNdHost hPrivInj hHostNames hPrivHost hReadFormer hReadExpanded hReadPublic
     hReadPublicPruned hElimination hReadSupport hReadBinders
 
-set_option backward.isDefEq.respectTransparency false in
 private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked out : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks store3 spare3 store4 spare4 checkedStore outStore : nbe.Store}
@@ -19318,7 +19301,6 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
       hReads2
       (hReads4 trivial hAuxFree) hReadsPub hReads5 hReads6, hRef.2⟩
 
-set_option backward.isDefEq.respectTransparency false in
 /-- m3-inductive §2.2 flat route (S1 `false`, then S2–S6 through `generate`): composes `block_stage_route_flat`,
 `block_stage_formers`, `block_stage_declare_formers`, `block_stage_ctors`, `block_stage_elimination` and
 `block_stage_generate`, with the public constructor fields of `syn` taken from S4 and the catalogue from S4's
@@ -19901,7 +19883,6 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
     (stage4 : BlockStageInv s₁ k g ctr List.nil input4 checks4)
     (nst4 : NestedWF nst' input4) (scope4 : BlockExpandedRootScope roots input4 (alloc.vec.Vec.deref nst'.inds) priv)
     (mappingDistinct : (nst'.mapping.val.map Prod.fst).Nodup)
-    (resBound4 : res.val < arenaLen input4.t.u.levels)
     (hidxLen : indexes.val.length = (alloc.vec.Vec.deref inds).val.length)
     (idxBounds4 : ∀ lv ∈ indexes.val, lv.val < arenaLen input4.t.u.levels)
     (levels4 : BlockStageLevels input4 nst'.levels ps)
@@ -19932,7 +19913,7 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
   let is := alloc.vec.Vec.deref inds
   let cs := alloc.vec.Vec.deref ctors
   obtain ⟨shape5, g5, back5, stage5⟩ :=
-    check_zero_rank_restores_stage stage4 nst4.terms mappingDistinct resBound4 zero
+    check_zero_rank_restores_stage stage4 nst4.terms mappingDistinct zero
   have g45 := g4.trans g5
   have g15 := g13.trans g45
   have names45 : arenaLen input4.env.names ≤ arenaLen input5.env.names := by
@@ -20052,7 +20033,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     have ht := (terms_prefix_lens stage2.phys.terms hz.terms grow.1).1
     have hl := arenaLen_le_of_extends stage2.phys.terms.levels.mem hz.terms.levels.mem grow.2.2.2.1
     exact block_nested_dims_mono counted ht hl (dims2 q refs host ν hosts stable fresh)
-  obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, resBound4, recTrue, idxLen, idxBounds4,
+  obtain ⟨stage4, g4, nst4, scope4, _, mappingDistinct, -, recTrue, idxLen, idxBounds4,
     levels4, gadgets4, saved, ev, generatedAt, scratchGen, expFirst, expNames, fullIdx,
     generatedRaw, resultU, indexLevels, trees, onlyProp, kFlag, recPs, elim, genP, sorts,
     restoredModel, pkg, resolve, _, _, _, _, _, _, _, result4, _, _, pLen4, pOrder4, params4, layout4, _, _, _⟩ :=
@@ -20065,7 +20046,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   subst rec
   obtain ⟨seedsOK, hAuxFree⟩ :=
     block_nested_after_aux (trees := trees) (rs := rs) hfront hrep hinv hsp hden hfresh g13 g4
-      stage4 nst4 scope4 mappingDistinct resBound4 (idxLen.trans ninds2.symm) idxBounds4
+      stage4 nst4 scope4 mappingDistinct (idxLen.trans ninds2.symm) idxBounds4
       levels4 gadgets4 reg3 params3 absent3 safe3 univs3 np3 result4 pLen4 pOrder4 params4
       seedShape (fun hz grow => dimsAt hz (g3.trans grow)) zero reset declareFormers originalCtors
       occurrences declareCtors
