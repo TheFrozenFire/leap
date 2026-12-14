@@ -6725,19 +6725,6 @@ theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
 
 /-! ### `export_level`, `quote`, `infer_term`, `read_back`, `attach`, and `check_declaration_bad` -/
 
-theorem quietEval_arena_try_get_base_L000_12 {p : Nat} {tls : ThreadLocal p}
-    (a : verified_arena.Arena level_ast.Univ) (i : Usize) (u : level_ast.Univ)
-    (hget : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice level_ast.Univ)
-      (alloc.vec.Vec.deref a.base.values) i = Result.ok (some u)) :
-    QuietEval tls
-      (Body.Kernel.verified_arena.Arena.try_get.i3816227967.LeapRefinement.Host.Generated.Bodies.L000_12 a i)
-      (some u) := by
-  unfold Body.Kernel.verified_arena.Arena.try_get.i3816227967.LeapRefinement.Host.Generated.Bodies.L000_12
-  apply QuietEval.bind (QuietEval.lift (v := a.base) rfl)
-  unfold Body.Kernel.storage.Base.get_with_tail.i1676629678.LeapRefinement.Host.Generated.Bodies.L000_12
-  apply QuietEval.bind (QuietEval.lift (v := some u) hget)
-  exact QuietEval.lift rfl
-
 theorem quietEval_arena_try_get_base_univ {p : Nat} {tls : ThreadLocal p}
     (a : verified_arena.Arena level_ast.Univ) (i : Usize) (u : level_ast.Univ)
     (hget : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice level_ast.Univ)
@@ -6831,7 +6818,7 @@ theorem quietEval_terms_level_hit_base0 {p : Nat} {tls : ThreadLocal p}
       · apply QuietEval.bind (a := Sum.inr (some 0#u32, t.u.levels, t.u.map))
         · apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
             simp only [lift]; exact congrArg Result.ok (cast_u32_to_usize_eq rfl)))
-          apply QuietEval.bind (quietEval_arena_try_get_base_L000_12 t.u.levels 0#usize .Zero hl_get0)
+          apply QuietEval.bind (quietEval_arena_try_get_base_univ t.u.levels 0#usize .Zero hl_get0)
           exact QuietEval.lift (by unfold verified_level_store.same; simp [bind_ok])
         · exact QuietEval.lift rfl
     · exact QuietEval.lift (by simp [core.option.Option.expect])
