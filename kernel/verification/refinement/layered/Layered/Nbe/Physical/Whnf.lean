@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 6: `whnf` + `observe_whnf` + `whnf_walk` + `whnf_walk_loop0` + `scoped_whnf`
 
-Proves all five `Proof.Core` WHNF components on the 178-component `CoreBlock`:
+Proves all five `Proof.Core` WHNF components on the `CoreBlock`:
 - `whnf_walk_loop0_step`: loop invariant `TrailOK`, `CacheOK.whnf` hits, `step` transitions,
   and trail accumulation via `SmallVec.push`.
 - `whnf_walk_step`: initializes empty trail, runs `whnf_walk_loop0`, and stamps trail nodes

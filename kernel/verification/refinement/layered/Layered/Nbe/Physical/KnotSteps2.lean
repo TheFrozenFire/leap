@@ -827,7 +827,6 @@ theorem step.Engine_congruent_body {W : World} {o : Option InputId} (x : In Engi
       (fun arg => (members Engine.congruent_body.index arg).evalWith cc (members Engine.congruent_body.index arg).entry) q
       (show In Engine.congruent_body.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.congruent_body_stepP
-      hpre
       (fun q hq => of_post.Engine_congruent_step (fun x w mid h => (hcc Engine.congruent_step.index x q w mid h).2 hq))
       (by intros; exact KnotSrc.same_closure_src (by assumption) (by assumption) (by assumption))
       q

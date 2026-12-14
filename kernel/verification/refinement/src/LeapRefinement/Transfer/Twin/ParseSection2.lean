@@ -70,14 +70,15 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut.eq_body] at h
   unfold parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
   obtain ⟨i, job⟩ := args
-  change (do let c1 ← lift (alloc.sync.Arc.deref job.context)
-           let d ← lift (alloc.sync.Arc.deref job.decl)
-           let i1 ← lift (UScalar.cast .Usize d.name)
-           let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-             alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c i1
-           let s ← lift (alloc.sync.Arc.as_ref a)
-           let s1 ← parse.ns_key s
-           ok ((c1.generation, s1, i), c)) = ok r
+  change (do
+    let c1 ← lift (alloc.sync.Arc.deref job.context)
+    let d ← lift (alloc.sync.Arc.deref job.decl)
+    let i1 ← lift (UScalar.cast .Usize d.name)
+    let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c i1
+    let s ← lift (alloc.sync.Arc.as_ref a)
+    let s1 ← parse.ns_key s
+    ok ((c1.generation, s1, i), c)) = ok r
   obtain ⟨a, c1, h⟩ := body_bind_lift_ok h
   rw [c1, bind_ok]
   obtain ⟨a1, c2, h⟩ := body_bind_lift_ok h

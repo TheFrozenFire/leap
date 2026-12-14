@@ -8,7 +8,7 @@ import Layered.Nbe.Physical.InvBatchD
 import Layered.Nbe.Physical.FailureTac
 
 /-!
-# Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
+# Route L Physical-Half Contracts on the `Proof.Core` Block
 
 Defines:
 - `FastKeyEnvSpec W`: explicit contract for `nbe.Engine.fast_key_env` (outside `Proof.Core`),

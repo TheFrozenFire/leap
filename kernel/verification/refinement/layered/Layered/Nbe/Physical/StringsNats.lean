@@ -65,41 +65,6 @@ private theorem cast_fromChar_u32_val (c : Char) :
   have hlt : c.toNat < 2 ^ 32 := by have := c.val.toBitVec.isLt; exact this
   exact Nat.mod_eq_of_lt hlt
 
-private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U32}
-    {v : nbe.V} {c : nbe.Class}
-    (hinv : Inv W G Δ en) (hs : s.val = [])
-    (h : nbe.Engine.named en n s = ok (v, en'))
-    (hr : ReadsVal (EngineRd en') v (.neutral (.const n [] c) [])) :
-    c = W.cls n := by
-  unfold nbe.Engine.named at h
-  obtain ⟨⟨l, e1⟩, hl, hc⟩ := bind_eq_ok h
-  have hle : l = 0#u32 ∧ e1 = en := by
-    unfold nbe.Engine.list at hl
-    have hlen : Slice.len s = 0#usize := UScalar.eq_of_val_eq (by simp [Slice.len, hs])
-    rw [hlen] at hl
-    simp only [↓reduceIte] at hl
-    exact Prod.mk.inj (Result.ok_injective hl.symm)
-  obtain ⟨rfl, rfl⟩ := hle
-  dsimp only [uncurry] at hc
-  obtain ⟨⟨c0, hslot, hcCls⟩, _, _, _, _, _, _, _⟩ :=
-    constant_spec hinv.clearable hinv.cache.heads hinv.world.declMetaClass
-      (by simp [U32.max, U32.numBits]) hc
-  have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.packed e1.extra
-      e1.decl_meta e1.env e1.known) := rfl
-  let vwE : nbe.View := nbe.View.mk e1.t e1.s e1.packed e1.extra (Slice.from [] (by simp)) e1.env e1.known
-  have hvwE : vwE.decl_meta.val = [] := by simp [vwE, Slice.from_val]
-  have hcls0 : nbe.View.class (nbe.View.mk e1.t e1.s e1.packed e1.extra e1.decl_meta e1.env e1.known) n =
-      ok c0 := by
-    rw [hinv.world.declMetaClass _ vwE n rfl rfl rfl hvwE]
-    exact hcCls vwE rfl hvwE
-  have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 hcls0
-  cases hr with
-  | neutral hsv hhd _ =>
-    rw [hslot] at hsv
-    cases hsv
-    cases hhd
-    exact hc0W
-
 /-! ### Forward `Chars` iteration -/
 
 /-- UTF-8 bytes (as Aeneas `U8` values) of a character list. -/
@@ -520,7 +485,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 noncomputable abbrev stringListMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.string_list.member
 
-set_option maxRecDepth 100000 in
 /-- `string_list_step` over the twin's pure member. -/
 theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -585,7 +549,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
   | Err err =>
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, hpS, (by receipt)⟩
+    exact ⟨G, hpS, hpartsPost⟩
   | Ok parts =>
     have hself1Eq := hself1Ok parts rfl
     subst hself1Eq
@@ -642,7 +606,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
     | Err err =>
       obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G6, hp06, (by receipt)⟩
+      exact ⟨G6, hp06, happ1Post⟩
     | Ok val1 =>
       obtain ⟨l0, hl0R, hl0Sc, hl0U, hl0Ev⟩ := happ1Post
       rw [hNiO5, hChO5, LocalOrigin.join_independent_left] at hl0U hl0Ev
@@ -668,7 +632,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
       | Err err =>
         obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G8, hp08, (by receipt)⟩
+        exact ⟨G8, hp08, happ2Post⟩
       | Ok val2 =>
         obtain ⟨c1Val, hc1R, hc1Sc, hc1U, hc1Ev⟩ := happ2Post
         rw [hCoO7, hChO7, LocalOrigin.join_independent_left] at hc1U hc1Ev
@@ -782,7 +746,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 noncomputable abbrev stringCtorMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.member
 
-set_option maxRecDepth 100000 in
 /-- `string_constructor_step` over the twin's pure member: the group's callees at their members, the embedded
 bodies' source equations on a legal cursor as hypotheses. -/
 theorem string_constructor_stepP {W : World} {c : PureClosures} {o : Option InputId}
@@ -1083,7 +1046,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                   cases r1 with
                   | Err err =>
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G1, hpc.trans hp1, (by receipt)⟩
+                    exact ⟨G1, hpc.trans hp1, hwhnfPost⟩
                   | Ok val =>
                     obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
                     have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hPredBelc)
@@ -1091,7 +1054,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨G2, hp2, hrecPost⟩ := hc.nat_from_whnf_loop hp1.inv hNatRes hbR hbBel hbAllow hcall
                     refine ⟨G2, (hpc.trans hp1).trans hp2, ?_⟩
                     cases r with
-                    | Err _ => receipt
+                    | Err _ => exact hrecPost
                     | Ok opt =>
                       cases opt with
                       | none => trivial
@@ -1141,7 +1104,6 @@ theorem nat_from_whnf_step {W : World} {fs : Proof.Core.Functions}
 private noncomputable abbrev stringListLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.string_list_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `string_list_loop_step` over the twin's pure member. -/
 theorem string_list_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1280,7 +1242,6 @@ theorem string_list_loop_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev asNatMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.as_nat.member
 
-set_option maxRecDepth 100000 in
 /-- `as_nat_step` over the twin's pure member. -/
 theorem as_nat_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1327,7 +1288,6 @@ theorem as_nat_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev natFromWhnfLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `nat_from_whnf_loop_step` over the twin's pure member. -/
 theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1501,7 +1461,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                   | Err err =>
                     obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G1, hpc.trans hp1, (by receipt)⟩
+                    exact ⟨G1, hpc.trans hp1, hwhnfPost⟩
                   | Ok val =>
                     obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hwhnfPost
                     have hbBel : b.Below self1.d.val := hbSc _ (hp1.sameD ▸ hPredBelc)
@@ -1509,7 +1469,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                     obtain ⟨G2, hp2, hrecPost⟩ := hLoop q1 hq1 hp1.inv hNatRes hbR hbBel hbAllow (atCursor_of (MBody.evalWith_call_ok hcall))
                     refine ⟨G2, (hpc.trans hp1).trans hp2, ?_⟩
                     cases r with
-                    | Err _ => receipt
+                    | Err _ => exact hrecPost
                     | Ok opt =>
                       cases opt with
                       | none => trivial
@@ -1543,7 +1503,6 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev natFromWhnfMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.member
 
-set_option maxRecDepth 100000 in
 /-- `nat_from_whnf_step` over the twin's pure member. -/
 theorem nat_from_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

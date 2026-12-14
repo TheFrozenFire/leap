@@ -1858,7 +1858,7 @@ fn basics() {
         let name = "core.bool.Bool.then_some";
         guard(name, format!("returns ({name} {b} 4#u32) (· == {})", opt32(b.then_some(4))));
     }
-    let name = "core.borrow.Borrow.Blanket.borrow";
+    let name = "core.borrow.Borrow.Blanket.borrow'";
     let x = 7u32;
     let borrowed: &u32 = std::borrow::Borrow::<u32>::borrow(&x);
     guard(name, format!("returns ({name} 7#u32) (· == {}#u32)", borrowed));
@@ -2311,7 +2311,7 @@ fn iterators() {
                 if died { guard(name, format!("panics (do let it ← {build}; pull ({next}) {} it)", got.len() + 1)); }
                 // Chain::chain, consumed
                 let (got, _, _) = pull_rust(q(script).chain(q(second)).chain(q(script)), k + script.len(), Vec::new);
-                let name = "core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain";
+                let name = "core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain'";
                 let chain1 = "(core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator scripted scripted)";
                 let build = format!("do let c ← core.iter.traits.iterator.Iterator.chain.default scripted scriptInto {src} {}; {name} scripted scripted scriptInto c {src}", opts32(second));
                 let next = format!("core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next {chain1} scripted");
@@ -2405,7 +2405,7 @@ fn remaining_items() {
         *std::sync::Arc::make_mut(&mut a) = 9;
         let name = "alloc.sync.Arc.make_mut";
         // The CloneToUninit dictionary is noncomputable and the model never calls it: prove the reply.
-        println!("{name}\texample : returns ({name} (core.clone.CloneToUninit.Blanket core.clone.CloneU32) alloc.alloc.Global.Insts.CoreAllocAllocatorClone (alloc.sync.Arc.new 5#u32)) (fun (v, back) => v == {seen}#u32 && back 9#u32 == alloc.sync.Arc.new {}#u32) = true := by simp +decide [{name}, alloc.sync.Arc.new, returns]", *a);
+        println!("{name}\texample : returns ({name} (core.clone.CloneToUninit.Blanket core.clone.CloneU32) alloc.alloc'.Global.Insts.CoreAllocAllocatorClone (alloc.sync.Arc.new 5#u32)) (fun (v, back) => v == {seen}#u32 && back 9#u32 == alloc.sync.Arc.new {}#u32) = true := by simp +decide [{name}, alloc.sync.Arc.new, returns]", *a);
     }
 }
 
@@ -3340,7 +3340,7 @@ fn image_additions() {
         for y in [1u32, 2, 3] {
             let (rx, ry) = (std::cmp::Reverse(x), std::cmp::Reverse(y));
             let (lx, ly) = (format!("({x}#u32 : core.cmp.Reverse U32)"), format!("({y}#u32 : core.cmp.Reverse U32)"));
-            let name = "core.cmp.Reverse.Insts.CoreCmpOrd.cmp";
+            let name = "core.cmp.Reverse.Insts.CoreCmpOrd.cmp'";
             guard(name, format!("returns ({name} core.cmp.OrdU32 {lx} {ly}) (· == {})", ordering(rx.cmp(&ry))));
             let name = "core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp";
             guard(name, format!("returns ({name} core.cmp.PartialOrdU32 {lx} {ly}) (· == some {})", ordering(rx.partial_cmp(&ry).unwrap())));

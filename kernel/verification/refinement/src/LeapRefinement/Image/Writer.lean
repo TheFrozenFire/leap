@@ -55,7 +55,7 @@ structure SinkFollows {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kerne
     (abs : W → FileSink) : Prop where
   write_all : ∀ w s w', wi.write_all w s = Result.ok (.Ok (), w') → abs w' = (abs w).put s.val
   flush : ∀ w w', wi.flush w = Result.ok (.Ok (), w') → abs w' = abs w
-  seek : ∀ w p n w', si.seek w p = Result.ok (.Ok n, w') →
+  seek : ∀ w p n w', si.seek' w p = Result.ok (.Ok n, w') →
     (abs w).seekPos p = some n.val ∧ abs w' = { abs w with pos := n.val }
   stream_position : ∀ w n w', si.stream_position w = Result.ok (.Ok n, w') →
     n.val = (abs w).pos ∧ abs w' = abs w
@@ -63,12 +63,12 @@ structure SinkFollows {W : Type} (wi : Kernel.core.io.write.Write W) (si : Kerne
 /-- A positioned byte file as a sink: the writer's four calls act on it directly, and a seek to a
 position the file cannot have fails. -/
 def fileWrite : Kernel.core.io.write.Write FileSink where
-  write := fun f s => Result.ok (.Ok (Slice.len s), f.put s.val)
+  write' := fun f s => Result.ok (.Ok (Slice.len s), f.put s.val)
   flush := fun f => Result.ok (.Ok (), f)
   write_all := fun f s => Result.ok (.Ok (), f.put s.val)
 
 def fileSeek : Kernel.core.io.seek.Seek FileSink where
-  seek := fun f p => match f.seekPos p with
+  seek' := fun f p => match f.seekPos p with
     | some n => if n < 2 ^ 64 then Result.ok (.Ok ⟨BitVec.ofNat 64 n⟩, { f with pos := n }) else Result.fail .panic
     | none => Result.fail .panic
   stream_position := fun f =>

@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 4: `step` + `step.closure` (`Proof.Core.step*`)
 
-Proves `step_closure_step` and `step_step` on the 178-component `Proof.Core` block:
+Proves `step_closure_step` and `step_step` on the `Proof.Core` block:
 - `step`: non-neutral → `Ok none`; neutral with `s.red = STUCK` → `Ok none`;
   `s.red ≠ NONE, STUCK` → `CacheOK.red` hit; `s.red = NONE` → `charge_probe` +
   `guarded step.closure` + `Inv.setRed`, with uniform `EnginePost` on both `Ok` and `Err`.
@@ -661,7 +661,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
           | Err e0 =>
             obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G1, hp1, (by receipt)⟩
+            exact ⟨G1, hp1, hevOut⟩
           | Ok val =>
             obtain ⟨h0, hvalR, hsc0, hu0, hev0⟩ := hevOut
             have hrootOrig1 : G1.handles.env nbe.ROOT = .independent :=
@@ -688,7 +688,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
             | Err e0 =>
               unfold core.result.Result.map at hr2
               cases Result.ok_injective hr2
-              exact ⟨G2, hp12, (by receipt)⟩
+              exact ⟨G2, hp12, hasOut⟩
             | Ok out =>
               unfold core.result.Result.map core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
                 core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr2
@@ -730,7 +730,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
         | Err e0 =>
           obtain ⟨h0, _⟩ := MBody.evalWith_lift_ok h0
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h0)
-          exact ⟨G1, hp1, (by receipt)⟩
+          exact ⟨G1, hp1, hwhOut⟩
         | Ok val =>
           obtain ⟨vrecv', hvalR, hscW, huW, hwhEv⟩ := hwhOut
           obtain ⟨b1, _, h1⟩ := bind_lift_ok h0
@@ -772,7 +772,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
             | Err e0 =>
               obtain ⟨h3, _⟩ := MBody.evalWith_lift_ok h3
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h3)
-              exact ⟨G2, hp12, (by receipt)⟩
+              exact ⟨G2, hp12, hprojOut⟩
             | Ok val1 =>
               obtain ⟨vg, hval1R, hscP, huP, hprojEv⟩ := hprojOut
               obtain ⟨s2, hs2, h4⟩ := bind_lift_ok h3
@@ -816,7 +816,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
                 | Err e0 =>
                   obtain ⟨h5, _⟩ := MBody.evalWith_lift_ok h5
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h5)
-                  exact ⟨G3, hp13, (by receipt)⟩
+                  exact ⟨G3, hp13, hasOut⟩
                 | Ok val2 =>
                   obtain ⟨h5, _⟩ := MBody.evalWith_lift_ok h5
                   obtain ⟨b2, _, h6⟩ := bind_eq_ok h5
