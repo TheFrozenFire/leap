@@ -138,14 +138,24 @@ meta def explicitFixInfo (env : Environment) (pack : Name) : Except String FixIn
   unless n ≥ 2 do throw s!"expected a mutual group at {pack}"
   let mut names := #[]
   let mut tail := ty
-  for part in components, i in [:n] do
+  let mut slots : Std.HashMap Expr Nat := {}
+  for i in [:n] do
     if i+1 < n then
       unless tail.isAppOfArity ``PProd 2 do throw s!"short product at {pack}"
       tail := tail.appArg!
+    slots := slots.insert (PProdN.proj n i ty (mkBVar 0)) i
+  for part in components, i in [:n] do
+    let mut next := 0
+    for arg in part.getAppArgs do
+      let some j := slots[arg]? | throw s!"invalid callee projection in {pack} at {i}"
+      unless next ≤ j do throw s!"unordered callee projections in {pack} at {i}"
+      next := j + 1
     let .const (.str ns leaf) _ := part.getAppFn | throw s!"expected open body in {pack}"
     unless leaf.endsWith "_open" do throw s!"invalid open body {leaf}"
     let declName := Name.str ns (leaf.dropEnd 5).toString
     if i == 0 && declName.appendAfter "_fix" != pack then throw s!"wrong pack for {declName}"
+    unless env.contains (declName.appendAfter "_open_mono") do
+      throw s!"missing open body proof for {declName}"
     let some value := (env.find? declName).bind (·.value?) | throw s!"missing member {declName}"
     unless getterHead value == PProdN.proj n i ty (mkConst pack) do
       throw s!"wrong projection for {declName} in {pack}"
@@ -177,7 +187,6 @@ meta def lookupFixInfo (env : Environment) (member : Name) : Except String (Opti
   while root.isProj do root := root.projExpr!
   let .const (.str ns leaf) _ := root | return ← unknown
   unless leaf.endsWith "_fix" do return ← unknown
-  unless hasBody do throw s!"missing open body proof for {member}"
   let pack := Name.str ns leaf
   let info ← explicitFixInfo env pack
   unless info.declNames.contains member do throw s!"foreign getter {member} for {pack}"

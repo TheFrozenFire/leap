@@ -189,8 +189,10 @@ elab "aeneas_fix% " "[" entries:openEntry,* "]" : term => do
   let parts ← rows.mapM fun (name, slots, ty, leafInst) => do
     let mut value := mkConst name
     let mut proof := mkApp2 (mkConst (name.appendAfter "_mono")) domain order
+    let mut next := 0
     for i in slots do
-      unless i < n do throwError "callee {i} outside block"
+      unless next ≤ i && i < n do throwError "invalid callee index {i} for {name}"
+      next := i + 1
       let proj := PProdN.proj n i domain (mkBVar 0)
       value := mkApp value proj
       proof := mkApp2 proof (mkLambda `r .default domain proj) (projectionMono domain order n i)
