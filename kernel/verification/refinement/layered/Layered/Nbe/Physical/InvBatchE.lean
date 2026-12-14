@@ -1673,7 +1673,7 @@ private theorem packed_lam_node {W G Δ} {en : nbe.Engine} {vw : nbe.View} {e : 
   obtain ⟨nd, hW, -, -, -, -, -, hL, -⟩ := hinv.world.packed vw e p hvw hp
   rw [hL hk] at hW; exact hW
 
-private theorem packed_pi_node {W G Δ} {en : nbe.Engine} {vw : nbe.View} {e : U32}
+theorem packed_pi_node {W G Δ} {en : nbe.Engine} {vw : nbe.View} {e : U32}
     {p : scope_backend.PackedNode} (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
     (hp : nbe.View.impl.packed vw e = ok p) (hk : p.kind = .Pi) : W.node e = some (.Pi p.a p.b) := by
   obtain ⟨nd, hW, -, -, -, -, -, -, hP, -⟩ := hinv.world.packed vw e p hvw hp

@@ -7787,7 +7787,6 @@ theorem enter_module_view_ok_repM
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
     (hnatGuard : ∀ nm, k.nativeNameOf (UInt32.ofNat modIdx.val) = some nm → nm = modStr)
-    (_htx : s.transaction.isSome = true)
     (hcurNone : s.views.current = none)
     (hjobsEmpty : partialAxioms.val ≠ [] → s.jobs.val = [])
     (hadd : parse.views.ModuleViews.add_module s.views modIdx modName imports = Result.ok (.Ok curOrd, mv))
@@ -9922,7 +9921,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 intro o1' ho1'
                 cases Result.ok_injective (ho1.symm.trans ho1'); rfl
               obtain ⟨hf, hb, hartN, hnmF, himpI, hvm, k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep'⟩ :=
-                enter_module_view_ok_repM hrep hinv hstr hnatGuard htxSome hcurNone hjobsEmpty hadd hspa hsel hdir hregId hrc hcl
+                enter_module_view_ok_repM hrep hinv hstr hnatGuard hcurNone hjobsEmpty hadd hspa hsel hdir hregId hrc hcl
               exact ⟨hf, hb, fun _ => ⟨htxSome, hcurNone, hartN, hnmF, himpI, hvm,
                 k', g', hcur', h1, h2, h3, h4, h5, h6, hv, hmk, hrep'⟩,
                 fun _ herr => by rw [hrEq] at herr; cases herr⟩
@@ -15799,7 +15798,7 @@ and `ArenasExtend`, preserves `views.local.flat = none`, and preserves `EqRouteP
 `s.views.local.flat = none`. -/
 theorem view_declaration_name_repMFailed_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32} {protect : Bool}
-    (hrep : RepMFailed s k g ctr) (_hinv : Model.KM.Inv k)
+    (hrep : RepMFailed s k g ctr)
     (hprot : protect = true → s.root = true)
     (hcall : parse.views.Input.view_declaration_name s n protect = .ok (ret, s')) :
     RepMFailed s' k g ctr ∧ ArenasExtend s s' ∧
@@ -15894,7 +15893,7 @@ theorem view_declaration_name_sim_impl {s s' : parse.Input} {k : Model.KM} {g : 
     exact view_declaration_name_repM_sim hrep hinv hprot hcall
   | true =>
     simp only [hf, ↓reduceIte] at hrep ⊢
-    obtain ⟨h1, h2, -, h3⟩ := view_declaration_name_repMFailed_sim hrep hinv hprot hcall
+    obtain ⟨h1, h2, -, h3⟩ := view_declaration_name_repMFailed_sim hrep hprot hcall
     exact ⟨h1, h2, h3 hrep.localFlatNone⟩
 
 theorem declaration_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}

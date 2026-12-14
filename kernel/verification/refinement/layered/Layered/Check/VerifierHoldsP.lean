@@ -54,21 +54,6 @@ private theorem readback_node_false {rows : U32 → Option env.Decl} {G : Ghost}
   have hp := readback_of_write_false hinv ho hg fun _ => terms_node_mapKeep h
   exact ⟨hp, termCell_some_lt hp.outer.store.terms.store.packed hfd.choose_spec.1, hfd⟩
 
-private theorem workerEngine_is_level_zero_postP
-    {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {n : U32}
-    {level : Lvl} {b : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
-    (inv : Inv W G Δ en) (atLevel : (EngineRd en).LvlReads n level)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let body := Twin.Body.Kernel.nbe.Engine.is_level_zero en n
-      body.eval body.entry q = .ok ((b, out), rest)) :
-    EnginePost W G Δ en out G := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Engine.is_level_zero.eq_body] at run
-  have source := Leap.Host.Transfer.nbe.Engine.level_eq_src inv.levels.mem legal run
-  exact (Inv.of_level_eq inv atLevel (LvlEval.zero_of_wf inv.levels) source).1
-
-
-
 open Layered.Check Layered.Session
 open Leap.Host.Occurrence (Body)
 
@@ -79,15 +64,6 @@ private abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → 
   ∀ {q rest out}, AllReplies (LegalReply pureSessionProgram.closures o) q →
     body.eval body.entry q = .ok (out, rest) →
     ∃ G', ReadbackPostIn false rows G Δ en out.2 G' ∧ fact G' out.2 out.1
-
-private abbrev WorkerLevelResult (_ : Ghost) (en : nbe.Engine)
-    (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) : Prop :=
-  ∀ n, r = .Ok n → ∃ u, (EngineRd en).LvlReads n u
-
-private abbrev WorkerValueResult (Δ : Ctx) (G : Ghost) (en : nbe.Engine)
-    (r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)) : Prop :=
-  ∀ v, r = .Ok v → ValAt G Δ (EngineRd en) en.d v
-
 
 private abbrev WorkerExceptionReadback (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
   ∀ en G Δ failure,
@@ -480,7 +456,7 @@ private theorem workerBuildDiagnostic_frameP {o : Option InputId} {rows : U32 �
             exact ⟨G₄, p₁₃.trans p₄, fun _ no => by cases no⟩
 
 
-private theorem workerTerms_app_src {o : Option InputId} {q rest : Cursor pureSignature}
+theorem _root_.Layered.Stateful.workerTerms_app_src {o : Option InputId} {q rest : Cursor pureSignature}
     {t out : term.Terms} {f a i : U32}
     (terms : TermsPhysOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.term.Terms.app t f a
@@ -553,9 +529,9 @@ private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 →
       exact ⟨G', frame.trans nodeFrame, (fun _ hit => by cases hit; exact nodeBound), fun _ no => by cases no⟩
 
 
-private abbrev QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
-private abbrev QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
-private noncomputable abbrev quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
+abbrev _root_.Layered.Stateful.QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
+abbrev _root_.Layered.Stateful.QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
+noncomputable abbrev _root_.Layered.Stateful.quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
 
 private def quoteMemberSpec (o : Option InputId) (rows : U32 → Option env.Decl) (i : Fin 4)
     (x : QuoteIn i) (q : Cursor pureSignature) (out : QuoteResult i) (rest : Cursor pureSignature) : Prop :=
@@ -794,18 +770,6 @@ private theorem workerQuote_member3 {o : Option InputId} {rows : U32 → Option 
         refine ⟨w', a', hp12.ext.spine_args _ _ hw', hr'.mono hp12.ext, ?_, ?_⟩
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
-
-
-private theorem quote_fail_str_post {rows : U32 → Option env.Decl} {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {msg : Str} {f : nbe.Fail} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (h : nbe.Engine.fail_str en msg = Result.ok (f, en')) :
-    ReadbackPostIn A rows G Δ en en' G ∧ FailureAt G Δ en' f := by
-  obtain ⟨payload, hpayload, rfl⟩ := fail_str_engine_eq h
-  obtain ⟨e, rfl⟩ := into_failure_str hpayload
-  refine ⟨ReadbackPostIn.of_engine ho (EnginePost.of_failure hinv), ?_⟩
-  intro payload he
-  cases Option.some.inj he
-  trivial
 
 set_option maxHeartbeats 1500000 in
 -- Quote value dispatch handles all eight `nbe.V` constructors in one proof.
@@ -1250,7 +1214,7 @@ theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.D
     (workerException_bindersP quote)
 
 
-noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
+noncomputable def _root_.Layered.Stateful.workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
     Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
   core.result.Result.casesOn r
     (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>
@@ -1317,14 +1281,6 @@ theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U32 → Op
         cases Result.ok_injective finish
         exact ⟨G', clearPost.trans frame, fun _ no => by cases no⟩
 
-private theorem foldr_take_last {α β : Type} (f : α → β → β) (b : β) (us : List α)
-    (h : 0 < us.length) :
-    (us.take (us.length - 1)).foldr f (f (us[us.length - 1]'(by omega)) b) = us.foldr f b := by
-  have hne : us ≠ [] := List.ne_nil_of_length_pos h
-  conv_rhs => rw [← List.dropLast_append_getLast hne]
-  rw [List.foldr_append, List.dropLast_eq_take, List.getLast_eq_getElem]
-  rfl
-
 private theorem workerTelescopeFold_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {us : List Lvl} {bottom : Lvl}
     {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {en : nbe.Engine} {initial : U32}
@@ -1387,77 +1343,7 @@ private theorem workerTelescopeFold_frameP {W : Layered.Nbe.World} {o : Option I
     subst us
     exact ⟨EnginePost.refl inv, initialLevel⟩
 
-
-private theorem scopedEvidence_mono_origin' {W : Layered.Nbe.World} {G : Ghost} {o₁ o₂ : LocalOrigin} {sc : Nat}
-    {f : Form} (href : o₁.Refines o₂) (h : ScopedEvidence W G o₁ sc f) :
-    ScopedEvidence W G o₂ sc f := by
-  obtain ⟨info, hsc, hd⟩ := h
-  exact ⟨info, hsc, fun Δ' hcur hp hsc' hu hpa hΔ' => hd Δ' hcur hp hsc' hu hpa (href Δ' hΔ')⟩
-
-private theorem evidence_mono_origin' {W : Layered.Nbe.World} {T : LocalTable} {o₁ o₂ : LocalOrigin} {f : Form}
-    (href : o₁.Refines o₂) (h : Evidence W T o₁ f) : Evidence W T o₂ f :=
-  fun Δ' hcur hΔ' => h Δ' hcur (href Δ' hΔ')
-
-private theorem refines_trans {a b c : LocalOrigin} (h1 : a.Refines b) (h2 : b.Refines c) :
-    a.Refines c := fun Δ h => h1 Δ (h2 Δ h)
-
-
-private theorem packedKind_eq_false_ov {k k' : scope_backend.PackedKind}
-    (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = Result.ok false) : k ≠ k' := by
-  unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at h
-  have := Result.ok_injective h
-  intro hk; subst hk
-  cases k <;> exact absurd this (by decide)
-
-private theorem packedKind_ne_true_ov {k k' : scope_backend.PackedKind}
-    (h : core.cmp.PartialEq.ne.trait_default scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind
-      k k' = Result.ok true) : k ≠ k' := by
-  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
-  obtain ⟨c, hc, h⟩ := bind_eq_ok h
-  cases c with
-  | true => simp at h
-  | false => exact packedKind_eq_false_ov hc
-
-
-private theorem evalOrigin_post {W : Layered.Nbe.World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    (hp : EnginePost W G Δ en en' G') (hrep : EnvRep (EngineRd en) env1 σ) :
-    evalOrigin W Δ G'.handles env1 e = evalOrigin W Δ G.handles env1 e := by
-  by_cases hf : HasFree W e
-  · rw [evalOrigin_has_free hf, evalOrigin_has_free hf]
-  · rw [evalOrigin_no_free hf, evalOrigin_no_free hf, hp.ghost.envOrigin hrep]
-
-private theorem allows_refines_dep {o : LocalOrigin} {Δ : Ctx} (h : o.Allows Δ) :
-    o.Refines (.dependent Δ.context) := fun _ hΔ' => allows_of_context h hΔ'
-
-/-- The environment's origin refines the origin of any term evaluated in it. -/
-private theorem env_refines_evalOrigin {W : Layered.Nbe.World} {Δ : Ctx} {H : Handles} {env1 : nbe.EnvId}
-    {e : U32} (h : (H.env env1).Allows Δ) : (H.env env1).Refines (evalOrigin W Δ H env1 e) := by
-  by_cases hf : HasFree W e
-  · rw [evalOrigin_has_free hf]; exact allows_refines_dep h
-  · rw [evalOrigin_no_free hf]; exact fun _ h' => h'
-
-
-private theorem packedKind_ne_false_ov {k k' : scope_backend.PackedKind}
-    (h : core.cmp.PartialEq.ne.trait_default scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind
-      k k' = Result.ok false) : k = k' := by
-  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
-  obtain ⟨c, hc, h⟩ := bind_eq_ok h
-  cases c with
-  | true =>
-    change scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = Result.ok true at hc
-    unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hc
-    have := Result.ok_injective hc
-    cases k <;> cases k' <;> first | rfl | exact absurd this (by decide)
-  | false => simp at h
-
-private theorem packed_pi_node {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View}
-    {e : U32} {p : scope_backend.PackedNode} (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = Result.ok vw)
-    (hp : nbe.View.impl.packed vw e = Result.ok p) (hk : p.kind = .Pi) : W.node e = some (.Pi p.a p.b) := by
-  obtain ⟨nd, hW, -, -, -, -, -, -, hP, -⟩ := hinv.world.packed vw e p hvw hp
-  rw [hP hk] at hW; exact hW
-
-private theorem workerSourceSort_postP {W : Layered.Nbe.World} {o : Option InputId}
+theorem _root_.Layered.Stateful.workerSourceSort_postP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine}
     {v : nbe.V} {env : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Fail}
     (inv : Inv W G Δ en) (atValue : ValAt G Δ (EngineRd en) en.d v)
@@ -1482,7 +1368,7 @@ private theorem workerSourceSort_postP {W : Layered.Nbe.World} {o : Option Input
   · intro f hit
     rwa [hit] at result
 
-private theorem workerTelescopeInner_frameP {W : Layered.Nbe.World} {o : Option InputId}
+theorem _root_.Layered.Stateful.workerTelescopeInner_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e saved : U32}
     {env : nbe.EnvId} {σ : CEnv} {origin : LocalOrigin} {us : List Lvl} {sorts : smallvec.SmallVec (Array U32 8#usize) U32}
     {out : core.result.Result U32 nbe.Fail × nbe.Engine}
@@ -1748,42 +1634,6 @@ private theorem workerTelescopeInner_frameP {W : Layered.Nbe.World} {o : Option 
               (ScopedEvidence.oreplay tail.inv.frame.scopeEntry bodyInfer (fun _ h => h)
                 (fun _ _ _ h => h) Δ' hf)
               (Evidence.oreplay bodyWhnf (fun _ h => h) (fun _ _ _ h => h) Δ' hf)
-private theorem packed_meta_has_free_ov {p : scope_backend.PackedNode}
-    {m : scope_backend.PackedMeta} {b : Bool} (hm : scope_backend.PackedNode.meta p = Result.ok m)
-    (hb : scope_backend.PackedMeta.has_free m = Result.ok b) :
-    scope_backend.PackedNode.has_free p = Result.ok b := by
-  unfold scope_backend.PackedNode.meta at hm
-  cases Result.ok_injective hm
-  exact hb
-
-private theorem packed_meta_polymorphic_ov {p : scope_backend.PackedNode}
-    {m : scope_backend.PackedMeta} {b : Bool} (hm : scope_backend.PackedNode.meta p = Result.ok m)
-    (hb : scope_backend.PackedMeta.polymorphic m = Result.ok b) :
-    scope_backend.PackedNode.polymorphic p = Result.ok b := by
-  unfold scope_backend.PackedNode.meta at hm
-  cases Result.ok_injective hm
-  exact hb
-
-private theorem scopedEvidence_to_anyScope' {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
-    {o : LocalOrigin} {σ : CEnv} {e : U32} {τ : CVal}
-    (hinv : Inv W G Δ en) (hunsafe : Δ.unsafe_ = false) (hmono : TermMonomorphic W e)
-    (h : ScopedEvidence W G o Δ.scope (.infer .full σ e τ)) :
-    Evidence W G.locals o (.infer .full σ e τ) := by
-  obtain ⟨info, hsc, hd⟩ := h
-  have hinfo : info = ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩ :=
-    Option.some.inj (hsc.symm.trans hinv.frame.scopeEntry)
-  subst hinfo
-  intro Δ' hcur hΔ'
-  let Δ0 : Ctx :=
-    { Δ' with params := Δ.params, scope := Δ.scope, unsafe_ := Δ.unsafe_, partial_ := Δ.partial_ }
-  have hd0 : Derives W Δ0 (.infer .full σ e τ) :=
-    hd Δ0 hcur rfl rfl rfl rfl (by cases o <;> exact hΔ')
-  have hres := Layered.Nbe.scopeIndependentInfer_of_mono
-    Δ'.params Δ'.scope Δ'.unsafe_ Δ'.partial_ (show Δ0.unsafe_ = false from hunsafe) hmono hd0
-  have hEq : Δ0.rescope Δ'.params Δ'.scope Δ'.unsafe_ Δ'.partial_ = Δ' := by
-    cases Δ'; rfl
-  rwa [hEq] at hres
-
 
 private theorem workerSortLevel_postP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine}
@@ -2188,7 +2038,7 @@ private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option In
       exact ⟨G₂, first.trans second, refused⟩
 
 
-private abbrev PendingDomains := smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)
+abbrev _root_.Layered.Stateful.PendingDomains := smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)
 
 set_option maxHeartbeats 4200000 in
 -- Large generated body loop with multiple binder/diagnostic cases.
@@ -2526,7 +2376,7 @@ theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option InputId}
 
 
 
-private abbrev DiagnosticTail := core.result.Result U32 nbe.Fail × nbe.Engine ×
+abbrev _root_.Layered.Stateful.DiagnosticTail := core.result.Result U32 nbe.Fail × nbe.Engine ×
   core.iter.adapters.rev.Rev (core.ops.range.Range U32) ×
   (core.iter.adapters.rev.Rev (core.ops.range.Range U32) → core.iter.adapters.rev.Rev (core.ops.range.Range U32))
 
