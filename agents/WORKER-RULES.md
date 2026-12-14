@@ -21,6 +21,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - No flaky tests: a test that fails and then passes unchanged is fixed or removed by its area's owner before their next item.
 - Decide implementation questions yourself. Work autonomously through your stream; while a long job runs, work on the next thing.
 - Don't do evidence work: no certificates, status narratives, run reports or bookkeeping files. Docs are evergreen: what the system is and how to run it, no history and no commit hashes.
+- Kernel proof workers must fix Lean warnings as soon as they appear. Never ship proof code with warnings or suppress them to pass the build. Follow the proof landing rules in [kernel/AGENTS.md](../kernel/AGENTS.md).
 
 ## Compatibility
 
