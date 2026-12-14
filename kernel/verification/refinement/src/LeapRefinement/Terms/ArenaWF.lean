@@ -136,6 +136,38 @@ theorem FlatBaseOK.get_prefix {T : Type} {inst : storage.PageRecord T} {b : stor
     core.option.Option.as_ref, core.option.Option.is_none, hpv,
     show ¬ fl.sealed_len.val ≤ i.val by omega, hi]
 
+private theorem usize_wrapping_sub_val {a b : Usize} (hle : b.val ≤ a.val) :
+    (Std.Usize.wrapping_sub a b).val = a.val - b.val := by
+  have ha : a.val < UScalar.size .Usize := by rw [UScalar.size_def]; exact a.bv.isLt
+  have hb : b.val < UScalar.size .Usize := by rw [UScalar.size_def]; exact b.bv.isLt
+  change (UScalar.wrapping_sub a b).val = _
+  rw [UScalar.wrapping_sub_val_eq,
+    show a.val + (UScalar.size .Usize - b.val) = (a.val - b.val) + UScalar.size .Usize by omega,
+    Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+
+private theorem flat_partition_point_eq {T : Type} (inst : storage.PageRecord T)
+    (chunks : alloc.vec.Vec (storage.Chunk T)) (i : Usize) (k : Nat)
+    (hkl : k ≤ chunks.val.length)
+    (hcut : ∀ j (hj : j < chunks.val.length), chunks.val[j].start.val ≤ i.val ↔ j < k) :
+    ∃ r,
+      core.slice.Slice.partition_point
+        (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
+        (alloc.vec.Vec.deref chunks) i = .ok r ∧ r.val = k := by
+  have hderefVal : (alloc.vec.Vec.deref chunks).val = chunks.val := by
+    simp [alloc.vec.Vec.deref, Slice.from_val]
+  refine StdModel.partitionPoint_cut _ (alloc.vec.Vec.deref chunks) i
+    ⟨k, Nat.lt_succ_of_le (by rw [hderefVal]; exact hkl)⟩ (fun p => p = i) rfl (fun p hp j => ?_)
+  rw [hp]
+  refine ⟨i, ?_, rfl⟩
+  change storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut
+    inst i (alloc.vec.Vec.deref chunks).val[j.val] = .ok (decide (j.val < k), i)
+  unfold storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut
+  have hj : j.val < chunks.val.length := by rw [← hderefVal]; exact j.isLt
+  have hel : (alloc.vec.Vec.deref chunks).val[j.val] = chunks.val[j.val] := by simp [hderefVal]
+  have hiff : ((alloc.vec.Vec.deref chunks).val[j.val].start ≤ i) ↔ j.val < k := by
+    rw [hel]; simpa [UScalar.le_equiv] using hcut j.val hj
+  simp [hiff]
+
 /-- Between the prefix and sealed lengths, a well-formed flat base reads from its tiling chunks. -/
 theorem FlatBaseOK.get_chunk {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
     (hb : FlatBaseOK inst b) {fl : storage.Flat T} (hf : b.flat = some fl)
@@ -143,27 +175,7 @@ theorem FlatBaseOK.get_chunk {T : Type} {inst : storage.PageRecord T} {b : stora
     ∃ v, storage.Base.get inst b i = .ok (some v) := by
   obtain ⟨-, -, -, hv0, -, -, htile⟩ := hb.flatOK fl hf
   obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hlt⟩ := ChunksTile.cut_bounds htile hlo hhi
-  have hderefVal : (alloc.vec.Vec.deref fl.chunks).val = fl.chunks.val := by
-    simp [alloc.vec.Vec.deref, Slice.from_val]
-  have hpp : ∃ r,
-      core.slice.Slice.partition_point
-        (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
-        (alloc.vec.Vec.deref fl.chunks) i = .ok r ∧ r.val = k := by
-    refine StdModel.partitionPoint_cut _ (alloc.vec.Vec.deref fl.chunks) i
-      ⟨k, Nat.lt_succ_of_le (by rw [hderefVal]; exact hkl)⟩ (fun p => p = i) rfl (fun p hp j => ?_)
-    rw [hp]
-    refine ⟨i, ?_, rfl⟩
-    change storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut
-      inst i (alloc.vec.Vec.deref fl.chunks).val[j.val] = .ok (decide (j.val < k), i)
-    unfold storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut
-    have hiff : ((alloc.vec.Vec.deref fl.chunks).val[j.val].start ≤ i) ↔ j.val < k := by
-      have hj : j.val < fl.chunks.val.length := by rw [← hderefVal]; exact j.isLt
-      have hel : (alloc.vec.Vec.deref fl.chunks).val[j.val] = fl.chunks.val[j.val] := by
-        simp [hderefVal]
-      rw [hel]
-      simpa [UScalar.le_equiv] using hcut j.val hj
-    simp [hiff]
-  obtain ⟨r, hr, hrval⟩ := hpp
+  obtain ⟨r, hr, hrval⟩ := flat_partition_point_eq inst fl.chunks i k hkl hcut
   have hsub : ∃ val1 : Usize, Usize.checked_sub r 1#usize = some val1 ∧ val1.val = k - 1 := by
     have hcs := Usize.checked_sub_bv_spec r 1#usize
     cases hco : Usize.checked_sub r 1#usize with
@@ -185,18 +197,7 @@ theorem FlatBaseOK.get_chunk {T : Type} {inst : storage.PageRecord T} {b : stora
     rw [hslice, List.getElem?_eq_getElem hidxLt]
   have hchunkEq : fl.chunks.val[val1.val] = fl.chunks.val[k - 1] := by congr 1
   have hwsub : (Std.Usize.wrapping_sub i fl.chunks.val[k - 1].start).val =
-      i.val - fl.chunks.val[k - 1].start.val := by
-    have hm : UScalar.size .Usize = Usize.max + 1 := by
-      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
-      have hpos : 0 < 2 ^ Usize.numBits := by positivity
-      omega
-    have hiMax : i.val ≤ Usize.max := by scalar_tac
-    have hstMax : fl.chunks.val[k - 1].start.val ≤ Usize.max := by scalar_tac
-    change (UScalar.wrapping_sub i fl.chunks.val[k - 1].start).val = _
-    rw [UScalar.wrapping_sub_val_eq,
-      show i.val + (UScalar.size .Usize - fl.chunks.val[k - 1].start.val) =
-        (i.val - fl.chunks.val[k - 1].start.val) + UScalar.size .Usize by omega,
-      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      i.val - fl.chunks.val[k - 1].start.val := usize_wrapping_sub_val hle
   refine ⟨fl.chunks.val[k - 1].values.val[i.val - fl.chunks.val[k - 1].start.val]'(by omega), ?_⟩
   unfold storage.Base.get storage.Base.get_packed
   dsimp only
