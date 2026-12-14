@@ -455,10 +455,11 @@ private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {
         obtain ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩ := admitted hf nm hnm
         exact ⟨text, h, d, hst, hcell, hspell, hdecl, hu, hp, hden⟩,
        fun e x hdep hcell => mono (caches.stringPackageSafe.2 e x hdep hcell)⟩
+    have natVis : NatLiteralVisibleOK out := caches.natLitVisible
     have fp' : FingerprintsValidFor out out.fingerprints :=
       ⟨caches.fingerprints.1, caches.fingerprints.2.1, caches.fingerprints.2.2.1,
         fun e h hit => exprFp_string_flag (caches.fingerprints.2.2.2 e h hit)⟩
-    reframe_rep caches with [hx, lit, spOK, fp']
+    reframe_rep caches with [hx, lit, spOK, natVis, fp']
   · reframe_rep jobs with [hx, fp]
 
 private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
@@ -672,7 +673,7 @@ end
 /-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
 well-formed packed arena (transports the original-operand no-free guard across query retries). -/
 theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b : Bool}
-    (hw₂ : ArenaWF s₂.packed) (hx : TermArenasExtend s₁ s₂)
+    (hx : TermArenasExtend s₁ s₂)
     (h : scope_backend.Storage.has_free_at s₁ e = .ok b) :
     scope_backend.Storage.has_free_at s₂ e = .ok b := by
   unfold scope_backend.Storage.has_free_at at h ⊢
@@ -682,7 +683,7 @@ theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b 
     hx.packed _ _ (arenaCell_of_index hpn)
   rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
-      from Layered.Terms.arena_index_of_cell hw₂ hcell, bind_ok]
+      from Layered.Terms.arena_index_of_cell hcell, bind_ok]
   exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
@@ -2249,7 +2250,7 @@ private theorem queryAgreementNoNative {P : Model.Pred} {W : Layered.Nbe.World} 
   change (if keepOfCone (Model.logical es) decodeName h = true then some (handleOcc h) else none) = some (handleOcc h)
   simp only [keep, ↓reduceIte]
 
-private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) (n : U32) (s : Str) :
+private theorem queryViewNameCell {en : nbe.Engine} (n : U32) (s : Str) :
     nbe.View.name (engineView en) n = .ok s ↔ arenaCell en.env.names n.val = some s := by
   unfold nbe.View.name env.Environment.impl.names
   simp only [engineView, bind_ok, lift, alloc.sync.Arc.deref]
@@ -2259,7 +2260,7 @@ private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) 
     cases Result.ok_injective h
     simpa only [cast_usize_val] using arenaCell_of_index read
   · intro h
-    have read := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+    have read := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
     change (do
       let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
         en.env.names (UScalar.cast .Usize n)
@@ -2267,7 +2268,7 @@ private theorem queryViewNameCell {en : nbe.Engine} (wf : ArenaWF en.env.names) 
     rw [read, bind_ok]
 
 private theorem queryNatFreeEq {en : nbe.Engine} {rows : U32 → Option env.Decl}
-    (table : EnvRows en.env rows) (wf : ArenaWF en.env.names) :
+    (table : EnvRows en.env rows) :
     natFreeWorld en.t en.env en.known = { engineWorld en with authorized := fun _ => False } := by
   have decl (n : U32) (d : env.Decl) : env.Environment.get en.env n = Result.ok (.Ok d) ↔
       nbe.View.decl (engineView en) n = Result.ok (some d) :=
@@ -2287,13 +2288,13 @@ private theorem queryNatFreeEq {en : nbe.Engine} {rows : U32 → Option env.Decl
     split <;> rename_i left <;> split <;> rename_i right
     · obtain ⟨sl, readl, opl⟩ := left.choose_spec
       obtain ⟨sr, readr, opr⟩ := right.choose_spec
-      have eq := Result.ok_injective (((queryViewNameCell wf n _).mpr readl).symm.trans readr)
+      have eq := Result.ok_injective (((queryViewNameCell n _).mpr readl).symm.trans readr)
       cases eq
       exact congrArg some (Option.some.inj (Result.ok_injective (opl.symm.trans opr)))
     · obtain ⟨s, read, spell⟩ := left.choose_spec
-      exact (right ⟨_, s, (queryViewNameCell wf n _).mpr read, spell⟩).elim
+      exact (right ⟨_, s, (queryViewNameCell n _).mpr read, spell⟩).elim
     · obtain ⟨s, read, spell⟩ := right.choose_spec
-      exact (left ⟨_, s, (queryViewNameCell wf n _).mp read, spell⟩).elim
+      exact (left ⟨_, s, (queryViewNameCell n _).mp read, spell⟩).elim
     · rfl
 
 private theorem queryExprDenotesLevels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
@@ -2604,7 +2605,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
   have keepSafe : ∀ n d, W.decl n = some d → d.Safe → keepOfCone C (queryDecodeName s) n = true :=
     fun _ _ h safe => keepOfCone_eq_true_iff.mpr (querySafeRowInCone rows envEq h safe)
   have noNative := queryAgreementNoNative hc pred (Model.rowRefsClosed_of_pred P pred inv.rows) keepSafe
-  rw [← queryNatFreeEq envOK.table envOK.namesWF] at noNative
+  rw [← queryNatFreeEq envOK.table] at noNative
   have agrees : WorldAgreesC world gen (fun _ => True) (withTerms N en.t) :=
     queryAgreeWithCells (L := L) (nodes := termCell en.t.scope) (src := arenaCell en.t.u.levels) noNative
       (fun e => (nodesOfWorld_u32 W e).symm)
@@ -2651,7 +2652,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
       rfl
     have readN : world.decl n = some (declInfo d) := by
       dsimp only [world]
-      rw [queryNatFreeEq envOK.table envOK.namesWF]
+      rw [queryNatFreeEq envOK.table]
       exact readW
     obtain ⟨coord, nd, ty, u, coordRead, rd, proj, typed, head, rest⟩ := agrees.declSound n _ occ readN res
     have eq : rc = coord := Option.some.inj (co.symm.trans coordRead)
@@ -2663,7 +2664,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
       rw [Layered.Check.maskWorld_false]
       have hEng := Layered.Check.worldSubClosed_engine envOK
       have hEq : world = { engineWorld en with authorized := fun _ => False } :=
-        queryNatFreeEq envOK.table envOK.namesWF
+        queryNatFreeEq envOK.table
       exact {
         node_eq := rfl
         srcLevel_eq := rfl
@@ -2714,7 +2715,6 @@ private theorem queryStringOfStr {bytes : Str} {text : String}
   simp only [StdModel.stringOfStr, ba, utf]
 
 private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label : String}
-    (wf : ArenaWF ev.name_keys)
     (denotes : NameKeyDenotes (arenaCell ev.name_keys) n (.str (.str .anonymous "Nat") label))
     :
     native.spelling ev n = .ok ("Nat." ++ label) := by
@@ -2726,9 +2726,9 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
       rename_i rootId natPart
       cases root with
       | root rootCell =>
-        have readOuter := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
-        have readInner := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
-        have readRoot := Terms.arena_index_of_cell wf (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
+        have readOuter := Terms.arena_index_of_cell (i := UScalar.cast .Usize n) (by rwa [cast_usize_val])
+        have readInner := Terms.arena_index_of_cell (i := UScalar.cast .Usize middle) (by rwa [cast_usize_val])
+        have readRoot := Terms.arena_index_of_cell (i := UScalar.cast .Usize rootId) (by rwa [cast_usize_val])
         have fp : alloc.string.String.Insts.CoreConvertFromShared0Str.from piece = .ok label :=
           queryStringOfStr bytes
         have fn : alloc.string.String.Insts.CoreConvertFromShared0Str.from natPart = .ok "Nat" :=
@@ -2952,7 +2952,7 @@ private theorem engineWorld_natOp_to_opOfSpelling {en : nbe.Engine} (keys : Name
       cases op <;> simp only [queryOpSuffix, bv] <;>
         rw [toStr_ascii (lit_fits _ (by decide)) (by simp)] <;> rfl
     have den := display_denotes keys.tables plain (by simp) nameAt bytes
-    exact ⟨_, querySpellingTwoStrings keys.tables.2.1 den, txt ▸ readOp⟩
+    exact ⟨_, querySpellingTwoStrings den, txt ▸ readOp⟩
   · cases read
 
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
@@ -3249,7 +3249,7 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
   have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
   have noFree : ∀ raw, RawTermDenotes L.nodes rawBody raw → ∀ i, ¬ FreeIn i raw := by
     obtain ⟨root, readRoot⟩ := store.terms.decodes e (queryOperandBound store grow.2.2.1 hdenE)
-    have guard := has_free_at_of_extends store.terms.store.packed grow.2.2.1 hnoFree
+    have guard := has_free_at_of_extends grow.2.2.1 hnoFree
     have zero := queryGuardNoFree store.terms guard readRoot
     intro raw readRaw i hi
     have r : CTermFrees (fun u => L.nodes u.val) rawBody i.val := cTermFrees_of_freeIn (fun _ => rfl) readRaw hi

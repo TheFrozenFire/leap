@@ -72,13 +72,13 @@ theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value 
 
 /-- `validate` accepts a row with a reserved name only when it is safe. -/
 theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
-    (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
   intro text hc ht
   obtain ⟨p, hp⟩ := reserved_shape_reserved ht
   refine validate_shape_safe (nm := text) ?_ hp hv
-  exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
+  exact Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
 /-! ### Mutual definition blocks -/
 
@@ -302,7 +302,7 @@ theorem call_of_map_err {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
 with an interned name, is checked closed and validated against the input's term store and environment,
 which the checks keep; the members are then inserted. -/
 theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
-    (hok : StoreOK t0.u.levels t0.scope) (hw : ArenaWF env0.names)
+    (hok : StoreOK t0.u.levels t0.scope)
     (decls : alloc.vec.Vec (env.Decl × U32)) (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen env0.names) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,
@@ -391,11 +391,10 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       have ht' := validate_definition_terms hk hv
       subst ht'
       have hsok : StoreOK self.t.u.levels self.t.scope := by rw [ht]; exact hok
-      have hw' : ArenaWF self.env.names := by rw [he]; exact hw
       have row : RowOK t0 env0 d := by
         refine ⟨ht ▸ check_closed_ok hsok hc1, fun val hints' hk' => ?_, fun _ _ _ _ _ _ _ _ hk' => ?_,
           fun _ _ _ _ _ _ _ _ _ hk' => ?_, fun _ _ _ hk' => ?_,
-          fun text hc' hr => validate_reserved_row hw' hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
+          fun text hc' hr => validate_reserved_row hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
         · rw [hk] at hk'
           cases hk'
           exact ht ▸ check_closed_ok hsok hc2
@@ -462,7 +461,7 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
     · simp only at h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact .inl rfl
-  obtain ⟨selfE, iter2, ⟨sp, rfl⟩, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok hE.namesWF decls names scope hdecl
+  obtain ⟨selfE, iter2, ⟨sp, rfl⟩, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok decls names scope hdecl
     inp iter s3 hs3 rfl rfl (fun q hq => by rw [hsr] at hq; exact hq) (fun q hq => .inl (by rw [hsr]; exact hq))
     inp' hres
   have hiv : iter2.val = decls.val := by

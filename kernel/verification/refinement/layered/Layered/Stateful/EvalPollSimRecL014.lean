@@ -1,15 +1,16 @@
 import Layered.Stateful.EvalPollSimRecMutualBase
 import Layered.Stateful.EvalPollSimL014
 import Layered.Stateful.EvalPollSimSolver
+import LeapRefinement.Host.Twin.Reads.L014_0
+import LeapRefinement.Host.ReadsCores
 import Lean
 
 /-!
-# `L014_0` Unconditional `TEUCFrame` + `HasRecMode` Specification & Solver (`EvalPollSimRecL014`)
+# Evaluator frames on returning runs
 
-Proves `TEUCFrame` (preserving `t`, `env`, `context`, and `s.u` WF) AND `HasRecMode strict`
-(preserving `RecordedModeOK` at `strict = true`, and `native = .Recorded ∧ wanted = none`
-at `strict = false` inside probes) across all 147 members of `L014_0` on **any** legal cursor `q`
-(both false-poll and true-poll cancelled runs).
+The 147 members of `L014_0` preserve the `TEUCFrame` on any legal cursor. The recorded
+specialization also tracks `HasRecMode` at the caller's strictness, which a recursive probe
+can weaken. Both inductions use the same traversal of the generated bodies.
 -/
 
 set_option autoImplicit false
@@ -228,6 +229,15 @@ def L014RecSpec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environ
     ∀ strict, L014InRec strict i x →
       L014OutTEUC t₀ env₀ ctx₀ i w ∧ L014OutRec strict i w)
 
+/-- The `TEUCFrame` specification of the 147 members of `L014_0` in every native mode: `L014RecSpec` without the
+recorded-mode clauses. The run consumes a prefix of its cursor, and on a legal cursor a member entered with the
+`TEUCFrame` input facts returns with the `TEUCFrame` output facts. -/
+def _root_.Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment) (ctx₀ : synthetic.Context)
+    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
+  (∃ used, q = used ++ rest) ∧
+  (AllReplies (LegalReply pureClosures own) q →
+    L014InTEUC t₀ env₀ ctx₀ i x → L014OutTEUC t₀ env₀ ctx₀ i w)
+
 /-! ### 3. `MBody` unconditional `TEUCFrame` + `HasRecMode` combinators -/
 
 section RecComb
@@ -236,23 +246,22 @@ variable {I : Type} {InF OutF : I → Type}
   {cc : ∀ i, InF i → Core pureSignature (OutF i)}
   {own : Option InputId} {t₀ : term.Terms} {env₀ : env.Environment} {ctx₀ : synthetic.Context}
 
-theorem mbody_rec_bind {α β : Type} [TEUCFrame α] [RecOutStrict α]
+theorem mbody_frame_bind {α β : Type}
     {b : MBody pureSignature I InF OutF α} {k : α → MBody pureSignature I InF OutF β}
-    {q rest : Cursor pureSignature} {w : β} {P : Prop} {strict : Bool}
+    {q rest : Cursor pureSignature} {w : β} {P : Prop} (frame : α → Prop)
     (hpre : ∀ i x q w mid, cc i x q = Result.ok (w, mid) → ∃ u, q = u ++ mid)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (run : (b.bind k).evalWith cc (b.bind k).entry q = Result.ok (w, rest))
     (hb : ∀ a mid, b.evalWith cc b.entry q = Result.ok (a, mid) →
-      TEUCFrame.holds t₀ env₀ ctx₀ a ∧ RecOutStrict.holds strict a)
+      frame a)
     (hk : ∀ a mid, b.evalWith cc b.entry q = Result.ok (a, mid) →
       AllReplies (LegalReply pureClosures own) mid →
-      TEUCFrame.holds t₀ env₀ ctx₀ a → RecOutStrict.holds strict a →
+      frame a →
       (k a).evalWith cc (k a).entry mid = Result.ok (w, rest) → P) : P := by
   obtain ⟨a, mid, hrun1, hrun2⟩ := MBody.evalWith_bind_ok run
   obtain ⟨u₁, hu₁⟩ := member_prefix hpre _ _ hrun1
   have hleg_mid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu₁ ▸ hleg)
-  obtain ⟨ht, hr⟩ := hb a mid hrun1
-  exact hk a mid hrun1 hleg_mid ht hr hrun2
+  exact hk a mid hrun1 hleg_mid (hb a mid hrun1) hrun2
 
 theorem mbody_rec_bind_lift {α β : Type} [TEUCFrame α] [RecOutStrict α]
     {m : Result α} {k : α → MBody pureSignature I InF OutF β}
@@ -440,6 +449,43 @@ theorem rec_strict_uncurry {α β γ : Type} [RecOutStrict γ] {strict : Bool}
   rw [uncurry_pair_eq] at h; exact hk h
 
 end RecComb
+
+private theorem allFalsePolls_of_reads_no_poll {α : Type} {b : Body pureSignature α}
+    {q rest : Cursor pureSignature} {out : α}
+    (run : b.eval b.entry q = Result.ok (out, rest))
+    (reads : b.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll)) :
+    ∀ used, q = used ++ rest → AllFalsePolls used := by
+  intro used cut
+  obtain ⟨pre, split, noPoll⟩ := reads.eval_consumed run
+  have eq : pre = used := List.append_cancel_right (split.symm.trans cut)
+  subst pre
+  apply (allFalsePolls_iff_not_hasTruePoll _).mpr
+  rintro ⟨_, _, _, found⟩
+  exact noPoll _ found rfl
+
+private theorem heartbeat_teuc {t₀ : term.Terms} {env₀ : env.Environment} {ctx₀ : synthetic.Context}
+    {en : nbe.Engine} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
+    {q rest : Cursor pureSignature}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
+    (run : (Twin.Body.Kernel.nbe.Engine.heartbeat en).eval
+      (Twin.Body.Kernel.nbe.Engine.heartbeat en).entry q = Result.ok (r, rest)) :
+    TEUCFrame.holds t₀ env₀ ctx₀ r := by
+  obtain ⟨_, _⟩ := r
+  obtain ⟨ht, hv, hc, hs, _⟩ := heartbeat_rec_uncond run
+  exact ⟨trivial, ht.trans he.1, hv.trans he.2.1, hc.trans he.2.2.1,
+    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩
+
+private theorem charge_probe_teuc {t₀ : term.Terms} {env₀ : env.Environment} {ctx₀ : synthetic.Context}
+    {en : nbe.Engine} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
+    {q rest : Cursor pureSignature}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
+    (run : (Twin.Body.Kernel.nbe.Engine.charge_probe en).eval
+      (Twin.Body.Kernel.nbe.Engine.charge_probe en).entry q = Result.ok (r, rest)) :
+    TEUCFrame.holds t₀ env₀ ctx₀ r := by
+  obtain ⟨_, _⟩ := r
+  obtain ⟨ht, hv, hc, hs, _⟩ := charge_probe_run_frame run
+  exact ⟨trivial, ht.trans he.1, hv.trans he.2.1, hc.trans he.2.2.1,
+    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩
 
 /-! ### 4. `proveRecStrict`, `solveLiftRecStrict`, `solveMBodyRec`, `derive_l014_rec` -/
 
@@ -981,7 +1027,7 @@ meta structure RecCtx where
   t₀ : Expr
   env₀ : Expr
   ctx₀ : Expr
-  strict : Expr
+  strict : Option Expr
   hst : Expr
   hpre : Expr
   hcc : Expr
@@ -997,6 +1043,22 @@ private meta partial def solveLiftTEUCRec (fuel : Nat) (t₀ env₀ ctx₀ : Exp
   let hTy ← instantiateMVars (← h.getType)
   let some (_, lhs0, _) := hTy.eq? | return ← solveTEUC 120 t₀ env₀ ctx₀ none h goal
   let lhs ← dsimpClean lhs0.cleanupAnnotations.headBeta
+  -- A closure adapter's postcondition projects the third writeback, so transport
+  -- along the equality of the whole result before projecting that engine.
+  let rhs := (hTy.getArg! 2).cleanupAnnotations.headBeta
+  if lhs.isAppOf ``Result.ok && rhs.isAppOf ``Result.ok then
+    let actual := lhs.appArg!.consumeMData
+    let output := rhs.appArg!.consumeMData
+    if output.isFVar then
+      let pred ← withLocalDeclD `out (← inferType actual) fun out =>
+        mkLambdaFVars #[out] (gTy.replaceFVar output out)
+      let closedTarget ← dsimpClean (mkApp pred actual).headBeta
+      if let some proof ← proveTEUC closedTarget then
+        let eq ← mkAppM ``Result.ok_injective #[mkFVar h]
+        let result ← mkAppOptM ``Eq.ndrec #[none, some actual, some pred, some proof, some output, some eq]
+        goal.assign result
+        return
+
   if lhs.isLet then
     let lhs' := lhs.letBody!.instantiate1 lhs.letValue!
     let (h', goal) ← changeHyp goal h (← mkEq lhs' (hTy.getArg! 2))
@@ -1105,16 +1167,20 @@ private meta def closeLiftGoal (ctx : RecCtx) (h : FVarId) (goal : MVarId) : Ela
           else pure (h, goal)
         else pure (h, goal)
       else pure (h, goal)
-    let [gT, gR] ← goal.apply (mkConst ``And.intro)
-      | throwError "closeLiftGoal: expected And goal, got {← goal.getType}"
-    -- Unfold L014OutTEUC / L014OutRec cleanly without unfolding `TEUCFrame.holds` on products
+    let (gT, recGoal) ← match ctx.strict with
+      | none => pure (goal, none)
+      | some strict =>
+        let [gT, gR] ← goal.apply (mkConst ``And.intro)
+          | throwError "closeLiftGoal: expected And goal, got {← goal.getType}"
+        pure (gT, some (strict, gR))
     let gT ← gT.withContext do
       let ty ← instantiateMVars (← gT.getType)
       if ty.isAppOf ``L014OutTEUC then
-        let ty' ← reduceFin147Table ty
-        gT.change ty'
-      else pure gT
+        gT.change (← reduceFin147Table ty)
+      else
+        pure gT
     solveLiftTEUCRec 80 ctx.t₀ ctx.env₀ ctx.ctx₀ h gT
+    let some (strict, gR) := recGoal | return
     let gR ← gR.withContext do
       let ty ← instantiateMVars (← gR.getType)
       if ty.isAppOf ``L014OutRec then
@@ -1128,7 +1194,7 @@ private meta def closeLiftGoal (ctx : RecCtx) (h : FVarId) (goal : MVarId) : Ela
         gR.assign p
         return
       if ty.isAppOf ``RecOutStrict.holds then
-        solveLiftRecStrict 250 ctx.strict h gR
+        solveLiftRecStrict 250 strict h gR
       else
         -- `ProbeSpinesLoopOutRec` after `mbody_rec_lift`: `h` is `ok v = ok w` (or `bind`/`ite`)
         let hTy ← instantiateMVars (← h.getType)
@@ -1149,40 +1215,40 @@ private meta def closeLiftGoal (ctx : RecCtx) (h : FVarId) (goal : MVarId) : Ela
         else
           throwError "closeLiftGoal: unexpected non-ok on {ty}\n  lhs: {lhs}"
 
-/-- Core recursive solver for `L014RecSpec`: walks `MBody` trees automatically, handling
-`ite`/`dite`, `match`, `guarded`/`under`, `MBody.lift`, `MBody.ofBody` (via `ext_rec`),
-`MBody.call` (trying `ctx.strict` first, then falling back to `strict = false` for probes!),
-and contradiction elimination for `self.native == OnDemand` when `self.native = .Recorded`! -/
+/-- Walk the returning `MBody` run, applying the call hypothesis on the legal cursor
+at each recursive call. In recorded mode a call inside a probe can use the weakened
+hypothesis at `strict = false`. -/
 meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
     (hrun hleg : FVarId) (goal : MVarId) : Elab.Term.TermElabM Unit := goal.withContext do
   if fuel == 0 then
     throwError "solveMBodyRec: out of fuel\n  run: {← hrun.getType}\n  goal: {← goal.getType}"
   let fuel := fuel - 1
 
-  -- Quick contradiction check: if local context has `hc : b = true` and `heq : Native.eq nv OnDemand = ok b`
-  -- with `nv = .Recorded`, close immediately!
-  let lctx ← getLCtx
-  for ld in lctx do
-    if ld.isImplementationDetail then continue
-    let ty ← instantiateMVars ld.type
-    if let some (_, lhs, rhs) := ty.eq? then
-      if lhs.isAppOf ``nbe.Native.Insts.CoreCmpPartialEqNative.eq && rhs.isAppOf ``Result.ok then
-        let nv := lhs.getArg! 0
-        let rhsArg := lhs.getArg! 1
-        let bVar := rhs.appArg!
-        if rhsArg.isConstOf ``nbe.Native.OnDemand then
-          if let some pNv ← proveRecStrict (← mkEq nv (mkConst ``nbe.Native.Recorded)) then
-            let hbFalse ← mkAppM ``native_eq_onDemand_false_of_recorded #[pNv, ld.toExpr]
-            -- Check if `bVar = true` is in context
-            for ld2 in lctx do
-              if ld2.isImplementationDetail then continue
-              let ty2 ← instantiateMVars ld2.type
-              if let some (_, l2, r2) := ty2.eq? then
-                if (← withReducible (isDefEq l2 bVar)) && r2.isConstOf ``Bool.true then
-                  let fEq ← mkEqTrans (← mkEqSymm ld2.toExpr) hbFalse
-                  let prf ← mkAppOptM ``Bool.noConfusion #[some (← goal.getType), some (mkConst ``Bool.true), some (mkConst ``Bool.false), some fEq]
-                  goal.assign prf
-                  return
+  if ctx.strict.isSome then
+    -- Quick contradiction check: if local context has `hc : b = true` and `heq : Native.eq nv OnDemand = ok b`
+    -- with `nv = .Recorded`, close immediately!
+    let lctx ← getLCtx
+    for ld in lctx do
+      if ld.isImplementationDetail then continue
+      let ty ← instantiateMVars ld.type
+      if let some (_, lhs, rhs) := ty.eq? then
+        if lhs.isAppOf ``nbe.Native.Insts.CoreCmpPartialEqNative.eq && rhs.isAppOf ``Result.ok then
+          let nv := lhs.getArg! 0
+          let rhsArg := lhs.getArg! 1
+          let bVar := rhs.appArg!
+          if rhsArg.isConstOf ``nbe.Native.OnDemand then
+            if let some pNv ← proveRecStrict (← mkEq nv (mkConst ``nbe.Native.Recorded)) then
+              let hbFalse ← mkAppM ``native_eq_onDemand_false_of_recorded #[pNv, ld.toExpr]
+              -- Check if `bVar = true` is in context
+              for ld2 in lctx do
+                if ld2.isImplementationDetail then continue
+                let ty2 ← instantiateMVars ld2.type
+                if let some (_, l2, r2) := ty2.eq? then
+                  if (← withReducible (isDefEq l2 bVar)) && r2.isConstOf ``Bool.true then
+                    let fEq ← mkEqTrans (← mkEqSymm ld2.toExpr) hbFalse
+                    let prf ← mkAppOptM ``Bool.noConfusion #[some (← goal.getType), some (mkConst ``Bool.true), some (mkConst ``Bool.false), some fEq]
+                    goal.assign prf
+                    return
 
   let m ← extractMBodyFromRun hrun
   let m := m.cleanupAnnotations.headBeta
@@ -1238,8 +1304,32 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
   if m.isAppOf ``MBody.call then
     let args := m.getAppArgs
     let j := args[args.size - 2]!
+    let some strict := ctx.strict | do
+      let call ← mkAppM ``MBody.evalWith_call_ok #[mkFVar hrun]
+      let some (_, lhs, rhs) := (← inferType call).eq?
+        | throwError "expected recursive call equation"
+      let x := lhs.getAppArgs[1]!
+      let q := lhs.getAppArgs[2]!
+      let out ← mkAppM ``Prod.fst #[rhs.appArg!]
+      let rest ← mkAppM ``Prod.snd #[rhs.appArg!]
+      let ih := mkAppN ctx.hcc #[j, x, q, out, rest, call]
+      let input := mkAppN (mkConst ``L014InTEUC) #[ctx.t₀, ctx.env₀, ctx.ctx₀, j, x]
+      let some frame ← proveTEUC (← reduceFin147Table input)
+        | throwError "recursive call needs a TEUC frame: {input}"
+      let post := mkApp2 (mkProj ``And 1 ih) (mkFVar hleg) frame
+      if ← isDefEq (← inferType post) (← goal.getType) then
+        goal.assign post
+      else
+        let postType ← reduceFin147Table (← inferType post)
+        let (_, sub) ← goal.assert `callFrame postType post >>= fun g => g.intro1P
+        sub.withContext do
+          let ty ← instantiateMVars (← sub.getType)
+          let some p ← proveTEUC (← reduceFin147Table ty)
+            | throwError "recursive call cannot supply TEUC frame: {ty}"
+          sub.assign p
+      return
     let [gT, gR, gK] ← applyWithHyps goal ``mbody_rec_call_gen
-        #[ctx.hcc, mkFVar hleg, mkFVar hrun, ctx.strict]
+        #[ctx.hcc, mkFVar hleg, mkFVar hrun, strict]
       | throwError "solveMBodyRec: mbody_rec_call_gen failed"
     gT.withContext do
       let ty ← whnf (← instantiateMVars (← gT.getType))
@@ -1285,10 +1375,10 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
         let (hrun2, sub) ← sub.intro1P
         return ← solveMBodyRec fuel ctx hrun2 hleg sub
       let aTy ← instantiateMVars ((← whnfR (← inferType m0)).appArg!)
-      if !(mentionsAnyTEUCTy aTy) && !(mentionsRecTy aTy) then
+      if !(mentionsAnyTEUCTy aTy) && (!ctx.strict.isSome || !(mentionsRecTy aTy)) then
         -- Only split `ite` on `Option U32` (specifically `let o2 ← if probed then ok (some PROBE_BUDGET) else ok e.probe`!)
         let isOptU32 := aTy.isAppOfArity ``Option 1 && (aTy.getArg! 0).isConstOf ``U32
-        if isOptU32 && m0b.isAppOfArity ``ite 5 then
+        if ctx.strict.isSome && isOptU32 && m0b.isAppOfArity ``ite 5 then
           let [subT, subE] ← applyWithHyps goal ``mbody_rec_bind_lift_ite #[mkFVar hrun]
             | throwError "solveMBodyRec: mbody_rec_bind_lift_ite failed"
           for sub in [subT, subE] do
@@ -1304,25 +1394,26 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
         -- Split Prod-typed `aFV` if it's a `core.mem.take` result or nested pair
         let (hrun2, sub) ← splitProdAndClean aFV hrun2 sub
         return ← solveMBodyRec fuel ctx hrun2 hleg sub
-      let [subM, subK] ← applyWithHyps goal ``mbody_rec_bind_lift
-          #[mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, ctx.strict]
-        | throwError "solveMBodyRec: mbody_rec_bind_lift failed"
-      let (_, subM) ← subM.intro1P
-      let (ha, subM) ← subM.intro1P
-      closeLiftGoal ctx ha subM
-      let (aFV, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (hrun2, subK) ← subK.intro1P
-      let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-      return ← solveMBodyRec fuel ctx hrun2 hleg subK
+      if let some strict := ctx.strict then
+        let [subM, subK] ← applyWithHyps goal ``mbody_rec_bind_lift
+            #[mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
+          | throwError "solveMBodyRec: mbody_rec_bind_lift failed"
+        let (_, subM) ← subM.intro1P
+        let (ha, subM) ← subM.intro1P
+        closeLiftGoal ctx ha subM
+        let (aFV, subK) ← subK.intro1P
+        let (_, subK) ← subK.intro1P
+        let (_, subK) ← subK.intro1P
+        let (_, subK) ← subK.intro1P
+        let (hrun2, subK) ← subK.intro1P
+        let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
+        return ← solveMBodyRec fuel ctx hrun2 hleg subK
 
     -- 4b. `MBody.bind (MBody.ofBody b0) k`
-    if b.isAppOf ``MBody.ofBody then
+    if let some strict := ctx.strict.filter (fun _ => b.isAppOf ``MBody.ofBody) then
       let bodyApp := b.getAppArgs.back!
       let [subB, subK] ← applyWithHyps goal ``mbody_rec_bind_ofBody
-          #[mkFVar hleg, mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, ctx.strict]
+          #[mkFVar hleg, mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
         | throwError "solveMBodyRec: mbody_rec_bind_ofBody failed"
       let (_, subB) ← subB.intro1P
       let (_, subB) ← subB.intro1P
@@ -1339,14 +1430,14 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
       return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
 
     -- 4c. `MBody.bind (MBody.call j y) k`
-    if b.isAppOf ``MBody.call then
+    if let some strict := ctx.strict.filter (fun _ => b.isAppOf ``MBody.call) then
       -- First try ONLY the call preconditions at `ctx.strict`; if `L014InRec ctx.strict j y` fails
       -- (e.g., probe call!), fall back to `strict = false` BEFORE running the continuation!
       let callRes ← do
         let saved ← saveState
         try
           let [gT, gR, subK] ← applyWithHyps goal ``mbody_rec_bind_call
-              #[ctx.hcc, mkFVar hleg, mkFVar hrun, ctx.strict]
+              #[ctx.hcc, mkFVar hleg, mkFVar hrun, strict]
             | throwError "mbody_rec_bind_call"
           gT.withContext do
             let ty ← whnf (← instantiateMVars (← gT.getType))
@@ -1393,9 +1484,34 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
       return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
 
     -- 4d. General nested `MBody.bind b k`
-    let [subB, subK] ← applyWithHyps goal ``mbody_rec_bind
-        #[ctx.hpre, mkFVar hleg, mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, ctx.strict]
-      | throwError "solveMBodyRec: mbody_rec_bind failed"
+    let aTy := (← whnfR (← inferType b)).getAppArgs.back!
+    let frame ← withLocalDeclD `a aTy fun a => do
+      let teuc ←
+        if b.isAppOf ``MBody.call && ctx.strict.isNone then
+          let args := b.getAppArgs
+          pure <| mkAppN (mkConst ``L014OutTEUC) #[ctx.t₀, ctx.env₀, ctx.ctx₀, args[args.size - 2]!, a]
+        else
+          mkAppM ``TEUCFrame.holds #[ctx.t₀, ctx.env₀, ctx.ctx₀, a]
+      let result ← match ctx.strict with
+        | none => pure teuc
+        | some strict =>
+          mkAppM ``And #[teuc, ← mkAppM ``RecOutStrict.holds #[strict, a]]
+      mkLambdaFVars #[a] result
+    let bindFrame := mkConst ``mbody_frame_bind
+    let (args, infos, result) ← forallMetaTelescope (← inferType bindFrame)
+    let #[frameArg, prefixArg, legalArg, runArg, bodyArg, nextArg] :=
+      (args.zip infos).filterMap fun (arg, info) => if info.isExplicit then some arg else none
+      | throwError "mbody_frame_bind has unexpected parameters"
+    unless ← isDefEq result (← goal.getType) do
+      throwError "mbody_frame_bind has an incompatible continuation"
+    for (arg, value) in #[(runArg, mkFVar hrun), (frameArg, frame), (prefixArg, ctx.hpre),
+        (legalArg, mkFVar hleg)] do
+      unless ← isDefEq (← inferType arg) (← inferType value) do
+        throwError "mbody_frame_bind argument mismatch: {← inferType value}"
+      arg.mvarId!.assign value
+    goal.assign (mkAppN bindFrame args)
+    let subB := bodyArg.mvarId!
+    let subK := nextArg.mvarId!
     let (_, subB) ← subB.intro1P
     let (_, subB) ← subB.intro1P
     let (hrunB, subB) ← subB.intro1P
@@ -1404,9 +1520,14 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
     let (_, subK) ← subK.intro1P
     let (_, subK) ← subK.intro1P
     let (hleg2, subK) ← subK.intro1P
-    let (_, subK) ← subK.intro1P
-    let (_, subK) ← subK.intro1P
+    let (frameFV, subK) ← subK.intro1P
     let (hrun2, subK) ← subK.intro1P
+    let subK ← subK.withContext do
+      let frameTy := (← instantiateMVars (← frameFV.getType)).headBeta
+      if frameTy.isAppOf ``L014OutTEUC then
+        (·.2) <$> changeHyp subK frameFV (← reduceFin147Table frameTy)
+      else
+        pure subK
     let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
     return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
 
@@ -1493,19 +1614,44 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
 
   throwError "solveMBodyRec: stuck on\n  m: {m}\n  goal: {← goal.getType}"
 where
-  closeOfBodyRec (ctx : RecCtx) (bodyApp : Expr) (hb hleg : FVarId) (sub : MVarId) : MetaM Unit :=
+  closeOfBodyRec (ctx : RecCtx) (bodyApp : Expr) (hb hleg : FVarId) (sub : MVarId) : TermElabM Unit :=
     sub.withContext do
+      let gTy ← instantiateMVars (← sub.getType)
+      let gTy ← if gTy.isAppOf ``L014OutTEUC then reduceFin147Table gTy else pure gTy
+      let neutral := ctx.strict.isNone
+      if neutral then
+        if let some proof ← proveTEUC gTy then
+          sub.assign proof
+          return
       let some bodyFn := bodyApp.getAppFn.constName?
         | throwError "closeOfBodyRec: not a const app: {bodyApp}"
-      let lemName := extRecThmName bodyFn
-      unless (← getEnv).contains lemName do
-        throwError "closeOfBodyRec: missing ext_rec lemma {lemName}"
-      let lem ← mkConstWithFreshMVarLevels lemName
-      let (mvars, _, concl) ← forallMetaTelescope (← inferType lem)
-      let gTy ← instantiateMVars (← sub.getType)
-      -- Unify `concl` with `gTy` first, then match `hb` FIRST so all data mvars unify immediately!
-      let _ ← isDefEq concl gTy
-      let hyps : Array Expr := #[mkFVar hb, ctx.hst, ctx.strict, mkFVar hleg]
+      let recName := extRecThmName bodyFn
+      let recTy := (← getEnv).find? recName |>.map (·.type)
+      let needsMode := recTy.any fun ty => ty.foldConsts false fun c found => found || c == ``HasRecMode
+      let (lemmaName, project, useSim) :=
+        if !neutral then (recName, false, false)
+        else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.heartbeat then (``heartbeat_teuc, false, false)
+        else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.charge_probe then (``charge_probe_teuc, false, false)
+        else if needsMode then (extSimThmName bodyFn, true, true)
+        else (recName, true, false)
+      let callee ← mkConstWithFreshMVarLevels lemmaName
+      let (mvars, _, conclusion) ← forallMetaTelescope (← inferType callee)
+      let target := if !project then conclusion
+        else conclusion.getArg! (if useSim then 1 else 0)
+      unless ← isDefEq target gTy do
+        throwError "closeOfBodyRec {lemmaName}: conclusion mismatch\n  conclusion: {target}\n  goal: {gTy}"
+      -- Match the run before matching the premises about its arguments.
+      let mut hyps : Array Expr := #[mkFVar hb, ctx.hst, mkFVar hleg]
+      if useSim then
+        let some engine ← bodyApp.getAppArgs.findM? fun a => do
+            return (← whnfR (← inferType a)).isConstOf ``nbe.Engine
+          | throwError "closeOfBodyRec {lemmaName}: no engine argument"
+        let token ← mkAppM ``limits.Budget.cancel #[← mkAppM ``nbe.Engine.budget #[engine]]
+        hyps := hyps.push token
+      else if let some strict := ctx.strict then
+        hyps := hyps.push strict
+      else if project then
+        hyps := hyps.push (mkConst ``Bool.false)
       for h in hyps do
         let hTy ← instantiateMVars (← inferType h)
         for mv in mvars do
@@ -1520,18 +1666,27 @@ where
         if mv.isMVar then
           let mTy ← instantiateMVars (← inferType mv)
           if ← isProp mTy then
-            if let some p ← proveTEUC (← whnf mTy) then
-              mv.mvarId!.assign p
-            else if let some p ← proveRecStrict mTy then
-              mv.mvarId!.assign p
-      let prf ← instantiateMVars (mkAppN lem mvars)
-      if ← hasAssignableMVar prf then
-        throwError "closeOfBodyRec {lemName}: unassigned mvars in {prf}"
-      sub.assign prf
+            if let some proof ← proveTEUC (← whnf mTy) then
+              mv.mvarId!.assign proof
+            else if !neutral then
+              if let some proof ← proveRecStrict mTy then
+                mv.mvarId!.assign proof
+            else if useSim && mTy.foldConsts false (fun c found => found || c == ``AllFalsePolls) then
+              let excludesPoll ← Term.elabTerm (← `(fun site : PureSite => site ≠ .cancelPoll)) none
+              let readType ← mkAppOptM ``Body.ReadsWithin
+                #[some (mkConst ``pureSignature), none, some excludesPoll, some bodyApp]
+              let read ← mkFreshExprMVar readType
+              let [] ← Tactic.run read.mvarId! do evalTactic (← `(tactic| reads_within))
+                | throwError "closeOfBodyRec {lemmaName}: read bound proof did not finish"
+              let allFalse ← mkAppM ``allFalsePolls_of_reads_no_poll #[mkFVar hb, ← instantiateMVars read]
+              mv.mvarId!.assign allFalse
+      let proof ← instantiateMVars (mkAppN callee mvars)
+      if ← hasAssignableMVar proof then
+        throwError "closeOfBodyRec {lemmaName}: unassigned mvars in {proof}"
+      sub.assign (if project then mkProj ``And (if useSim then 1 else 0) proof else proof)
 
-/-- Command `derive_l014_rec <k>` derives `rec_<k>` proving `L014RecSpec` for member `k`. -/
-elab "derive_l014_rec " kLit:num : command => liftTermElabM do
-  let k := kLit.getNat
+private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit := do
+  let specName := if recorded then ``L014RecSpec else ``Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec
   let pairs ← l014MemberNames
   let (memName, _) := pairs[k]!
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
@@ -1554,7 +1709,7 @@ elab "derive_l014_rec " kLit:num : command => liftTermElabM do
         withLocalDeclD `w (mkApp (mkConst ``Out) j) fun w =>
         withLocalDeclD `rest (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun rest => do
           let eqTy ← mkEq (mkApp3 cc j y q) (← mkAppM ``Result.ok #[← mkAppM ``Prod.mk #[w, rest]])
-          let specTy := mkAppN (mkConst ``L014RecSpec) #[own, t₀, env₀, ctx₀, j, y, q, w, rest]
+          let specTy := mkAppN (mkConst specName) #[own, t₀, env₀, ctx₀, j, y, q, w, rest]
           mkForallFVars #[j, y, q, w, rest] (← mkArrow eqTy specTy)
       withLocalDeclD `hcc hccTy fun hcc =>
       withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
@@ -1567,7 +1722,7 @@ elab "derive_l014_rec " kLit:num : command => liftTermElabM do
         let pairWR ← mkAppM ``Prod.mk #[w, rest]
         let okPairWR ← mkAppM ``Result.ok #[pairWR]
         let runTy ← mkEq evalExpr okPairWR
-        let concl := mkAppN (mkConst ``L014RecSpec) #[own, t₀, env₀, ctx₀, kFin, x, q, w, rest]
+        let concl := mkAppN (mkConst specName) #[own, t₀, env₀, ctx₀, kFin, x, q, w, rest]
         mkForallFVars #[own, t₀, env₀, ctx₀, hst, cc, hcc, x, q, w, rest] (← mkArrow runTy concl)
 
   let mvar ← mkFreshExprMVar thmTy
@@ -1601,8 +1756,13 @@ elab "derive_l014_rec " kLit:num : command => liftTermElabM do
 
   let (hlegFV, gMain) ← gMain.intro1P
   let (hteucFV, gMain) ← gMain.intro1P
-  let (strictFV, gMain) ← gMain.intro1P
-  let (hrecFV, gMain) ← gMain.intro1P
+  let (mode, gMain) ←
+    if recorded then
+      let (strictFV, gMain) ← gMain.intro1P
+      let (hrecFV, gMain) ← gMain.intro1P
+      pure (some (strictFV, hrecFV), gMain)
+    else
+      pure (none, gMain)
   gMain.withContext do
     let hpre ←
       withLocalDeclD `j fin147 fun j =>
@@ -1623,20 +1783,32 @@ elab "derive_l014_rec " kLit:num : command => liftTermElabM do
     let (hrun1, gMain) ← replaceMBodyInRun gMain hrunFV m2
     let teucTy ← whnf (← instantiateMVars (← hteucFV.getType))
     let (_, gMain) ← changeHyp gMain hteucFV teucTy
-    let recTy ← unfoldRecStrict (← instantiateMVars (← hrecFV.getType))
-    let (_, gMain) ← changeHyp gMain hrecFV recTy
-    let ctx : RecCtx := { t₀, env₀, ctx₀, strict := mkFVar strictFV, hst, hpre, hcc }
+    let gMain ← match mode with
+      | none => pure gMain
+      | some (_, hrecFV) =>
+        let recTy ← unfoldRecStrict (← instantiateMVars (← hrecFV.getType))
+        (·.2) <$> changeHyp gMain hrecFV recTy
+    let ctx : RecCtx := { t₀, env₀, ctx₀, strict := mode.map (mkFVar ∘ Prod.fst), hst, hpre, hcc }
     solveMBodyRec 400 ctx hrun1 hlegFV gMain
 
   let proof ← instantiateMVars mvar
   if ← hasAssignableMVar proof then
     throwError "derive_l014_rec {k}: proof has unassigned mvars"
   addDecl (.thmDecl {
-    «name» := l014RecThmName k
+    «name» := if recorded then l014RecThmName k
+      else `Layered.Stateful.EvalPollSim.ArbL014 ++ Name.mkSimple s!"teuc_{k}"
     levelParams := []
     type := thmTy
     value := proof
   })
+
+/-- Derive the frame and mode induction step for the selected recorded member. -/
+elab "derive_l014_rec " kLit:num : command => liftTermElabM do
+  deriveL014Frame kLit.getNat true
+
+/-- Derive the frame induction step for the selected member on any legal cursor. -/
+elab "derive_l014_teuc " kLit:num : command => liftTermElabM do
+  deriveL014Frame kLit.getNat false
 
 /-! ### 5. Direct proofs for the 4 `conv_{lambdas,pis}` members (`64`, `65`, `93`, `94`) -/
 

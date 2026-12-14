@@ -54,10 +54,10 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
         all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::is_whnf` accepts a Π node. -/
-theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
+theorem is_whnf_pi {ck : check.Checker} {e a b : U32}
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = Result.ok true := by
   obtain ⟨p, hp⟩ := termCell_packed hc
-  have hidx := arena_index_of_cell hw.packed (i := UScalar.cast .Usize e) (by rwa [cast_usize_val])
+  have hidx := arena_index_of_cell (i := UScalar.cast .Usize e) (by rwa [cast_usize_val])
   change verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
     scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord ck.en.t.scope.packed
     (UScalar.cast .Usize e) = Result.ok p at hidx
@@ -73,10 +73,10 @@ theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.
   simp only [check.Checker.is_whnf, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, hview]
 
 /-- `Checker::whnf` keeps a Π node: `Checker::reduce` returns a term `is_whnf` accepts unchanged. -/
-theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStoreWF ck.en.t.scope)
+theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32}
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b))
     (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) : w = e := by
-  simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hw hc, bind_ok, ↓reduceIte] at h
+  simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hc, bind_ok, ↓reduceIte] at h
   obtain ⟨⟨r1, ck2⟩, -, h⟩ := bind_eq_ok h
   cases r1 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -87,14 +87,14 @@ theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStore
 
 /-- `Checker::pi` keeps a Π node. -/
 theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
-    (hw : TermStoreWF ck.en.t.scope) (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
+    (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
     (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) : w = e := by
   unfold check.Checker.pi at h
   obtain ⟨⟨r, ck1⟩, hwh, h⟩ := bind_eq_ok h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val =>
-    rw [← checker_whnf_pi hw hc hwh]
+    rw [← checker_whnf_pi hc hwh]
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     peel h as ⟨n, hn⟩
     cases n with
@@ -223,7 +223,7 @@ theorem binder_locals_loop_ok :
       obtain ⟨G1, hq1, hck, hcell, hwc, hsc1⟩ := checker_pi_ok hF hinv ho hty hpi
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty binder :=
         PiStep.of_cert (ho.cell hty) hwc
-          fun _ _ hc => checker_pi_literal ho.store.terms.store hc hpi
+          fun _ _ hc => checker_pi_literal hc hpi
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (termCell_some_lt hq1.outer.store.terms.store.packed hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, h⟩ := bind_eq_ok h
@@ -440,7 +440,7 @@ theorem instantiate_pis_loop_ok :
       have hq12 := hq1.trans hq2
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty binder :=
         PiStep.of_cert (ho.cell hty) hwc
-          fun _ _ hc => checker_pi_literal ho.store.terms.store hc hpi
+          fun _ _ hc => checker_pi_literal hc hpi
       refine ⟨G', hq12.trans hqR, by rw [hgR]; change ck.gadgets = c.gadgets; rw [hck], htyR,
         .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN.cells _ _ hcell) (hrb.mono hqK.xN.cells)
           (hr2.mono hqR.xN.cells) hinst, fun F hF hL hR hps => ?_⟩
@@ -500,7 +500,7 @@ theorem index_locals_loop_ok :
       subst n
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty w :=
         PiStep.of_cert (ho.cell hty) hwc
-          fun _ _ hc => checker_whnf_pi ho.store.terms.store hc hw
+          fun _ _ hc => checker_whnf_pi hc hw
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs

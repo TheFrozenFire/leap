@@ -104,7 +104,7 @@ theorem InputCore.replace {inp out : parse.Input} {rows : U32 → Option env.Dec
         by change e.name_intern.flat = none; rw [hi]; exact u13,
         by change e.decls.flat = none; rw [env_put_decls_flat hpu]; exact u14⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) }
   change lookupDeclInMap e.decls n = _ at hx
   rw [hrows.map n] at hx
   by_cases hnd : n = d.name

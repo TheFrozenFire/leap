@@ -948,7 +948,7 @@ private theorem appendAfterStoreCore {s : parse.Input} {ev : env.Environment} {n
   rw [nameKey_clone] at clone
   cases Result.ok_injective clone
   obtain ⟨⟨mid, value⟩, append, call⟩ := bind_eq_ok call
-  have cell := Layered.Session.name_key_cell_of phys.keys.tables.2.1 read
+  have cell := Layered.Session.name_key_cell_of read
   have baseIn : base.val < arenaLen s.env.names := by
     rw [phys.keys.tables.2.2.1]
     exact phys.keys.tables.2.1.some_lt cell

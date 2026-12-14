@@ -790,7 +790,7 @@ private theorem failureNames_of_str {names : verified_arena.Arena (alloc.sync.Ar
   cases Result.ok_injective h
   exact trivial
 
-private theorem fail_str_workerPost {rows : U32 → Option env.Decl}
+theorem fail_str_workerPost {rows : U32 → Option env.Decl}
     {en out : nbe.Engine} {msg : Str} {f : nbe.Fail}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (h : nbe.Engine.fail
@@ -1062,6 +1062,17 @@ private abbrev LevelIter := core.slice.iter.IterMut U32
 private def LevelIterTailIn (N start : Nat) (iter : LevelIter) : Prop :=
   ∀ j (hj : j < iter.slice.val.length), start ≤ j → (iter.slice.val[j]'hj).val < N
 
+theorem workerExportLevel_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {q rest : Cursor pureSignature} {en en' : nbe.Engine} {l out : U32}
+    (wf : EvalTransferWF en) (phys : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.export_level en l).eval
+      (Twin.Body.Kernel.nbe.Engine.export_level en l).entry q = .ok ((out, en'), rest)) :
+    WorkerVerdictPost rows en en' ∧ out.val < arenaLen en'.t.u.levels ∧ en'.t.scope = en.t.scope := by
+  obtain ⟨_, _, _, _, _, source⟩ :=
+    workerExportLevel_src wf.storeLevelsWF wf.termLevelsWF wf.termLevelMapFlat legal run
+  exact exportLevel_workerPost_src rows en l (out, en') source wf phys
+
 private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {q rest : Cursor pureSignature}
     {iter : LevelIter} {back : LevelIter → LevelIter} {en : nbe.Engine}
@@ -1104,8 +1115,7 @@ private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 
   · rename_i hvalid
     cases Result.ok_injective step
     obtain ⟨⟨u, en'⟩, after, exportRun, run⟩ := bind_body_ok run
-    obtain ⟨_, _, _, _, _, hexp⟩ := workerExportLevel_src hwf.storeLevelsWF hwf.termLevelsWF hwf.termLevelMapFlat legal exportRun
-    obtain ⟨hp1, hu, _⟩ := exportLevel_workerPost_src rows engine _ (u, en') hexp hwf hp
+    obtain ⟨hp1, hu, _⟩ := workerExportLevel_physP (rows := rows) hwf hp legal exportRun
     obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
     have legalAfter := allReplies_suffix (cut ▸ legal)
     have stepBack : ∀ N, arenaLen en'.t.u.levels ≤ N → ∀ it,

@@ -126,7 +126,7 @@ theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_frameP" }]
 [contracts."Kernel.parse.Input.take_package_store"]
 theorems = [
   { theorem = "Layered.Check.take_package_store_frameP" },
-  { theorem = "Layered.Stateful.package_store_backingP" },
+  { theorem = "Layered.Stateful.package_store_packed_backingP" },
   { theorem = "Layered.Stateful.package_store_split_runP" },
   { theorem = "Layered.Stateful.package_store_tagP" },
 ]

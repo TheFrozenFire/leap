@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate typed host instructions and consuming equations from the stamped Lean image."""
 import csv
+from functools import cache
 import hashlib
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1] / "refinement"
 GEN = ROOT / "generated/Kernel"
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_external_templates import linked_declarations, parse_template_decls, split_binders_and_type
+from check_external_templates import linked_declarations, parse_template_decls, split_binders_and_type, strip_lean_comments
 
 
 # Monomorphic host operations. The receiver of a wait is selected by the
@@ -24,6 +25,8 @@ BOUNDARIES = {
 # every runtime reach goes through a wired host site.
 REFUSED = {
     "alloc.sync.Arc.get_mut",
+    "alloc.sync.Arc.strong_count",
+    "alloc.sync.Arc.ptr_eq",
     "alloc.vec.Vec.capacity",
     "alloc.string.String.capacity",
     "std.collections.hash.map.HashMap.capacity",
@@ -68,6 +71,7 @@ REFUSED = {
 }
 
 
+@cache
 def refused_present():
     """The refused symbols the stamped image defines."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
@@ -95,6 +99,31 @@ def check_inputs():
             raise ValueError(f"input differs from the elaborated inventory: {name}")
 
 
+def check_arc_reads(bodies):
+    """Match the refcount and image comparison reads in the stamped extraction."""
+    expected = {
+        "alloc.sync.Arc.strong_count": {
+            "storage.Map.shared_page_bytes": 1,
+            "storage.page_cache.Pages.is_shared": 1,
+        },
+        "alloc.sync.Arc.ptr_eq": {
+            "scope_backend.Storage.image_prefix_all": 5,
+            "scope_backend.Storage.image_prefix_all.closure.Insts."
+            "CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once": 1,
+            "snapshot.encode.shared_base_image": 4,
+        },
+    }
+    for operation, callers in expected.items():
+        call = re.compile(r"(?<![.\w])" + re.escape(operation) + r"(?![.\w])")
+        counts = {}
+        for name, body in bodies.items():
+            uses = call.findall(body.partition(":=")[2])
+            if uses:
+                counts[name] = len(uses)
+        if counts != callers:
+            raise ValueError(f"{operation}: expected calls {callers}, found {counts}")
+
+
 def declarations():
     # Aeneas separates declarations by top-level documentation comments. Keep
     # the complete declaring body, including nested branches and line breaks.
@@ -104,21 +133,23 @@ def declarations():
         found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
         if found:
             result[found[1]] = block[found.start():].strip()
-    return result | external_models()
+    check_arc_reads(result)
+    return result | external_models((GEN / "FunsExternal.lean").read_text())
 
 
-def external_models():
+def external_models(source):
     """The external models defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`): they
     reach a site as the kernel's own code does, and a derivation unfolds them in place, as library functions, rather
     than deriving cores of their own. A boundary (`catch_worker` over `catch_unwind`) is a site itself."""
     result = {}
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
-    for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
-        found = re.search(r"^(?:noncomputable\s+)?def\s+([^\s:(]+)", block, re.M)
+    # The linked file puts commands in column zero and indents their bodies.
+    for command in re.split(r"(?m)(?=^[A-Za-z#@])", strip_lean_comments(source)):
+        found = re.match(r"^(?:@\[[^\n]*?\][ \t]*)*(?:noncomputable\s+)?def\s+([^\s:(]+)", command)
         if not found or found[1] in BOUNDARIES:
             continue
-        if set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
-            result[found[1]] = block[found.start():].strip()
+        if set(token.findall(command.partition(":=")[2])) & REFUSED:
+            result[found[1]] = command.strip()
     return result
 
 
@@ -427,7 +458,16 @@ abbrev MutexKind.Value : MutexKind → Type
   | .claimQueue => Std.Usize × Std.Usize
   | .idle => alloc.vec.Vec parse.checkers.Thread
   | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
-  | .staging => Unit"""]
+  | .staging => Unit
+
+/-- The flat tables and page caches whose shared allocation is queried. -/
+inductive ArcStrongCountKind where
+  | flat (k : Leap.Statement.PureFlatMapKind)
+  | cache (k : PageRecordKind)
+
+abbrev ArcStrongCountKind.Value : ArcStrongCountKind → Type
+  | .flat k => k.Val
+  | .cache k => storage.page_cache.Cache k.Elem"""]
     return "\n".join(lines)
 
 def emit_instructions(bodies, sites):
@@ -602,12 +642,22 @@ def emit_instructions(bodies, sites):
         replies.append("  | " + reply)
         calls.append("  | " + call)
 
+    ctors.append("  | arcStrongCount (k : ArcStrongCountKind)")
+    args.append("  | .arcStrongCount k => alloc.sync.Arc k.Value")
+    replies.append("  | .arcStrongCount _ => Std.Usize")
+    calls.append("  | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a")
+    ctors.append("  | arcPtrEqImage")
+    args.append("  | .arcPtrEqImage => alloc.sync.Arc flat.Image × alloc.sync.Arc flat.Image")
+    replies.append("  | .arcPtrEqImage => Bool")
+    calls.append("  | .arcPtrEqImage, (a, b) => alloc.sync.Arc.ptr_eq (T := flat.Image) alloc.alloc.Global a b")
+
     print("""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
 module
 
 public import Kernel
 public import LeapRefinement.Host.Recorded
 public import LeapRefinement.Host.WorkerResources
+public import LeapRefinement.Statement.PureHost
 
 @[expose] public section
 noncomputable section
@@ -754,7 +804,7 @@ def plan_modules(bodies, reaching, graph):
     """The monomorphic computing functions of `reaching` other than the external models, their strongly connected
     groups, and the core modules of those groups: chunks of a topological layer, each importing the modules of the
     groups its functions reach through generic ones and external models."""
-    external = external_models()
+    external = external_models((GEN / "FunsExternal.lean").read_text())
     mono = {n for n in reaching if n not in external and not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
@@ -1588,10 +1638,6 @@ def kind_values(kind_type):
     raise ValueError(f"no kind type {kind_type}")
 
 
-# Cut keys whose fine interpretation is the lifted source call of an axiom: no fine row constrains their reply.
-LOWERING_PLACEHOLDERS = {"arcPtrEqImage", "arcStrongCount"}
-
-
 def emit_twin_lowering(binders, arg_types, arms, refused):
     """The fine interpretation of each cut key (`Twin.fineOp`) with its source recovery, and the simple one
     (`Twin.pureOp`, the key's own read). A key's fine body is the `Generated` derivation of its source call at each kind:
@@ -1637,13 +1683,11 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
             call, args = f"({', '.join(vs)})", " ".join(vs)
         else:
             params, call, args = f"({pattern} : PureSite.Arg {site})", pattern, pattern
-        note = ["-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key."] \
-            if ctor in LOWERING_PLACEHOLDERS else []
         # The key's own source call, so that the wrapper is its source arm (`cutSource` at the key reduces to it) and
         # its derivation never lifts the whole source table.
-        sources += [""] + note + [f"def {name} {params} :=".replace("  ", " "), f"  {source}"]
+        sources += ["", f"def {name} {params} :=".replace("  ", " "), f"  {source}"]
         lhs = f"| .{ctor}{''.join(f' .{v}' for v in combo)}, {call}"
-        arms_fine += note + [f"  {lhs} => Leap.Host.Generated.Body.TwinLower.{name} {args}".rstrip()]
+        arms_fine += [f"  {lhs} => Leap.Host.Generated.Body.TwinLower.{name} {args}".rstrip()]
         arms_rec += [f"  {lhs} => Leap.Host.Generated.Body.TwinLower.{name}.recovers {args}".rstrip()]
     sources += ["", "end TwinLower"]
     (ROOT / "src/LeapRefinement/Host/Twin/LowerSources.lean").write_text("\n".join(sources) + "\n")
@@ -1671,7 +1715,7 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
     (ROOT / "src/LeapRefinement/Host/Generated/Reads/TwinLower.lean").write_text("\n".join(rb) + "\n")
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",
                     "public import LeapRefinement.Host.BodyExpand", "public import LeapRefinement.Host.Recorded",
-                    "public import LeapRefinement.Host.Twin.Instructions", "",
+                    "public import LeapRefinement.Host.Twin.Rules", "",
                     "/-! The two interpretations of a cut key (stateful-layer-plan §4.1): the fine host runs the key's",
                     "`Generated` body, the simple host reads the key itself. -/", "",
                     "@[expose] public section", "noncomputable section",
@@ -1693,7 +1737,25 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
             "    (fineImpl b).core = (b.body.expand fineOp).eval (b.body.expand fineOp).entry := rfl"]
     ops += ["", "/-- A cut key's simple interpretation: its own read. -/",
             "def pureOp (k : cutSignature.Site) (a : cutSignature.Arg k) : Body pureSignature (cutSignature.Reply k) :=",
-            "  Body.read k a", "", "end Leap.Host.Twin"]
+            "  Body.read k a", ""]
+    for kind in kind_values("PageRecordKind"):
+        page = f".{kind}"
+        site = f"PureSite.pagesIsShared {page}"
+        arg = f"(p : cutSignature.Arg ({site}))"
+        ops += [
+            f"theorem pagesIsShared_rule_{kind} {arg} :",
+            f"    (Rule.pagesIsShared {page} p).body = Body.read (σ := cutSignature) ({site}) p := rfl",
+            "",
+            f"theorem pagesIsShared_pure_{kind} {arg} :",
+            f"    pureOp ({site}) p = Body.read (σ := cutSignature) ({site}) p := rfl",
+            "",
+            f"theorem pagesIsShared_fine_{kind} {arg} :",
+            f"    fineOp ({site}) p =",
+            f"      (Body.read (σ := Generated.signature) (.arcStrongCount (.cache {page})) p.cache).bind",
+            "        (fun (count : Usize) => Body.lift (ok (decide (count > 1#usize)))) := rfl",
+            "",
+        ]
+    ops += ["end Leap.Host.Twin"]
     (ROOT / "src/LeapRefinement/Host/Twin/Ops.lean").write_text("\n".join(ops) + "\n")
 
 

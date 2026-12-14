@@ -119,7 +119,7 @@ def DeclsTermsIn (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) : Prop
       r ∈ rules.val → r.rhs.val < termLen t.scope)
 
 private theorem viewNameCell_iff {en : nbe.Engine}
-    (wf : ArenaWF en.env.names) (n : U32) (s : Str) :
+    (n : U32) (s : Str) :
     nbe.View.name (Layered.Check.engineView en) n = Result.ok s ↔
       arenaCell en.env.names n.val = some s := by
   unfold nbe.View.name env.Environment.impl.names
@@ -130,7 +130,7 @@ private theorem viewNameCell_iff {en : nbe.Engine}
     cases Result.ok_injective h
     simpa only [Layered.Terms.cast_usize_val] using arenaCell_of_index read
   · intro h
-    have read := Layered.Terms.arena_index_of_cell wf (i := UScalar.cast .Usize n)
+    have read := Layered.Terms.arena_index_of_cell (i := UScalar.cast .Usize n)
       (by rwa [Layered.Terms.cast_usize_val])
     change (do
       let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record
@@ -138,9 +138,9 @@ private theorem viewNameCell_iff {en : nbe.Engine}
       Result.ok a) = Result.ok s
     rw [read, bind_ok]
 
-/-- `natFreeWorld` agrees definitionally with `natFree (engineWorld en)` under `EnvRows` + `ArenaWF`. -/
+/-- `natFreeWorld` agrees definitionally with `natFree (engineWorld en)` under `EnvRows`. -/
 theorem natFreeWorld_eq_natFree_engineWorld {en : nbe.Engine} {rows : U32 → Option env.Decl}
-    (table : Layered.Check.EnvRows en.env rows) (wf : ArenaWF en.env.names) :
+    (table : Layered.Check.EnvRows en.env rows) :
     natFreeWorld en.t en.env en.known = Layered.Check.natFree (Layered.Check.engineWorld en) := by
   have decl (n : U32) (d : env.Decl) : env.Environment.get en.env n = Result.ok (.Ok d) ↔
       nbe.View.decl (Layered.Check.engineView en) n = Result.ok (some d) :=
@@ -160,13 +160,13 @@ theorem natFreeWorld_eq_natFree_engineWorld {en : nbe.Engine} {rows : U32 → Op
     split <;> rename_i left <;> split <;> rename_i right
     · obtain ⟨sl, readl, opl⟩ := left.choose_spec
       obtain ⟨sr, readr, opr⟩ := right.choose_spec
-      have eq := Result.ok_injective (((viewNameCell_iff wf n _).mpr readl).symm.trans readr)
+      have eq := Result.ok_injective (((viewNameCell_iff n _).mpr readl).symm.trans readr)
       cases eq
       exact congrArg some (Option.some.inj (Result.ok_injective (opl.symm.trans opr)))
     · obtain ⟨s, read, spell⟩ := left.choose_spec
-      exact (right ⟨_, s, (viewNameCell_iff wf n _).mpr read, spell⟩).elim
+      exact (right ⟨_, s, (viewNameCell_iff n _).mpr read, spell⟩).elim
     · obtain ⟨s, read, spell⟩ := right.choose_spec
-      exact (left ⟨_, s, (viewNameCell_iff wf n _).mp read, spell⟩).elim
+      exact (left ⟨_, s, (viewNameCell_iff n _).mp read, spell⟩).elim
     · rfl
 
 /-- Physical invariant of a `native.Verifier` engine in a closed nat-free checking frame:
@@ -202,7 +202,7 @@ theorem VState.empty_table {G Δ v} (hst : VState G Δ v) :
 theorem VState.inv {G Δ v} (hst : VState G Δ v) :
     Inv (natFreeWorld v.en.t v.en.env v.en.known) G Δ v.en := by
   obtain ⟨rows, state⟩ := hst.vs
-  rw [natFreeWorld_eq_natFree_engineWorld state.envOK.table state.envOK.namesWF]
+  rw [natFreeWorld_eq_natFree_engineWorld state.envOK.table]
   exact state.inv
 
 /-- Monotonicity relation between two `native.Verifier` states within one `Verifier.op` run:
@@ -4126,7 +4126,7 @@ theorem holds_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
   obtain ⟨rows, stB⟩ := hstB.vs
   have hWeq : natFreeWorld built.en.t built.en.env built.en.known =
       Layered.Check.natFree (Layered.Check.engineWorld built.en) :=
-    natFreeWorld_eq_natFree_engineWorld stB.envOK.table stB.envOK.namesWF
+    natFreeWorld_eq_natFree_engineWorld stB.envOK.table
   have hWout : Layered.Check.engineWorld w.en = Layered.Check.engineWorld built.en := by
     rw [Layered.Check.engineWorld_eq_staticWorld post.sameT post.sameEnv post.sameSynContext post.sameKnown,
       Layered.Check.engineWorld_eq_staticWorld rfl rfl rfl rfl]
@@ -4808,7 +4808,7 @@ theorem v_holds_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨rows, stB⟩ := hstB.vs
   have hWeq : natFreeWorld built.en.t built.en.env built.en.known =
       Layered.Check.natFree (Layered.Check.engineWorld built.en) :=
-    natFreeWorld_eq_natFree_engineWorld stB.envOK.table stB.envOK.namesWF
+    natFreeWorld_eq_natFree_engineWorld stB.envOK.table
   have hWout : Layered.Check.engineWorld w.en = Layered.Check.engineWorld built.en := by
     rw [Layered.Check.engineWorld_eq_staticWorld post.sameT post.sameEnv post.sameSynContext post.sameKnown,
       Layered.Check.engineWorld_eq_staticWorld rfl rfl rfl rfl]

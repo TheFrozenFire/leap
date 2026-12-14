@@ -207,4 +207,12 @@ theorem checker_continuing_sim {own : Option InputId} {used : Cursor pureSignatu
 theorem checkerContinuingSimSpec_proved : CheckerContinuingSimSpec :=
   fun hflat legal run => checker_continuing_sim hflat legal run
 
+/-- The physical invariant of an engine does not read its cancellation token. -/
+theorem _root_.Layered.Stateful.EnginePhysOK.of_eqModToken {rows : U32 → Option env.Decl} {en₁ en₂ : nbe.Engine}
+    (h : EnginePhysOK rows en₂) (same : EngineEqModToken en₁ en₂) : EnginePhysOK rows en₁ := by
+  rw [same]
+  exact ⟨⟨h.terms.terms, h.terms.storeTerms, h.terms.locals, h.terms.frozen, h.terms.failureExpr⟩,
+    ⟨h.names.tNames, h.names.storeNames, h.names.envRows, h.names.envNames, h.names.keys, h.names.known,
+      h.names.ctxNames, h.names.params, h.names.failureNames⟩⟩
+
 end Layered.Stateful.EvalPollSim

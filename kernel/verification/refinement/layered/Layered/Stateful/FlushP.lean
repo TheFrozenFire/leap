@@ -4632,8 +4632,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
     rw [sameFingerprints]
     refine preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
       forward.2.2.1 forward.2.2.2.1 forward.2.2.2.2.2
-      pre.terms.store.terms.store act.termsPhys.store.terms.store
-      pre.terms.levels.mem act.termsPhys.levels.mem pre.keys.tables.2.1 keys.tables.2.1 ?_)
+      ?_)
     intro n d hit
     rwa [declaration_identity_congr (a := cleared) (b := s₀) n maps.1
       (congrArg (·.owners) sameView) (congrArg (·.base) sameView) (congrArg (·.identities) sameView)]
@@ -4655,6 +4654,14 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
   refine ⟨frame, backward, act.guarded, empty, ⟨⟨rfl, act.entry.notFailed.2⟩,
     clearedPhysical, shape, envOK, journals, ?_, RepJobs.of_empty empty (RepJobsModel.of_flushed empty)⟩⟩
   exact ⟨cached, packageHolder, holder, pool, poolPhys, entry, literals, stringPkgSafe,
+    preCaches.natLitVisible.of_transport forward.2.2.2.2.2
+      (fun e marked => by
+        unfold DepMarked at marked ⊢
+        rw [sameRecording, sameDeps, preCaches.constant.1] at marked
+        simpa only [preCaches.constant.1, Bool.false_eq_true, ↓reduceIte] using marked)
+      (fun _ _ _ cell => sameTermCells ▸ cell)
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree envAgrees h).trans hd⟩)
+      (fun _ _ _ hv => sameView.symm ▸ hv),
     declsClosed_of_agree preCaches.declsClosed sameTermCells (lookupDeclInMap_agree envAgrees) spelling shape,
     fingerprints, sameRecording.trans preCaches.constant.1, sameWritten.trans preCaches.constant.2⟩
 
@@ -8517,8 +8524,8 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
       fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   have hrel := release_loop_pool hloop
   obtain ⟨hfailed, hkfailed, hp, hrows, hmarks, hc, hjobs⟩ := hrep
-  obtain ⟨cached, pkg, base, pool, _, entry, lit, spSafe, closed, fps, cst⟩ := hc
-  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  obtain ⟨cached, pkg, base, pool, _, entry, lit, spSafe, natVis, closed, fps, cst⟩ := hc
+  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · rw [hshape]; reframe_rep hp with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hrows with [ArenasExtend.refl s]
   · rw [hshape]; reframe_rep hmarks with [ArenasExtend.refl s]
@@ -8542,6 +8549,7 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
   · rw [hshape]; reframe_rep entry with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep lit with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; exact spSafe
+  · rw [hshape]; exact natVis
   · rw [hshape]; exact closed
   · rw [hshape]; reframe_rep fps with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
@@ -8928,23 +8936,22 @@ private theorem flushInput_of_query_terms {s : parse.Input} {k : Model.K} {g : R
       have hyx : y = .Str x := Option.some.inj ((hxN.cells _ _ hy).symm.trans hc)
       subst hyx
       exact preCaches.stringPackageSafe.2 e x hm hy
+  have hnatVis : NatLiteralVisibleOK out :=
+    preCaches.natLitVisible.of_transport grow.2.2.2.2.2 (fun _ h => h)
+      (fun e n hm hc => by
+        obtain ⟨y, hy⟩ := preCaches.entry.1.2.2.present hm
+        have hyx : y = .Nat n := Option.some.inj ((hxN.cells _ _ hy).symm.trans hc)
+        subst hyx; exact hy)
+      (fun _ d hd => ⟨d, hd⟩) (fun _ _ _ hv => hv)
   have hclosed : DeclsClosed t' s.env := preCaches.declsClosed.grow hrep.live hxN
-  have hfp : FingerprintsValidFor out out.fingerprints :=
-    preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
-      hxN hxL grow.2.2.2.2.2
-      before.terms.store.terms.store hp'.store.terms.store
-      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
-      (fun _ _ h => h))
+  have hfpAg : FingerprintsAgree s out :=
+    FingerprintsAgree.of_arenaExtends hxN hxL grow.2.2.2.2.2 (fun _ _ h => h)
+  have hfp : FingerprintsValidFor out out.fingerprints := preCaches.fingerprints.mono hfpAg
   have hcaches : RepCaches out g :=
     ⟨preCaches.cached, moveHolder preCaches.packageHolder, moveHolder preCaches.baseHolder,
-     hpool, hpoolPhys, hentry, hlit, hspOK, hclosed, hfp, preCaches.constant⟩
+     hpool, hpoolPhys, hentry, hlit, hspOK, hnatVis, hclosed, hfp, preCaches.constant⟩
   have hjobs : RepJobs out k g := by
     have jm := hrep.jobs.model
-    have hfpAg := FingerprintsAgree.of_arenaExtends
-      hxN hxL grow.2.2.2.2.2
-      before.terms.store.terms.store hp'.store.terms.store
-      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
-      (fun _ _ h => h)
     have jm' : RepJobsModel out k g := by reframe_rep jm with [grow, hfpAg]
     exact RepJobs.of_empty hquiesc jm'
   exact ⟨⟨hrep.notFailed, hphys, hrep.partialShape, henv', hrep.journaled, hcaches, hjobs⟩, grow⟩
@@ -8979,15 +8986,6 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
       · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2⟩
       · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2.1.mono hgrow1, hqDen.2.2.2⟩
     exact hnext.answer a ha mq ma hqDen1 haDen
-
-private theorem enginePhysOK_of_eqModToken {rows : U32 → Option env.Decl}
-    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
-    (hp : EnginePhysOK rows en₂) : EnginePhysOK rows en₁ := by
-  unfold EvalPollSim.EngineEqModToken at heq
-  rw [heq]
-  exact ⟨⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen, hp.terms.failureExpr⟩,
-    ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
-     hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
 
 /-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
@@ -9156,7 +9154,7 @@ theorem query_loop_simP
      ⟨hck₀Phys.names.tNames, hck₀Phys.names.storeNames, hck₀Phys.names.envRows,
       hck₀Phys.names.envNames, hck₀Phys.names.keys, hck₀Phys.names.known,
       hck₀Phys.names.ctxNames, hck₀Phys.names.params, hck₀Phys.names.failureNames⟩⟩
-  have hck1Phys : EnginePhysOK g.rows ck1.en := enginePhysOK_of_eqModToken hMod1.1 hck1₀Phys
+  have hck1Phys : EnginePhysOK g.rows ck1.en := hck1₀Phys.of_eqModToken hMod1.1
   have hck1WF : EvalPollSim.EvalTransferWF ck1.en :=
     { storeWF := hck1T ▸ hrep.phys.terms.store.terms.store
       termLevelsWF := hck1T ▸ hrep.phys.terms.levels.mem
@@ -9351,10 +9349,10 @@ theorem query_loop_simP
             scope_backend.Storage.has_free_at t2.scope b = .ok false := by
       cases q with
       | Whnf e | Infer e =>
-        exact has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree
+        exact has_free_at_of_extends hgrow2.2.2.1 hnoFree
       | DefEq a b =>
-        exact ⟨has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.1,
-          has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.2⟩
+        exact ⟨has_free_at_of_extends hgrow2.2.2.1 hnoFree.1,
+          has_free_at_of_extends hgrow2.2.2.1 hnoFree.2⟩
     have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 })
       mid3 (r, out) rest (MBody.evalWith_call_ok run)
       k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
@@ -9499,9 +9497,10 @@ private theorem flushInput_stringFlag {s : parse.Input} {k : Model.K} {g : RepGh
   have fp : FingerprintsAgree s out := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun n d h => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact h⟩
   have fp' : FingerprintsValidFor out out.fingerprints := hrep.caches.fingerprints.mono fp
+  have natVis : NatLiteralVisibleOK out := hrep.caches.natLitVisible
   have caches : RepCaches out g := by
     have c := hrep.caches
-    reframe_rep c with [hx, lit, spOK, fp']
+    reframe_rep c with [hx, lit, spOK, natVis, fp']
   have jobs : RepJobs out k g := by
     have j := hrep.jobs
     reframe_rep j with [hx, fp]

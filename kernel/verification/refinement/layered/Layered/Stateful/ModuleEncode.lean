@@ -343,7 +343,7 @@ private theorem denotesLevel_lt_arenaLen {s : parse.Input} {rows : U32 → Optio
 private theorem nameTextsDecode_of_repPacked {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPacked s rows) : NameTextsDecode s.env := by
   intro source parent comp hkey
-  have hcell := Layered.Session.name_key_cell_of hp.keys.keys.tables.2.1 hkey
+  have hcell := Layered.Session.name_key_cell_of hkey
   obtain ⟨sp, hsp⟩ := hp.keys.keys.utf8 source.val parent comp hcell
   exact ⟨sp, by simpa only [alloc.sync.Arc.deref] using hsp⟩
 
@@ -3303,7 +3303,7 @@ private theorem memberWrites_decode_rows
             let pr := prefRows[pU.val]'hprLt
             have hprGet : prefRows[pU.val]? = some pr := List.getElem?_eq_getElem hprLt
             obtain ⟨hdPar, opar, hopar, hdenParDisp⟩ := hEar.2.2 pU.val parKey pr hparAt hprGet
-            have hcell := Layered.Session.name_key_cell_of hrep.packed.keys.keys.tables.2.1 hnk
+            have hcell := Layered.Session.name_key_cell_of hnk
             obtain ⟨sufStr, hsufStr⟩ := hrep.packed.keys.keys.utf8 member.val parKey suf hcell
             obtain ⟨oh, hoh, hgetD⟩ := committed_display_name_eq spelling
             have hdispEq : sr.display = .str pr.display sufStr :=
@@ -3350,7 +3350,7 @@ private theorem memberWrites_decode_rows
             Leap.Refinement.Models.eqSpec_u32 earlier parKey
           exact Result.ok_injective (hspec.symm.trans hlkEar)
         obtain ⟨hpLt, hparAt⟩ := hEar.2.1 parKey pU hlkFm
-        have hcell := Layered.Session.name_key_cell_of hrep.packed.keys.keys.tables.2.1 hnk
+        have hcell := Layered.Session.name_key_cell_of hnk
         obtain ⟨sufStr, hsufStr⟩ := hrep.packed.keys.keys.utf8 member.val parKey suf hcell
         have hparDen : DenotesName s parKey (ownFn (off + pU.val)) :=
           hprefDen pU.val parKey hparAt

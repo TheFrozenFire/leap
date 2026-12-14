@@ -343,20 +343,16 @@ theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
     (hN : TermArenasExtend inp₁.t.scope inp₂.t.scope)
     (hL : ArenaExtends inp₁.t.u.levels inp₂.t.u.levels)
     (hK : ArenaExtends inp₁.env.name_keys inp₂.env.name_keys)
-    (hwN1 : TermStoreWF inp₁.t.scope) (hwN2 : TermStoreWF inp₂.t.scope)
-    (_hwL1 : ArenaWF inp₁.t.u.levels) (_hwL2 : ArenaWF inp₂.t.u.levels)
-    (_hwK1 : ArenaWF inp₁.env.name_keys) (_hwK2 : ArenaWF inp₂.env.name_keys)
     (hId : ∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
       parse.views.Input.declaration_identity inp₂ n = Result.ok (some d)) :
     FingerprintsAgree inp₁ inp₂ := by
-  clear hwN1 hwN2
   refine ⟨fun _ _ h => hN.cells _ _ h, ?_, ?_, hId⟩
   · intro l u h
-    exact arena_index_of_cell _hwL2 (hL _ _ (Leap.EndStatement.arenaCell_of_index h))
+    exact arena_index_of_cell (hL _ _ (Leap.EndStatement.arenaCell_of_index h))
   · intro n k h
     unfold env.Environment.name_key at h ⊢
     simp only [lift, bind_ok] at h ⊢
-    exact arena_index_of_cell _hwK2 (hK _ _ (Leap.EndStatement.arenaCell_of_index h))
+    exact arena_index_of_cell (hK _ _ (Leap.EndStatement.arenaCell_of_index h))
 
 theorem ConstantFp.mono {inp₁ inp₂ : parse.Input} {n : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (hc : ConstantFp inp₁ n h) : ConstantFp inp₂ n h := by
@@ -459,6 +455,31 @@ theorem declaration_identity_congr {a b : parse.Input} (n : U32)
     parse.views.Input.declaration_identity a n = parse.views.Input.declaration_identity b n := by
   unfold parse.views.Input.declaration_identity env.Environment.impl.decls
   rw [hd, how, hba, hid]
+
+/-- Successful declaration identities survive insertion and owner registration at vacant keys. -/
+theorem declaration_identity_of_fresh_keys {s out : parse.Input} {keys : List U32}
+    (base : out.views.base = s.views.base) (identities : out.views.identities = s.views.identities)
+    (absent : ∀ h ∈ keys, lookupDeclInMap s.env.decls h = .ok none)
+    (ownerAbsent : ∀ h ∈ keys, s.views.owners.lookup_entry h = .ok none)
+    (decls : ∀ h, h ∉ keys → lookupDeclInMap out.env.decls h = lookupDeclInMap s.env.decls h)
+    (owners : ∀ h, h ∉ keys → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h)
+    (n : U32) (id : parse.DeclarationIdentity)
+    (read : parse.views.Input.declaration_identity s n = .ok (some id)) :
+    parse.views.Input.declaration_identity out n = .ok (some id) := by
+  by_cases atNew : n ∈ keys
+  · have atDecl := absent n atNew
+    unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
+      storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read
+    unfold lookupDeclInMap at atDecl
+    simp only [ownerAbsent n atNew, alloc.sync.Arc.deref, atDecl, lift, bind_ok, core.option.Option.and_then,
+      core.option.Option.map, core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at read
+    cases Result.ok_injective read
+  · unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
+      storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read ⊢
+    have atDecl := decls n atNew
+    unfold lookupDeclInMap at atDecl
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, owners n atNew, atDecl, base, identities] at read ⊢
+    exact read
 
 /-! ### 5. Structural Fingerprint Soundness (`fingerprint_of` and `forget_fingerprints`) -/
 

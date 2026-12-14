@@ -281,7 +281,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
       have hname := hrows.names n val hrx
       refine validate_shape_safe (nm := text) ?_ hp hval
       rw [he2]
-      exact Layered.Terms.arena_index_of_cell hnw (by rw [Layered.Terms.cast_usize_val, hname]; exact hc)
+      exact Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val, hname]; exact hc)
     · obtain ⟨d, hd, hs⟩ := hrest n hn
       exact ⟨d, hd, fun text hc ht => hs text (by simpa [he2] using hc) ht⟩
   · cases Result.ok_injective h

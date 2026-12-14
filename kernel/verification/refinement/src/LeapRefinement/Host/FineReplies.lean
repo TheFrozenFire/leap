@@ -147,7 +147,7 @@ theorem gread_ok {σ : Signature} {k : σ.Site} {arg : σ.Arg k} {v : σ.Reply k
   exact (takeReply_ok_iff k arg v q rest).1 h'
 
 /-- A proof-side classification: the cut keys whose simple-host rule keeps the reply state, and constrains the reply at most through the fine
-rows: memory, the claim queue, `BufWriter::new`, the mapped image, `Arc::get_mut`, the page cache except `pagesGet`,
+rows: memory, the claim queue, `BufWriter::new`, the mapped image, Arc operations, the page cache except `pagesGet`,
 and limits. -/
 def keepsReplyState : PureSite → Bool
   | .vecCapacity _ | .mapCapacity _ | .storeSize | .claimRange | .claimQueueNew | .bufNew | .mappedAligned

@@ -6817,7 +6817,7 @@ private theorem typed_closed_readP {v w : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨rows, stB⟩ := hst.vs
   have hWeq : natFreeWorld v.en.t v.en.env v.en.known =
       Layered.Check.natFree (Layered.Check.engineWorld v.en) :=
-    natFreeWorld_eq_natFree_engineWorld stB.envOK.table stB.envOK.namesWF
+    natFreeWorld_eq_natFree_engineWorld stB.envOK.table
   have hWout : Layered.Check.engineWorld w.en = Layered.Check.engineWorld v.en := by
     rw [Layered.Check.engineWorld_eq_staticWorld post.sameT post.sameEnv post.sameSynContext post.sameKnown,
       Layered.Check.engineWorld_eq_staticWorld rfl rfl rfl rfl]
@@ -7192,7 +7192,7 @@ theorem fix_functional_closed_readP {v : native.Verifier} {G : Ghost} {Δ : Laye
   subst body
   obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl unary = some (Layered.Check.declInfo d) := by
-    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table st.envOK.namesWF]
+    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl unary = _
     rw [Layered.Check.engineWorld_decl_rows st.envOK.table, hrow]; rfl
   have hdeclMask : (maskedNatFree v S_drop).decl unary = some (Layered.Check.declInfo d) := by
@@ -7356,7 +7356,7 @@ theorem fix_functional_wrapped_readP {v : native.Verifier} {G : Ghost} {Δ : Lay
     obtain ⟨-, -, -, ⟨old, hcell, hs⟩, -⟩ := Layered.Terms.terms_node_spec st.store.terms.store hnodeSrc
     cases old <;> first | exact False.elim hs | (rcases hs with ⟨rfl, rfl⟩; exact hcell)
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl unary = some (Layered.Check.declInfo d) := by
-    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table st.envOK.namesWF]
+    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl unary = _
     rw [Layered.Check.engineWorld_decl_rows st.envOK.table, hrow]; rfl
   have hdeclMask : (maskedNatFree v S_drop).decl unary = some (Layered.Check.declInfo d) := by
@@ -7385,7 +7385,7 @@ theorem bitwise_function_closed_readP {v : native.Verifier} {G : Ghost} {Δ : La
   obtain ⟨d, val, hints, head, empty, hrow, hkind, happ, _⟩ :=
     Layered.Check.bitwise_function_row st.envOK.table st.store.terms.store hsrc
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl op = some (Layered.Check.declInfo d) := by
-    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table st.envOK.namesWF]
+    rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl op = _
     rw [Layered.Check.engineWorld_decl_rows st.envOK.table, hrow]; rfl
   have hdeclMask : (maskedNatFree v S_drop).decl op = some (Layered.Check.declInfo d) := by

@@ -221,7 +221,7 @@ theorem set_arguments_ok {s s' : scope_backend.Storage} {values : alloc.vec.Vec 
     exact ⟨⟨hterms,
       ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs,
       fun _ _ _ hh => absurd hh (cache_clear_empty hc), hv,
-      hok.hints.of_arenas_extend hterms.store hext le_rfl rfl rfl⟩,
+      hok.hints.of_arenas_extend hext le_rfl rfl rfl⟩,
       hext, rfl⟩
 
 /-- `Storage::many` (`scope_backend.rs`): simultaneous substitution of `values` from depth `0`. -/
