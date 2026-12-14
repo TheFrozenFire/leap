@@ -71,13 +71,7 @@ theorem under_keeps_names {α β : Type} [KeepsNames α] {t : NamesFrameContext}
   · cases Result.ok_injective call
     exact ⟨h2.1, het2, hcore2⟩
 
-theorem names_bind {α β : Type} [KeepsNames α] [KeepsNames β] {t : NamesFrameContext} {a : Result α}
-    {k : α → Result β} {out : β} (call : Aeneas.Std.bind a k = .ok out)
-    (bound : ∀ v, a = .ok v → KeepsNames.keeps t v)
-    (then_ : ∀ v, KeepsNames.keeps t v → k v = .ok out → KeepsNames.keeps t out) :
-    KeepsNames.keeps t out := by
-  obtain ⟨v, h, h'⟩ := bind_eq_ok call
-  exact then_ v (bound v h) h'
+
 
 /-- `names_bind` carrying a property `P` every branch of the bound value establishes. -/
 theorem names_bind_inv {α β : Type} [KeepsNames α] [KeepsNames β] {t : NamesFrameContext} {a : Result α}
@@ -159,10 +153,11 @@ elab "names_decide_true" : tactic => withMainContext do
 
 macro "names_core_close" : tactic =>
   `(tactic| first
-    | exact True.intro | assumption | phys_bool_absurd | with_reducible rfl
+    | names_direct | assumption
+    | exact const_name_of_packed (by assumption) (by assumption) (by assumption) (by assumption) | phys_bool_absurd | with_reducible rfl
     | exact decl_params_slice_names (by assumption)
     | names_decide_true
-    | (names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
+    | (phys_clear_calls; names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
 
 def namesCoreAssertFact (proof : Expr) : TacticM Unit :=
   namesRecordFact proof fun ob => do
@@ -184,25 +179,6 @@ def namesCoreAssertFact (proof : Expr) : TacticM Unit :=
             lines := lines.push m!"{ld.userName}: {← ppExpr ld.type}"
         pure (MessageData.joinSep lines.toList m!"\n")
       throwError "[{decl}] name obligation not discharged: {shown}{residue}\n{details}"
-
-/-- For a kept function `f` (a closure rebuilder) and a kept `x`, record that `f x` is kept, for each
-application `f x` in the goal. -/
-def namesApplyBackFrames : TacticM Unit := withMainContext do
-  let tgt ← instantiateMVars (← getMainTarget)
-  for ld in ← getLCtx do
-    if ld.isImplementationDetail then continue
-    let ty ← instantiateMVars ld.type
-    unless ty.isAppOfArity ``KeepsNames.keeps 4 do continue
-    let f := ty.appArg!
-    unless f.isFVar do continue
-    unless (← whnfR (← inferType f)).isForall do continue
-    let found ← IO.mkRef (#[] : Array Expr)
-    forEachExpr tgt fun e => do
-      if e.isApp && e.appFn! == f then found.modify (·.push e.appArg!)
-    for x in ← found.get do
-      let hb ← Term.exprToSyntax ld.toExpr
-      let xs ← Term.exprToSyntax x
-      evalTactic (← `(tactic| try have := $hb $xs (by names_core_close)))
 
 /-- The frame for a component, instantiated at its getter or at the function in the
 admissibility motive. The getter selects the handle premises in both places. -/
@@ -234,58 +210,18 @@ elab "core_names_type " n:ident : command => liftTermElabM do
       hints := .regular 0
       safety := .safe })
 
-open Lean.Order in
-def mkNamesAdm (getter : Name) : TermElabM Expr := do
-  let fnType ← withLocalDeclD `fs (mkConst ``Proof.Core.Functions) fun fs =>
-    inferType (mkApp (mkConst getter) fs)
-  withLocalDeclD `f fnType fun f => do
-    let frame ← coreNamesFrameType getter f
-    let pred ← mkLambdaFVars #[f] frame
-    let lift := mkApp (mkConst (getter ++ `admissible)) pred
-    let admTy ← inferType lift
-    let proof ← Term.elabTermEnsuringType (← `(by admissible_call_eq_ok)) admTy.bindingDomain!
-    Term.synthesizeSyntheticMVarsNoPostponing
-    let proof ← instantiateMVars proof
-    pure (mkApp lift proof)
-
--- one elaboration checks the admissibility of every component of the evaluator block
-set_option maxHeartbeats 6000000 in
--- Check admissibility for all components of the mutual evaluator.
 run_cmd do
+  let names ← liftCoreM Layered.Check.EvaluatorFrame.evaluatorComponents
   liftTermElabM do
-    let names ← physCoreComponents
-    let proofs ← names.toList.mapM fun getter => mkNamesAdm getter
-    let mut some proof := proofs.getLast? | throwError "empty evaluator block"
-    for next in proofs.dropLast.reverse do
-      let p ← inferType next
-      let q ← inferType proof
-      proof ← mkAppOptM ``Lean.Order.admissible_and
-        #[p.getArg! 0, p.getArg! 1, p.getArg! 2, q.getArg! 2, next, proof]
-    let type ← inferType proof
-    let predicate := type.getArg! 2
-    addDecl (.defnDecl {
-      «name» := `CoreNamesFrames
-      levelParams := []
-      type := ← inferType predicate
-      value := predicate
-      hints := .regular 0
-      safety := .safe })
-    let lvls : List Level := [Level.one]
-    let checked := mkApp3 (mkConst ``Lean.Order.admissible lvls) (type.getArg! 0) (type.getArg! 1)
-      (mkConst `CoreNamesFrames)
-    addDecl (.thmDecl {
-      «name» := `CoreNamesFrames.admissible
-      levelParams := []
-      type := checked
-      value := proof })
+    EvaluatorFrame.declareFrames `CoreNamesFrames names coreNamesFrameType EvaluatorFrame.contextualAdm
 
 /-- The name frame of a call inside the evaluator block: the component's frame from `frames`, or a
 helper's proved frame. -/
-def namesCoreFrameOf (core : Array Name) (frames : Expr) (fn : Expr) (args : Array Expr) (t : Expr) :
+def namesCoreFrameOf (frames : Expr) (fn : Expr) (args : Array Expr) (t : Expr) :
     MetaM (Option (Expr × Array Expr)) := do
   if let some n := fn.constName? then
-    if let some i := core.idxOf? n then
-      return some (physProjection i core.size frames, #[t] ++ args.extract 1 args.size)
+    if (`Proof.Core).isPrefixOf n then
+      return some (← EvaluatorFrame.getterFrame n frames, #[t] ++ args.extract 1 args.size)
   namesFrameOf none none fn args t
 
 mutual
@@ -293,7 +229,6 @@ mutual
 /-- Record what the frames of the body's returned calls conclude, including callbacks. -/
 partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (skip : Array FVarId) :
     TacticM Unit := do
-  let core ← physCoreComponents
   let hyps ← withMainContext do return (← getLCtx).getFVarIds
   let step : FVarId → TacticM Unit := fun h => do
     let info ← withMainContext do
@@ -305,9 +240,9 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
     let some (lhs, rhs) := info | return
     let head := lhs.getAppFn.constName?.getD .anonymous
     if callbacks && (head == ``nbe.Engine.guarded || head == ``nbe.Engine.under) then
-      namesCallback frames (head == ``nbe.Engine.under) h t ht hk skip
+      namesCallback frames (head == ``nbe.Engine.under) h ht hk
       return
-    let frame ← withMainContext do namesCoreFrameOf core frames lhs.getAppFn lhs.getAppArgs t
+    let frame ← withMainContext do namesCoreFrameOf frames lhs.getAppFn lhs.getAppArgs t
     if let some (frame, args) := frame then
       namesCoreAssertFact (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
     -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
@@ -316,7 +251,11 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
   -- a call's frame may need what a call listed after it in the context concludes (a case split
   -- moves the facts it depends on to the end), so the calls are taken in dependency order: after
   -- each call whose returned variables occur in its arguments
-  let pending := hyps.filter (!skip.contains ·)
+  let pending ← withMainContext do
+    hyps.filterM fun h => do
+      if skip.contains h then return false
+      let some (_, lhs, rhs) := (← h.getDecl).type.eq? | return false
+      return rhs.isAppOf ``Result.ok && !lhs.isAppOf ``Result.ok && !lhs.isAppOf ``Aeneas.Std.bind
   let edges ← withMainContext do
     -- Tuple destructuring can introduce fresh names related to a call's result by an
     -- equation. A later call can depend on one of those names instead of the result itself.
@@ -354,7 +293,7 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
     rest := rest.filter fun (h, _, _) => !done.contains h
 
 /-- A callback's result keeps the carriers: unwind its body and close it from its calls' frames. -/
-partial def namesCallback (frames : Expr) (under : Bool) (h : FVarId) (_t ht hk : Expr) (_skip : Array FVarId) :
+partial def namesCallback (frames : Expr) (under : Bool) (h : FVarId) (ht hk : Expr) :
     TacticM Unit := do
   let lem := if under then ``under_keeps_names else ``guarded_keeps_names
   let proof ← withMainContext do mkAppM lem #[.fvar h, ht, hk]
@@ -387,25 +326,10 @@ partial def namesCallback (frames : Expr) (under : Bool) (h : FVarId) (_t ht hk 
 /-- Close one returned case of a component body. -/
 partial def finishNamesCore (call : Ident) (frames : Expr) (callbacks : Bool) (skip : Array FVarId := #[]) :
     TacticM Unit := do
-  let impossible ← withMainContext do
-    for ld in ← getLCtx do
-      let some (_, lhs, rhs) := ld.type.eq? | continue
-      if rhs.isAppOf ``Result.ok then
-        if lhs.isAppOf ``Result.fail then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (vis_not_ok $h:ident).elim))
-          return true
-        if lhs.isAppOf ``Result.div then
-          let h := mkIdent ld.userName
-          evalTactic (← `(tactic| exact (div_not_ok $h:ident).elim))
-          return true
-    return false
-  if impossible then return
+  if ← EvaluatorFrame.closeImpossible call then return
   let (t, ht, hk) ← namesFrameContext
-  evalTactic (← `(tactic| names_split_pairs))
   namesCoreFacts frames callbacks t ht hk skip
-  evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
-  namesApplyBackFrames
+  exposeNamesReturn call
   let saved ← saveState
   try evalTactic (← `(tactic| names_core_close))
   catch _ =>
@@ -495,31 +419,7 @@ partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM U
       setGoals (leftGoals ++ (← getGoals))
     | _ => throwError "unexpected number of name obligations"
   else
-    let reduced ← try
-      withMainContext do
-        let ty := (← getLocalDeclFromUserName call.getId).type
-        let some (_, lhs, _) := ty.eq? | throwError "expected returned-call equation"
-        if lhs.isAppOf ``ite || lhs.isAppOf ``dite then
-          let proposition ← Term.exprToSyntax (lhs.getArg! 1)
-          let test := mkIdent (← mkFreshUserName `branch)
-          evalTactic (← `(tactic| by_cases $test:ident : $proposition))
-          let [yes, no] ← getGoals | throwError "expected two branches"
-          setGoals [yes]
-          if lhs.isAppOf ``ite then
-            evalTactic (← `(tactic| rw [ite_eq_left $test:ident] at $call:ident))
-          else
-            evalTactic (← `(tactic| rw [dif_pos $test:ident] at $call:ident))
-          let positive ← getGoals
-          setGoals [no]
-          if lhs.isAppOf ``ite then
-            evalTactic (← `(tactic| rw [ite_eq_right $test:ident] at $call:ident))
-          else
-            evalTactic (← `(tactic| rw [dif_neg $test:ident] at $call:ident))
-          setGoals (positive ++ (← getGoals))
-        else
-          evalTactic (← `(tactic| unwind_step $call:ident))
-      pure true
-    catch _ => pure false
+    let reduced ← advanceCarrier call
     if reduced then
       let goals ← getGoals
       let mut remaining := #[]
@@ -552,7 +452,7 @@ elab "names_core_steps " ns:ident* : command => do
     let frame := mkIdent (component ++ `names_frame)
     let step := mkIdent (component ++ `names_step)
     let cpf := mkIdent `CoreNamesFrames
-    elabWithHeartbeats 15000000 (← `(command|
+    elabCommand (← `(command|
       theorem $step:ident {fs : Proof.Core.Functions} (frames : $cpf:ident fs) :
           $frame (Proof.Core.body fs) := by
         unfold $frame
@@ -569,7 +469,7 @@ elab "names_core_steps " ns:ident* : command => do
 
 /-- Elaborate the step theorems of the `i`-th of `n` slices of the evaluator block. -/
 elab "names_core_slice " i:num n:num : command => do
-  let comps ← liftCoreM physCoreComponents
+  let comps ← liftCoreM Layered.Check.EvaluatorFrame.evaluatorComponents
   let k := (comps.size + n.getNat - 1) / n.getNat
   for c in comps.extract (i.getNat * k) ((i.getNat + 1) * k) do
     let id := mkIdent c

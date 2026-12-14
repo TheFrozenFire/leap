@@ -1926,6 +1926,10 @@ def inferSorted (G : FCtx) (fe : FExpr) :
     CheckM F ℓ (PLift (SortedSpec F ℓ G fe)) :=
   Impl.inferSorted (fastEnv F ℓ hints accel) G fe
 
+def isProp (G : FCtx) (ft : FExpr) :
+    CheckM F ℓ (Option (PLift (PropSpec F ℓ G ft))) :=
+  Impl.isProp (fastEnv F ℓ hints accel) G ft
+
 def isDefEqAt (G : FCtx) (ft fe₁ fe₂ : FExpr) :
     CheckM F ℓ (PLift (DefEqAtSpec F ℓ G ft fe₁ fe₂)) := do
   let ⟨hnt⟩ ← guardProofOr ft.NoProj .internal
