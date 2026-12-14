@@ -36,11 +36,11 @@ The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Ru
 2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
 3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
 
-## 5. Extraction controls and micro-pass audit (`aeneas-pp @ e233cc7a`)
+## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 755b4921`)
 
 Every extraction via `extract-refinement.sh` first runs `check-two-read-control.sh` against the pinned `CHARON` and `AENEAS` binaries, checking that two consecutive identical calls both directly to an opaque function (`two_opaque_reads`) and through a transparent wrapper (`two_wrapped_reads`) remain two distinct monadic binds in `Control/Funs.lean`.
 
-Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ e233cc7a79b0ad1e56703c2167f9f1f9263f68b3` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential`; Lean config in `src/Main.ml:542–552`, `src/Config.ml:217,286,301,315,329,344,355,371`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
+Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ 755b4921d7b089a3145aaf2eee7307e304d269cc` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential`; Lean config in `src/Main.ml:542–552`, `src/Config.ml:217,286,301,315,329,344,355,371`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
 
 | # | Line | Pass / stage | Active | Add | Remove | Merge | Reorder | Mechanism & source lines |
 |---|---|---|---|---|---|---|---|---|
