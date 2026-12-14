@@ -38,9 +38,6 @@ private theorem usableBy_indep_eq {o : LocalOrigin} (h : UsableBy .independent o
     change c + 1 = c at h0
     omega
 
-private theorem scopedBy_closed {a b : CVal} (ha : Closed a) (hb : ScopedBy a.Below b) :
-    Closed b := fun k => hb k (ha k)
-
 private theorem scopedBy_closed2 {a b c : CVal} (ha : Closed a) (hb : Closed b)
     (hc : ScopedBy (fun k => a.Below k ∧ b.Below k) c) : Closed c :=
   fun k => hc k ⟨ha k, hb k⟩
