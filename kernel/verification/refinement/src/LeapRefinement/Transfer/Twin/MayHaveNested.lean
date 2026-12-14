@@ -1,6 +1,8 @@
 module
 
 public import LeapRefinement.Transfer.Twin.InductiveFront
+-- Reuse the registered L000_6 declaration-map agreement in the container search.
+import LeapRefinement.Transfer.Twin.ArtifactEncode
 meta import LeapRefinement.Transfer.Derive
 meta import Layered.Check.Unwind
 
@@ -10,13 +12,11 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms
 
-set_option maxHeartbeats 1500000 in
 -- Agreement checks the declarations reached by the fixed mention predicate.
 derive_transfer_source Leap.Host.Transfer.inductive.nested_container_hit_mentions_src
   from Leap.Host.Twin.Body.Kernel.inductive.nested_container_hit.i2000994470.LeapRefinement.Host.Twin.Bodies.L006_1
   with "0.0.0.0" "0.0.1.0" "1.0"
 
-set_option maxHeartbeats 3000000 in
 -- Agreement follows both visits of the worklist search and the nested container lookup.
 derive_transfer_source Leap.Host.Transfer.inductive.may_have_nested_loop0_loop0_loop0_src
   from Leap.Host.Twin.Body.Kernel.inductive.may_have_nested_loop0_loop0_loop0
@@ -43,11 +43,22 @@ private theorem find_nested_keeps_input (s : parse.Input) :
       | .inr _ => True := by
   partial_induct inductive.may_have_nested_loop0_loop0_loop0
   intro loop ih todo records np names natLit strLit mentions body iter body1 a a1 i1 i2 out run
-  unwind run
-  all_goals first
-    | (cases Result.ok_injective run; exact trivial)
-    | (cases Result.ok_injective run; rfl)
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run
+  -- Only the action selected after a visit determines the next input.
+  obtain ⟨⟨next, todo1⟩, _, run⟩ := bind_eq_ok run
+  cases next with
+  | none => cases Result.ok_injective run; rfl
+  | some pair =>
+    obtain ⟨e, done⟩ := pair
+    obtain ⟨stage, _, run⟩ := bind_eq_ok run
+    obtain ⟨action, select, run⟩ := bind_eq_ok run
+    rcases stage with todo2 | (updated | stop)
+    · cases Result.ok_injective select
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run
+    · cases Result.ok_injective select
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run
+    · cases Result.ok_injective select
+      cases Result.ok_injective run
+      trivial
 
 private theorem peel_keeps_input (s : parse.Input) (records : inductive.BlockRecords) (np : Usize)
     (bodies : alloc.vec.Vec U32) (ctor : inductive.Ctor) (iter : core.slice.iter.Iter inductive.Ctor)
