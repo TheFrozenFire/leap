@@ -8,29 +8,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.env.format_str_display
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.error.duplicate_mutual_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.error.duplicate_universe_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.error.undefined_universe_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.error.universe_arity
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.flat.observe
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.inductive.LevelCopy.is_not_zero
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.inductive.Nested.constructor_origin_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.inductive.dependencies.check_loop8_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_2 Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
-set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_2

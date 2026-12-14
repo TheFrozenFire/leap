@@ -9,8 +9,8 @@ and `Layered.Nbe.Motives`:
 - `sound_beta` (`Derives.beta` → `MotiveApply`)
 - `sound_stepDelta` (`Derives.stepDelta` → `MotiveStep`)
 - `sound_whnfRefl`, `sound_whnfStep` (`Derives.whnfRefl` / `whnfStep` → `MotiveWhnf`)
-- `sound_const` (`Derives.const`, incl. `ClassFits .Opaque` → `MotiveEval`)
-- `sound_neutralProj` (`Derives.neutralProj`, `ProjStuck` → `MotiveProject`)
+- `sound_const` (`Derives.const` → `MotiveEval`)
+- `sound_neutralProj` (`Derives.neutralProj` → `MotiveProject`)
 - `sound_instLamType` (`Derives.instLamType` → `MotiveInst`)
 - `sound_appFullUses` (`Derives.appFullUses` → `MotiveInferFull`, both `.io` and `.full`)
 - `sound_ioOfFull` (`Derives.ioOfFull` → `MotiveInferIO`)
@@ -280,7 +280,10 @@ theorem sound_whnfStep {W : World} {g : GenContextC} {Δ : Ctx} {v v' r : CVal}
   have hs := hstepEq T hT
   exact hs.trans (hwhnfEq T hs.right)
 
-/-! ### 5. `const` (including `ClassFits .Opaque`) and `neutralProj` (`ProjStuck`) -/
+/-! ### 5. `const` and `neutralProj`
+
+`Derives.const` and `Derives.neutralProj` impose `ClassFits` and `ProjStuck`, respectively.
+The soundness proofs use only the declaration and representation evidence. -/
 
 theorem sound_const {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : Std.U32}
     {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl} {c : nbe.Class} {v : CVal}

@@ -19,29 +19,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.inductive.verify_rec_loop0_loop1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.inductive.zero_rank_peel_domains
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.native.Closure.of_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.absent_arguments_loop1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.binds_unused
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.check_constant
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.check_telescope_inner_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.const_levels
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.exact_vars_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.nat_constructor
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.positive_instance
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_2 Kernel.nbe.Engine.same_closure
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L004_2

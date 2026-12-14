@@ -9,29 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.intern_bound_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.level_args_at_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.level_args_uncached
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.loose_from_packed
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.mask_from_packed
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_literal
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_literal_at
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_uncached
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nodes_equal_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.packed_ref
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.packed_ref_slow
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.packed_uncached
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_9

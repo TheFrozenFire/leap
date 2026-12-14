@@ -995,19 +995,14 @@ def emit_derive_cmds(inst, refused, funcs, recovers, mutuals):
                 continue
             seen_mutual.add(f0)
             n = len(members)
-            lines.append(f"set_option maxRecDepth 100000 in")
             lines.append(f"derive_host_mutual_setup {inst} Kernel.{f0}")
             for j in range(n):
-                lines.append(f"set_option maxRecDepth 100000 in")
                 lines.append(f"derive_host_mutual_member {inst} {refused} Kernel.{f0} {j}")
-            lines.append(f"set_option maxRecDepth 100000 in")
             lines.append(f"derive_host_mutual_members {inst} Kernel.{f0}")
             for i in range(0, n, 12):
                 js = " ".join(str(j) for j in range(i, min(i + 12, n)))
-                lines.append(f"set_option maxRecDepth 100000 in")
                 lines.append(f"derive_host_mutual_wrap {inst} Kernel.{f0} {js}")
         else:
-            lines.append(f"set_option maxRecDepth 100000 in")
             lines.append(f"{cmd} {inst} {refused} {f}")
     return lines
 
@@ -1024,21 +1019,15 @@ def emit_reads_cmds(inst, mod, funcs, mutuals):
                 continue
             seen_mutual.add(f0)
             n = len(members)
-            lines.append("set_option maxRecDepth 100000 in")
             lines.append(f"derive_reads_mutual_sites {inst} Kernel.{f0}")
             for j in range(n):
-                lines.append("set_option maxRecDepth 100000 in")
                 lines.append(f"derive_reads_mutual_member {inst} Kernel.{f0} {j}")
-            lines.append("set_option maxRecDepth 100000 in")
             lines.append(f"derive_reads_mutual_finish {inst} Kernel.{f0}")
             for i in range(0, n, 12):
                 fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
-                lines.append("set_option maxRecDepth 100000 in")
                 lines.append(f"derive_reads_for {inst} {mod} {fs}")
         else:
-            lines.append("set_option maxRecDepth 100000 in")
             lines.append(f"derive_reads_for {inst} {mod} {f}")
-    lines.append("set_option maxRecDepth 100000 in")
     lines.append(f"derive_reads_within {inst} {mod}")
     return lines
 
@@ -1056,18 +1045,13 @@ def emit_same_cmds(mod, funcs, mutuals):
             seen_mutual.add(f0)
             n = len(members)
             for j in range(n):
-                lines.append("set_option maxRecDepth 100000 in")
                 lines.append(f"derive_same_mutual_member Kernel.{f0} {j}")
-            lines.append("set_option maxRecDepth 100000 in")
             lines.append(f"derive_same_mutual_finish Kernel.{f0}")
             for i in range(0, n, 12):
                 fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
-                lines.append("set_option maxRecDepth 100000 in")
                 lines.append(f"derive_same_for {mod} {fs}")
         else:
-            lines.append("set_option maxRecDepth 100000 in")
             lines.append(f"derive_same_for {mod} {f}")
-    lines.append("set_option maxRecDepth 100000 in")
     lines.append(f"derive_same_histories {mod}")
     return lines
 
