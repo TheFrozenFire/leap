@@ -22,9 +22,9 @@ KERNEL_PATHS = ("kernel/src", "kernel/Cargo.toml", "kernel/Cargo.lock", "kernel/
 
 
 def generated_digest(read):
-    """generated-digest.sh hashes the two sha256sum lines, including their file names."""
+    """generated-digest.sh hashes the three sha256sum lines, including their file names."""
     manifest = hashlib.sha256()
-    for name in ("Types.lean", "Funs.lean"):
+    for name in ("Types.lean", "Funs.lean", "Monotonicity.lean"):
         digest = hashlib.sha256(read(ROOT + "/generated/Kernel/" + name)).hexdigest()
         manifest.update(f"{digest}  {name}\n".encode())
     return manifest.hexdigest()

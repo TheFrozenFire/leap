@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Translate the whole leap-kernel crate to Lean with Charon (zksecurity/charon-pp) and Aeneas (zksecurity/aeneas-pp, the
-# revision refinement/lakefile.toml pins for its Lean library). The items it selects are in selection.txt; its output
-# is the final generated image: nothing rewrites it afterwards.
+# Translate the whole leap-kernel crate to Lean with Aeneas (zksecurity/aeneas-pp, the revision refinement/lakefile.toml
+# pins for its Lean library) and the Charon revision that Aeneas revision pins (its charon-pin). The items it selects
+# are in selection.txt; its output is the final generated image: nothing rewrites it afterwards.
 #
 # Usage:
 #   CHARON=<charon> AENEAS=<aeneas> DEST=<out-dir> LLBC=<file> KERNEL_DIR=<kernel-dir> translate.sh
@@ -17,6 +17,14 @@ aeneas_rev=$("${AENEAS:?}" -version | awk '{print $2}')
 pinned_rev=$(sed -n 's/^rev = "\([0-9a-f]*\)"$/\1/p' "$here/../refinement/lakefile.toml" | head -1)
 if [[ -z "$pinned_rev" || "$pinned_rev" != "$aeneas_rev"* ]]; then
   echo "translate.sh: Aeneas is at $aeneas_rev, refinement/lakefile.toml pins $pinned_rev" >&2
+  exit 1
+fi
+# Lake checks out the pinned Aeneas repository as the refinement workspace's `aeneas` package.
+charon_pin=$(git -C "$here/../metalean/.lake/packages/aeneas" show "$pinned_rev:charon-pin" | grep -v '^#' |
+  tr -d '[:space:]')
+charon_rev=$("${CHARON:?}" version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p')
+if [[ -z "$charon_rev" || "$charon_pin" != "$charon_rev"* ]]; then
+  echo "translate.sh: Charon is at '$charon_rev', Aeneas $pinned_rev pins $charon_pin" >&2
   exit 1
 fi
 

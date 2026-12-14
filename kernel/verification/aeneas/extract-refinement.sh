@@ -3,7 +3,8 @@
 # commit with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
 # `Generated.stamp`.
 #
-# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time).
+# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time). Charon runs with the Rust
+# toolchain of the caller's environment (`nightly-2026-09-17`, see REPRODUCE.md).
 #
 # Usage:
 #   CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh [--commit=<sha>]
@@ -23,13 +24,6 @@ while [[ $# -gt 0 ]]; do
 done
 
 : "${CHARON:?}" "${AENEAS:?}"
-if [[ -z "${RUST_NIGHTLY_BIN:-}" && -d "/home/agent/aeneas-probe/.rustup/toolchains/nightly-2026-09-17-x86_64-unknown-linux-gnu/bin" ]]; then
-  RUST_NIGHTLY_ROOT="/home/agent/aeneas-probe/.rustup/toolchains/nightly-2026-09-17-x86_64-unknown-linux-gnu"
-  export PATH="$RUST_NIGHTLY_ROOT/bin:$PATH"
-  export LD_LIBRARY_PATH="$RUST_NIGHTLY_ROOT/lib:${LD_LIBRARY_PATH:-}"
-  export RUSTUP_HOME="/home/agent/aeneas-probe/.rustup"
-  export CARGO_HOME="/home/agent/aeneas-probe/.cargo"
-fi
 
 resolved_commit=$(git -C "$repo" rev-parse "$commit")
 work=$(mktemp -d /tmp/leap-extract-XXXXXX)
