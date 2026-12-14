@@ -201,7 +201,7 @@ private theorem workerTyValue_readbackP {o : Option InputId} {rows : U32 → Opt
   obtain ⟨tc, read, bound, allows⟩ := rep
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have spec : TyValueSpec (worldIn false en) (fun a b => bodyAt (Twin.Body.Kernel.nbe.Engine.ty_value a b) q) :=
-    Knot.of_post30 (fun x w mid h => (Knot.evaluator_twin_spec (worldIn false en) o 30 x q w mid h).2 legal)
+    Knot.engine_ty_value_soundP (worldIn false en) o q legal
   obtain ⟨G', corePost, result⟩ := spec inv read bound allows (atCursor_of run)
   refine ⟨G', ReadbackPostIn.of_engine outer corePost, ?_, ?_⟩
   · intro v hit
@@ -1042,7 +1042,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
     have domain : LamDomainSpec (worldIn false en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-      Knot.of_post35 (fun x w mid h => (Knot.evaluator_twin_spec (worldIn false en) o 35 x q w mid h).2 legal)
+      Knot.engine_lam_domain_soundP (worldIn false en) o q legal
     obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
     obtain ⟨_, cut⟩ := body_prefix _ _ hld
     have legal := allReplies_suffix (cut ▸ legal)
@@ -1356,7 +1356,7 @@ theorem _root_.Layered.Stateful.workerSourceSort_postP {W : Layered.Nbe.World} {
       ∀ f, r = .Err f → FailureIn W G' Δ out f := by
   dsimp only at run
   have spec : SourceSortLevelSpec W (fun en v env e => bodyAt (Twin.Body.Kernel.nbe.Engine.source_sort_level en v env e) q) :=
-    Knot.of_post24 (fun x w mid h => (Knot.evaluator_twin_spec W o 24 x q w mid h).2 legal)
+    Knot.engine_source_sort_level_soundP W o q legal
   obtain ⟨a, read, bound, allows⟩ := atValue
   obtain ⟨G', frame, result⟩ := spec inv read bound allows envAt source (bodyAt_of run)
   refine ⟨G', frame, ?_, ?_⟩
