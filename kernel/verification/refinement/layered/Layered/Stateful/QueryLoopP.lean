@@ -1577,7 +1577,7 @@ theorem query_answer_frameP {o : Option InputId} {rows : U32 → Option env.Decl
       rw [hslv] at hrun
       obtain ⟨ta, hta⟩ := ho.decodes (hops a (by simp [queryOperands]))
       obtain ⟨tb, htb⟩ := ho.decodes (hops b (by simp [queryOperands]))
-      obtain ⟨hqp1, -, -, -⟩ := openRun_post nativeAuthorizedFrame hrun hinv ho (tes := [ta, tb])
+      obtain ⟨hqp1, -, -, -⟩ := openRun_post hrun hinv ho (tes := [ta, tb])
         (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
       obtain ⟨ia, _, run⟩ := body_bind_lift_ok run
       obtain ⟨ib, _, run⟩ := body_bind_lift_ok run
@@ -1628,7 +1628,7 @@ theorem query_answer_frameP {o : Option InputId} {rows : U32 → Option env.Decl
       have hrun := open_ok hopenSrc
       rw [hslv] at hrun
       obtain ⟨ta, hta⟩ := ho.decodes (hops e (by simp [queryOperands]))
-      obtain ⟨r1, hbs, hqp1, hr1, hbindF⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun
+      obtain ⟨r1, hbs, hqp1, hr1, hbindF⟩ := retry_open_first hinv ho hloc hta hrun
       obtain ⟨_, _, hlsBds, _⟩ := hopenBds ls bs rfl
       obtain ⟨i2, hi2, run⟩ := body_bind_lift_ok run
       have e2 := vec_index_usize_val hi2
@@ -1792,7 +1792,7 @@ theorem query_answer_soundP
       | _, _ => False) :
     Model.Answers k.entries mq mans := by
   obtain ⟨G0, storeInv⟩ := hstate.inv
-  have hnat := hstate.nat authorizedNatReserved ck₀.en hkn
+  have hnat := hstate.nat hkn
   obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, hpar₀, hus₀, -, -⟩ :=
     query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat storeInv
   have hinv : Inv (engineWorld ck.en) G' Δ ck.en := by
@@ -1910,7 +1910,7 @@ theorem query_answer_soundP
                 | flag _ => exact False.elim hdenAns
                 | term ansTm =>
                   obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
-                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
+                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first hinv ho hloc hta hrun0
                   have hiEq : i = r1 := by
                     have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
                   subst hiEq
@@ -2029,7 +2029,7 @@ theorem query_answer_soundP
                 | flag _ => exact False.elim hdenAns
                 | term ansTm =>
                   obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
-                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first nativeAuthorizedFrame hinv ho hloc hta hrun0
+                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first hinv ho hloc hta hrun0
                   have hiEq : i = r1 := by
                     have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
                   subst hiEq
@@ -2083,7 +2083,7 @@ theorem query_answer_soundP
         have hbsLen : bs.val.length = 2 := by rw [hbsLen0, hslv]; rfl
         obtain ⟨rta, hrta⟩ := ho.decodes (by rw [ht]; exact hboundA)
         obtain ⟨rtb, hrtb⟩ := ho.decodes (by rw [ht]; exact hboundB)
-        obtain ⟨hqp1, -, _, _, _, _⟩ := openRun_post nativeAuthorizedFrame hrun0 hinv ho
+        obtain ⟨hqp1, -, _, _, _, _⟩ := openRun_post hrun0 hinv ho
           (tes := [rta, rtb]) (.cons hrta (.cons hrtb .nil)) .nil .nil (fun h => absurd rfl h)
         obtain ⟨ra, rb, hbs⟩ : ∃ ra rb, bs.val = [ra, rb] := by
           rcases h1 : bs.val with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> simp [h1] at hbsLen
