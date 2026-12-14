@@ -634,6 +634,51 @@ private meta def solveSimBind (parts : ProofParts) (recurse : SimContinuation) (
   let (hrun2, hlegMid, hfk, subK) ← splitProdAndClean aFV hrun2 hlegMid hfk subK
   return ← recurse hrun2 hlegMid hfk subK
 
+private theorem scalar_eq_of_bv_eq {ty : UScalarTy} {x y : UScalar ty}
+    (same : x.bv = y.bv) : x = y := by
+  cases x
+  cases y
+  cases same
+  rfl
+
+/-- Prove a mismatch using the guard and the literal matcher's default-branch premise. -/
+private meta def closeScalarMismatch (goal : MVarId) (guardName : Name) : MetaM (Option Bool) :=
+  goal.withContext do
+    let some guard := (← getLCtx).findFromUserName? guardName | return none
+    let ty := guard.type.consumeMData
+    let negated := ty.isAppOfArity ``Not 1
+    let proposition := if negated then ty.appArg! else ty
+    let some (_, lhs, rhs) := proposition.eq? | return none
+    let lhs := lhs.consumeMData
+    let some scalar :=
+      if lhs.isAppOfArity ``UScalar.bv 2 then some lhs.appArg!
+      else match lhs with
+        | .proj ``UScalar 0 value => some value
+        | _ => none
+      | return none
+    let guardProof := guard.toExpr
+    let target ← goal.getType
+    if !proposition.hasFVar && !proposition.hasMVar then
+      let opposite := if negated then proposition else mkApp (mkConst ``Not) proposition
+      let decision ← mkAppM ``decide #[opposite]
+      unless ← isDefEq decision (mkConst ``Bool.true) do return some false
+      let proof ← mkDecideProof opposite
+      let impossible := if negated then mkApp guardProof proof else mkApp proof guardProof
+      goal.assign (← mkFalseElim target impossible)
+      return some true
+    for premise in ← getLCtx do
+      let premiseTy := premise.type.consumeMData
+      unless premiseTy.isForall && premiseTy.bindingBody!.isConstOf ``False do continue
+      let some (scalarTy, left, literal) := premiseTy.bindingDomain!.eq? | continue
+      unless left == scalar && scalarTy.isAppOfArity ``UScalar 1 && !literal.hasFVar do continue
+      let tag := scalarTy.appArg!
+      if ← withReducible (isDefEq rhs (mkApp2 (mkConst ``UScalar.bv) tag literal)) then
+        if negated then return some false
+        let eq := mkAppN (mkConst ``scalar_eq_of_bv_eq) #[tag, scalar, literal, guardProof]
+        goal.assign (← mkFalseElim target (mkApp premise.toExpr eq))
+        return some true
+    return none
+
 private meta def solveSimConditional (recurse : SimContinuation) (ctx : SimCtx)
     (hrun hleg hfalse : FVarId) (goal : MVarId) (m rhs : Expr) : TermElabM Bool := do
   -- 7. `dite` / `ite`
@@ -691,27 +736,29 @@ private meta def solveSimConditional (recurse : SimContinuation) (ctx : SimCtx)
       let [subT, subE] ← applyWithHyps goal ``mbody_sim_dite_split #[mkFVar hrunUse] (some ctx.tok₀)
         | throwError "solveMBodySim: mbody_sim_dite_split failed"
       for sub in [subT, subE] do
-        let (hcFV, sub) ← sub.intro1P
+        let guardName ← mkFreshUserName `simGuard
+        let (_, sub) ← sub.intro guardName
         let (hrun', sub) ← sub.intro1P
         let subs ← Tactic.run sub do
           evalTactic (← `(tactic| split))
         for s in subs do
           -- Try to close impossible branch (saving/restoring state if it doesn't close completely!)
-          let closed ← s.withContext do
-            let saved ← saveState
-            try
-              let rem ← Tactic.run s do
-                evalTactic (← `(tactic| first | contradiction | (exfalso; simp_all [UScalar.ext_iff, UScalar.mk.injEq]) | (exfalso; grind)))
-              if rem.isEmpty then
-                pure true
-              else
-                restoreState saved
-                pure false
-            catch _ =>
-              restoreState saved
-              pure false
+          let closed ← match ← closeScalarMismatch s guardName with
+            | some closed => pure closed
+            | none => s.withContext do
+                let saved ← saveState
+                try
+                  let rem ← Tactic.run s do
+                    evalTactic (← `(tactic| first | contradiction | (exfalso; simp_all [UScalar.ext_iff, UScalar.mk.injEq]) | (exfalso; grind)))
+                  if rem.isEmpty then
+                    pure true
+                  else
+                    restoreState saved
+                    pure false
+                catch _ =>
+                  restoreState saved
+                  pure false
           unless closed do
-            let _ := hcFV
             let (hrunN, hlegN, hfalseN, s') ← s.withContext do
               -- Re-locate `hrun`, `hleg`, `hfalse` after `split` in case `split` substituted variables
               let mut hrunF := hrun'
