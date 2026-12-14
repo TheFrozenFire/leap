@@ -998,7 +998,6 @@ private abbrev RestoreResult (α : Type) :=
 private abbrev RestoreLoopResult := RestoreResult U32
 
 -- The mutual restoration induction splits the full extracted node traversal.
-set_option maxHeartbeats 1600000 in
 private theorem restore_name_map {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {recmap : Slice (U32 × U32)} {r}
     (h : inductive.Nested.restore ns inp e recmap = Result.ok (r, out)) :

@@ -4228,7 +4228,6 @@ private def SchemaConstSafeProp (W : Layered.Nbe.World) (Δ : Layered.Nbe.Ctx) (
       ∃ d, W.decl c = some d ∧ d.Safe ∧ d.params.length = k
   | _ => True
 
-set_option maxHeartbeats 800000 in
 -- Induction over the full `Derives` relation (~70 constructors) with `all_goals`.
 private theorem schema_const_safe {W Δ form c k} (derivation : Derives W Δ form) :
     SchemaConstSafeProp W Δ c k form := by

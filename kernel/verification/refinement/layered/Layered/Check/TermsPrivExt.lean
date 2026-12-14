@@ -435,7 +435,6 @@ private theorem pack_and_push_loop_growth' {s : scope_backend.Storage} {mt : sco
       Result.ok s') : GrowthBL s s' :=
   pack_and_push_loop_growth _ s s' i rfl h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
@@ -445,7 +444,6 @@ private theorem push_binary_inline_growth {s : scope_backend.Storage} {kind : sc
   wind_using h [arena_push_growth, record_free_bound_growth]
   all_goals growth_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
@@ -461,7 +459,6 @@ theorem try_push_inline_storage_growth {s : scope_backend.Storage} {node : expr_
     StorageGrowth s r.2 :=
   (try_push_inline_growth h).growth
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
@@ -484,7 +481,6 @@ private theorem push_node_slow_growth {s : scope_backend.Storage} {node : expr_a
   wind_using h [pack_and_push_growth]
   all_goals first | exact pack_and_push_growth h | growth_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem storage_node_growth {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
@@ -670,7 +666,6 @@ private theorem binary_candidates_growth' {s : scope_backend.Storage} {kind : sc
       ph nd hi = Result.ok out) : GrowthBL s (foundStore s out) :=
   binary_candidates_growth s kind binder tw a b len hash tag ib ph nd hi iter out h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem intern_bound_loop0_growth (s : scope_backend.Storage) (i : U32) (hash : U64)
     (tag : U32) :
@@ -681,7 +676,6 @@ private theorem intern_bound_loop0_growth (s : scope_backend.Storage) (i : U32) 
   wind_using h [arena_push_growth, push_node_slow_growth, bound_candidates_growth']
   all_goals first | exact ih _ _ h | growth_close h
 
-set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem intern_binary_loop0_growth (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :

@@ -31,7 +31,7 @@ The script extracts the pinned Rust commit with `-Coverflow-checks=no` and zero 
 
 1. Stages the Aeneas Lean backend into `kernel/verification/refinement/.lake/aeneas`, applies `patches/03-aeneas-pp-lean436.patch`, aligns its `lean-toolchain` and `lakefile.lean` Mathlib pin to `v4.36.0-rc2`, and removes its stale `lake-manifest.json` so Lake resolves one shared `v4.36.0-rc2` Mathlib across `Aeneas`, `Metalean`, `Kernel`, and `LeapRefinement`.
 2. Runs `translate.sh --mode=whole --fix-codegen --keep-templates` (Charon → Aeneas → `normalize-image.py` factoring the 178-definition `nbe` mutual block).
-3. Copies `Types.lean`, `Funs.lean`, both external declaration templates, and `Monotonicity.lean` into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
+3. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
 4. Records the exact commit, patch digests, source digest, generated digest, Charon version, Aeneas revision, and Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`.
 
 ## 4. Patches in `patches/`

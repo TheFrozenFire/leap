@@ -146,7 +146,6 @@ python3 "$here/seal-stand-ins.py" "$gen_dir/Funs.lean" \
   snapshot.pages.decoded_bytes nbe.Store.size storage.page_cache.unlock
 cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal_Template.lean"
 cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal_Template.lean"
-cp "$here/lean/Kernel/Monotonicity.lean" "$gen_dir/Monotonicity.lean"
 
 # Verify reviewed external interfaces (`TypesExternal.lean`, `FunsExternal.lean`, `models/KernelModel/*`)
 # cover every symbol in the fresh raw templates.

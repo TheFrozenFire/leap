@@ -3,7 +3,6 @@ import LeapRefinement.Models.Host
 open Aeneas Aeneas.Std Result Kernel
 
 set_option maxRecDepth 8192
-set_option maxHeartbeats 2000000
 
 #guard System.Platform.numBits == 64
 

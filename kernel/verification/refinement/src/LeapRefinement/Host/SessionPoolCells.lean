@@ -282,7 +282,6 @@ theorem WorkerHeap.scopePop_fresh {p : Nat} {h rest : WorkerHeap p} {lane id}
     obtain ⟨_, -, hs⟩ := Option.bind_eq_some_iff.mp hs
     exact ⟨Heap.replace_fresh (Heap.remove_fresh hf hrem) hs, (Heap.replace_next hs).trans (Heap.remove_next hrem)⟩
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_heap_fresh {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (hf : s.heap.Fresh) (heff : CellEffect s l pos t preds) :
@@ -498,7 +497,6 @@ theorem StdMutexState.set_handle_other {p : Nat} (s : StdMutexState p) {m : Mute
     (v) (cid : Nat) : (s.set m id v).entries .handle cid = s.entries .handle cid := by
   cases m <;> simp_all [StdMutexState.set]
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_handleMutex_step {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} {tracked : Option (Nat × std.sync.mpsc.Receiver WorkerValue)}
@@ -953,7 +951,6 @@ theorem WorkerHeap.dropEnd_endpointsBelow {p : Nat} {h rest : WorkerHeap p} {kin
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hs)
     exact hdo c' upd hrep
 
-set_option maxHeartbeats 4000000 in
 -- Exhaustive case split over `CellEffect` and `SiteEffect` rows.
 theorem cellEffect_endpointsBelow {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (hb : EndpointsBelow s.heap) (heff : CellEffect s l pos t preds) :

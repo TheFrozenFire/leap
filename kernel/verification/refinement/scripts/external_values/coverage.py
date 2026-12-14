@@ -30,7 +30,7 @@ def get_inventory(output):
         raise ValueError(f"value inventory module lists differ: {sorted(imports ^ sources.keys())}")
     path = output / "model-inventory.jsonl"
     with path.open("w") as stream:
-        subprocess.run(["lake", "env", "lean", str(Path(__file__).with_name("Inventory.lean"))],
+        subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(Path(__file__).with_name("Inventory.lean"))],
                        cwd=ROOT, stdout=stream, check=True)
     records = [json.loads(line) for line in path.read_text().splitlines()]
     inventory = {row["name"]: row for row in records}
