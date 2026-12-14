@@ -1046,6 +1046,29 @@ theorem filterMap_congr_of_mem.{u, v} {α : Type u} {β : Type v} {f g : α → 
     simp only [List.filterMap_cons, h x List.mem_cons_self]
     cases g x <;> simp [ih fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
+private theorem fineDraw_nonAtomic {A : ABI} {p : Nat} (owner act : Activation p) (iid : InputId)
+    (rep : ReplyAt Generated.signature) (hne : rep.site ≠ .atomicUpdate) :
+    ((directReply owner (⟨act, .returnSite rep⟩ : Label A p)).bind fun x =>
+      match x with
+      | ⟨.atomicUpdate, _, ans, _⟩ => (replyDraw ans).map fun o => (iid, (⟨o.toBitVec⟩ : U64))
+      | _ => none) = callDrawOf owner iid (⟨act, .returnSite rep⟩ : Label A p) := by
+  obtain ⟨site, arg, ans, tk⟩ := rep
+  cases site with
+  | atomicUpdate => exact absurd rfl hne
+  | _ =>
+    dsimp only [directReply, callDrawOf, Label.drawEvent]
+    split <;> rfl
+
+private theorem fineDraw_nonReturnSite {A : ABI} {p : Nat} (owner act : Activation p) (iid : InputId)
+    (obs : Observation A p) (hne : ∀ rep, obs ≠ .returnSite rep) :
+    ((directReply owner (⟨act, obs⟩ : Label A p)).bind fun x =>
+      match x with
+      | ⟨.atomicUpdate, _, ans, _⟩ => (replyDraw ans).map fun o => (iid, (⟨o.toBitVec⟩ : U64))
+      | _ => none) = callDrawOf owner iid (⟨act, obs⟩ : Label A p) := by
+  cases obs with
+  | returnSite rep => exact absurd rfl (hne rep)
+  | _ => rfl
+
 /-- The successful draws in a returned call's fine cursor are exactly `r.callDraws j`. -/
 theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller)
     {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
@@ -1066,11 +1089,11 @@ theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller)
   have hdl : d < r.log.length := by omega
   generalize hld : r.log[d] = lab
   obtain ⟨act, obs⟩ := lab
-  cases obs with
-  | returnSite rep =>
-    obtain ⟨site, arg, ans, tk⟩ := rep
-    cases site with
-    | atomicUpdate =>
+  by_cases hobs : ∃ rep, obs = .returnSite rep
+  · obtain ⟨rep, rfl⟩ := hobs
+    by_cases hsite : rep.site = .atomicUpdate
+    · obtain ⟨site, arg, ans, tk⟩ := rep
+      cases hsite
       simp only [directReply, callDrawOf, Label.drawEvent]
       by_cases hact : act = owner
       · subst hact
@@ -1088,11 +1111,8 @@ theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller)
           simp only at hlane hpar
           subst hlane; subst hpar; rfl
         · simp [hlane]
-    | _ =>
-      simp only [directReply, callDrawOf, Label.drawEvent]
-      split <;> rfl
-  | _ =>
-    simp [directReply, callDrawOf, Label.drawEvent]
+    · exact fineDraw_nonAtomic owner act iid rep hsite
+  · exact fineDraw_nonReturnSite owner act iid obs (fun rep h => hobs ⟨rep, h⟩)
 
 /-- A call with no target input has no successful `.atomicUpdate` replies in its fine cursor. -/
 theorem Run.noDraws_of_noTarget (r : Run b H) (hc : r.WellBehavedCaller)
