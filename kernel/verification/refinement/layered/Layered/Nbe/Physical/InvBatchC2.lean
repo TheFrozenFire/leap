@@ -582,13 +582,13 @@ theorem universes_positive_sound {W G Δ} {en : nbe.Engine} {l : U32} {u : Lvl}
     (hinv : Inv W G Δ en) (hl : (EngineRd en).LvlReads l u)
     (h : term.Universes.positive en.s.u l = ok true) : u.Positive := by
   unfold term.Universes.positive at h
-  exact definitely_positive_lvlEval hinv.levels.mem hl h
+  exact definitely_positive_lvlEval hl h
 
 theorem terms_positive_sound {W G Δ} {en : nbe.Engine} {l : U32} {u : Lvl}
     (hinv : Inv W G Δ en) (hlt : l.val < arenaLen en.t.u.levels) (hl : W.level l = some u)
     (h : term.Terms.positive en.t l = ok true) : u.Positive := by
   unfold term.Terms.positive term.Universes.positive at h
-  exact definitely_positive_lvlEval hinv.world.srcLevels.1 (hinv.world.srcLevels.2.2 l u hlt hl) h
+  exact definitely_positive_lvlEval (hinv.world.srcLevels.2.2 l u hlt hl) h
 
 private theorem lvl_positive_under {u : Lvl} {σ : CEnv} (h : u.Positive) :
     (u.under σ).Positive := fun φ => h (σ.subst φ)

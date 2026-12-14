@@ -38,7 +38,6 @@ private theorem pack_inj_u32 {a1 b1 a2 b2 : U32}
 
 theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl}
-    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u)
     (h : verified_universe.definitely_positive source a = ok true) :
     u.Positive := by
@@ -191,7 +190,7 @@ theorem make_imax_lvlEval {source source' : verified_arena.Arena level_ast.Univ}
       · obtain ⟨bpos, hpos, h⟩ := bind_eq_ok h
         cases bpos with
         | true =>
-          have hvpos := definitely_positive_lvlEval hw.mem hb hpos
+          have hvpos := definitely_positive_lvlEval hb hpos
           obtain ⟨hw', hext, hd⟩ := make_max_lvlEval hw ha hb h
           have heq : u.max v = u.imax v := by
             funext φ
@@ -1652,7 +1651,7 @@ theorem never_zero_spec {W : World} {e e' : nbe.Engine} {n : U32}
       have hev : LvlEval (arenaCell e.t.u.levels) resLvl u := hsrc.2.2 resLvl u hlt hu
       unfold term.Terms.positive term.Universes.positive at hb
       exact ⟨di, np, ni, ctors, rec, refl, nst, all, resLvl, idx, u, hdi, hdk, hu,
-        definitely_positive_lvlEval hsrc.1 hev hb⟩
+        definitely_positive_lvlEval hev hb⟩
     | _ =>
       simp [hk] at h
       obtain ⟨rfl, rfl⟩ := h

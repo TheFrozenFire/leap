@@ -283,7 +283,6 @@ theorem record_new_name_frame {ev ev' : env.Environment} {n n' : U32} {key : env
     rw [alloc.sync.Arc.get_mut.eq_source] at hgm
     simp only [alloc.sync.Arc.get_mut.source] at hgm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-    try simp only at h
     obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hmf := map_insert_if_absent_flat hia
     simp only [Aeneas.Std.uncurry_apply_pair] at h

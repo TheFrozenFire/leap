@@ -150,13 +150,6 @@ private theorem vec_clone_u32_val {v v' : alloc.vec.Vec U32}
   rw [hs, Aeneas.Std.WP.spec_ok] at hsp
   exact congrArg Slice.val hsp.symm
 
-private theorem eq_spec_u32_ke : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
-
-private theorem borrow_spec_u32_ke :
-    KernelModel.BorrowSpec (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 id :=
-  ⟨fun _ => rfl, eq_spec_u32_ke⟩
-
 private theorem eq_spec_pair_u32_v :
     KernelModel.EqSpec (Pair.Insts.CoreCmpEq core.cmp.EqU32 nbe.V.Insts.CoreCmpEq) := by
   intro ⟨a1, a2⟩ ⟨b1, b2⟩
@@ -164,7 +157,7 @@ private theorem eq_spec_pair_u32_v :
     let b ← core.cmp.EqU32.partialEqInst.eq a1 b1
     if b = true then nbe.V.Insts.CoreCmpPartialEqV.eq a2 b2 else ok false) =
       ok (@decide ((a1, a2) = (b1, b2)) (Classical.propDecidable _))
-  rw [eq_spec_u32_ke a1 b1, bind_ok]
+  rw [Leap.Refinement.Models.eqSpec_u32 a1 b1, bind_ok]
   by_cases h1 : a1 = b1 <;> by_cases h2 : a2 = b2 <;>
     simp [nbe.V.Insts.CoreCmpPartialEqV.eq, h1, h2]
 
@@ -235,7 +228,7 @@ private theorem eq_spec_sparse_env_key :
     if b = true then (alloc.vec.Vec.Insts.CoreCmpEq alloc.alloc.Global
         (Pair.Insts.CoreCmpEq core.cmp.EqU32 nbe.V.Insts.CoreCmpEq)).partialEqInst.eq v1 v2
     else ok false) = ok (@decide ((s1, v1) = (s2, v2)) (Classical.propDecidable _))
-  rw [eq_spec_u32_ke s1 s2, bind_ok]
+  rw [Leap.Refinement.Models.eqSpec_u32 s1 s2, bind_ok]
   by_cases hs : s1 = s2
   · subst hs
     have ht : (@decide (s1 = s1) (Classical.propDecidable _)) = true :=
@@ -1073,7 +1066,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
                 intro sub o3 vs hget hexp
                 have ho3 := option_expect_eq hexp
                 rw [ho3] at hget
-                obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_ke hget
+                obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 hget
                 have hkEq : k0 = sub := hk0
                 rw [hkEq] at hmem
                 exact hinv.cache.keyEnv.exactVars sub vs hmem
@@ -1192,7 +1185,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
           StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
         have hexact1 : ExactVarsOK W (EngineRd en1) := by
           intro ex vs hmem
-          rcases hashmap_insert_entries_mem eq_spec_u32_ke hins ex vs hmem with ⟨rfl, rfl⟩ | hold
+          rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hins ex vs hmem with ⟨rfl, rfl⟩ | hold
           · exact hentry
           · exact hinv.cache.keyEnv.exactVars ex vs hold
         have hkey1 : KeyEnvCacheOK W G (EngineRd en1) :=
@@ -3502,7 +3495,7 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
     obtain ⟨hp1, h1envs, _, _, _, _, _, _⟩ := exact_vars_spec hinv hexact
     have ho1Some := option_expect_eq hexp
     rw [ho1Some] at ho1
-    obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_ke ho1
+    obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho1
     have hkEq : k0 = e := hk0
     rw [hkEq] at hmem
     have hvarsEntry : ExactVarsEntry W e vars := hp1.inv.cache.keyEnv.exactVars e vars hmem

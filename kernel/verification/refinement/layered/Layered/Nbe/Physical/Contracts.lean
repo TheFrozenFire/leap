@@ -106,18 +106,18 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 
 set_option maxRecDepth 100000 in
 /-- `charge_probe_spec` over the twin's pure core: the run hypothesis is the body's run at a
-legal cursor, and its embedded body `nbe.Engine.heartbeat` (a poll site, so no source equation)
+cursor, and its embedded body `nbe.Engine.heartbeat` (a poll site, so no source equation)
 enters through `heartbeat_specP`. -/
 theorem charge_probe_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply c o) q)
+    {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
   obtain ⟨rest, h⟩ := of_bodyAt h
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
   have hp1 : EnginePost W G Δ en self1 G := by
-    have he := (heartbeat_specP hq (bodyAt_of hhbT)).1
+    have he := (heartbeat_specP (bodyAt_of hhbT)).1
     exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
       (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
       (by rw [he]) (by rw [he]; exact hinv.trialEvals)

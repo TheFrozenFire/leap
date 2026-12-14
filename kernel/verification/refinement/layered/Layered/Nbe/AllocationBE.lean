@@ -420,11 +420,6 @@ theorem view_args_spec {vw : nbe.View} {sp : Std.U32} {sl : Slice nbe.V}
 
 /-! ### 4. Lawful Key Equality & Borrow Lemmas for NBE HashMaps -/
 
-private theorem eq_spec_u32 : KernelModel.EqSpec core.cmp.EqU32 := by
-  intro k q
-  by_cases h : k = q <;>
-    simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
-
 private theorem eq_spec_biguint :
     KernelModel.EqSpec num_bigint.biguint.BigUint.Insts.CoreCmpEq := by
   intro k q
@@ -477,9 +472,9 @@ private theorem eq_spec_box_slice_u32 :
   intro k q
   exact eq_spec_slice_u32 k q
 
-private theorem borrow_spec_u32 :
+theorem borrow_spec_u32 :
     KernelModel.BorrowSpec (core.borrow.Borrow.Blanket Std.U32) core.cmp.EqU32 id :=
-  ⟨fun _ => rfl, eq_spec_u32⟩
+  ⟨fun _ => rfl, Leap.Refinement.Models.eqSpec_u32⟩
 
 private theorem borrow_spec_arc_biguint :
     KernelModel.BorrowSpec (core.borrow.BorrowArc num_bigint.biguint.BigUint)
@@ -1361,7 +1356,7 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
       have hnl : EngineNatLit e id bu := ⟨vw, p, st, idx, hvw, hp, hpk, hst, hidx, hbu⟩
       have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
         intro k w hmem
-        rcases hashmap_insert_entries_mem eq_spec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+        rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
         · exact Or.inl ⟨bu, i, hnl.of_fields ht1 hpacked1, hslot, hnatAt⟩
         · exact hlitMono _ hext ht1 hpacked1 k w (hlitsEq ▸ hold)
       exact ⟨Or.inl ⟨bu, i, hnl, hslot, hnatAt⟩,
@@ -1384,7 +1379,7 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
         hnat.mono hext (fun _ _ hm' => by rw [he1] at hm'; exact hm')
       have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
         intro k w hmem
-        rcases hashmap_insert_entries_mem eq_spec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+        rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
         · exact Or.inr hslot
         · exact hlitMono _ hext hmeta.2.1 hmeta.2.2.1 k w (by rw [he1] at hold; exact hold)
       exact ⟨Or.inr hslot, hext, hcl', hnat', hlit',

@@ -505,13 +505,12 @@ theorem level_eq_zero_of_terms_level_eq {t : term.Terms} {res : U32} {ul : Lvl}
 positive (`Level.one ≤ lv`). -/
 theorem one_le_of_terms_positive {t : term.Terms} {res : U32} {ul : Lvl}
     {ps : List U32} (hnd : ps.Nodup) {lv : Level ps.length}
-    (hlw : LevelArenaWF t.u.levels)
     (hEv : LvlEval (arenaCell t.u.levels) res ul)
     (hDen : LvlDenotes ps ul lv)
     (hPos : term.Terms.positive t res = Result.ok true) :
     Level.one ≤ lv := by
   unfold term.Terms.positive term.Universes.positive at hPos
-  have hgt : ul.Positive := definitely_positive_lvlEval hlw.mem hEv hPos
+  have hgt : ul.Positive := definitely_positive_lvlEval hEv hPos
   intro ν
   obtain ⟨φ, hφ⟩ := exists_u32_valuation hnd ν
   have hev := hDen ν φ hφ
@@ -568,7 +567,6 @@ theorem recAllowed_of_generate_phase3 {ζ : Sigs} {ι : IndSig} (I : Inductive �
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {b : Bool}
     (h0 : ι.nnested = 0)
     (hEqLen : ι.nlevels = ps.length)
-    (hlw : LevelArenaWF t.u.levels)
     (hEv : LvlEval (arenaCell t.u.levels) res ul)
     (hDen : LvlDenotes ps ul (hEqLen ▸ I.level))
     (hEmptyCtors : inds.val.length = 1 → ctors.val = [] → ∀ s : Fin ι.nsorts, ι.nctors s = 0)
@@ -595,7 +593,7 @@ theorem recAllowed_of_generate_phase3 {ζ : Sigs} {ι : IndSig} (I : Inductive �
   | false =>
     rcases hb rfl with hpos | ⟨hind1, hct0⟩ | ⟨hind1, c0, rc, hct1, hrc, hffp⟩
     · have h1 : Level.one ≤ I.level := by
-        have h1' := one_le_of_terms_positive hnd hlw hEv hDen hpos
+        have h1' := one_le_of_terms_positive hnd hEv hDen hpos
         intro ν
         rw [← level_eval_cast hEqLen I.level ν]
         exact h1' (fun i => ν (i.cast hEqLen.symm))
@@ -2274,7 +2272,6 @@ theorem inductive_generate_inner_to_metalean_rows
     (hE_ck1 : EnvOK ck1.en.t ck1.en.env ck1.en.context rows)
     (hlvls : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val))
     (hNamesNd : (inds.val.map fun i : inductive.Ind => i.d.name).Nodup)
-    (hlw3 : LevelArenaWF ck3.en.t.u.levels)
     (hlw5 : LevelArenaWF ck5.en.t.u.levels)
     (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
@@ -2946,7 +2943,7 @@ theorem inductive_generate_inner_to_metalean_rows
               ((L₀.E.snoc (.inductive I)).get .here).block.RecAllowed ls l := by
             dsimp only
             simp only [Env.get, Entry.map, Entry.block, Inductive.recAllowed_map]
-            exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hlw3 hLvEval3 hLvDenI
+            exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hLvEval3 hLvDenI
               hEmptyCtors hSingleSub hb5 _ _ (fun hbt' => by simp [hDecOnlyProp, hbt'])
           -- the row's type and rules, read from the recursor declarations' certificates
           have hresI : ∀ t : Fin ι.nsorts, ∃ occ', B₁.resolve (inds.val[t.val]'(hnsorts ▸ t.isLt)).d.name = some occ' ∧
@@ -3024,7 +3021,7 @@ theorem inductive_generate_inner_to_metalean_rows
             have hAllowG : ((L₀.E.snoc (.inductive I)).get .here).block.RecAllowed (recLsGen dec hpsLen')
                 (recLGen dec hpsLen') := by
               simp only [Env.get, Entry.map, Entry.block, Inductive.recAllowed_map]
-              exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hlw3 hLvEval3 hLvDenI
+              exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hLvEval3 hLvDenI
                 hEmptyCtors hSingleSub hb5 _ _ (fun hbt' => by simp [recLGen, hDecOnlyProp, hbt'])
             have hMinors : (Fin.sum ι.nctors = 0 ∧ Miv = []) ∨ MinorsOblig (recWorld hE₁ B₁
                 (termCell out.t.scope) (arenaCell out.t.u.levels) recps.val hnd') .here dec hpsLen' Pv
@@ -3194,7 +3191,6 @@ theorem inductive_generate_inner_to_metalean
     (hE_ck1 : EnvOK ck1.en.t ck1.en.env ck1.en.context rows)
     (hlvls : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val))
     (hNamesNd : (inds.val.map fun i : inductive.Ind => i.d.name).Nodup)
-    (hlw3 : LevelArenaWF ck3.en.t.u.levels)
     (hlw5 : LevelArenaWF ck5.en.t.u.levels)
     (hxN13 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope)
     (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
