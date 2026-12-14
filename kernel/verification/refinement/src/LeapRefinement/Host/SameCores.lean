@@ -440,9 +440,9 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
     if (← getEnv).contains (sameName c) then continue
     if cores[(`Generated, key)]?.isSome then
       if let some fn := key.getAppFn.constName? then
-        let info ← getConstInfo fn
-        if info.all.length > 1 then
-          let base := info.all.head!
+        let group ← DeriveBodies.mutualGroupOf fn
+        if group.size > 1 then
+          let base := group[0]!
           let membersS := sameName (`Leap.Host.Twin.Body ++ base) ++ `members
           unless (← getEnv).contains membersS do
             throwError "unproved mutual block {base} (missing {membersS})"
@@ -472,8 +472,7 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
 
 /-- Prove and declare `Same.<fⱼ>.member` for one member of a mutual block. -/
 def deriveSameMutualMember (f0 : Name) (j : Nat) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← DeriveBodies.mutualGroupOf f0
   let baseT := `Leap.Host.Twin.Body ++ fs[0]!
   let baseG := `Leap.Host.Generated.Body ++ fs[0]!
   let env ← getEnv
@@ -497,16 +496,15 @@ def deriveSameMutualMember (f0 : Name) (j : Nat) : MetaM Unit := do
 
 /-- Prove and declare `Same.<f₀>.members` combining all member comparisons. -/
 def deriveSameMutualFinish (f0 : Name) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← DeriveBodies.mutualGroupOf f0
   let n := fs.size
   let baseT := `Leap.Host.Twin.Body ++ fs[0]!
   let baseG := `Leap.Host.Generated.Body ++ fs[0]!
   let baseS := sameName baseT
   let env ← getEnv
-  if env.contains (baseS ++ `members) then return
   unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do
     throwError "missing mutual members for {f0}"
+  if env.contains (baseS ++ `members) then return
   let op := mkConst ``Leap.Host.Twin.fineOp
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let gIn := mkConst (baseG ++ `In)

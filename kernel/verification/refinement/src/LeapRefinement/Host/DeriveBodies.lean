@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 public meta import Lean
+public meta import LeapRefinement.Fixpoint
 
 /-!
 # Deriving the body of every site-reaching function instance
@@ -136,9 +137,27 @@ def context (inst : Name) (refused : Array Name) (recovers : Bool) : MetaM Conte
   return { inst, sig := mkConst (`Leap.Host ++ inst ++ `signature), call := mkConst (`Leap.Host ++ inst ++ `sourceCall),
            rules, reaching, recovers, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
 
-/-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into (its own, or its mutual
-block's, named after another member), is a `Lean.Order.fix`. -/
+/-- Ordered members of `f`'s mutual group via the shared `Fixpoint.fixInfo?` accessor (covering both stock
+`partial_fixpoint` groups and explicit `Lean.Order.fix` packs), falling back to `ConstantInfo.all`. -/
+def mutualGroupOf (f : Name) : MetaM (Array Name) := do
+  if let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) f then
+    return info.declNames
+  return (← getConstInfo f).all.toArray
+
+/-- The registered transparent open-body helper of an explicit `Lean.Order.fix` group member, if any. -/
+def openHelperOf? (f : Name) : MetaM (Option Name) := do
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) f | return none
+  if info.components.isEmpty then return none
+  let some idx := info.declNames.idxOf? f
+    | throwError "{f} missing from fixpoint group {info.declNameNonRec}"
+  let some openName := info.components[idx]!.getAppFn.constName?
+    | throwError "expected open body constant for {f} in {info.declNameNonRec}"
+  return some openName
+
+/-- `f` is a `partial_fixpoint` (stock or explicit `Lean.Order.fix` pack), or a non-Aeneas fixpoint whose value or
+auxiliary definition contains `Lean.Order.fix`. -/
 def isFixpoint (f : Name) : MetaM Bool := do
+  if (← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) f).isSome then return true
   let .defnInfo d ← getConstInfo f | return false
   let fix (e : Expr) := (e.find? (·.isConstOf ``Lean.Order.fix)).isSome
   if fix d.value then return true
@@ -595,8 +614,7 @@ def withPlaceholder {α : Type} (cx : Context) (k : Context → TacticM α) : Ta
   else withLocalDeclD `bodyOnlyPlaceholder (mkForall `P .default (mkSort Level.zero) (.bvar 0)) fun ph =>
     k { cx with placeholder := some ph }
 
-def instanceImpl (key core : Name) (cx : Context) (keyE : Expr) : MetaM Expr := do
-  let _ := key
+def instanceImpl (core : Name) (cx : Context) (keyE : Expr) : MetaM Expr := do
   forallTelescope (← inferType keyE) fun xs _ => do
     let b := mkAppN (mkConst core) xs
     let proof ← if cx.recovers then pure (mkAppN (mkConst (core ++ `recovers)) xs) else do
@@ -941,7 +959,17 @@ def mutualBodies (deriveFn : Context → Option Local → MVarId → TacticM Uni
             #[cx.sig, I, In, Out, cx.call, target, out, rhs])
           g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq
             #[cx.sig, cx.call, I, In, Out, target, out, lhs, rhs, eq, m])
-          deriveFn cx loc m.mvarId!
+          let mId ← match ← openHelperOf? f with
+            | some openName =>
+              unless rhs.getAppFn.isConstOf openName do
+                throwError "expected unfolding RHS of {f} to call {openName}, got {rhs}"
+              let some openVal := ((← getEnv).find? openName).bind (·.value?)
+                | throwError "{openName} has no definition"
+              let next := (mkAppN openVal rhs.getAppArgs).headBeta
+              m.mvarId!.change (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl
+                #[cx.sig, I, In, Out, cx.call, target, out, next]) (checkDefEq := false)
+            | none => pure m.mvarId!
+          deriveFn cx loc mId
       unless remaining.isEmpty do throwError "unsolved member goals for {f}"
       let member ← instantiateMVars member
       cx.owner.set outer
@@ -1093,7 +1121,7 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
           else
             goal.assign bodyImpl
         else
-          unless (← applyBody goal (← instanceImpl c core cx key)) do
+          unless (← applyBody goal (← instanceImpl core cx key)) do
             throwError "the core {core} does not implement {body}"
         return
     if (head.isConstOf ``Aeneas.Std.bind && args.size == 4) ||
@@ -1189,11 +1217,12 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
   let nm := known.getD (if static.isEmpty then bodyNs cx.inst ++ f
     else bodyNs cx.inst ++ f ++ .mkSimple s!"i{hash key}" ++ module)
   let info ← getConstInfo f
-  if info.all.length > 1 then
-    unless static.isEmpty do throwError "generic mutual block {info.all}"
-    mutualBodies derive cx info.all.toArray
+  let group ← mutualGroupOf f
+  if group.size > 1 then
+    unless static.isEmpty do throwError "generic mutual block {group}"
+    mutualBodies derive cx group
     cx.owner.set outer
-    let some n := (coreExt.getState (← getEnv))[(cx.inst, key)]? | throwError "mutual block {info.all} misses {f}"
+    let some n := (coreExt.getState (← getEnv))[(cx.inst, key)]? | throwError "mutual block {group} misses {f}"
     return n
   withLCtx {} {} do withPlaceholder cx fun cx => do
     let type ← forallTelescope (← inferType key) fun xs _ => do
@@ -1242,8 +1271,7 @@ def getMutualBlockInfo (inst f0 : Name) : MetaM MutualBlockInfo := do
   let env ← getEnv
   let cacheKey := (env.mainModule, inst, f0)
   if let some info := (← mutualCache.get)[cacheKey]? then return info
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← mutualGroupOf f0
   let keys := fs.map (Expr.const · [])
   let shapes ← keys.mapM fun k => tupled k
   let n := fs.size
@@ -1260,8 +1288,7 @@ def getMutualBlockInfo (inst f0 : Name) : MetaM MutualBlockInfo := do
   return info
 
 def mutualSetup (inst f0 : Name) (recovers : Bool) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← mutualGroupOf f0
   let keys := fs.map (Expr.const · [])
   let shapes ← keys.mapM fun k => tupled k
   let n := fs.size
@@ -1322,7 +1349,17 @@ def mutualMember (cx : Context) (f0 : Name) (j : Nat) : TacticM Unit := do
           #[cx.sig, I, In, Out, cx.call, target, out, rhs])
         g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq
           #[cx.sig, cx.call, I, In, Out, target, out, lhs, rhs, eq, m])
-        derive cx loc m.mvarId!
+        let mId ← match ← openHelperOf? f with
+          | some openName =>
+            unless rhs.getAppFn.isConstOf openName do
+              throwError "expected unfolding RHS of {f} to call {openName}, got {rhs}"
+            let some openVal := ((← getEnv).find? openName).bind (·.value?)
+              | throwError "{openName} has no definition"
+            let next := (mkAppN openVal rhs.getAppArgs).headBeta
+            m.mvarId!.change (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl
+              #[cx.sig, I, In, Out, cx.call, target, out, next]) (checkDefEq := false)
+          | none => pure m.mvarId!
+        derive cx loc mId
     unless remaining.isEmpty do throwError "unsolved member goals for {f}"
     let member ← instantiateMVars member
     if cx.recovers then
@@ -1346,8 +1383,7 @@ def mutualMember (cx : Context) (f0 : Name) (j : Nat) : TacticM Unit := do
   cx.owner.set outer
 
 def mutualMembers (inst f0 : Name) (recovers : Bool) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← mutualGroupOf f0
   let n := fs.size
   let base := bodyNs inst ++ fs[0]!
   let sig := mkConst (`Leap.Host ++ inst ++ `signature)
@@ -1375,8 +1411,7 @@ def mutualMembers (inst f0 : Name) (recovers : Bool) : MetaM Unit := do
     declareTheorem (base ++ `members ++ `recovers) hrecTy hrecVal
 
 def mutualWrap (inst f0 : Name) (recovers : Bool) (js : Array Nat) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← mutualGroupOf f0
   let n := fs.size
   let base := bodyNs inst ++ fs[0]!
   let sig := mkConst (`Leap.Host ++ inst ++ `signature)
