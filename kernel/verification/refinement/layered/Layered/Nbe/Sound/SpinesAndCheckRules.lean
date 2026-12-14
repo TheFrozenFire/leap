@@ -995,8 +995,7 @@ private theorem forall₂_snoc_inv {α β : Type _} {R : α → β → Prop}
 /-! ### 3. `neutralApp` (`Derives.neutralApp` → `MotiveApply`) -/
 
 theorem sound_neutralApp {W : World} {g : GenContextC} {Δ : Ctx}
-    {h : CHead} {args : List CVal} {a : CVal}
-    (_hneu : NeutralApplication W h args a) :
+    {h : CHead} {args : List CVal} {a : CVal} :
     SoundnessMotive W g Δ (.apply (.neutral h args) a (.neutral h (args ++ [a]))) := by
   have hfoot : ∀ c, CValNames W.node (.neutral h (args ++ [a])) c →
       CFootprint W g (Form.inputNames W Δ (.apply (.neutral h args) a (.neutral h (args ++ [a])))) c := by
@@ -1039,7 +1038,6 @@ theorem sound_neutralApp {W : World} {g : GenContextC} {Δ : Ctx}
 theorem sound_spinesProof {W : World} {g : GenContextC} {Δ : Ctx}
     {n : Std.U32} {us : List Lvl} {c : nbe.Class} {xs ys : List CVal} {a b : CVal}
     (ihPre : SoundnessMotive W g Δ (.spines (.const n us c) xs ys))
-    (_hlt : xs.length < 64)
     (ihSig : SoundnessMotive W g Δ (.sigArg n xs.length)) :
     SoundnessMotive W g Δ (.spines (.const n us c) (xs ++ [a]) (ys ++ [b])) := by
   intro L hL dep m Γ ρ h' xs'a' ys'b' T₁ T₂ hΓ hρ hloc hhB hxsB hysB hhRep hxsRep hysRep h1 h2
@@ -1085,7 +1083,6 @@ theorem sound_spinesProof {W : World} {g : GenContextC} {Δ : Ctx}
 theorem sound_spinesAbsent {W : World} {g : GenContextC} {Δ : Ctx}
     {n : Std.U32} {us : List Lvl} {c : nbe.Class} {xs ys : List CVal} {a b : CVal}
     (ihPre : SoundnessMotive W g Δ (.spines (.const n us c) xs ys))
-    (_hlt : xs.length < 64)
     (habs : AbsentArg W n xs.length) :
     SoundnessMotive W g Δ (.spines (.const n us c) (xs ++ [a]) (ys ++ [b])) := by
   intro L hL dep m Γ ρ h' xs'a' ys'b' T₁ T₂ hΓ hρ hloc hhB hxsB hysB hhRep hxsRep hysRep h1 h2
@@ -1386,7 +1383,6 @@ theorem sound_checkValueLamDiff {W : World} {g : GenContextC} {Δ : Ctx}
     {dt : CVal} {uA : Lvl} {dv bv : CVal} {dir : Bool} {k : Nat}
     (hndV : W.node v = some (.Lam a body))
     (hndT : W.node t = some (.Pi b tb))
-    (_hdiff : allSame = false ∨ a ≠ b)
     (ihInfA : SoundnessMotive W g Δ (.infer .full σ a dt))
     (ihWhnfA : SoundnessMotive W g Δ (.whnf dt (.sort uA)))
     (ihEvA : SoundnessMotive W g Δ (.eval σ a dv))
