@@ -648,7 +648,7 @@ derive_teuc_wf Kernel.nbe.Engine.literal
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_head
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_slice
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic
+derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_teuc_wf Kernel.nbe.Engine.major_function_expected
 derive_teuc_wf Kernel.nbe.Engine.named
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply

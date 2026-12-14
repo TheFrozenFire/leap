@@ -26,9 +26,9 @@ open Aeneas Aeneas.Std Result Leap.EndStatement
 /-- A thaw's declaration map is its frozen product's. -/
 theorem thaw_decls {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp) :
+    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw' base threads = Result.ok inp) :
     inp.env.decls = base.decls := by
-  unfold Kernel.snapshot.thaw.thaw at h
+  unfold Kernel.snapshot.thaw.thaw' at h
   obtain ⟨terms, e_terms, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨f, e_f, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨s, e_s, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -444,7 +444,7 @@ theorem frozen_at_return {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
 /-- A thawed input's declarations are its frozen product's: the same lookups and shape. -/
 theorem thaw_at_return {base : alloc.sync.Arc Kernel.snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw base threads = Result.ok inp)
+    {inp : Kernel.parse.Input} (h : Kernel.snapshot.thaw.thaw' base threads = Result.ok inp)
     {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize} (hshape : DeclsShape img n base.decls) :
     (∀ k, observe (lookupDeclInMap inp.env.decls k) = observe (lookupDeclInMap base.decls k)) ∧
       DeclsShape img n inp.env.decls := by

@@ -34,7 +34,7 @@ theorem batch_d_spine_checked_steps {W : World} {fs : Proof.Core.Functions}
     CheckedHeadTypeSpec W
       (Proof.Core.checked_head_type (Proof.Core.body fs)) ∧
     UnderInferFullClosureSpec W
-      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once (Proof.Core.body fs)) ∧
+      (Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once (Proof.Core.body fs)) ∧
     CheckedTypeClosure1Spec W
       (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once (Proof.Core.body fs)) ∧
     CheckedTypeClosure2Spec W

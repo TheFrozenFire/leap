@@ -170,10 +170,10 @@ def takeWhileNext {I P T : Type _} (it : Iterator I T) (p : core.ops.function.Fn
     Result (Option T × core.iter.adapters.take_while.TakeWhile I P) := do
   if self.flag then .ok (none, self)
   else
-    let (item, iter) ← it.next self.iter
+    let (item, iter) ← it.next self.source
     match item with
     -- An exhausted source ends this call only: as in `self.iter.next()?`, the flag is set by the predicate alone.
-    | none => .ok (none, { self with iter })
+    | none => .ok (none, { self with source := iter })
     | some x =>
       let (keep, predicate) ← p.call_mut self.predicate x
       if keep then .ok (some x, ⟨iter, false, predicate⟩)
@@ -252,7 +252,7 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
   fun self p => ok ⟨self, p⟩
 
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::take_while"]
-def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while
+def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while'
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
   (_ : core.ops.function.FnMut P Clause0_Item Bool)

@@ -16,11 +16,11 @@ meta import LeapRefinement.Host.SameCores
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.ground_loop
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
 set_option maxRecDepth 100000 in

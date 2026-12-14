@@ -33,6 +33,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifact.Inp
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifact.Input.open_module_artifact
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.query.Input.query
+derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.query.Input.query'
 set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L045_0

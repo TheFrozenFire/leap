@@ -23,7 +23,7 @@ def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation (σ
   | .loadBootstrapMapped _ secs tc threads, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads) (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped.recovers args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads)).implementation
   | .loadBootstrapMappedRoot _ secs tc threads, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads) (Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root.recovers args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads)).implementation
   | .freeze _, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down) (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze.recovers args.down)).implementation
-  | .thaw _ threads, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw args.down threads) (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw.recovers args.down threads)).implementation
+  | .thaw _ threads, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' args.down threads) (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw'.recovers args.down threads)).implementation
 
 /-- The pure program of the multi-process call interface. -/
 def pureM6Program : PureM6Program where

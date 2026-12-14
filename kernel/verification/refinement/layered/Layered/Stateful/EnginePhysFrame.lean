@@ -1518,11 +1518,11 @@ derive_phys_frame Kernel.nbe.Engine.extend_loop
 derive_phys_frame Kernel.nbe.Engine.exact_vars_loop0
 derive_phys_frame Kernel.nbe.Engine.closed_loop_loop
 derive_phys_frame Kernel.nbe.LookupErr.into_failure
-helper_phys_type Kernel.nbe.diagnostic.Engine.diagnostic
-theorem Kernel.nbe.diagnostic.Engine.diagnostic.phys_kept :
-    Kernel.nbe.diagnostic.Engine.diagnostic.PhysFrame := by
+helper_phys_type Kernel.nbe.diagnostic.Engine.diagnostic'
+theorem Kernel.nbe.diagnostic.Engine.diagnostic'.phys_kept :
+    Kernel.nbe.diagnostic.Engine.diagnostic'.PhysFrame := by
   intro t self kind out h ht hself hkind
-  unfold nbe.diagnostic.Engine.diagnostic at h
+  unfold nbe.diagnostic.Engine.diagnostic' at h
   obtain ⟨state, -, h⟩ := bind_eq_ok h
   exact Kernel.nbe.Engine.fail.phys_kept t _ _ _ _ h ht hself
     (fun f hf => failure_same_fact t hf ⟨hkind, fun b hb => by

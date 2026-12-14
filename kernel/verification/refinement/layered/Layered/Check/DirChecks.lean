@@ -381,7 +381,7 @@ theorem countsOK_of {c : Nat → Nat} (nP nE nA nW nNat nStr nFB tn decls nL : N
 theorem encode_dir_checks : EncodeDirChecks := by
   intro W wi si abs input source w0 w fp hs hfp hok hbase h hbP hbE hbA hbW hbNat hbStr hbL hbS hL0 hS0 c secs
     h20' hbytes
-  unfold snapshot.encode.encode at h
+  unfold snapshot.encode.encode' at h
   obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
   cases r0 with
   | Err e => (try simp only at h); exact absurd (Result.ok_injective h) (by simp)

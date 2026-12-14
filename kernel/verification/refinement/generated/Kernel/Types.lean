@@ -5,16 +5,6 @@ public import Aeneas
 public import Kernel.TypesExternal
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
-set_option linter.dupNamespace false
-set_option linter.hashCommand false
-set_option linter.unusedVariables false
-set_option linter.style.whitespace false
-set_option linter.style.setOption false
-set_option linter.style.longLine false
-set_option linter.internalConstructors false
-
-/- You can set the `maxHeartbeats` value with the `-max-heartbeats` CLI option -/
-set_option maxHeartbeats 200000
 
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
 set_option maxRecDepth 2048
@@ -53,8 +43,8 @@ def core.cmp.Reverse (T : Type _) := T
 structure core.hash.BuildHasher (Self : Type _) (Self_Hasher : Type _) where
   HasherInst : core.hash.Hasher Self_Hasher
   build_hasher : Self → Result Self_Hasher
-  hash_one : forall {T : Type} (HashInst : core.hash.Hash T) (HasherInst1 :
-    core.hash.Hasher Self_Hasher), Self → T → Result Std.U64
+  hash_one : forall {T : Type} (_ : core.hash.Hash T) (_ : core.hash.Hasher
+    Self_Hasher), Self → T → Result Std.U64
 
 /-- [core::io::seek::SeekFrom]
     Source: '/rustc/library/core/src/io/seek.rs', lines 202:0-202:17
@@ -72,7 +62,7 @@ inductive core.io.seek.SeekFrom where
     Visibility: public -/
 @[rust_trait "core::io::seek::Seek"]
 structure core.io.seek.Seek (Self : Type _) where
-  seek : Self → core.io.seek.SeekFrom → Result ((core.result.Result Std.U64
+  seek' : Self → core.io.seek.SeekFrom → Result ((core.result.Result Std.U64
     core.io.error.Error) × Self)
   stream_position : Self → Result ((core.result.Result Std.U64
     core.io.error.Error) × Self)
@@ -83,7 +73,7 @@ structure core.io.seek.Seek (Self : Type _) where
     Visibility: public -/
 @[rust_trait "core::io::write::Write"]
 structure core.io.write.Write (Self : Type _) where
-  write : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
+  write' : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self)
   flush : Self → Result ((core.result.Result Unit core.io.error.Error) × Self)
   write_all : Self → Slice Std.U8 → Result ((core.result.Result Unit
@@ -94,7 +84,7 @@ structure core.io.write.Write (Self : Type _) where
     Name pattern: [core::marker::PhantomData]
     Visibility: public -/
 @[reducible, rust_type "core::marker::PhantomData"]
-def core.marker.PhantomData (T : Type _) := Unit
+def core.marker.PhantomData (_ : Type _) := Unit
 
 /-- [leap_kernel::storage::MapUndo]
     Source: 'src/storage.rs', lines 393:0-397:1 -/
@@ -1265,13 +1255,13 @@ def parse.Input.params_within_fast.closure_1 :=
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
     Source: 'src/snapshot/encode.rs', lines 588:55-598:5 -/
-def snapshot.encode.write_hints_extending.closure_1 (W : Type _) :=
+def snapshot.encode.write_hints_extending.closure_1 (_ : Type _) :=
   Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
   alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
     Source: 'src/snapshot/encode.rs', lines 699:55-705:5 -/
-def snapshot.encode.write_hints_fresh.closure_3 (W : Type _) :=
+def snapshot.encode.write_hints_fresh.closure_3 (_ : Type _) :=
   Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
 /-- Trait declaration: [core::str::traits::FromStr]
@@ -1327,12 +1317,12 @@ structure storage.PageRecord (Self : Type _) where
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}]
     Source: 'src/storage.rs', lines 658:46-658:61 -/
 @[reducible]
-def storage.Map.insert.closure (K : Type _) (V : Type _) := K
+def storage.Map.insert.closure (K : Type _) (_ : Type _) := K
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}]
     Source: 'src/storage.rs', lines 200:45-200:61 -/
 @[reducible]
-def storage.Base.get_packed.closure (T : Type _) := Std.Usize
+def storage.Base.get_packed.closure (_ : Type _) := Std.Usize
 
 /-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Cache<T>}::get::{closure#1}]
     Source: 'src/storage/page_cache.rs', lines 134:46-134:71 -/
@@ -1342,7 +1332,7 @@ def storage.page_cache.Cache.get.closure_1 (T : Type _) :=
 /-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Cache<T>}::get::{closure}::{closure}]
     Source: 'src/storage/page_cache.rs', lines 132:27-132:46 -/
 @[reducible]
-def storage.page_cache.Cache.get.closure.closure (T : Type _) := Unit
+def storage.page_cache.Cache.get.closure.closure' (_ : Type _) := Unit
 
 /-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Cache<T>}::get::{closure}]
     Source: 'src/storage/page_cache.rs', lines 129:52-133:9 -/
@@ -1852,7 +1842,7 @@ def nbe.Engine.infer.closure := nbe.EnvId × Std.U32 × scope_backend.PackedNode
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}]
     Source: 'src/nbe.rs', lines 5176:30-5179:17 -/
 @[reducible]
-def nbe.Engine.is_prop_type.closure.closure := nbe.V
+def nbe.Engine.is_prop_type.closure.closure' := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}]
     Source: 'src/nbe.rs', lines 5172:29-5187:9 -/
@@ -1862,7 +1852,7 @@ def nbe.Engine.is_prop_type.closure := nbe.V
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}]
     Source: 'src/nbe.rs', lines 5151:43-5154:21 -/
 @[reducible]
-def nbe.Engine.type_level.closure.closure := nbe.V
+def nbe.Engine.type_level.closure.closure' := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}]
     Source: 'src/nbe.rs', lines 5144:21-5163:9 -/
@@ -1880,7 +1870,7 @@ def nbe.Engine.checked_type.closure.closure_1 := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}]
     Source: 'src/nbe.rs', lines 5064:29-5067:17 -/
-def nbe.Engine.checked_type.closure.closure := nbe.EnvId × Std.U32
+def nbe.Engine.checked_type.closure.closure' := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}]
     Source: 'src/nbe.rs', lines 5044:29-5094:9 -/
@@ -2004,7 +1994,7 @@ def nbe.string_schema.matches_schema.closure_3 :=
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#12}::{closure#1}::{closure#1}::{closure#1}]
     Source: 'src/nbe/string_schema.rs', lines 201:65-201:87 -/
-def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1
+def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''
   :=
   nbe.string_schema.matches_schema.closure_3 × Std.U32
 
@@ -2015,7 +2005,7 @@ def nbe.string_schema.matches_schema.closure_3.closure_1 :=
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#3}::{closure}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 154:46-156:17 -/
-def nbe.string_schema.matches_schema.closure_3.closure.closure :=
+def nbe.string_schema.matches_schema.closure_3.closure.closure' :=
   term.Terms × Std.U32
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#3}::{closure}]
@@ -2025,12 +2015,12 @@ def nbe.string_schema.matches_schema.closure_3.closure :=
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#12}::{closure#1}::{closure#1}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 201:41-201:63 -/
-def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure :=
+def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure :=
   nbe.string_schema.matches_schema.closure_3 × Std.U32
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#12}::{closure#1}::{closure#1}]
     Source: 'src/nbe/string_schema.rs', lines 201:24-201:88 -/
-def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1 :=
+def nbe.string_schema.matches_schema.closure_12.closure_1.closure_1' :=
   nbe.string_schema.Syntax × nbe.string_schema.matches_schema.closure_3 ×
   Std.U32
 
@@ -2058,7 +2048,7 @@ def nbe.string_schema.matches_schema.closure_12.closure :=
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#5}::{closure}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 166:16-166:78 -/
-def nbe.string_schema.matches_schema.closure_5.closure.closure :=
+def nbe.string_schema.matches_schema.closure_5.closure.closure' :=
   term.Terms × Std.U32
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#5}::{closure}]
@@ -2149,7 +2139,7 @@ def nbe.string_schema.matches_schema.closure_6.closure_1 :=
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#6}::{closure}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 178:58-178:98 -/
 @[reducible]
-def nbe.string_schema.matches_schema.closure_6.closure.closure :=
+def nbe.string_schema.matches_schema.closure_6.closure.closure' :=
   nbe.string_schema.Syntax
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#6}::{closure}]
@@ -2175,7 +2165,7 @@ def nbe.string_schema.matches_schema.closure_4 := Unit
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#2}::{closure}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 149:78-149:96 -/
 @[reducible]
-def nbe.string_schema.matches_schema.closure_2.closure.closure :=
+def nbe.string_schema.matches_schema.closure_2.closure.closure' :=
   nbe.string_schema.Syntax
 
 /-- [leap_kernel::nbe::string_schema::matches_schema::{closure#2}::{closure}]
@@ -2207,7 +2197,7 @@ def nbe.string_schema.supported.closure_1 := Unit
 /-- [leap_kernel::nbe::string_schema::supported::{closure}::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 26:30-26:53 -/
 @[reducible]
-def nbe.string_schema.supported.closure.closure := env.Environment
+def nbe.string_schema.supported.closure.closure' := env.Environment
 
 /-- [leap_kernel::nbe::string_schema::supported::{closure}]
     Source: 'src/nbe/string_schema.rs', lines 26:9-26:54 -/
@@ -2485,7 +2475,7 @@ def synthetic.is_spelling.closure := Unit
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}::{closure}]
     Source: 'src/synthetic.rs', lines 85:79-85:91 -/
 @[reducible]
-def synthetic.Context.new.closure.closure := Array (Option Std.U32) 25#usize
+def synthetic.Context.new.closure.closure' := Array (Option Std.U32) 25#usize
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}]
     Source: 'src/synthetic.rs', lines 85:48-85:92 -/
@@ -2495,7 +2485,7 @@ def synthetic.Context.new.closure := Array (Option Std.U32) 25#usize
 /-- [leap_kernel::quotient::single_constant::{closure#1}]
     Source: 'src/quotient.rs', lines 142:41-142:51 -/
 @[reducible]
-def quotient.single_constant.closure_1 (T0 : Type _) := Std.U32
+def quotient.single_constant.closure_1 (_ : Type _) := Std.U32
 
 /-- [leap_kernel::quotient::single_constant::{closure}]
     Source: 'src/quotient.rs', lines 141:57-141:76 -/
@@ -2561,7 +2551,7 @@ def scope_backend.StorageView.decode_view.closure := scope_backend.StorageView
 
 /-- [leap_kernel::inductive::params_within::{closure}::{closure}]
     Source: 'src/inductive.rs', lines 288:78-288:108 -/
-def inductive.params_within.closure.closure := term.Terms × Slice Std.U32
+def inductive.params_within.closure.closure' := term.Terms × Slice Std.U32
 
 /-- [leap_kernel::inductive::params_within::{closure}]
     Source: 'src/inductive.rs', lines 288:59-288:109 -/
@@ -3310,7 +3300,7 @@ def parse.views.subsumes.closure := Unit
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}::{closure}]
     Source: 'src/parse/views.rs', lines 307:76-307:105 -/
 @[reducible]
-def parse.views.ModuleViews.select.closure.closure := alloc.vec.Vec Std.Usize
+def parse.views.ModuleViews.select.closure.closure' := alloc.vec.Vec Std.Usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}]
     Source: 'src/parse/views.rs', lines 307:35-307:106 -/
@@ -3385,7 +3375,7 @@ inductive alloc.borrow.Cow (B : Type _) (Clause0_Owned : Type _) where
     Visibility: public -/
 @[rust_trait "alloc::io::read::Read"]
 structure alloc.io.read.Read (Self : Type _) where
-  read : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
+  read' : Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
   read_exact : Self → Slice Std.U8 → Result ((core.result.Result Unit
     core.io.error.Error) × Self × (Slice Std.U8))
@@ -3780,7 +3770,7 @@ def parse.checkers.spawn.closure_1 (T0 : Type _) :=
 /-- [leap_kernel::parse::checkers::spawn::{closure}]
     Source: 'src/parse/checkers.rs', lines 185:59-185:76 -/
 @[reducible]
-def parse.checkers.spawn.closure (T0 : Type _) := Unit
+def parse.checkers.spawn.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::start::{closure}]
     Source: 'src/parse/checkers.rs', lines 159:28-159:74 -/
@@ -3828,7 +3818,7 @@ inductive parse.StoreAction where
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}]
     Source: 'src/storage.rs', lines 580:43-583:13 -/
 @[reducible]
-def storage.Map.capacity.closure (K : Type _) (V : Type _) := Unit
+def storage.Map.capacity.closure (_ : Type _) (_ : Type _) := Unit
 
 /-- Trait declaration: [leap_kernel::parse::Ranges]
     Source: 'src/parse.rs', lines 3383:0-3385:1 -/
@@ -3987,12 +3977,12 @@ structure parse.pages.Budget where
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::share::{closure}]
     Source: 'src/storage.rs', lines 139:47-139:106 -/
 @[reducible]
-def storage.Base.share.closure (T : Type _) := Unit
+def storage.Base.share.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::seal::{closure}]
     Source: 'src/storage.rs', lines 107:48-113:9 -/
 @[reducible]
-def storage.Base.seal.closure (T : Type _) := Unit
+def storage.Base.seal.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::error::{leap_kernel::error::Storage}::show::{closure}]
     Source: 'src/error.rs', lines 437:18-437:45 -/
@@ -4099,7 +4089,7 @@ structure json.Value where
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}]
     Source: 'src/json.rs', lines 418:48-418:60 -/
 @[reducible]
-def json.Value.get.closure.closure := Str
+def json.Value.get.closure.closure' := Str
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}]
     Source: 'src/json.rs', lines 418:18-418:61 -/
@@ -4270,13 +4260,13 @@ structure ingest.Exact where
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}]
     Source: 'src/parse.rs', lines 930:55-968:9 -/
-def parse.Input.read_inner.closure (T0 : Type _) :=
+def parse.Input.read_inner.closure (_ : Type _) :=
   Std.U64 × parse.Input × json.Document × Bool × Bool × String
 
 /-- [leap_kernel::ingest::read_blocks::{closure}]
     Source: 'src/ingest.rs', lines 459:21-459:38 -/
 @[reducible]
-def ingest.read_blocks.closure (T0 : Type _) := Unit
+def ingest.read_blocks.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::parse::query::Query]
     Source: 'src/parse/query.rs', lines 13:0-17:1 -/
@@ -4381,17 +4371,17 @@ def parse.Input.general_line.closure := Unit
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}::{closure#2}]
     Source: 'src/parse.rs', lines 962:29-962:70 -/
 @[reducible]
-def parse.Input.read_inner.closure.closure_2 (T0 : Type _) := Std.U64
+def parse.Input.read_inner.closure.closure_2 (_ : Type _) := Std.U64
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}::{closure#1}]
     Source: 'src/parse.rs', lines 952:37-952:78 -/
 @[reducible]
-def parse.Input.read_inner.closure.closure_1 (T0 : Type _) := Std.U64
+def parse.Input.read_inner.closure.closure_1 (_ : Type _) := Std.U64
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}::{closure}]
     Source: 'src/parse.rs', lines 936:29-936:52 -/
 @[reducible]
-def parse.Input.read_inner.closure.closure (T0 : Type _) := Unit
+def parse.Input.read_inner.closure.closure' (_ : Type _) := Unit
 
 /-- [leap_kernel::scope_backend::FrozenStorage]
     Source: 'src/scope_backend.rs', lines 553:0-563:1 -/
@@ -4409,7 +4399,7 @@ structure scope_backend.FrozenStorage where
 /-- [leap_kernel::storage::page_cache::{leap_kernel::storage::page_cache::Cache<T>}::new::{closure}]
     Source: 'src/storage/page_cache.rs', lines 118:38-118:57 -/
 @[reducible]
-def storage.page_cache.Cache.new.closure (T : Type _) := Unit
+def storage.page_cache.Cache.new.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::from_image_parts::{closure}]
     Source: 'src/scope_backend.rs', lines 1018:39-1018:56 -/
@@ -4444,22 +4434,22 @@ structure snapshot.encode.Pools where
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
     Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
 @[reducible]
-def snapshot.encode.write_hints_fresh.closure_2 (W : Type _) := Unit
+def snapshot.encode.write_hints_fresh.closure_2 (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
     Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
-def snapshot.encode.write_hints_fresh.closure_1 (W : Type _) :=
+def snapshot.encode.write_hints_fresh.closure_1 (_ : Type _) :=
   parse.Input × Std.U32 × Std.U32
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
     Source: 'src/snapshot/encode.rs', lines 671:80-671:111 -/
 @[reducible]
-def snapshot.encode.write_hints_fresh.closure (W : Type _) := Unit
+def snapshot.encode.write_hints_fresh.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
     Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
 @[reducible]
-def snapshot.encode.write_hints_extending.closure (W : Type _) := Unit
+def snapshot.encode.write_hints_extending.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::storage::producer::SortedSource]
     Source: 'src/storage/producer.rs', lines 24:0-27:1 -/
@@ -4471,14 +4461,14 @@ inductive storage.producer.SortedSource where
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}]
     Source: 'src/storage/producer.rs', lines 165:22-165:42 -/
 @[reducible]
-def storage.producer.Map.sorted_sources_uncached.closure (K : Type _) (V :
+def storage.producer.Map.sorted_sources_uncached.closure (_ : Type _) (_ :
   Type _) :=
 Unit
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_local_entries::{closure}]
     Source: 'src/storage/producer.rs', lines 93:33-93:52 -/
 @[reducible]
-def storage.producer.Map.sorted_local_entries.closure (K : Type _) (V : Type _)
+def storage.producer.Map.sorted_local_entries.closure (_ : Type _) (_ : Type _)
   :=
 Unit
 
@@ -4502,7 +4492,7 @@ structure snapshot.thaw.Frozen where
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}]
     Source: 'src/storage.rs', lines 530:88-530:109 -/
 @[reducible]
-def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
+def storage.Map.shared_page_bytes.closure (_ : Type _) (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::Staged]
     Source: 'src/snapshot.rs', lines 69:0-73:1 -/

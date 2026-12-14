@@ -560,7 +560,7 @@ private theorem l014_cancel_source_sort_level_step (own : Option InputId) (x : I
     obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
     subst mid
     obtain ⟨failed, fromInterrupted⟩ := sort_catch_exit (after := fun en₂ =>
-      nbe.diagnostic.Engine.diagnostic en₂ (.TypeExpected (.Source env₁ expr))) finish
+      nbe.diagnostic.Engine.diagnostic' en₂ (.TypeExpected (.Source env₁ expr))) finish
     refine ⟨?_, ?_⟩
     · intro impossible
       change resultFailed res = false at impossible
@@ -1227,9 +1227,9 @@ private def DiagnosticSnapshotsReady : Option nbe.Failure → Prop
 
 private theorem diagnostic_capture_ready {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
     (ready : en.aborted = false)
-    (run : nbe.diagnostic.Engine.diagnostic en kind = .ok ((), en')) :
+    (run : nbe.diagnostic.Engine.diagnostic' en kind = .ok ((), en')) :
     DiagnosticSnapshotsReady en'.failure := by
-  simp only [nbe.diagnostic.Engine.diagnostic, nbe.diagnostic.Engine.diagnostic_state,
+  simp only [nbe.diagnostic.Engine.diagnostic', nbe.diagnostic.Engine.diagnostic_state,
     nbe.Engine.fail, core.convert.IntoFrom.into, bind_ok] at run
   cases Result.ok_injective run
   exact ⟨ready, fun _ h => nomatch h⟩

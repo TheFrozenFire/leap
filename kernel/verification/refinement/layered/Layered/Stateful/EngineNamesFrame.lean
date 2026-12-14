@@ -593,11 +593,11 @@ theorem Kernel.term.Universes.subst_level.names_kept : Kernel.term.Universes.sub
 
 derive_names_frame Kernel.term.Universes.succ
 
-helper_names_type Kernel.nbe.diagnostic.Engine.diagnostic
-theorem Kernel.nbe.diagnostic.Engine.diagnostic.names_kept :
-    Kernel.nbe.diagnostic.Engine.diagnostic.NamesFrame := by
+helper_names_type Kernel.nbe.diagnostic.Engine.diagnostic'
+theorem Kernel.nbe.diagnostic.Engine.diagnostic'.names_kept :
+    Kernel.nbe.diagnostic.Engine.diagnostic'.NamesFrame := by
   intro c self kind out h ht hk hself hkind
-  unfold nbe.diagnostic.Engine.diagnostic at h
+  unfold nbe.diagnostic.Engine.diagnostic' at h
   obtain ⟨state, -, h⟩ := bind_eq_ok h
   exact Kernel.nbe.Engine.fail.names_kept c _ _ _ _ h ht hk hself
     (fun f hf => by cases Result.ok_injective hf; exact hkind)

@@ -220,7 +220,7 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   simp only at hkey hdv
   subst hdv
   simp only [Std.bind_ok, core.option.Option.expect, ofOption, uncurry_apply_pair,
-    core.borrow.Borrow.Blanket.borrow, core.cmp.impls.PartialEqShared.eq]
+    core.borrow.Borrow.Blanket.borrow', core.cmp.impls.PartialEqShared.eq]
   by_cases hkk : k' = k.val
   · have hk : key = k := UScalar.eq_of_val_eq (by rw [hkey, hkk])
     rw [ite_eq_left hkk, ite_eq_left (by simp [core.cmp.impls.PartialEqU32.eq, hk]), observe_ok]

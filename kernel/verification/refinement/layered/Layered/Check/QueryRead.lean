@@ -22,7 +22,7 @@ namespace Layered.Check
 /-- `Input::whnf_under` returns the term answer of its query (`parse/query.rs:29-34`). -/
 theorem whnf_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
-    parse.query.Input.query inp params (.Whnf e) n = Result.ok (.Ok (.Term w), inp') := by
+    parse.query.Input.query' inp params (.Whnf e) n = Result.ok (.Ok (.Term w), inp') := by
   unfold parse.query.Input.whnf_under at h
   obtain ⟨⟨r, self1⟩, hq, h⟩ := bind_eq_ok h
   cases r with
@@ -163,7 +163,7 @@ theorem whnf_zero_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
 /-- `Input::infer_under` returns the term answer of its query (`parse/query.rs:38-43`). -/
 theorem infer_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
-    parse.query.Input.query inp params (.Infer e) n = Result.ok (.Ok (.Term w), inp') := by
+    parse.query.Input.query' inp params (.Infer e) n = Result.ok (.Ok (.Term w), inp') := by
   unfold parse.query.Input.infer_under at h
   obtain ⟨⟨r, self1⟩, hq, h⟩ := bind_eq_ok h
   cases r with

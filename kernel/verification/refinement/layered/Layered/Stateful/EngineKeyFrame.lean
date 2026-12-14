@@ -542,7 +542,7 @@ derive_key_frame Kernel.nbe.Engine.nat
 derive_key_frame Kernel.nbe.Engine.neutral_apply_head
 derive_key_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_key_frame Kernel.nbe.Engine.apply_many_loop0_loop0
-derive_key_frame Kernel.nbe.diagnostic.Engine.diagnostic
+derive_key_frame Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_key_frame Kernel.nbe.Engine.fail_lookup
 derive_key_frame Kernel.nbe.Engine.lookup
 derive_key_frame Kernel.nbe.Engine.intern_frame_one

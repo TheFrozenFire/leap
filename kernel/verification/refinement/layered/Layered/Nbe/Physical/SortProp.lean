@@ -136,15 +136,15 @@ theorem source_sort_level_step {W : World} {fs : Proof.Core.Functions}
       · exact ⟨G1, hp12, hslOut⟩
       · exact ⟨G1, hp12, fun _ hf => by cases hf⟩
 
-/-- Batch B step theorem for `nbe.Engine.type_level.closure.closure` on `Proof.Core`. -/
+/-- Batch B step theorem for `nbe.Engine.type_level.closure.closure'` on `Proof.Core`. -/
 theorem type_level_inner_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     TypeLevelInnerClosureSpec W
-      (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
+      (Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.eq_body]
+  rw [Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.eq_body]
   intro G Δ en en' c x P vx r hinv hcR hpi hxR hPBel hxBel hallowC hallowX h
-  core_opaque dsimp only [Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.body] at h
   obtain ⟨⟨r0, en1⟩, hinst, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, hinstOut⟩ := hc.instantiate hinv hcR hpi hxR hPBel hxBel hallowC hallowX hinst
   cases r0 with
@@ -184,8 +184,8 @@ private theorem type_level_pi_branch {W G G1 Δ} {en en1 en' : nbe.Engine}
         match r2 with
         | core.result.Result.Ok val2 =>
           let (r3, en4) ← nbe.Engine.under
-            ({ call_once := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs } :
-              core.ops.function.FnOnce nbe.Engine.type_level.closure.closure (nbe.Engine × nbe.V)
+            ({ call_once := Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs } :
+              core.ops.function.FnOnce nbe.Engine.type_level.closure.closure' (nbe.Engine × nbe.V)
                 ((core.result.Result U32 nbe.Fail) × nbe.Engine)) en3 val1 val
           match r3 with
           | core.result.Result.Ok val3 =>
@@ -364,15 +364,15 @@ theorem type_level_step {W : World} {fs : Proof.Core.Functions}
     | Err _ => receipt
     | Ok l => exact hcallOut
 
-/-- Batch B step theorem for `nbe.Engine.is_prop_type.closure.closure` on `Proof.Core`. -/
+/-- Batch B step theorem for `nbe.Engine.is_prop_type.closure.closure'` on `Proof.Core`. -/
 theorem is_prop_type_inner_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     IsPropTypeInnerClosureSpec W
-      (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
+      (Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.eq_body]
+  rw [Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.eq_body]
   intro G Δ en en' c x P vx r hinv hcR hpi hxR hPBel hxBel hallowC hallowX h
-  core_opaque dsimp only [Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.body] at h
+  core_opaque dsimp only [Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.body] at h
   obtain ⟨⟨r0, en1⟩, hinst, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, hinstOut⟩ := hc.instantiate hinv hcR hpi hxR hPBel hxBel hallowC hallowX hinst
   cases r0 with
@@ -406,8 +406,8 @@ private theorem is_prop_pi_branch {W G Δ} {en en' : nbe.Engine}
       match r0 with
       | core.result.Result.Ok val =>
         nbe.Engine.under
-          ({ call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs } :
-            core.ops.function.FnOnce nbe.Engine.is_prop_type.closure.closure (nbe.Engine × nbe.V)
+          ({ call_once := Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs } :
+            core.ops.function.FnOnce nbe.Engine.is_prop_type.closure.closure' (nbe.Engine × nbe.V)
               ((core.result.Result Bool nbe.Fail) × nbe.Engine)) en1 val c
       | core.result.Result.Err e => ok (core.result.Result.Err e, en1)) = ok (r, en')) :
     IsPropResult W G Δ en en' c P r := by
@@ -600,12 +600,12 @@ private noncomputable abbrev sortLevelMember := Leap.Host.Twin.Body.Kernel.nbe.E
 private noncomputable abbrev valueSortLevelMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.value_sort_level.member
 private noncomputable abbrev sourceSortLevelMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.source_sort_level.member
 private noncomputable abbrev typeLevelCCMember :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member
 private noncomputable abbrev typeLevelCMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
 private noncomputable abbrev typeLevelMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.member
 private noncomputable abbrev isPropTypeCCMember :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member
 private noncomputable abbrev isPropTypeCMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.member
 private noncomputable abbrev isPropTypeMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.member
@@ -734,7 +734,7 @@ theorem type_level_inner_closure_stepP {W : World} {cl : PureClosures} {own : Op
   intro q hleg G Δ en en' c x P vx r hinv hcR hpi hxR hPBel hxBel hallowC hallowX h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [typeLevelCCMember] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member.eq_body] at h
   obtain ⟨⟨r0, en1⟩, q1, hinstT, h⟩ := bind_call_ok h
   have hleg1 : AllReplies (LegalReply cl own) q1 := by
     obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hinstT; exact allReplies_suffix hleg
@@ -778,7 +778,7 @@ theorem type_level_closure_stepP {W : World} {cl : PureClosures} {own : Option I
       TypeLevelSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.index) q (x1, x2)))
     (hTypeCC : ∀ q, AllReplies (LegalReply cl own) q →
       TypeLevelInnerClosureSpec W (fun x1 x2 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) q (x1, x2.1, x2.2)))
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) q (x1, x2.1, x2.2)))
     (hSucc : ∀ {G Δ} {en : nbe.Engine} {l : U32} {out} {q q' : Cursor pureSignature},
       Inv W G Δ en →
       (Leap.Host.Twin.Body.Kernel.term.Universes.succ en.s.u l).eval
@@ -824,7 +824,7 @@ theorem type_level_closure_stepP {W : World} {cl : PureClosures} {own : Option I
                 (fun a_8 =>
                   ((MBody.lift (a.2.fresh a.2.d a_7)).bind fun p =>
                     (MBody.lift (lift (p.2.d.wrapping_add 1#u32))).bind fun d1 =>
-                    (MBody.call (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In) (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out) Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
+                    (MBody.call (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In) (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out) Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
                       (val, { p.2 with d := d1 }, p.1)).bind fun q0 =>
                     MBody.lift (do
                       let d2 ← lift (q0.2.d.wrapping_sub 1#u32)
@@ -878,7 +878,7 @@ theorem type_level_closure_stepP {W : World} {cl : PureClosures} {own : Option I
             obtain ⟨u, rfl⟩ := member_prefix hpre _ _ hunder; exact allReplies_suffix hleg3
           have hdomV : ValAt G2 Δ (EngineRd en2) en2.d val1 := ⟨D, hDR, hDBel2, huVal1 Δ hallow⟩
           obtain ⟨G4, en3', x, d1, r0', en3'', _, hpU1, hxR, hGx, hd1Val, hinv3d, hcall, hfinish⟩ :=
-            under_evalWith_spec (cc := cc) (call := fun e d x => MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index (val, { e with d := d }, x)) hp3.inv (hDR.mono hp3.ext) hunder
+            under_evalWith_spec (cc := cc) (call := fun e d x => MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index (val, { e with d := d }, x)) hp3.inv (hDR.mono hp3.ext) hunder
           have hPBel3 : b.Below en3.d.val := hp3.sameD ▸ hp2.sameD ▸ hBBel1
           have hDBel3 : D.Below en3.d.val := hp3.sameD ▸ hDBel2
           have hvalR4 : ReadsVal (EngineRd { en3' with d := d1 }) val b :=
@@ -1042,7 +1042,7 @@ theorem is_prop_type_inner_closure_stepP {W : World} {cl : PureClosures} {own : 
   intro q hleg G Δ en en' c x P vx r hinv hcR hpi hxR hPBel hxBel hallowC hallowX h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [isPropTypeCCMember] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member.eq_body] at h
   obtain ⟨⟨r0, en1⟩, q1, hinstT, h⟩ := bind_call_ok h
   have hleg1 : AllReplies (LegalReply cl own) q1 := by
     obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hinstT; exact allReplies_suffix hleg
@@ -1081,7 +1081,7 @@ theorem is_prop_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
       LamDomainSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index) q (x1, x2)))
     (hIsPropCC : ∀ q, AllReplies (LegalReply cl own) q →
       IsPropTypeInnerClosureSpec W (fun x1 x2 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) q (x1, x2.1, x2.2)))
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) q (x1, x2.1, x2.2)))
     (hLevelEq : ∀ {G Δ} {en : nbe.Engine} {a b : U32} {out} {q q' : Cursor pureSignature},
       Inv W G Δ en →
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).eval
@@ -1106,7 +1106,7 @@ theorem is_prop_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
           (fun val =>
             (MBody.lift (a.2.fresh a.2.d val)).bind fun p =>
             (MBody.lift (lift (p.2.d.wrapping_add 1#u32))).bind fun d1 =>
-            (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
+            (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
               (c, { p.2 with d := d1 }, p.1)).bind fun q0 =>
             MBody.lift (do
               let d2 ← lift (q0.2.d.wrapping_sub 1#u32)
@@ -1137,7 +1137,7 @@ theorem is_prop_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
       have hDBel1 : D.Below en1.d.val := hp1.sameD ▸ hscD en.d.val hbel
       have hdomV : ValAt G1 Δ (EngineRd en1) en1.d val := ⟨D, hDR, hDBel1, huD Δ hallow⟩
       obtain ⟨G2, en1', x, d1, r1, en1'', _, hpU1, hxR, hGx, hd1Val, hinv1d, hcall, hfinish⟩ :=
-        under_evalWith_spec (cc := cc) (call := fun e d x => MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index (c, { e with d := d }, x)) hp1.inv hDR hb
+        under_evalWith_spec (cc := cc) (call := fun e d x => MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index (c, { e with d := d }, x)) hp1.inv hDR hb
       have hcR2 : ReadsVal (EngineRd { en1' with d := d1 }) c a := hcR.mono (hp1.ext.trans hpU1.ext)
       have hxR2 : ReadsVal (EngineRd { en1' with d := d1 }) x (.rigidVar en1.d.val D) := hxR
       have hcOrig2 : G2.handles.val c = G.handles.val c :=

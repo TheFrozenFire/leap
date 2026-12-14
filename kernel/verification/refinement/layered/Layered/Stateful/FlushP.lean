@@ -6360,7 +6360,7 @@ private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
   induction xs with
   | nil => rfl
   | cons p ps ih =>
-    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, core.cmp.PartialEqU32, liftFun2, core.cmp.impls.PartialEqU32.eq,
       bind_ok, List.find?]
     by_cases hpk : p.1 = k
@@ -9601,10 +9601,10 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params qry n) used rest (r, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query' s params qry n) used rest (r, s')) :
     QueryPost s s' k g params qry n r := by
   dsimp only [BodyRun] at hrun
-  rw [Twin.Body.Kernel.parse.query.Input.query.eq_body] at hrun
+  rw [Twin.Body.Kernel.parse.query.Input.query'.eq_body] at hrun
   obtain ⟨iter0, hiter0, hrun⟩ := body_bind_lift_ok hrun
   have hiter0Slice : iter0.slice.val = params.val ∧ iter0.i = 0 := by
     unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter

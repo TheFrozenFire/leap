@@ -249,7 +249,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
   | ⟨.thaw fid threads, pre, ret, post, _⟩ =>
       ∃ arcFr inp',
         pre.frozens fid = some arcFr ∧
-        snapshot.thaw.thaw arcFr threads = .ok inp' ∧
+        snapshot.thaw.thaw' arcFr threads = .ok inp' ∧
         ret = pre.nextInputId ∧
         post = pre.allocInput inp'
 
@@ -652,7 +652,7 @@ derive_tx_frame Kernel.parse.Input.check_string_literals_loop
 derive_tx_frame Kernel.parse.Input.check_string_literals
 derive_tx_frame Kernel.parse.query.Input.query_loop0_loop0
 derive_tx_frame Kernel.parse.query.Input.query_loop0
-derive_tx_frame Kernel.parse.query.Input.query
+derive_tx_frame Kernel.parse.query.Input.query'
 derive_tx_frame Kernel.parse.query.Input.whnf_under
 derive_tx_frame Kernel.parse.query.Input.infer_under
 derive_tx_frame Kernel.parse.query.Input.is_def_eq_under
@@ -1391,9 +1391,9 @@ private theorem from_image_tx {img threads inp'}
   · cases Result.ok_injective h
 
 private theorem thaw_tx {fr threads inp'}
-    (h : snapshot.thaw.thaw fr threads = Result.ok inp') :
+    (h : snapshot.thaw.thaw' fr threads = Result.ok inp') :
     inp'.transaction = none := by
-  unfold snapshot.thaw.thaw at h
+  unfold snapshot.thaw.thaw' at h
   unwind h
   have h1 := F.refresh_context _ false inp' h
   dsimp only at h1
@@ -4011,7 +4011,7 @@ theorem dag_step_thaw {emitted : List (List UInt8)}
     {kF : Model.FrozenK} {mF : Meaning}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
     (hcertF : CertFrozen emitted kF mF fr)
-    (hcall : snapshot.thaw.thaw fr threads = .ok s') :
+    (hcall : snapshot.thaw.thaw' fr threads = .ok s') :
     ∃ (g' : RepGhost),
       kF.Quiescent ∧
       meaningOfInput s' = mF ∧
@@ -13071,8 +13071,8 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     · rename_i hjEq; subst hjEq
       have hpost : post = pre.allocInput s' := (Option.some.inj leave).symm
       let fr : alloc.sync.Arc snapshot.thaw.Frozen := args.down
-      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).eval
-          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).entry used = .ok (s', []) := run
+      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).eval
+          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).entry used = .ok (s', []) := run
       obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr hfrLive
       obtain ⟨_, hcertF⟩ := hsim.frozenCert fid fr hfrLive
       obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness

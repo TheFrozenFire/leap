@@ -665,7 +665,7 @@ private theorem bindings_map (h : EnvRows en.env rows) :
         have hm := h.map n
         unfold lookupDeclInMap at hm
         simp only [core.option.Option.and_then,
-          nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
+          nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
           env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok, hm, Option.bind_some]
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy1.symm.trans hc))
     simp only [List.map_cons, ih ys' hys']
