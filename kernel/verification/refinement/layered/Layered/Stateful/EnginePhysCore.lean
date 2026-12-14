@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EnginePhysFrame
 
 /-!
@@ -145,7 +146,7 @@ def physJoinInvariant (x : Expr) : MetaM (Option Expr) := do
     mkLambdaFVars #[v] (← mkAppOptM ``Sum.elim #[none, none, some (mkSort .zero), some f, some g, some v])
 
 def physCoreComponents : CoreM (Array Name) := do
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
     | throwError "missing evaluator block"
   return info.declNames.map fun orig => `Proof.Core ++ orig.replacePrefix `Kernel.nbe.Engine .anonymous
 

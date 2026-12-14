@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.Phys
 import Layered.Nbe.Physical.EngineTermsFrame
 import Layered.Nbe.LookupPeelBE
@@ -722,7 +723,7 @@ def physFrameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
   let fiName := fnName ++ `fixpoint_induct
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   executeReservedNameAction fiName
@@ -1242,7 +1243,7 @@ elab "derive_phys_frame " fn:ident : command => do
   let frameType := mkIdent (declName ++ `PhysFrame)
   let theoremName := mkIdent (declName ++ `phys_kept)
   let recursive ← liftTermElabM do
-    pure (PartialFixpoint.eqnInfoExt.find? (← getEnv) declName).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) declName
   elabCommand (← `(command| helper_phys_type $fn))
   if recursive then
     elabWithHeartbeats 4000000 (← `(command|
