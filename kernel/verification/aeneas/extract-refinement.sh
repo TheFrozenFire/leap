@@ -58,6 +58,7 @@ python3 "$refinement/scripts/check_external_templates.py"
 {
   echo "commit $resolved_commit"
   echo "patches none"
+  echo "mode whole"
   echo "sources $src_digest"
   echo "translate $(cd "$here" && sha256sum translate.sh | cut -d' ' -f1)"
   echo "generated $("$here/generated-digest.sh" "$gen_dir")"

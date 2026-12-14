@@ -34,6 +34,7 @@ for field, key in checker["FIELDS"].items():
     lines = [line + "x" if line.startswith(key + " ") else line for line in stamp.splitlines()]
     reject("\n".join(lines), digest, f"expected {field} :=")
 reject(stamp.replace("patches none", "patches patch:123"), digest, "expected patches none")
+reject(stamp.replace("mode whole", "mode slice"), digest, "expected mode whole")
 reject(stamp, digest, "translate.sh differs from the committed", translate + b"\n")
 reject(stamp, digest, "sources differ from the stamped kernel tree", chosen=selection + b"opaque x\n")
 for name in ("Types.lean", "Funs.lean", "Monotonicity.lean"):

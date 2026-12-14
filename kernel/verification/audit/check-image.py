@@ -90,8 +90,9 @@ def check(stamp, source, digest, translate, selection):
     values = dict(entries)
     if len(values) != len(entries):
         raise ValueError("duplicate key in Generated.stamp")
-    if values["patches"] != "none":
-        raise ValueError("expected patches none in Generated.stamp")
+    for field, required in (("patches", "none"), ("mode", "whole")):
+        if values[field] != required:
+            raise ValueError(f"expected {field} {required} in Generated.stamp")
     # Match the entire declaration so a field from a later declaration cannot count.
     headers = list(re.finditer(r"^def extractedImage\b.*$", source, re.M))
     if len(headers) != 1 or headers[0][0] != HEADER:

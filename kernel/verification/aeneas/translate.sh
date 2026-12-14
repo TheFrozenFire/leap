@@ -14,8 +14,8 @@ llbc=${LLBC:?}
 mkdir -p "$(dirname "$llbc")" "$dest"
 
 aeneas_rev=$("${AENEAS:?}" -version | awk '{print $2}')
-pinned_rev=$(sed -n 's/^rev = "\([0-9a-f]*\)"$/\1/p' "$here/../refinement/lakefile.toml" | head -1)
-if [[ -z "$pinned_rev" || "$pinned_rev" != "$aeneas_rev"* ]]; then
+pinned_rev=$(sed -n 's/^rev = "\([0-9a-f]\{40\}\)"$/\1/p' "$here/../refinement/lakefile.toml")
+if ! [[ "$pinned_rev" =~ ^[0-9a-f]{40}$ && "$aeneas_rev" =~ ^[0-9a-f]{7,40}$ && "$pinned_rev" == "$aeneas_rev"* ]]; then
   echo "translate.sh: Aeneas is at $aeneas_rev, refinement/lakefile.toml pins $pinned_rev" >&2
   exit 1
 fi
@@ -23,7 +23,7 @@ fi
 charon_pin=$(git -C "$here/../metalean/.lake/packages/aeneas" show "$pinned_rev:charon-pin" | grep -v '^#' |
   tr -d '[:space:]')
 charon_rev=$("${CHARON:?}" version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p')
-if [[ -z "$charon_rev" || "$charon_pin" != "$charon_rev"* ]]; then
+if ! [[ "$charon_pin" =~ ^[0-9a-f]{40}$ && "$charon_rev" =~ ^[0-9a-f]{7,40}$ && "$charon_pin" == "$charon_rev"* ]]; then
   echo "translate.sh: Charon is at '$charon_rev', Aeneas $pinned_rev pins $charon_pin" >&2
   exit 1
 fi
