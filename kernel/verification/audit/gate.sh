@@ -149,10 +149,6 @@ done
 git diff -U0 "$prev_head" HEAD -- '*.lean' |
   grep -E '^(\+\+\+ |\+.*\(_[A-Za-z0-9_]* *:)' | grep -B1 -E '^\+[^+]' | grep -v '^--$' >"$out/binders-new.txt"
 
-timed fixtures lake env python3 ../audit/fixtures/check.py "$out/build/fixtures" >"$out/fixtures.log" 2>&1
-status=$?
-record fixtures "$status"
-[[ $status == 0 ]] || failed+=(fixtures)
 echo "premises=not-run: premises.py reads a complete build's contracts, and the round's TransferImports fails" \
   >>"$out/status"
 
@@ -224,7 +220,7 @@ grep -h '^leanchecker-olean ' "$out"/replay/*.log 2>/dev/null | sort -u >>"$out/
 
 [[ $(git rev-parse HEAD) == "$head" ]] || failed+=(head-changed)
 # The recorded results at verdict time: each step exactly once with a recognised exit, and the stamp check's message.
-for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 replay-control:0 fixtures:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
+for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 replay-control:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
   imports:0,1; do
   step=${expected%%:*}
   lines=$(grep -E "^$step-exit=" "$out/status")

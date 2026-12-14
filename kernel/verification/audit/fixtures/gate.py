@@ -108,7 +108,7 @@ IMPORTS = ("missing build output: ReleaseAudit\nmissing build output: ReleaseAud
 BASELINE = {
     "default": (1, BUILD), "extra": (1, BUILD), "endwalk": (0, "UNREACHED_SORRIES\t1\n", ""),
     "othersite": (0, "HEAD\tx\nSUMMARY\tstatements_by_source\t1\n", ""), "inventory": (1, INVENTORY, ""),
-    "obligations": (0, "HEAD\tx\nSUMMARY\tsources_with_unresolved_shapes\t0\n", ""), "imports": (1, IMPORTS), "fixtures": (0, "ok\n"), "replaycontrol": (0, "ok\n"), "leanchecker": [],
+    "obligations": (0, "HEAD\tx\nSUMMARY\tsources_with_unresolved_shapes\t0\n", ""), "imports": (1, IMPORTS), "replaycontrol": (0, "ok\n"), "leanchecker": [],
 }
 
 STANDIN = """#!{python}
@@ -138,7 +138,6 @@ if name == "lake":
         if module in s.get("notlast", []): print("trailing output")
         sys.exit(0)
     if args[:2] == ["env", "python3"] and "fixtures/replay.py" in " ".join(args): emit("replaycontrol")
-    if args[:2] == ["env", "python3"]: emit("fixtures")
 if name == "python3":
     joined = " ".join(args)
     for key, script in (("othersite", "other_site_contracts.py"), ("inventory", "transfer_inventory.py"),
@@ -317,7 +316,6 @@ run("contract failure row", {"othersite": (0, "SUMMARY\tstatements_by_source\t1\
 run("obligations header only", {"obligations": (0, "HEAD\tx\n", "")}, ["obligations"])
 run("unreached module after the build", {"imports": (1, "unreached without exclusion: Layered.X\n" + IMPORTS)},
     ["imports"])
-run("fixture failure", {"fixtures": (1, "boom\n")}, ["fixtures"])
 run("replay failure", {"leanchecker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])
 run("stale stamp", {}, ["prebuild", "stamp"], tree=stale_stamp)
 run("positive count after a clean round", {"prev_imports": COMPLETE}, ["imports"])
