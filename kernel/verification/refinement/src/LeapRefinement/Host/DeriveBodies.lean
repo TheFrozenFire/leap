@@ -485,32 +485,6 @@ def finFamily (m : Nat) (motive : Expr) (cases : Array Expr) : MetaM Expr := do
     getLevel (mkApp motive i).headBeta
   return finFamilyAux u m motive cases 0
 
-/-- Balanced binary tree over `i.val` (`Nat.ble mid i.val`) for a nondependent `Fin m → Type` family.
-Evaluates at any concrete `Fin` index in `⌈log₂ m⌉` steps instead of linear `Fin.cases` depth. -/
-partial def finTypeTree (iVal : Expr) (cases : Array Expr) (lo hi : Nat) : Expr :=
-  if hi - lo ≤ 1 then
-    cases[lo]!
-  else
-    let mid := (lo + hi) / 2
-    let cond := mkApp2 (mkConst ``Nat.ble) (mkNatLit mid) iVal
-    let motive := Expr.lam `_ (mkConst ``Bool) (mkSort Level.one) .default
-    let left := finTypeTree iVal cases lo mid
-    let right := finTypeTree iVal cases mid hi
-    mkApp4 (mkConst ``Bool.casesOn [Level.succ (Level.succ Level.zero)]) motive cond left right
-
-def finTypeFamily (m : Nat) (cases : Array Expr) : Expr :=
-  let I := mkApp (mkConst ``Fin) (mkNatLit m)
-  if m == 0 then
-    let i0 := Expr.bvar 0
-    .lam `i I
-      (mkApp2 (mkConst ``Fin.elim0 [Level.succ (Level.succ Level.zero)])
-        (.lam `_ I (mkSort Level.one) .default) i0) .default
-  else if m == 1 then
-    .lam `_ I cases[0]! .default
-  else
-    let iVal := Expr.proj ``Fin 0 (.bvar 0)
-    .lam `i I (finTypeTree iVal cases 0 m) .default
-
 def finLit (n j : Nat) : MetaM Expr := do
   mkAppOptM ``Fin.mk #[mkNatLit n, mkNatLit j, ← mkDecideProof (← mkLt (mkNatLit j) (mkNatLit n))]
 
@@ -951,9 +925,10 @@ def mutualBodies (deriveFn : Context → Option Local → MVarId → TacticM Uni
   let base := bodyNs cx.inst ++ fs[0]!
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let typeFamily ← mkArrow I (mkSort Level.one)
+  let constMotive := mkLambda `_ .default I (mkSort Level.one)
   unless cx.recovers do
-    declare (base ++ `In) typeFamily (finTypeFamily n (shapes.map (·.2.1)))
-    declare (base ++ `Out) typeFamily (finTypeFamily n (shapes.map (·.2.2.1)))
+    declare (base ++ `In) typeFamily (← finFamily n constMotive (shapes.map (·.2.1)))
+    declare (base ++ `Out) typeFamily (← finFamily n constMotive (shapes.map (·.2.2.1)))
   let In := mkConst (base ++ `In)
   let Out := mkConst (base ++ `Out)
   let targetMotive ← withLocalDeclD `i I fun i => do
@@ -1325,9 +1300,10 @@ def mutualSetup (inst f0 : Name) (recovers : Bool) : MetaM Unit := do
   let base := bodyNs inst ++ fs[0]!
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let typeFamily ← mkArrow I (mkSort Level.one)
+  let constMotive := mkLambda `_ .default I (mkSort Level.one)
   unless recovers do
-    declare (base ++ `In) typeFamily (finTypeFamily n (shapes.map (·.2.1)))
-    declare (base ++ `Out) typeFamily (finTypeFamily n (shapes.map (·.2.2.1)))
+    declare (base ++ `In) typeFamily (← finFamily n constMotive (shapes.map (·.2.1)))
+    declare (base ++ `Out) typeFamily (← finFamily n constMotive (shapes.map (·.2.2.1)))
     let In := mkConst (base ++ `In)
     let Out := mkConst (base ++ `Out)
     let targetMotive ← withLocalDeclD `i I fun i => do
