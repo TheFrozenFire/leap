@@ -1,3 +1,4 @@
+import LeapRefinement.Host.DeriveBodies
 import LeapRefinement.Host.PureRun
 import Lean
 
@@ -218,5 +219,32 @@ def keyLift (run : Ident) (rule : Name) : TacticM Unit := withMainContext do
   let g ← sub.mvarId!.clear decl.fvarId
   let (_, g) ← g.intro run.getId
   replaceMainGoal [g]
+
+/-- Assemble a family over the generated evaluator. The callback receives the
+full Twin owner of each arm. Check the index independently of the arm's type,
+since multiple members can have the same input and output types. -/
+def evaluatorFamily (target : Expr) (arm : Name → MetaM Expr) : MetaM Expr := do
+  let some value := (← getConstInfo `Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members).value?
+    | throwError "missing evaluator members"
+  let names ← keyMemberNames value
+  let .forallE _ domain _ _ := target | throwError "expected a family"
+  let_expr Fin size := domain | throwError "expected a finite family"
+  let some n := (← whnf size).rawNatLit? | throwError "expected a fixed family size"
+  unless names.size == n do throwError "expected {n} members, got {names.size}"
+  let mut seen : NameSet := {}
+  let mut cases := #[]
+  for member in names do
+    let owner := member.getPrefix
+    unless member == owner ++ `member && (`Leap.Host.Twin.Body.Kernel.nbe).isPrefixOf owner do
+      throwError "unexpected evaluator arm {member}"
+    let index ← whnf (mkConst (owner ++ `index))
+    let_expr Fin.mk _ pos _ := index | throwError "invalid index for {owner}"
+    unless (← whnf pos).rawNatLit? == some cases.size do
+      throwError "wrong index for {owner} at position {cases.size}"
+    if seen.contains owner then throwError "duplicate evaluator member {owner}"
+    seen := seen.insert owner
+    cases := cases.push (← arm owner)
+  let motive := mkLambda target.bindingName! .default target.bindingDomain! target.bindingBody!
+  Leap.Host.DeriveBodies.finFamily n motive cases
 
 end Layered.Stateful.KeyDispatch

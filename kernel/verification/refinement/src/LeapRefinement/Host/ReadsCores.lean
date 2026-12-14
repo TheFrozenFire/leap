@@ -490,9 +490,9 @@ partial def topoSortCores (inst : Name) (keyOf : Std.HashMap Name Expr) (cores :
     if let some v := (env.find? c).bind (·.value?) then vals := vals.push v
     if let some key := keyOf[c]? then
       if let some fn := key.getAppFn.constName? then
-        let info ← getConstInfo fn
-        if info.all.length > 1 then
-          for f in info.all do
+        let group ← DeriveBodies.mutualGroupOf fn
+        if group.size > 1 then
+          for f in group do
             if let some v := (env.find? (bodyNs inst ++ f ++ `member)).bind (·.value?) then vals := vals.push v
         else if let some v := (env.find? (c ++ `member)).bind (·.value?) then vals := vals.push v
     let depsRef ← IO.mkRef (#[] : Array Name)
@@ -534,11 +534,11 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
     let siteTy ← whnf (← mkAppM ``Leap.Host.Signature.Site #[sig])
     let predTy ← mkArrow siteTy (mkSort Level.zero)
     if let some fn := key.getAppFn.constName? then
-      let info ← getConstInfo fn
-      if info.all.length > 1 then
-        let membersR := readsName instName (bodyNs instName ++ info.all.head! ++ `members)
+      let group ← DeriveBodies.mutualGroupOf fn
+      if group.size > 1 then
+        let membersR := readsName instName (bodyNs instName ++ group[0]! ++ `members)
         unless (← getEnv).contains membersR do
-          throwError "unproved mutual block {info.all.head!} (missing {membersR})"
+          throwError "unproved mutual block {group[0]!} (missing {membersR})"
     let proved ← tryCatchRuntimeEx
       (do
         let some val := ((← getEnv).find? c).bind (·.value?) | throwError "{c} has no value"
@@ -571,8 +571,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
 
 /-- Declare the deduplicated site list `Reads.<f₀>.members.sites` for a mutual block. -/
 def deriveMutualSites (inst : Name) (f0 : Name) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← DeriveBodies.mutualGroupOf f0
   let baseB := bodyNs inst ++ fs[0]!
   let membersB := baseB ++ `members
   let membersSitesNm := sitesName inst membersB
@@ -595,8 +594,7 @@ def deriveMutualSites (inst : Name) (f0 : Name) : MetaM Unit := do
 
 /-- Prove and declare `Reads.<fⱼ>.member` for one member of a mutual block. -/
 def deriveMutualMember (inst : Name) (f0 : Name) (j : Nat) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← DeriveBodies.mutualGroupOf f0
   let baseB := bodyNs inst ++ fs[0]!
   let membersB := baseB ++ `members
   let membersSitesNm := sitesName inst membersB
@@ -627,8 +625,7 @@ def deriveMutualMember (inst : Name) (f0 : Name) (j : Nat) : MetaM Unit := do
 
 /-- Prove and declare `Reads.<f₀>.members` combining all member bounds. -/
 def deriveMutualFinish (inst : Name) (f0 : Name) : MetaM Unit := do
-  let ci ← getConstInfo f0
-  let fs := ci.all.toArray
+  let fs ← DeriveBodies.mutualGroupOf f0
   let n := fs.size
   let baseB := bodyNs inst ++ fs[0]!
   let membersB := baseB ++ `members

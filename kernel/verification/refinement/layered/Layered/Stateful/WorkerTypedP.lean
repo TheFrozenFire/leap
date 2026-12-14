@@ -445,7 +445,7 @@ private theorem workerTyValue_readbackP {o : Option InputId} {rows : U32 → Opt
   obtain ⟨tc, read, bound, allows⟩ := rep
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have spec : TyValueSpec (engineWorld en) (fun a b => bodyAt (Twin.Body.Kernel.nbe.Engine.ty_value a b) q) :=
-    Knot.of_post30 (fun x w mid h => (Knot.evaluator_twin_spec (engineWorld en) o 30 x q w mid h).2 legal)
+    Knot.engine_ty_value_soundP (engineWorld en) o q legal
   obtain ⟨G', corePost, result⟩ := spec inv read bound allows (atCursor_of run)
   refine ⟨G', ReadbackPostIn.of_engine (outer.toIn true) corePost, ?_, ?_⟩
   · intro v hit
@@ -1410,7 +1410,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
     have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-      Knot.of_post35 (fun x w mid h => (Knot.evaluator_twin_spec (engineWorld en) o 35 x q w mid h).2 legal)
+      Knot.engine_lam_domain_soundP (engineWorld en) o q legal
     obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
     obtain ⟨_, cut⟩ := body_prefix _ _ hld
     have legal := allReplies_suffix (cut ▸ legal)
@@ -2819,7 +2819,6 @@ private theorem workerDiagnosticLevels_src {o : Option InputId} {q rest : Cursor
     _ ?_ () _ q out rest run source target flat legal
   intro _ ⟨iter, back, engine, i, e, len, vars, mentioned, values, substIndex, params, i₁,
       sn, sx, sm, ev, ctx, sn', sx', sm', ev', ctx'⟩ calls ih q out rest run source target flat legal
-  try dsimp only
   rw [nbe.diagnostic.diagnostic_expr_loop0_loop0.eq_def]
   obtain ⟨⟨next, iter', restore⟩, step, run⟩ := bind_lift_ok run
   dsimp only at step
