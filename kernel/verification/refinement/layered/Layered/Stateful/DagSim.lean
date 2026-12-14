@@ -527,9 +527,6 @@ local elab_rules : tactic
   | `(tactic| finish_tx_mutual $call:ident [ $[$fns:ident $ihs:ident],* ]) =>
     finishTxFrame call (fns.zip ihs |>.map fun (a, b) => (a.getId, b.getId))
 
-private def elabTxWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
-  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
-
 local elab "derive_tx_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let thmName := txFramePrefix ++ declName ++ `kept
@@ -550,7 +547,7 @@ local elab "derive_tx_frame " fn:ident : command => do
       hints := .regular 0
       safety := .safe })
   if recursive then
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         tx_intro_fixed $fn
@@ -561,7 +558,7 @@ local elab "derive_tx_frame " fn:ident : command => do
         tx_unwind call
         all_goals finish_tx_loop call loop ih))
   else
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         intros
