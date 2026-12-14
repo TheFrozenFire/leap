@@ -329,16 +329,6 @@ def deriveFunctorLawCore (goal : MVarId) (value source target : FVarId) (law : N
       goal.fields.filterM fun field => do isProp (← inferType field)
     proveLaw mvarId category (subst.apply (mkFVar source)) (subst.apply (mkFVar target)) law ihs simps
 
-elab "derive_functor_law " value:ident source:ident target:ident law:ident " (" category:term ")" " [" vars:ident,* "]" : tactic => withMainContext do
-  let value ← getFVarId value
-  let source ← getFVarId source
-  let target ← getFVarId target
-  let law ← realizeGlobalConstNoOverloadWithInfo law
-  let category ← Tactic.elabTerm category none
-  let vars ← vars.getElems.mapM getFVarId
-  deriveFunctorLawCore (← getMainGoal) value source target law category vars
-  replaceMainGoal []
-
 def resolveCategory (domain : Expr) (category? : Option Expr) : MetaM Expr := do
   match category? with
   | some category => pure category
