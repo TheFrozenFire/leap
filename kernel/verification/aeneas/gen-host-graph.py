@@ -131,30 +131,75 @@ def check_arc_reads(bodies):
 
 @cache
 def recursion_metadata(funs_path=None):
-    """Parse structured `-- aeneas-recursion <JSON>` metadata and `derive_fix_eq` callee lists from `Funs.lean`."""
+    """Parse and validate `-- aeneas-recursion <JSON>` metadata and `derive_fix_eq` callee lists from `Funs.lean`."""
     path = Path(funs_path) if funs_path is not None else (GEN / "Funs.lean")
     text = path.read_text()
     open_helpers = {}
     mutual_groups = []
-    for m in re.finditer(r"^-- aeneas-recursion (\{.*\})$", text, re.M):
-        data = json.loads(m.group(1))
-        for helper, owner in data.get("open_helpers", {}).items():
-            if helper in open_helpers and open_helpers[helper] != owner:
-                raise ValueError(f"conflicting open_helpers entry for {helper}")
-            open_helpers[helper] = owner
-        for group in data.get("mutual_groups", []):
-            mutual_groups.append(list(group))
+    fix_callees = {}
+    for line in text.splitlines():
+        if line.startswith("-- aeneas-recursion"):
+            m = re.fullmatch(r"-- aeneas-recursion (\{.*\})", line)
+            if not m:
+                raise ValueError(f"malformed aeneas-recursion metadata line: {line!r}")
+            data = json.loads(m.group(1))
+            if not isinstance(data, dict):
+                raise ValueError(f"aeneas-recursion metadata must be a JSON object: {line!r}")
+            raw_helpers = data.get("open_helpers")
+            raw_groups = data.get("mutual_groups")
+            if not isinstance(raw_helpers, dict) or not isinstance(raw_groups, list):
+                raise ValueError(f"aeneas-recursion metadata missing open_helpers or mutual_groups: {line!r}")
+            for helper, owner in raw_helpers.items():
+                if not isinstance(helper, str) or not isinstance(owner, str) or not helper or not owner:
+                    raise ValueError(f"invalid open_helpers entry: {helper!r} -> {owner!r}")
+                if helper in open_helpers:
+                    raise ValueError(f"duplicate open_helpers entry for {helper}")
+                open_helpers[helper] = owner
+            for group in raw_groups:
+                if not isinstance(group, list) or len(group) < 2 or not all(isinstance(g, str) and g for g in group):
+                    raise ValueError(f"invalid mutual_groups entry: {group!r}")
+                mutual_groups.append(list(group))
+        elif line.startswith("derive_fix_eq"):
+            m = re.fullmatch(r"derive_fix_eq\s+(\S+)\s+(\S+)\s+\[([^\]]*)\]\s*", line)
+            if not m:
+                raise ValueError(f"malformed derive_fix_eq line: {line!r}")
+            owner, helper, callees_str = m.group(1), m.group(2), m.group(3).strip()
+            if owner in fix_callees:
+                raise ValueError(f"duplicate derive_fix_eq for {owner}")
+            if callees_str:
+                callees_list = [c.strip() for c in callees_str.split(",")]
+                if any(not c for c in callees_list):
+                    raise ValueError(f"empty callee entry in derive_fix_eq for {owner}: {line!r}")
+            else:
+                callees_list = []
+            fix_callees[owner] = (helper, callees_list)
     owner_to_helper = {}
     for helper, owner in open_helpers.items():
         if owner in owner_to_helper:
             raise ValueError(f"multiple open helpers for {owner}: {owner_to_helper[owner]}, {helper}")
         owner_to_helper[owner] = helper
-    fix_callees = {}
-    for m in re.finditer(r"^derive_fix_eq\s+(\S+)\s+(\S+)\s+\[([^\]]*)\]", text, re.M):
-        owner, helper, callees_str = m.group(1), m.group(2), m.group(3).strip()
+    for owner, (helper, _) in fix_callees.items():
         if open_helpers.get(helper) != owner:
             raise ValueError(f"derive_fix_eq helper mismatch: {helper} -> {open_helpers.get(helper)} vs {owner}")
-        fix_callees[owner] = [c.strip() for c in callees_str.split(",") if c.strip()] if callees_str else []
+    fix_callees = {owner: callees_list for owner, (_, callees_list) in fix_callees.items()}
+    seen_group_members = set()
+    for group in mutual_groups:
+        for member in group:
+            if member in seen_group_members:
+                raise ValueError(f"duplicate mutual_groups member: {member}")
+            seen_group_members.add(member)
+    if seen_group_members != set(owner_to_helper):
+        missing_helpers = sorted(seen_group_members - set(owner_to_helper))
+        orphan_owners = sorted(set(owner_to_helper) - seen_group_members)
+        raise ValueError(
+            f"inconsistent mutual_groups/open_helpers: missing helpers={missing_helpers}, orphan owners={orphan_owners}"
+        )
+    if set(fix_callees) != set(owner_to_helper):
+        missing_eq = sorted(set(owner_to_helper) - set(fix_callees))
+        extra_eq = sorted(set(fix_callees) - set(owner_to_helper))
+        raise ValueError(
+            f"inconsistent derive_fix_eq/open_helpers: missing={missing_eq}, extra={extra_eq}"
+        )
     return open_helpers, owner_to_helper, mutual_groups, fix_callees
 
 
@@ -192,7 +237,10 @@ def strip_recursion_scaffold(text):
 def logical_rhs(bodies, owner_to_helper, name):
     """RHS text of `name`, following its registered open-body helper when `name` is an explicit fixpoint getter."""
     helper = owner_to_helper.get(name)
-    return bodies[helper if helper is not None else name].partition(":=")[2]
+    target = helper if helper is not None else name
+    if target not in bodies:
+        raise ValueError(f"missing body for {target} (owner {name})")
+    return bodies[target].partition(":=")[2]
 
 
 def declarations():
@@ -241,11 +289,22 @@ def callees(bodies):
                     break
         result[name] = found
     for helper, owner in open_helpers.items():
-        if helper in result and owner in bodies:
-            logical = {open_helpers.get(c, c) for c in result[helper]}
-            logical |= {c for c in fix_callees.get(owner, []) if c in bodies}
-            logical.discard(owner)
-            result[owner] = logical
+        if helper not in result:
+            raise ValueError(f"open helper {helper} for {owner} not found in Funs.lean bodies")
+        if owner not in bodies:
+            raise ValueError(f"open helper owner {owner} not found in Funs.lean bodies")
+        if owner not in fix_callees:
+            raise ValueError(f"missing derive_fix_eq callees for {owner}")
+        unknown = [c for c in fix_callees[owner] if c not in bodies]
+        if unknown:
+            raise ValueError(f"unknown derive_fix_eq callees for {owner}: {unknown}")
+        helper_callees = [c for c in fix_callees[owner] if c in open_helpers]
+        if helper_callees:
+            raise ValueError(f"derive_fix_eq callees for {owner} reference open helpers: {helper_callees}")
+        logical = {open_helpers.get(c, c) for c in result[helper]}
+        logical.update(fix_callees[owner])
+        logical.discard(owner)
+        result[owner] = logical
     return result
 
 
@@ -327,7 +386,11 @@ def check_site_functions(bodies):
             raise ValueError(f"take_slot does not apply {back} exactly once on an arm: {arm}")
         if not re.search(rf"\b{applied[0]}\b", arm.split(f"let {applied[0]} :=", 1)[1]):
             raise ValueError(f"take_slot drops the write-back {applied[0]}: {arm}")
-        if any(back in line for line in arm.splitlines() if line.strip().startswith("ok ")):
+        ok_lines = [line for line in arm.splitlines()
+                    if re.match(r"^(?:(?:_root_\.)?Aeneas\.Std\.Result\.)?ok\b", line.strip())]
+        if not ok_lines:
+            raise ValueError(f"take_slot has no returning ok line on an arm: {arm}")
+        if any(re.search(rf"\b{re.escape(back)}\b", line) for line in ok_lines):
             raise ValueError(f"take_slot returns {back}: {arm}")
 
     unlock = " ".join(bodies["storage.page_cache.unlock.source"].partition(":=")[2].split())
@@ -900,6 +963,8 @@ def funs_mutual_blocks():
     for defs in mutual_groups:
         if len(defs) > 1:
             for d in defs:
+                if d in by_member:
+                    raise ValueError(f"mutual_groups member {d} already in another mutual block")
                 by_member[d] = (defs[0], defs)
     return by_member
 
