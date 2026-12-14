@@ -37,7 +37,7 @@ theorem core_slice_get_eq {α : Type} {s : Slice α} {i : Usize} {o : Option α}
   unfold core.slice.index.Usize.get at h
   exact (Result.ok_injective h).symm
 
-/-- `inductive::check_ctor` loop (`inductive.rs:1361-1375`): an accepted walk over the index arguments
+/-- `inductive::check_ctor`'s index loop: an accepted walk over the index arguments
 leaves the checker unchanged; each index is independent of the recursive fields, and the family at
 `idx` owns the constructor at its position with the declared number of fields. -/
 theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
@@ -240,7 +240,7 @@ theorem checker_bind_gadgets {ck ck' : check.Checker} {vars : Slice U32} {body r
   obtain ⟨_, hck, -⟩ := checker_bind_scope h
   rw [hck]
 
-/-- The binder list of a recursive field (`inductive.rs:1347-1349`): the opened handles, then the
+/-- The binder list of a recursive field in `inductive::check_ctor`: the opened handles, then the
 handles the field's positivity walk peeled. -/
 theorem ctor_binders_loop_ok :
     ∀ (iter : core.slice.iter.Iter U32) (binders out : alloc.vec.Vec U32),
@@ -769,7 +769,7 @@ private theorem ctor_field_step_ok
             fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
             fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
 
-/-- `inductive::check_ctor`'s telescope step (`inductive.rs:1309-1357`): at a
+/-- `inductive::check_ctor`'s `Checker::telescope` callback: at a
 parameter position it binds the block's parameter, whose type converts with the domain; at a field
 position it checks that the domain is a type whose sort lies below the block's level (or the block is a
 proposition), walks a `Positive` field positively (an unsafe constructor's only for its recursive argument), opens a
@@ -937,7 +937,7 @@ def ProjBacks (k0 k1 : inductive.check_ctor.closure → alloc.vec.Vec U32) (k2 :
   (∀ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11, k2 (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) = a10) ∧
   (∀ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11, k3 (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) = a11)
 
-/-- `Checker::telescope` for `check_ctor` (`check.rs:314-324`): an accepted walk
+/-- `Checker::telescope` for `inductive::check_ctor`: an accepted walk
 peels the Π binders of the constructor type, instantiating each domain at the handles bound so far and
 binding the next handle by the telescope step, and ends with the instantiated residual. -/
 theorem ctor_tele_loop_ok :
@@ -1268,7 +1268,7 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       cases Result.ok_injective hB
       cases hout
 
-/-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
+/-- `inductive::check_ctor`: its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
 residual applies a member of the block to the parameters and to indices that avoid the block and are
 independent of the recursive fields; and the member owns the constructor at its position with the
@@ -1379,7 +1379,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
 
 /-! ### The constructors of a block -/
 
-/-- `inductive::check_ctors` loop (`inductive.rs:1274-1288`): each constructor is
+/-- `inductive::check_ctors` loop: each constructor is
 checked in turn on the checker its predecessor left, and its shapes are appended. -/
 theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
     (params levels names : Slice U32) (result : U32) (fields : inductive.Fields) :
@@ -1443,7 +1443,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context⟩
         (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)
 
-/-- `inductive::check_ctors` (`inductive.rs:1262-1288`): every constructor of the
+/-- `inductive::check_ctors`: every constructor of the
 block passes `check_ctor`, and the shapes of their recursive fields are collected in order. -/
 theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
