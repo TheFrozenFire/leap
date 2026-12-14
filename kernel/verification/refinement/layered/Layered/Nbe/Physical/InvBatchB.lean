@@ -1389,7 +1389,6 @@ theorem lvlEval_to_valueReads {source : verified_arena.Arena level_ast.Univ}
 
 theorem verified_universe_equivalent_sound_lvlEval
     {source : verified_arena.Arena level_ast.Univ} {a b : U32} {u v : Lvl}
-    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
     (h : verified_universe.equivalent source a b = ok true) :
     u = v := by
@@ -1414,7 +1413,6 @@ theorem verified_universe_equivalent_sound_lvlEval
 
 theorem verified_universe_less_or_equal_sound_lvlEval
     {source : verified_arena.Arena level_ast.Univ} {a b : U32} {u v : Lvl}
-    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
     (h : verified_universe.less_or_equal source a b = ok true) :
     ∀ ρ, u ρ ≤ v ρ := by
@@ -1696,7 +1694,7 @@ theorem Inv.of_level_eq {W G Δ} {en en' : nbe.Engine} {a b : U32} {res : Bool} 
       obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hsound : r0 = true → u = v := fun ht => by
-        subst ht; exact verified_universe_equivalent_sound_lvlEval hinv.levels.mem hu hv hr0
+        subst ht; exact verified_universe_equivalent_sound_lvlEval hu hv hr0
       have hzero : r0 = false → (a = 0#u32 ∨ b = 0#u32) → u ≠ v := fun hf hz => by
         subst hf; exact verified_universe_equivalent_zero_complete hinv.levels hu hv hr0 hz
       have hinsMem := hashmap_insert_mem_u32_u32 hins
