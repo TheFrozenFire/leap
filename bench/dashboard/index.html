@@ -445,8 +445,10 @@ function series() {
     wall: ratioOf(r.leap.wallSeconds, r.stock.wallSeconds) }));
   const ms = msAll.filter(p => p.shape === 'user' && p.method !== 'probe');
   const mk = k => ms.filter(p => p[k] != null).map(p => ({ ...p, v: p[k] }));
-  // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects.
-  const hb = (DATA.heartbeats || []).map(r => {
+  // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects,
+  // from the reports that join one task policy on both sides (`taskPolicy`); the earlier reports joined leap's
+  // asynchronous rows with stock's synchronous ones and stay in the data, not in the ratio.
+  const hb = (DATA.heartbeats || []).filter(r => r.taskPolicy === 'sync').map(r => {
     const ps = Object.values(r.projects || {});
     const leap = ps.reduce((a, x) => a + x.leap, 0), stock = ps.reduce((a, x) => a + x.stock, 0);
     return stock ? { ...at(r), r, v: leap / stock, over: ps.reduce((a, x) => a + x.over, 0), commands: ps.reduce((a, x) => a + x.commands, 0) } : null;
@@ -480,7 +482,7 @@ function render() {
   ratioKpi('Verification suite from cold, indicative (validation, single build), stock ÷ leap', S.suite, '#speed');
   ratioKpi('Verification suite warm, indicative (validation, single build), stock ÷ leap', S.suiteWarm, '#speed');
   ratioKpi('Projects, peak RAM, leap ÷ stock', S.memory, '#memory');
-  ratioKpi('Heartbeats, leap ÷ stock (all joined commands)', S.hb, '#heartbeats');
+  ratioKpi('Heartbeats, leap ÷ stock (all joined commands, proofs and linters inside, user tasks excluded)', S.hb, '#heartbeats');
 
   // Coverage in one line: the metrics at 100%, and the ones below it; loud when anything drops.
   const strip = document.getElementById('coverage-strip'); strip.replaceChildren();
@@ -546,12 +548,12 @@ function render() {
 
   // Heartbeats: the nightly's per-command report against stock (G2 of ideas/heartbeats.md), and its determinism check (G3).
   const hbg = document.getElementById('heartbeats-grid'); hbg.replaceChildren();
-  c = card(hbg, 'Heartbeats, leap ÷ stock', 'The nightly\'s heartbeat report: leap\'s heartbeats over stock\'s, summed over every command both sides completed, and the commands where leap counts more than stock (the debt list). A report, not a gate, until the metric work is done.', true);
+  c = card(hbg, 'Heartbeats, leap ÷ stock', 'The nightly\'s heartbeat report: leap\'s heartbeats over stock\'s, summed over every command both sides completed, and the commands where leap counts more than stock (the debt list). Both sides elaborate with Elab.async false, so a command includes its proofs and linters; tasks user code spawns count on their own and are in neither side. A report, not a gate, until the metric work is done.', true);
   if (S.hb.length) {
     lineChart(c, S.hb.map(p => ({ ...p, values: { v: p.v }, note: { v: `${fmt(p.over)} of ${fmt(p.commands)} commands over stock` } })),
       [{ key: 'v', name: 'leap ÷ stock', color: '--s1' }], { value: times, min: 0, ref: { value: 1, label: 'stock' } });
   } else {
-    el('div', { class: 'empty' }, c, 'The nightly heartbeat report has not run yet; its first numbers appear here.');
+    el('div', { class: 'empty' }, c, 'No nightly heartbeat report with one task policy on both sides yet; its first numbers appear here.');
   }
 
   // Coverage: one history of every metric's share, and a chart for each metric with a part below 100%; the metrics at
