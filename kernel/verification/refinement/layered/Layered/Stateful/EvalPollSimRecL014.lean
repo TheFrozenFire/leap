@@ -1266,14 +1266,15 @@ private meta def closeOfBodyRec (ctx : RecCtx) (bodyApp : Expr) (hb hleg : FVarI
 private abbrev RecContinuation := FVarId → FVarId → MVarId → TermElabM Unit
 
 private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
-    (hrun hleg : FVarId) (goal : MVarId) (b : Expr) : TermElabM Unit := do
+    (hrun hleg : FVarId) (goal : MVarId) (b : Expr) : TermElabM Bool := do
   let m0 := b.getAppArgs.back!
   let m0b := m0.cleanupAnnotations.headBeta
   if m0b.isAppOf ``Result.ok then
     let [sub] ← applyWithHyps goal ``mbody_sim_bind_lift_ok #[mkFVar hrun]
       | throwError "solveMBodyRec: mbody_sim_bind_lift_ok failed"
     let (hrun2, sub) ← sub.intro1P
-    return ← recurse hrun2 hleg sub
+    recurse hrun2 hleg sub
+    return true
   let aTy ← instantiateMVars ((← whnfR (← inferType m0)).appArg!)
   if !(mentionsAnyTEUCTy aTy) && (!ctx.strict.isSome || !(mentionsRecTy aTy)) then
     -- Only split `ite` on `Option U32` (specifically `let o2 ← if probed then ok (some PROBE_BUDGET) else ok e.probe`!)
@@ -1285,7 +1286,7 @@ private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
         let (_, sub) ← sub.intro1P
         let (hrun', sub) ← sub.intro1P
         recurse hrun' hleg sub
-      return
+      return true
     let [sub] ← applyWithHyps goal ``mbody_rec_bind_lift_skip #[mkFVar hrun]
       | throwError "solveMBodyRec: mbody_rec_bind_lift_skip failed"
     let (aFV, sub) ← sub.intro1P
@@ -1293,7 +1294,8 @@ private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
     let (hrun2, sub) ← sub.intro1P
     -- Split Prod-typed `aFV` if it's a `core.mem.take` result or nested pair
     let (hrun2, sub) ← splitProdAndClean aFV hrun2 sub
-    return ← recurse hrun2 hleg sub
+    recurse hrun2 hleg sub
+    return true
   if let some strict := ctx.strict then
     let [subM, subK] ← applyWithHyps goal ``mbody_rec_bind_lift
         #[mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
@@ -1307,7 +1309,9 @@ private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
     let (_, subK) ← subK.intro1P
     let (hrun2, subK) ← subK.intro1P
     let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-    return ← recurse hrun2 hleg subK
+    recurse hrun2 hleg subK
+    return true
+  return false
 
 private meta def solveRecEmbeddedBind (recurse : RecContinuation) (ctx : RecCtx)
     (hrun hleg : FVarId) (goal : MVarId) (b : Expr) (strict : Expr) : TermElabM Unit := do
@@ -1581,7 +1585,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
     let b := args[args.size - 2]!.cleanupAnnotations.headBeta
     let recurse := solveMBodyRec fuel ctx
     if b.isAppOf ``MBody.lift then
-      return ← solveRecLiftedBind recurse ctx hrun hleg goal b
+      if ← solveRecLiftedBind recurse ctx hrun hleg goal b then return
     if let some strict := ctx.strict then
       if b.isAppOf ``MBody.ofBody then
         return ← solveRecEmbeddedBind recurse ctx hrun hleg goal b strict

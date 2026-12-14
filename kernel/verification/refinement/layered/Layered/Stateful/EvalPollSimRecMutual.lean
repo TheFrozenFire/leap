@@ -16,7 +16,7 @@ open Layered.Stateful.EvalPollSim.Rec
 namespace Layered.Stateful.EvalPollSim.RecL014
 
 theorem l014_rec_knot_step (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
-    (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀)
+    (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀) :
     ∀ i x, MBodySpec (L014RecSpec own t₀ env₀ ctx₀) (L014RecSpec own t₀ env₀ ctx₀ i x) (members i x) := by
   l014_step_family Layered.Stateful.EvalPollSim.RecL014.Rec [own, t₀, env₀, ctx₀, hst]
 
