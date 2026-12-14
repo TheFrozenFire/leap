@@ -559,6 +559,47 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
             modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
 
 
+private def solveAgreementGoal (fuel : Nat) : TacticM Unit := withMainContext do
+  let goal ← whnfR (← getMainTarget).consumeMData.headBeta
+  unless goal.isAppOf ``PrefixAgreement do
+    throwError "expected prefix agreement: {goal}"
+  setGoals [← (← getMainGoal).change goal]
+  let _ ← exposeSelectedFlatBases
+  solveAgreement fuel
+
+/-- Prove a `PureReplyAgreement` or `PrefixAgreement` goal using the transfer agreement solver,
+reusing local `FlatBaseOK` / guarded flat-backing facts, registered callee agreements, and an
+optional local `oracle` hypothesis matching `solveMutual`. -/
+elab "transfer_agreement" : tactic => solveAgreementGoal 180
+
+/-- Register a proved `PureReplyAgreement` / `PrefixAgreement` theorem for a generated Twin body
+so downstream `derive_transfer_source` and `transfer_agreement` proofs reuse it via `reuseAgreement`. -/
+elab "register_transfer_agreement " agreement:ident " for " body:ident : command => do
+  let agreementName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload agreement)
+  let bodyName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload body)
+  Elab.Command.liftTermElabM do
+    let info ← getConstInfo agreementName
+    forallTelescopeReducing info.type fun _ target => do
+      let target ← whnfR target.consumeMData.headBeta
+      unless target.isAppOf ``PrefixAgreement do
+        throwError "expected a PrefixAgreement theorem, got {target}"
+      let args := target.getAppArgs
+      unless args[2]?.map (·.consumeMData.getAppFn.constName?) == some (some ``pureSourceCall) do
+        throwError "expected pureSourceCall PrefixAgreement, got {target}"
+      let some legalArg := args[3]?.map (·.consumeMData.headBeta)
+        | throwError "expected LegalReply pureClosures PrefixAgreement, got {target}"
+      unless legalArg.isAppOf ``LegalReply &&
+          legalArg.getAppArgs[0]?.map (·.consumeMData.getAppFn.constName?) == some (some ``pureClosures) do
+        throwError "expected LegalReply pureClosures PrefixAgreement, got {target}"
+      let core := args.back!.consumeMData.headBeta
+      let some code := core.getAppArgs[2]? | throwError "expected Body.eval core, got {core}"
+      unless core.isAppOf ``Body.eval && code.consumeMData.headBeta.getAppFn.constName? == some bodyName do
+        throwError "agreement core {core} does not target {bodyName}"
+    let axioms ← collectAxioms agreementName
+    if axioms.contains `sorryAx then
+      throwError "registered agreement depends on sorryAx"
+    modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
+
 /-- Derive a source equation from the generated recovery and checked page-reply agreement.
 Each field path starts with the zero-based source argument number and selects a base or a map.
 A map requires the flat base invariant on its entries when the flat branch is present. -/

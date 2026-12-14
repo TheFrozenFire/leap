@@ -110,6 +110,41 @@ private theorem packed_lift_replay {α : Type} {v : Result α} {o : α} {q rest 
   obtain ⟨hv, hrest⟩ := body_lift_ok h
   exact ⟨hv, [], hrest.symm, by simp [Matches]⟩
 
+private def pageKindSplitsElse : PageRecordKind → Bool
+  | .PairU32ArcInstalled | .PairU32ArcStr | .PairU32U32 | .PairU32VecU32
+  | .VecU32 | .VecU64 | .OptionArcStr => false
+  | _ => true
+
+private def twinGetPackedElse (split : Bool) (k : PageRecordKind)
+    (val : storage.Flat k.Elem) (i : Usize) : Body pureSignature (Option k.Elem) :=
+  let pp := core.slice.Slice.partition_point
+    {
+      FnOnceInst :=
+        {
+          call_once := fun (c : Usize) (c1 : storage.Chunk k.Elem) => do
+            let (b, _) ← ok (decide (c1.start ≤ c), c)
+            ok b },
+      call_mut := fun (c : Usize) (tupled_args : storage.Chunk k.Elem) =>
+        ok (decide (tupled_args.start ≤ c), c) }
+    val.chunks.deref i
+  let after (i1 : Usize) : Result (Option k.Elem) := do
+    let o1 ← lift (i1.checked_sub 1#usize)
+    match o1 with
+    | some val1 => do
+      let chunk ←
+        alloc.vec.Vec.index
+            (core.slice.index.SliceIndexUsizeSlice (storage.Chunk k.Elem))
+            val.chunks val1
+      let v ← lift chunk.values.deref
+      let s1 : Slice k.Elem := v.deref
+      let i2 ← lift (i.wrapping_sub chunk.start)
+      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice k.Elem) s1 i2
+    | none => ok none
+  if split then
+    (Body.lift pp).bind fun i1 => Body.lift (after i1)
+  else
+    Body.lift (do let i1 ← pp; after i1)
+
 private theorem twinGetPacked_eq_body (k : PageRecordKind) (self : storage.Base k.Elem) (i : Usize) :
     twinGetPacked k self i =
       (Body.lift (core.option.Option.as_ref self.flat)).bind fun a =>
@@ -126,32 +161,7 @@ private theorem twinGetPacked_eq_body (k : PageRecordKind) (self : storage.Base 
                 Option.casesOn a (Body.lift (ok none)) fun val =>
                   (Body.read (σ := pureSignature) (PureSite.pagesGet k) (val, i)).bind fun a => Body.lift (ok (some a))
             else
-              Body.lift
-                (have s := val.chunks.deref;
-                do
-                let i1 ←
-                  core.slice.Slice.partition_point
-                      {
-                        FnOnceInst :=
-                          {
-                            call_once := fun (c : Usize) (c1 : storage.Chunk k.Elem) => do
-                              let (b, _) ← ok (decide (c1.start ≤ c), c)
-                              ok b },
-                        call_mut := fun (c : Usize) (tupled_args : storage.Chunk k.Elem) =>
-                          ok (decide (tupled_args.start ≤ c), c) }
-                      s i
-                let o1 ← lift (i1.checked_sub 1#usize)
-                match o1 with
-                  | some val1 => do
-                    let chunk ←
-                      alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice (storage.Chunk k.Elem))
-                          val.chunks val1
-                    let v ← lift chunk.values.deref
-                    let s1 : Slice k.Elem := v.deref
-                    let i2 ← lift (i.wrapping_sub chunk.start)
-                    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice k.Elem) s1 i2
-                  | none => ok none) := by
+              twinGetPackedElse (pageKindSplitsElse k) k val i := by
   cases k with
   | ArrayU322 => exact Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body self i
   | PairArcStrU32 => exact Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body self i
@@ -223,7 +233,15 @@ theorem get_packed_replay (k : PageRecordKind) {b : storage.Base k.Elem} {i : Us
           exact hget
       · replace h := (body_dite_neg hp).symm.trans h
         simp only [hp, ↓reduceIte]
-        exact packed_lift_replay h
+        cases hsp : pageKindSplitsElse k <;> rw [hsp] at h <;> dsimp only [twinGetPackedElse, ite_true, ite_false] at h
+        · exact packed_lift_replay h
+        · obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+          obtain ⟨hsrc, used, hpre, hm⟩ := packed_lift_replay h
+          have hi1' :
+              core.slice.Slice.partition_point
+                (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool k.record)
+                fl.chunks.deref i = ok i1 := hi1
+          exact ⟨by rw [hi1', bind_ok]; exact hsrc, used, hpre, hm⟩
 
 
 /-- A returning pure run of `Base::get_packed` on a cursor of legal replies reads what the source reads, for a
@@ -2402,6 +2420,15 @@ theorem mapContainsKey_Univ_U32_Blanket_PairUnivU32 {own : Option InputId} {m : 
   rw [mapGet_Univ_U32_Blanket_PairUnivU32 hfm hq hg, bind_ok]
   exact (body_lift_ok h).1
 
+private theorem mapInsert_tail_of_split {α β γ : Type} {f : Result α} {g : α → Result β}
+    {k : β → Result γ} {q rest : Cursor pureSignature} {out : γ}
+    (h : ((Body.lift f).bind fun a => (Body.lift (g a)).bind fun b => Body.lift (k b)).eval
+      ((Body.lift f).bind fun a => (Body.lift (g a)).bind fun b => Body.lift (k b)).entry q = ok (out, rest)) :
+    (do let a ← f; let b ← g a; k b) = ok out := by
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+  exact (bind_ok_of (a := a) ha).trans ((bind_ok_of (a := b) hb).trans (body_lift_ok h).1)
+
 theorem mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32 {own : Option InputId} {m : Kernel.storage.Map (Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str) Aeneas.Std.U32} {key : Aeneas.Std.alloc.sync.Arc Aeneas.Std.Str} {value : Aeneas.Std.U32}
     {q rest : Cursor pureSignature} {m'}
     (hfm : ∀ fm, m.flat = some fm → FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -2417,7 +2444,7 @@ theorem mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32 {own : Option
   | inl u =>
     dsimp only at h ⊢
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
+    refine (bind_ok_of (a := i) ?_).trans (mapInsert_tail_of_split h)
     by_cases hb : core.option.Option.is_some m.flat = true
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
@@ -2446,7 +2473,7 @@ theorem mapInsert_NameKey_U32_PairNameKeyU32 {own : Option InputId} {m : Kernel.
   | inl u =>
     dsimp only at h ⊢
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
+    refine (bind_ok_of (a := i) ?_).trans (mapInsert_tail_of_split h)
     by_cases hb : core.option.Option.is_some m.flat = true
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
@@ -2475,7 +2502,7 @@ theorem mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl {own : Option Input
   | inl u =>
     dsimp only at h ⊢
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
+    refine (bind_ok_of (a := i) ?_).trans (mapInsert_tail_of_split h)
     by_cases hb : core.option.Option.is_some m.flat = true
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
@@ -2649,7 +2676,7 @@ theorem mapInsert_Univ_U32_PairUnivU32 {own : Option InputId} {m : Kernel.storag
   | inl u =>
     dsimp only at h ⊢
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
+    refine (bind_ok_of (a := i) ?_).trans (mapInsert_tail_of_split h)
     by_cases hb : core.option.Option.is_some m.flat = true
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
@@ -2678,7 +2705,7 @@ theorem mapInsert_Univ_U32_cloneInst_PairUnivU32 {own : Option InputId} {m : Ker
   | inl u =>
     dsimp only at h ⊢
     obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
-    refine (bind_ok_of (a := i) ?_).trans (body_lift_ok h).1
+    refine (bind_ok_of (a := i) ?_).trans (mapInsert_tail_of_split h)
     by_cases hb : core.option.Option.is_some m.flat = true
     · rw [dite_eq_left hb] at hi
       simp only [hb, ↓reduceIte]
