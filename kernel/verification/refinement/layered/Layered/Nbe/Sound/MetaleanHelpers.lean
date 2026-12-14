@@ -1872,14 +1872,14 @@ theorem derives_eval_pi_L {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} {Δ : Ctx} {σ : CEnv} {e d b : Std.U32} {v : CVal}
     (hL : WorldAgreesC W g K L) (hnd : L.nodes e.val = some (.Pi d b))
     (hev : Derives W Δ (.eval σ e v)) :
-    ∃ σ', v = .pi d σ' b := by
+    ∃ σ', v = .pi d σ' b ∧ W.node e = some (.Pi d b) ∧ Agree W e σ σ' ∧ σ'.Restricts σ := by
   generalize hf : Form.eval σ e v = f at hev
   cases hev with
-  | pi hndW _ _ =>
+  | pi hndW ha hr =>
     cases hf
     have hL' := hL.nodesAgree _ _ hndW
     rw [hnd] at hL'; cases hL'
-    exact ⟨_, rfl⟩
+    exact ⟨_, rfl, hndW, ha, hr⟩
   | bound hndW _ | free hndW _ | sort hndW _ _ | const hndW _ _ _
   | nat hndW | str hndW | lam hndW _ _ | app hndW _ _ _ | letE hndW _ _ | proj hndW _ _ =>
     cases hf
@@ -1912,7 +1912,7 @@ theorem derives_inst_pi_L {W : World} {g : GenContextC} {K : Std.U32 → Prop}
       cases hinst with
       | instPi hev =>
         cases hf
-        obtain ⟨σ', rfl⟩ := derives_eval_pi_L hL hndP hev
+        obtain ⟨σ', rfl, _⟩ := derives_eval_pi_L hL hndP hev
         exact hb
       | _ => cases hf
 
@@ -1932,7 +1932,7 @@ theorem derives_constType_hasPis {W : World} {g : GenContextC} {K : Std.U32 → 
       | constType hdecl' _ _ hev =>
         cases hf
         rw [hdecl] at hdecl'; cases hdecl'
-        obtain ⟨σ', rfl⟩ := derives_eval_pi_L hL hndP hev
+        obtain ⟨σ', rfl, _⟩ := derives_eval_pi_L hL hndP hev
         exact hb
       | _ => cases hf
 

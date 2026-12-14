@@ -12,6 +12,18 @@ constructors and mutual block; a constructor's type; a recursor's block and the 
 the structure of every primitive projection. Nothing is erased: types, proofs inside values, and arguments are all
 followed. Only the value of a theorem is not, which no value depends on.
 
+Under Lean's module system, an imported definition or opaque whose body is not exposed appears to the importing module
+as an `.axiomInfo` entry. Both closures (`edges` for `refuse_in_cores`/`refuse_in_arms`/`unreached` and `valueEdges`
+for `check_core_sites`, after its deliberate matcher/`casesOn` skip) fail closed if they reach an unexposed imported
+definition (`wasOriginallyDefn`) or hidden opaque (`getOriginalConstKind? == some .opaque`) whose defining module could
+reach a target: a module is exempt only if every target module transitively imports it through loaded edges (so acyclic
+imports rule out any path to a target); every other module is marked if it is a target, imports a marked module, or has
+an import not loaded in the current environment. Two narrow exceptions apply to hidden opaques: (1) genuine generated
+sealed carriers `x.sealed` (`sealedCarrierSource?`, requiring `x`, `x.sealed`, and `x.source` to share one defining
+module, `sealedBy` shape, matching universe parameters and binder count, and exact subtype tie to `x.source` applied to
+those binders; `valueEdges` follows `x.source`), and (2) the two reviewed iteration-order opaques
+`KernelModel.mapOrderVal` and `KernelModel.setOrderVal` in `KernelModel.Collections`.
+
 A generated core is therefore a definition that does not mention the source it implements: its body is an unindexed
 `Body α`, and its link to the source is a theorem in a module of its own. `gen-host-graph.py` emits the command, with
 its `REFUSED` set, at the end of every core module it generates.

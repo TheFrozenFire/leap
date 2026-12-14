@@ -83,100 +83,6 @@ private theorem defeq_beta_wk_last {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
   rw [Expr.inst_wkFrom_last, Expr.inst_wkFrom_last] at hbeta
   simpa [Expr.wk] using hbeta
 
-private theorem tele_append_castEnd {T : Nat → Type _} {a b c c' : Nat}
-    (h : c = c') (Δ₁ : Tele T a b) (Δ₂ : Tele T b c) :
-    (Δ₁ ++ Δ₂).castEnd h = Δ₁ ++ Δ₂.castEnd h := by
-  subst h; rfl
-
-private theorem ctx_substN_id_local {ζ : Sigs} {ℓ m k : Nat} (Δ : Metalean.Ctx ζ ℓ m (m + k)) :
-    Ctx.substN (Subst.id : Subst ζ ℓ m m) k Δ = Δ := by
-  induction Δ using Tele.addInduction with
-  | nil => rfl
-  | snoc k₀ Δ₀ t ih => simp only [Ctx.substN, ih, Subst.liftN_id, Expr.subst_id]
-
-private theorem ctor_fieldTele_of_nrec_zero {ζ : Sigs} {ι : IndSig} {s : Fin ι.nsorts}
-    {csig : CtorSig ι.nsorts ι.nnested} (I : Inductive ζ ι) (ctor : Ctor ζ ι s csig)
-    {η : Head ζ (.inductive ι)} {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
-    (hnr : csig.nrecFields = 0) :
-    (ctor.fieldTele I η ls .var).castEnd (Nat.add_assoc ..) =
-      (ctor.ordinaryTele{ls}).castEnd (by omega) := by
-  have hord : ctor.ordinaryFieldTele η ls .var = ctor.ordinaryTele{ls} := ctx_substN_id_local _
-  cases csig with
-  | mk nf nr recs =>
-    dsimp only at hnr; subst hnr
-    simp only [Ctor.fieldTele, Ctor.recursiveFieldTeleAux, hord]
-    rfl
-
-private theorem ctx_entry_instL' {ζ : Sigs} {ℓ₁ ℓ₂ m₁ m₂ : Nat}
-    (ls : Param ℓ₁ → Level ℓ₂) (T : Metalean.Ctx ζ ℓ₁ m₁ m₂) (q : Nat) (h1 : m₁ ≤ q) (h2 : q < m₂) :
-    Ctx.entry (T{ls}) h1 h2 = (Ctx.entry T h1 h2){ls} := by
-  induction T with
-  | nil => omega
-  | @snoc n T₀ t ih =>
-    change Ctx.entry (Ctx.snoc (T₀{ls}) (t{ls})) h1 h2 = (Ctx.entry (Ctx.snoc T₀ t) h1 h2){ls}
-    by_cases hq : q = n
-    · subst hq; simp [Ctx.entry]
-    · simp only [Ctx.entry, hq, ↓reduceDIte]
-      exact ih (by omega)
-
-private theorem perm_teleMatch_instL {ζ : Sigs} {ℓ₁ ℓ₂ a k : Nat}
-    (ls : Param ℓ₁ → Level ℓ₂) {p : Metalean.Checker.Value.Perm k}
-    {Δ Δ' : Metalean.Ctx ζ ℓ₁ a (a + k)} (h : p.TeleMatch Δ Δ') :
-    p.TeleMatch (Δ{ls}) (Δ'{ls}) := fun j => by
-  have hj := congrArg (fun e => e{ls}) (h j)
-  rw [Expr.instL_rename, Expr.instL_rename, Expr.instL_rename] at hj
-  change (Ctx.entry (Δ'{ls}) _ _).rename _ = ((Ctx.entry (Δ{ls}) _ _).rename _).rename p.toRen
-  rw [ctx_entry_instL', ctx_entry_instL']
-  exact hj
-
-private theorem ctx_instL_castEnd {ζ : Sigs} {ℓ₁ ℓ₂ a b c : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    (h : b = c) (Δ : Metalean.Ctx ζ ℓ₁ a b) :
-    (Δ.castEnd h){ls} = (Δ{ls}).castEnd h := by subst h; rfl
-
-private theorem ctx_instL_param {ζ : Sigs} {ℓ a b : Nat} (Δ : Metalean.Ctx ζ ℓ a b) :
-    Δ{(Level.param : Param ℓ → Level ℓ)} = Δ := by
-  induction Δ with
-  | nil => rfl
-  | snoc Δ₀ t ih =>
-    change Ctx.snoc (Δ₀{(Level.param : Param ℓ → Level ℓ)}) (t{(Level.param : Param ℓ → Level ℓ)}) =
-      Ctx.snoc Δ₀ t
-    rw [ih, Expr.instL_param]
-
-theorem applyArgs_eq_apps {ζ : Sigs} {ℓ n k : Nat}
-    (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) (hlen : args.length = k) :
-    applyArgs h args = h.apps (fun i : Fin k => args[i.val]'(by omega)) := by
-  induction args using List.reverseRecOn generalizing k with
-  | nil => cases hlen; simp [applyArgs, Expr.apps]
-  | append_singleton init last ih =>
-    cases k with
-    | zero => simp at hlen
-    | succ k' =>
-      have hinit : init.length = k' := by simp at hlen; omega
-      rw [applyArgs_append, applyArgs, Expr.apps_last]
-      dsimp only [List.foldl]
-      rw [ih hinit]
-      congr 1
-      · congr 1; funext i
-        have hi : i.val < init.length := by omega
-        simp [List.getElem_append_left hi]
-      · simp [hinit]
-
-theorem applyArgs_append_eq_apps {ζ : Sigs} {ℓ n a b : Nat}
-    (h : Expr ζ ℓ n) (xs ys : List (Expr ζ ℓ n))
-    (hx : xs.length = a) (hy : ys.length = b) :
-    applyArgs (applyArgs h xs) ys =
-      h.apps (Fin.append (fun i : Fin a => xs[i.val]'(by omega))
-                         (fun j : Fin b => ys[j.val]'(by omega))) := by
-  rw [← applyArgs_append, applyArgs_eq_apps h (xs ++ ys) (k := a + b) (by simp [hx, hy])]
-  congr 1; funext i
-  cases i using Fin.addCases with
-  | left p =>
-    have hp : p.val < xs.length := by omega
-    simp [Fin.append_left, List.getElem_append_left hp]
-  | right q =>
-    have hq : xs.length ≤ a + q.val := by omega
-    simp [Fin.append_right, List.getElem_append_right hq, hx]
-
 theorem applyArgs_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} (hΓ : E[Γ] ⊢ ok)
     {xs ys : List (Expr ζ ℓ n)} (hlen : xs.length = ys.length)
@@ -212,15 +118,6 @@ theorem applyArgs_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
       have hxy := hargs 0 (Nat.zero_lt_succ _) (Nat.zero_lt_succ _) D₁ D₂ hx1 hy2
       have happEq := Defeq.appDF hD1 hB1 hfeq hxy (hB1.inst_congr hxy)
       exact Defeq.retype hE hΓ happEq hfa1
-
-private theorem applyArgs_head_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
-    {Γ : Metalean.Ctx ζ ℓ 0 n} (hΓ : E[Γ] ⊢ ok)
-    {f₁ f₂ : Expr ζ ℓ n} {ys : List (Expr ζ ℓ n)} {T₁ T₂ : Expr ζ ℓ n}
-    (hf : ∀ Tf1 Tf2, (E[Γ] ⊢ f₁ : Tf1) → (E[Γ] ⊢ f₂ : Tf2) → E[Γ] ⊢ f₁ ≡ f₂ : Tf1)
-    (ht1 : E[Γ] ⊢ applyArgs f₁ ys : T₁)
-    (ht2 : E[Γ] ⊢ applyArgs f₂ ys : T₂) :
-    E[Γ] ⊢ applyArgs f₁ ys ≡ applyArgs f₂ ys : T₁ :=
-  applyArgs_congr hE hΓ rfl (fun _ _ _ _ _ ha _ => ha) hf ht1 ht2
 
 /-- Transport `applyArgs f₂ ys : T₂` across `f₁ ≡ f₂` to `applyArgs f₁ ys : T₂` plus equality. -/
 private theorem applyArgs_head_transport {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
@@ -1518,7 +1415,7 @@ theorem sound_convUnit {W : World} {g : GenContextC} {Δ : Ctx}
         have hsat := HI.term_saturate_defeq L.hE hΓ htyHI
         have hbody : HI.body.subst (fun j : Fin HI.arity => ps_raw ⟨j.val, by omega⟩) =
             .ind η sSort lsFun ps_raw hi.elim := by
-          simp only [HI, Metalean.Checker.Value.indHeadSpec, Expr.subst]
+          simp only [HI, Metalean.Checker.Value.indHeadSpec, Expr.subst_ind, Expr.subst_var]
           congr 1; funext j; exact hi.elim j
         rw [hbody] at hsat
         rwa [← hHIapps] at hsat
@@ -1676,7 +1573,7 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
       have hbodyEq :
           HC.body.subst (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) =
             .ctor η sSort cIdx lsFun ps_raw fds_y recFds_y := by
-        simp only [HC, Metalean.Checker.Value.ctorHeadSpec, Expr.subst]
+        simp only [HC, Metalean.Checker.Value.ctorHeadSpec, Expr.subst_ctor, Expr.subst_var]
         congr 1
         · funext r; exact absurd r.isLt (by omega)
       rw [hbodyEq] at hsat
@@ -1714,7 +1611,6 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
               · omega
               · exact Nat.le_max_left _ _
           }
-          have hB := L.hE.inductiveWF η
           have hRecAll : ∀ f : Fin (ι.ctors sSort cIdx).nfields,
               (L.E.get η).block.RecAllowed lsFun (((L.E.get η).block.ctors sSort cIdx).ordinary f).level{lsFun} :=
             fun f => hst.recAllowed_field lsFun f
@@ -1773,109 +1669,11 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
               simp [denoteCoord, hdec, hlsFun, HC, perm]
             rw [hdenC''] at hdenC'; cases hdenC'
             exact Layered.Nbe.ctorHeadSpec_wf_of_exchange L.hE hEx lsFun
-          let fds_canon : Fin (ι.ctors sSort cIdx).nfields → Expr L.ζ L.ps.length n := fun f =>
-            Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
-              sSort cIdx hi lsFun
-              (((L.E.get η).block.ctors sSort cIdx).ordinary f).level{lsFun}
-              ps_raw (.inl f) e₁
-          have hcanon_wf : L.E[Γ] ⊢
-              (Fin.append ps_raw (fun o : Fin ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields) =>
-                fds_canon ⟨o.val, by omega⟩)) ⊣
-              ((L.E.get η).block.params{lsFun} ++
-                ((((L.E.get η).block.ctors sSort cIdx).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..))) := by
-            have hord := Ctor.forall_ordinarySubst (Nat.le_refl (ι.ctors sSort cIdx).nfields) hps_raw fun f => by
-              have hgt := (hGP f).hasType L.hE hps_raw he1_ind
-              have htyEq : (Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs)
-                  sSort cIdx hi lsFun ps_raw (.inl f)).inst e₁ =
-                  (((L.E.get η).block.ctors sSort cIdx).ordinary f).type{lsFun}.subst
-                    (Fin.append ps_raw fun prev : Fin f.val => fds_canon (prev.castLE f.isLt.le)) := by
-                rw [Metalean.Checker.Value.canonicalProjMotive, Metalean.Checker.Value.canonicalOrdProjMotive]
-                simp only [Expr.inst, Expr.subst_subst]
-                apply Expr.subst_eq_of_agrees_on_mentions
-                intro w hw
-                rw [Expr.mentions_instL] at hw
-                cases w using Fin.addCases with
-                | left q => simp only [Subst.comp, Fin.append_left]; exact Expr.inst_wk (ps_raw q) e₁
-                | right j =>
-                  simp only [Subst.comp, Fin.append_right]
-                  have hment : (((L.E.get η).block.ctors sSort cIdx).ordinary f).type.mentions
-                      ⟨ι.nparams + j.val, by omega⟩ = true := by simpa [Fin.natAdd] using hw
-                  simp only [hment, ↓reduceIte]
-                  change (Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
-                      sSort cIdx hi lsFun (((L.E.get η).block.ctors sSort cIdx).ordinary (j.castLE f.isLt.le)).level{lsFun}
-                      (fun q => (ps_raw q).wk) (.inl (j.castLE f.isLt.le)) (.var (Fin.last n))).subst
-                      (Subst.id.extend e₁) = _
-                  rw [Metalean.Checker.Value.canonicalProjTerm_subst]
-                  simp only [Expr.subst, Subst.extend_last]
-                  congr 1; funext q; exact Expr.inst_wk _ _
-              rwa [htyEq] at hgt
-            have hcf := ctor_fieldTele_of_nrec_zero (η := η) (L.E.get η).block ((L.E.get η).block.ctors sSort cIdx) lsFun hnrec0
-            rw [hcf, ← tele_append_castEnd (by omega : ι.nparams + (ι.ctors sSort cIdx).nfields = ι.nparams + ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields))]
-            intro v
-            have hcastV : ∀ {a b : Nat} (hEq : a = b) (Δ₀ : Metalean.Ctx L.ζ L.ps.length 0 a)
-                (σ : Fin a → Expr L.ζ L.ps.length n) (hσ : L.E[Γ] ⊢ σ ⊣ Δ₀) (w : Var b),
-                L.E[Γ] ⊢ σ ⟨w.val, hEq ▸ w.isLt⟩ : (Ctx.get w (Δ₀.castEnd hEq)).subst (fun u => σ ⟨u.val, hEq ▸ u.isLt⟩) := by
-              rintro _ _ rfl _ _ hσ w; exact hσ w
-            have hord' : L.E[Γ] ⊢ Fin.append ps_raw fds_canon ⊣
-                ((L.E.get η).block.params{lsFun} ++ ((L.E.get η).block.ctors sSort cIdx).ordinaryTele{lsFun}) := fun w => by
-              simpa [Ctx.instL_append] using hord w
-            have h1' := hcastV (by omega : ι.nparams + (ι.ctors sSort cIdx).nfields = ι.nparams + ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields))
-              ((L.E.get η).block.params{lsFun} ++ ((L.E.get η).block.ctors sSort cIdx).ordinaryTele{lsFun})
-              (Fin.append ps_raw fds_canon) hord' v
-            have hfun : (fun u : Var (ι.nparams + ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields)) =>
-                Fin.append ps_raw fds_canon ⟨u.val, by omega⟩) =
-                Fin.append ps_raw (fun o : Fin ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields) => fds_canon ⟨o.val, by omega⟩) := by
-              funext u
-              cases u using Fin.addCases with
-              | left q =>
-                have hu1 : (⟨(Fin.castAdd ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields) q).val, by omega⟩ :
-                    Fin (ι.nparams + (ι.ctors sSort cIdx).nfields)) = Fin.castAdd _ q := Fin.ext rfl
-                rw [hu1, Fin.append_left, Fin.append_left]
-              | right q =>
-                have hu1 : (⟨(Fin.natAdd ι.nparams q).val, by omega⟩ : Fin (ι.nparams + (ι.ctors sSort cIdx).nfields)) =
-                    Fin.natAdd ι.nparams ⟨q.val, by omega⟩ := Fin.ext rfl
-                rw [hu1, Fin.append_right, Fin.append_right]
-            rwa [← hfun]
-          have hcanonCtxOk : L.E[(L.E.get η).block.params{lsFun} ++
-              ((((L.E.get η).block.ctors sSort cIdx).fieldTele (L.E.get η).block η lsFun .var).castEnd (Nat.add_assoc ..))] ⊢ ok := by
-            have hpsTele : TeleWF L.E (fun _ => True) .nil ((L.E.get η).block.params{lsFun}) := by
-              simpa using hB.params.instLevel (Q := fun _ => True) lsFun fun _ => trivial
-            have hΓp : L.E[(L.E.get η).block.params{lsFun}] ⊢ ok := by simpa using hpsTele.appendCtxWF .nil
-            exact ((hB.fieldTele sSort cIdx hΓp (fun q => by simpa using hΓp.var q)).castEnd (Nat.add_assoc ..)).appendCtxWF hΓp
           let xs_all : Fin HC.arity → Expr L.ζ L.ps.length n := fun v =>
             if hv : v.val < ι.nparams then ps_raw ⟨v.val, hv⟩ else projLean ⟨v.val - ι.nparams, by omega⟩
-          have hxs_all_wf : L.E[Γ] ⊢ xs_all ⊣ HC.tele := by
-            have hinvWf := Layered.Nbe.exchange_invSubst hEx lsFun
-            let subComp : Subst L.ζ L.ps.length HC.arity n :=
-              Subst.comp perm.invSubst
-                (Fin.append ps_raw (fun o : Fin ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields) =>
-                  fds_canon ⟨o.val, by omega⟩))
-            have hcomp : L.E[Γ] ⊢ subComp ⊣ HC.tele := fun v => by
-              simpa [subComp, HC, Metalean.Checker.Value.ctorHeadSpec, Subst.comp, Expr.subst_subst] using
-                (hinvWf v).substitution hcanon_wf
-            have hfunEq : subComp = xs_all := by
-              funext v
-              simp only [subComp, Subst.comp, Metalean.Checker.Value.Perm.invSubst,
-                Metalean.Checker.Value.Perm.invRen, Expr.subst, xs_all]
-              by_cases hv : v.val < ι.nparams
-              · simp only [hv, ↓reduceDIte]
-                have hv' : (⟨v.val, by omega⟩ : Var (ι.nparams + ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields))) =
-                    Fin.castAdd _ ⟨v.val, hv⟩ := Fin.ext rfl
-                rw [hv', Fin.append_left]
-              · simp only [hv, ↓reduceDIte]
-                have hnat : (⟨ι.nparams + (perm.toMeta ⟨v.val - ι.nparams, by omega⟩).val, by omega⟩ :
-                    Var (ι.nparams + ((ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields))) =
-                    Fin.natAdd ι.nparams (perm.toMeta ⟨v.val - ι.nparams, by omega⟩) := Fin.ext rfl
-                rw [hnat, Fin.append_right]
-            rwa [hfunEq] at hcomp
-          have hHC_proj_ty : L.E[Γ] ⊢ HC.term.wkClosed.apps xs_all : .ind η sSort lsFun ps_raw hi.elim := by
-            have hret : HC.ret.subst xs_all = .ind η sSort lsFun ps_raw hi.elim := by
-              simp only [HC, Metalean.Checker.Value.ctorHeadSpec, Expr.subst]
-              congr 1
-              · funext p; simp [xs_all, p.isLt]
-              · funext j; exact hi.elim j
-            rw [← hret]
-            exact HC.term_apps_hasType hHC_wf.1 hHC_wf.2 hxs_all_wf
+          obtain ⟨hHC_proj_ty, hetaApps⟩ := etaConstructor_apps hΓ hnrec0 hnfEq
+            (by change fields.val = (ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields; omega)
+            hEx hps_raw he1_ind hGP hHC_wf
           have happsProjEq : applyArgs (applyArgs HC.term.wkClosed pargs') projs = HC.term.wkClosed.apps xs_all := by
             rw [applyArgs_append_eq_apps HC.term.wkClosed pargs' projs (a := ι.nparams)
               (b := (ι.ctors sSort cIdx).nfields + (ι.ctors sSort cIdx).nrecFields)
@@ -1890,71 +1688,8 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
             rwa [happsProjEq]
           -- Show `applyArgs (applyArgs HC.term.wkClosed pargs') projs ≡ e₁` via `HC.term_saturate_defeq` + `etaStruct`!
           have hProjToE1 : L.E[Γ] ⊢ applyArgs (applyArgs HC.term.wkClosed pargs') projs ≡ e₁ : .ind η sSort lsFun ps_raw hi.elim := by
-            have hsatP := HC.term_saturate_defeq L.hE hΓ hHC_proj_ty
-            have hbodyP : HC.body.subst xs_all = .ctor η sSort cIdx lsFun ps_raw fds_canon hst.recursive := by
-              simp only [HC, Metalean.Checker.Value.ctorHeadSpec, Expr.subst]
-              congr 1
-              · funext p; simp [xs_all, p.isLt]
-              · funext f
-                have hlt : ¬ (ι.nparams + (perm.toLean (f.castAdd (ι.ctors sSort cIdx).nrecFields)).val < ι.nparams) := by omega
-                simp only [xs_all, hlt, ↓reduceDIte, projLean, fds_canon]
-                have hrm : perm.toMeta (perm.toLean (f.castAdd (ι.ctors sSort cIdx).nrecFields)) =
-                    f.castAdd (ι.ctors sSort cIdx).nrecFields := perm.right_inv _
-                have hmeta : (⟨(perm.toMeta ⟨ι.nparams + (perm.toLean (f.castAdd (ι.ctors sSort cIdx).nrecFields)).val - ι.nparams, by omega⟩).val,
-                    by have := (perm.toMeta ⟨ι.nparams + (perm.toLean (f.castAdd (ι.ctors sSort cIdx).nrecFields)).val - ι.nparams, by omega⟩).isLt; omega⟩ :
-                    Fin (ι.ctors sSort cIdx).nfields) = f := by
-                  apply Fin.ext; simp [hrm]
-                exact congrArg (fun g : Fin (ι.ctors sSort cIdx).nfields =>
-                  Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs) sSort cIdx hi lsFun
-                    (((L.E.get η).block.ctors sSort cIdx).ordinary g).level{lsFun} ps_raw (.inl g) e₁) hmeta
-              · funext r₀; exact (hst.no_recursive sSort cIdx).elim r₀
-            rw [hbodyP, ← happsProjEq] at hsatP
-            have hrebTy : L.E[Γ] ⊢ hst.rebuildTerm η lsFun ps_raw e₁ : .ind η sSort lsFun ps_raw hi.elim :=
-              hst.rebuildTerm_hasType hB hi.elim hΓ hps_raw he1_ind
-            have hctorEq : L.E[Γ] ⊢ .ctor η sSort cIdx lsFun ps_raw fds_canon hst.recursive ≡
-                hst.rebuildTerm η lsFun ps_raw e₁ : .ind η sSort lsFun ps_raw hi.elim := by
-              have hfdsEq : ∀ f : Fin (ι.ctors sSort cIdx).nfields,
-                  L.E[Γ] ⊢ fds_canon f ≡ hst.projTerm η lsFun ps_raw f e₁ :
-                    (((L.E.get η).block.ctors sSort cIdx).ordinary f).type{lsFun}.subst
-                      (Fin.append ps_raw fun prev : Fin f.val => fds_canon (prev.castLE f.isLt.le)) := fun f => by
-                have hdef := (hGP f).defeq_structProj hst f L.hE hΓ hps_raw he1_ind
-                have htyEq : (Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs)
-                    sSort cIdx hi lsFun ps_raw (.inl f)).inst e₁ =
-                    (((L.E.get η).block.ctors sSort cIdx).ordinary f).type{lsFun}.subst
-                      (Fin.append ps_raw fun prev : Fin f.val => fds_canon (prev.castLE f.isLt.le)) := by
-                  rw [Metalean.Checker.Value.canonicalProjMotive, Metalean.Checker.Value.canonicalOrdProjMotive]
-                  simp only [Expr.inst, Expr.subst_subst]
-                  apply Expr.subst_eq_of_agrees_on_mentions
-                  intro w hw
-                  rw [Expr.mentions_instL] at hw
-                  cases w using Fin.addCases with
-                  | left q => simp only [Subst.comp, Fin.append_left]; exact Expr.inst_wk (ps_raw q) e₁
-                  | right j =>
-                    simp only [Subst.comp, Fin.append_right]
-                    have hment : (((L.E.get η).block.ctors sSort cIdx).ordinary f).type.mentions
-                        ⟨ι.nparams + j.val, by omega⟩ = true := by simpa [Fin.natAdd] using hw
-                    simp only [hment, ↓reduceIte]
-                    change (Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
-                        sSort cIdx hi lsFun (((L.E.get η).block.ctors sSort cIdx).ordinary (j.castLE f.isLt.le)).level{lsFun}
-                        (fun q => (ps_raw q).wk) (.inl (j.castLE f.isLt.le)) (.var (Fin.last n))).subst
-                        (Subst.id.extend e₁) = _
-                    rw [Metalean.Checker.Value.canonicalProjTerm_subst]
-                    simp only [Expr.subst, Subst.extend_last]
-                    congr 1; funext q; exact Expr.inst_wk _ _
-                rwa [htyEq] at hdef
-              have hindEq₁ : ((L.E.get η).block.ctors sSort cIdx).targetIndex lsFun ps_raw fds_canon = hi.elim :=
-                funext hi.elim
-              have hindEq₂ : ((L.E.get η).block.ctors sSort cIdx).targetIndex lsFun ps_raw
-                  (fun f => hst.projTerm η lsFun ps_raw f e₁) = hi.elim := funext hi.elim
-              have h1' := Defeq.ctorDF
-                (recFds₁ := hst.recursive) (recFds₂ := hst.recursive)
-                (recFieldLevels := (hst.no_recursive sSort cIdx).elim)
-                hps_raw hfdsEq (hst.no_recursive sSort cIdx).elim
-                (fun f => hB.ordinaryFieldExpr_congr sSort cIdx f hps_raw (fun g _ => hfdsEq g))
-                (hst.no_recursive sSort cIdx).elim
-                (by rw [hindEq₁, hindEq₂]; exact Defeq.indDF hps_raw hi.elim)
-              rwa [hindEq₁] at h1'
-            exact (hsatP.trans hctorEq).trans (Defeq.etaStruct hst hps_raw he1_ind hrebTy)
+            rw [happsProjEq]
+            exact (hetaApps hst).symm
           -- Now equate `applyArgs (applyArgs HC.term.wkClosed pargs') projs ≡ applyArgs (applyArgs HC.term.wkClosed pargs') fargs'` via `ihEF` + `applyArgs_congr`!
           have hLEF := hL.mono (K₁ := Form.inputNames W Δ (.etaConvFields x induct 0 (yargs.drop params.val))) (fun z hz => by
             rcases hz with hz | hz | rfl | ⟨v, hv, hvn⟩
