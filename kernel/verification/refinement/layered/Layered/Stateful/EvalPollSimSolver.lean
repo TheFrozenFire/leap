@@ -12,7 +12,6 @@ Provides:
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host.Twin.Body.Kernel.nbe
@@ -530,7 +529,7 @@ private meta def solveSimBind (recurse : SimContinuation) (ctx : SimCtx)
     let aTy ← instantiateMVars ((← whnfR (← inferType m0)).appArg!)
     let mNorm ← normTokExpr m'
     if !(mentionsTokenTy aTy) && !(mentionsAnyTEUCTy aTy) && (← withReducible (isDefEq m0 mNorm)) then
-      let goal ← replaceRhsInGoal goal (← normTokExpr rhs)
+      let goal ← replaceRhsInGoal goal (mkAppN rhs.getAppFn (rArgs.set! (rArgs.size - 2) mNorm))
       let [subK] ← applyWithHyps goal ``mbody_sim_bind_lift_same #[mkFVar hrun] (some ctx.tok₀)
         | throwError "solveMBodySim: mbody_sim_bind_lift_same failed"
       let (aFV, subK) ← subK.intro1P
@@ -1071,20 +1070,18 @@ elab "derive_l014_step " key:ident : command => liftTermElabM do
 
 theorem Step.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (tok₀ : limits.CancelToken) (_ : StaticTransferWF t₀ env₀)
-    (x : In Engine.conv_lambdas.index)
-    (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
-    (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014Spec own t₀ env₀ ctx₀ tok₀ j y q w rest)
-    (q : Cursor pureSignature) (w : Out Engine.conv_lambdas.index) (rest : Cursor pureSignature)
-    (run : (members Engine.conv_lambdas.index x).evalWith cc (members Engine.conv_lambdas.index x).entry q = Result.ok (w, rest)) :
-    L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_lambdas.index x q w rest := by
+    (x : In Engine.conv_lambdas.index) :
+    MBodySpec (L014Spec own t₀ env₀ ctx₀ tok₀)
+      (L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_lambdas.index x)
+      (members Engine.conv_lambdas.index x) := by
+  intro cc hcc q w rest run
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hfalse hteuc
+  rw [show members Engine.conv_lambdas.index = Engine.conv_lambdas.member from
+    member_eq% Engine.conv_lambdas.index] at run
   rcases x with ⟨self, vx, vy⟩
   rcases w with ⟨wres, wen⟩
   change TEUCFrame.holds t₀ env₀ ctx₀ (self, vx, vy) at hteuc
-  change (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.member (self, vx, vy)).evalWith cc
-    (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.member (self, vx, vy)).entry q =
-    Result.ok ((wres, wen), rest) at run
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.member at run
   obtain ⟨⟨res, c, b0, b1, back2⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
@@ -1121,19 +1118,17 @@ theorem Step.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env
 theorem Step.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
     (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (tok₀ : limits.CancelToken) (_ : StaticTransferWF t₀ env₀)
-    (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)
-    (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
-    (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014Spec own t₀ env₀ ctx₀ tok₀ j y q w rest)
-    (q : Cursor pureSignature) (w : Out Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) (rest : Cursor pureSignature)
-    (run : (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).evalWith cc
-      (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).entry q = Result.ok (w, rest)) :
-    L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x q w rest := by
+    (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014Spec own t₀ env₀ ctx₀ tok₀)
+      (L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro cc hcc q w rest run
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hfalse hteuc
+  rw [show members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
   rcases x with ⟨⟨v, v1, e, i⟩, ⟨⟩⟩
   have he : TEUCFrame.holds t₀ env₀ ctx₀ e := hteuc.1
-  change (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
-    ((v, v1, e, i), PUnit.unit)).evalWith cc _ q = Result.ok (w, rest) at run
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
   dsimp only at run
   obtain ⟨⟨r, v2, v3, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
@@ -1169,20 +1164,18 @@ theorem Step.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBo
 
 theorem Step.Engine.conv_pis (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (tok₀ : limits.CancelToken) (_ : StaticTransferWF t₀ env₀)
-    (x : In Engine.conv_pis.index)
-    (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
-    (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014Spec own t₀ env₀ ctx₀ tok₀ j y q w rest)
-    (q : Cursor pureSignature) (w : Out Engine.conv_pis.index) (rest : Cursor pureSignature)
-    (run : (members Engine.conv_pis.index x).evalWith cc (members Engine.conv_pis.index x).entry q = Result.ok (w, rest)) :
-    L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_pis.index x q w rest := by
+    (x : In Engine.conv_pis.index) :
+    MBodySpec (L014Spec own t₀ env₀ ctx₀ tok₀)
+      (L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_pis.index x)
+      (members Engine.conv_pis.index x) := by
+  intro cc hcc q w rest run
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hfalse hteuc
+  rw [show members Engine.conv_pis.index = Engine.conv_pis.member from
+    member_eq% Engine.conv_pis.index] at run
   rcases x with ⟨self, vx, vy⟩
   rcases w with ⟨wres, wen⟩
   change TEUCFrame.holds t₀ env₀ ctx₀ (self, vx, vy) at hteuc
-  change (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.member (self, vx, vy)).evalWith cc
-    (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.member (self, vx, vy)).entry q =
-    Result.ok ((wres, wen), rest) at run
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.member at run
   obtain ⟨⟨res, c, b0, b1, back2⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
@@ -1219,19 +1212,17 @@ theorem Step.Engine.conv_pis (own : Option InputId) (t₀ : term.Terms) (env₀ 
 theorem Step.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
     (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (tok₀ : limits.CancelToken) (_ : StaticTransferWF t₀ env₀)
-    (x : In Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)
-    (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
-    (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014Spec own t₀ env₀ ctx₀ tok₀ j y q w rest)
-    (q : Cursor pureSignature) (w : Out Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) (rest : Cursor pureSignature)
-    (run : (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).evalWith cc
-      (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).entry q = Result.ok (w, rest)) :
-    L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x q w rest := by
+    (x : In Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014Spec own t₀ env₀ ctx₀ tok₀)
+      (L014Spec own t₀ env₀ ctx₀ tok₀ Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro cc hcc q w rest run
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hfalse hteuc
+  rw [show members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
   rcases x with ⟨⟨v, v1, e, i⟩, ⟨⟩⟩
   have he : TEUCFrame.holds t₀ env₀ ctx₀ e := hteuc.1
-  change (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
-    ((v, v1, e, i), PUnit.unit)).evalWith cc _ q = Result.ok (w, rest) at run
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
   dsimp only at run
   obtain ⟨⟨r, v2, v3, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
