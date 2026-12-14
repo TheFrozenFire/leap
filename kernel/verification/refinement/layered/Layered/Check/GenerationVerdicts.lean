@@ -660,17 +660,7 @@ partial def runCoreVerdictFrame (call : Ident) (frames : Option Ident) (fuel : N
             unwindStepCore call #[] ty
           else passOpaqueBind call (← getLocalDeclFromUserName call.getId)
         else
-          let unwindSaved ← saveState
-          try
-            evalTactic (← `(tactic| unwind_step $call:ident))
-          catch e =>
-            unwindSaved.restore
-            unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do throw e
-            let v := mkIdent (← mkFreshUserName `bound)
-            let eq := mkIdent (← mkFreshUserName `boundRun)
-            evalTactic (← `(tactic|
-              obtain ⟨$v:ident, $eq:ident, $call:ident⟩ := verdict_bind_eq_ok $call:ident))
-            Layered.Check.unwindDestruct v
+          evalTactic (← `(tactic| unwind_step $call:ident))
       pure true
     catch _ =>
       saved.restore
