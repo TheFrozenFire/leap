@@ -942,9 +942,7 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
         | throwError "solveMBodySim: MBody.call {j}: cannot prove L014InTEUC:\n  {inTeucWhnf}"
       let prf := mkApp h1 hTeucPrf
       let goal ← replaceRhsInGoal goal (← normTokExpr rhs)
-      let gTy' ← instantiateMVars (← goal.getType)
-      unless ← isDefEq (← inferType prf) gTy' do
-        throwError "solveMBodySim: MBody.call {j} post mismatch\n  got:  {← inferType prf}\n  goal: {gTy'}"
+      -- The kernel checks the source application against the member's postcondition.
       goal.assign prf
       return
 

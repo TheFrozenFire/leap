@@ -11,7 +11,6 @@ helpers of `L014_0`, plus unconditional `HasRecMode strict` preservation for `he
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer

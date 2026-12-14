@@ -1,7 +1,6 @@
 import Layered.Stateful.EvalPollSimSolver
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
 
 namespace Layered.Stateful.EvalPollSim.L014
 
@@ -9,18 +8,63 @@ derive_l014_step Engine.conv_types
 derive_l014_step Engine.conv
 derive_l014_step Engine.conv_loop0
 derive_l014_step Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 16
+split_l014_step Engine.conv_step 8
+split_l014_step Engine.conv_step 8
 derive_l014_step Engine.conv_step
+split_l014_step Engine.conv_cold 16
+split_l014_step Engine.conv_cold 8
+split_l014_step Engine.conv_cold 16
+split_l014_step Engine.conv_cold 8
+split_l014_step Engine.conv_cold 16
+split_l014_step Engine.conv_cold 8
+split_l014_step Engine.conv_cold 16
 derive_l014_step Engine.conv_cold
+split_l014_step Engine.conv_unit 16
+split_l014_step Engine.conv_unit 8
+split_l014_step Engine.conv_unit 16
+split_l014_step Engine.conv_unit 8
+split_l014_step Engine.conv_unit 16
 derive_l014_step Engine.conv_unit
+split_l014_step Engine.value_type 8
+split_l014_step Engine.value_type 8
+split_l014_step Engine.value_type 8
+split_l014_step Engine.value_type 8
+split_l014_step Engine.value_type 8
+split_l014_step Engine.value_type 8
 derive_l014_step Engine.value_type
 derive_l014_step Engine.type_level
+split_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once 16
+split_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once 8
+split_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once 16
+split_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once 8
+split_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once 8
 derive_l014_step Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
 derive_l014_step Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
 derive_l014_step Engine.value_sort_level
 derive_l014_step Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_step Engine.spine_type
+split_l014_step Engine.spine_type_loop 16
+split_l014_step Engine.spine_type_loop 8
+split_l014_step Engine.spine_type_loop 8
 derive_l014_step Engine.spine_type_loop
 derive_l014_step Engine.checked_type
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 16
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 8
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 16
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 8
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 16
+split_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once 8
 derive_l014_step Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
 derive_l014_step Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
 derive_l014_step Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
@@ -32,6 +76,11 @@ derive_l014_step Engine.const_type
 derive_l014_step Engine.checked_head_type
 derive_l014_step Engine.conv_structure_eta
 derive_l014_step Engine.conv_structure_eta_loop
+split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 16
+split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 8
+split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 16
+split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 8
+split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 8
 derive_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
 derive_l014_step Engine.body_type
 derive_l014_step Engine.string_constructor
