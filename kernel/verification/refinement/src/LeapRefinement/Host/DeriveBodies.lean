@@ -69,6 +69,8 @@ structure Context where
   pending : IO.Ref (Std.HashSet Expr)
   /-- The source function whose body is being derived: a site rule named for it wins over the others. -/
   owner : IO.Ref Name
+  /-- Local free variable `∀ P : Prop, P` used as a transient proof placeholder in bodies-only mode. -/
+  placeholder : Option Expr := none
 
 /-- The source function a `∀ args, BodyImplementation sourceCall (f …)` type implements. -/
 def implementedHead (type : Expr) : MetaM (Option Name) :=
@@ -396,9 +398,19 @@ def untuple (n : Nat) (p : Expr) : MetaM (Array Expr) := do
   if n == 0 then return #[]
   let mut out := #[]
   let mut cur := p
+  let useFn := n ≤ 32
+  let mut curTy ← if useFn then whnf (← inferType p) else pure (mkConst ``Unit)
   for _ in [0:n - 1] do
-    out := out.push (.proj ``Prod 0 cur)
-    cur := .proj ``Prod 1 cur
+    if useFn && curTy.isAppOfArity ``Prod 2 then
+      let us := curTy.getAppFn.constLevels!
+      let a := curTy.getArg! 0
+      let b := curTy.getArg! 1
+      out := out.push (mkApp3 (mkConst ``Prod.fst us) a b cur)
+      cur := mkApp3 (mkConst ``Prod.snd us) a b cur
+      curTy := b
+    else
+      out := out.push (.proj ``Prod 0 cur)
+      cur := .proj ``Prod 1 cur
   return out.push cur
 
 def tuple (vs : Array Expr) : MetaM Expr := do
@@ -456,6 +468,8 @@ def finLit (n j : Nat) : MetaM Expr := do
 def declare (nm : Name) (type value : Expr) : MetaM Unit := do
   let value ← instantiateMVars value
   if value.hasMVar then throwError "{nm} has metavariables"
+  if value.hasFVar then throwError "{nm} has free variables"
+  if value.containsConst (· == ``sorryAx) then throwError "{nm} mentions sorryAx"
   withExporting (addDecl (.defnDecl (DefinitionVal.mk ⟨nm, [], type⟩ value .abbrev .safe [nm])))
   modifyEnv (addNoncomputable · nm)
 
@@ -463,6 +477,8 @@ def declare (nm : Name) (type value : Expr) : MetaM Unit := do
 def declareTheorem (nm : Name) (type value : Expr) : MetaM Unit := do
   let value ← instantiateMVars value
   if value.hasMVar then throwError "{nm} has metavariables"
+  if value.hasFVar then throwError "{nm} has free variables"
+  if value.containsConst (· == ``sorryAx) then throwError "{nm} mentions sorryAx"
   addDecl (.thmDecl (TheoremVal.mk ⟨nm, [], type⟩ value [nm]))
 
 /-- Declare a derived body and its one-layer equation `nm.eq_body`: the definition at its arguments, with the bodies it
@@ -559,10 +575,6 @@ partial def unproject (e : Expr) : MetaM Expr := do
 
 end
 
-/-- `fun x₁ … xₙ => k (e x₁ … xₙ)`. -/
-partial def underFields (e : Expr) (n : Nat) (k : Expr → MetaM Expr) : MetaM Expr :=
-  if n == 0 then k e else mapFun e fun x => underFields x (n - 1) k
-
 /-- The type of an instance's core: `∀ args, Body α`. -/
 def coreType (sig key : Expr) : MetaM Expr := do
   forallTelescope (← inferType key) fun xs res => do
@@ -578,13 +590,19 @@ def recoversType (sig call key core : Expr) : MetaM Expr := do
 
 /-- An instance's implementation from its core and its recovery; while cores are derived, the recovery is not
 needed and is left as a placeholder that is never declared. -/
+def withPlaceholder {α : Type} (cx : Context) (k : Context → TacticM α) : TacticM α :=
+  if cx.recovers then k cx
+  else withLocalDeclD `bodyOnlyPlaceholder (mkForall `P .default (mkSort Level.zero) (.bvar 0)) fun ph =>
+    k { cx with placeholder := some ph }
+
 def instanceImpl (key core : Name) (cx : Context) (keyE : Expr) : MetaM Expr := do
   let _ := key
   forallTelescope (← inferType keyE) fun xs _ => do
     let b := mkAppN (mkConst core) xs
     let proof ← if cx.recovers then pure (mkAppN (mkConst (core ++ `recovers)) xs) else do
+      let some ph := cx.placeholder | throwError "missing body-only placeholder"
       let ty ← instantiateForall (← recoversType cx.sig cx.call keyE (mkConst core)) xs
-      mkSorry ty false
+      pure (mkApp ph ty)
     mkLambdaFVars xs (← mkAppM ``BodyImplementation.mk #[b, proof])
 
 end bodies
@@ -876,7 +894,7 @@ def fixBody (deriveFn : Option Local → MVarId → TacticM Unit) (cx : Context)
 the block's argument and result families `Body.f₀.{In, Out}`, each member's local body `Body.fⱼ.member`, their family
 `Body.f₀.members`, and each member's `Body.fⱼ`, the block at its index. Recoveries: the block's `Body.f₀.target`, each
 local body's `Body.fⱼ.member.recovers`, and each member's `Body.fⱼ.recovers`. -/
-def mutualBodies (deriveFn : Option Local → MVarId → TacticM Unit) (cx : Context) (fs : Array Name) : TacticM Unit := do
+def mutualBodies (deriveFn : Context → Option Local → MVarId → TacticM Unit) (cx : Context) (fs : Array Name) : TacticM Unit := do
   let keys := fs.map (Expr.const · [])
   for key in keys do cx.pending.modify (·.insert key)
   let shapes ← keys.mapM fun k => tupled k
@@ -911,7 +929,8 @@ def mutualBodies (deriveFn : Option Local → MVarId → TacticM Unit) (cx : Con
         #[cx.sig, I, In, Out, cx.call, target, out, (mkApp F p).headBeta])
     let outer ← cx.owner.get
     cx.owner.set f
-    let member ← withLCtx {} {} do
+    let localName := bodyNs cx.inst ++ f ++ `member
+    withLCtx {} {} do withPlaceholder cx fun cx => do
       let member ← mkFreshExprMVar memberType
       let remaining ← Tactic.run member.mvarId! do
         let (p, g) ← (← getMainGoal).intro1P
@@ -922,26 +941,25 @@ def mutualBodies (deriveFn : Option Local → MVarId → TacticM Unit) (cx : Con
             #[cx.sig, I, In, Out, cx.call, target, out, rhs])
           g.assign (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl.of_eq
             #[cx.sig, cx.call, I, In, Out, target, out, lhs, rhs, eq, m])
-          deriveFn loc m.mvarId!
+          deriveFn cx loc m.mvarId!
       unless remaining.isEmpty do throwError "unsolved member goals for {f}"
-      instantiateMVars member
-    cx.owner.set outer
-    let localName := bodyNs cx.inst ++ f ++ `member
-    if cx.recovers then
-      withLCtx {} {} do
+      let member ← instantiateMVars member
+      cx.owner.set outer
+      if cx.recovers then
         let (type, value) ← withLocalDeclD `p A fun p => do
           let recovers ← mkAppM ``Leap.Host.Occurrence.MBodyImpl.recovers #[mkApp member p]
           let ty ← inferType recovers
           let stated := mkAppN ty.getAppFn (ty.getAppArgs.set! (ty.getAppNumArgs - 1) (mkApp (mkConst localName) p))
           pure (← mkForallFVars #[p] stated, ← mkLambdaFVars #[p] recovers)
         declareTheorem (localName ++ `recovers) type value
-      memberRecovers := memberRecovers.push (mkConst (localName ++ `recovers))
-    else withLCtx {} {} do
+      else
         let type ← withLocalDeclD `p A fun p => do
           mkForallFVars #[p] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, out])
         let value ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (← bodyOfM (mkApp member p))
         declareBody localName type value
         declare (bodyNs cx.inst ++ f ++ `index) I (← finLit n j)
+    if cx.recovers then
+      memberRecovers := memberRecovers.push (mkConst (localName ++ `recovers))
   let membersMotive ← withLocalDeclD `i I fun i => do
     mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
       mkForallFVars #[x] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, mkApp Out i]))
@@ -1062,10 +1080,11 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
           let α := tyArgs[tyArgs.size - 2]!
           let b := mkAppN (mkConst core) dynamic
           let proof ← if cx.recovers then pure (mkAppN (mkConst (core ++ `recovers)) dynamic) else do
+            let some ph := cx.placeholder | throwError "missing body-only placeholder"
             let evalB := mkAppN (mkConst ``Leap.Host.Occurrence.Body.eval)
               #[cx.sig, α, b, mkAppN (mkConst ``Leap.Host.Occurrence.Body.entry) #[cx.sig, α, b]]
             let recTy := mkAppN (mkConst ``Leap.Host.Recovers) #[cx.sig, α, cx.call, body, evalB]
-            mkSorry recTy false
+            pure (mkApp ph recTy)
           let bodyImpl := mkAppN (mkConst ``Leap.Host.Occurrence.BodyImplementation.mk)
             #[cx.sig, cx.call, α, body, b, proof]
           if impl == ``Leap.Host.Occurrence.MBodyImpl then
@@ -1094,8 +1113,17 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       for sub in subs do derive cx loc sub
       return
     if head.isConstOf ``Aeneas.Std.uncurry && args.size ≥ 5 then
-      let next := (mkAppN (mkApp2 args[3]! (.proj ``Prod 0 args[4]!) (.proj ``Prod 1 args[4]!))
-        (args.extract 5 args.size)).headBeta
+      let rec prodDepth (e : Expr) : Nat → Nat
+        | 0 => 0
+        | n + 1 => if e.isAppOfArity ``Prod 2 then 1 + prodDepth (e.getArg! 1) n else 0
+      let (fst, snd) :=
+        if prodDepth args[1]! 16 < 16 then
+          let us := head.constLevels!
+          (mkApp3 (mkConst ``Prod.fst [us[0]!, us[1]!]) args[0]! args[1]! args[4]!,
+           mkApp3 (mkConst ``Prod.snd [us[0]!, us[1]!]) args[0]! args[1]! args[4]!)
+        else
+          (.proj ``Prod 0 args[4]!, .proj ``Prod 1 args[4]!)
+      let next := (mkAppN (mkApp2 args[3]! fst snd) (args.extract 5 args.size)).headBeta
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next) (checkDefEq := false))
     if head.isConstOf ``Aeneas.Std.uncurry then
       let some next ← unfoldDefinition? body | throwError "failed to open tuple continuation"
@@ -1114,8 +1142,15 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
         if let .const tn us := dty.getAppFn then
           if isStructure (← getEnv) tn then
             let ctor := getStructureCtor (← getEnv) tn
-            let nFields := (getStructureFields (← getEnv) tn).size
-            let projs := (Array.range nFields).map fun i => Expr.proj tn i d
+            let env ← getEnv
+            let projs ← (getStructureFields env tn).mapM fun field =>
+              match getProjFnForField? env tn field with
+              | some projFn =>
+                if (env.find? projFn).any (·.levelParams.length == us.length) then
+                  pure (mkAppN (mkConst projFn us) (dty.getAppArgs.push d))
+                else
+                  mkProjection d field
+              | none => mkProjection d field
             let eta := mkAppN (mkConst ctor.name us) (dty.getAppArgs ++ projs)
             let margs := args.set! (m.numParams + 1) eta
             if let some next ← reduceRecMatcher? (mkAppN head margs) then
@@ -1156,11 +1191,11 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
   let info ← getConstInfo f
   if info.all.length > 1 then
     unless static.isEmpty do throwError "generic mutual block {info.all}"
-    mutualBodies (derive cx) cx info.all.toArray
+    mutualBodies derive cx info.all.toArray
     cx.owner.set outer
     let some n := (coreExt.getState (← getEnv))[(cx.inst, key)]? | throwError "mutual block {info.all} misses {f}"
     return n
-  let implementation ← withLCtx {} {} do
+  withLCtx {} {} do withPlaceholder cx fun cx => do
     let type ← forallTelescope (← inferType key) fun xs _ => do
       mkForallFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation #[cx.call, mkAppN key xs])
     let mvar ← mkFreshExprMVar type
@@ -1177,8 +1212,7 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
           let some next ← withTransparency .all (unfoldDefinition? ty.appArg!) | throwError "cannot unfold {f}"
           derive cx none (← withTransparency .all (goal.change (mkApp ty.appFn! next)))
       unless remaining.isEmpty do throwError "unsolved body goals for {f}"
-    instantiateMVars mvar
-  withLCtx {} {} do
+    let implementation ← instantiateMVars mvar
     if cx.recovers then
       let value ← forallTelescope (← inferType key) fun xs _ => do
         mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.BodyImplementation.recovers #[mkAppN implementation xs])
@@ -1271,7 +1305,7 @@ def mutualMember (cx : Context) (f0 : Name) (j : Nat) : TacticM Unit := do
   let localName := bodyNs cx.inst ++ f ++ `member
   let outer ← cx.owner.get
   cx.owner.set f
-  let runWith (target : Expr) : TacticM Unit := do
+  let runWith (cx : Context) (target : Expr) : TacticM Unit := do
     let loc : Local := { keys := info.keys, keyNames, call := fun k vs => do
       pure (mkAppN (mkConst ``Leap.Host.Occurrence.MBodyImpl.call)
         #[cx.sig, cx.call, I, In, Out, target, ← finLit n k, ← tuple vs]) }
@@ -1304,11 +1338,11 @@ def mutualMember (cx : Context) (f0 : Name) (j : Nat) : TacticM Unit := do
       let value ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (← bodyOfM (mkApp member p))
       declareBody localName type value
       declare (bodyNs cx.inst ++ f ++ `index) I (← finLit n j)
-  withLCtx {} {} do
+  withLCtx {} {} do withPlaceholder cx fun cx => do
     if cx.recovers then
-      runWith (mkConst (base ++ `target))
+      runWith cx (mkConst (base ++ `target))
     else
-      withLetDecl `target info.targetType info.targetFamily fun t => runWith t
+      withLetDecl `target info.targetType info.targetFamily fun t => runWith cx t
   cx.owner.set outer
 
 def mutualMembers (inst f0 : Name) (recovers : Bool) : MetaM Unit := do

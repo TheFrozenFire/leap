@@ -202,16 +202,23 @@ def stripForalls : Expr → Expr
   | .forallE _ _ b _ => stripForalls b
   | e => e
 
-def ownEquation (type : Expr) : MetaM (Option Name) := do
+/-- Extract the head constant of a recovery's `original` statement, verifying it states `Recovers` or `MBodyRecovers`. -/
+def recoveryTargetHead (type : Expr) : MetaM (Option Name) := do
   let stmt := stripForalls type
   let original ← if stmt.isAppOf ``Leap.Host.Recovers then argNamed stmt `original
     else if stmt.isAppOf ``Leap.Host.Occurrence.MBodyRecovers then argNamed stmt `original
     else throwError "a recovery states {stmt}"
-  let some f := original.headBeta.getAppFn.constName? | return none
+  return original.headBeta.getAppFn.constName?
+
+def ownEquationFor (f? : Option Name) : MetaM (Option Name) := do
+  let some f := f? | return none
   let env ← getEnv
   if PartialFixpoint.eqnInfoExt.contains env f && env.contains (f ++ `eq_def) then
     return some (f ++ `eq_def)
   try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
+
+def ownEquation (type : Expr) : MetaM (Option Name) := do
+  ownEquationFor (← recoveryTargetHead type)
 
 /-- The members of a mutual block's recovery family: recoveries of local members, indexed by nested `Fin.cases`. -/
 partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
@@ -298,11 +305,12 @@ def checkRecovery (inst n : Name) : MetaM Unit := do
   if n.getPrefix.getString! == "members" then
     checkFamily inst v
     return
+  let targetHead? ← recoveryTargetHead t.type
   if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
     let cache ← IO.mkRef (none : Option (Option Name))
     let getOwnEqn : MetaM (Option Name) := do
       if let some res := ← cache.get then return res
-      let res ← ownEquation t.type
+      let res ← ownEquationFor targetHead?
       cache.set (some res)
       return res
     walk inst getOwnEqn {} (← argNamed v `self)

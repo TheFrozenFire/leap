@@ -466,6 +466,16 @@ def declareSites (nm : Name) (siteTy : Expr) (sites : Array Expr) : MetaM Unit :
   let value ← encodeListExpr siteTy sites
   withExporting (addDecl (.defnDecl (DefinitionVal.mk ⟨nm, [], listTy⟩ value .abbrev .safe [nm])))
 
+/-- Prove `Body.ReadsWithin P B` over any entry body, closure, or derived core using the generated tables. -/
+elab "reads_within" : tactic => Tactic.liftMetaTactic fun g => do
+  let (_, g) ← g.intros
+  let ty ← instantiateMVars (← g.getType)
+  unless ty.isAppOf ``Body.ReadsWithin || ty.isAppOf ``MBody.ReadsWithin do
+    throwError "reads_within: expected Body.ReadsWithin or MBody.ReadsWithin, got {ty}"
+  let P := ty.appFn!.appArg!
+  prove none P none g
+  return []
+
 /-- Topologically sort a module's cores so callees within the same module come before callers (including callees
 referenced by any member of a mutual block before the block is visited). -/
 partial def topoSortCores (inst : Name) (keyOf : Std.HashMap Name Expr) (cores : Array Name) : MetaM (Array Name) := do

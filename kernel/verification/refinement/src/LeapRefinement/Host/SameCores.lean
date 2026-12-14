@@ -467,6 +467,7 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
         pure false
     if proved then done := done + 1 else failed := failed + 1
   logInfo m!"{done} comparisons, {failed} failed"
+  if failed > 0 then throwError "{failed} comparisons failed in {mod.getId}"
 
 
 /-- Prove and declare `Same.<fⱼ>.member` for one member of a mutual block. -/
@@ -476,7 +477,8 @@ def deriveSameMutualMember (f0 : Name) (j : Nat) : MetaM Unit := do
   let baseT := `Leap.Host.Twin.Body ++ fs[0]!
   let baseG := `Leap.Host.Generated.Body ++ fs[0]!
   let env ← getEnv
-  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do
+    throwError "missing mutual members for {f0}"
   let f := fs[j]!
   let tMem := `Leap.Host.Twin.Body ++ f ++ `member
   let gMem := `Leap.Host.Generated.Body ++ f ++ `member
@@ -503,7 +505,8 @@ def deriveSameMutualFinish (f0 : Name) : MetaM Unit := do
   let baseS := sameName baseT
   let env ← getEnv
   if env.contains (baseS ++ `members) then return
-  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do
+    throwError "missing mutual members for {f0}"
   let op := mkConst ``Leap.Host.Twin.fineOp
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let gIn := mkConst (baseG ++ `In)
@@ -541,7 +544,8 @@ partial def deriveSameFor (mod : Name) (targets : Array Name) : MetaM Unit := do
     order.modify (·.push c)
   for f in targets do
     let c := `Leap.Host.Twin.Body ++ f
-    if modCoreSet.contains c then visit c
+    unless modCoreSet.contains c do throwError "{c} is not a twin core declared in {mod}"
+    visit c
   for c in ← order.get do
     if (← getEnv).contains (sameName c) then continue
     let some key := keyOf[c]? | continue
