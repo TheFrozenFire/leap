@@ -1,3 +1,4 @@
+import Layered.Stateful.KeyDispatch
 import LeapRefinement.Fixpoint
 import Layered.Check.HintUnpacked
 import Layered.Check.VerifierLevelP
@@ -21,6 +22,7 @@ open Leap.EndStatement Leap.Host Leap.Host.Accessors Leap.Statement Leap.Host.Pu
 open Leap.Host.Occurrence (Body MBody)
 open Layered.Check Layered.Stateful Layered.Session
 open Lean Elab Tactic Meta Command
+open Layered.Stateful.KeyDispatch
 
 set_option maxRecDepth 20000
 set_option autoImplicit false
@@ -174,6 +176,26 @@ scoped instance : Fits RewindArenasTail :=
      (r.2.2.2.2.1.leases, r.2.2.2.2.1.base.flat.isNone),
      (r.2.2.2.2.2.1.leases, r.2.2.2.2.2.1.base.flat.isNone)) = k.1.1.2⟩
 
+private theorem tailOfStorage (k : TermsBackingKey) (s : scope_backend.Storage) (p : RewindArenasTail)
+    (held : ScopeFit k.1 s)
+    (h0 : p.1.leases = s.extra.leases ∧ p.1.base.flat.isNone = s.extra.base.flat.isNone)
+    (h1 : p.2.1.leases = s.level_args.leases ∧ p.2.1.base.flat.isNone = s.level_args.base.flat.isNone)
+    (h2 : p.2.2.1.leases = s.wide_masks.leases ∧ p.2.2.1.base.flat.isNone = s.wide_masks.base.flat.isNone)
+    (h3 : p.2.2.2.1.leases = s.nats.leases ∧ p.2.2.2.1.base.flat.isNone = s.nats.base.flat.isNone)
+    (h4 : p.2.2.2.2.1.leases = s.strs.leases ∧ p.2.2.2.2.1.base.flat.isNone = s.strs.base.flat.isNone)
+    (h5 : p.2.2.2.2.2.1.leases = s.free_bounds.leases ∧ p.2.2.2.2.2.1.base.flat.isNone = s.free_bounds.base.flat.isNone)
+    : Fits.fits k p := by
+  change ((p.1.leases, p.1.base.flat.isNone),
+    (p.2.1.leases, p.2.1.base.flat.isNone),
+    (p.2.2.1.leases, p.2.2.1.base.flat.isNone),
+    (p.2.2.2.1.leases, p.2.2.2.1.base.flat.isNone),
+    (p.2.2.2.2.1.leases, p.2.2.2.2.1.base.flat.isNone),
+    (p.2.2.2.2.2.1.leases, p.2.2.2.2.2.1.base.flat.isNone)) = k.1.1.2
+  have eq := congrArg Prod.snd held.1
+  simp only [arenasBackingKey] at eq
+  simp only [h0.1, h0.2, h1.1, h1.2, h2.1, h2.2, h3.1, h3.2, h4.1, h4.2, h5.1, h5.2]
+  exact eq
+
 end TermsBackingInternal
 
 elab "expose_backing_carrier" : tactic => withMainContext do
@@ -314,7 +336,14 @@ private partial def collectKeyFactsShallow (e : Expr) (type : Expr) : MetaM (Lis
       else if val.isAppOfArity ``Sum.inr 3 then
         let subTy ← mkAppM ``Fits.fits #[type.getArg! 2, val.getArg! 2]
         return (e, type) :: (← collectKeyFactsShallow e subTy)
+  if (← whnf type).isConstOf ``True then return []
   return [(e, type)]
+
+private theorem prodFstEq {α β : Type} {a : α} {b : β} {p : α × β} (h : (a,b) = p) :
+    a = p.1 := congrArg Prod.fst h
+
+private theorem prodSndEq {α β : Type} {a : α} {b : β} {p : α × β} (h : (a,b) = p) :
+    b = p.2 := congrArg Prod.snd h
 
 private partial def collectKeyFactsDeep (e : Expr) (type : Expr) : MetaM (List (Expr × Expr)) := do
   let type ← whnf type
@@ -325,16 +354,15 @@ private partial def collectKeyFactsDeep (e : Expr) (type : Expr) : MetaM (List (
   if let some (_, lhs, rhs) := type.eq? then
     let lhsW ← whnf lhs
     if lhsW.isAppOfArity ``Prod.mk 4 then
-      let tyL ← inferType lhs
-      let p1 ← withLocalDeclD `z tyL fun z => do
-        mkAppM ``congrArg #[← mkLambdaFVars #[z] (← mkAppM ``Prod.fst #[z]), e]
-      let p2 ← withLocalDeclD `z tyL fun z => do
-        mkAppM ``congrArg #[← mkLambdaFVars #[z] (← mkAppM ``Prod.snd #[z]), e]
-      let t1 ← mkEq (lhsW.getArg! 2) (← mkAppM ``Prod.fst #[rhs])
-      let t2 ← mkEq (lhsW.getArg! 3) (← mkAppM ``Prod.snd #[rhs])
+      let args := lhsW.getAppArgs ++ #[rhs, e]
+      let p1 := mkAppN (mkConst ``prodFstEq) args
+      let p2 := mkAppN (mkConst ``prodSndEq) args
+      let t1 ← inferType p1
+      let t2 ← inferType p2
       let l ← collectKeyFactsDeep p1 t1
       let r ← collectKeyFactsDeep p2 t2
       return (e, type) :: (l ++ r)
+  if (← whnf type).isConstOf ``True then return []
   return [(e, type)]
 
 private theorem prodMk_eq {α β : Type} {a : α} {b : β} {p : α × β}
@@ -343,12 +371,13 @@ private theorem prodMk_eq {α β : Type} {a : α} {b : β} {p : α × β}
 private partial def keyProofShallow (facts : List (Expr × Expr)) (prop : Expr) (depth : Nat := 8) :
     MetaM Expr := do
   let prop := prop.consumeMData
+  if (← whnf prop).isConstOf ``True then return mkConst ``True.intro
   for (proof, ty) in facts do
     if ← isDefEq ty prop then return proof
   if prop.isAppOfArity ``And 2 then
     let l ← keyProofShallow facts prop.appFn!.appArg! depth
     let r ← keyProofShallow facts prop.appArg! depth
-    return ← mkAppM ``And.intro #[l, r]
+    return mkApp4 (mkConst ``And.intro) prop.appFn!.appArg! prop.appArg! l r
   if prop.isAppOfArity ``Fits.fits 4 then
     let α ← whnf (prop.getArg! 0)
     if α.isAppOfArity ``Prod 2 then
@@ -356,7 +385,7 @@ private partial def keyProofShallow (facts : List (Expr × Expr)) (prop : Expr) 
       if propW.isAppOfArity ``And 2 then
         let l ← keyProofShallow facts propW.appFn!.appArg! depth
         let r ← keyProofShallow facts propW.appArg! depth
-        return ← mkAppM ``And.intro #[l, r]
+        return mkApp4 (mkConst ``And.intro) propW.appFn!.appArg! propW.appArg! l r
     else if α.isAppOfArity ``Sum 2 then
       let propW ← whnf prop
       return ← keyProofShallow facts propW depth
@@ -402,27 +431,26 @@ private partial def keyProofDeep (facts : List (Expr × Expr)) (prop : Expr) (de
   if prop.isAppOfArity ``And 2 then
     let l ← keyProofDeep facts prop.appFn!.appArg! depth
     let r ← keyProofDeep facts prop.appArg! depth
-    return ← mkAppM ``And.intro #[l, r]
+    return mkApp4 (mkConst ``And.intro) prop.appFn!.appArg! prop.appArg! l r
   if let some (_, lhs, rhs) := prop.eq? then
     if ← isDefEq lhs rhs then return ← mkEqRefl lhs
     for (proof, ty) in facts do
       if ← isDefEq ty prop then return proof
     let lhsW ← whnf lhs
     if lhsW.isAppOfArity ``Prod.mk 4 then
-      let t1 ← mkEq (lhsW.getArg! 2) (← mkAppM ``Prod.fst #[rhs])
-      let t2 ← mkEq (lhsW.getArg! 3) (← mkAppM ``Prod.snd #[rhs])
-      let p1 ← mkExpectedTypeHint (← keyProofDeep facts t1 depth) t1
-      let p2 ← mkExpectedTypeHint (← keyProofDeep facts t2 depth) t2
-      return ← mkAppM ``prodMk_eq #[p1, p2]
-    -- Flat 1-step transitivity (non-recursive!) for arena leases/flat equalities.
+      let args := lhsW.getAppArgs
+      let fst := mkProj ``Prod 0 rhs
+      let snd := mkProj ``Prod 1 rhs
+      let p1 ← keyProofDeep facts (← mkEq args[2]! fst) depth
+      let p2 ← keyProofDeep facts (← mkEq args[3]! snd) depth
+      return mkAppN (mkConst ``prodMk_eq) (args ++ #[rhs, p1, p2])
     for (proof, ty) in facts do
       let some (_, fl, fr) := ty.eq? | continue
-      if ← isDefEq fl lhs then
-        if ← isDefEq fr rhs then return proof
-        for (proof2, ty2) in facts do
-          let some (_, fl2, fr2) := ty2.eq? | continue
-          if (← isDefEq fl2 fr) && (← isDefEq fr2 rhs) then
-            return ← mkEqTrans proof proof2
+      unless ← isDefEq fl lhs do continue
+      for (proof2, ty2) in facts do
+        let some (_, fl2, fr2) := ty2.eq? | continue
+        if (← isDefEq fl2 fr) && (← isDefEq fr2 rhs) then
+          return ← mkEqTrans proof proof2
   else
     for (proof, ty) in facts do
       if ← isDefEq ty prop then return proof
@@ -474,6 +502,19 @@ elab "keep_backing_assuming" : tactic => withMainContext do
     let nm := ld.userName.eraseMacroScopes
     if nm == `held || nm == `kept || nm == `discharged then
       shallowFacts := (← collectKeyFactsShallow ld.toExpr (← instantiateMVars ld.type)) ++ shallowFacts
+  let target := target.consumeMData.headBeta
+  if target.isAppOfArity ``Fits.fits 4 && target.appArg!.isAppOf ``Prod.mk &&
+      (← isDefEq (target.getArg! 0) (mkConst ``RewindArenasTail)) then
+    for (proof, ty) in shallowFacts do
+      unless ty.isAppOfArity ``Fits.fits 4 && (ty.getArg! 0).isConstOf ``scope_backend.Storage do continue
+      let mut term := mkApp4 (mkConst ``TermsBackingInternal.tailOfStorage)
+        (target.getArg! 2) ty.appArg! target.appArg! proof
+      for _ in [:6] do
+        let type ← inferType term
+        term := mkApp term (← keyProofShallow shallowFacts type.bindingDomain!)
+      goal.assign term
+      replaceMainGoal []
+      return
   let saved ← saveState
   try
     goal.assign (← keyProofShallow shallowFacts target)
@@ -540,54 +581,6 @@ private theorem keyReturn {α : Type} {fit : Fits α} {k : TermsBackingKey} {act
     @Fits.fits α fit k out :=
   Result.ok_injective run ▸ held
 
-private def splitKeyRun (run : Ident) (node : Expr) : TacticM Unit := do
-  let head := node.getAppFn
-  let some nm := head.constName? | throwError "expected a generated dispatch, got {head}"
-  let env ← getEnv
-  if nm == ``dite || nm == ``ite then
-    let condition ← Term.exprToSyntax (node.getArg! 1)
-    let selected := mkIdent (← mkFreshUserName `selected)
-    evalTactic (← `(tactic| by_cases $selected:ident : $condition:term))
-    let [yes, no] ← getGoals | throwError "expected two branches"
-    setGoals [yes]
-    evalTactic (← `(tactic|
-      first
-      | replace $run:ident := (keyMBody_pos $selected).symm.trans $run
-      | replace $run:ident := (body_dite_pos $selected).symm.trans $run
-      | erw [dite_eq_left $selected] at $run:ident
-      | erw [ite_eq_left $selected] at $run:ident))
-    let trueBranch ← getGoals
-    setGoals [no]
-    evalTactic (← `(tactic|
-      first
-      | replace $run:ident := (keyMBody_neg $selected).symm.trans $run
-      | replace $run:ident := (body_dite_neg $selected).symm.trans $run
-      | erw [dite_eq_right $selected] at $run:ident
-      | erw [ite_eq_right $selected] at $run:ident))
-    setGoals (trueBranch ++ (← getGoals))
-    return
-  if let some matcher ← matchMatcherApp? node then
-    for discr in matcher.discrs do
-      let type ← inferType discr
-      if type.isAppOf ``UScalar && !discr.isFVar then
-        let actual ← Term.exprToSyntax discr
-        let wordVar := mkIdent (← mkFreshUserName `word)
-        evalTactic (← `(tactic| generalize $actual:term = $wordVar:ident at $run:ident))
-    evalTactic (← `(tactic| split at $run:ident))
-    return
-  let major ← match env.find? nm with
-    | some (.recInfo info) => pure (info.numParams + info.numMotives + info.numMinors + info.numIndices)
-    | _ =>
-      if nm.getString! != "casesOn" then throwError "expected a recursor, got {head}"
-      let info ← getConstInfoInduct nm.getPrefix
-      pure (info.numParams + 1 + info.numIndices)
-  let discr := node.getArg! major
-  let discrSyntax ← Term.exprToSyntax discr
-  if discr.isFVar then
-    evalTactic (← `(tactic| cases $discrSyntax:term))
-  else
-    evalTactic (← `(tactic| generalize shape : $discrSyntax:term = selected at $run:ident; cases selected))
-
 theorem constantNdrec {α β : Type} {a b : α} {h : b = a} {x : β} :
     (@Eq.ndrec_symm α a (fun _ => β) x b h) = x := by cases h; rfl
 
@@ -608,7 +601,7 @@ elab "keep_backing_branches " run:ident " => " replay:tacticSeq : tactic => do
   let mut checked : Array KeyBranch := #[]
   for branch in branches do
     setGoals [branch]
-    evalTactic (← `(tactic| try dsimp only at $run:ident))
+    reduceKeyBranch run
     let goal ← getMainGoal
     let decl ← goal.withContext (getLocalDeclFromUserName run.getId)
     let target ← goal.getType
@@ -653,7 +646,10 @@ def sourceFrameName (callee : Name) : Name :=
   `Layered.Stateful.BackingKey ++ callee ++ `backing_src_frame
 
 def bodyFrameName (callee : Name) : Name :=
-  `Layered.Stateful.BackingKey ++ callee ++ `backing_body_frame
+  let base := if callee.components.contains `LeapRefinement then
+      callee.replacePrefix `Leap.Host.Twin.Body `Specialized
+    else callee
+  `Layered.Stateful.BackingKey ++ base ++ `backing_body_frame
 
 private def fitsConj (key : Expr) (xs : Array Expr) : MetaM Expr := do
   let mut props : Array Expr := #[]
@@ -840,22 +836,67 @@ theorem Kernel.scope_backend.TermHints.clear_all_if_above.backing_src_frame :
   obtain ⟨k1, k2, k3, k4⟩ := held
   exact ⟨trivial, hl1.trans k1, hl2.trans k2, hpk.trans k3, fun hb => hunp (k4 hb)⟩
 
+private def keyContinuations (goal : MVarId) (decl : LocalDecl) (run : Ident)
+    (ty proof : Expr) (n : Nat) : TacticM Unit := do
+  let front ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let back ← mkFreshExprSyntheticOpaqueMVar ty.bindingBody!.bindingDomain!
+  goal.assign (mkApp2 proof front back)
+  let mut goals := #[]
+  for arg in #[front, back] do
+    let (_, g) ← arg.mvarId!.introN n
+    let g ← g.clear decl.fvarId
+    let g ← if arg == back then do pure (← g.intro `kept).2 else pure g
+    let (_, g) ← g.intro run.getId
+    goals := goals.push g
+  replaceMainGoal goals.toList
+
+private def sourceKeyBind (run : Ident) (lhs : Expr) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let alpha := lhs.getArg! (lhs.getAppNumArgs - 4)
+  let fit ← synthInstance (mkApp (mkConst ``Fits) (← whnf alpha))
+  let proof := mkAppN (mkConst ``sourceBind) #[alpha, target.getArg! 0, fit, target.getArg! 1,
+    target.getArg! 2, lhs.appFn!.appArg!, lhs.appArg!, target.appArg!, decl.toExpr]
+  keyContinuations goal decl run (← inferType proof) proof 1
+
+private theorem keyUncurry {α β γ : Type} (f : α → β → γ) (p : α × β) :
+    Aeneas.Std.uncurry f p = f p.1 p.2 := by
+  cases p
+  rfl
+
+private def keyReturnGoal (run : Ident) (lhs : Expr) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let rule := mkAppN (mkConst ``keyReturn) (target.getAppArgs.extract 0 3 ++
+    #[lhs.appArg!, target.appArg!, decl.toExpr])
+  let sub ← mkFreshExprSyntheticOpaqueMVar (← inferType rule).bindingDomain!
+  goal.assign (mkApp rule sub)
+  replaceMainGoal [sub.mvarId!]
+  evalTactic (← `(tactic| keep_backing_assuming))
+
 syntax "keep_backing_source" ident : tactic
 
 elab_rules : tactic
   | `(tactic| keep_backing_source $run:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_backing_assuming))
-      return
-    catch _ => saved.restore
-    let lhs ← getRunLhs run
+    if ← closeTrivialKey then return
+    let lhs := (← getRunLhs run).headBeta.consumeMData
     let head := lhs.getAppFn.constName?.getD .anonymous
-    let suffix := match head with
-      | .str _ s => s
-      | _ => ""
+    let suffix := match head with | .str _ last => last | _ => ""
     if head == ``Result.ok then
-      evalTactic (← `(tactic| (apply keyReturn $run; keep_backing_assuming)))
+      keyReturnGoal run lhs
+    else if head == ``Aeneas.Std.uncurry then
+      withMainContext do
+        let decl ← getLocalDeclFromUserName run.getId
+        let e ← mkAppM ``keyUncurry #[lhs.appFn!.appArg!, lhs.appArg!]
+        let proof ← mkEqTrans (← mkEqSymm e) decl.toExpr
+        let goal ← (← getMainGoal).assert run.getId (← inferType proof) proof
+        let goal ← goal.clear decl.fvarId
+        let (_, goal) ← goal.intro run.getId
+        replaceMainGoal [goal]
+        reduceKeyBranch run
+      evalTactic (← `(tactic| keep_backing_source $run))
     else if head == ``Result.fail then
       evalTactic (← `(tactic| exact (vis_not_ok $run).elim))
     else if head == ``Result.div then
@@ -867,14 +908,12 @@ elab_rules : tactic
       if fst.isAppOf ``Kernel.verified_arena.Arena.push then
         evalTactic (← `(tactic| (refine sourceBindArenaPush $run ?_; (try clear $run:ident); intro a kept stepRun; keep_backing_source stepRun)))
       else
-        evalTactic (← `(tactic| (refine sourceBind (fitA := by expose_backing_carrier; infer_instance) $run ?_ ?_ <;> try clear $run:ident)))
-        let [first, next] ← getGoals | throwError "expected two bind goals"
-        setGoals [first]
-        evalTactic (← `(tactic| (intro a stepRun; keep_backing_source stepRun)))
-        let firstGoals ← getGoals
-        setGoals [next]
-        evalTactic (← `(tactic| (intro a kept stepRun; keep_backing_source stepRun)))
-        setGoals (firstGoals ++ (← getGoals))
+        sourceKeyBind run lhs
+        let branches ← getGoals
+        for branch in branches do
+          setGoals [branch]
+          evalTactic (← `(tactic| keep_backing_source $run))
+          unless (← getGoals).isEmpty do throwError "unproved backing branch"
     else if head == ``Eq.ndrec_symm || head == ``Eq.ndrec || head == ``Eq.rec then
       evalTactic (← `(tactic| (simp only [constantNdrec, constantNdrecForward, constantEqRec] at $run:ident; keep_backing_source $run)))
     else if head == ``dite || head == ``ite || suffix == "rec" || suffix == "casesOn"
@@ -936,7 +975,7 @@ elab_rules : tactic
       let callee := mkIdent head
       evalTactic (← `(tactic| (unfold $callee:ident at $run:ident; (try dsimp only at $run:ident); keep_backing_source $run)))
     else
-      evalTactic (← `(tactic| (dsimp only at $run:ident; keep_backing_source $run)))
+      evalTactic (← `(tactic| first | keep_backing_assuming | (dsimp only at $run:ident; keep_backing_source $run)))
 
 elab "derive_source_backing " fn:ident : command => do
   let callee ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
@@ -1219,7 +1258,7 @@ theorem Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop.backing_body_fram
       exact ⟨trivial, hl1.trans k1, hl2.trans k2, k3,
         fun hb => HintBasesUnpacked.of_isNone (congrArg Option.isNone hf1) (congrArg Option.isNone hf2) (k4 hb)⟩
 
-theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
+theorem Specialized.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k v q rest out legal run held
   obtain ⟨hf, hl, _⟩ := Layered.Check.levelInterner_insert_frameP legal run
@@ -1227,7 +1266,7 @@ theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621
   rw [hl, hf]
   exact held
 
-theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
+theorem Specialized.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k q rest out legal run held
   obtain ⟨removed, out'⟩ := out
@@ -1270,7 +1309,7 @@ local macro "replayArenaRewind " excl:term : tactic => `(tactic| (
     exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1
 ))
 
-theorem Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.backing_body_frame :
+theorem Specialized.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 := by
   intro o key s n q rest out legal run held
   obtain ⟨rem, s'⟩ := out
@@ -1438,7 +1477,7 @@ private def keyBodyNode (run : Ident) : TacticM Expr := withMainContext do
 private def selectKeyRun (run : Ident) : TacticM Name := withMainContext do
   let lhs ← getRunLhs run
   unless lhs.isAppOf ``MBody.evalWith do throwError "expected a local body"
-  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
   return body.getAppFn.constName?.getD .anonymous
 
 syntax "keep_backing_member" ident ident ident ident : tactic
@@ -1447,47 +1486,109 @@ syntax "keep_backing_body" ident ident : tactic
 elab "split_backing_mbody" run:ident : tactic => withMainContext do
   let lhs ← getRunLhs run
   unless lhs.isAppOf ``MBody.evalWith do throwError "expected a local body"
-  splitKeyRun run (lhs.getArg! (lhs.getAppNumArgs - 3))
+  splitKeyRun run (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
+
+private def truncateFrame? (head : Name) : Option Name :=
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncatePacked_backingP else
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncatePairs_backingP else
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncateLevelArgs_backingP else
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncateWideMasks_backingP else
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncateNats_backingP else
+  if head == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7 then some ``truncateStrs_backingP else
+  none
+
+private def bindBackingGoals (run legal : Ident) (prefixProof : Array Expr) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let legalDecl ← getLocalDeclFromUserName legal.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected returning bind"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
+  let alpha := node.getArg! (node.getAppNumArgs - 4)
+  let beta := node.getArg! (node.getAppNumArgs - 3)
+  let result := rhs.appArg!
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let fit ← synthInstance (mkApp (mkConst ``Fits) (← whnf alpha))
+  let o := (← instantiateMVars legalDecl.type).consumeMData.appFn!.appArg!.appArg!
+  let common := #[target.getArg! 2, fit, target.getArg! 1, node.appFn!.appArg!, node.appArg!,
+    lhs.appArg!, result.appArg!, result.appFn!.appArg!] ++ prefixProof ++ #[legalDecl.toExpr, decl.toExpr]
+  let proof := if lhs.isAppOf ``MBody.evalWith then
+      mkAppN (mkConst ``keyBind) (#[lhs.getArg! 1, alpha, beta, lhs.getArg! 2, lhs.getArg! 3,
+        o, lhs.getArg! 5] ++ common)
+    else mkAppN (mkConst ``keyBodyBind) (#[alpha, beta, o] ++ common)
+  let ty ← inferType proof
+  let front ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let back ← mkFreshExprSyntheticOpaqueMVar ty.bindingBody!.bindingDomain!
+  goal.assign (mkApp2 proof front back)
+  replaceMainGoal [← front.mvarId!.clear decl.fvarId, ← back.mvarId!.clear decl.fvarId]
+
+private def backingCall (run ih legal key : Ident) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected call equation"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! 6).consumeMData.headBeta.consumeMData
+  let result := rhs.appArg!
+  let args := #[node.appFn!.appArg!, node.appArg!, lhs.appArg!, result.appFn!.appArg!, result.appArg!]
+  let call := mkAppN (mkConst ``MBody.evalWith_call_ok)
+    (lhs.getAppArgs.extract 0 4 ++ #[lhs.getArg! 5] ++ args.extract 0 3 ++ #[result.appArg!, result.appFn!.appArg!, decl.toExpr])
+  let spec := mkAppN (← getLocalDeclFromUserName ih.getId).toExpr (args.push call)
+  let frame := mkApp2 (mkProj ``And 1 spec) (← getLocalDeclFromUserName legal.getId).toExpr
+    (← getLocalDeclFromUserName key.getId).toExpr
+  let ty ← inferType frame
+  let premise ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let goal ← getMainGoal
+  goal.assign (mkApp frame premise)
+  replaceMainGoal [premise.mvarId!]
+  evalTactic (← `(tactic| keep_backing_assuming))
+
+private def callPrefix (ih : Ident) : TacticM Expr := withMainContext do
+  let h ← getLocalDeclFromUserName ih.getId
+  forallBoundedTelescope h.type (some 6) fun args _ => do
+    mkLambdaFVars args (mkProj ``And 0 (mkAppN h.toExpr args))
+
+private theorem bodyEvalEq {α : Type} {a b : Body pureSignature α}
+    {q rest : Cursor pureSignature} {out : α} (e : a = b)
+    (run : a.eval a.entry q = .ok (out, rest)) : b.eval b.entry q = .ok (out, rest) := e ▸ run
+
+private def exposeBackingBody (run : Ident) (node : Expr) (rule : Name) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let eq := mkAppN (mkConst rule node.getAppFn.constLevels!) node.getAppArgs
+  let proof ← mkAppM ``bodyEvalEq #[eq, decl.toExpr]
+  let g ← (← getMainGoal).assert run.getId (← inferType proof) proof
+  let g ← g.clear decl.fvarId
+  replaceMainGoal [(← g.intro run.getId).2]
+  reduceKeyBranch run
+
+private def backingBodyBind (run legal : Ident) (body : Expr) : TacticM Unit := do
+  let fst := (body.getArg! (body.getAppNumArgs - 2)).consumeMData
+  let fstHead := fst.getAppFn.constName?.getD .anonymous
+  if fstHead == ``Body.lift && (fst.appArg!.consumeMData.isAppOf ``Kernel.verified_arena.Arena.push) then
+    evalTactic (← `(tactic| (refine keyBodyBindArenaPush $legal $run ?_; (try clear $run:ident); intro a mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
+  else if fstHead == ``Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L003_7 then
+    evalTactic (← `(tactic| (refine keyBodyBindHintClear $legal $run ?_; (try clear $run:ident); intro s' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
+  else if let some lemmaName := truncateFrame? fstHead then
+    let lemmaId := mkIdent lemmaName
+    evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => $lemmaId:ident l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
+  else
+    bindBackingGoals run legal #[]
+    let [first, next] ← getGoals | throwError "expected two body bind goals"
+    setGoals [first]
+    evalTactic (← `(tactic| (intro a mid stepRun; keep_backing_body stepRun $legal)))
+    let firstGoals ← getGoals
+    setGoals [next]
+    evalTactic (← `(tactic| (intro a mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
+    setGoals (firstGoals ++ (← getGoals))
 
 elab_rules : tactic
   | `(tactic| keep_backing_body $run:ident $legal:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_backing_assuming))
-      return
-    catch _ => saved.restore
+    if ← closeTrivialKey then return
     let body ← keyBodyNode run
     let head := body.getAppFn.constName?.getD .anonymous
     if head == ``Body.lift then
-      evalTactic (← `(tactic| (refine keyBodyLift $run ?_; (try clear $run:ident); intro sourceRun; keep_backing_source sourceRun)))
+      keyLift run ``keyBodyLift
+      evalTactic (← `(tactic| keep_backing_source $run))
     else if head == ``Body.bind then
-      let fst := (body.getArg! (body.getAppNumArgs - 2)).consumeMData
-      let fstHead := fst.getAppFn.constName?.getD .anonymous
-      if fstHead == ``Body.lift && (fst.appArg!.consumeMData.isAppOf ``Kernel.verified_arena.Arena.push) then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaPush $legal $run ?_; (try clear $run:ident); intro a mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindHintClear $legal $run ?_; (try clear $run:ident); intro s' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncatePacked_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncatePairs_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncateLevelArgs_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncateWideMasks_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncateNats_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else if fstHead == ``Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7 then
-        evalTactic (← `(tactic| (refine keyBodyBindArenaTruncate $legal $run (fun _ _ _ l h => truncateStrs_backingP l h) ?_; (try clear $run:ident); intro b a' mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-      else
-        evalTactic (← `(tactic| (refine keyBodyBind (fitA := by expose_backing_carrier; infer_instance) $legal $run ?_ ?_ <;> try clear $run:ident)))
-        let [first, next] ← getGoals | throwError "expected two body bind goals"
-        setGoals [first]
-        evalTactic (← `(tactic| (intro a mid stepRun; keep_backing_body stepRun $legal)))
-        let firstGoals ← getGoals
-        setGoals [next]
-        evalTactic (← `(tactic| (intro a mid legalNext kept stepRun; keep_backing_body stepRun legalNext)))
-        setGoals (firstGoals ++ (← getGoals))
+      backingBodyBind run legal body
     else if head != .anonymous && (← getEnv).contains (bodyFrameName head) then
       withMainContext do
         let tgt := (← instantiateMVars (← getMainTarget)).consumeMData
@@ -1532,8 +1633,8 @@ elab_rules : tactic
          (try dsimp only at run')
          keep_backing_member run' ih legal' key)))
     else if head != .anonymous && (← getEnv).contains (head ++ `eq_body) then
-      let rule := mkIdent (head ++ `eq_body)
-      evalTactic (← `(tactic| (rw [$rule:ident] at $run:ident; (try dsimp only at $run:ident); keep_backing_body $run $legal)))
+      exposeBackingBody run body (head ++ `eq_body)
+      evalTactic (← `(tactic| keep_backing_body $run $legal))
     else if body.isLet || body.getAppFn.isLambda then
       evalTactic (← `(tactic| (dsimp only at $run:ident; keep_backing_body $run $legal)))
     else if head != .anonymous && head != ``dite && head != ``ite && !(← withMainContext (isMatcherApp body))
@@ -1546,23 +1647,20 @@ elab_rules : tactic
 
 elab_rules : tactic
   | `(tactic| keep_backing_member $run:ident $ih:ident $legal:ident $k:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_backing_assuming))
-      return
-    catch _ => saved.restore
+    if ← closeTrivialKey then return
     let head ← selectKeyRun run
     if head == ``MBody.lift then
-      evalTactic (← `(tactic| refine localHold $run ?_; (try clear $run:ident); intro sourceRun; keep_backing_source sourceRun))
+      keyLift run ``localHold
+      evalTactic (← `(tactic| keep_backing_source $run))
     else if head == ``MBody.bind then
       let lhs ← getRunLhs run
-      let mbody := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+      let mbody := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
       let fst := (mbody.getArg! (mbody.getAppNumArgs - 2)).consumeMData
       let fstHead := fst.getAppFn.constName?.getD .anonymous
       if fstHead == ``MBody.lift && (fst.appArg!.consumeMData.isAppOf ``Kernel.verified_arena.Arena.push) then
         evalTactic (← `(tactic| (refine keyBindArenaPush $legal $run ?_; (try clear $run:ident); intro a kept stepRun; keep_backing_member stepRun $ih $legal $k)))
       else
-        evalTactic (← `(tactic| (refine keyBind (fitA := by expose_backing_carrier; infer_instance) (fun i x q' o' r' h => ($ih i x q' o' r' h).1) $legal $run ?_ ?_ <;> try clear $run:ident)))
+        bindBackingGoals run legal #[← callPrefix ih]
         let [first, next] ← getGoals | throwError "expected two bind goals"
         setGoals [first]
         evalTactic (← `(tactic| (intro a mid stepRun; keep_backing_member stepRun $ih $legal $k)))
@@ -1571,11 +1669,10 @@ elab_rules : tactic
         evalTactic (← `(tactic| (intro a mid legalNext kept stepRun; keep_backing_member stepRun $ih legalNext $k)))
         setGoals (firstGoals ++ (← getGoals))
     else if head == ``MBody.ofBody then
-      evalTactic (← `(tactic| (refine keyOfBody $run ?_; (try clear $run:ident); intro stepRun; keep_backing_body stepRun $legal)))
+      keyLift run ``keyOfBody
+      evalTactic (← `(tactic| keep_backing_body $run $legal))
     else if head == ``MBody.call then
-      evalTactic (← `(tactic|
-        (have discharged := ($ih _ _ _ _ _ (MBody.evalWith_call_ok $run)).2 $legal $k (by keep_backing_assuming)
-         keep_backing_assuming)))
+      backingCall run ih legal k
     else
       evalTactic (← `(tactic|
         (split_backing_mbody $run:ident; keep_backing_branches $run => keep_backing_member $run $ih $legal $k)))

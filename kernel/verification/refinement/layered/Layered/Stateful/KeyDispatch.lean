@@ -1,0 +1,222 @@
+import LeapRefinement.Host.PureRun
+import Lean
+
+/-! # Dispatch and carrier proofs for the Twin evaluator -/
+
+open Lean Elab Tactic Meta Command
+open Aeneas Aeneas.Std
+open Leap.Host.Occurrence (Body MBody)
+
+namespace Layered.Stateful.KeyDispatch
+
+/-- A fresh output of a bind has no frame facts until the call is inspected.
+Discharge the engine-free cases by structure alone. -/
+private partial def trivialKey? (ty : Expr) : MetaM (Option Expr) := do
+  let ty ← whnf ty
+  if ty.isConstOf ``True then return some (mkConst ``True.intro)
+  if ty.isAppOfArity ``And 2 then
+    let a := ty.appFn!.appArg!
+    let b := ty.appArg!
+    let some l ← trivialKey? a | return none
+    let some r ← trivialKey? b | return none
+    return some (mkApp4 (mkConst ``And.intro) a b l r)
+  return none
+
+def closeTrivialKey : TacticM Bool := withMainContext do
+  let goal ← getMainGoal
+  let some proof ← trivialKey? (← goal.getType) | return false
+  goal.assign proof
+  replaceMainGoal []
+  return true
+
+/-- Branch on a generated dispatch without rewriting the surrounding evaluator. -/
+private theorem keyDite {α : Sort _} (P : α → Prop) (Q : Prop)
+    (c : Prop) [Decidable c] (t : c → α) (e : ¬c → α) (run : P (dite c t e))
+    (yes : ∀ h, P (t h) → Q) (no : ∀ h, P (e h) → Q) : Q := by
+  by_cases h : c
+  · rw [dite_eq_left h] at run
+    exact yes h run
+  · rw [dite_eq_right h] at run
+    exact no h run
+
+private theorem keyIte {α : Sort _} (P : α → Prop) (Q : Prop)
+    (c : Prop) [Decidable c] (t e : α) (run : P (ite c t e))
+    (yes : P t → Q) (no : P e → Q) : Q := by
+  by_cases h : c
+  · rw [ite_eq_left h] at run
+    exact yes run
+  · rw [ite_eq_right h] at run
+    exact no run
+
+/-- Eliminate an untracked discriminant with a motive over the run alone.
+The key hypotheses and the continuation stay outside the case split. -/
+private def splitKeyCases (run : Ident) (node : Expr) (major : Nat) : TacticM Unit := do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let type := (← instantiateMVars decl.type).headBeta.consumeMData
+  let some (_, lhs, _) := type.eq? | throwError "expected run"
+  let lhs := lhs.consumeMData
+  let old := if lhs.isAppOf ``MBody.evalWith || lhs.isAppOf ``Body.eval then
+    lhs.getArg! (lhs.getAppNumArgs - 3) else lhs
+  let discr := node.getArg! major
+  let domain ← inferType discr
+  let info ← getConstInfoInduct node.getAppFn.constName!.getPrefix
+  let motive ← withLocalDeclD `x domain fun x => do
+    let body := mkAppN node.getAppFn (node.getAppArgs.set! major x)
+    let selected := type.replace fun e => if e == old then some body else none
+    mkLambdaFVars #[x] (← mkArrow selected (← goal.getType))
+  let cases := mkConst (mkCasesOnName info.name) (.zero :: node.getAppFn.constLevels!.tail!)
+  let mut proof := mkAppN cases (node.getAppArgs.extract 0 info.numParams ++ #[motive, discr])
+  let mut goals := #[]
+  for ctor in info.ctors do
+    let branch ← mkFreshExprSyntheticOpaqueMVar (← inferType proof).bindingDomain!
+    proof := mkApp proof branch
+    let sub ← branch.mvarId!.clear decl.fvarId
+    let (_, sub) ← sub.introN (← getConstInfoCtor ctor).numFields
+    let (_, sub) ← sub.intro run.getId
+    goals := goals.push sub
+  goal.assign (mkApp proof decl.toExpr)
+  replaceMainGoal goals.toList
+
+private def splitKeyIf (run : Ident) (node : Expr) : TacticM Unit := do
+  let g ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let type ← instantiateMVars decl.type
+  let alpha ← inferType node
+  let pred ← withLocalDeclD `branch alpha fun b => mkLambdaFVars #[b] (type.replace fun e =>
+    if e.consumeMData == node.consumeMData then some b else none)
+  let dep := node.isAppOf ``dite
+  let rule := if dep then ``keyDite else ``keyIte
+  let proof := mkAppN (mkConst rule node.getAppFn.constLevels!)
+    (#[alpha, pred, ← g.getType] ++ node.getAppArgs.extract 1 5 ++ #[decl.toExpr])
+  let ty ← inferType proof
+  let yes ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let no ← mkFreshExprSyntheticOpaqueMVar ty.bindingBody!.bindingDomain!
+  g.assign (mkApp2 proof yes no)
+  let mut goals := #[]
+  for arg in #[yes, no] do
+    let sub ← arg.mvarId!.clear decl.fvarId
+    let (_, sub) ← sub.introN (if dep then 1 else 0)
+    let (_, sub) ← sub.intro run.getId
+    goals := goals.push sub
+  replaceMainGoal goals.toList
+
+def splitKeyRun (run : Ident) (node : Expr) : TacticM Unit := do
+  let head := node.getAppFn
+  let some nm := head.constName? | throwError "expected a generated dispatch, got {head}"
+  let env ← getEnv
+  if nm == ``dite || nm == ``ite then
+    splitKeyIf run node
+    return
+  if let some matcher ← matchMatcherApp? node then
+    for discr in matcher.discrs do
+      let type ← inferType discr
+      if type.isAppOf ``UScalar && !discr.isFVar then
+        let actual ← Term.exprToSyntax discr
+        let wordVar := mkIdent (← mkFreshUserName `word)
+        evalTactic (← `(tactic| generalize $actual:term = $wordVar:ident at $run:ident))
+    evalTactic (← `(tactic| split at $run:ident))
+    return
+  let major ← match env.find? nm with
+    | some (.recInfo info) => pure (info.numParams + info.numMotives + info.numMinors + info.numIndices)
+    | _ =>
+      if nm.getString! != "casesOn" then throwError "expected a recursor, got {head}"
+      let info ← getConstInfoInduct nm.getPrefix
+      pure (info.numParams + 1 + info.numIndices)
+  if nm.getPrefix == ``Option || nm.getPrefix == ``core.result.Result then
+    splitKeyCases run node major
+    return
+  let discr := node.getArg! major
+  let discrSyntax ← Term.exprToSyntax discr
+  if discr.isFVar then
+    evalTactic (← `(tactic| cases $discrSyntax:term))
+  else
+    evalTactic (← `(tactic| generalize shape : $discrSyntax:term = selected at $run:ident; cases selected))
+
+/-- Compute only the selected dispatch, leaving the rest of the body opaque. -/
+private partial def keyHead (e : Expr) : MetaM Expr := do
+  let e := e.consumeMData.headBeta.consumeMData
+  if e.isHeadBetaTarget then return ← keyHead e.headBeta
+  if e.isLet then return ← keyHead (e.letBody!.instantiate1 e.letValue!)
+  if let some e ← reduceRecMatcher? e then return ← keyHead e
+  return e
+
+def reduceKeyBranch (run : Ident) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let type := (← instantiateMVars decl.type).headBeta.consumeMData
+  let some (_, lhs, _) := type.eq? | throwError "expected run in branch"
+  let lhs := lhs.consumeMData
+  let old := if lhs.isAppOf ``MBody.evalWith || lhs.isAppOf ``Body.eval then
+    lhs.getArg! (lhs.getAppNumArgs - 3) else lhs
+  let reduced ← keyHead old
+  let type := type.replace fun e => if e == old then some reduced else none
+  if type != decl.type then
+    replaceMainGoal [← (← getMainGoal).changeLocalDecl decl.fvarId type]
+
+/-- Lift the generated type family one Fin case at a time. Each step checks
+only its own carrier and the already typed tail. -/
+private def consFits (Fits : Type → Type) {n : Nat} (head : Type) (tail : Fin n → Type)
+    (first : Fits head) (rest : ∀ i, Fits (tail i)) :
+    ∀ i : Fin (n + 1), Fits (Fin.cases (motive := fun _ => Type) head tail i) :=
+  Fin.cases first rest
+
+private partial def carrierCases (carrier family : Expr) : MetaM Expr := do
+  let family := family.consumeMData
+  if family.isLambda then
+    unless family.bindingBody!.isAppOf ``Fin.elim0 do throwError "expected empty Fin family"
+    return mkLambda `i .default family.bindingDomain!
+      (mkApp2 (mkConst ``Fin.elim0 [.succ .zero]) (mkApp carrier family.bindingBody!) (.bvar 0))
+  unless family.isAppOfArity ``Fin.cases 4 do throwError "expected generated Fin family"
+  let head := family.getArg! 2
+  let tail := family.getArg! 3
+  let first ← synthInstance (mkApp carrier (← whnf head))
+  return mkApp6 (mkConst ``consFits) carrier (family.getArg! 0) head tail first (← carrierCases carrier tail)
+
+elab "key_carrier% " cls:ident family:ident : term => do
+  let decl ← realizeGlobalConstNoOverloadWithInfo family
+  let some root := (← getConstInfo decl).value? | throwError "missing carrier family"
+  let some familyName := root.constName? | throwError "expected a named carrier family"
+  let some cases := (← getConstInfo familyName).value? | throwError "missing Fin cases"
+  carrierCases (mkConst (← realizeGlobalConstNoOverloadWithInfo cls)) cases
+
+partial def keyMemberNames (e : Expr) : MetaM (Array Name) := do
+  let e := e.consumeMData
+  if e.isLambda then return ← keyMemberNames e.bindingBody!
+  let some head := e.getAppFn.constName? | throwError "expected generated Fin cases"
+  if head == ``Fin.elim0 then return #[]
+  unless head == ``Fin.cases do throwError "expected Fin.cases, got {head}"
+  let some member := (e.getArg! 2).getAppFn.constName?
+    | throwError "expected named generated body"
+  return #[member] ++ (← keyMemberNames (e.getArg! 3))
+
+/-- Expose just the selected constructor tree. -/
+elab "key_member_run " run:ident member:ident x:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected run"
+  let member ← realizeGlobalConstNoOverloadWithInfo member
+  let some value := (← getConstInfo member).value? | throwError "missing body"
+  let body := (mkApp value (← getLocalDeclFromUserName x.getId).toExpr).headBeta
+  let args := lhs.getAppArgs
+  let entry ← mkAppM ``MBody.entry #[body]
+  let lhs := mkAppN lhs.getAppFn ((args.set! 6 body).set! 7 entry)
+  replaceMainGoal [← (← getMainGoal).changeLocalDecl decl.fvarId (← mkEq lhs rhs)]
+
+def keyLift (run : Ident) (rule : Name) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected lift equation"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
+  let result := rhs.appArg!
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let params := if lhs.isAppOf ``Body.eval then #[lhs.getArg! 1] else
+    #[lhs.getArg! 1, lhs.getArg! 4, lhs.getArg! 2, lhs.getArg! 3, lhs.getArg! 5]
+  let proof := mkAppN (mkConst rule) (params ++ #[target.getArg! 2, target.getArg! 1, node.appArg!,
+    lhs.appArg!, result.appArg!, result.appFn!.appArg!, decl.toExpr])
+  let sub ← mkFreshExprSyntheticOpaqueMVar (← inferType proof).bindingDomain!
+  goal.assign (mkApp proof sub)
+  let g ← sub.mvarId!.clear decl.fvarId
+  let (_, g) ← g.intro run.getId
+  replaceMainGoal [g]
+
+end Layered.Stateful.KeyDispatch
