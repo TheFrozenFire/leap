@@ -745,13 +745,6 @@ private theorem kInductive_denotes_cast_head {ζ : Sigs} {E : Env ζ} {ι₁ ι�
     KInductive.Denotes E η₁ kI (E.get η₁).block := by
   cases heq; exact h
 
-private theorem kTele_denotes_castBounds {ζ : Sigs} {E : Env ζ} {ℓ a₁ a₂ b₁ b₂ : Nat}
-    {kt : Array KExpr} {Δ : Ctx ζ ℓ a₁ b₁}
-    (ha : a₁ = a₂) (hb : b₁ = b₂)
-    (h : KTele.Denotes E ℓ a₁ b₁ kt Δ) :
-    KTele.Denotes E ℓ a₂ b₂ kt (ha ▸ hb ▸ Δ) := by
-  subst ha; subst hb; exact h
-
 private theorem nr_instL_eq {ζ : Sigs} {ℓ₁ ℓ₂ n : Nat} (ls : Fin ℓ₁ → Level ℓ₂) (e : Expr ζ ℓ₁ n) :
     e.instL ls = e{ls} := rfl
 
@@ -764,11 +757,6 @@ private theorem nr_subst_lift_lt {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ 
     (k : Nat) (hk : k < m) (h : k < m + 1) :
     Subst.lift σ ⟨k, h⟩ = (σ ⟨k, hk⟩).wk :=
   Subst.lift_castSucc σ ⟨k, hk⟩
-
-private theorem nr_subst_lift_eq {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n)
-    (h : m < m + 1) :
-    Subst.lift σ ⟨m, h⟩ = .var (Fin.last n) :=
-  Subst.lift_last σ
 
 private theorem kQuotRelTypeExpr_instSubst_denotes {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {fl : FLevel} {rl : RawLevel ℓ} {α : KExpr} {α' : Expr ζ ℓ n}
