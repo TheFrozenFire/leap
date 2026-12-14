@@ -133,7 +133,7 @@ theorem Run.cursor_fineRowOK (hH : WellBehavedHost H) (r : Run b H) {j : Nat} (h
       split at heff
       · -- limits group: its sites carry no reply-value clause
         obtain ⟨site, arg, reply, ticket⟩ := x
-        cases site <;> first | trivial | (simp [Label.group, Site.group] at *)
+        cases site <;> trivial
       · obtain ⟨tls, -, heff⟩ := heff
         exact siteEffect_fineRowOK heff
     · cases hdr
