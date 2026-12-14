@@ -39642,8 +39642,8 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (hfr : RepFrozen fr k s₀)
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).eval
-      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).entry q = .ok (s', rest)) :
+    (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).entry q = .ok (s', rest)) :
     ∃ (frOut : snapshot.thaw.Frozen) (mid : parse.Input) (qTail : Cursor pureSignature),
       RepFrozen frOut k s₀ ∧
       AllReplies (LegalReply pureClosures o) qTail ∧
@@ -39658,7 +39658,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
       (∀ m, env.Environment.impl.decls mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mid.views.closures := by
-  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw.eq_body] at run
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw'.eq_body] at run
   obtain ⟨terms, _, htermsRun, run⟩ := body_bind_ok run
   have htermsSrc : term.Terms.new = .ok terms := Leap.Host.Transfer.terms_new_src legal htermsRun
   have legal := freeze_cursor_after legal htermsRun

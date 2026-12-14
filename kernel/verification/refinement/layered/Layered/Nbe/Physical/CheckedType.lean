@@ -178,11 +178,11 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
 theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W
-      (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+      (Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
         (Proof.Core.body fs)) := by
-  rw [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
+  rw [Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.eq_body]
   intro G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hxBel hoA hEnvUs hxUs hFreeB hcall
-  core_opaque dsimp only [Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
+  core_opaque dsimp only [Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨G1, hp1, hinnerR, huInner⟩ := hinv.of_extend hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hjoinRef : ((G.handles.env env1).join (G.handles.val x)).Refines o := by
@@ -938,7 +938,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
         | headLoc => exact .headLoc
 
 private noncomputable abbrev checkedTypeCC0Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member
 
 set_option maxRecDepth 100000 in
 /-- `checked_type_cc0_step` over the twin's pure member. -/
@@ -955,7 +955,7 @@ theorem checked_type_cc0_stepP {W : World} {cl : PureClosures} {own : Option Inp
   intro q hleg G Δ en en' env1 body x σ vx o r hinv hrep hxR hσBel hxBel hoA hEnvUs hxUs hFreeB hcall0
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
   dsimp only [checkedTypeCC0Member] at hcall
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member.eq_body] at hcall
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member.eq_body] at hcall
   obtain ⟨⟨inner, en1⟩, hext, hcall⟩ := bind_lift_ok hcall
   obtain ⟨G1, hp1, hinnerR, huInner⟩ := hinv.of_extend hrep hxR (hEnvUs Δ hoA) (hxUs Δ hoA) hext
   have hjoinRef : ((G.handles.env env1).join (G.handles.val x)).Refines o := by
@@ -1164,7 +1164,7 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.index) q (en, v)))
     (hCC0 : ∀ q, AllReplies (LegalReply cl own) q →
       UnderInferFullClosureSpec W (fun c p =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) q (c, p)))
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) q (c, p)))
     (hCC1 : ∀ q, AllReplies (LegalReply cl own) q →
       CheckedTypeClosure1Spec W (fun c p =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index) q (c, p)))
@@ -1283,7 +1283,7 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
                   (I := Fin 147)
                   (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                   (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
-                  Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
+                  Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
                   ((env1, body), { e with d := d }, xv))
                 hp3.inv hDR hund
             have hp14 := hp13.trans hp4

@@ -8933,8 +8933,8 @@ theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.F
     {o : Option InputId} {q rest : Cursor pureSignature}
     (hfr : RepFrozen fr k s₀)
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).eval
-      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).entry q = .ok (s', rest)) :
+    (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr threads).entry q = .ok (s', rest)) :
     ∃ frOut : alloc.sync.Arc snapshot.thaw.Frozen,
       RepFrozen frOut k s₀ ∧ snapshot.thaw.thaw' frOut threads = .ok s' := by
   obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, hfmL, hfmD, hfmC⟩ :=

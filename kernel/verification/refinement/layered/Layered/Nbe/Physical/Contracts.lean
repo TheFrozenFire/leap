@@ -3429,10 +3429,10 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   sort_level : SortLevelSpec W (Proof.Core.sort_level fs)
   type_level : TypeLevelSpec W (Proof.Core.type_level fs)
   type_level_c : TypeLevelClosureSpec W (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once fs)
-  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
+  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
   is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
   is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once fs)
-  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
+  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
   make_local : LocalSpec W (Proof.Core.make_local fs)
   string_list_loop : StringListLoopSpec W (Proof.Core.string_list_loop fs)
   string_list : StringListSpec W (Proof.Core.string_list fs)
@@ -3462,7 +3462,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   spine_type_loop : SpineTypeLoopSpec W (Proof.Core.spine_type_loop fs)
   checked_head_type : CheckedHeadTypeSpec W (Proof.Core.checked_head_type fs)
   checked_type_c : CheckedTypeClosureSpec W (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once fs)
-  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
+  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
   checked_type_cc1 : CheckedTypeClosure1Spec W (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once fs)
   checked_type_cc2 : CheckedTypeClosure2Spec W (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
   projection_type_loop0 : ProjTypeLoop0Spec W (Proof.Core.projection_type_loop0 fs)
@@ -3981,10 +3981,10 @@ private structure CoreContractPart4 (W : World) (fs : Proof.Core.Functions) : Pr
   sort_level : SortLevelSpec W (Proof.Core.sort_level fs)
   type_level : TypeLevelSpec W (Proof.Core.type_level fs)
   type_level_c : TypeLevelClosureSpec W (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once fs)
-  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
+  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
   is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
   is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once fs)
-  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
+  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
   make_local : LocalSpec W (Proof.Core.make_local fs)
   string_list_loop : StringListLoopSpec W (Proof.Core.string_list_loop fs)
   string_list : StringListSpec W (Proof.Core.string_list fs)
@@ -4016,7 +4016,7 @@ private structure CoreContractPart5 (W : World) (fs : Proof.Core.Functions) : Pr
   spine_type_loop : SpineTypeLoopSpec W (Proof.Core.spine_type_loop fs)
   checked_head_type : CheckedHeadTypeSpec W (Proof.Core.checked_head_type fs)
   checked_type_c : CheckedTypeClosureSpec W (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once fs)
-  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
+  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
   checked_type_cc1 : CheckedTypeClosure1Spec W (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once fs)
   checked_type_cc2 : CheckedTypeClosure2Spec W (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
 
@@ -4156,10 +4156,10 @@ private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → 
     sort_level := Proof.Core.sort_level.admissible _ (SortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).sort_level),
     type_level := Proof.Core.type_level.admissible _ (TypeLevelSpec_adm W) c hch (fun _ h => (hmem _ h).type_level),
     type_level_c := Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.admissible _ (TypeLevelClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_c),
-    type_level_cc := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc),
+    type_level_cc := Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc),
     is_prop_type := Proof.Core.is_prop_type.admissible _ (IsPropTypeSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type),
     is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c),
-    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc),
+    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc),
     make_local := Proof.Core.make_local.admissible _ (LocalSpec_adm W) c hch (fun _ h => (hmem _ h).make_local),
     string_list_loop := Proof.Core.string_list_loop.admissible _ (StringListLoopSpec_adm W) c hch (fun _ h => (hmem _ h).string_list_loop),
     string_list := Proof.Core.string_list.admissible _ (StringListSpec_adm W) c hch (fun _ h => (hmem _ h).string_list),
@@ -4194,7 +4194,7 @@ private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → 
     spine_type_loop := Proof.Core.spine_type_loop.admissible _ (SpineTypeLoopSpec_adm W) c hch (fun _ h => (hmem _ h).spine_type_loop),
     checked_head_type := Proof.Core.checked_head_type.admissible _ (CheckedHeadTypeSpec_adm W) c hch (fun _ h => (hmem _ h).checked_head_type),
     checked_type_c := Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.admissible _ (CheckedTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).checked_type_c),
-    checked_type_cc0 := Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.admissible _ (UnderInferFullClosureSpec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc0),
+    checked_type_cc0 := Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.admissible _ (UnderInferFullClosureSpec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc0),
     checked_type_cc1 := Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.admissible _ (CheckedTypeClosure1Spec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc1),
     checked_type_cc2 := Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (CheckedTypeClosure2Spec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc2) }
 

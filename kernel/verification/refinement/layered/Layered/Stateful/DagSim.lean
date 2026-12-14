@@ -13071,8 +13071,8 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     · rename_i hjEq; subst hjEq
       have hpost : post = pre.allocInput s' := (Option.some.inj leave).symm
       let fr : alloc.sync.Arc snapshot.thaw.Frozen := args.down
-      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).eval
-          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).entry used = .ok (s', []) := run
+      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).eval
+          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).entry used = .ok (s', []) := run
       obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr hfrLive
       obtain ⟨_, hcertF⟩ := hsim.frozenCert fid fr hfrLive
       obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
