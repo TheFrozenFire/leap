@@ -238,9 +238,25 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());
 }
 
+/// Lake's module `settings` as the heartbeat report's synchronous pass elaborates (`LEAP_ELAB_SYNC`; ideas/heartbeats.md,
+/// G2): `Elab.async` false unless Lake sets it, so that a command's proofs and linters run inside the command, as on
+/// stock's side of the report (`bench/heartbeats/stock-heartbeats.lean`). Without the variable, `settings` unchanged.
+fn synchronous_settings(settings: &str) -> std::borrow::Cow<'_, str> {
+    if std::env::var_os("LEAP_ELAB_SYNC").is_none() {
+        return std::borrow::Cow::Borrowed(settings);
+    }
+    let mut value: serde_json::Value = serde_json::from_str(settings).expect("Lake's module settings are JSON");
+    let list = value.get_mut("settings").and_then(|s| s.as_array_mut()).expect("Lake's module settings list");
+    if !list.iter().any(|s| s.get("name").and_then(|n| n.as_str()) == Some("Elab.async")) {
+        list.push(serde_json::json!({"name": "Elab.async", "value": false, "frontend": true}));
+    }
+    std::borrow::Cow::Owned(value.to_string())
+}
+
 /// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
 /// Commands receive the reparsed snapshot after import.
 pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<()> {
+    let settings = &*synchronous_settings(settings);
     if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == Some(settings) { return Ok(()); }
     env::forget_import_option_states(rt);
     let out = lean_rt::calls::import_options(rt, Obj::<Str>::string_of(settings), Erased)?;
