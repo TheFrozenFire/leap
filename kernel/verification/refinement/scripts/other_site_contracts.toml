@@ -23,7 +23,7 @@ theorems = [
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_of_signature_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_unpacked_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_plain_src" },
-  { theorem = "Leap.Host.Transfer.builtins.validate_inductive_flat_src" },
+  { theorem = "Leap.Host.Transfer.builtins.validate_flat_src" },
 ]
 
 [contracts."Kernel.check.Checker.new"]
@@ -183,6 +183,7 @@ theorems = [
 [contracts."Kernel.parse.validate_signature"]
 theorems = [
   { theorem = "Leap.Host.Transfer.parse.validate_signature_constant_src" },
+  { theorem = "Leap.Host.Transfer.parse.validate_signature_flat_src" },
   { theorem = "Leap.Host.Transfer.parse.validate_signature_noncomputing_src" },
   { theorem = "Leap.Host.Transfer.parse.validate_signature_of_src" },
 ]

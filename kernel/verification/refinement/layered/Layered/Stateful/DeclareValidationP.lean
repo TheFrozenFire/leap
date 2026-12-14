@@ -219,7 +219,7 @@ theorem parse.validate_signature_flat_src {t : term.Terms} {ev : env.Environment
 theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 → Option env.Decl}
     {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (core : RepStoreCore s rows) (_kind : row.kind ≠ .Axiom)
+    (core : RepStoreCore s rows)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).eval
       (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).entry q = Result.ok (out, rest)) :

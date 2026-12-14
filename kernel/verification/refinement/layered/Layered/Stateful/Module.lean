@@ -12247,7 +12247,7 @@ theorem repCaches_jobs_nameStep {s s' : parse.Input} {k : Model.KM} {g : RepGhos
       rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm
       exact hdm
   have hnatVis' : NatLiteralVisibleOK s' :=
-    hrep.caches.natLitVisible.of_transport hext.2.2.2.2.2
+    hcaches.natLitVisible.of_transport hext.2.2.2.2.2
       (fun e hdm => by
         unfold DepMarked at hdm ⊢
         rwa [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm)
@@ -17512,12 +17512,12 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
           exact (same key.symm).elim
   · simpa only [single, List.length_singleton] using counts
 
-private theorem append_insert_marks {s checked inserted out : parse.Input}
+theorem append_insert_marks {s checked inserted out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : env.Decl} (entry : Model.MEntry)
     (prior : RepMarksM s k g ctr) (beforeRows : EnvRows s.env g.rows)
     (scope : SPOnly checked s)
     (insert : parse.Input.insert_decl checked raw = .ok (.Ok (), inserted))
-    (counted : out = { inserted with count := out.count }) :
+    (counted : out = { inserted with count := out.count, jobs := out.jobs }) :
     RepMarksM out { k with entries := k.entries ++ [entry] }
       { g with rows := Function.update g.rows raw.name (some raw) } ctr := by
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
@@ -21858,7 +21858,7 @@ theorem checked_single_install_frame {s checked inserted out : parse.Input}
     rw [counted.t, counted.env]
     exact liveIns
   exact ⟨keep, noFail, updatedPacked, env.symm ▸ decls.partialShape, live,
-    append_insert_marks entry rep.marks rep.packed.envRows scope put outShape,
+    append_insert_marks entry rep.marks rep.packed.envRows scope put (by rw [outShape]),
     caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
 
 theorem register_checked_single {s checked inserted before out : parse.Input}
@@ -21874,7 +21874,7 @@ theorem register_checked_single {s checked inserted before out : parse.Input}
     (single : entry.rows = [row]) (wire : entry.wireRows = [row]) (owner : entry.owner = some v.module)
     (scope : SPOnly checked s)
     (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
-    (counted : before = { inserted with count := before.count })
+    (counted : before = { inserted with count := before.count, jobs := before.jobs })
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
     (hrootUnprotected : s.root = true → synthetic.is_protected s.env d.name = .ok false)
     (freshTether : ∀ fam eqName, row.kind = .quotient .type fam eqName → s.root = true →
@@ -23971,7 +23971,7 @@ theorem flagged_declaration_inner_success_repM {blake3 : List UInt8 → Model.Di
         simp [Model.Row.safe, huns, hpar] at neverSafe
     obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRecursor noMask rfl
-      wire owned scope put counted'
+      wire owned scope put (by rw [counted'])
       (hscreen rawRow.name (by rw [namesAt]; exact List.mem_singleton_self _))
       (fun hr => root_declaration_singleton_unprotected namesEq (hroot hr hallFresh))
       (fun _ _ hk => (rowNotQuot _ _ _ hk).elim)
@@ -52243,7 +52243,7 @@ private theorem fixedSupport_spelling_spec {nm : Model.Name} (hnm : nm ∈ fixed
   · exact ⟨toStr "List.nil", ⟨10, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide)⟩
   · exact ⟨toStr "List.cons", ⟨9, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide)⟩
 
-private theorem visible_fixedSupport_spelling {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem visible_fixedSupport_spelling {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
     {nm : Model.Name} (hnm : nm ∈ fixedSupportNames)
     (hlog : ∃ r ∈ Model.logical k.toK.entries, r.name = nm)
