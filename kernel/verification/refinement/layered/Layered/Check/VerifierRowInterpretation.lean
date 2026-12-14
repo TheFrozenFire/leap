@@ -60,10 +60,10 @@ theorem verifier_lam_operand {v domain f wrapped : U32} {rd fn arg : RawTerm} {V
 section
 variable {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
   {out : scope_backend.Storage}
-  (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
+  (envOK : EnvOK t ev ctx rows)
   (growth : TermArenasExtend t.scope out) (nodes : L.nodes = Leap.EndStatement.termCell out)
 
-include envOK wf growth nodes
+include envOK growth nodes
 
 theorem bitwise_function_reading {op bitwise f : U32}
     (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
