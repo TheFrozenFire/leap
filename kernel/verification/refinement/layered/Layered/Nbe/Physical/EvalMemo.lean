@@ -24,13 +24,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 
 namespace Layered.Nbe.Physical
 
-private theorem pack_inj_u32' {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
-
 private theorem packedAt_of_same_packed {en en' : nbe.Engine} {e : U32} {p : scope_backend.PackedNode}
     (hpat : PackedAt en e p) (ht : en'.t = en.t) (hp : en'.packed = en.packed) : PackedAt en' e p := by
   obtain ⟨vw, hvw, hget⟩ := hpat
@@ -206,7 +199,7 @@ theorem eval_memo_keyed_step {W : World} {fs : Proof.Core.Functions}
           (probe_has hprobe).1 eval_key v ((probe_has hprobe).2 v rfl hlive)
         obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.cache.eval eval_key v hhas
-        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨henvEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst henvEq; subst heEq
         have hσEq : σ0 = σ := Reads.functional hr0 hrep
         subst hσEq
@@ -298,7 +291,7 @@ theorem eval_memo_keyed_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.cache.eval eval_key v (table_get_has' ho)
-        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨henvEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst henvEq; subst heEq
         have hσEq : σ0 = σ := Reads.functional hr0 hrep
         subst hσEq
@@ -387,7 +380,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨r0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.localEval key v1 (table_get_has' ho)
-        obtain ⟨hrEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hrEq; subst heEq
         have hσEq : σ0 = .mk σ.substOpt [] := Reads.functional hr0 hrootRep
         subst hσEq
@@ -1170,7 +1163,7 @@ theorem eval_memo_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
         obtain ⟨r0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.localEval key v1 (table_get_has' ho)
-        obtain ⟨hrEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hrEq; subst heEq
         have hσEq : σ0 = .mk σ.substOpt [] := Reads.functional hr0 hrootRep
         subst hσEq
@@ -1719,7 +1712,7 @@ theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option Inpu
           (probe_has hprobe).1 eval_key v ((probe_has hprobe).2 v rfl hlive)
         obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.cache.eval eval_key v hhas
-        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨henvEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst henvEq; subst heEq
         have hσEq : σ0 = σ := Reads.functional hr0 hrep
         subst hσEq
@@ -1813,7 +1806,7 @@ theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option Inpu
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
           hinv.cache.eval eval_key v (table_get_has' ho)
-        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨henvEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst henvEq; subst heEq
         have hσEq : σ0 = σ := Reads.functional hr0 hrep
         subst hσEq

@@ -11,7 +11,7 @@ and the worker store lifecycle call:
 - `store_clear_inv`, `store_release_values_inv`: `Store::clear` and `Store::release_values`
   re-establish `StoreInv` over the initial ghost, keeping `signatures`, `native` and
   `generation`.
-- `check_value_sound`: a successful `Engine::check_value` (`nbe.rs:5592-5645`) yields a scoped
+- `check_value_sound`: a successful `Engine::check_value` yields a scoped
   `checkValue` derivation of the submitted value against the submitted type.
 -/
 
@@ -346,7 +346,7 @@ private theorem nativeOK_transfer {W : World} {G : Ghost} {s : nbe.Store} {env :
   rw [hnat] at hm
   exact hinv.native n yes hm
 
-/-- `Store::clear` (`nbe.rs:516-634`) re-establishes `StoreInv` over the initial ghost at context
+/-- `Store::clear` re-establishes `StoreInv` over the initial ghost at context
 `0`, keeping `signatures`, `native` and `generation`. -/
 theorem store_clear_inv {W : World} {G : Ghost} {s s' : nbe.Store} {env : env.Environment}
     (hinv : StoreInv W G s env) (h : nbe.Store.clear s = ok s') :
@@ -356,7 +356,7 @@ theorem store_clear_inv {W : World} {G : Ghost} {s s' : nbe.Store} {env : env.En
   exact ⟨storeInv_of_post_init hpost (store_clear_pruned h) (store_clear_levels h) (nativeOK_transfer hinv hnat)
     (signaturesOK_reset hinv hsig), hpost.empty.context, hsig, hnat, hgen⟩
 
-/-- `Store::release_values` (`nbe.rs:639-646`) replaces the store by a default one carrying over
+/-- `Store::release_values` replaces the store by a default one carrying over
 `signatures`, `native` and `generation`, and re-establishes `StoreInv` over the initial ghost. -/
 theorem store_release_values_inv {W : World} {G : Ghost} {s s' : nbe.Store}
     {env : env.Environment}
@@ -481,7 +481,7 @@ theorem EnginePost.withD_self {W : World} {G G1 : Ghost} {Δ : Ctx} {en e1 : nbe
     cases e1; simp_all
   rw [heq]; exact h1
 
-/-! ### 4. `Engine::check_value` (`nbe.rs:5592-5645`) -/
+/-! ### 4. `Engine::check_value` -/
 
 private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
@@ -545,7 +545,7 @@ private theorem packed_lam_node {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Eng
   obtain ⟨nd, hW, -, -, -, -, -, hL, -⟩ := hinv.world.packed vw e p hvw hp
   rw [hL hk] at hW; exact hW
 
-/-- The deferred domain checks and the final type check of `check_value` (`nbe.rs:5634-5642`). -/
+/-- The deferred domain checks and the final type check of `check_value`. -/
 private theorem check_value_pending_loop {W : World}
     (hEval : EvalFnSpec W nbe.Engine.eval) (hConv : ConvTypesSpec W nbe.Engine.conv_types)
     (t : U32) (ei : nbe.EnvId) (vt : nbe.V) :
@@ -738,7 +738,7 @@ private theorem check_value_domain {W : World} {G : Ghost} {Δ : Ctx} {σ : CEnv
             (ScopedEvidence.replay hp2.inv.frame.scopeEntry hvalEv' haA) Δ' hf
         · exact Evidence.replay hwh (hvalUs Δ haA) Δ' hf
 
-/-- The binder loop of `check_value` (`nbe.rs:5608-5642`): descending a `Lam`/`Pi` pair, checking
+/-- The binder loop of `check_value`: descending a `Lam`/`Pi` pair, checking
 the domain unless both sides share it, deferring differing domains, and at the bottom inferring
 the body and running the deferred checks. -/
 private theorem check_value_loop {W : World}
@@ -982,7 +982,7 @@ private theorem check_value_loop {W : World}
                 (hevD Δ' hf) (hevD Δ' hf) (fun _ => .convRefl) (fun hd' => by cases hd')
                 hσk' hdvk (hcv Δ' hf)
 
-/-- `Engine::check_value` (`nbe.rs:5592-5645`): a successful check of `value` against `ty` in the
+/-- `Engine::check_value`: a successful check of `value` against `ty` in the
 root environment is a scoped `checkValue` derivation, replayable in every frame of the engine's
 checking scope and local context. -/
 theorem check_value_sound (W : World)
@@ -1075,7 +1075,7 @@ theorem check_value_sound (W : World)
         · exact .checkValueBase (dir := false) hinfD hevD (fun hd => by cases hd) (fun _ => hc)
 
 
-/-! ### 5. `Engine::check_telescope` (`nbe.rs:5521-5583`) -/
+/-! ### 5. `Engine::check_telescope` -/
 
 /-- Frames of `Δ`'s checking scope current under `T` that origin `o` allows. -/
 def OFrame (T : LocalTable) (Δ : Ctx) (o : LocalOrigin) (Δ' : Ctx) : Prop :=
@@ -1120,7 +1120,7 @@ theorem foldr_take_last {α β : Type} (f : α → β → β) (b : β) (us : Lis
   rw [List.foldr_append, List.dropLast_eq_take, List.getLast_eq_getElem]
   rfl
 
-/-- The level fold at the end of `check_telescope_inner` (`nbe.rs:5543-5545`): folding `imax`
+/-- The level fold at the end of `check_telescope_inner`: folding `imax`
 from the innermost recorded domain sort outwards. -/
 def TeleFoldSpec (W : World)
     (fold : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32) → nbe.Engine → U32 →
@@ -1346,7 +1346,7 @@ theorem env_refines_evalOrigin {W : World} {Δ : Ctx} {H : Handles} {env1 : nbe.
   · rw [evalOrigin_has_free hf]; exact allows_refines_dep h
   · rw [evalOrigin_no_free hf]; exact fun _ h' => h'
 
-/-- The telescope loop of `check_telescope_inner` (`nbe.rs:5524-5547`): a `Pi` node checks its
+/-- The telescope loop of `check_telescope_inner`: a `Pi` node checks its
 domain and continues under a fresh variable; any other node is inferred and closes the fold. -/
 private theorem tele_inner_loop {W : World}
     (hEval : EvalFnSpec W nbe.Engine.eval) (hInfer : InferSpec W nbe.Engine.infer)
@@ -1596,7 +1596,7 @@ private theorem tele_infer_sort {W : World}
   exact ⟨τ, u, hlR, hvalEv'.mono hp2.ghost.locals hp2.ghost.scopes,
     evidence_mono_origin' hvalUs hwh⟩
 
-/-- `Engine::check_telescope` (`nbe.rs:5549-5583`): a successful check of a declared type `ty`
+/-- `Engine::check_telescope`: a successful check of a declared type `ty`
 returns a level `l` such that `ty` infers, in the root environment and the engine's checking
 scope, a type whose weak head normal form is the sort of `l`. The telescope fast path caches
 its result in `s.infer`, keeping the cache invariant. -/
@@ -1715,7 +1715,7 @@ theorem check_telescope_sound (W : World)
           have hhas := table_get_has (pack_ne_empty hi1 hrootLt) hog
           obtain ⟨env0, e0, σ0, τ, hk, hrep0, htR, hscT, huT, hInfEv⟩ :=
             hinv.cache.infer i1 (t, scope) hhas
-          obtain ⟨henvEq, heEq⟩ := pack_inj_u32_inf (hk.symm.trans (pack_val hi1))
+          obtain ⟨henvEq, heEq⟩ := pack_inj (hk.symm.trans (pack_val hi1))
           subst env0; subst e0
           have hσ0 : σ0 = CEnv.empty := Reads.functional hrep0 hroot
           subst hσ0

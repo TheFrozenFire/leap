@@ -17,7 +17,7 @@ Proves step preservation on `Proof.Core` for all 13 inference components:
 - `nbe.Engine.infer_compound_loop0` (`InferCompoundLoop0Spec`),
 - `nbe.Engine.infer_compound_loop1` (`InferCompoundLoop1Spec`),
 - `nbe.Engine.infer_compound_loop1_loop1` / `_loop2` (`InferCompoundLoop1Loop1Spec` / `InferCompoundLoop1Loop2Spec`),
-- `nbe.Engine.infer_compound` (`InferSpec`),
+- `nbe.Engine.infer_compound` (`InferCompoundSpec`),
 - `nbe.Engine.infer.closure` (`InferClosureSpec`),
 - `nbe.Engine.infer.closure_1` / `closure_2` (`InferCompoundClosureFnSpec`),
 - `nbe.Engine.infer` (`InferSpec`).
@@ -30,12 +30,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 namespace Layered.Nbe.Physical
 
 /-! ### Local Helpers -/
-
-theorem pack_inj_u32_inf {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
 
 private theorem forall₂_unique_inf {α β : Type} {P : α → β → Prop}
     (hf : ∀ x y₁ y₂, P x y₁ → P x y₂ → y₁ = y₂) :
@@ -1412,7 +1406,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
   by_cases hpos : idx > 0#usize
   swap
   · rw [ite_eq_right hpos] at hcall
-    have hidx0 : idx.val = 0 := by have : ¬ (0 < idx.val) := hpos; omega
+    have hidx0 : idx.val = 0 := Nat.eq_zero_of_not_pos hpos
     rw [hidx0, List.take_zero, List.reverse_nil] at hchain
     have heEq : eCur = e := hchain.nil_eq
     subst heEq
@@ -3935,7 +3929,7 @@ private theorem infer_const_branch
     obtain ⟨sub0, e0, n0, us0, ls0, f0, d0, τ0, hkEq, hnd0, ha0, hsub0, hlvls0, hsrc0,
       hd0, hlen0, hτ0, hcl0, ho0, hev0, hchk0⟩ :=
       hinv.extra.constInfer key (t1, levels, checked) (table_get_has' ho)
-    obtain ⟨hsubEq, heEq⟩ := pack_inj_u32_inf (hkEq.symm.trans (pack_val hkey))
+    obtain ⟨hsubEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
     subst sub0; subst e0
     rw [hndW] at hnd0; cases hnd0
     rw [hargs] at ha0; cases ha0
@@ -4266,7 +4260,7 @@ private theorem inferCacheHit {W : World} {G G2 : Ghost} {Δ : Ctx} {self1 self2
     simp only [Aeneas.Std.uncurry_apply_pair] at hs1
     obtain ⟨r0, e0, σ0, τ0, hkEq, hr0, ht0R, hsc0, hu0, hinfEv0⟩ :=
       hp2.inv.cache.infer k1 (t0, sc0) (table_get_has' ho)
-    obtain ⟨hrEq, heEq⟩ := pack_inj_u32_inf (hkEq.symm.trans (pack_val hk1))
+    obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hk1))
     subst hrEq; subst heEq
     have hσEq : σ0 = σ' := Reads.functional hr0 hkeyRep
     subst hσEq
@@ -4377,7 +4371,7 @@ private theorem inferLocalCache
           cases Result.ok_injective hs
           obtain ⟨root0, e0, σ0, τ0, hkEq, hr0, ht0R, hsc0, hu0, info0, hscInfo0, hder0⟩ :=
             hp1.inv.extra.localInfer key t0 (table_get_has' ho)
-          obtain ⟨hrEq, heEq⟩ := pack_inj_u32_inf (hkEq.symm.trans (pack_val hkey))
+          obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
           subst hrEq; subst heEq
           have hσEq : σ0 = .mk σ.substOpt [] := Reads.functional hr0 hrootRep
           subst hσEq
@@ -7467,7 +7461,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
   by_cases hpos : idx > 0#usize
   swap
   · replace hcall := (evalWith_dite_neg hpos).symm.trans hcall
-    have hidx0 : idx.val = 0 := by have : ¬ (0 < idx.val) := hpos; omega
+    have hidx0 : idx.val = 0 := Nat.eq_zero_of_not_pos hpos
     rw [hidx0, List.take_zero, List.reverse_nil] at hchain
     have heEq : eCur = e := hchain.nil_eq
     subst heEq
@@ -10048,7 +10042,7 @@ private theorem infer_constP_branch
     obtain ⟨sub0, e0, n0, us0, ls0, f0, d0, τ0, hkEq, hnd0, ha0, hsub0, hlvls0, hsrc0,
       hd0, hlen0, hτ0, hcl0, ho0, hev0, hchk0⟩ :=
       hinv.extra.constInfer key (t1, levels, checked) (table_get_has' ho)
-    obtain ⟨hsubEq, heEq⟩ := pack_inj_u32_inf (hkEq.symm.trans (pack_val hkey))
+    obtain ⟨hsubEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
     subst sub0; subst e0
     rw [hndW] at hnd0; cases hnd0
     rw [hargs] at ha0; cases ha0
@@ -10338,7 +10332,7 @@ private theorem inferLocalCacheP
           cases Result.ok_injective hs'
           obtain ⟨root0, e0, σ0, τ0, hkEq, hr0, ht0R, hsc0, hu0, info0, hscInfo0, hder0⟩ :=
             hp1.inv.extra.localInfer key t0 (table_get_has' ho)
-          obtain ⟨hrEq, heEq⟩ := pack_inj_u32_inf (hkEq.symm.trans (pack_val hkey))
+          obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
           subst hrEq; subst heEq
           have hσEq : σ0 = .mk σ.substOpt [] := Reads.functional hr0 hrootRep
           subst hσEq

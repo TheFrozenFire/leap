@@ -21,12 +21,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Layered.Nbe.Physical
 
-private theorem pack_inj_u32_d {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
 private theorem vec_index_mut_usize_slot {α : Type} {v : alloc.vec.Vec α} {i : Usize}
     {x : α} {back : α → alloc.vec.Vec α}
     (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
@@ -664,7 +658,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
         have hhas := lossy_get_has ho
         obtain ⟨p0, a0, vp0, va0, vr, hkEq, hp0, ha0, hv2, hsc, hu, hev⟩ :=
           hinv.cache.insts key v2 hhas
-        obtain ⟨hpEq, haEq⟩ := pack_inj_u32_d (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hpEq, haEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hpEq; subst haEq
         have hvpEq : vp0 = _ := Reads.functional hp0 (.pi hsv henvR)
         have hvaEq : va0 = va := Reads.functional ha0 haR
@@ -1462,7 +1456,7 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         have hhas := lossy_get_has ho
         obtain ⟨p0, a0, vp0, va0, vr, hkEq, hp0, ha0, hv2, hsc, hu, hev⟩ :=
           hinv.cache.insts key v2 hhas
-        obtain ⟨hpEq, haEq⟩ := pack_inj_u32_d (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hpEq, haEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hpEq; subst haEq
         have hvpEq : vp0 = _ := Reads.functional hp0 (.pi hsv henvR)
         have hvaEq : va0 = va := Reads.functional ha0 haR
