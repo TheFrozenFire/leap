@@ -1168,297 +1168,402 @@ private theorem quote_spine_step (own : Option InputId) (tok₀ : limits.CancelT
         erw [appSrc, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
         exact ⟨hih2.1, hih2.2.1, hfr1'.trans hih2.2.2.1, fun st hr => hih2.2.2.2 st (hrec1 st hr)⟩
 
-set_option maxHeartbeats 200000 in
--- The value member couples neutral-head replay with three binder branches. Splitting the four quote members still leaves this proof over 20,000 heartbeats.
-private theorem quote_value_step (own : Option InputId) (tok₀ : limits.CancelToken)
-    (x : Twin.Body.Kernel.nbe.Engine.quote.In (1 : Fin 4)) :
-    MBodySpec (quoteSpec own tok₀) (quoteSpec own tok₀ (1 : Fin 4) x)
-      (Twin.Body.Kernel.nbe.Engine.quote.members (1 : Fin 4) x) := by
-  intro calls ih q out rest run
+private def QuoteValueCase (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (val : nbe.Val) : Prop :=
+  ∀ vw : nbe.View, nbe.Engine.view en = .ok vw → nbe.View.val vw v = .ok val →
+      MBodySpec (quoteSpec own tok₀) (quoteSpec own tok₀ (1 : Fin 4) (v, en))
+        (Twin.Body.Kernel.nbe.Engine.quote.members (1 : Fin 4) (v, en))
+
+set_option hygiene false in
+local macro "quote_value_observed" : tactic => `(tactic| (
+  intro vw observedView observedValue calls ih q out rest run
   have consumed := fun j y q1 w1 r1 c1 => (ih j y q1 w1 r1 c1).1
   refine ⟨member_prefix consumed _ _ run, ?_⟩
   intro hleg hfalse
-  rcases x with ⟨v, en⟩; rcases out with ⟨res, en'⟩
+  rcases out with ⟨res, en'⟩
   intro hwf
   dsimp only at run ⊢
   change (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
     (v, en)).evalWith calls _ q = Result.ok ((res, en'), rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at run
   rw [nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.eq_def]
-  obtain ⟨vw, hvw, run⟩ := bind_lift_ok run
+  obtain ⟨view, hvw, run⟩ := bind_lift_ok run
+  have sameView := Result.ok_injective (hvw.symm.trans observedView)
+  subst view
   obtain ⟨val, hval, run⟩ := bind_lift_ok run
+  cases Result.ok_injective (hval.symm.trans observedValue)
   have hvw' : nbe.Engine.view (withToken tok₀ en) = Result.ok vw := by rw [engine_view_tok]; exact hvw
   rw [hvw', bind_ok, hval, bind_ok]
-  cases val with
-  | Neutral h sp =>
-    dsimp only
-    obtain ⟨s, mid1, hstep, run⟩ := MBody.evalWith_bind_ok run
-    have hp1 := member_prefix consumed _ _ hstep
-    have hp2 := member_prefix consumed _ _ run
-    have hsp1 := allFalsePolls_split hfalse hp1 hp2
-    obtain ⟨_, pre1⟩ := hp1
-    have hleg1 := allReplies_suffix (pre1 ▸ hleg)
-    let sTok : _root_.Sum (nbe.Engine × nbe.Head × nbe.List × U32) (core.result.Result U32 nbe.Fail × nbe.Engine) :=
-      match s with
-      | Sum.inl (e, h', sp', e1) => Sum.inl (withToken tok₀ e, h', sp', e1)
-      | Sum.inr (r, e) => Sum.inr (r, withToken tok₀ e)
-    refine bind_ok_and (a := sTok)
-      (P := fun _ => match s with
-        | Sum.inl (e, _, _, _) =>
-          EvalTransferWF e ∧ EngineStepFrame en e ∧ (∀ st, HasRecMode st en → HasRecMode st e)
-        | Sum.inr (_, e) =>
-          EvalTransferWF e ∧ EngineStepFrame en e ∧ (∀ st, HasRecMode st en → HasRecMode st e)) ?_ (fun hHeadP => ?_)
-    · cases h with
-      | Var level _ =>
-        dsimp only
-        rw [show (withToken tok₀ en).d = en.d from rfl]
-        by_cases hge : level >= en.d
-        · rw [ite_eq_left hge]
-          replace hstep := (evalWith_dite_pos hge).symm.trans hstep
-          have fin := (MBody.evalWith_lift_ok hstep).1
-          obtain ⟨⟨f, e1⟩, hf, fin⟩ := bind_eq_ok fin
-          cases Result.ok_injective fin
-          have hf' := Pure.nbe.Engine.fail_str.tok_ok tok₀ en _ (f, e1) hf
-          erw [hf', bind_ok]
-          exact ⟨rfl, fail_str_frame hwf hf⟩
-        · rw [ite_eq_right hge]
-          replace hstep := (evalWith_dite_neg hge).symm.trans hstep
-          obtain ⟨i0, hi0, hstep⟩ := bind_lift_ok hstep
-          obtain ⟨i1, hi1, hstep⟩ := bind_lift_ok hstep
-          obtain ⟨⟨e0, t'⟩, _, nRun, hstep⟩ := bind_body_ok hstep
-          obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
-          have fin := (MBody.evalWith_lift_ok hstep).1
-          cases Result.ok_injective fin
-          refine ⟨?_, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun _ hr => hr⟩
-          rw [hi0, bind_ok, hi1, bind_ok]
-          erw [nSrc, bind_ok]
-          rfl
-      | Local id =>
-        dsimp only
-        obtain ⟨i0, hi0, hstep⟩ := bind_lift_ok hstep
-        obtain ⟨li, hli, hstep⟩ := bind_lift_ok hstep
-        have hli' : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.LocalInfo) (withToken tok₀ en).s.locals i0 = Result.ok li := hli
-        obtain ⟨⟨e0, t'⟩, _, nRun, hstep⟩ := bind_body_ok hstep
-        obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
-        have fin := (MBody.evalWith_lift_ok hstep).1
-        cases Result.ok_injective fin
-        refine ⟨?_, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun _ hr => hr⟩
-        erw [hi0, bind_ok, hli', bind_ok, nSrc, bind_ok]
-        rfl
-      | Proj n i s1 =>
-        dsimp only
-        obtain ⟨⟨r0, e0⟩, mid2, qRun, hstep⟩ := bind_call_ok hstep
-        obtain ⟨⟨_, pre2⟩, hih2⟩ := ih (0 : Fin 4) (en, s1) q (r0, e0) mid2 qRun
-        have hsp2 := allFalsePolls_split hsp1.1 ⟨_, pre2⟩ (member_prefix consumed _ _ hstep)
-        obtain ⟨qSrc, hwf0, hfr0, hrec0⟩ := hih2 hleg hsp2.1 hwf
-        rw [qSrc, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        cases r0 with
-        | Err err =>
-          dsimp only
-          have fin := (MBody.evalWith_lift_ok hstep).1
-          cases Result.ok_injective fin
-          exact ⟨rfl, hwf0, hfr0, hrec0⟩
-        | Ok val0 =>
-          dsimp only
-          obtain ⟨⟨e1, t'⟩, _, nRun, hstep⟩ := bind_body_ok hstep
-          obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf0)
-            (allReplies_suffix (pre2 ▸ hleg)) nRun
-          erw [nSrc, bind_ok]
-          have fin := (MBody.evalWith_lift_ok hstep).1
-          cases Result.ok_injective fin
-          exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
-      | Const n l c1 =>
-        dsimp only
-        obtain ⟨v2, hv2, hstep⟩ := bind_lift_ok hstep
-        cases Result.ok_injective (hvw.symm.trans hv2)
-        obtain ⟨s1, hs1, hstep⟩ := bind_lift_ok hstep
-        obtain ⟨lv, hlv, hstep⟩ := bind_lift_ok hstep
-        rw [bind_ok, hs1, bind_ok, hlv, bind_ok]
-        obtain ⟨⟨e0, lv1⟩, mid2, l0Run, hstep⟩ := bind_body_ok hstep
-        obtain ⟨l0Src, hwf0, hfr0, hrec0⟩ := quote_call_once_loop0_flat_sim tok₀ hwf hleg l0Run
-        erw [l0Src, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        obtain ⟨_, pre2⟩ := body_prefix _ _ l0Run
-        obtain ⟨⟨e1, t'⟩, _, cRun, hstep⟩ := bind_body_ok hstep
-        obtain ⟨cSrc, ht', hu', hpre'⟩ := term_constant_flat_src (TermsFlatWF.of_evalTransferWF hwf0)
-          (allReplies_suffix (pre2 ▸ hleg)) cRun
-        erw [cSrc, bind_ok]
-        have fin := (MBody.evalWith_lift_ok hstep).1
-        cases Result.ok_injective fin
-        exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
-    · cases s with
-      | inr p =>
-        rcases p with ⟨r0, e0⟩
-        dsimp only [sTok]
-        have fin := (MBody.evalWith_lift_ok run).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-        exact ⟨rfl, hHeadP⟩
-      | inl p =>
-        rcases p with ⟨e0, h0, sp1, e1⟩
-        dsimp only [sTok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        obtain ⟨hwf0, hfr0, hrec0⟩ := hHeadP
-        obtain ⟨i0, hi0, run⟩ := bind_lift_ok run
-        obtain ⟨spn, hspn, run⟩ := bind_lift_ok run
-        obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
-        rw [hi0, bind_ok]; erw [hspn, bind_ok]; rw [hi1, bind_ok]
-        obtain ⟨s2, mid2, l1Run, run⟩ := bind_call_ok run
-        obtain ⟨⟨_, pre2⟩, hih2⟩ := ih (3 : Fin 4) ({ start := 0#usize, «end» := i1 }, e0, e1, spn.start)
-          mid1 s2 mid2 l1Run
-        have hsp2 := allFalsePolls_split hsp1.2 ⟨_, pre2⟩ (member_prefix consumed _ _ run)
-        have hih2' := hih2 hleg1 hsp2.1 hwf0
-        cases s2 with
-        | inl p2 =>
-          rcases p2 with ⟨e2, e3⟩
-          dsimp only at hih2' ⊢
-          rw [hih2'.1, bind_ok]
-          have fin := (MBody.evalWith_lift_ok run).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-          exact ⟨rfl, hih2'.2.1, hfr0.trans hih2'.2.2.1, fun st hr => hih2'.2.2.2 st (hrec0 st hr)⟩
-        | inr p2 =>
-          rcases p2 with ⟨r2, e2⟩
-          dsimp only at hih2' ⊢
-          rw [hih2'.1, bind_ok]
-          have fin := (MBody.evalWith_lift_ok run).1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-          exact ⟨rfl, hih2'.2.1, hfr0.trans hih2'.2.2.1, fun st hr => hih2'.2.2.2 st (hrec0 st hr)⟩
-  | «Sort» l =>
-    dsimp only
-    obtain ⟨⟨l1, en1⟩, mid1, eRun, run⟩ := bind_body_ok run
-    obtain ⟨eSrc, hwf1, hfr1, hrec1⟩ := engine_export_level_flat_sim tok₀ hwf hleg eRun
-    rw [eSrc, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨_, pre1⟩ := body_prefix _ _ eRun
-    obtain ⟨⟨i0, t'⟩, _, nRun, run⟩ := bind_body_ok run
-    obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf1)
-      (allReplies_suffix (pre1 ▸ hleg)) nRun
-    erw [nSrc, bind_ok]
+))
+
+set_option hygiene false in
+local macro "quote_neutral_prefix" : tactic => `(tactic| (
+  dsimp only
+  obtain ⟨s, mid1, hstep, run⟩ := MBody.evalWith_bind_ok run
+  have hp1 := member_prefix consumed _ _ hstep
+  have hp2 := member_prefix consumed _ _ run
+  have hsp1 := allFalsePolls_split hfalse hp1 hp2
+  obtain ⟨headPrefix, pre1⟩ := hp1
+  have hleg1 := allReplies_suffix (u := headPrefix) (pre1 ▸ hleg)
+  let sTok : _root_.Sum (nbe.Engine × nbe.Head × nbe.List × U32) (core.result.Result U32 nbe.Fail × nbe.Engine) :=
+    match s with
+    | Sum.inl (e, h', sp', e1) => Sum.inl (withToken tok₀ e, h', sp', e1)
+    | Sum.inr (r, e) => Sum.inr (r, withToken tok₀ e)
+  refine bind_ok_and (a := sTok)
+    (P := Function.const _ (let target := s.elim Prod.fst Prod.snd
+      EvalTransferWF target ∧ EngineStepFrame en target ∧ (∀ st, HasRecMode st en → HasRecMode st target)))
+    ?_ (fun hHeadP => ?_)
+))
+
+set_option hygiene false in
+local macro "quote_neutral_finish" : tactic => `(tactic| (
+  cases s with
+  | inr p =>
+    rcases p with ⟨r0, e0⟩
+    dsimp only [sTok]
     have fin := (MBody.evalWith_lift_ok run).1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    exact ⟨rfl, EvalTransferWF.withTerms hwf1 ht' hu', hfr1.trans ⟨rfl, rfl, hpre'⟩, hrec1⟩
-  | Nat i =>
-    dsimp only
+    exact ⟨rfl, hHeadP⟩
+  | inl p =>
+    rcases p with ⟨e0, h0, sp1, e1⟩
+    dsimp only [sTok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨hwf0, hfr0, hrec0⟩ := hHeadP
+    obtain ⟨i0, hi0, run⟩ := bind_lift_ok run
+    obtain ⟨spn, hspn, run⟩ := bind_lift_ok run
     obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
-    obtain ⟨a, ha, run⟩ := bind_lift_ok run
-    obtain ⟨a1, ha1, run⟩ := bind_lift_ok run
-    erw [hi1, bind_ok, ha, bind_ok, ha1, bind_ok]
-    obtain ⟨⟨i2, t'⟩, _, nRun, run⟩ := bind_body_ok run
-    obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
-    erw [nSrc, bind_ok]
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    exact ⟨rfl, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun _ hr => hr⟩
-  | Str e =>
-    dsimp only
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    exact ⟨rfl, hwf, EngineStepFrame.refl _, fun _ hr => hr⟩
-  | Unused =>
-    dsimp only
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨⟨f, en1⟩, hf, fin⟩ := bind_eq_ok fin
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    erw [Pure.nbe.Engine.fail_str.tok_ok tok₀ en _ (f, en1) hf, bind_ok]
-    exact ⟨rfl, fail_str_frame hwf hf⟩
-  | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ =>
-    dsimp only
-    obtain ⟨⟨r0, en0⟩, mid0, ldRun, run⟩ := bind_body_ok run
-    obtain ⟨_, pre0⟩ := body_prefix _ _ ldRun
-    have hsp0 := allFalsePolls_split hfalse ⟨_, pre0⟩ (member_prefix consumed _ _ run)
-    obtain ⟨ldSrc, hwf0, hfr0, hrec0⟩ := l014_lam_domain_false_poll_gen tok₀ hwf hleg hsp0.1 ldRun
-    rw [ldSrc, bind_ok]
+    rw [hi0, bind_ok]; erw [hspn, bind_ok]; rw [hi1, bind_ok]
+    obtain ⟨s2, mid2, l1Run, run⟩ := bind_call_ok run
+    obtain ⟨⟨consumedPrefix, pre2⟩, hih2⟩ := ih (3 : Fin 4) ({ start := 0#usize, «end» := i1 }, e0, e1, spn.start)
+      mid1 s2 mid2 l1Run
+    have hsp2 := allFalsePolls_split hsp1.2 ⟨consumedPrefix, pre2⟩ (member_prefix consumed _ _ run)
+    have hih2' := hih2 hleg1 hsp2.1 hwf0
+    cases s2 with
+    | inl p2 =>
+      rcases p2 with ⟨e2, e3⟩
+      dsimp only at hih2' ⊢
+      rw [hih2'.1, bind_ok]
+      have fin := (MBody.evalWith_lift_ok run).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨rfl, hih2'.2.1, hfr0.trans hih2'.2.2.1, fun st hr => hih2'.2.2.2 st (hrec0 st hr)⟩
+    | inr p2 =>
+      rcases p2 with ⟨r2, e2⟩
+      dsimp only at hih2' ⊢
+      rw [hih2'.1, bind_ok]
+      have fin := (MBody.evalWith_lift_ok run).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨rfl, hih2'.2.1, hfr0.trans hih2'.2.2.1, fun st hr => hih2'.2.2.2 st (hrec0 st hr)⟩
+))
+
+private theorem quote_neutral_var_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (level : U32) (payload : nbe.V) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Var level payload) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    rw [show (withToken tok₀ en).d = en.d from rfl]
+    by_cases hge : level >= en.d
+    · rw [ite_eq_left hge]
+      replace hstep := (evalWith_dite_pos hge).symm.trans hstep
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      obtain ⟨⟨f, e1⟩, hf, fin⟩ := bind_eq_ok fin
+      cases Result.ok_injective fin
+      have hf' := Pure.nbe.Engine.fail_str.tok_ok tok₀ en _ (f, e1) hf
+      erw [hf', bind_ok]
+      exact ⟨rfl, fail_str_frame hwf hf⟩
+    · rw [ite_eq_right hge]
+      replace hstep := (evalWith_dite_neg hge).symm.trans hstep
+      obtain ⟨i0, hi0, hstep⟩ := bind_lift_ok hstep
+      obtain ⟨i1, hi1, hstep⟩ := bind_lift_ok hstep
+      obtain ⟨⟨e0, t'⟩, checkedCursor, nRun, hstep⟩ := bind_body_ok hstep
+      obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      refine ⟨?_, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun strict hr => show HasRecMode strict _ from hr⟩
+      rw [hi0, bind_ok, hi1, bind_ok]
+      erw [nSrc, bind_ok]
+      rfl
+  · quote_neutral_finish
+
+private theorem quote_neutral_local_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (id : U32) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Local id) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    obtain ⟨i0, hi0, hstep⟩ := bind_lift_ok hstep
+    obtain ⟨li, hli, hstep⟩ := bind_lift_ok hstep
+    have hli' : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.LocalInfo) (withToken tok₀ en).s.locals i0 = Result.ok li := hli
+    obtain ⟨⟨e0, t'⟩, checkedCursor, nRun, hstep⟩ := bind_body_ok hstep
+    obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
+    have fin := (MBody.evalWith_lift_ok hstep).1
+    cases Result.ok_injective fin
+    refine ⟨?_, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun strict hr => show HasRecMode strict _ from hr⟩
+    erw [hi0, bind_ok, hli', bind_ok, nSrc, bind_ok]
+    rfl
+  · quote_neutral_finish
+
+private theorem quote_neutral_proj_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (n i : U32) (s1 : nbe.V) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Proj n i s1) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    obtain ⟨⟨r0, e0⟩, mid2, qRun, hstep⟩ := bind_call_ok hstep
+    obtain ⟨⟨consumedPrefix, pre2⟩, hih2⟩ := ih (0 : Fin 4) (en, s1) q (r0, e0) mid2 qRun
+    have hsp2 := allFalsePolls_split hsp1.1 ⟨consumedPrefix, pre2⟩ (member_prefix consumed _ _ hstep)
+    obtain ⟨qSrc, hwf0, hfr0, hrec0⟩ := hih2 hleg hsp2.1 hwf
+    rw [qSrc, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
     cases r0 with
+    | Err err =>
+      dsimp only
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, hwf0, hfr0, hrec0⟩
+    | Ok val0 =>
+      dsimp only
+      obtain ⟨⟨e1, t'⟩, checkedCursor, nRun, hstep⟩ := bind_body_ok hstep
+      obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf0)
+        (allReplies_suffix (pre2 ▸ hleg)) nRun
+      erw [nSrc, bind_ok]
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
+  · quote_neutral_finish
+
+private theorem quote_neutral_const_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (n : U32) (l : nbe.List) (c1 : nbe.Class) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Const n l c1) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    obtain ⟨v2, hv2, hstep⟩ := bind_lift_ok hstep
+    cases Result.ok_injective (hvw.symm.trans hv2)
+    obtain ⟨s1, hs1, hstep⟩ := bind_lift_ok hstep
+    obtain ⟨lv, hlv, hstep⟩ := bind_lift_ok hstep
+    rw [bind_ok, hs1, bind_ok, hlv, bind_ok]
+    obtain ⟨⟨e0, lv1⟩, mid2, l0Run, hstep⟩ := bind_body_ok hstep
+    obtain ⟨l0Src, hwf0, hfr0, hrec0⟩ := quote_call_once_loop0_flat_sim tok₀ hwf hleg l0Run
+    erw [l0Src, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨levelsPrefix, pre2⟩ := body_prefix _ _ l0Run
+    obtain ⟨⟨e1, t'⟩, checkedCursor, cRun, hstep⟩ := bind_body_ok hstep
+    obtain ⟨cSrc, ht', hu', hpre'⟩ := term_constant_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf0)
+      (allReplies_suffix (u := levelsPrefix) (pre2 ▸ hleg)) cRun
+    erw [cSrc, bind_ok]
+    have fin := (MBody.evalWith_lift_ok hstep).1
+    cases Result.ok_injective fin
+    exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
+  · quote_neutral_finish
+
+private theorem quote_value_sort_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (l : U32) : QuoteValueCase own tok₀ v en (.«Sort» l) := by
+  quote_value_observed
+  dsimp only
+  obtain ⟨⟨l1, en1⟩, mid1, eRun, run⟩ := bind_body_ok run
+  obtain ⟨eSrc, hwf1, hfr1, hrec1⟩ := engine_export_level_flat_sim tok₀ hwf hleg eRun
+  rw [eSrc, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨exportPrefix, pre1⟩ := body_prefix _ _ eRun
+  obtain ⟨⟨i0, t'⟩, checkedCursor, nRun, run⟩ := bind_body_ok run
+  obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf1)
+    (allReplies_suffix (u := exportPrefix) (pre1 ▸ hleg)) nRun
+  erw [nSrc, bind_ok]
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  exact ⟨rfl, EvalTransferWF.withTerms hwf1 ht' hu', hfr1.trans ⟨rfl, rfl, hpre'⟩, hrec1⟩
+
+private theorem quote_value_nat_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (i : U32) : QuoteValueCase own tok₀ v en (.Nat i) := by
+  quote_value_observed
+  dsimp only
+  obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
+  obtain ⟨a, ha, run⟩ := bind_lift_ok run
+  obtain ⟨a1, ha1, run⟩ := bind_lift_ok run
+  erw [hi1, bind_ok, ha, bind_ok, ha1, bind_ok]
+  obtain ⟨⟨i2, t'⟩, checkedCursor, nRun, run⟩ := bind_body_ok run
+  obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf) hleg nRun
+  erw [nSrc, bind_ok]
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  exact ⟨rfl, EvalTransferWF.withTerms hwf ht' hu', ⟨rfl, rfl, hpre'⟩, fun strict hr => show HasRecMode strict _ from hr⟩
+
+private theorem quote_value_str_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (e : U32) : QuoteValueCase own tok₀ v en (.Str e) := by
+  quote_value_observed
+  dsimp only
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  exact ⟨rfl, hwf, EngineStepFrame.refl _, fun strict hr => show HasRecMode strict _ from hr⟩
+
+private theorem quote_value_unused_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) : QuoteValueCase own tok₀ v en (.Unused) := by
+  quote_value_observed
+  dsimp only
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨⟨f, en1⟩, hf, fin⟩ := bind_eq_ok fin
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  erw [Pure.nbe.Engine.fail_str.tok_ok tok₀ en _ (f, en1) hf, bind_ok]
+  exact ⟨rfl, fail_str_frame hwf hf⟩
+
+set_option hygiene false in
+local macro "quote_value_binder_node" : tactic => `(tactic| (
+  obtain ⟨⟨i2, t'⟩, checkedCursor, nRun, run⟩ := bind_body_ok run
+  obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (rest := checkedCursor) (TermsFlatWF.of_evalTransferWF hwf3) hleg2 nRun
+  erw [nSrc, bind_ok]
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  have hwf4 := EvalTransferWF.withTerms hwf3 ht' hu'
+  exact ⟨rfl, ⟨hwf4.1, hwf4.2, hwf4.3, hwf4.4, hwf4.5, hwf4.6, hwf4.7, hwf4.8, hwf4.9, hwf4.10⟩,
+    ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans ⟨rfl, rfl, hpre'⟩,
+    fun st hr => hrec3 st (hrec2 st (hrec1 st (hrec0 st hr)))⟩
+))
+
+set_option hygiene false in
+local macro "quote_value_binder_ok" : tactic => `(tactic| (
+  dsimp only
+  obtain ⟨vw2, hvw2, run⟩ := bind_lift_ok run
+  obtain ⟨vl2, hvl2, run⟩ := bind_lift_ok run
+  obtain ⟨isLam, hisLam, run⟩ := bind_lift_ok run
+  have hvw2' : nbe.Engine.view { withToken tok₀ en3 with d := ddec } = Result.ok vw2 := by
+    rw [show { withToken tok₀ en3 with d := ddec } = withToken tok₀ { en3 with d := ddec } from rfl,
+      engine_view_tok]
+    exact hvw2
+  rw [hvw2', bind_ok, hvl2, bind_ok, hisLam, bind_ok]
+  by_cases hl : isLam = true
+  · rw [ite_eq_left hl]
+    replace run := (evalWith_dite_pos hl).symm.trans run
+    quote_value_binder_node
+  · rw [ite_eq_right hl]
+    replace run := (evalWith_dite_neg hl).symm.trans run
+    quote_value_binder_node
+))
+
+set_option hygiene false in
+local macro "quote_value_binder_err" : tactic => `(tactic| (
+  dsimp only
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨⟨f, en4⟩, hbf, fin⟩ := bind_eq_ok fin
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  have hbf' : nbe.diagnostic.Engine.binder_failure { withToken tok₀ en3 with d := ddec } val0 =
+      Result.ok (f, withToken tok₀ en4) :=
+    Pure.nbe.diagnostic.Engine.binder_failure.tok_ok tok₀ { en3 with d := ddec } val0 (f, en4) hbf
+  rw [hbf', bind_ok]
+  obtain ⟨hwf4, hfr4, hrec4⟩ := binder_failure_frame (en := { en3 with d := ddec })
+    ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8, hwf3.9, hwf3.10⟩ hbf
+  exact ⟨rfl, hwf4, ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans hfr4,
+    fun st hr => hrec4 st (hrec3 st (hrec2 st (hrec1 st (hrec0 st hr))))⟩
+))
+
+set_option hygiene false in
+local macro "quote_value_binder_finish" : tactic => `(tactic| (
+  obtain ⟨⟨xv, en2⟩, hfrsh, run⟩ := bind_lift_ok run
+  obtain ⟨hwf2, hfr2, hrec2⟩ := fresh_frame hwf1 hfrsh
+  have hfrsh' : nbe.Engine.fresh (withToken tok₀ en1) en1.d val0 = Result.ok (xv, withToken tok₀ en2) :=
+    Pure.nbe.Engine.fresh.tok_ok tok₀ en1 en1.d val0 (xv, en2) hfrsh
+  erw [hfrsh', bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨dinc, hdinc, run⟩ := bind_lift_ok run
+  rw [show (withToken tok₀ en2).d = en2.d from rfl, hdinc, bind_ok]
+  obtain ⟨⟨r2, en3⟩, mid2, qbRun, run⟩ := bind_call_ok run
+  obtain ⟨⟨consumedPrefix, pre2⟩, hih2⟩ := ih (2 : Fin 4) ({ en2 with d := dinc }, v, xv) mid1 (r2, en3) mid2 qbRun
+  have hsp2 := allFalsePolls_split hsp1.2 ⟨consumedPrefix, pre2⟩ (member_prefix consumed _ _ run)
+  obtain ⟨qbSrc, hwf3, hfr3, hrec3⟩ := hih2 hleg1 hsp2.1
+    ⟨hwf2.1, hwf2.2, hwf2.3, hwf2.4, hwf2.5, hwf2.6, hwf2.7, hwf2.8, hwf2.9, hwf2.10⟩
+  rw [show { withToken tok₀ en2 with d := dinc } = withToken tok₀ { en2 with d := dinc } from rfl,
+    qbSrc, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
+  obtain ⟨ddec, hddec, run⟩ := bind_lift_ok run
+  rw [show (withToken tok₀ en3).d = en3.d from rfl, hddec, bind_ok]
+  cases r2 with
+  | Err err => quote_value_binder_err
+  | Ok body => quote_value_binder_ok
+))
+
+set_option hygiene false in
+local macro "quote_value_binder_replay" : tactic => `(tactic| (
+  dsimp only
+  obtain ⟨⟨r0, en0⟩, mid0, ldRun, run⟩ := bind_body_ok run
+  obtain ⟨consumedPrefix, pre0⟩ := body_prefix _ _ ldRun
+  have hsp0 := allFalsePolls_split hfalse ⟨consumedPrefix, pre0⟩ (member_prefix consumed _ _ run)
+  obtain ⟨ldSrc, hwf0, hfr0, hrec0⟩ := l014_lam_domain_false_poll_gen tok₀ hwf hleg hsp0.1 ldRun
+  rw [ldSrc, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have hleg0 := allReplies_suffix (pre0 ▸ hleg)
+  cases r0 with
+  | Err err =>
+    dsimp only
+    have fin := (MBody.evalWith_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+    exact ⟨rfl, hwf0, hfr0, hrec0⟩
+  | Ok val0 =>
+    dsimp only
+    obtain ⟨⟨r1, en1⟩, mid1, qRun, run⟩ := bind_call_ok run
+    obtain ⟨⟨consumedPrefix, pre1⟩, hih1⟩ := ih (0 : Fin 4) (en0, val0) mid0 (r1, en1) mid1 qRun
+    have hsp1 := allFalsePolls_split hsp0.2 ⟨consumedPrefix, pre1⟩ (member_prefix consumed _ _ run)
+    obtain ⟨qSrc, hwf1, hfr1, hrec1⟩ := hih1 hleg0 hsp1.1 hwf0
+    rw [qSrc, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
+    cases r1 with
     | Err err =>
       dsimp only
       have fin := (MBody.evalWith_lift_ok run).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-      exact ⟨rfl, hwf0, hfr0, hrec0⟩
-    | Ok val0 =>
+      exact ⟨rfl, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
+    | Ok val1 =>
       dsimp only
-      obtain ⟨⟨r1, en1⟩, mid1, qRun, run⟩ := bind_call_ok run
-      obtain ⟨⟨_, pre1⟩, hih1⟩ := ih (0 : Fin 4) (en0, val0) mid0 (r1, en1) mid1 qRun
-      have hsp1 := allFalsePolls_split hsp0.2 ⟨_, pre1⟩ (member_prefix consumed _ _ run)
-      obtain ⟨qSrc, hwf1, hfr1, hrec1⟩ := hih1 hleg0 hsp1.1 hwf0
-      rw [qSrc, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
-      cases r1 with
-      | Err err =>
-        dsimp only
-        have fin := (MBody.evalWith_lift_ok run).1
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-        exact ⟨rfl, hwf1, hfr0.trans hfr1, fun st hr => hrec1 st (hrec0 st hr)⟩
-      | Ok val1 =>
-        dsimp only
-        obtain ⟨⟨xv, en2⟩, hfrsh, run⟩ := bind_lift_ok run
-        obtain ⟨hwf2, hfr2, hrec2⟩ := fresh_frame hwf1 hfrsh
-        have hfrsh' : nbe.Engine.fresh (withToken tok₀ en1) en1.d val0 = Result.ok (xv, withToken tok₀ en2) :=
-          Pure.nbe.Engine.fresh.tok_ok tok₀ en1 en1.d val0 (xv, en2) hfrsh
-        erw [hfrsh', bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        obtain ⟨dinc, hdinc, run⟩ := bind_lift_ok run
-        rw [show (withToken tok₀ en2).d = en2.d from rfl, hdinc, bind_ok]
-        obtain ⟨⟨r2, en3⟩, mid2, qbRun, run⟩ := bind_call_ok run
-        obtain ⟨⟨_, pre2⟩, hih2⟩ := ih (2 : Fin 4) ({ en2 with d := dinc }, v, xv) mid1 (r2, en3) mid2 qbRun
-        have hsp2 := allFalsePolls_split hsp1.2 ⟨_, pre2⟩ (member_prefix consumed _ _ run)
-        obtain ⟨qbSrc, hwf3, hfr3, hrec3⟩ := hih2 hleg1 hsp2.1
-          ⟨hwf2.1, hwf2.2, hwf2.3, hwf2.4, hwf2.5, hwf2.6, hwf2.7, hwf2.8, hwf2.9, hwf2.10⟩
-        rw [show { withToken tok₀ en2 with d := dinc } = withToken tok₀ { en2 with d := dinc } from rfl,
-          qbSrc, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
-        obtain ⟨ddec, hddec, run⟩ := bind_lift_ok run
-        rw [show (withToken tok₀ en3).d = en3.d from rfl, hddec, bind_ok]
-        cases r2 with
-        | Err err =>
-          dsimp only
-          have fin := (MBody.evalWith_lift_ok run).1
-          obtain ⟨⟨f, en4⟩, hbf, fin⟩ := bind_eq_ok fin
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-          have hbf' : nbe.diagnostic.Engine.binder_failure { withToken tok₀ en3 with d := ddec } val0 =
-              Result.ok (f, withToken tok₀ en4) :=
-            Pure.nbe.diagnostic.Engine.binder_failure.tok_ok tok₀ { en3 with d := ddec } val0 (f, en4) hbf
-          rw [hbf', bind_ok]
-          obtain ⟨hwf4, hfr4, hrec4⟩ := binder_failure_frame (en := { en3 with d := ddec })
-            ⟨hwf3.1, hwf3.2, hwf3.3, hwf3.4, hwf3.5, hwf3.6, hwf3.7, hwf3.8, hwf3.9, hwf3.10⟩ hbf
-          exact ⟨rfl, hwf4, ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans hfr4,
-            fun st hr => hrec4 st (hrec3 st (hrec2 st (hrec1 st (hrec0 st hr))))⟩
-        | Ok body =>
-          dsimp only
-          obtain ⟨vw2, hvw2, run⟩ := bind_lift_ok run
-          obtain ⟨vl2, hvl2, run⟩ := bind_lift_ok run
-          obtain ⟨isLam, hisLam, run⟩ := bind_lift_ok run
-          have hvw2' : nbe.Engine.view { withToken tok₀ en3 with d := ddec } = Result.ok vw2 := by
-            rw [show { withToken tok₀ en3 with d := ddec } = withToken tok₀ { en3 with d := ddec } from rfl,
-              engine_view_tok]
-            exact hvw2
-          rw [hvw2', bind_ok, hvl2, bind_ok, hisLam, bind_ok]
-          by_cases hl : isLam = true
-          · rw [ite_eq_left hl]
-            replace run := (evalWith_dite_pos hl).symm.trans run
-            obtain ⟨⟨i2, t'⟩, _, nRun, run⟩ := bind_body_ok run
-            obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hleg2 nRun
-            erw [nSrc, bind_ok]
-            have fin := (MBody.evalWith_lift_ok run).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-            have hwf4 := EvalTransferWF.withTerms hwf3 ht' hu'
-            exact ⟨rfl, ⟨hwf4.1, hwf4.2, hwf4.3, hwf4.4, hwf4.5, hwf4.6, hwf4.7, hwf4.8, hwf4.9, hwf4.10⟩,
-              ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans ⟨rfl, rfl, hpre'⟩,
-              fun st hr => hrec3 st (hrec2 st (hrec1 st (hrec0 st hr)))⟩
-          · rw [ite_eq_right hl]
-            replace run := (evalWith_dite_neg hl).symm.trans run
-            obtain ⟨⟨i2, t'⟩, _, nRun, run⟩ := bind_body_ok run
-            obtain ⟨nSrc, ht', hu', hpre'⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hleg2 nRun
-            erw [nSrc, bind_ok]
-            have fin := (MBody.evalWith_lift_ok run).1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-            have hwf4 := EvalTransferWF.withTerms hwf3 ht' hu'
-            exact ⟨rfl, ⟨hwf4.1, hwf4.2, hwf4.3, hwf4.4, hwf4.5, hwf4.6, hwf4.7, hwf4.8, hwf4.9, hwf4.10⟩,
-              ((hfr0.trans hfr1).trans (hfr2.trans hfr3)).trans ⟨rfl, rfl, hpre'⟩,
-              fun st hr => hrec3 st (hrec2 st (hrec1 st (hrec0 st hr)))⟩
+      quote_value_binder_finish
+))
+
+private theorem quote_value_lam_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (domain : U32) (scope : nbe.EnvId) (body : U32) :
+    QuoteValueCase own tok₀ v en (.Lam domain scope body) := by
+  quote_value_observed
+  quote_value_binder_replay
+
+private theorem quote_value_pi_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (domain : U32) (scope : nbe.EnvId) (body : U32) :
+    QuoteValueCase own tok₀ v en (.Pi domain scope body) := by
+  quote_value_observed
+  quote_value_binder_replay
+
+private theorem quote_value_lamType_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (domain : nbe.V) (scope : nbe.EnvId) (body : U32) :
+    QuoteValueCase own tok₀ v en (.LamType domain scope body) := by
+  quote_value_observed
+  quote_value_binder_replay
+
+private theorem quote_value_step (own : Option InputId) (tok₀ : limits.CancelToken)
+    (x : Twin.Body.Kernel.nbe.Engine.quote.In (1 : Fin 4)) :
+    MBodySpec (quoteSpec own tok₀) (quoteSpec own tok₀ (1 : Fin 4) x)
+      (Twin.Body.Kernel.nbe.Engine.quote.members (1 : Fin 4) x) := by
+  intro calls ih q out rest run
+  rcases x with ⟨v, en⟩
+  have observed := run
+  change (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
+    (v, en)).evalWith calls _ q = .ok (out, rest) at observed
+  dsimp only [Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member]
+    at observed
+  obtain ⟨vw, hvw, observed⟩ := bind_lift_ok observed
+  obtain ⟨val, hval, -⟩ := bind_lift_ok observed
+  cases val with
+  | Neutral h sp =>
+    cases h with
+    | Var level payload => exact quote_neutral_var_case own tok₀ v en level payload sp vw hvw hval calls ih q out rest run
+    | Local id => exact quote_neutral_local_case own tok₀ v en id sp vw hvw hval calls ih q out rest run
+    | Proj n i s => exact quote_neutral_proj_case own tok₀ v en n i s sp vw hvw hval calls ih q out rest run
+    | Const n l c => exact quote_neutral_const_case own tok₀ v en n l c sp vw hvw hval calls ih q out rest run
+  | Lam domain scope body => exact quote_value_lam_case own tok₀ v en domain scope body vw hvw hval calls ih q out rest run
+  | Pi domain scope body => exact quote_value_pi_case own tok₀ v en domain scope body vw hvw hval calls ih q out rest run
+  | LamType domain scope body =>
+    exact quote_value_lamType_case own tok₀ v en domain scope body vw hvw hval calls ih q out rest run
+  | «Sort» level => exact quote_value_sort_case own tok₀ v en level vw hvw hval calls ih q out rest run
+  | Nat literal => exact quote_value_nat_case own tok₀ v en literal vw hvw hval calls ih q out rest run
+  | Str literal => exact quote_value_str_case own tok₀ v en literal vw hvw hval calls ih q out rest run
+  | Unused => exact quote_value_unused_case own tok₀ v en vw hvw hval calls ih q out rest run
 
 private theorem quote_knot_step (own : Option InputId) (tok₀ : limits.CancelToken) :
     ∀ i x, MBodySpec (quoteSpec own tok₀) (quoteSpec own tok₀ i x)
