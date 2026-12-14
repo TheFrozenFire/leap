@@ -58,23 +58,52 @@ def edges (info : ConstantInfo) : MetaM NameSet := do
   | _ => pure ()
   return out
 
-/-- Imported modules that equal or transitively import any module in `targetMods`. Under the module system, an
-unexposed definition from a module outside this set cannot reference any target symbol, whereas one inside this set has
-an unreadable body that could hide one. -/
+/-- Imported modules that may transitively depend on any module in `targetMods`, accounting for private imports not
+loaded into the current environment. By import acyclicity, a module is exempt only when every target module
+transitively imports it through loaded edges (so it is a strict ancestor of every target and cannot import any target).
+Every other module is marked if it is a target, has an import not loaded in `env`, or imports a marked module. -/
 def modulesSeeingTargets (env : Environment) (targetMods : Std.HashSet Nat) : Array Bool := Id.run do
   let mdata := env.header.moduleData
   let n := mdata.size
+  if targetMods.isEmpty then
+    return Array.replicate n false
+  let strictAncestors (root : Nat) : Array Bool := Id.run do
+    let mut visited := Array.replicate n false
+    let mut stack : Array Nat := #[]
+    if root < n then
+      for imp in mdata[root]!.imports do
+        if let some j := env.getModuleIdx? imp.module then
+          let jn := j.toNat
+          if jn < n && !visited[jn]! then
+            visited := visited.set! jn true
+            stack := stack.push jn
+    while !stack.isEmpty do
+      let u := stack.back!
+      stack := stack.pop
+      for imp in mdata[u]!.imports do
+        if let some j := env.getModuleIdx? imp.module then
+          let jn := j.toNat
+          if jn < n && !visited[jn]! then
+            visited := visited.set! jn true
+            stack := stack.push jn
+    return visited
+  let mut exempt := Array.replicate n true
+  for t in targetMods do
+    let anc := strictAncestors t
+    for i in [:n] do
+      if exempt[i]! && !anc[i]! then
+        exempt := exempt.set! i false
   let mut canSee := Array.replicate n false
   let mut changed := true
   while changed do
     changed := false
     for i in [:n] do
-      if !canSee[i]! then
+      if !canSee[i]! && !exempt[i]! then
         let hit := targetMods.contains i ||
           mdata[i]!.imports.any fun imp =>
             match env.getModuleIdx? imp.module with
-            | some j => j.toNat < n && canSee[j.toNat]!
-            | none => false
+            | some j => if j.toNat < n then canSee[j.toNat]! else true
+            | none => true
         if hit then
           canSee := canSee.set! i true
           changed := true
@@ -106,16 +135,46 @@ def sealedBy (env : Environment) (d : DefinitionVal) : Option Name := do
   | some (.opaqueInfo _) | some (.axiomInfo _) => return c
   | _ => none
 
-/-- Whether `n` is a deliberate sealed stand-in carrier `x.sealed`, verified structurally from `x`'s definition
-(`sealedBy env x == some n`) with an accompanying `x.source` definition (which `edges` already follows via `n`'s
-subtype type). -/
-def isSealedCarrier (env : Environment) (n : Name) : Bool :=
-  match n with
-  | .str base "sealed" =>
-    match env.find? base with
-    | some (.defnInfo d) => sealedBy env d == some n && env.contains (base ++ `source)
-    | _ => false
-  | _ => false
+/-- If `n` is a genuine sealed stand-in carrier `x.sealed`, return its paired `x.source`.
+Verifies: `n`, `x`, and `x.source` share one defining module; `sealedBy env x == some n` with matching universe
+parameters and binder count; and `n`'s type is `{ r : α // r = @x.source.{us} x₀ … x_{k-1} }` applied to the exact
+same binders. -/
+def sealedCarrierSource? (env : Environment) (n : Name) : Option Name := do
+  let .str base "sealed" := n | none
+  let src := base ++ `source
+  let some modN := env.getModuleIdxFor? n | none
+  guard (env.getModuleIdxFor? base == some modN && env.getModuleIdxFor? src == some modN)
+  let some (.defnInfo d) := env.find? base | none
+  guard (sealedBy env d == some n)
+  let some info := env.find? n | none
+  guard (info.levelParams == d.levelParams)
+  let some srcInfo := env.find? src | none
+  guard (srcInfo.levelParams == d.levelParams)
+  let lamArity := Id.run do
+    let mut b := d.value
+    let mut m := 0
+    while b.isLambda do
+      b := b.bindingBody!
+      m := m + 1
+    return m
+  let (k, retTy) := Id.run do
+    let mut e := info.type.consumeMData
+    let mut k := 0
+    while e.isForall do
+      e := e.bindingBody!.consumeMData
+      k := k + 1
+    return (k, e)
+  guard (k == lamArity)
+  guard (retTy.isAppOfArity ``Subtype 2)
+  let pred := retTy.appArg!.consumeMData
+  let .lam _ _ eqBody _ := pred | none
+  let some (_, lhs, rhs) := eqBody.consumeMData.eq? | none
+  guard (lhs.consumeMData == .bvar 0)
+  let us := info.levelParams.map Level.param
+  let bvars := (Array.range k).map fun i => Expr.bvar (k - i)
+  let expectedRhs := mkAppN (.const src us) bvars
+  guard (rhs.consumeMData == expectedRhs)
+  return src
 
 /-- The path from `root` to the first refused constant its closure under `edges` reaches. Constants whose closure is
 known to reach no refused symbol are not followed again, and a closure that reaches none joins them. Throws if the walk
@@ -149,10 +208,12 @@ def reachesRefused (edges : ConstantInfo → MetaM NameSet) (refused : Name → 
           let modNm := env.allImportedModuleNames[idx.toNat]!
           if Lean.wasOriginallyDefn env n then
             throwError "cannot audit unexposed definition {n} (from module {modNm}) reachable from {root}: {tracePath n parent}"
-          -- Pure model opaques in `KernelModel.Collections` (reviewed in `m1-closure.stamp`) that witness
-          -- unspecified `HashMap`/`HashSet` iteration order via `List.Perm` without mentioning any host site.
-          let allowedModelOpaque := n == `KernelModel.mapOrderVal || n == `KernelModel.setOrderVal
-          if Lean.getOriginalConstKind? env n == some .opaque && !isSealedCarrier env n && !allowedModelOpaque then
+          -- Pure model opaques in `KernelModel.Collections` that witness unspecified `HashMap`/`HashSet`
+          -- iteration order via `List.Perm` without mentioning any host site.
+          let allowedModelOpaque :=
+            modNm == `KernelModel.Collections &&
+              (n == `KernelModel.mapOrderVal || n == `KernelModel.setOrderVal)
+          if Lean.getOriginalConstKind? env n == some .opaque && (sealedCarrierSource? env n).isNone && !allowedModelOpaque then
             throwError "cannot audit hidden opaque {n} (from module {modNm}) reachable from {root}: {tracePath n parent}"
     for m in ← edges info do
       unless seen.contains m do
@@ -325,6 +386,9 @@ def valueEdges (info : ConstantInfo) : MetaM NameSet := do
   match info with
   | .defnInfo d => exprConsts d.value
   | .opaqueInfo o => exprConsts o.value
+  | .axiomInfo _ =>
+    if let some src := sealedCarrierSource? env info.name then return ({} : NameSet).insert src
+    else return {}
   | .recInfo r => r.rules.foldlM (fun out rule => do return out.append (← exprConsts rule.rhs)) {}
   | _ => return {}
 
