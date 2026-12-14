@@ -107,45 +107,6 @@ private theorem HintBasesFlatOK.of_eq {th th' : scope_backend.TermHints}
     (hb : HintBasesFlatOK th) : HintBasesFlatOK th' :=
   ⟨fun fm hf => hb.heads fm (h1 ▸ hf), fun fm hf => hb.previous fm (h2 ▸ hf)⟩
 
-private theorem record_free_bound_hints_eq {s out : scope_backend.Storage} {index free : U32}
-    (call : s.record_free_bound index free = Result.ok out) : out.hints = s.hints := by
-  unfold scope_backend.Storage.record_free_bound at call
-  wind_using call []
-  all_goals
-    first
-    | (cases Result.ok_injective call; rfl)
-    | (unfold scope_backend.Storage.record_free_bound_grow at call
-       unwind call
-       all_goals (cases Result.ok_injective call; rfl))
-
--- Unwinding all inline push paths.
-private theorem push_binary_inline_hints_eq {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
-    (call : s.push_binary_inline kind binder a b = Result.ok out) :
-    out.2.hints = s.hints ∧ (out.1 = none → out.2 = s) := by
-  obtain ⟨value, out⟩ := out
-  dsimp only
-  unfold scope_backend.Storage.push_binary_inline at call
-  wind_using call [record_free_bound_hints_eq]
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    first
-    | exact ⟨rfl, fun _ => rfl⟩
-    | exact ⟨by assumption, fun h => by cases h⟩
-    | exact ⟨rfl, fun h => by cases h⟩
-
-private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by
-  rw [source, bind_ok]
-
-private theorem bind_nested3_ok {A B C D : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} {third : C → Result D}
-    (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
-      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
-  rw [source, bind_ok]
-
 private theorem bind_ok_and {A B : Type} {P : Prop} {m : Result A} {k : A → Result B}
     {a : A} {b : B} (hm : m = Result.ok a) (hk : k a = Result.ok b ∧ P) :
     Aeneas.Std.bind m k = Result.ok b ∧ P :=
@@ -907,7 +868,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
     obtain ⟨_, pre⟩ := body_prefix _ _ read
     replace legal := allReplies_suffix (pre ▸ legal)
     obtain ⟨matched, cmp, work⟩ := bind_lift_ok work
-    rw [bind_nested_ok cmp]
+    rw [bind_bind_ok_of cmp]
     cases matched with
     | inr p =>
       have hp : p.2 = s := by
@@ -987,7 +948,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
         have source := scope_backend.Storage.push_binary_inline_src
           wf.packed wf.wide_masks wf.free_bounds legal pushed
         rw [source, bind_ok]
-        obtain ⟨keepHint, same⟩ := push_binary_inline_hints_eq source
+        have keepHint := (Layered.Terms.push_binary_inline_hints source).1
         obtain ⟨_, pre⟩ := body_prefix _ _ pushed
         replace legal := allReplies_suffix (pre ▸ legal)
         obtain ⟨stage, afterChoice, choose, work⟩ := MBody.evalWith_bind_ok work
@@ -1011,7 +972,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
               refine ⟨source, (fun _ _ h => ?_), (fun _ _ h => by cases h), legal⟩
               cases h; exact keepHint.symm ▸ bases
           | none =>
-            have sameStorage : sc = s := same rfl
+            have sameStorage : sc = s := Layered.Terms.push_binary_inline_none source
             subst sc
             dsimp only at choose
             obtain ⟨_, nodeRun, choose⟩ := bind_lift_ok choose
@@ -1031,7 +992,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
               · intro o0 storage' h; first | (cases h; exact slowHints) | cases h
         obtain ⟨sourceChoice, goodInl, goodInr, legal⟩ := advance
         simp only [Aeneas.Std.uncurry_apply_pair]
-        erw [bind_nested_ok sourceChoice]
+        erw [bind_bind_ok_of sourceChoice]
         obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
         cases stage with
         | inr out' =>
@@ -1039,7 +1000,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
           have hst := goodInr o0 storage rfl
           dsimp only at commit ⊢
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          rw [bind_nested_ok commitEq]
+          rw [bind_bind_ok_of commitEq]
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -1056,9 +1017,9 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
           have hfl := termHints_insert_flat_eq sourceIns
           have hth' : HintBasesFlatOK th' := valid.of_eq hfl.1 hfl.2
           simp only [Aeneas.Std.uncurry_apply_pair]
-          rw [bind_nested3_ok sourceIns]
+          rw [bind_bind_bind_ok_of sourceIns]
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          rw [bind_nested_ok commitEq]
+          rw [bind_bind_ok_of commitEq]
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
