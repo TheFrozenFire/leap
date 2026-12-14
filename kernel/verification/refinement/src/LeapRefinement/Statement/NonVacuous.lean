@@ -4775,32 +4775,32 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
             (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
           (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)) ⟨s1, s2⟩ := fun _ _ => rfl
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
         core.iter.traits.iterator.IteratorSliceIter, hnext_lt a1.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
         core.iter.traits.iterator.IteratorSliceIter, hnext_lt a1.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
         core.iter.traits.iterator.IteratorSliceIter, hnext_end a1.to_slice 2 (by omega),
         hnext_lt a2.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
         core.iter.traits.iterator.IteratorSliceIter, hnext_lt a2.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
         core.iter.traits.iterator.IteratorSliceIter, hnext_end a2.to_slice 2 (by omega),
         hnext_lt a3.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     rw [hstep_sum _ _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         hnext_lt a3.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
     exact ⟨_, hdone_sum _ _ _ _ (by
-      rw [hc_next]; simp only [StdModel.chainNext, 
+      rw [hc_next]; simp only [StdModel.chainNext,
         hnext_end a3.to_slice 2 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))⟩
   have h1 : ∃ p, verified_interner.Interner.entry_counts level_ast.Univ.Insts.CoreHashHash
       level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash s.u.map = Result.ok p := by
@@ -7439,7 +7439,7 @@ theorem quietEval_importer_level_1 {p : Nat} {tls : ThreadLocal p}
     unfold pairHashMap putHashMap
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
-    simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, 
+    simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put,
       KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
       core.cmp.EqU32, bind_ok]
   let retT : alloc.vec.Vec (U32 × Bool) :=
@@ -7705,7 +7705,7 @@ theorem quietEval_importer_expr_1 {p : Nat} {tls : ThreadLocal p}
     unfold pairHashMap putHashMap
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
-    simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, 
+    simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put,
       KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
       core.cmp.EqU32, bind_ok]
   let retT : alloc.vec.Vec (U32 × Bool) :=
@@ -9552,7 +9552,7 @@ private theorem arena_fork_leased_ok {T : Type} (a : verified_arena.Arena T)
   have hlt : 0#usize < core.num.Usize.MAX := by scalar_tac
   have hadd : Usize.wrapping_add 0#usize 1#usize = 1#usize :=
     usize_wrapping_add_eq (a := 0#usize) (b := 1#usize) (c := 1#usize) (by scalar_tac)
-  simp only [vec_is_empty_of_nil a.tail ht, hpriv, hl, hlt, massert, 
+  simp only [vec_is_empty_of_nil a.tail ht, hpriv, hl, hlt, massert,
     Bool.false_eq_true, not_false_eq_true, ↓reduceIte,
     alloc.sync.Arc.clone, lift, hadd, bind_ok]
 
