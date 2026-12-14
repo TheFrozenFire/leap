@@ -269,7 +269,9 @@ def checkExplicitUnfoldEqn (env : Environment) (f : Name) (entry : ExplicitGroup
   match eqInfo with
   | .thmInfo _ => pure ()
   | .axiomInfo ai =>
-    if (env.getModuleIdxFor? eqNm).isNone || ai.isUnsafe then
+    if (env.getModuleIdxFor? eqNm).isNone || ai.isUnsafe || !Lean.wasOriginallyTheorem env eqNm then
+      throwError "missing unfolding theorem {eqNm} for {f}"
+    if (← Lean.collectAxioms eqNm).contains eqNm then
       throwError "missing unfolding theorem {eqNm} for {f}"
   | _ => throwError "missing unfolding theorem {eqNm} for {f}"
   unless eqInfo.levelParams.isEmpty do throwError "unexpected universe parameters on {eqNm}"
