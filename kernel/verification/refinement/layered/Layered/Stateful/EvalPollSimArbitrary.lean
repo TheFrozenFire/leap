@@ -8,7 +8,6 @@ import Layered.Stateful.EvalPollSimArbSlice3
 true-poll refusals (step 4(b)) and the physical runs of M4's arbitrary-mode checks. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer

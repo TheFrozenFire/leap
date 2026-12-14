@@ -3,7 +3,6 @@ import Layered.Stateful.EvalPollSimArbitrary
 import Layered.Stateful.EvalPollSimCancel
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

@@ -1,7 +1,6 @@
 import Layered.Stateful.EvalPollSimRecL014
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 derive_l014_teuc Engine.is_prop_type
 derive_l014_teuc Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once

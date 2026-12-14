@@ -9,7 +9,6 @@ import LeapRefinement.Host.Twin.Reads.L020_0
 import LeapRefinement.Host.ReadsCores
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

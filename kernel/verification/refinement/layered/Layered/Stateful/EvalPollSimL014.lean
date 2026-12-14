@@ -11,7 +11,6 @@ provides `derive_l014_step` to prove each member's `MBodySpec` obligation automa
 
 set_option autoImplicit false
 set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host.Twin.Body.Kernel.nbe

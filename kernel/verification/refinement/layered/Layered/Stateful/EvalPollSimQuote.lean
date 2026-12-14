@@ -16,7 +16,6 @@ import LeapRefinement.Host.Twin.Bodies.L021_1
 `nbe.Engine.*` verdict wrappers (`L021_1`). -/
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

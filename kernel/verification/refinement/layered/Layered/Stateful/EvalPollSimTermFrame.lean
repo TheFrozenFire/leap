@@ -2,7 +2,6 @@ import Layered.Stateful.CheckerTermFrameLeaves
 import Layered.Stateful.EvalPollSimChecker
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

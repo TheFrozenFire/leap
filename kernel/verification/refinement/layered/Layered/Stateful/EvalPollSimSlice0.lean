@@ -2,7 +2,6 @@ import Layered.Stateful.EvalPollSimSolver
 
 set_option autoImplicit false
 set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim.L014
 
