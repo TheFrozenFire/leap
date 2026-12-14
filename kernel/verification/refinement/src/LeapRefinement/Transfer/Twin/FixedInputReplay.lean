@@ -85,10 +85,6 @@ derive_transfer_source Leap.Host.Transfer.check.Checker.consecutive_loop_src
   from Leap.Host.Twin.Body.Kernel.check.Checker.consecutive_loop
   with "2.0.0.0" "2.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.FixedInputReplay.unpack_levels_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed
-  with "0.1.0" "0.2.0"
-
 derive_transfer_source Leap.Host.Transfer.FixedInputReplay.unpack_packed_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed
   with "0.1.0" "0.2.0" "0.4.0" "0.5.0"
@@ -128,14 +124,6 @@ derive_transfer_source Leap.Host.Transfer.inductive.signature_binder_origins_src
 derive_transfer_source Leap.Host.Transfer.FixedInputReplay.try_get_packed_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.try_get.i339822582.LeapRefinement.Host.Twin.Bodies.L000_9
   with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.FixedInputReplay.free_bound_lookup_base_loop_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base_loop
-  with "0.6.0"
-
-derive_transfer_source Leap.Host.Transfer.FixedInputReplay.free_bound_lookup_base_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base
-  with "0.6.0"
 
 derive_transfer_source Leap.Host.Transfer.FixedInputReplay.free_bound_lookup_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup

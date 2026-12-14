@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Transfer.ReplyAgreement
 public import LeapRefinement.Transfer.Twin.StorageNodeReplay
-import LeapRefinement.Transfer.Twin.FixedInputReplay
+public import LeapRefinement.Transfer.Twin.FixedInputReplay
 public import LeapRefinement.Transfer.Twin.VerifiedUniverse
 meta import LeapRefinement.Transfer.Derive
 
@@ -94,10 +94,6 @@ derive_transfer_source Leap.Host.Transfer.parse.views.Input.register_installed.c
   from Leap.Host.Twin.Body.Kernel.parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   with "0"
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.PackedNode.decode_view.i2288779563_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563.LeapRefinement.Host.Twin.Bodies.L001_7
-  with "1.1.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound
   with "0.0.0" "0.3.0"
@@ -109,10 +105,6 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.flush_free_tail_
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.free_bounds_prefix_below_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below
   with "0.6.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut_src
-  from Leap.Host.Twin.Body.Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
-  with "0.0.1.0.0"
 
 derive_transfer_source Leap.Host.Transfer.nbe.Engine.infer_compound_loop1_loop0_src
   from Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0
@@ -174,10 +166,6 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.PackedNode.decode_view.i
   from Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i1621744803.LeapRefinement.Host.Twin.Bodies.L003_7
   with "1.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.free_from_packed_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_from_packed
-  with "0.6.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args.i3113222001_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i3113222001.LeapRefinement.Host.Twin.Bodies.L008_0
   with "0.0.0" "0.2.0"
@@ -201,14 +189,6 @@ derive_transfer_source Leap.Host.Transfer.declaration.Input.declare.closure_1.In
   from Leap.Host.Twin.Body.Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop
   with "1.1.1.0" "1.31.4"
 
-derive_transfer_source Leap.Host.Transfer.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once_src
-  from Leap.Host.Twin.Body.Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once
-  with "0.0.0"
-
-derive_transfer_source Leap.Host.Transfer.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once_src
-  from Leap.Host.Twin.Body.Kernel.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once
-  with "0.0.0"
-
 theorem Leap.Host.Transfer.universe.Terms.level_le_src {self : Kernel.term.Terms} {a b : Aeneas.Std.U32}
     {own : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
     {r : Bool}
@@ -220,14 +200,6 @@ theorem Leap.Host.Transfer.universe.Terms.level_le_src {self : Kernel.term.Terms
   rw [Leap.Host.Twin.Body.Kernel.universe.Terms.level_le.eq_body] at run
   exact Leap.Host.Transfer.term.Universes.level_le_src hw legal run
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure
-  with "0.2.0" "2.0.0"
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1
-  with "0.2.0" "2.0.0"
-
 theorem Leap.Host.Transfer.nbe.Engine.is_level_zero_src {self : Kernel.nbe.Engine} {l : Aeneas.Std.U32}
     {own : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
     {r : Bool × Kernel.nbe.Engine}
@@ -238,10 +210,6 @@ theorem Leap.Host.Transfer.nbe.Engine.is_level_zero_src {self : Kernel.nbe.Engin
     Kernel.nbe.Engine.is_level_zero self l = Aeneas.Std.Result.ok r := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.is_level_zero.eq_body] at run
   exact Leap.Host.Transfer.nbe.Engine.level_eq_flat_src hw legal run
-
-derive_transfer_source Leap.Host.Transfer.check.Checker.free_src
-  from Leap.Host.Twin.Body.Kernel.check.Checker.free
-  with "0.0.0.0.0.0" "0.0.0.0.1.0"
 
 derive_transfer_source Leap.Host.Transfer.projection_extra_pair_index_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3110139888.LeapRefinement.Host.Twin.Bodies.L000_8
@@ -295,10 +263,6 @@ derive_transfer_source Leap.Host.Transfer.nbe.View.view_node_flat_src
   from Leap.Host.Twin.Body.Kernel.nbe.View.view_node
   with "0.0.0.0.0" "0.0.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.free_slow_flat_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow
-  with "0.6.0"
-
 derive_transfer_source Leap.Host.Transfer.declaration.Input.valid_expr_flat_src
   from Leap.Host.Twin.Body.Kernel.declaration.Input.valid_expr
   with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.3.0" "0.0.0.6.0"
@@ -322,10 +286,6 @@ derive_transfer_source Leap.Host.Transfer.inductive.Nested.source_error_loop0_sr
 derive_transfer_source Leap.Host.Transfer.inductive.Nested.source_error_loop1_src
   from Leap.Host.Twin.Body.Kernel.inductive.Nested.source_error_loop1
   with "3.0.0.0.0" "3.0.0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.constructor_field_origins_loop0_src
-  from Leap.Host.Twin.Body.Kernel.inductive.constructor_field_origins_loop0
-  with "0.0.0.0" "0.0.1.0"
 
 derive_transfer_source Leap.Host.Transfer.inductive.dependencies.DependencyWalk.expressions_src
   from Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.expressions
@@ -371,32 +331,12 @@ derive_transfer_source Leap.Host.Transfer.inductive.signature_binder_origins.clo
   from Leap.Host.Twin.Body.Kernel.inductive.signature_binder_origins.closure.Insts.CoreOpsFunctionFnOnceTupleU32NodeView.call_once
   with "0.0.0.0" "0.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.inductive.signature_binder_origins_loop_src
-  from Leap.Host.Twin.Body.Kernel.inductive.signature_binder_origins_loop
-  with "1.0.0.0" "1.0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_peel_domains_src
-  from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_peel_domains
-  with "0.0.0.0" "0.0.1.0"
-
 derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_peel_domains_loop0_src
   from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_peel_domains_loop0
   with "2.0.0.0" "2.0.1.0"
 
 derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_peel_domains_loop1_src
   from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_peel_domains_loop1
-  with "2.0.0.0" "2.0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_scan_field_loop0_src
-  from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_scan_field_loop0
-  with "0.0.0.0" "0.0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_scan_field_loop1_src
-  from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_scan_field_loop1
-  with "0.0.0.0" "0.0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_scan_field_loop2_src
-  from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_scan_field_loop2
   with "2.0.0.0" "2.0.1.0"
 
 derive_transfer_source Leap.Host.Transfer.native.Closure.of_loop0_loop0_src

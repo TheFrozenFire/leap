@@ -107,7 +107,7 @@ private theorem projectLeaveReturns_getElem {p : Nat} (log : List (Label session
           simp [projectLeaveReturns]
       · have hnil : projectLeaveReturns [x] = [] := by
           obtain ⟨act, obs⟩ := x
-          cases obs <;> simp [isLeave, projectLeaveReturns] at hlv ⊢
+          cases obs <;> first | exact absurd rfl hlv | rfl
         rw [hplr, hnil, List.append_nil] at hk
         exact absurd hk hkl
 

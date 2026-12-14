@@ -26,6 +26,13 @@ private initialize agreementRules : SimplePersistentEnvExtension (Name × Name) 
       modules.foldl (fun rules entries => entries.foldl addAgreementRule rules) {}
   }
 
+private initialize manualAgreements : SimplePersistentEnvExtension Name NameSet ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun s n => s.insert n
+    addImportedFn := fun modules =>
+      modules.foldl (fun s entries => entries.foldl (fun acc n => acc.insert n) s) {}
+  }
+
 private def attempt (action : TacticM Unit) : TacticM Bool := do
   let before ← saveState
   try
@@ -556,6 +563,8 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
             addDecl (.thmDecl (TheoremVal.mk ⟨output, [], type⟩ value [output]))
             let axioms ← collectAxioms output
             if axioms.contains `sorryAx then throwError "generated equation depends on sorryAx"
+            if (manualAgreements.getState (← getEnv)).contains bodyName then
+              throwError "manual agreement already registered for {bodyName}"
             modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
 
 
@@ -570,35 +579,55 @@ private def solveAgreementGoal (fuel : Nat) : TacticM Unit := withMainContext do
 /-- Prove a `PureReplyAgreement` or `PrefixAgreement` goal using the transfer agreement solver,
 reusing local `FlatBaseOK` / guarded flat-backing facts, registered callee agreements, and an
 optional local `oracle` hypothesis matching `solveMutual`. -/
-elab "transfer_agreement" : tactic => solveAgreementGoal 180
+elab "transfer_agreement" : tactic => Tactic.focus (solveAgreementGoal 180)
+
+private def validAgreementTarget (bodyName : Name) (target : Expr) : Bool :=
+  if !target.isAppOf ``PrefixAgreement then false
+  else
+    let args := target.getAppArgs
+    match args[2]?, args[3]?, args[4]? with
+    | some callArg, some legalArg, some coreArg =>
+      let legalArg := legalArg.consumeMData.headBeta
+      let core := coreArg.consumeMData.headBeta
+      if !callArg.consumeMData.isConstOf ``pureSourceCall then false
+      else if !legalArg.isAppOf ``LegalReply then false
+      else if legalArg.getAppArgs[0]?.map (·.consumeMData.isConstOf ``pureClosures) != some true then false
+      else if !core.isAppOf ``Body.eval then false
+      else
+        match core.getAppArgs[2]?, core.getAppArgs[3]? with
+        | some codeArg, some entryArg =>
+          let code := codeArg.consumeMData.headBeta
+          let entry := entryArg.consumeMData.headBeta
+          code.getAppFn.constName? == some bodyName &&
+            entry.isAppOf ``Body.entry &&
+            entry.appArg!.consumeMData.headBeta == code
+        | _, _ => false
+    | _, _, _ => false
+
+private def registerAgreement (agreementName bodyName : Name) : MetaM Unit := do
+  unless (`Leap.Host.Twin.Body).isPrefixOf bodyName do
+    throwError "expected a generated Twin body under Leap.Host.Twin.Body, got {bodyName}"
+  let .thmInfo info ← getConstInfo agreementName
+    | throwError "expected a theorem declaration, got {agreementName}"
+  forallTelescope info.type fun _ target => do
+    let target ← whnfR target.consumeMData.headBeta
+    unless validAgreementTarget bodyName target do
+      throwError "expected PureReplyAgreement for Body.eval ({bodyName} ...) at Body.entry, got {target}"
+  let axioms ← collectAxioms agreementName
+  if axioms.contains `sorryAx then
+    throwError "registered agreement depends on sorryAx"
+  if (agreementRules.getState (← getEnv)).contains bodyName then
+    throwError "agreement already registered for {bodyName}"
+  modifyEnv fun env =>
+    manualAgreements.addEntry (agreementRules.addEntry env (bodyName, agreementName)) bodyName
 
 /-- Register a proved `PureReplyAgreement` / `PrefixAgreement` theorem for a generated Twin body
-so downstream `derive_transfer_source` and `transfer_agreement` proofs reuse it via `reuseAgreement`. -/
+so downstream `derive_transfer_source` and `transfer_agreement` proofs reuse it via `reuseAgreement`.
+Rejects axioms, non-Twin bodies, non-entry cores, `sorryAx`, and duplicate body registrations. -/
 elab "register_transfer_agreement " agreement:ident " for " body:ident : command => do
   let agreementName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload agreement)
   let bodyName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload body)
-  Elab.Command.liftTermElabM do
-    let info ← getConstInfo agreementName
-    forallTelescopeReducing info.type fun _ target => do
-      let target ← whnfR target.consumeMData.headBeta
-      unless target.isAppOf ``PrefixAgreement do
-        throwError "expected a PrefixAgreement theorem, got {target}"
-      let args := target.getAppArgs
-      unless args[2]?.map (·.consumeMData.getAppFn.constName?) == some (some ``pureSourceCall) do
-        throwError "expected pureSourceCall PrefixAgreement, got {target}"
-      let some legalArg := args[3]?.map (·.consumeMData.headBeta)
-        | throwError "expected LegalReply pureClosures PrefixAgreement, got {target}"
-      unless legalArg.isAppOf ``LegalReply &&
-          legalArg.getAppArgs[0]?.map (·.consumeMData.getAppFn.constName?) == some (some ``pureClosures) do
-        throwError "expected LegalReply pureClosures PrefixAgreement, got {target}"
-      let core := args.back!.consumeMData.headBeta
-      let some code := core.getAppArgs[2]? | throwError "expected Body.eval core, got {core}"
-      unless core.isAppOf ``Body.eval && code.consumeMData.headBeta.getAppFn.constName? == some bodyName do
-        throwError "agreement core {core} does not target {bodyName}"
-    let axioms ← collectAxioms agreementName
-    if axioms.contains `sorryAx then
-      throwError "registered agreement depends on sorryAx"
-    modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
+  Elab.Command.liftTermElabM (registerAgreement agreementName bodyName)
 
 /-- Derive a source equation from the generated recovery and checked page-reply agreement.
 Each field path starts with the zero-based source argument number and selects a base or a map.

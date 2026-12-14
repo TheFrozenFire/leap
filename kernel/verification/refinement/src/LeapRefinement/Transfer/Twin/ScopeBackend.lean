@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.VerifiedInterner
-import LeapRefinement.Transfer.ReplyAgreement
+import LeapRefinement.Transfer.Twin.StorageNodeReplay
 meta import LeapRefinement.Transfer.Derive
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
@@ -1575,22 +1575,9 @@ theorem scope_backend.Storage.find_hinted_loop0_loop0_src
     replace step := (evalWith_dite_neg sameHash).symm.trans step
     exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
 
--- A packed node read consumes replies from the input packed arena.
-derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.packed_read_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
 derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.mask_read_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719.LeapRefinement.Host.Twin.Bodies.L000_9
   with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.free_base_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base
-  with "0.6.0"
-
-derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.free_slow_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow
-  with "0.6.0"
 
 -- Follow the generated inline body and apply the agreement of each arena read.
 open Lean Meta Elab Tactic in
@@ -1611,9 +1598,9 @@ local elab "inline_agreement" : tactic => do
       if head == ``Body.lift then
         evalTactic (← `(tactic| exact PrefixAgreement.lift))
       else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow then
-        evalTactic (← `(tactic| exact ScopeBackendInline.free_slow_src.agreement freeWF.base))
+        evalTactic (← `(tactic| exact scope_backend.Storage.free_slow_flat_src.agreement freeWF.base))
       else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094).isPrefixOf head then
-        evalTactic (← `(tactic| exact ScopeBackendInline.packed_read_src.agreement packedWF.base))
+        evalTactic (← `(tactic| exact verified_arena.Arena.index_packed_L000_9_encode_src.agreement packedWF.base))
       else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719).isPrefixOf head then
         evalTactic (← `(tactic| exact ScopeBackendInline.mask_read_src.agreement maskWF.base))
       else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_binary_inline then

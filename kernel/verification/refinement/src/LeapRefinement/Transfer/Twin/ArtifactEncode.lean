@@ -46,10 +46,7 @@ derive_transfer_source Leap.Host.Transfer.env.Environment.get_encode_src
   from Leap.Host.Twin.Body.Kernel.env.Environment.get
   with "0.0" "0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.const_universe_args_from_packed_encode_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed
-  with "0.1.0" "0.2.0"
-
+-- Unpacks leaf nodes from the term store when computing deduplication keys.
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_packed_encode_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed
   with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
