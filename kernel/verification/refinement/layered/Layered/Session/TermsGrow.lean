@@ -254,7 +254,6 @@ theorem checker_bind_growth {ck ck' : check.Checker} {vars : Slice U32} {body r 
     exact hp
 /-! ### `builtins::validate` -/
 
-set_option maxHeartbeats 3000000 in
 -- Unwinding `expected_type` takes more than the default budget: it has a branch per reserved name.
 /-- `builtins.expected_type` grows the checker's term arenas on every return. -/
 theorem expected_type_growth {ck ck' : check.Checker} {nm : Str} {u : U32}
@@ -286,7 +285,6 @@ theorem check_signature_growth {ck ck' : check.Checker} {nm : Str} {u ty : U32}
     · iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; exact hk
 
-set_option maxHeartbeats 3000000 in
 -- Unwinding `validate` takes more than the default budget: it has a branch per reserved shape.
 /-- `builtins.validate` grows the term arenas on every verdict. -/
 theorem validate_growth {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}

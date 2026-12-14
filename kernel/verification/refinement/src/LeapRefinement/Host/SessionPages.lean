@@ -30,7 +30,6 @@ theorem OnceLockState.alloc_page_super {p : Nat} (s : OnceLockState p) (k : Page
   unfold OnceLockState.alloc
   exact OnceLockState.set_page_super _ _ _ _ _ _
 
-set_option maxHeartbeats 4000000 in
 /-- A cell effect that allocates no super cell keeps every super entry absent. -/
 theorem cellEffect_superNone {A : ABI} {p pos : Nat} {s t : CellState p} {l : Label A p} {preds : List Nat}
     (heff : CellEffect s l pos t preds)

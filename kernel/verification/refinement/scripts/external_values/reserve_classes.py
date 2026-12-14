@@ -96,7 +96,7 @@ def check_lean(output, stem, source):
     file = output / (stem + ".lean")
     file.write_text(source)
     with (output / (stem + ".log")).open("w") as log:
-        subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, stdout=log,
+        subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(file)], cwd=ROOT, stdout=log,
                        stderr=subprocess.STDOUT, check=True)
 
 

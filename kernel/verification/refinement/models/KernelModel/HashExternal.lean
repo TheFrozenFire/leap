@@ -5,7 +5,6 @@ open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
 set_option linter.dupNamespace false
 set_option linter.unusedVariables false
-set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 
 /-!

@@ -771,7 +771,6 @@ private theorem workerQuote_member3 {o : Option InputId} {rows : U32 → Option 
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
 
-set_option maxHeartbeats 1500000 in
 -- Quote value dispatch handles all eight `nbe.V` constructors in one proof.
 private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     Leap.Host.Occurrence.MBodySpec (quoteMemberSpec o rows) (quoteMemberSpec o rows 1 x) (quoteMembers 1 x) := by
@@ -1655,7 +1654,6 @@ private theorem workerSortLevel_postP {W : Layered.Nbe.World} {o : Option InputI
   · intro f hit
     rwa [hit] at result
 
-set_option maxHeartbeats 4200000 in
 -- Large generated body loop with multiple binder/diagnostic cases.
 theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {ty : U32}
@@ -2040,7 +2038,6 @@ private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option In
 
 abbrev _root_.Layered.Stateful.PendingDomains := smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)
 
-set_option maxHeartbeats 4200000 in
 -- Large generated body loop with multiple binder/diagnostic cases.
 private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v ty saved : U32}
@@ -2285,7 +2282,6 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
       exact ⟨G₂, EnginePost.trans_withD (d1 := next.1.d) (e2 := {out.2 with d := next.1.d}) frame tail', refused⟩
 
 
-set_option maxHeartbeats 3200000 in
 -- Value check entry dispatches on pending binders and evaluator steps.
 theorem workerCheckValue_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {value ty : U32}
@@ -2380,7 +2376,6 @@ abbrev _root_.Layered.Stateful.DiagnosticTail := core.result.Result U32 nbe.Fail
   core.iter.adapters.rev.Rev (core.ops.range.Range U32) ×
   (core.iter.adapters.rev.Rev (core.ops.range.Range U32) → core.iter.adapters.rev.Rev (core.ops.range.Range U32))
 
-set_option maxHeartbeats 4200000 in
 -- Large generated body loop with multiple binder/diagnostic cases.
 private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 → Option env.Decl} {Δ : Ctx}
     {q rest : Cursor pureSignature} {G : Ghost} {en : nbe.Engine} {envId : U32} {e len : U32}

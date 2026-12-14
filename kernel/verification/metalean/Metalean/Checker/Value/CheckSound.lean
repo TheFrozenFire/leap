@@ -3569,7 +3569,6 @@ def RecBindersSmall {ζ : Sigs} {ι : IndSig} (E : Env ζ) (I : Inductive ζ ι)
     TeleWF E (fun u => Level.imax u I.level ≤ I.level)
       (I.params ++ (I.ctors s c).ordinaryTele) ((I.ctors s c).recursive r).tele
 
-set_option maxHeartbeats 400000 in
 -- Large dependent assembly of primary + auxiliary sorts with memoised store threading
 /-- Soundness of `checkGeneralInductive` (full `(M1)`–`(M8)` including nested inductives),
 also exporting `RecBindersSmall` for every primary recursive binder telescope. -/

@@ -904,7 +904,6 @@ theorem quote_fail_str_post {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engi
   cases Option.some.inj he
   trivial
 
-set_option maxHeartbeats 600000 in
 theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs) :
     QuoteCallSpecIn A rows
       (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once

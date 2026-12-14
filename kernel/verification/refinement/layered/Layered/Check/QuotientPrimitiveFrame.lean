@@ -11,7 +11,6 @@ private theorem result_of_branch {α : Type} {p : Prop} [Decidable p] {x y z : �
   · exact .inl h
   · exact .inr h
 
-set_option maxHeartbeats 1200000 in
 -- The checker inlines three stages of prerequisite validation.
 /-- On either primitive-check verdict, only the terms can change. -/
 theorem quotient_primitive_frame {inp out : parse.Input} {d : env.Decl} {kind : Str}
