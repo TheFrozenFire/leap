@@ -522,7 +522,6 @@ private theorem congruent_neutral_branch
             ∃ G1, EnginePost W G Δ en self1 G1 ∧ (∀ b, r' = .Ok b → b = false) ∧
         (∀ f, r' = .Err f → FailureIn W G1 Δ self1 f)) := by
         have hs1Spec :
-            (s1 = .inl () → True) ∧
             (∀ r' self1 bud1, s1 = .inr (.inl (r', self1, bud1)) →
               ∃ G1, EnginePost W G Δ en self1 G1 ∧ (∀ b, r' = .Ok b → b = false) ∧
         (∀ f, r' = .Err f → FailureIn W G1 Δ self1 f)) ∧
@@ -557,7 +556,7 @@ private theorem congruent_neutral_branch
                   cases rP with
                   | Err eP =>
                     cases Result.ok_injective hs1'; cases Result.ok_injective hs1
-                    exact ⟨fun _ => trivial,
+                    exact ⟨
                       (fun _ _ _ hc => by cases hc; exact ⟨G1, hp1, fun _ h => (by cases h), fun _ hf => (by cases hf; assumption)⟩),
                       fun _ _ hc => by cases hc⟩
                   | Ok bP =>
@@ -565,7 +564,7 @@ private theorem congruent_neutral_branch
                     | false =>
                       simp at hs1'
                       cases hs1'; cases Result.ok_injective hs1
-                      exact ⟨fun _ => trivial,
+                      exact ⟨
                         (fun _ _ _ hc => by cases hc; exact ⟨G1, hp1, fun _ h => (by cases h; rfl), fun _ hf => (by cases hf)⟩),
                         fun _ _ hc => by cases hc⟩
                     | true =>
@@ -573,7 +572,7 @@ private theorem congruent_neutral_branch
                       cases hs1'; cases Result.ok_injective hs1
                       have hJoinR : ((G.handles.val rxV).join (G.handles.val ryV)).Refines oJoin :=
                         origin_join_refines_cg hurxJ huryJ
-                      exact ⟨fun _ => trivial,
+                      exact ⟨
                         (fun _ _ _ hc => by cases hc),
                         fun _ _ hc => by
                           cases hc
@@ -582,21 +581,21 @@ private theorem congruent_neutral_branch
                 · have hneI : (ix != iy) = true := bne_iff_ne.mpr hix
                   simp only [hneI, ↓reduceIte] at hs1'
                   cases Result.ok_injective hs1'; cases Result.ok_injective hs1
-                  exact ⟨fun _ => trivial,
+                  exact ⟨
                     (fun _ _ _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩),
                     fun _ _ hc => by cases hc⟩
               · have hneN : (nx != ny) = true := bne_iff_ne.mpr hnx
                 simp only [hneN, ↓reduceIte] at hs1'
                 cases Result.ok_injective hs1'; cases Result.ok_injective hs1
-                exact ⟨fun _ => trivial,
+                exact ⟨
                   (fun _ _ _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩),
                   fun _ _ hc => by cases hc⟩
             | _ =>
               cases Result.ok_injective hs1'; cases Result.ok_injective hs1
-              exact ⟨fun _ => trivial, (fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+              exact ⟨(fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
           | _ =>
             cases Result.ok_injective hs1
-            exact ⟨fun _ => trivial, (fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+            exact ⟨(fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
         cases s1 with
         | inl _ =>
           obtain ⟨⟨bsh, self1⟩, hsh, hs2⟩ := bind_eq_ok hs2
@@ -620,11 +619,11 @@ private theorem congruent_neutral_branch
           | inl t =>
             cases Result.ok_injective hs2
             exact ⟨(fun _ _ hc => by cases hc),
-              (fun _ _ _ hc => by cases hc; exact hs1Spec.2.1 _ _ _ rfl)⟩
+              (fun _ _ _ hc => by cases hc; exact hs1Spec.1 _ _ _ rfl)⟩
           | inr p =>
             cases Result.ok_injective hs2
             obtain ⟨self1, bud1⟩ := p
-            obtain ⟨G1, hp1, n, i, rx, ry, hchx, hchy, hcgR⟩ := hs1Spec.2.2 self1 bud1 rfl
+            obtain ⟨G1, hp1, n, i, rx, ry, hchx, hchy, hcgR⟩ := hs1Spec.2 self1 bud1 rfl
             exact ⟨(fun _ _ hc => by cases hc; exact ⟨G1, hp1, .inr ⟨n, i, rx, ry, hchx, hchy, hcgR⟩⟩),
               fun _ _ _ hc => by cases hc⟩
       cases s2 with
@@ -1518,7 +1517,6 @@ private theorem projection_match_spec
     (hq : AllReplies (LegalReply cl own) q)
     (hs1 : (projection_match en budget hx hy).evalWith cc (projection_match en budget hx hy).entry q =
       ok (s1, q1)) :
-        (s1 = .inl () → True) ∧
         (∀ r' self1 bud1, s1 = .inr (.inl (r', self1, bud1)) →
           ∃ G1, EnginePost W G Δ en self1 G1 ∧ (∀ b, r' = .Ok b → b = false) ∧
     (∀ f, r' = .Err f → FailureIn W G1 Δ self1 f)) ∧
@@ -1560,7 +1558,7 @@ private theorem projection_match_spec
             cases Result.ok_injective eq
             obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
             cases Result.ok_injective eq
-            exact ⟨fun _ => trivial,
+            exact ⟨
               (fun _ _ _ hc => by cases hc; exact ⟨G1, hp1, fun _ h => (by cases h), fun _ hf => (by cases hf; assumption)⟩),
               fun _ _ hc => by cases hc⟩
           | Ok bP =>
@@ -1570,7 +1568,7 @@ private theorem projection_match_spec
               cases Result.ok_injective eq
               obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
               cases Result.ok_injective eq
-              exact ⟨fun _ => trivial,
+              exact ⟨
                 (fun _ _ _ hc => by cases hc; exact ⟨G1, hp1, fun _ h => (by cases h; rfl), fun _ hf => (by cases hf)⟩),
                 fun _ _ hc => by cases hc⟩
             | true =>
@@ -1580,7 +1578,7 @@ private theorem projection_match_spec
               cases Result.ok_injective eq
               have hJoinR : ((G.handles.val rxV).join (G.handles.val ryV)).Refines oJoin :=
                 origin_join_refines_cg hurxJ huryJ
-              exact ⟨fun _ => trivial,
+              exact ⟨
                 (fun _ _ _ hc => by cases hc),
                 fun _ _ hc => by
                   cases hc
@@ -1592,7 +1590,7 @@ private theorem projection_match_spec
           cases Result.ok_injective eq
           obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
           cases Result.ok_injective eq
-          exact ⟨fun _ => trivial,
+          exact ⟨
             (fun _ _ _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩),
             fun _ _ hc => by cases hc⟩
       · have hneN : (nx != ny) = true := bne_iff_ne.mpr hnx
@@ -1601,7 +1599,7 @@ private theorem projection_match_spec
         cases Result.ok_injective eq
         obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
         cases Result.ok_injective eq
-        exact ⟨fun _ => trivial,
+        exact ⟨
           (fun _ _ _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv, (fun _ h => by cases h; rfl), (fun _ hf => by cases hf)⟩),
           fun _ _ hc => by cases hc⟩
     | _ =>
@@ -1609,11 +1607,11 @@ private theorem projection_match_spec
       cases Result.ok_injective eq
       obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
       cases Result.ok_injective eq
-      exact ⟨fun _ => trivial, (fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+      exact ⟨(fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
   | _ =>
     obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs1
     cases Result.ok_injective eq
-    exact ⟨fun _ => trivial, (fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+    exact ⟨(fun _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
 
 private noncomputable def compare_heads (en : nbe.Engine) (x y : nbe.V) (budget : U32)
     (s1 : ProjectionResult) : CongruentRun ((nbe.Engine × U32) ⊕ CongruentOutput) :=
@@ -1677,12 +1675,12 @@ private theorem neutral_head_spec
       obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs2
       cases Result.ok_injective eq
       exact ⟨(fun _ _ hc => by cases hc),
-        (fun _ _ _ hc => by cases hc; exact hs1Spec.2.1 _ _ _ rfl)⟩
+        (fun _ _ _ hc => by cases hc; exact hs1Spec.1 _ _ _ rfl)⟩
     | inr p =>
       obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs2
       cases Result.ok_injective eq
       obtain ⟨self1, bud1⟩ := p
-      obtain ⟨G1, hp1, n, i, rx, ry, hchx, hchy, hcgR⟩ := hs1Spec.2.2 self1 bud1 rfl
+      obtain ⟨G1, hp1, n, i, rx, ry, hchx, hchy, hcgR⟩ := hs1Spec.2 self1 bud1 rfl
       exact ⟨(fun _ _ hc => by cases hc; exact ⟨G1, hp1, .inr ⟨n, i, rx, ry, hchx, hchy, hcgR⟩⟩),
         fun _ _ _ hc => by cases hc⟩
 
@@ -1841,8 +1839,6 @@ private theorem congruent_neutralP_branch
   cases Option.some.inj (hslot1.symm.trans slot)
   have hslot2 : (EngineRd en).slotVal y = some v2 := view_val_slot hvwy hv2
   obtain ⟨s0, qc0, selectRun, finish⟩ := MBody.evalWith_bind_ok run
-  let oJoin := (G.handles.val x).join (G.handles.val y)
-  obtain ⟨hoJoinA, huX, huY⟩ := LocalOrigin.join_allows_refines hxA hyA
   cases v2 with
   | Neutral hy sy =>
     obtain ⟨chx, xs, rfl⟩ := hxR.neutral_shape hslot1
