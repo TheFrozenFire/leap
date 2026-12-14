@@ -542,7 +542,9 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
     (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok r) : PushResult sc node r := by
   unfold scope_backend.Storage.push_binary_inline at h
-  unwind h
+  peel h as ⟨pa, hpa⟩
+  peel h as ⟨pb, hpb⟩
+  simp only [bind_ok, wide_bit_eq] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases st with
   | inl t =>
