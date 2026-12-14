@@ -75,7 +75,6 @@ elab "ite_split " h:ident : tactic => withMainContext do
   evalTactic (← `(tactic| by_cases $hc:ident : $cs <;>
     first | rw [ite_eq_left $hc:ident] at $h:ident | rw [ite_eq_right $hc:ident] at $h:ident))
 
-set_option maxHeartbeats 3000000 in
 -- Unwinding `expected_type` takes more than the default budget: it has a branch per reserved name.
 /-- `builtins.expected_type` keeps the level map unpacked on every return. -/
 theorem expected_type_mapKeep {ck ck' : check.Checker} {nm : Str} {u : U32}
@@ -116,7 +115,6 @@ theorem check_signature_mapKeep {ck ck' : check.Checker} {nm : Str} {u ty : U32}
     · iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; exact hk
 
-set_option maxHeartbeats 3000000 in
 -- Unwinding `validate` takes more than the default budget: it has a branch per reserved shape.
 /-- `builtins.validate` keeps the level map unpacked on every verdict. -/
 theorem validate_mapKeep {t t' : term.Terms} {ev : env.Environment}

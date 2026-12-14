@@ -102,7 +102,7 @@ def statement_arm(name, defs, check_text, table, expected=()):
             raise SystemExit(f"statement-{name}: fixture module does not build: {built.stdout}")
         (root / "decls.tsv").write_text(table)
         (root / "Check.lean").write_text(check_text)
-        result = subprocess.run(["lean", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+        result = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (logs / f"statement-{name}.log").write_text(result.stdout)
         errors = [line for line in result.stdout.splitlines() if ": error:" in line]
@@ -179,7 +179,7 @@ def reached_arm(name, defs, helper, check_text, table, expected=()):
                 raise SystemExit(f"reached-{name}: fixture {mod_path} does not build: {built.stdout}")
         (root / "reached.tsv").write_text(table)
         (root / "Check.lean").write_text(check_text)
-        result = subprocess.run(["lean", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+        result = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (logs / f"reached-{name}.log").write_text(result.stdout)
         errors = [line for line in result.stdout.splitlines() if ": error:" in line]
@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory() as work:
         "import ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\nimport Layered.ReachedUnknown\n"
         '#audit_reached_declarations "reached.tsv" Layered.ReachedUnknown.exportThm StatementFixture.Defs\n'
     )
-    res = subprocess.run(["lean", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+    res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (logs / "reached-unknown-root.log").write_text(res.stdout)
     errors = [line for line in res.stdout.splitlines() if ": error:" in line]
@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory() as work:
         "theorem localThm : True := trivial\n"
         '#audit_reached_declarations "reached.tsv" localThm StatementFixture.Defs\n'
     )
-    res = subprocess.run(["lean", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+    res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (logs / "reached-local-mod.log").write_text(res.stdout)
     errors = [line for line in res.stdout.splitlines() if ": error:" in line]

@@ -376,7 +376,6 @@ private theorem workerQuoteSound_member3 {o : Option InputId} {rows : U32 → Op
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
 
-set_option maxHeartbeats 1500000 in
 -- Mirrors `QuoteSound.quote_sound_call_step` over all 9 `nbe.Val` arms on Twin `MBody`.
 private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     MBodySpec (quoteSoundMemberSpec o rows) (quoteSoundMemberSpec o rows 1 x) (quoteMembers 1 x) := by

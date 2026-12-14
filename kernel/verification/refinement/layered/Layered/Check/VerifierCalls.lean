@@ -86,7 +86,6 @@ private def verifierRowSpec (owner : Option InputId) : ∀ i, VerifierIn i →
     out.1 = true → VerifyRow input.2.1 input.2.2.2.2
   | _, _, _, _, _ => True
 
-set_option maxHeartbeats 1500000 in
 private theorem verifierRow_member (owner : Option InputId) :
     ∀ i x, MBodySpec (verifierRowSpec owner) (verifierRowSpec owner i x)
       (Twin.Body.Kernel.native.authorized.members i x)
@@ -248,7 +247,6 @@ private abbrev WithRun (owner : Option InputId) :
     let body := Body.mutual Twin.Body.Kernel.native.authorized.members i input
     body.eval body.entry q = .ok (out, rest) ∧ knownNatSpec owner i input q out rest
 
-set_option maxHeartbeats 1500000 in
 -- Unfolding the generated verifier exposes every refusal before its dependency loop.
 /-- A positive verification reaches the dependency loop for the operation read from the root spelling. -/
 theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environment}
@@ -331,7 +329,6 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
             · exact (refuse ((evalWith_dite_neg definition).symm.trans run)).elim
       · exact (refuse ((evalWith_dite_neg params).symm.trans run)).elim
 
-set_option maxHeartbeats 1800000 in
 private theorem nativeVerifyLoop_knownMember (owner : Option InputId) (x : VerifierIn 2) :
     MBodySpec (WithRun owner) (knownNatSpec owner 2 x)
       (Twin.Body.Kernel.native.authorized.members 2 x) := by
@@ -440,7 +437,6 @@ theorem NativeDependencyRuns.legal {ev : env.Environment} {ctx : synthetic.Conte
     obtain ⟨_, cut⟩ := body_prefix _ _ authorized
     exact ih (allReplies_suffix (cut ▸ legal))
 
-set_option maxHeartbeats 1500000 in
 /-- A positive dependency loop consists of its ordered authorization runs and the terminal verifier step. -/
 theorem nativeVerifyLoop_dependenciesP {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
     {op : native.Op} {closure : native.Closure} {deps : Slice native.Op}
@@ -529,7 +525,6 @@ private def verifierTailSpec : ∀ i, VerifierIn i →
       p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 t q rest
   | _, _, _, _, _ => True
 
-set_option maxHeartbeats 4000000 in
 private theorem nativeVerifyLoop_tailMember (x : VerifierIn 2) :
     MBodySpec verifierTailSpec (verifierTailSpec 2 x)
       (Twin.Body.Kernel.native.authorized.members 2 x) := by
