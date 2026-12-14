@@ -2490,12 +2490,21 @@ theorem binWide_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedK
   unwind h <;> cases Result.ok_injective h
   all_goals hints_close
 
+theorem binMask_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {p : Option (Option U32) × scope_backend.Storage}
+    (h : binMask sc kind binder a b pa pb = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold binMask at h
+  unwind h
+  all_goals first
+    | exact binWide_hints h
+    | cases Result.ok_injective h
+
 theorem binPlan_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
     {a b : U32} {pa pb : scope_backend.PackedNode} {i4 : U32} {p : Option (Option U32) × scope_backend.Storage}
     (h : binPlan sc kind binder a b pa pb i4 = ok (.inr p)) : KeepsHints sc p.2 := by
   unfold binPlan at h
   unwind h <;> cases Result.ok_injective h
-  all_goals first | exact KeepsHints.refl _ | exact binWide_hints ‹_›
+  all_goals first | exact KeepsHints.refl _ | exact binMask_hints ‹_›
 
 theorem binCommit_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
     {a b : U32} {t : scope_backend.PackedNode × scope_backend.PackedNode × U32}

@@ -709,11 +709,12 @@ theorem inline_commit_strs {sc : scope_backend.Storage} {node : expr_ast.Node} {
     ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩ rfl (hdec _ (by rw [hxi, hnv]; exact hc)))
     ⟨rfl, rfl, rfl, rfl, rfl⟩
 
--- `push_binary_inline` split at its planning step (`binPlan`), the commit of a new wide mask inside it
--- (`binWide`), and the commit after it (`binCommit`).
+-- `push_binary_inline` split at its planning step (`binPlan`), the mask it combines from wide children
+-- (`binMask`), the commit of a new wide mask there (`binWide`), and the commit after the plan (`binCommit`).
 #decompose Kernel.scope_backend.Storage.push_binary_inline push_binary_inline_split
   letAt 7 (branch 1 (branch 0 (branch 0 (letAt 0 (branch 1 (branch 1 (afterLets (branch 1 (branch 1
     (afterLets (branch 0 (afterLets (branch 0 full))))))))))))) => binWide
+  letAt 7 (branch 1 (branch 0 (branch 0 (letAt 0 (branch 1 (branch 1 full)))))) => binMask
   letAt 7 (full) => binPlan
   letAt 8 (branch 0 full) => binCommit
 
@@ -742,8 +743,21 @@ theorem binWide_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKi
   unfold binWide at h
   unwind h <;> (cases Result.ok_injective h; wide_close hwf hk)
 
+/-- The mask combined from wide children in `push_binary_inline`'s plan: a returning combination
+declined or committed through `binWide`. -/
+theorem binMask_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {node : expr_ast.Node}
+    {p : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
+    (h : binMask sc kind binder a b pa pb = ok (.inr p)) : PushResult sc node p := by
+  unfold binMask at h
+  unwind h
+  all_goals first
+    | exact binWide_spec hwf hk h
+    | cases Result.ok_injective h
+
 /-- The planning step of `push_binary_inline`: a returning plan declined or committed through
-`binWide`. -/
+`binMask`. -/
 theorem binPlan_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
     {a b : U32} {pa pb : scope_backend.PackedNode} {i4 : U32} {node : expr_ast.Node}
     {p : Option (Option U32) × scope_backend.Storage} (hwf : TermStoreWF sc)
@@ -751,7 +765,7 @@ theorem binPlan_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKi
     (h : binPlan sc kind binder a b pa pb i4 = ok (.inr p)) : PushResult sc node p := by
   unfold binPlan at h
   unwind h <;> cases Result.ok_injective h
-  all_goals first | rfl | exact binWide_spec hwf hk ‹_›
+  all_goals first | rfl | exact binMask_spec hwf hk ‹_›
 
 /-- The commit after `push_binary_inline`'s planning step. -/
 theorem binCommit_spec {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}

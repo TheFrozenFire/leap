@@ -502,9 +502,475 @@ theorem shl_one_31_val : (UScalar.wrapping_shl_IScalar 1#u64 31#i32).val = 21474
 theorem u16_lt_max_ne {x : U16} (h : x < core.num.U16.MAX) : x ≠ core.num.U16.MAX :=
   fun he => by rw [he] at h; exact absurd h (lt_irrefl _)
 
-set_option maxHeartbeats 8000000 in
--- the binary write has a fast inline path, a wide path that settles the mask, and a path writing a
--- fresh wide slot, each committing with an inline or a saturated free bound
+/-- The commit of a new wide mask inside `push_binary_inline`'s plan returns no planned cell. -/
+theorem binWide_inl {s : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {combined : U64} {x : U32}
+    (h : binWide s kind binder a b pa pb combined = ok (.inl x)) : False := by
+  unfold binWide at h
+  unwind h <;> cases Result.ok_injective h
+
+/-- The commit of a new wide mask inside `push_binary_inline`'s plan writes exact metadata. -/
+theorem binWide_meta {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b i : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode} {ma mb1 : U64}
+    (hwf : TermStoreWF s) (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (hl : raw.looseBound = max ra.looseBound (rb.looseBound - if binder then 1 else 0))
+    (hf : raw.freeBound = max ra.freeBound rb.freeBound)
+    (hp : ra.LevelsOK (LevelClosedA (arenaCell L)) → rb.LevelsOK (LevelClosedA (arenaCell L)) →
+      raw.LevelsOK (LevelClosedA (arenaCell L)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32)
+    (hra'' : pa.rng ≠ core.num.U16.MAX) (hrb'' : pb.rng ≠ core.num.U16.MAX)
+    (hcomb : MaskP (ma ||| mb1) raw.Occurs) (hge31' : 2 ^ 31 ≤ (ma ||| mb1).val)
+    (hnall : ¬ma ||| mb1 = scope_backend.ALL_VARIABLES)
+    (hs6 : binWide s kind binder a b pa pb (ma ||| mb1) = ok (.inr (some (some i), s'))) :
+    TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  unfold binWide at hs6
+  simp only [lift, bind_ok, wide_bit_eq] at hs6
+  simp only [inline_free_eq, flag_poly_eq, bind_ok] at hs6
+  obtain ⟨len, hlen, hs7⟩ := bind_eq_ok hs6
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨o, hno, hs8⟩ := bind_eq_ok hs7
+  cases o with
+  | none => cases Result.ok_injective hs8
+  | some index =>
+  obtain ⟨hidx, -, hroom⟩ := next_index_some hno
+  rw [hlenv] at hidx hroom
+  simp only at hs8
+  obtain ⟨wl, hwl, hs9⟩ := bind_eq_ok hs8
+  have hwlv := arena_len_of_bounded hwf.wide_masks.bounded hwl
+  obtain ⟨r, hr, hs10⟩ := bind_eq_ok hs9
+  cases r with
+  | Err _ => cases Result.ok_injective hs10
+  | Ok widx =>
+  obtain ⟨hwidx, -⟩ := try_from_ok hr
+  simp only at hs10
+  have hwb : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by
+    rw [U32.wrapping_sub_val_eq, UScalar.size_def]; rfl
+  split at hs10
+  · cases Result.ok_injective hs10
+  · rename_i hwlt
+    have hwlt' : widx.val < 2 ^ 31 - 1 := by
+      have : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ widx.val := hwlt
+      omega
+    obtain ⟨a1, ha1, hs11⟩ := bind_eq_ok hs10
+    have hwbd := hwf.wideMasksBound
+    obtain ⟨-, hwc, -⟩ := SideStep.push hwf.wide_masks (by omega) ha1
+    have hwcell : arenaCell a1 widx.val = some (ma ||| mb1) := by
+      rw [hwidx, hwlv]; exact hwc
+    obtain ⟨hw0, hl0, hna0⟩ := wide_ref_spec hwlt'
+    have hmaskW : ∀ S : scope_backend.Storage, S.wide_masks = a1 →
+        MaskEnc S (2147483648#u32 ||| widx) raw := fun S hS =>
+      .inr (.inr ⟨hw0, hna0, _, by rw [hl0, hS]; exact hwcell, hge31', hnall, hcomb⟩)
+    obtain ⟨s4, hs4', hs12⟩ := bind_eq_ok hs11
+    cases s4 with
+    | inr q4 =>
+      split at hs4'
+      · rename_i hfa
+        split at hs4'
+        · rename_i hfb
+          obtain ⟨a2, ha2, hs4''⟩ := bind_eq_ok hs4'
+          cases Result.ok_injective hs4''
+          cases Result.ok_injective hs12
+          obtain ⟨-, -, -, hc2, -⟩ := arena_push_wf hwf.packed (by omega) ha2
+          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
+          change arenaCell a2 _ = some p at hpc
+          rw [hidx, hc2] at hpc
+          cases hpc
+          exact binary_cell_meta cma cmb hra'' hrb'' (hmaskW _ rfl) hl hf hp
+            (.inl ⟨hfa, hfb, rfl⟩) hunary
+        · cases Result.ok_injective hs4'
+      · cases Result.ok_injective hs4'
+    | inl _ =>
+      have hsat : ¬ inlineFree pa < scope_backend.FREE_SAT ∨
+          ¬ inlineFree pb < scope_backend.FREE_SAT := by
+        by_contra hc
+        rcases not_or.mp hc with ⟨hc1, hc2⟩
+        simp only [not_not.mp hc1, not_not.mp hc2, ↓reduceIte] at hs4'
+        obtain ⟨_, _, hs4''⟩ := bind_eq_ok hs4'
+        cases Result.ok_injective hs4''
+      simp only at hs12
+      obtain ⟨fra, hfra, hs13⟩ := bind_eq_ok hs12
+      obtain ⟨hfav, hfas⟩ := child_free (S := { s with wide_masks := a1 }) cma rfl rfl hfra
+      have hcommit : ∀ (frb : U32), frb.val = rb.freeBound →
+          (¬ inlineFree pb < scope_backend.FREE_SAT → 127 ≤ frb.val) →
+          ∀ (a2 : verified_arena.Arena scope_backend.PackedNode) (self1 : scope_backend.Storage),
+          verified_arena.Arena.push s.packed ⟨a, b, 2147483648#u32 ||| widx, kind,
+            UScalar.wrapping_shl_UScalar scope_backend.FREE_SAT scope_backend.FREE_SHIFT |||
+              ((pa.flags ||| pb.flags) &&& 1#u8), core.cmp.impls.OrdU16.max pa.rng
+            (core.num.U16.saturating_sub pb.rng (core.convert.num.FromU16Bool.from binder))⟩ = ok a2 →
+          scope_backend.Storage.record_free_bound { s with packed := a2, wide_masks := a1 } index
+            (core.cmp.impls.OrdU32.max fra frb) = ok self1 →
+          TailKept s self1 ∧ ∀ p, arenaCell self1.packed index.val = some p →
+            CellMetaOK L self1 index p raw := by
+        intro frb hfrb hfbs a2 self1 ha2 hrec
+        have hmax := u32_max_val fra frb
+        have h127 : 127 ≤ (core.cmp.impls.OrdU32.max fra frb).val := by
+          rw [hmax]
+          rcases hsat with hs | hs
+          · have := hfas hs; omega
+          · have := hfbs hs; omega
+        have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by
+          rw [hz] at h127; simp at h127
+        obtain ⟨hk, hp1, hw1, htb⟩ := commit_record
+          (S := { s with packed := a2, wide_masks := a1 }) hbase rfl rfl rfl rfl
+          (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
+        obtain ⟨-, -, -, hc2, -⟩ := arena_push_wf hwf.packed (by omega) ha2
+        refine ⟨hk, fun p hpc => ?_⟩
+        rw [hp1] at hpc
+        change arenaCell a2 _ = some p at hpc
+        rw [hidx, hc2] at hpc
+        cases hpc
+        exact binary_cell_meta cma cmb hra'' hrb'' (hmaskW _ hw1) hl hf hp
+          (.inr ⟨hsat, rfl, _, htb, by rw [hmax, hfav, hfrb]⟩) hunary
+      split at hs13
+      · rename_i hfb
+        obtain ⟨a2, ha2, hs14⟩ := bind_eq_ok hs13
+        obtain ⟨self1, hrec, hs15⟩ := bind_eq_ok hs14
+        cases Result.ok_injective hs15
+        exact hcommit _ (by rw [core.convert.num.FromU32U8.from_val_eq]; exact cmb.freeInline hfb)
+          (fun hn => absurd hfb hn) a2 _ ha2 hrec
+      · rename_i hfb
+        obtain ⟨frb, hfrb, hs14⟩ := bind_eq_ok hs13
+        obtain ⟨hfbv, hfbs⟩ := child_free (S := { s with wide_masks := a1 }) cmb rfl rfl
+          (show (if inlineFree pb < scope_backend.FREE_SAT then
+              ok (core.convert.num.FromU32U8.from (inlineFree pb)) else
+              scope_backend.Storage.free_slow { s with wide_masks := a1 } b) = ok frb by
+            simp only [hfb, ↓reduceIte]; exact hfrb)
+        obtain ⟨a2, ha2, hs15⟩ := bind_eq_ok hs14
+        obtain ⟨self1, hrec, hs16⟩ := bind_eq_ok hs15
+        cases Result.ok_injective hs16
+        exact hcommit frb hfbv hfbs a2 _ ha2 hrec
+
+/-- A narrow mask combined from wide children in `push_binary_inline`'s plan encodes the term's loose
+indices. -/
+theorem binMask_meta_inl {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode} {u1 : U32}
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (ho : ∀ k, raw.Occurs k ↔ ra.Occurs k ∨ rb.Occurs (k + if binder then 1 else 0))
+    (hra' : pa.rng < core.num.U16.MAX) (hrb' : pb.rng < core.num.U16.MAX)
+    (hpau : ¬pa.u = scope_backend.U_ALL) (hpbu : ¬pb.u = scope_backend.U_ALL)
+    (hs1 : binMask s kind binder a b pa pb = ok (.inl u1)) : MaskEnc s u1 raw := by
+  unfold binMask at hs1
+  simp only [lift, bind_ok, wide_bit_eq] at hs1
+  obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
+  obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
+  obtain ⟨hna, hpa', hwa⟩ := child_mask cma (u16_lt_max_ne hra') hpau hma
+  obtain ⟨hnb, hpb', hwb⟩ := child_mask cmb (u16_lt_max_ne hrb') hpbu hmb
+  obtain ⟨mb1, hmb1, hs4⟩ := bind_eq_ok hs3
+  have hmb1' : mb1 = if binder then UScalar.wrapping_shr_IScalar mb 1#i32 else mb := by
+    cases binder <;> simpa using hmb1.symm
+  have hcomb := combined_mask (binder := binder) hpa' hpb' hnb ho
+  rw [← hmb1'] at hcomb
+  split at hs4
+  · rename_i hlt
+    cases Result.ok_injective hs4
+    have hlt' : (ma ||| mb1).val < 2 ^ 31 := by
+      have := (UScalar.lt_equiv _ _).mp hlt
+      rw [shl_one_31_val] at this; simpa using this
+    obtain ⟨hround, hz⟩ := mask_inline hlt'
+    exact .inr (.inl ⟨hz, by rw [hround]; exact hcomb⟩)
+  · split at hs4
+    · cases Result.ok_injective hs4; exact .inl rfl
+    · rename_i hnall
+      obtain ⟨s2, hs2', hs5⟩ := bind_eq_ok hs4
+      cases s2 with
+      | inr w =>
+        cases Result.ok_injective hs5
+        split at hs2'
+        · rename_i heqa
+          split at hs2'
+          · rename_i hwbit
+            cases Result.ok_injective hs2'
+            have hwbit' : (pa.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
+            exact .inr (.inr ⟨hwbit', hpau, ma, (hwa hwbit').1, (hwa hwbit').2, hna, by rw [← heqa]; exact hcomb⟩)
+          · cases Result.ok_injective hs2'
+        · cases Result.ok_injective hs2'
+      | inl _ =>
+        simp only at hs5
+        obtain ⟨s3, hs3', hs6⟩ := bind_eq_ok hs5
+        cases s3 with
+        | inr w =>
+          cases Result.ok_injective hs6
+          split at hs3'
+          · rename_i heqb
+            split at hs3'
+            · rename_i hwbit
+              cases Result.ok_injective hs3'
+              have hwbit' : (pb.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
+              exact .inr (.inr ⟨hwbit', hpbu, mb, (hwb hwbit').1, (hwb hwbit').2, hnb, by rw [← heqb]; exact hcomb⟩)
+            · cases Result.ok_injective hs3'
+          · cases Result.ok_injective hs3'
+        | inl _ =>
+          simp only at hs6
+          exact (binWide_inl hs6).elim
+
+/-- A cell committed while combining the mask from wide children in `push_binary_inline`'s plan writes
+exact metadata. -/
+theorem binMask_meta_inr {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b i : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode}
+    (hwf : TermStoreWF s) (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (hl : raw.looseBound = max ra.looseBound (rb.looseBound - if binder then 1 else 0))
+    (ho : ∀ k, raw.Occurs k ↔ ra.Occurs k ∨ rb.Occurs (k + if binder then 1 else 0))
+    (hf : raw.freeBound = max ra.freeBound rb.freeBound)
+    (hp : ra.LevelsOK (LevelClosedA (arenaCell L)) → rb.LevelsOK (LevelClosedA (arenaCell L)) →
+      raw.LevelsOK (LevelClosedA (arenaCell L)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32)
+    (hra'' : pa.rng ≠ core.num.U16.MAX) (hrb'' : pb.rng ≠ core.num.U16.MAX)
+    (hpau : ¬pa.u = scope_backend.U_ALL) (hpbu : ¬pb.u = scope_backend.U_ALL)
+    (hs1 : binMask s kind binder a b pa pb = ok (.inr (some (some i), s'))) :
+    TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
+  unfold binMask at hs1
+  simp only [lift, bind_ok, wide_bit_eq] at hs1
+  obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
+  obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
+  obtain ⟨hna, hpa', -⟩ := child_mask cma hra'' hpau hma
+  obtain ⟨hnb, hpb', -⟩ := child_mask cmb hrb'' hpbu hmb
+  obtain ⟨mb1, hmb1, hs4⟩ := bind_eq_ok hs3
+  have hmb1' : mb1 = if binder then UScalar.wrapping_shr_IScalar mb 1#i32 else mb := by
+    cases binder <;> simpa using hmb1.symm
+  have hcomb := combined_mask (binder := binder) hpa' hpb' hnb ho
+  rw [← hmb1'] at hcomb
+  split at hs4
+  · cases Result.ok_injective hs4
+  · rename_i hge31
+    have hge31' : 2 ^ 31 ≤ (ma ||| mb1).val := by
+      have hnl : ¬ (ma ||| mb1).val < (core.convert.num.FromU64U32.from 2147483648#u32).val := hge31
+      rw [core.convert.num.FromU64U32.from_val_eq] at hnl
+      have hv : (2147483648#u32 : U32).val = 2 ^ 31 := by decide
+      omega
+    split at hs4
+    · cases Result.ok_injective hs4
+    · rename_i hnall
+      obtain ⟨s2, hs2', hs5⟩ := bind_eq_ok hs4
+      cases s2 with
+      | inr w => cases Result.ok_injective hs5
+      | inl _ =>
+      simp only at hs5
+      obtain ⟨s3, hs3', hs6⟩ := bind_eq_ok hs5
+      cases s3 with
+      | inr w => cases Result.ok_injective hs6
+      | inl _ =>
+      simp only at hs6
+      exact binWide_meta hwf hbase cma cmb hl hf hp hunary hra'' hrb'' hcomb hge31' hnall hs6
+
+
+/-- A narrow cell planned by `push_binary_inline` reuses its children's cells and encodes the mask. -/
+theorem binPlan_meta_inl {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode} {pn pn1 : scope_backend.PackedNode} {u : U32}
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (ho : ∀ k, raw.Occurs k ↔ ra.Occurs k ∨ rb.Occurs (k + if binder then 1 else 0))
+    (hst : binPlan s kind binder a b pa pb ((pa.u ||| pb.u) &&& 2147483648#u32) = ok (.inl (pn, pn1, u))) :
+    pn = pa ∧ pn1 = pb ∧ pa.rng ≠ core.num.U16.MAX ∧ pb.rng ≠ core.num.U16.MAX ∧ MaskEnc s u raw := by
+  unfold binPlan at hst
+  simp only [lift, bind_ok] at hst
+  by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
+  · rw [ite_eq_left hz] at hst
+    obtain ⟨hza, hzb⟩ := wide_zero_of_or hz
+    obtain ⟨hra', hma⟩ := cma.inline_mask hza
+    obtain ⟨hrb', hmb⟩ := cmb.inline_mask hzb
+    cases binder
+    · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hst
+      cases Result.ok_injective hst
+      obtain ⟨h0, h1⟩ := inline_or hza hzb hma hmb
+      exact ⟨rfl, rfl, hra', hrb', .inr (.inl ⟨h0, h1.congr (fun k => by rw [ho]; simp)⟩)⟩
+    · simp only [↓reduceIte, bind_ok] at hst
+      cases Result.ok_injective hst
+      obtain ⟨hs0, hs1⟩ := inline_shr hzb hmb
+      obtain ⟨h0, h1⟩ := inline_or hza hs0 hma hs1
+      exact ⟨rfl, rfl, hra', hrb', .inr (.inl ⟨h0, h1.congr (fun k => by rw [ho]; simp)⟩)⟩
+  · rw [ite_eq_right hz] at hst
+    by_cases hra' : pa.rng < core.num.U16.MAX
+    · rw [ite_eq_left hra'] at hst
+      by_cases hrb' : pb.rng < core.num.U16.MAX
+      · rw [ite_eq_left hrb'] at hst
+        obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
+        cases s1 with
+        | inr q => cases Result.ok_injective hst'
+        | inl u1 =>
+          cases Result.ok_injective hst'
+          refine ⟨rfl, rfl, u16_lt_max_ne hra', u16_lt_max_ne hrb', ?_⟩
+          split at hs1
+          · cases Result.ok_injective hs1; exact .inl rfl
+          · rename_i hpau
+            split at hs1
+            · cases Result.ok_injective hs1; exact .inl rfl
+            · rename_i hpbu
+              exact binMask_meta_inl cma cmb ho hra' hrb' hpau hpbu hs1
+      · rw [ite_eq_right hrb'] at hst
+        cases Result.ok_injective hst
+    · rw [ite_eq_right hra'] at hst
+      cases Result.ok_injective hst
+
+/-- A cell `push_binary_inline`'s plan commits itself writes exact metadata. -/
+theorem binPlan_meta_inr {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b i : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode}
+    (hwf : TermStoreWF s) (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (hl : raw.looseBound = max ra.looseBound (rb.looseBound - if binder then 1 else 0))
+    (ho : ∀ k, raw.Occurs k ↔ ra.Occurs k ∨ rb.Occurs (k + if binder then 1 else 0))
+    (hf : raw.freeBound = max ra.freeBound rb.freeBound)
+    (hp : ra.LevelsOK (LevelClosedA (arenaCell L)) → rb.LevelsOK (LevelClosedA (arenaCell L)) →
+      raw.LevelsOK (LevelClosedA (arenaCell L)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32)
+    (hst : binPlan s kind binder a b pa pb ((pa.u ||| pb.u) &&& 2147483648#u32) =
+      ok (.inr (some (some i), s'))) :
+    TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  unfold binPlan at hst
+  simp only [lift, bind_ok] at hst
+  by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
+  · rw [ite_eq_left hz] at hst
+    cases binder <;> simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hst <;>
+      cases Result.ok_injective hst
+  · rw [ite_eq_right hz] at hst
+    by_cases hra' : pa.rng < core.num.U16.MAX
+    · rw [ite_eq_left hra'] at hst
+      by_cases hrb' : pb.rng < core.num.U16.MAX
+      · rw [ite_eq_left hrb'] at hst
+        obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
+        cases s1 with
+        | inl u1 => cases Result.ok_injective hst'
+        | inr q' =>
+        cases Result.ok_injective hst'
+        have hra'' := u16_lt_max_ne hra'
+        have hrb'' := u16_lt_max_ne hrb'
+        split at hs1
+        · cases Result.ok_injective hs1
+        · rename_i hpau
+          split at hs1
+          · cases Result.ok_injective hs1
+          · rename_i hpbu
+            exact binMask_meta_inr hwf hbase cma cmb hl ho hf hp hunary hra'' hrb'' hpau hpbu hs1
+      · rw [ite_eq_right hrb'] at hst
+        cases Result.ok_injective hst
+    · rw [ite_eq_right hra'] at hst
+      cases Result.ok_injective hst
+
+/-- The commit after `push_binary_inline`'s plan writes exact metadata. -/
+theorem binCommit_meta {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b i : U32} {ra rb raw : RawTerm}
+    {pa pb : scope_backend.PackedNode} {u : U32}
+    (hwf : TermStoreWF s) (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
+    (cma : CellMetaOK L s a pa ra) (cmb : CellMetaOK L s b pb rb)
+    (hl : raw.looseBound = max ra.looseBound (rb.looseBound - if binder then 1 else 0))
+    (hf : raw.freeBound = max ra.freeBound rb.freeBound)
+    (hp : ra.LevelsOK (LevelClosedA (arenaCell L)) → rb.LevelsOK (LevelClosedA (arenaCell L)) →
+      raw.LevelsOK (LevelClosedA (arenaCell L)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32)
+    (hra' : pa.rng ≠ core.num.U16.MAX) (hrb' : pb.rng ≠ core.num.U16.MAX) (hmask : MaskEnc s u raw)
+    (h3 : binCommit s kind binder a b (pa, pb, u) = ok (some (some i), s')) :
+    TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
+  have hu := u32_max_le_usize_max
+  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+  unfold binCommit at h3
+  simp only [lift, bind_ok] at h3
+  simp only [inline_free_eq, flag_poly_eq, bind_ok] at h3
+  obtain ⟨len, hlen, h4⟩ := bind_eq_ok h3
+  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
+  obtain ⟨o, hno, h5⟩ := bind_eq_ok h4
+  cases o with
+  | none => cases Result.ok_injective h5
+  | some index =>
+  obtain ⟨hidx, -, hroom⟩ := next_index_some hno
+  rw [hlenv] at hidx hroom
+  simp only at h5
+  obtain ⟨s1, hs1, h6⟩ := bind_eq_ok h5
+  cases s1 with
+  | inr q =>
+    -- both free bounds inline
+    split at hs1
+    · rename_i hfa
+      split at hs1
+      · rename_i hfb
+        obtain ⟨a1, ha1, hs1'⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1'
+        have hpair := Prod.mk.inj (Result.ok_injective h6)
+        have hii : index = i := Option.some.inj (Option.some.inj hpair.1)
+        subst i
+        have hs' := hpair.2
+        subst hs'
+        obtain ⟨-, -, -, hc1, -⟩ := arena_push_wf hwf.packed (by omega) ha1
+        refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
+        change arenaCell a1 _ = some p at hpc
+        rw [hidx, hc1] at hpc
+        cases hpc
+        exact binary_cell_meta cma cmb hra' hrb' hmask hl hf hp (.inl ⟨hfa, hfb, rfl⟩) hunary
+      · cases Result.ok_injective hs1
+    · cases Result.ok_injective hs1
+  | inl poly1 =>
+    have hpoly1 : poly1 = (pa.flags ||| pb.flags) &&& 1#u8 := by
+      split at hs1
+      · split at hs1
+        · obtain ⟨_, _, hs1'⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1'
+        · cases Result.ok_injective hs1; rfl
+      · cases Result.ok_injective hs1; rfl
+    have hsat : ¬ inlineFree pa < scope_backend.FREE_SAT ∨ ¬ inlineFree pb < scope_backend.FREE_SAT := by
+      by_contra hc
+      rcases not_or.mp hc with ⟨hc1, hc2⟩
+      simp only [not_not.mp hc1, not_not.mp hc2, ↓reduceIte] at hs1
+      obtain ⟨_, _, hs1'⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1'
+    subst hpoly1
+    simp only at h6
+    obtain ⟨fra, hfra, h7⟩ := bind_eq_ok h6
+    obtain ⟨hfav, hfas⟩ := child_free cma rfl rfl hfra
+    have hcommit : ∀ (frb : U32), frb.val = rb.freeBound →
+        (¬ inlineFree pb < scope_backend.FREE_SAT → 127 ≤ frb.val) →
+        ∀ (a1 : verified_arena.Arena scope_backend.PackedNode) (self1 : scope_backend.Storage),
+        index = i →
+        verified_arena.Arena.push s.packed ⟨a, b, u, kind, UScalar.wrapping_shl_UScalar scope_backend.FREE_SAT
+          scope_backend.FREE_SHIFT ||| ((pa.flags ||| pb.flags) &&& 1#u8), core.cmp.impls.OrdU16.max pa.rng
+          (core.num.U16.saturating_sub pb.rng (core.convert.num.FromU16Bool.from binder))⟩ = ok a1 →
+        scope_backend.Storage.record_free_bound { s with packed := a1 } index
+          (core.cmp.impls.OrdU32.max fra frb) = ok self1 → self1 = s' →
+        TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
+      intro frb hfrb hfbs a1 self1 hii ha1 hrec hs'
+      subst s' i
+      have hmax := u32_max_val fra frb
+      have h127 : 127 ≤ (core.cmp.impls.OrdU32.max fra frb).val := by
+        rw [hmax]
+        rcases hsat with hs | hs
+        · have := hfas hs; omega
+        · have := hfbs hs; omega
+      have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by rw [hz] at h127; simp at h127
+      obtain ⟨hk, hp1, hw1, htb⟩ := commit_record (S := { s with packed := a1 }) hbase rfl rfl rfl rfl
+        (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
+      obtain ⟨-, -, -, hc1, -⟩ := arena_push_wf hwf.packed (by omega) ha1
+      refine ⟨hk, fun p hpc => ?_⟩
+      rw [hp1] at hpc
+      change arenaCell a1 _ = some p at hpc
+      rw [hidx, hc1] at hpc
+      cases hpc
+      exact binary_cell_meta cma cmb hra' hrb' (hmask.mono (by rw [hw1]; exact ArenaExtends.refl _)) hl hf hp
+        (.inr ⟨hsat, rfl, _, htb, by rw [hmax, hfav, hfrb]⟩) hunary
+    split at h7
+    · rename_i hfb
+      obtain ⟨a1, ha1, h8⟩ := bind_eq_ok h7
+      obtain ⟨self1, hrec, h9⟩ := bind_eq_ok h8
+      have hpair := Prod.mk.inj (Result.ok_injective h9)
+      exact hcommit _ (by rw [core.convert.num.FromU32U8.from_val_eq]; exact cmb.freeInline hfb)
+        (fun hn => absurd hfb hn) a1 self1 (Option.some.inj (Option.some.inj hpair.1)) ha1 hrec hpair.2
+    · rename_i hfb
+      obtain ⟨frb, hfrb, h8⟩ := bind_eq_ok h7
+      obtain ⟨hfbv, hfbs⟩ := child_free cmb rfl rfl
+        (show (if inlineFree pb < scope_backend.FREE_SAT then
+            ok (core.convert.num.FromU32U8.from (inlineFree pb)) else
+            scope_backend.Storage.free_slow s b) = ok frb by simp only [hfb, ↓reduceIte]; exact hfrb)
+      obtain ⟨a1, ha1, h9⟩ := bind_eq_ok h8
+      obtain ⟨self1, hrec, h10⟩ := bind_eq_ok h9
+      have hpair := Prod.mk.inj (Result.ok_injective h10)
+      exact hcommit frb hfbv hfbs a1 self1 (Option.some.inj (Option.some.inj hpair.1)) ha1 hrec hpair.2
+
 /-- `Storage::push_binary_inline` (`scope_backend.rs`): an `App`/`Lam`/`Pi` cell written inline
 encodes exact metadata for its term. -/
 theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
@@ -521,10 +987,8 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
     TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
   have hwf := hok.store
   have hbase := hok.tailBase
-  have hu := u32_max_le_usize_max
-  have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-  unfold scope_backend.Storage.push_binary_inline at h
-  simp (config := { maxSteps := 4000000 }) only [lift, bind_ok] at h
+  rw [push_binary_inline_split] at h
+  simp only [lift, bind_ok] at h
   obtain ⟨pa, hpa, h1⟩ := bind_eq_ok h
   obtain ⟨pb, hpb, h2⟩ := bind_eq_ok h1
   clear h h1
@@ -533,376 +997,13 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
   rw [cast_usize_val] at hca hcb
   have cma := hok.cells a pa ra hca hra
   have cmb := hok.cells b pb rb hcb hrb
-  simp (config := { maxSteps := 4000000 }) only [wide_bit_eq, bind_ok] at h2
+  simp only [wide_bit_eq, bind_ok] at h2
   obtain ⟨st, hst, h3⟩ := bind_eq_ok h2
-  clear h2
-  cases st with
-  | inl t =>
-    obtain ⟨pn, pn1, u⟩ := t
-    have key : pn = pa ∧ pn1 = pb ∧ pa.rng ≠ core.num.U16.MAX ∧ pb.rng ≠ core.num.U16.MAX ∧
-        MaskEnc s u raw := by
-      by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
-      · rw [ite_eq_left hz] at hst
-        obtain ⟨hza, hzb⟩ := wide_zero_of_or hz
-        obtain ⟨hra', hma⟩ := cma.inline_mask hza
-        obtain ⟨hrb', hmb⟩ := cmb.inline_mask hzb
-        cases binder
-        · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hst
-          cases Result.ok_injective hst
-          obtain ⟨h0, h1⟩ := inline_or hza hzb hma hmb
-          exact ⟨rfl, rfl, hra', hrb', .inr (.inl ⟨h0, h1.congr (fun k => by rw [ho]; simp)⟩)⟩
-        · simp only [↓reduceIte, bind_ok] at hst
-          cases Result.ok_injective hst
-          obtain ⟨hs0, hs1⟩ := inline_shr hzb hmb
-          obtain ⟨h0, h1⟩ := inline_or hza hs0 hma hs1
-          exact ⟨rfl, rfl, hra', hrb', .inr (.inl ⟨h0, h1.congr (fun k => by rw [ho]; simp)⟩)⟩
-      · rw [ite_eq_right hz] at hst
-        by_cases hra' : pa.rng < core.num.U16.MAX
-        · rw [ite_eq_left hra'] at hst
-          by_cases hrb' : pb.rng < core.num.U16.MAX
-          · rw [ite_eq_left hrb'] at hst
-            obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
-            cases s1 with
-            | inr q => cases Result.ok_injective hst'
-            | inl u1 =>
-              cases Result.ok_injective hst'
-              refine ⟨rfl, rfl, u16_lt_max_ne hra', u16_lt_max_ne hrb', ?_⟩
-              split at hs1
-              · cases Result.ok_injective hs1; exact .inl rfl
-              · rename_i hpau
-                split at hs1
-                · cases Result.ok_injective hs1; exact .inl rfl
-                · rename_i hpbu
-                  simp only [not_wide_mask] at hs1
-                  obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
-                  obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
-                  obtain ⟨hna, hpa', hwa⟩ := child_mask cma (u16_lt_max_ne hra') hpau hma
-                  obtain ⟨hnb, hpb', hwb⟩ := child_mask cmb (u16_lt_max_ne hrb') hpbu hmb
-                  obtain ⟨mb1, hmb1, hs4⟩ := bind_eq_ok hs3
-                  have hmb1' : mb1 = if binder then UScalar.wrapping_shr_IScalar mb 1#i32 else mb := by
-                    cases binder <;> simpa using hmb1.symm
-                  have hcomb := combined_mask (binder := binder) hpa' hpb' hnb ho
-                  rw [← hmb1'] at hcomb
-                  split at hs4
-                  · rename_i hlt
-                    cases Result.ok_injective hs4
-                    have hlt' : (ma ||| mb1).val < 2 ^ 31 := by
-                      have := (UScalar.lt_equiv _ _).mp hlt
-                      rw [shl_one_31_val] at this; simpa using this
-                    obtain ⟨hround, hz⟩ := mask_inline hlt'
-                    exact .inr (.inl ⟨hz, by rw [hround]; exact hcomb⟩)
-                  · split at hs4
-                    · cases Result.ok_injective hs4; exact .inl rfl
-                    · rename_i hnall
-                      obtain ⟨s2, hs2', hs5⟩ := bind_eq_ok hs4
-                      cases s2 with
-                      | inr w =>
-                        cases Result.ok_injective hs5
-                        split at hs2'
-                        · rename_i heqa
-                          split at hs2'
-                          · rename_i hwbit
-                            cases Result.ok_injective hs2'
-                            have hwbit' : (pa.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
-                            exact .inr (.inr ⟨hwbit', hpau, ma, (hwa hwbit').1, (hwa hwbit').2, hna, by rw [← heqa]; exact hcomb⟩)
-                          · cases Result.ok_injective hs2'
-                        · cases Result.ok_injective hs2'
-                      | inl _ =>
-                        simp only at hs5
-                        obtain ⟨s3, hs3', hs6⟩ := bind_eq_ok hs5
-                        cases s3 with
-                        | inr w =>
-                          cases Result.ok_injective hs6
-                          split at hs3'
-                          · rename_i heqb
-                            split at hs3'
-                            · rename_i hwbit
-                              cases Result.ok_injective hs3'
-                              have hwbit' : (pb.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
-                              exact .inr (.inr ⟨hwbit', hpbu, mb, (hwb hwbit').1, (hwb hwbit').2, hnb, by rw [← heqb]; exact hcomb⟩)
-                            · cases Result.ok_injective hs3'
-                          · cases Result.ok_injective hs3'
-                        | inl _ =>
-                          simp only at hs6
-                          unwind hs6
-                          all_goals cases Result.ok_injective hs6
-          · rw [ite_eq_right hrb'] at hst
-            cases Result.ok_injective hst
-        · rw [ite_eq_right hra'] at hst
-          cases Result.ok_injective hst
-    obtain ⟨hpn, hpn1, hra', hrb', hmask⟩ := key
-    subst pn pn1
-    simp only [inline_free_eq, flag_poly_eq, bind_ok] at h3
-    obtain ⟨len, hlen, h4⟩ := bind_eq_ok h3
-    have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
-    obtain ⟨o, hno, h5⟩ := bind_eq_ok h4
-    cases o with
-    | none => cases Result.ok_injective h5
-    | some index =>
-    obtain ⟨hidx, -, hroom⟩ := next_index_some hno
-    rw [hlenv] at hidx hroom
-    simp only at h5
-    obtain ⟨s1, hs1, h6⟩ := bind_eq_ok h5
-    cases s1 with
-    | inr q =>
-      -- both free bounds inline
-      split at hs1
-      · rename_i hfa
-        split at hs1
-        · rename_i hfb
-          obtain ⟨a1, ha1, hs1'⟩ := bind_eq_ok hs1
-          cases Result.ok_injective hs1'
-          have hpair := Prod.mk.inj (Result.ok_injective h6)
-          have hii : index = i := Option.some.inj (Option.some.inj hpair.1)
-          subst i
-          have hs' := hpair.2
-          subst hs'
-          obtain ⟨-, -, -, hc1, -⟩ := arena_push_wf hwf.packed (by omega) ha1
-          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
-          change arenaCell a1 _ = some p at hpc
-          rw [hidx, hc1] at hpc
-          cases hpc
-          exact binary_cell_meta cma cmb hra' hrb' hmask hl hf hp (.inl ⟨hfa, hfb, rfl⟩) hunary
-        · cases Result.ok_injective hs1
-      · cases Result.ok_injective hs1
-    | inl poly1 =>
-      have hpoly1 : poly1 = (pa.flags ||| pb.flags) &&& 1#u8 := by
-        split at hs1
-        · split at hs1
-          · obtain ⟨_, _, hs1'⟩ := bind_eq_ok hs1
-            cases Result.ok_injective hs1'
-          · cases Result.ok_injective hs1; rfl
-        · cases Result.ok_injective hs1; rfl
-      have hsat : ¬ inlineFree pa < scope_backend.FREE_SAT ∨ ¬ inlineFree pb < scope_backend.FREE_SAT := by
-        by_contra hc
-        rcases not_or.mp hc with ⟨hc1, hc2⟩
-        simp only [not_not.mp hc1, not_not.mp hc2, ↓reduceIte] at hs1
-        obtain ⟨_, _, hs1'⟩ := bind_eq_ok hs1
-        cases Result.ok_injective hs1'
-      subst hpoly1
-      simp only at h6
-      obtain ⟨fra, hfra, h7⟩ := bind_eq_ok h6
-      obtain ⟨hfav, hfas⟩ := child_free cma rfl rfl hfra
-      have hcommit : ∀ (frb : U32), frb.val = rb.freeBound →
-          (¬ inlineFree pb < scope_backend.FREE_SAT → 127 ≤ frb.val) →
-          ∀ (a1 : verified_arena.Arena scope_backend.PackedNode) (self1 : scope_backend.Storage),
-          index = i →
-          verified_arena.Arena.push s.packed ⟨a, b, u, kind, UScalar.wrapping_shl_UScalar scope_backend.FREE_SAT
-            scope_backend.FREE_SHIFT ||| ((pa.flags ||| pb.flags) &&& 1#u8), core.cmp.impls.OrdU16.max pa.rng
-            (core.num.U16.saturating_sub pb.rng (core.convert.num.FromU16Bool.from binder))⟩ = ok a1 →
-          scope_backend.Storage.record_free_bound { s with packed := a1 } index
-            (core.cmp.impls.OrdU32.max fra frb) = ok self1 → self1 = s' →
-          TailKept s s' ∧ ∀ p, arenaCell s'.packed i.val = some p → CellMetaOK L s' i p raw := by
-        intro frb hfrb hfbs a1 self1 hii ha1 hrec hs'
-        subst s' i
-        have hmax := u32_max_val fra frb
-        have h127 : 127 ≤ (core.cmp.impls.OrdU32.max fra frb).val := by
-          rw [hmax]
-          rcases hsat with hs | hs
-          · have := hfas hs; omega
-          · have := hfbs hs; omega
-        have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by rw [hz] at h127; simp at h127
-        obtain ⟨hk, hp1, hw1, htb⟩ := commit_record (S := { s with packed := a1 }) hbase rfl rfl rfl rfl
-          (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
-        obtain ⟨-, -, -, hc1, -⟩ := arena_push_wf hwf.packed (by omega) ha1
-        refine ⟨hk, fun p hpc => ?_⟩
-        rw [hp1] at hpc
-        change arenaCell a1 _ = some p at hpc
-        rw [hidx, hc1] at hpc
-        cases hpc
-        exact binary_cell_meta cma cmb hra' hrb' (hmask.mono (by rw [hw1]; exact ArenaExtends.refl _)) hl hf hp
-          (.inr ⟨hsat, rfl, _, htb, by rw [hmax, hfav, hfrb]⟩) hunary
-      split at h7
-      · rename_i hfb
-        obtain ⟨a1, ha1, h8⟩ := bind_eq_ok h7
-        obtain ⟨self1, hrec, h9⟩ := bind_eq_ok h8
-        have hpair := Prod.mk.inj (Result.ok_injective h9)
-        exact hcommit _ (by rw [core.convert.num.FromU32U8.from_val_eq]; exact cmb.freeInline hfb)
-          (fun hn => absurd hfb hn) a1 self1 (Option.some.inj (Option.some.inj hpair.1)) ha1 hrec hpair.2
-      · rename_i hfb
-        obtain ⟨frb, hfrb, h8⟩ := bind_eq_ok h7
-        obtain ⟨hfbv, hfbs⟩ := child_free cmb rfl rfl
-          (show (if inlineFree pb < scope_backend.FREE_SAT then
-              ok (core.convert.num.FromU32U8.from (inlineFree pb)) else
-              scope_backend.Storage.free_slow s b) = ok frb by simp only [hfb, ↓reduceIte]; exact hfrb)
-        obtain ⟨a1, ha1, h9⟩ := bind_eq_ok h8
-        obtain ⟨self1, hrec, h10⟩ := bind_eq_ok h9
-        have hpair := Prod.mk.inj (Result.ok_injective h10)
-        exact hcommit frb hfbv hfbs a1 self1 (Option.some.inj (Option.some.inj hpair.1)) ha1 hrec hpair.2
-  | inr q =>
-    simp only at h3
-    have hq := Result.ok_injective h3
-    subst hq
-    by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
-    · rw [ite_eq_left hz] at hst
-      cases binder <;> simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hst <;>
-        cases Result.ok_injective hst
-    · rw [ite_eq_right hz] at hst
-      by_cases hra' : pa.rng < core.num.U16.MAX
-      · rw [ite_eq_left hra'] at hst
-        by_cases hrb' : pb.rng < core.num.U16.MAX
-        · rw [ite_eq_left hrb'] at hst
-          obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
-          cases s1 with
-          | inl u1 => cases Result.ok_injective hst'
-          | inr q' =>
-          cases Result.ok_injective hst'
-          have hra'' := u16_lt_max_ne hra'
-          have hrb'' := u16_lt_max_ne hrb'
-          split at hs1
-          · cases Result.ok_injective hs1
-          · rename_i hpau
-            split at hs1
-            · cases Result.ok_injective hs1
-            · rename_i hpbu
-              simp only [not_wide_mask] at hs1
-              obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
-              obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
-              obtain ⟨hna, hpa', -⟩ := child_mask cma hra'' hpau hma
-              obtain ⟨hnb, hpb', -⟩ := child_mask cmb hrb'' hpbu hmb
-              obtain ⟨mb1, hmb1, hs4⟩ := bind_eq_ok hs3
-              have hmb1' : mb1 = if binder then UScalar.wrapping_shr_IScalar mb 1#i32 else mb := by
-                cases binder <;> simpa using hmb1.symm
-              have hcomb := combined_mask (binder := binder) hpa' hpb' hnb ho
-              rw [← hmb1'] at hcomb
-              split at hs4
-              · cases Result.ok_injective hs4
-              · rename_i hge31
-                have hge31' : 2 ^ 31 ≤ (ma ||| mb1).val := by
-                  have hnl : ¬ (ma ||| mb1).val < (core.convert.num.FromU64U32.from 2147483648#u32).val := hge31
-                  rw [core.convert.num.FromU64U32.from_val_eq] at hnl
-                  have hv : (2147483648#u32 : U32).val = 2 ^ 31 := by decide
-                  omega
-                split at hs4
-                · cases Result.ok_injective hs4
-                · rename_i hnall
-                  obtain ⟨s2, hs2', hs5⟩ := bind_eq_ok hs4
-                  cases s2 with
-                  | inr w => cases Result.ok_injective hs5
-                  | inl _ =>
-                  simp only at hs5
-                  obtain ⟨s3, hs3', hs6⟩ := bind_eq_ok hs5
-                  cases s3 with
-                  | inr w => cases Result.ok_injective hs6
-                  | inl _ =>
-                  simp only [inline_free_eq, flag_poly_eq, bind_ok] at hs6
-                  obtain ⟨len, hlen, hs7⟩ := bind_eq_ok hs6
-                  have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
-                  obtain ⟨o, hno, hs8⟩ := bind_eq_ok hs7
-                  cases o with
-                  | none => cases Result.ok_injective hs8
-                  | some index =>
-                  obtain ⟨hidx, -, hroom⟩ := next_index_some hno
-                  rw [hlenv] at hidx hroom
-                  simp only at hs8
-                  obtain ⟨wl, hwl, hs9⟩ := bind_eq_ok hs8
-                  have hwlv := arena_len_of_bounded hwf.wide_masks.bounded hwl
-                  obtain ⟨r, hr, hs10⟩ := bind_eq_ok hs9
-                  cases r with
-                  | Err _ => cases Result.ok_injective hs10
-                  | Ok widx =>
-                  obtain ⟨hwidx, -⟩ := try_from_ok hr
-                  simp only at hs10
-                  have hwb : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by
-                    rw [U32.wrapping_sub_val_eq, UScalar.size_def]; rfl
-                  split at hs10
-                  · cases Result.ok_injective hs10
-                  · rename_i hwlt
-                    have hwlt' : widx.val < 2 ^ 31 - 1 := by
-                      have : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ widx.val := hwlt
-                      omega
-                    obtain ⟨a1, ha1, hs11⟩ := bind_eq_ok hs10
-                    have hwbd := hwf.wideMasksBound
-                    obtain ⟨-, hwc, -⟩ := SideStep.push hwf.wide_masks (by omega) ha1
-                    have hwcell : arenaCell a1 widx.val = some (ma ||| mb1) := by
-                      rw [hwidx, hwlv]; exact hwc
-                    obtain ⟨hw0, hl0, hna0⟩ := wide_ref_spec hwlt'
-                    have hmaskW : ∀ S : scope_backend.Storage, S.wide_masks = a1 →
-                        MaskEnc S (2147483648#u32 ||| widx) raw := fun S hS =>
-                      .inr (.inr ⟨hw0, hna0, _, by rw [hl0, hS]; exact hwcell, hge31', hnall, hcomb⟩)
-                    obtain ⟨s4, hs4', hs12⟩ := bind_eq_ok hs11
-                    cases s4 with
-                    | inr q4 =>
-                      split at hs4'
-                      · rename_i hfa
-                        split at hs4'
-                        · rename_i hfb
-                          obtain ⟨a2, ha2, hs4''⟩ := bind_eq_ok hs4'
-                          cases Result.ok_injective hs4''
-                          cases Result.ok_injective hs12
-                          obtain ⟨-, -, -, hc2, -⟩ := arena_push_wf hwf.packed (by omega) ha2
-                          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
-                          change arenaCell a2 _ = some p at hpc
-                          rw [hidx, hc2] at hpc
-                          cases hpc
-                          exact binary_cell_meta cma cmb hra'' hrb'' (hmaskW _ rfl) hl hf hp
-                            (.inl ⟨hfa, hfb, rfl⟩) hunary
-                        · cases Result.ok_injective hs4'
-                      · cases Result.ok_injective hs4'
-                    | inl _ =>
-                      have hsat : ¬ inlineFree pa < scope_backend.FREE_SAT ∨
-                          ¬ inlineFree pb < scope_backend.FREE_SAT := by
-                        by_contra hc
-                        rcases not_or.mp hc with ⟨hc1, hc2⟩
-                        simp only [not_not.mp hc1, not_not.mp hc2, ↓reduceIte] at hs4'
-                        obtain ⟨_, _, hs4''⟩ := bind_eq_ok hs4'
-                        cases Result.ok_injective hs4''
-                      simp only at hs12
-                      obtain ⟨fra, hfra, hs13⟩ := bind_eq_ok hs12
-                      obtain ⟨hfav, hfas⟩ := child_free (S := { s with wide_masks := a1 }) cma rfl rfl hfra
-                      have hcommit : ∀ (frb : U32), frb.val = rb.freeBound →
-                          (¬ inlineFree pb < scope_backend.FREE_SAT → 127 ≤ frb.val) →
-                          ∀ (a2 : verified_arena.Arena scope_backend.PackedNode) (self1 : scope_backend.Storage),
-                          verified_arena.Arena.push s.packed ⟨a, b, 2147483648#u32 ||| widx, kind,
-                            UScalar.wrapping_shl_UScalar scope_backend.FREE_SAT scope_backend.FREE_SHIFT |||
-                              ((pa.flags ||| pb.flags) &&& 1#u8), core.cmp.impls.OrdU16.max pa.rng
-                            (core.num.U16.saturating_sub pb.rng (core.convert.num.FromU16Bool.from binder))⟩ = ok a2 →
-                          scope_backend.Storage.record_free_bound { s with packed := a2, wide_masks := a1 } index
-                            (core.cmp.impls.OrdU32.max fra frb) = ok self1 →
-                          TailKept s self1 ∧ ∀ p, arenaCell self1.packed index.val = some p →
-                            CellMetaOK L self1 index p raw := by
-                        intro frb hfrb hfbs a2 self1 ha2 hrec
-                        have hmax := u32_max_val fra frb
-                        have h127 : 127 ≤ (core.cmp.impls.OrdU32.max fra frb).val := by
-                          rw [hmax]
-                          rcases hsat with hs | hs
-                          · have := hfas hs; omega
-                          · have := hfbs hs; omega
-                        have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by
-                          rw [hz] at h127; simp at h127
-                        obtain ⟨hk, hp1, hw1, htb⟩ := commit_record
-                          (S := { s with packed := a2, wide_masks := a1 }) hbase rfl rfl rfl rfl
-                          (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
-                        obtain ⟨-, -, -, hc2, -⟩ := arena_push_wf hwf.packed (by omega) ha2
-                        refine ⟨hk, fun p hpc => ?_⟩
-                        rw [hp1] at hpc
-                        change arenaCell a2 _ = some p at hpc
-                        rw [hidx, hc2] at hpc
-                        cases hpc
-                        exact binary_cell_meta cma cmb hra'' hrb'' (hmaskW _ hw1) hl hf hp
-                          (.inr ⟨hsat, rfl, _, htb, by rw [hmax, hfav, hfrb]⟩) hunary
-                      split at hs13
-                      · rename_i hfb
-                        obtain ⟨a2, ha2, hs14⟩ := bind_eq_ok hs13
-                        obtain ⟨self1, hrec, hs15⟩ := bind_eq_ok hs14
-                        cases Result.ok_injective hs15
-                        exact hcommit _ (by rw [core.convert.num.FromU32U8.from_val_eq]; exact cmb.freeInline hfb)
-                          (fun hn => absurd hfb hn) a2 _ ha2 hrec
-                      · rename_i hfb
-                        obtain ⟨frb, hfrb, hs14⟩ := bind_eq_ok hs13
-                        obtain ⟨hfbv, hfbs⟩ := child_free (S := { s with wide_masks := a1 }) cmb rfl rfl
-                          (show (if inlineFree pb < scope_backend.FREE_SAT then
-                              ok (core.convert.num.FromU32U8.from (inlineFree pb)) else
-                              scope_backend.Storage.free_slow { s with wide_masks := a1 } b) = ok frb by
-                            simp only [hfb, ↓reduceIte]; exact hfrb)
-                        obtain ⟨a2, ha2, hs15⟩ := bind_eq_ok hs14
-                        obtain ⟨self1, hrec, hs16⟩ := bind_eq_ok hs15
-                        cases Result.ok_injective hs16
-                        exact hcommit frb hfbv hfbs a2 _ ha2 hrec
-        · rw [ite_eq_right hrb'] at hst
-          cases Result.ok_injective hst
-      · rw [ite_eq_right hra'] at hst
-        cases Result.ok_injective hst
+  rcases st with ⟨pn, pn1, u⟩ | q
+  · obtain ⟨rfl, rfl, hra', hrb', hmask⟩ := binPlan_meta_inl cma cmb ho hst
+    exact binCommit_meta hwf hbase cma cmb hl hf hp hunary hra' hrb' hmask h3
+  · cases Result.ok_injective h3
+    exact binPlan_meta_inr hwf hbase cma cmb hl ho hf hp hunary hst
 
 theorem inlineFree_le (p : scope_backend.PackedNode) : (inlineFree p).val ≤ 127 := by
   unfold inlineFree
