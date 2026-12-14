@@ -173,7 +173,7 @@ theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bo
         obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
         refine ⟨none, sl, const_view_empty hnv, ?_, h⟩
         cases Result.ok_injective hsl
-        first | rfl | simp [UniverseArgs.toList, Array.to_slice, Slice.val, Array.empty]
+        rfl
       · simp only [hmv, ↓reduceIte] at h; cases Result.ok_injective h
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
