@@ -154,31 +154,30 @@ def reduceKeyBranch (run : Ident) : TacticM Unit := withMainContext do
   if type != decl.type then
     replaceMainGoal [← (← getMainGoal).changeLocalDecl decl.fvarId type]
 
-/-- Lift the generated type family one Fin case at a time. Each step checks
-only its own carrier and the already typed tail. -/
-private def consFits (Fits : Type → Type) {n : Nat} (head : Type) (tail : Fin n → Type)
-    (first : Fits head) (rest : ∀ i, Fits (tail i)) :
-    ∀ i : Fin (n + 1), Fits (Fin.cases (motive := fun _ => Type) head tail i) :=
-  Fin.cases first rest
+/-- Use the same test for the type and its carrier, so each concrete index
+reduces to the instance synthesized at the selected leaf. -/
+private def selectCarrier (C : Type → Type) (test : Bool) (left right : Type)
+    (l : C left) (r : C right) : C (Bool.casesOn (motive := fun _ => Type) test left right) :=
+  Bool.casesOn (motive := fun b => C (Bool.casesOn (motive := fun _ => Type) b left right)) test l r
 
-private partial def carrierCases (carrier family : Expr) : MetaM Expr := do
-  let family := family.consumeMData
-  if family.isLambda then
-    unless family.bindingBody!.isAppOf ``Fin.elim0 do throwError "expected empty Fin family"
-    return mkLambda `i .default family.bindingDomain!
-      (mkApp2 (mkConst ``Fin.elim0 [.succ .zero]) (mkApp carrier family.bindingBody!) (.bvar 0))
-  unless family.isAppOfArity ``Fin.cases 4 do throwError "expected generated Fin family"
-  let head := family.getArg! 2
-  let tail := family.getArg! 3
-  let first ← synthInstance (mkApp carrier (← whnf head))
-  return mkApp6 (mkConst ``consFits) carrier (family.getArg! 0) head tail first (← carrierCases carrier tail)
+private partial def carrierTree (carrier tree : Expr) : MetaM Expr := do
+  let tree := tree.consumeMData
+  if tree.isAppOfArity ``Bool.casesOn 4 then
+    let left := tree.getArg! 2
+    let right := tree.getArg! 3
+    return mkApp6 (mkConst ``selectCarrier) carrier (tree.getArg! 1) left right
+      (← carrierTree carrier left) (← carrierTree carrier right)
+  if tree.hasLooseBVars then throwError "expected a concrete carrier leaf"
+  synthInstance (mkApp carrier (← whnf tree))
 
 elab "key_carrier% " cls:ident family:ident : term => do
   let decl ← realizeGlobalConstNoOverloadWithInfo family
   let some root := (← getConstInfo decl).value? | throwError "missing carrier family"
   let some familyName := root.constName? | throwError "expected a named carrier family"
-  let some cases := (← getConstInfo familyName).value? | throwError "missing Fin cases"
-  carrierCases (mkConst (← realizeGlobalConstNoOverloadWithInfo cls)) cases
+  let some cases := (← getConstInfo familyName).value? | throwError "missing carrier tree"
+  unless cases.isLambda do throwError "expected a generated type family"
+  let carrier := mkConst (← realizeGlobalConstNoOverloadWithInfo cls)
+  return mkLambda `i .default cases.bindingDomain! (← carrierTree carrier cases.bindingBody!)
 
 partial def keyMemberNames (e : Expr) : MetaM (Array Name) := do
   let e := e.consumeMData

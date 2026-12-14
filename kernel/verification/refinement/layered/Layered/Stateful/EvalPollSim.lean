@@ -1,5 +1,6 @@
 import Layered.Nbe.Physical.Knot
 import Layered.Stateful.EngineFrame
+import Layered.Stateful.KeyDispatch
 import LeapRefinement.Host.SessionPoolBody
 import LeapRefinement.Host.Twin.Bodies.L006_0
 import LeapRefinement.Host.Twin.Bodies.L007_0
@@ -37,8 +38,7 @@ four polling `check.Checker.telescope` instantiations.
      at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
      (including `probe_spines_loop`'s `.inl` engine and `.inr` flattened `limits.Budget`, and the
      6 range-loop identity writebacks).
-   - For the 2 `call_mut` exceptions (`i = 65` `conv_lambdas.closure...call_mut`, `i = 94`
-     `conv_pis.closure...call_mut`, `Funs.lean:46146-46169, 46309-46332`), `OutEqModToken`
+   - For the two conversion closure writebacks (`conv_lambdas` and `conv_pis`), `OutEqModToken`
      compares the verdicts `Result Bool Fail` by equality and applies each side's third writeback
      `back2` to its own returned closure `c`, comparing `back2 c` and `back2₀ c₀` on all four
      closure fields while discarding `back` and `back1`.
@@ -86,6 +86,7 @@ four polling `check.Checker.telescope` instantiations.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Refinement.Terms Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Host.Transfer Leap.Statement Leap.EndStatement
 open Layered.Sim Layered.Terms Layered.Check Layered.Nbe.Physical
@@ -276,7 +277,7 @@ instance {α β : Type} [EqModToken α] [EqModToken β] : EqModToken (_root_.Sum
   trans := fun {x y z} h₁ h₂ => by
     cases x <;> cases y <;> cases z <;> first | exact EqModToken.trans h₁ h₂ | cases h₁ | cases h₂
 
-/-- Per-member output relation for member 65 (`nbe.Engine.conv_lambdas.closure...call_mut`,
+/-- Output relation for the `conv_lambdas` closure writeback (`call_mut`,
 `Funs.lean:46309-46332`): equal verdict and `EqModToken` on all four fields of `back2 c`,
 discarding `back` and `back1`. -/
 def ConvLambdasCallMutOutRel
@@ -288,7 +289,7 @@ def ConvLambdasCallMutOutRel
   let (r₂, c₂, _, _, back2₂) := w₂
   r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
 
-/-- Per-member output relation for member 94 (`nbe.Engine.conv_pis.closure...call_mut`,
+/-- Output relation for the `conv_pis` closure writeback (`call_mut`,
 `Funs.lean:46146-46169`): equal verdict and `EqModToken` on all four fields of `back2 c`,
 discarding `back` and `back1`. -/
 def ConvPisCallMutOutRel
@@ -300,93 +301,63 @@ def ConvPisCallMutOutRel
   let (r₂, c₂, _, _, back2₂) := w₂
   r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
 
-private abbrev finStep {n : Nat} {T : Type} {Ts : Fin n → Type}
-    (r : T → T → Prop) (rs : ∀ i : Fin n, Ts i → Ts i → Prop) :
-    ∀ i : Fin (n + 1), Fin.cases T Ts i → Fin.cases T Ts i → Prop :=
-  Fin.cases r rs
+private abbrev EvaluatorIn := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
+private abbrev EvaluatorOut := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 
-local macro "finStepEq" rest:term : term =>
-  `(finStep (by exact EqModToken.rel) $rest)
-local macro "finStepEq5" rest:term : term =>
-  `(finStepEq (finStepEq (finStepEq (finStepEq (finStepEq $rest)))))
-local macro "finStepEq10" rest:term : term =>
-  `(finStepEq5 (finStepEq5 $rest))
+/-- Structural token equality on each concrete evaluator input type. -/
+def InEqModToken (i : Fin 147) :
+    EvaluatorIn i →
+    EvaluatorIn i → Prop :=
+  @EqModToken.rel _ ((key_carrier% EqModToken
+    EvaluatorIn) i)
 
-set_option maxRecDepth 2000 in
-/-- Concrete per-index `EqModToken` on all 147 `L014_0` input types, synthesized at each concrete
-branch of `Fin.cases` after expected-type propagation unfolds `In`, preventing the low-priority
-`Eq` fallback from firing on an abstract index. -/
-def InEqModToken : (i : Fin 147) →
-    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
-    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i → Prop :=
-  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
-  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
-  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
-  finStepEq5 (finStepEq (finStepEq (fun i => i.elim0)))))))))))))))))
-
-set_option maxRecDepth 2000 in
-/-- Concrete per-index output relation across all 147 `L014_0` members:
-- member 65 (`conv_lambdas.closure...call_mut`): `ConvLambdasCallMutOutRel`;
-- member 94 (`conv_pis.closure...call_mut`): `ConvPisCallMutOutRel`;
-- all other 145 members: concrete structural `EqModToken.rel` (including all 20 tagwise `Sum`
-  outputs, `probe_spines_loop`'s bare `limits.Budget`, and the 6 identity range writebacks). -/
-def OutEqModToken : (i : Fin 147) →
-    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i →
-    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i → Prop :=
-  -- 0..59 (60)
-  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
-  -- 60..64 (5), then 65 (conv_lambdas.call_mut), then 66..69 (4)
-  finStepEq5 (finStep ConvLambdasCallMutOutRel (
-  finStepEq (finStepEq (finStepEq (finStepEq (
-  -- 70..89 (20)
-  finStepEq10 (finStepEq10 (
-  -- 90..93 (4), then 94 (conv_pis.call_mut), then 95..99 (5)
-  finStepEq (finStepEq (finStepEq (finStepEq (
-  finStep ConvPisCallMutOutRel (finStepEq5 (
-  -- 100..146 (47)
-  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
-  finStepEq5 (finStepEq (finStepEq (fun i => i.elim0)))))))))))))))))))))))))))
+/-- Structural token equality on evaluator outputs, with the `back2` relations
+for the two conversion closure writebacks. -/
+def OutEqModToken (i : Fin 147) :
+    EvaluatorOut i →
+    EvaluatorOut i → Prop :=
+  if h : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then
+    h.symm ▸ ConvLambdasCallMutOutRel
+  else if h : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then
+    h.symm ▸ ConvPisCallMutOutRel
+  else
+    @EqModToken.rel _ ((key_carrier% EqModToken
+      EvaluatorOut) i)
 
 /-! Definitional sanity checks verifying that concrete-index synthesis picks the intended
 non-`Eq` relations on `Sum` outputs, flattened `Budget`, and both conversion closures. -/
 
-set_option maxRecDepth 2000 in
-theorem inEqModToken_65_eq
+theorem inEqModToken_conv_lambdas_call_mut
     (c₁ c₂ : nbe.Engine.conv_lambdas.closure) (u₁ u₂ : Unit) :
-    InEqModToken (65 : Fin 147) (c₁, u₁) (c₂, u₂) =
+    InEqModToken Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index (c₁, u₁) (c₂, u₂) =
       ((c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2) ∧
         u₁ = u₂) := rfl
 
-set_option maxRecDepth 2000 in
-theorem inEqModToken_94_eq
+theorem inEqModToken_conv_pis_call_mut
     (c₁ c₂ : nbe.Engine.conv_pis.closure) (u₁ u₂ : Unit) :
-    InEqModToken (94 : Fin 147) (c₁, u₁) (c₂, u₂) =
+    InEqModToken Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index (c₁, u₁) (c₂, u₂) =
       ((c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2) ∧
         u₁ = u₂) := rfl
 
-set_option maxRecDepth 2000 in
-theorem outEqModToken_65_eq
-    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out (65 : Fin 147)) :
-    OutEqModToken (65 : Fin 147) w₁ w₂ = ConvLambdasCallMutOutRel w₁ w₂ := rfl
+theorem outEqModToken_conv_lambdas_call_mut
+    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    OutEqModToken Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index w₁ w₂ = ConvLambdasCallMutOutRel w₁ w₂ := rfl
 
-set_option maxRecDepth 2000 in
-theorem outEqModToken_94_eq
-    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out (94 : Fin 147)) :
-    OutEqModToken (94 : Fin 147) w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
+theorem outEqModToken_conv_pis_call_mut
+    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    OutEqModToken Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
 
-theorem outEqModToken_2_inl_eq
+theorem outEqModToken_whnf_walk_loop0_inl
     (e₁ e₂ : nbe.Engine) (v₁ v₂ : nbe.V)
     (sv₁ sv₂ : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (d₁ d₂ : U32) :
-    OutEqModToken (2 : Fin 147) (.inl (e₁, v₁, sv₁, d₁)) (.inl (e₂, v₂, sv₂, d₂)) =
+    OutEqModToken Engine.whnf_walk_loop0.index (.inl (e₁, v₁, sv₁, d₁)) (.inl (e₂, v₂, sv₂, d₂)) =
       (EngineEqModToken e₁ e₂ ∧ v₁ = v₂ ∧ sv₁ = sv₂ ∧ d₁ = d₂) := rfl
 
-set_option maxRecDepth 2000 in
-theorem outEqModToken_86_inl_eq (b₁ b₂ : Bool) (e₁ e₂ : nbe.Engine) :
-    OutEqModToken (86 : Fin 147) (.inl (b₁, e₁)) (.inl (b₂, e₂)) =
+theorem outEqModToken_probe_spines_loop_inl (b₁ b₂ : Bool) (e₁ e₂ : nbe.Engine) :
+    OutEqModToken Engine.probe_spines_loop.index (.inl (b₁, e₁)) (.inl (b₂, e₂)) =
       (b₁ = b₂ ∧ EngineEqModToken e₁ e₂) := rfl
 
-set_option maxRecDepth 2000 in
-theorem outEqModToken_86_inr_budget
+theorem outEqModToken_probe_spines_loop_inr_budget
     {r₁ r₂ : core.result.Result Bool nbe.Fail} {t₁ t₂ : term.Terms}
     {pk₁ pk₂ : Slice scope_backend.PackedNode} {ex₁ ex₂ : Slice (Array U32 2#usize)}
     {dm₁ dm₂ : Slice env.DeclMeta} {ev₁ ev₂ : env.Environment}
@@ -401,7 +372,7 @@ theorem outEqModToken_86_inr_budget
     {ab₁ ab₂ : Bool} {fl₁ fl₂ : Option nbe.Failure}
     {it₁ it₂ : core.ops.range.Range Usize}
     {bk₁ bk₂ : core.ops.range.Range Usize → core.ops.range.Range Usize}
-    (h : OutEqModToken (86 : Fin 147)
+    (h : OutEqModToken Engine.probe_spines_loop.index
       (.inr (r₁, t₁, pk₁, ex₁, dm₁, ev₁, cx₁, st₁, ps₁, lc₁, lb₁, li₁, le₁, lv₁, sc₁, us₁,
              kn₁, se₁, eg₁, nv₁, wn₁, d₁, dp₁, dl₁, bg₁, ad₁, iw₁, ft₁, te₁, ab₁, fl₁, it₁, bk₁))
       (.inr (r₂, t₂, pk₂, ex₂, dm₂, ev₂, cx₂, st₂, ps₂, lc₂, lb₂, li₂, le₂, lv₂, sc₂, us₂,
