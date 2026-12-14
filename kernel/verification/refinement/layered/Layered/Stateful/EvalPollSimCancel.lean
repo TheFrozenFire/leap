@@ -300,19 +300,19 @@ private noncomputable def verdictFailureBody {α : Type} (en : nbe.Engine) :
                     (a₂.2 (some { locals := a₃.locals, bound := val.bound })) a.2.t a.2.env).bind
                     fun a₄ => Body.lift (Result.ok (core.result.Result.Err a₄, a.2))
 
-private theorem verdict_cancelled_failure_no_poll
+private theorem verdict_plain_failure_no_poll
     {α : Type} {en en' : nbe.Engine}
     {q rest : Cursor pureSignature} {res : core.result.Result α (error_ast.Error error.Diagnostic)}
-    (cancelled : EngineCancelled en)
+    {incoming : error_ast.Error error.Diagnostic}
+    (failure : en.failure = some (.Error incoming))
     (run : (verdictFailureBody (α := α) en).eval (verdictFailureBody (α := α) en).entry q =
       .ok ((res, en'), rest)) :
     (∃ extra, q = extra ++ rest ∧ AllReplies (fun r => r.site ≠ PureSite.cancelPoll) extra) ∧
       (∃ err, res = .Err err) ∧ en' = { en with failure := none } := by
-  obtain ⟨_, _, d, failure⟩ := cancelled
   unfold verdictFailureBody at run
   obtain ⟨⟨f, en₁⟩, take, run⟩ := body_bind_lift_ok run
   have clear : nbe.Engine.take_failure en =
-      .ok (.Error (.Unsupported d), { en with failure := none }) := by
+      .ok (.Error incoming, { en with failure := none }) := by
     unfold nbe.Engine.take_failure
     rw [failure]
     simp only [core.option.Option.take, core.option.Option.expect, ofOption, bind_ok,
@@ -1607,8 +1607,9 @@ private theorem checker_refusal_of_sort_cancelled
   subst mid₂
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body]
     at verdict
+  obtain ⟨_, failure⟩ := cancelled.2.2
   obtain ⟨⟨tail, tailCut, noPoll⟩, ⟨err, rfl⟩, rfl⟩ :=
-    verdict_cancelled_failure_no_poll cancelled verdict
+    verdict_plain_failure_no_poll failure verdict
   obtain ⟨mapped, map, run⟩ := body_bind_lift_ok run
   unfold core.result.Result.map_err at map
   obtain ⟨_, _, map⟩ := bind_eq_ok map
@@ -2088,6 +2089,89 @@ private theorem l014_cancel_conv_types_step (own : Option InputId) (x : In Engin
   · exact (ih Engine.conv.index (en, left, right) q out rest
       (MBody.evalWith_call_ok ((evalWith_dite_neg same).symm.trans run))).2 legal ready
 
+private theorem eval_let_cancel_control {own : Option InputId} {en en' : nbe.Engine}
+    {env₁ : nbe.EnvId} {value body : U32} {res : core.result.Result nbe.V nbe.Fail}
+    {q rest : Cursor pureSignature}
+    (post : L014CancelSpec own Engine.eval_let_loop.index (value, en, env₁, body) q (res, en') rest) :
+    L014CancelSpec own Engine.eval_let.index (en, env₁, value, body) q (res, en') rest := by
+  refine ⟨post.1, ?_⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
+  exact post.2 legal ready
+
+private theorem l014_cancel_eval_let_step (own : Option InputId) (x : In Engine.eval_let.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_let.index x)
+      (members Engine.eval_let.index x) := by
+  intro calls ih q out rest run
+  rw [show members Engine.eval_let.index = Engine.eval_let.member from
+    member_eq% Engine.eval_let.index] at run
+  rcases x with ⟨en, env₁, value, body⟩
+  unfold Engine.eval_let.member at run
+  rcases out with ⟨res, en'⟩
+  exact eval_let_cancel_control (ih Engine.eval_let_loop.index (value, en, env₁, body) q (res, en') rest
+    (MBody.evalWith_call_ok run))
+
+private theorem l014_cancel_eval_lam_args_step (own : Option InputId)
+    (x : In Engine.eval_lam_args.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_lam_args.index x)
+      (members Engine.eval_lam_args.index x) := by
+  intro calls ih q out rest run
+  rw [show members Engine.eval_lam_args.index = Engine.eval_lam_args.member from
+    member_eq% Engine.eval_lam_args.index] at run
+  rcases x with ⟨en, env₁, args, index, lamEnv, firstArg, body⟩
+  unfold Engine.eval_lam_args.member at run
+  obtain ⟨pushed, _, run⟩ := bind_lift_ok run
+  exact ih Engine.eval_lam_args_loop0.index
+    (args, en, env₁, index, lamEnv, firstArg, body, pushed, 1#usize, nbe.UNUSED, en.env, en.context)
+    q out rest (MBody.evalWith_call_ok run)
+
+private theorem l014_cancel_increment_operand_step (own : Option InputId)
+    (x : In Engine.increment_operand.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.increment_operand.index x)
+      (members Engine.increment_operand.index x) := by
+  intro calls ih q out rest run
+  rw [show members Engine.increment_operand.index = Engine.increment_operand.member from
+    member_eq% Engine.increment_operand.index] at run
+  rcases x with ⟨en, root, add, one⟩
+  unfold Engine.increment_operand.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨slot, _, run⟩ := bind_lift_ok run
+  exact ih Engine.increment_operand_loop.index
+    (en, root, add, one, root, alloc.vec.Vec.new _, decide (slot.whnf_or_domain = nbe.NONE),
+      nbe.NONE, en.env, en.context) q out rest (MBody.evalWith_call_ok run)
+
+private theorem l014_cancel_unfold_step (own : Option InputId) (x : In Engine.unfold.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.unfold.index x)
+      (members Engine.unfold.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.unfold.index = Engine.unfold.member from
+    member_eq% Engine.unfold.index] at run
+  rcases x with ⟨en, constant, levels, spine, whnf⟩
+  unfold Engine.unfold.member at run
+  obtain ⟨⟨res, en'⟩, mid, step, run⟩ := bind_call_ok run
+  have first := ih Engine.native_arithmetic.index (en, constant, spine, whnf) q (res, en') mid step
+  have post : CancelMemberPost (cancelExit (resultFailed res) en') q mid := first.2 legal ready
+  cases res with
+  | Err _ =>
+    obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective returned
+    exact post
+  | Ok value =>
+    cases value with
+    | some _ =>
+      obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective returned
+      exact post
+    | none =>
+      obtain ⟨pre, cut⟩ := first.1
+      have next := ih Engine.unfold_body.index (en', constant, levels, spine) mid out rest
+        (MBody.evalWith_call_ok run)
+      exact cancel_compose_after_false cut (post.false_of_success cut rfl) next.1
+        (next.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.sort_level.index
@@ -2138,6 +2222,18 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.conv_types.index
   · subst i
     exact l014_cancel_conv_types_step own x
+  by_cases member : i = Engine.eval_let.index
+  · subst i
+    exact l014_cancel_eval_let_step own x
+  by_cases member : i = Engine.eval_lam_args.index
+  · subst i
+    exact l014_cancel_eval_lam_args_step own x
+  by_cases member : i = Engine.increment_operand.index
+  · subst i
+    exact l014_cancel_increment_operand_step own x
+  by_cases member : i = Engine.unfold.index
+  · subst i
+    exact l014_cancel_unfold_step own x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact l014_cancel_native_operands_step own x
@@ -2225,7 +2321,8 @@ private theorem infer_term_after_cancel
     engine_infer_cancel_control notAborted legal infer used consumed truePoll
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body]
     at verdict
-  obtain ⟨⟨tail, tailCut, noPoll⟩, refusal⟩ := verdict_cancelled_failure_no_poll cancelled verdict
+  obtain ⟨_, failure⟩ := cancelled.2.2
+  obtain ⟨⟨tail, tailCut, noPoll⟩, refusal⟩ := verdict_plain_failure_no_poll failure verdict
   exact ⟨tail, tailCut, cut.append_no_poll noPoll, refusal.1, refusal.2, cancelled⟩
 
 /-- If the generated evaluator call is where the first true poll occurs, the
