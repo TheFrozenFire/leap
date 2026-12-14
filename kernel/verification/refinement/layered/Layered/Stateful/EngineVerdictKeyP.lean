@@ -17,7 +17,6 @@ open Leap.Host.Occurrence (Body MBody)
 open Lean Elab Tactic Meta Command
 open Layered.Stateful.KeyDispatch
 
-set_option maxRecDepth 20000
 set_option autoImplicit false
 
 noncomputable section
@@ -860,6 +859,7 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
         keep_key_member run ih k))
 
 
+set_option maxRecDepth 1200 in
 derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
 
 elab "close_scoped_key_members " group:ident : tactic => do
