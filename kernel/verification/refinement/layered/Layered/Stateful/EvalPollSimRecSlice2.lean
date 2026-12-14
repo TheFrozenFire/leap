@@ -8,7 +8,7 @@ namespace Layered.Stateful.EvalPollSim.RecL014
 
 derive_l014_rec Engine.is_prop_type
 derive_l014_rec Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
-derive_l014_rec Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
+derive_l014_rec Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
 derive_l014_rec Engine.static_proof
 derive_l014_rec Engine.signature
 derive_l014_rec Engine.declared_signature
