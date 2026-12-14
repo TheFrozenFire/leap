@@ -1874,6 +1874,10 @@ pub struct Meta {
     pub(crate) kernel_replayed: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
     pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
+    /// Workspace kernel sections (`>= dep_end`) deferred from the zygote's kernel worker until `0..dep_end` is captured.
+    pub(crate) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
+    /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
+    pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
@@ -2153,6 +2157,8 @@ impl Meta {
             kernel_pending: Default::default(),
             kernel_replayed: Vec::new(),
             kernel_lane_extra: Vec::new(),
+            kernel_deferred: Vec::new(),
+            kernel_preinstalled: Default::default(),
             overlay_entries: Vec::new(),
             simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,
