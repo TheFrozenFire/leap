@@ -98,8 +98,9 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut.eq_body] at h
   unfold nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   obtain ⟨u, v⟩ := c
-  change (do let b ← u.level_allowed args v.deref
-           ok (decide ¬b = true, (u, v))) = ok r
+  change (do
+    let allowed ← u.level_allowed args v.deref
+    ok (decide (¬allowed = true), (u, v))) = ok r
   obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
   have hall' : term.Universes.level_allowed u args v.deref = ok b :=
     term.Universes.level_allowed_src hw hq hall
@@ -120,8 +121,9 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut.eq_body] at h
   unfold nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut
   obtain ⟨u, v⟩ := c
-  change (do let b ← u.level_allowed args v.deref
-           ok (decide ¬b = true, (u, v))) = ok r
+  change (do
+    let allowed ← u.level_allowed args v.deref
+    ok (decide (¬allowed = true), (u, v))) = ok r
   obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
   have hall' : term.Universes.level_allowed u args v.deref = ok b :=
     term.Universes.level_allowed_src hw hq hall
@@ -208,18 +210,14 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
         obtain ⟨p, _, hd'⟩ := bind_eq_ok hd'
         cases (Prod.mk.inj (Result.ok_injective hd')).1
     cases heng
-    first
-      | change Std.bind (nbe.Engine.view self) _ = Result.ok r
-      | show Bind.bind (nbe.Engine.view self) _ = Result.ok r
+    change Std.bind (nbe.Engine.view self) _ = Result.ok r
     obtain ⟨v, h1, h⟩ := body_bind_lift_ok h
     have hvs : v.s = self.s := by
       unfold nbe.Engine.view at h1; cases Result.ok_injective h1; rfl
     rw [h1]
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     dsimp only
-    first
-      | change Std.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
-      | show Bind.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
+    change Std.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
     obtain ⟨il, mid2, hil, h⟩ := body_bind_ok h
     have hil' : nbe.View.identity_levels v d.params.deref levels = ok il :=
       Leap.Host.Transfer.nbe.View.identity_levels_src (hvs ▸ hl) hqm hil
@@ -314,26 +312,8 @@ theorem nbe.Engine.level_eq_src {self : nbe.Engine} {a b : U32}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq self a b).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq self a b).entry q = ok (r, rest)) :
-    nbe.Engine.level_eq self a b = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq.eq_body] at h
-  unfold nbe.Engine.level_eq
-  by_cases same : a = b
-  · rw [ite_eq_left same]
-    exact (body_lift_ok ((body_dite_pos same).symm.trans h)).1
-  · rw [ite_eq_right same]
-    replace h := (body_dite_neg same).symm.trans h
-    obtain ⟨low, lowEq, h⟩ := body_bind_lift_ok h
-    obtain ⟨high, highEq, h⟩ := body_bind_lift_ok h
-    obtain ⟨hit, hitEq, h⟩ := body_bind_lift_ok h
-    rw [lowEq, bind_ok, highEq, bind_ok, hitEq, bind_ok]
-    cases hit with
-    | some => exact (body_lift_ok h).1
-    | none =>
-      obtain ⟨value, _, compareRun, tailRun⟩ := body_bind_ok h
-      have compareEq : term.Universes.level_eq self.s.u a b = ok value :=
-        term.Universes.level_eq_src wf hq compareRun
-      rw [compareEq, bind_ok]
-      exact (body_lift_ok tailRun).1
+    nbe.Engine.level_eq self a b = ok r :=
+  nbe.Engine.level_eq_flat_src wf.base hq h
 
 private theorem levelEqUniverses {engine next : nbe.Engine} {a b : U32} {value : Bool}
     (run : nbe.Engine.level_eq engine a b = ok (value, next)) :
