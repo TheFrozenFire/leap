@@ -7,13 +7,15 @@ pass: build/heartbeats-sync.tsv, leap-rows.py's) against stock's rows of the sam
 G2 compares one task policy on both sides: `Elab.async` false, as stock-heartbeats.lean elaborates, so that a command's
 row includes its proofs and linters; tasks user code spawns count on their own and are in neither side's row. A leap row
 of another policy (its pass did not elaborate the command synchronously) is not joined: the report counts and lists it.
-The synchronous pass covers every module the shard's profiled build (build/heartbeats.tsv) has rows of and stock's side
-has: a module it has no rows of (the pass failed, or found the module up to date) is listed, and so is a shard without
-synchronous rows; either makes the report incomplete (`complete` false), so that its ratio is not compared with others.
+The synchronous pass has a row of stock's policy for every command the shard's profiled build (build/heartbeats.tsv) has
+in a module stock's side has: a command it lacks one for (the pass failed, found the module up to date, its output was
+cut short, or it elaborated the command under another policy) is listed per module, and so is a shard without
+synchronous rows or one that joins no row although stock's side has rows; each makes the report incomplete (`complete`
+false), so that its ratio is not compared with others.
 
 Writes OUT/heartbeats/NAME.tsv per project, the joined rows (module, k, leap's line, stock's line, leap's and stock's
 heartbeats and ends), OUT/heartbeats/report.md, OUT/heartbeats/summary.json (per project: commands joined, leap's
-and stock's total heartbeats over them, the rows leap is above stock in, the one-sided timeouts, the modules whose stock run failed, the modules the synchronous pass lacks; whether
+and stock's total heartbeats over them, the rows leap is above stock in, the one-sided timeouts, the modules whose stock run failed, the commands the synchronous pass lacks; whether
 the report is complete; and G3's counts), and
 OUT/heartbeats/pending.txt: the projects whose stock rows for their
 KEY are not made yet (NAME WORKSPACE TARGETS KEY), which the nightly starts stock-rows.sh for. The report lists, per
@@ -66,9 +68,10 @@ def synchronous(leap):
     return kept, sorted(k for k in leap if k not in kept)
 
 
-def uncovered(profiled, synchronous_rows, modules):
-    """The modules of `modules` that the profiled build has rows of and the synchronous pass has none of."""
-    return sorted({m for m, _ in profiled} & modules - {m for m, _ in synchronous_rows})
+def uncovered(profiled, usable, modules):
+    """The commands (module, k) of `modules` that the profiled build has rows of and `usable`, the synchronous pass's
+    rows of stock's policy, has none of."""
+    return sorted(k for k in profiled.keys() - usable.keys() if k[0] in modules)
 
 
 def main():
@@ -101,9 +104,7 @@ def main():
         failed = {line.split()[0]: line.split(' ', 1)[1] for line in (stock_file.parent / 'failed.txt').read_text().splitlines()
                   if line.strip()} if (stock_file.parent / 'failed.txt').is_file() else {}
         modules = {m for m, _ in stock} | failed.keys()
-        missing = uncovered(leap_rows(leap_file.parent / 'heartbeats.tsv'), leap_all, modules)
-        if missing:
-            summary['complete'] = False
+        missing = uncovered(leap_rows(leap_file.parent / 'heartbeats.tsv'), leap, modules)
         leap = {key_: v for key_, v in leap.items() if key_[0] in modules}
         diverged = sorted({m for (m, i) in leap.keys() & stock.keys() if leap[(m, i)][0] != stock[(m, i)][0]})
         joined = sorted(k_ for k_ in leap.keys() & stock.keys() if k_[0] not in diverged)
@@ -112,6 +113,8 @@ def main():
             for m, i in joined:
                 a, b = leap[(m, i)], stock[(m, i)]
                 f.write(f'{m}\t{i}\t{a[0]}\t{b[0]}\t{b[3]}\t{a[1]}\t{b[1]}\t{a[2]}\t{b[2]}\n')
+        if missing or (stock and not joined):
+            summary['complete'] = False
         over = sorted(((leap[k_][1] - stock[k_][1], k_) for k_ in joined
                        if leap[k_][2] == 'ok' and stock[k_][2] == 'ok' and leap[k_][1] > stock[k_][1]), reverse=True)
         one_sided = [k_ for k_ in joined if (leap[k_][2] in TIMEOUTS) != (stock[k_][2] in TIMEOUTS)]
@@ -140,8 +143,12 @@ def main():
         if diverged:
             report += ['Parse divergences (not joined): ' + ', '.join(diverged), '']
         if missing:
-            report += [f'The synchronous pass has no rows of {len(missing)} modules the profiled build has: '
-                       + ', '.join(missing[:50]) + (f' and {len(missing) - 50} more' if len(missing) > 50 else ''), '']
+            per_module = Counter(m for m, _ in missing)
+            report += [f'The synchronous pass lacks a {POLICY} row of {len(missing)} commands the profiled build has: '
+                       + ', '.join(f'{m} ({n})' for m, n in sorted(per_module.items())[:50])
+                       + (f' and {len(per_module) - 50} more modules' if len(per_module) > 50 else ''), '']
+        if stock and not joined:
+            report += ['No row joined although stock has rows.', '']
         if mismatched:
             report += ['Leap rows of another task policy than ' + POLICY + ' (not joined): ' + ', '.join(
                 f'{m} k={i} ({w})' for (m, i), w in ((k_, leap_all[k_][3]) for k_ in mismatched[:50])), '']

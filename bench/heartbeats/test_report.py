@@ -1,5 +1,5 @@
 """The heartbeat report's task policy: leap-rows.py names each command's policy from its profile lines, and report.py
-joins only the rows of stock's side's, and names the modules the synchronous pass lacks
+joins only the rows of stock's side's, and names the commands the synchronous pass lacks
 (`python3 -m unittest bench/heartbeats/test_report.py`)."""
 import subprocess
 import sys
@@ -40,11 +40,20 @@ class TaskPolicyTest(unittest.TestCase):
         self.assertEqual(list(kept), [('M', 0)])
         self.assertEqual(mismatched, [('M', 1), ('M', 2)])
 
-    def test_modules_the_synchronous_pass_lacks_are_named(self):
-        profiled = {('A', 0): None, ('A', 1): None, ('B', 0): None, ('Dep', 0): None}
-        self.assertEqual(report.uncovered(profiled, {('A', 0): None}, {'A', 'B'}), ['B'])
-        self.assertEqual(report.uncovered(profiled, {}, {'A', 'B'}), ['A', 'B'])
-        self.assertEqual(report.uncovered(profiled, {('A', 1): None, ('B', 0): None}, {'A', 'B'}), [])
+    def test_commands_the_synchronous_pass_lacks_are_named(self):
+        profiled = {('A', 0): (1, 5, 'ok', 'async'), ('A', 1): (2, 5, 'ok', 'async'), ('B', 0): (1, 5, 'ok', 'async'),
+                    ('Dep', 0): (1, 5, 'ok', 'async')}
+        sync = {('A', 0): (1, 9, 'ok', 'sync'), ('A', 1): (2, 9, 'ok', 'sync'), ('B', 0): (1, 9, 'ok', 'sync')}
+        modules = {'A', 'B'}
+        self.assertEqual(report.uncovered(profiled, report.synchronous(sync)[0], modules), [])
+        # Output cut short inside a module: its later command is missing.
+        truncated = {k: v for k, v in sync.items() if k != ('A', 1)}
+        self.assertEqual(report.uncovered(profiled, report.synchronous(truncated)[0], modules), [('A', 1)])
+        # A module whose rows are all of another policy has no usable row.
+        wrong = {**sync, ('B', 0): (1, 9, 'ok', 'async')}
+        self.assertEqual(report.uncovered(profiled, report.synchronous(wrong)[0], modules), [('B', 0)])
+        # An empty pass lacks every command in scope, and none outside it.
+        self.assertEqual(report.uncovered(profiled, {}, modules), [('A', 0), ('A', 1), ('B', 0)])
 
     def test_a_profile_line_without_its_policy_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
