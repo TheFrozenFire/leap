@@ -1263,7 +1263,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
     let clock = monotonic_now();
     eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
         meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {} elab_async {}{status}", clock.tv_sec, clock.tv_nsec,
-        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts().elab_async);
+        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
