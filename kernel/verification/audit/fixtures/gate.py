@@ -299,6 +299,9 @@ run("export axiom report twice", {"extra": (1, BUILD.replace(
     "axioms Layered.Check.claim0: [propext]",
     "axioms Layered.Check.claim0: [propext]\ninfo: audit/ReleaseAudit/Claims.lean:16:0: axioms Layered.Check.claim5: [propext]"))},
     ["extra-export-axioms:Claims"])
+run("export axiom report under a repeated name", {"default": (1, BUILD.replace(
+    "axioms Layered.Check.claim4: [propext]", "axioms Layered.Check.claim3: [propext]"))},
+    ["default-export-axioms:Claims"])
 run("missing boundary line", {"extra": (1, BUILD.replace("against the library axiom boundary", "against"))},
     ["extra-audit-lines"])
 run("missing DAG export check", {"default": (1, "\n".join(l for l in BUILD.split("\n") if "DagStatement" not in l))},

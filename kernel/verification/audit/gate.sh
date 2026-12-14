@@ -46,7 +46,7 @@ clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("d
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
 # Each release-audit root reports its registered exports once per build, with the reviewed number, and one axiom
-# report per export.
+# report for each export: as many reports as exports, each under a different name.
 EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
@@ -88,11 +88,13 @@ build() {
     failed+=("$name")
   fi
   grep -qE "$BOUNDARY" "$out/$name.log" || failed+=("$name-audit-lines")
-  local root
+  local root reports
   for root in $EXPORTS; do
     [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of ${root#*:} registered exports\.$" "$out/$name.log") == 1 ]] ||
       failed+=("$name-exports:${root%%:*}")
-    [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: axioms [^ :]+: \[" "$out/$name.log") == "${root#*:}" ]] ||
+    reports=$(grep -oE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: axioms [^ :]+: \[" "$out/$name.log" |
+      sed -E 's/.*: axioms ([^ :]+): \[$/\1/')
+    [[ $(printf '%s' "$reports" | grep -c .) == "${root#*:}" && $(printf '%s\n' "$reports" | sort -u | grep -c .) == "${root#*:}" ]] ||
       failed+=("$name-export-axioms:${root%%:*}")
   done
 }
