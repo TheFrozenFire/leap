@@ -1212,7 +1212,7 @@ theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev checkedTypeClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Neutral` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1264,7 +1264,7 @@ private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosure
   | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Lam` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1436,7 +1436,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Pi` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1614,7 +1614,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
   | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `LamType` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1768,7 +1768,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Sort` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_sort {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1834,7 +1834,7 @@ private theorem checked_type_closure_stepP_sort {W : World} {cl : PureClosures} 
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Nat` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_nat {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1882,7 +1882,7 @@ private theorem checked_type_closure_stepP_nat {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Str` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_str {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1929,7 +1929,7 @@ private theorem checked_type_closure_stepP_str {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The `Unused` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_unused {W : World}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1964,7 +1964,7 @@ private theorem checked_type_closure_stepP_unused {W : World}
 private noncomputable abbrev checkedTypeMember :=
 Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.member
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- `checked_type_closure_step` over the twin's pure member. -/
 theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
