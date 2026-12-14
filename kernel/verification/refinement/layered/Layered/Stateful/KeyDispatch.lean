@@ -219,6 +219,33 @@ def keyLift (run : Ident) (rule : Name) : TacticM Unit := withMainContext do
   let (_, g) ← g.intro run.getId
   replaceMainGoal [g]
 
+universe u
+
+private def rangeLeaf {n : Nat} (P : Fin n → Sort u) (j : Fin n) (arm : P j)
+    (i : Fin n) (lo : j.val ≤ i.val) (hi : i.val < j.val + 1) : P i :=
+  (show j = i from Fin.ext (Nat.le_antisymm lo (Nat.le_of_lt_succ hi))) ▸ arm
+
+private def rangeSplit {n : Nat} (P : Fin n → Sort u) (lo mid hi : Nat)
+    (left : ∀ i : Fin n, lo ≤ i.val → i.val < mid → P i)
+    (right : ∀ i : Fin n, mid ≤ i.val → i.val < hi → P i)
+    (i : Fin n) (lower : lo ≤ i.val) (upper : i.val < hi) : P i :=
+  if h : i.val < mid then left i lower h else right i (Nat.le_of_not_gt h) upper
+
+private def fullRange {n : Nat} (P : Fin n → Sort u)
+    (tree : ∀ i : Fin n, 0 ≤ i.val → i.val < n → P i) (i : Fin n) : P i :=
+  tree i (Nat.zero_le _) i.isLt
+
+/-- Subdivide the interval without accumulating successor projections in the motive. -/
+private partial def rangeTree (u : Level) (size motive : Expr) (arms : Array (Expr × Expr))
+    (lo hi : Nat) : Expr :=
+  if hi - lo ≤ 1 then
+    let (index, arm) := arms[lo]!
+    mkApp4 (mkConst ``rangeLeaf [u]) size motive index arm
+  else
+    let mid := (lo + hi) / 2
+    mkApp7 (mkConst ``rangeSplit [u]) size motive (mkNatLit lo) (mkNatLit mid) (mkNatLit hi)
+      (rangeTree u size motive arms lo mid) (rangeTree u size motive arms mid hi)
+
 /-- Assemble a family over the generated evaluator. The callback receives the
 full Twin owner of each arm. Check the index independently of the arm's type,
 since multiple members can have the same input and output types. -/
@@ -242,8 +269,10 @@ def evaluatorFamily (target : Expr) (arm : Name → MetaM Expr) : MetaM Expr := 
       throwError "wrong index for {owner} at position {cases.size}"
     if seen.contains owner then throwError "duplicate evaluator member {owner}"
     seen := seen.insert owner
-    cases := cases.push (← arm owner)
+    cases := cases.push (index, ← arm owner)
   let motive := mkLambda target.bindingName! .default target.bindingDomain! target.bindingBody!
-  Leap.Host.DeriveBodies.finFamily n motive cases
+  if n == 0 then throwError "empty evaluator family"
+  let u ← withLocalDeclD `i domain fun i => getLevel (mkApp motive i).headBeta
+  return mkApp3 (mkConst ``fullRange [u]) size motive (rangeTree u size motive cases 0 n)
 
 end Layered.Stateful.KeyDispatch

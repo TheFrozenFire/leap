@@ -2132,69 +2132,13 @@ private noncomputable abbrev iotaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.iota.member
 
 #decompose Leap.Host.Twin.Body.Kernel.nbe.Engine.iota.member IotaT.split
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 3 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.eval
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.s12
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.check
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.lit
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.wh
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))) => IotaT.eta
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))) => IotaT.k
-
-/-- The oracle facts the twin `iota` step assumes. -/
-private structure IotaOracles (W : World) (cl : PureClosures) (own : Option InputId) (cc : Oracle) :
-    Prop where
-  hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid
-  hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
-        nbe.Engine.decl en n = ok v
-  hNatCtorSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).entry q = ok (res, mid) →
-        nbe.Engine.nat_constructor en v = ok res
-  hPosSrc : ∀ {G Δ} q en l, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).eval
-        (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).entry q = ok (v, mid) →
-        term.Universes.positive en.s.u l = ok v
-  hSubstRootSrc : ∀ {G Δ} q en n lvls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).entry q = ok (res, mid) →
-        nbe.Engine.subst_root en n lvls = ok res
-  hKCtor : ∀ q, AllReplies (LegalReply cl own) q →
-      KConstructorSpec W (fun a1 a2 a3 a4 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.k_constructor.index) q (a1, a2, a3, a4))
-  hStructEta : ∀ q, AllReplies (LegalReply cl own) q →
-      StructureEtaSpec W (fun a1 a2 a3 a4 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.structure_eta.index) q (a1, a2, a3, a4))
-  hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v))
-  hStrCtor : ∀ q, AllReplies (LegalReply cl own) q →
-      StringCtorSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.index) q (en, v))
-  hMajPrem : ∀ q, AllReplies (LegalReply cl own) q →
-      MajorPremiseSpec W (fun en n lvls sl =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise.index) q (en, n, lvls, sl))
-  hValType : ∀ q, AllReplies (LegalReply cl own) q →
-      ValueTypeSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.index) q (en, v))
-  hValSortLvl : ∀ q, AllReplies (LegalReply cl own) q →
-      ValueSortLevelSpec W (fun a1 a2 a3 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_sort_level.index) q (a1, a2, a3))
-  hCtorOfFam : ∀ q, AllReplies (LegalReply cl own) q →
-      ConstructorOfFamilySpec W (fun a1 a2 a3 a4 a5 a6 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.constructor_of_family.index) q (a1, a2, a3, a4, a5, a6))
-  hCheckedType : ∀ q, AllReplies (LegalReply cl own) q →
-      CheckedTypeSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (en, v))
-  hSameFam : ∀ q, AllReplies (LegalReply cl own) q →
-      SameFamilySpec W (fun en a b =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.same_family_instance.index) q (en, a, b))
-  hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e))
-  hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
-      ApplyManySpec W (fun en v sl =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.index) q (en, v, sl))
 
 /-- The twin's family check inside `iotaCheck`: positive levels check the constructor's family,
 others compare the major premise's checked type with the recursor's major premise. -/
@@ -2593,9 +2537,189 @@ private theorem iota_checkP {W : World} {cl : PureClosures} {own : Option InputI
                       .inr ⟨fErr, rfl, FailureIn.of_plain (fail_str_plain hfE)⟩⟩),
                   (fun _ hc => by cases hc)⟩
 
+/-- The twin `iota`'s rule application when the rule's right-hand side is not cached yet:
+evaluate it in the recursor's root environment, record it, and apply it. -/
+private theorem iota_rule_evalP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hSubstRootSrc : ∀ {G Δ} q en n lvls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).entry q = ok (res, mid) →
+        nbe.Engine.subst_root en n lvls = ok res)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManySpec W (fun en v sl =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.index) q (en, v, sl)))
+    {qS7 rest : Cursor pureSignature}
+    {G G4 G8 : Ghost} {Δ : Ctx} {en self4 en8 en' : nbe.Engine} {n : U32} {levels : nbe.List}
+    {sp : U32} {us : List Lvl} {vs : List nbe.V} {args : List CVal} {di : DeclInfo}
+    {params indices motives minors major_index : Usize} {rules : alloc.vec.Vec env.Rule}
+    {k : Bool} {induct : U32} {major3 : nbe.V} {m0 m1 m2 m3 : CVal}
+    {c : U32} {cus : List Lvl} {csp : U32} {cVs : List nbe.V} {cargs : List CVal} {rule : env.Rule}
+    {cd : DeclInfo} {cparent : U32} {cparams fields : Usize}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
+    (hqS7 : AllReplies (LegalReply cl own) qS7)
+    (hp08 : EnginePost W G Δ en en8 G8) (hp48 : EnginePost W G4 Δ self4 en8 G8)
+    (hlvls : (EngineRd en).LvlsReads levels us)
+    (hspH : SpineHandles (EngineRd en) sp vs)
+    (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
+    (hargsB : ∀ a ∈ args, a.Below en.d.val)
+    (hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ)
+    (hdi : W.decl n = some di)
+    (hdiKind : di.kind = .Recursor params indices motives minors rules k induct)
+    (hlenUs : di.params.length = us.length)
+    (hmajVal : major_index.val = params.val + motives.val + minors.val + indices.val)
+    (hm0At : args[params.val + motives.val + minors.val + indices.val]? = some m0)
+    (hm0Mem : m0 ∈ args)
+    (hcVs : SpineHandles (EngineRd self4) csp cVs)
+    (hforC : List.Forall₂ (ReadsVal (EngineRd self4)) cVs cargs)
+    (hNeuCU : ∀ u ∈ cVs, UsableBy (G4.handles.val major3) (G4.handles.val u))
+    (hm4U : UsableBy (LocalOrigin.joinList (vs.map G.handles.val)) (G4.handles.val major3))
+    (hcargsSc : ∀ k, m0.Below k → ∀ a ∈ cargs, a.Below k)
+    (hIotaK8 : Evidence W G8.locals (LocalOrigin.joinList (vs.map G.handles.val))
+      (.iotaK k induct params.val m0 m1))
+    (hIotaEta8 : Evidence W G8.locals (LocalOrigin.joinList (vs.map G.handles.val))
+      (.iotaEta induct m1 m2))
+    (hWhnf8 : Evidence W G8.locals (LocalOrigin.joinList (vs.map G.handles.val)) (.whnf m2 m3))
+    (hIotaLit8 : Evidence W G8.locals (LocalOrigin.joinList (vs.map G.handles.val))
+      (.iotaLit m3 (.neutral (.const c cus .Constructor) cargs)))
+    (hFind : rules.val.find? (·.ctor == c) = some rule)
+    (hcd : W.decl c = some cd) (hcdKind : cd.kind = .Constructor cparent cparams fields)
+    (hfieldsEq : fields = rule.nfields)
+    (hcargsLen : cargs.length = cparams.val + fields.val)
+    (hIotaCheckEv' : Evidence W G8.locals (LocalOrigin.joinList (vs.map G.handles.val))
+      (.iotaCheck k (isStrVal m3) n us
+        (args.take (params.val + motives.val + minors.val + indices.val))
+        (.neutral (.const c cus .Constructor) cargs)))
+    (h_after_s7 : (IotaT.eval (en, n, levels, sp) params motives minors major_index csp rule
+      en8).evalWith cc
+      (IotaT.eval (en, n, levels, sp) params motives minors major_index csp rule en8).entry qS7 =
+        ok ((r, en'), rest)) :
+    ∃ G', EnginePost W G Δ en en' G' ∧ IotaStepPost W G G' Δ en' n us args vs r := by
+  let o := LocalOrigin.joinList (vs.map G.handles.val)
+  unfold IotaT.eval at h_after_s7
+  dsimp only at h_after_s7
+  obtain ⟨⟨rSr, self5⟩, qSr, hsrB, h_after_sr⟩ := bind_body_ok h_after_s7
+  have hqSr : AllReplies (LegalReply cl own) qSr := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hsrB; exact allReplies_suffix hqS7
+  have hsr := hSubstRootSrc qS7 en8 n levels hp48.inv hqS7 _ _ hsrB
+  obtain ⟨G9, hp9, hsrPost⟩ := Inv.of_subst_root hp48.inv hdi
+    (lvlsReads_mono_iq hlvls hp08.ext) hlenUs hsr
+  have hp09 := hp08.trans hp9
+  cases rSr with
+  | Err e =>
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_sr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    exact ⟨G9, hp09, hsrPost⟩
+  | Ok rootV =>
+    obtain ⟨σ₀, hσRep, hroot0, hrootO⟩ := hsrPost
+    have hσClosed : ∀ k, σ₀.Below k := fun k => by
+      cases hσEq : σ₀ with
+      | mk s cells =>
+        refine .mk (fun a ha => ?_)
+        have hce : cells = [] := by
+          have := hroot0.1
+          rw [hσEq] at this
+          exact this
+        rw [hce] at ha; cases ha
+    obtain ⟨⟨rEv, self6⟩, qEv, hev, h_after_ev⟩ := bind_call_ok h_after_sr
+    have hqEv : AllReplies (LegalReply cl own) qEv := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hqSr
+    obtain ⟨G10, hp10, hevPost⟩ := hEval qSr hqSr hp9.inv hσRep (hσClosed _)
+      (by rw [hrootO]; exact trivial) (atCursor_of hev)
+    have hp010 := hp09.trans hp10
+    cases rEv with
+    | Err e =>
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_ev
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G10, hp010, hevPost⟩
+    | Ok rhsV =>
+      obtain ⟨rhs, hrhsR, hrhsSc, hrhsU, hrhsEv⟩ := hevPost
+      have hNoFree : ¬ HasFree W rule.rhs :=
+        (hp10.inv.world.declNoFree n di hdi).2.2
+          params indices motives minors rules k induct rule
+          hdiKind (List.mem_of_find?_eq_some hFind)
+      have hEvalOrig : evalOrigin W Δ G10.handles rootV rule.rhs = .independent := by
+        unfold evalOrigin
+        rw [hp10.ghost.envOrigin hσRep]
+        simp only [hrootO, hNoFree, ↓reduceIte]
+      rw [hEvalOrig] at hrhsU hrhsEv
+      have hrhsO : G10.handles.val rhsV = .independent := by
+        cases hG : G10.handles.val rhsV with
+        | independent => rfl
+        | dependent c0 =>
+          let ΔTest : Ctx :=
+            { depth := 0, params := [], scope := 0,
+              context := c0 + 1, unsafe_ := false, partial_ := false,
+              locals := fun _ => none }
+          have := hrhsU ΔTest trivial
+          rw [hG] at this; change c0 + 1 = c0 at this; omega
+      have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
+      obtain ⟨⟨_, hm⟩, hins, h_after_ev⟩ := bind_lift_ok h_after_ev
+      have hp11 := Inv.setRules hp10.inv
+        (hashmap_insert_mem_u32_3 hins) hdi
+        (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
+        hrhsR hrhsCl hrhsO hrhsEv
+      have hp811 := hp9.trans (hp10.trans hp11)
+      have hp411 := hp48.trans hp811
+      have hp011 := hp010.trans hp11
+      have hcVsU11 : ∀ u ∈ cVs, UsableBy o (G10.handles.val u) := fun u hu => by
+        obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
+        rw [hp411.ghost.valOrigin hru]
+        exact usableBy_trans_iq hm4U (hNeuCU u hu)
+      exact iota_apply_tailP hApplyMany hqEv hp011 hforVs0
+        (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
+        (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
+        hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
+        hm0At hm0Mem
+        (hIotaK8.mono_locals hp811.ghost.locals)
+        (hIotaEta8.mono_locals hp811.ghost.locals)
+        (hWhnf8.mono_locals hp811.ghost.locals)
+        (hIotaLit8.mono_locals hp811.ghost.locals)
+        hFind hcd hcdKind hfieldsEq hcargsLen
+        (hIotaCheckEv'.mono_locals hp811.ghost.locals)
+        hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h_after_ev
+
 /-- The twin `iota` once the major premise is a literal-free weak head normal form `major3`. -/
 private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (O : IotaOracles W cl own cc)
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
+        nbe.Engine.decl en n = ok v)
+    (hPosSrc : ∀ {G Δ} q en l, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).entry q = ok (v, mid) →
+        term.Universes.positive en.s.u l = ok v)
+    (hSubstRootSrc : ∀ {G Δ} q en n lvls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).entry q = ok (res, mid) →
+        nbe.Engine.subst_root en n lvls = ok res)
+    (hMajPrem : ∀ q, AllReplies (LegalReply cl own) q →
+      MajorPremiseSpec W (fun en n lvls sl =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise.index) q (en, n, lvls, sl)))
+    (hValType : ∀ q, AllReplies (LegalReply cl own) q →
+      ValueTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.index) q (en, v)))
+    (hValSortLvl : ∀ q, AllReplies (LegalReply cl own) q →
+      ValueSortLevelSpec W (fun a1 a2 a3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_sort_level.index) q (a1, a2, a3)))
+    (hCtorOfFam : ∀ q, AllReplies (LegalReply cl own) q →
+      ConstructorOfFamilySpec W (fun a1 a2 a3 a4 a5 a6 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.constructor_of_family.index) q (a1, a2, a3, a4, a5, a6)))
+    (hCheckedType : ∀ q, AllReplies (LegalReply cl own) q →
+      CheckedTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (en, v)))
+    (hSameFam : ∀ q, AllReplies (LegalReply cl own) q →
+      SameFamilySpec W (fun en a b =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.same_family_instance.index) q (en, a, b)))
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManySpec W (fun en v sl =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.index) q (en, v, sl)))
     {qS4 rest : Cursor pureSignature}
     {G G4 : Ghost} {Δ : Ctx} {en self4 en' : nbe.Engine} {n : U32} {levels : nbe.List} {sp : U32}
     {us : List Lvl} {vs : List nbe.V} {args : List CVal} {di : DeclInfo}
@@ -2668,7 +2792,7 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
               obtain ⟨⟨rCtor, en6⟩, qCtor, hrCtorB, h⟩ := bind_body_ok h
               have hqCtor : AllReplies (LegalReply cl own) qCtor := by
                 obtain ⟨u, rfl⟩ := body_prefix _ _ hrCtorB; exact allReplies_suffix hqS4
-              have hrCtor := O.hDeclSrc qS4 self4 c hp04.inv hqS4 _ _ hrCtorB
+              have hrCtor := hDeclSrc qS4 self4 c hp04.inv hqS4 _ _ hrCtorB
               obtain ⟨hpC, hokC⟩ := hp04.inv.of_decl hrCtor
               cases rCtor with
               | Err e =>
@@ -2748,8 +2872,8 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
                           exact h1
                         -- Step 6 (`s7`): `iotaCheck`
                         obtain ⟨s7, qS7, hs7, h_after_s7⟩ := MBody.evalWith_bind_ok h_after_s6
-                        have hs7Post := iota_checkP O.hpre O.hPosSrc O.hMajPrem O.hValType O.hValSortLvl O.hCtorOfFam O.hCheckedType
-                          O.hSameFam hqCtor hp04 hlvls hspH hforVs0 hargsB hoA hvsU hmajVal hmajB hvw4 hsv5 hclvls hcspR
+                        have hs7Post := iota_checkP hpre hPosSrc hMajPrem hValType hValSortLvl hCtorOfFam hCheckedType
+                          hSameFam hqCtor hp04 hlvls hspH hforVs0 hargsB hoA hvsU hmajVal hmajB hvw4 hsv5 hclvls hcspR
                           hcVs hforC hNeuCU hm4Sc hm4U hkNotStr hcd hcdKind hStrZero hcargsLen hs7
                         obtain ⟨hqS7, hs7Post1, hs7Post2⟩ := hs7Post
                         cases s7 with
@@ -2789,7 +2913,7 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
                             have husEq : us0 = us :=
                               lvlsReads_functional_iq hl0 (lvlsReads_mono_iq hlvls hp08.ext)
                             subst husEq
-                            exact iota_apply_tailP O.hApplyMany hqS7 hp08 hforVs0
+                            exact iota_apply_tailP hApplyMany hqS7 hp08 hforVs0
                               (hspH.mono hp08.ext) (hcVs.mono hp48.ext)
                               (hforC.imp (fun _ _ hr => hr.mono hp48.ext))
                               hargsB hcargsSc hvsA hcVsU8 hdi hdiKind hlenUs hmajVal
@@ -2797,86 +2921,9 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
                               hcd hcdKind hfieldsEq hcargsLen hIotaCheckEv'
                               hroot0 hrhsR hrhsCl hrhsO hrhsEv h_after_s7
                           | none =>
-                            obtain ⟨⟨rSr, self5⟩, qSr, hsrB, h_after_sr⟩ := bind_body_ok h_after_s7
-                            have hqSr : AllReplies (LegalReply cl own) qSr := by
-                              obtain ⟨u, rfl⟩ := body_prefix _ _ hsrB; exact allReplies_suffix hqS7
-                            have hsr := O.hSubstRootSrc qS7 en8 n levels hp48.inv hqS7 _ _ hsrB
-                            obtain ⟨G9, hp9, hsrPost⟩ := Inv.of_subst_root hp48.inv hdi
-                              (lvlsReads_mono_iq hlvls hp08.ext) hlenUs hsr
-                            have hp09 := hp08.trans hp9
-                            cases rSr with
-                            | Err e =>
-                              obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_sr
-                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                              exact ⟨G9, hp09, hsrPost⟩
-                            | Ok rootV =>
-                              obtain ⟨σ₀, hσRep, hroot0, hrootO⟩ := hsrPost
-                              have hσClosed : ∀ k, σ₀.Below k := fun k => by
-                                cases hσEq : σ₀ with
-                                | mk s cells =>
-                                  refine .mk (fun a ha => ?_)
-                                  have hce : cells = [] := by
-                                    have := hroot0.1
-                                    rw [hσEq] at this
-                                    exact this
-                                  rw [hce] at ha; cases ha
-                              obtain ⟨⟨rEv, self6⟩, qEv, hev, h_after_ev⟩ := bind_call_ok h_after_sr
-                              have hqEv : AllReplies (LegalReply cl own) qEv := by
-                                obtain ⟨u, rfl⟩ := O.hpre _ _ _ _ _ hev; exact allReplies_suffix hqSr
-                              obtain ⟨G10, hp10, hevPost⟩ := O.hEval qSr hqSr hp9.inv hσRep (hσClosed _)
-                                (by rw [hrootO]; exact trivial) (atCursor_of hev)
-                              have hp010 := hp09.trans hp10
-                              cases rEv with
-                              | Err e =>
-                                obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_ev
-                                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                                exact ⟨G10, hp010, hevPost⟩
-                              | Ok rhsV =>
-                                obtain ⟨rhs, hrhsR, hrhsSc, hrhsU, hrhsEv⟩ := hevPost
-                                have hNoFree : ¬ HasFree W rule.rhs :=
-                                  (hp10.inv.world.declNoFree n di hdi).2.2
-                                    params indices motives minors rules k induct rule
-                                    hdiKind (List.mem_of_find?_eq_some hFind)
-                                have hEvalOrig : evalOrigin W Δ G10.handles rootV rule.rhs = .independent := by
-                                  unfold evalOrigin
-                                  rw [hp10.ghost.envOrigin hσRep]
-                                  simp only [hrootO, hNoFree, ↓reduceIte]
-                                rw [hEvalOrig] at hrhsU hrhsEv
-                                have hrhsO : G10.handles.val rhsV = .independent := by
-                                  cases hG : G10.handles.val rhsV with
-                                  | independent => rfl
-                                  | dependent c0 =>
-                                    let ΔTest : Ctx :=
-                                      { depth := 0, params := [], scope := 0,
-                                        context := c0 + 1, unsafe_ := false, partial_ := false,
-                                        locals := fun _ => none }
-                                    have := hrhsU ΔTest trivial
-                                    rw [hG] at this; change c0 + 1 = c0 at this; omega
-                                have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
-                                obtain ⟨⟨_, hm⟩, hins, h_after_ev⟩ := bind_lift_ok h_after_ev
-                                have hp11 := Inv.setRules hp10.inv
-                                  (hashmap_insert_mem_u32_3 hins) hdi
-                                  (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
-                                  hrhsR hrhsCl hrhsO hrhsEv
-                                have hp811 := hp9.trans (hp10.trans hp11)
-                                have hp411 := hp48.trans hp811
-                                have hp011 := hp010.trans hp11
-                                have hcVsU11 : ∀ u ∈ cVs, UsableBy o (G10.handles.val u) := fun u hu => by
-                                  obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
-                                  rw [hp411.ghost.valOrigin hru]
-                                  exact usableBy_trans_iq hm4U (hNeuCU u hu)
-                                exact iota_apply_tailP O.hApplyMany hqEv hp011 hforVs0
-                                  (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
-                                  (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
-                                  hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
-                                  hm0At hm0Mem
-                                  (hIotaK8.mono_locals hp811.ghost.locals)
-                                  (hIotaEta8.mono_locals hp811.ghost.locals)
-                                  (hWhnf8.mono_locals hp811.ghost.locals)
-                                  (hIotaLit8.mono_locals hp811.ghost.locals)
-                                  hFind hcd hcdKind hfieldsEq hcargsLen
-                                  (hIotaCheckEv'.mono_locals hp811.ghost.locals)
-                                  hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h_after_ev
+                            exact iota_rule_evalP hpre hSubstRootSrc hEval hApplyMany hqS7 hp08 hp48 hlvls hspH hforVs0
+                              hargsB hvsA hdi hdiKind hlenUs hmajVal hm0At hm0Mem hcVs hforC hNeuCU hm4U hcargsSc hIotaK8
+                              hIotaEta8 hWhnf8 hIotaLit8 hFind hcd hcdKind hfieldsEq hcargsLen hIotaCheckEv' h_after_s7
                 | _ =>
                   rw [hckind] at h
                   obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
@@ -2901,7 +2948,53 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
 /-- The twin `iota` once structure eta produced the major premise `major2`: reduce it to weak
 head normal form, unfold literals, and continue with `iota_after_litP`. -/
 private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (O : IotaOracles W cl own cc)
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
+        nbe.Engine.decl en n = ok v)
+    (hNatCtorSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).entry q = ok (res, mid) →
+        nbe.Engine.nat_constructor en v = ok res)
+    (hPosSrc : ∀ {G Δ} q en l, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).entry q = ok (v, mid) →
+        term.Universes.positive en.s.u l = ok v)
+    (hSubstRootSrc : ∀ {G Δ} q en n lvls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).entry q = ok (res, mid) →
+        nbe.Engine.subst_root en n lvls = ok res)
+    (hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
+      WhnfSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v)))
+    (hStrCtor : ∀ q, AllReplies (LegalReply cl own) q →
+      StringCtorSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.index) q (en, v)))
+    (hMajPrem : ∀ q, AllReplies (LegalReply cl own) q →
+      MajorPremiseSpec W (fun en n lvls sl =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise.index) q (en, n, lvls, sl)))
+    (hValType : ∀ q, AllReplies (LegalReply cl own) q →
+      ValueTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.index) q (en, v)))
+    (hValSortLvl : ∀ q, AllReplies (LegalReply cl own) q →
+      ValueSortLevelSpec W (fun a1 a2 a3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_sort_level.index) q (a1, a2, a3)))
+    (hCtorOfFam : ∀ q, AllReplies (LegalReply cl own) q →
+      ConstructorOfFamilySpec W (fun a1 a2 a3 a4 a5 a6 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.constructor_of_family.index) q (a1, a2, a3, a4, a5, a6)))
+    (hCheckedType : ∀ q, AllReplies (LegalReply cl own) q →
+      CheckedTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (en, v)))
+    (hSameFam : ∀ q, AllReplies (LegalReply cl own) q →
+      SameFamilySpec W (fun en a b =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.same_family_instance.index) q (en, a, b)))
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManySpec W (fun en v sl =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.index) q (en, v, sl)))
     {qS3 rest : Cursor pureSignature}
     {G G2 : Ghost} {Δ : Ctx} {en self2 en' : nbe.Engine} {n : U32} {levels : nbe.List} {sp : U32}
     {us : List Lvl} {vs : List nbe.V} {args : List CVal} {di : DeclInfo}
@@ -2940,8 +3033,8 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
   -- Step 3: `whnf self2 major2`
   obtain ⟨⟨rWh, self3⟩, qWh, hwh, h_after_wh⟩ := bind_call_ok h_after_s3
   have hqWh : AllReplies (LegalReply cl own) qWh := by
-    obtain ⟨u, rfl⟩ := O.hpre _ _ _ _ _ hwh; exact allReplies_suffix hqS3
-  obtain ⟨G3, hp3, hwhPost⟩ := O.hWhnf qS3 hqS3 hp02.inv hm2R
+    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwh; exact allReplies_suffix hqS3
+  obtain ⟨G3, hp3, hwhPost⟩ := hWhnf qS3 hqS3 hp02.inv hm2R
     (hm2Sc _ (hp02.sameD.symm ▸ hmajB)) (hm2U Δ hoA) (atCursor_of hwh)
   have hp03 := hp02.trans hp3
   cases rWh with
@@ -2981,7 +3074,7 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
         obtain ⟨⟨r2, self4⟩, qNc, hncB, hs4⟩ := bind_body_ok hs4
         have hqNc : AllReplies (LegalReply cl own) qNc := by
           obtain ⟨u, rfl⟩ := body_prefix _ _ hncB; exact allReplies_suffix hqWh
-        have hnc := O.hNatCtorSrc qWh self3 val1 hp3.inv hqWh _ _ hncB
+        have hnc := hNatCtorSrc qWh self3 val1 hp3.inv hqWh _ _ hncB
         obtain ⟨G4, hp4, hncPost⟩ := Inv.of_nat_constructor hp3.inv hm3R hnc
         obtain ⟨hs4', hqS4Eq⟩ := MBody.evalWith_lift_ok hs4
         cases r2 with
@@ -3014,8 +3107,8 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
           replace hs4 := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans hs4
           obtain ⟨⟨r2, self4⟩, qSc, hsc, hs4⟩ := bind_call_ok hs4
           have hqSc : AllReplies (LegalReply cl own) qSc := by
-            obtain ⟨u, rfl⟩ := O.hpre _ _ _ _ _ hsc; exact allReplies_suffix hqWh
-          obtain ⟨G4, hp4, hscPost⟩ := O.hStrCtor qWh hqWh hp3.inv hm3R (atCursor_of hsc)
+            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hsc; exact allReplies_suffix hqWh
+          obtain ⟨G4, hp4, hscPost⟩ := hStrCtor qWh hqWh hp3.inv hm3R (atCursor_of hsc)
           cases r2 with
           | Err e =>
             obtain ⟨hs4', hqS4Eq⟩ := MBody.evalWith_lift_ok hs4
@@ -3033,8 +3126,8 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
               obtain ⟨vc, hvcR, hvcCl, hvcO, hvcEv⟩ := hscPost
               obtain ⟨⟨r3, self5⟩, qWhC, hwhC, hs4⟩ := bind_call_ok hs4
               have hqWhC : AllReplies (LegalReply cl own) qWhC := by
-                obtain ⟨u, rfl⟩ := O.hpre _ _ _ _ _ hwhC; exact allReplies_suffix hqSc
-              obtain ⟨G5, hp5, hwhCPost⟩ := O.hWhnf qSc hqSc hp4.inv hvcR (hvcCl _)
+                obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwhC; exact allReplies_suffix hqSc
+              obtain ⟨G5, hp5, hwhCPost⟩ := hWhnf qSc hqSc hp4.inv hvcR (hvcCl _)
                 (by rw [hvcO]; exact trivial) (atCursor_of hwhC)
               have hp35 := hp4.trans hp5
               obtain ⟨hs4', hqS4Eq⟩ := MBody.evalWith_lift_ok hs4
@@ -3083,7 +3176,9 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
       have hIotaEta4 := hIotaEtaEv.mono_locals (hp3.trans hp4).ghost.locals
       have hWhnf4 : Evidence W G4.locals o (.whnf m2 m3) := fun Δ' hcur hallow =>
         (hm3Ev.mono_locals hp4.ghost.locals) Δ' hcur (hm2U Δ' hallow)
-      exact iota_after_litP O hqS4 hp04 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs
+      exact iota_after_litP hpre hDeclSrc hPosSrc hSubstRootSrc hMajPrem hValType hValSortLvl
+        hCtorOfFam hCheckedType hSameFam hEval hApplyMany
+        hqS4 hp04 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs
         hmajVal hm0At hm0Mem hmajB hm4R hm4Sc hm4U hStrEq hkNotStr hIotaK4 hIotaEta4 hWhnf4 hIotaLitEv
         h_after_s4
 
@@ -3147,7 +3242,6 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
         atCursor (fun arg => (iotaMember arg).evalWith cc (iotaMember arg).entry) q (en, n, lvls, sp)) := by
   unfold IotaSpec
   intro q hleg G Δ en en' n levels sp us args vs r hinv hlvls hspR hspH hargsB hcls hvsA h0
-  have O : IotaOracles W cl own cc := ⟨hpre, hDeclSrc, hNatCtorSrc, hPosSrc, hSubstRootSrc, hKCtor, hStructEta, hWhnf, hStrCtor, hMajPrem, hValType, hValSortLvl, hCtorOfFam, hCheckedType, hSameFam, hEval, hApplyMany⟩
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [iotaMember] at h
   rw [IotaT.split] at h
@@ -3370,7 +3464,9 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
               obtain ⟨G2, m2, hp2, hm2R, hm2Sc, hm2U, hIotaEtaEv⟩ := hs3Post2 self2 major2 rfl
               have hp02 := hp1.trans hp2
               have hIotaK2 := hIotaKEv.mono_locals hp2.ghost.locals
-              exact iota_after_etaP O hqS3 hp02 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs
+              exact iota_after_etaP hpre hDeclSrc hNatCtorSrc hPosSrc hSubstRootSrc hWhnf hStrCtor
+                hMajPrem hValType hValSortLvl hCtorOfFam hCheckedType hSameFam hEval hApplyMany
+                hqS3 hp02 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs
                 hmajVal hm0At hm0Mem hmajB hm2R hm2Sc hm2U hIotaK2 hIotaEtaEv h_after_s3
     | _ =>
       rw [hkind] at h
