@@ -244,8 +244,6 @@ private meta partial def isTrivTEUCInst (inst : Expr) : Bool :=
   if inst.isAppOf ``teucFrameDefault then true
   else if inst.isAppOfArity ``instTEUCFrameProd 4 then
     isTrivTEUCInst (inst.getArg! 2) && isTrivTEUCInst (inst.getArg! 3)
-  else if inst.isAppOfArity ``instTEUCFrameSum 4 then
-    isTrivTEUCInst (inst.getArg! 2) && isTrivTEUCInst (inst.getArg! 3)
   else false
 
 private meta partial def normProdProj (e : Expr) : Expr :=
