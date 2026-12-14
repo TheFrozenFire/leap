@@ -752,7 +752,7 @@ private noncomputable def readPayloadFormerIdentity (block : parse.artifact.decl
     Result.ok (Sum.inr (core.result.Result.Err e,
       reader9))
 
-private noncomputable def readPayloadIdentity (block : parse.artifact.decls.BlockReader) (input : parse.Input)
+noncomputable def readPayloadIdentity (block : parse.artifact.decls.BlockReader) (input : parse.Input)
     (tag : U8) (body : parse.artifact.wire.Reader) : Result PayloadIdentityReadReturn := do
   match tag with
   | 0#uscalar => Result.ok (Sum.inl (body, none))
@@ -858,7 +858,7 @@ private noncomputable def readPayloadIdentity (block : parse.artifact.decls.Bloc
         "invalid kernel artifact declaration identity")
     Result.ok (Sum.inr (core.result.Result.Err e, body))
 
-private noncomputable def approvePayloadKind (group : parse.artifact.decls.Group)
+noncomputable def approvePayloadKind (group : parse.artifact.decls.Group)
     (unsafeFlag partialFlag : Bool) (kind : env.Kind) (identity : Option env.Identity) :
     Result (env.Kind ⊕ (env.Kind × Bool)) := do
   match kind with
@@ -1027,7 +1027,7 @@ private noncomputable def approvePayloadKind (group : parse.artifact.decls.Group
       Result.ok (Sum.inr (kind, allowed))
     | some _ => Result.ok (Sum.inl kind)
 
-private noncomputable def finishPayloadRead (block : parse.artifact.decls.BlockReader) (input : parse.Input)
+noncomputable def finishPayloadRead (block : parse.artifact.decls.BlockReader) (input : parse.Input)
     (group : parse.artifact.decls.Group) (index : Usize) (unsafeFlag partialFlag : Bool)
     (universeParams : alloc.vec.Vec U32) (ty : U32) (kind : env.Kind)
     (step : PayloadIdentityReadReturn) : Result DeclarationReadReturn := do
@@ -1083,7 +1083,7 @@ private noncomputable def finishPayloadRead (block : parse.artifact.decls.BlockR
       Result.ok (core.result.Result.Err e, reader9)
   | .inr stopped => Result.ok stopped
 
-private noncomputable def readPayloadAfterKind (block : parse.artifact.decls.BlockReader) (input : parse.Input)
+noncomputable def readPayloadAfterKind (block : parse.artifact.decls.BlockReader) (input : parse.Input)
     (group : parse.artifact.decls.Group) (index : Usize) (unsafeFlag partialFlag : Bool)
     (universeParams : alloc.vec.Vec U32) (ty : U32)
     (step : PayloadKindReadReturn) : Result DeclarationReadReturn := do
