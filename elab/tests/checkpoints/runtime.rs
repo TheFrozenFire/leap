@@ -358,3 +358,10 @@ fn recursive_calls_share_the_module_text() {
     let peak = memory["peakPrivate"].as_u64().unwrap() - memory["before"]["private"].as_u64().unwrap();
     assert!(peak < 256 << 20, "the module's build took {} MiB more at its peak", peak >> 20);
 }
+
+/// Lean code's terms keep meaning what their metavariables name across restores of the metavariable context, which
+/// retire, undo and declare again expression and universe metavariables, with native terms inside them too.
+#[test]
+fn held_terms_follow_restored_metavariable_contexts() {
+    check_project(&[("CompPoly", include_str!("../fixtures/conversion_memo_restore.lean"))]);
+}
