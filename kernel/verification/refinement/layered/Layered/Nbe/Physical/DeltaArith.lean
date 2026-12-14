@@ -2009,7 +2009,6 @@ private noncomputable abbrev Oracle :=
 private noncomputable abbrev definitionMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member
 
-set_option maxRecDepth 100000 in
 /-- `definition_step` over the twin's pure member. -/
 theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
@@ -2161,7 +2160,6 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
 private noncomputable abbrev unfoldBodyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.member
 
-set_option maxRecDepth 100000 in
 /-- `unfold_body_step` over the twin's pure member. -/
 theorem unfold_body_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2367,7 +2365,6 @@ private theorem inc_scanP {W : World} {cl : PureClosures} {own : Option InputId}
     cases Result.ok_injective hs'
     exact ⟨hqsEq ▸ hleg, Or.inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩⟩
 
-set_option maxRecDepth 1024 in
 /-- The twin `increment_operand_loop` member once the scan reached a weak head normal form. -/
 private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2502,7 +2499,6 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
               (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
               (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩⟩
 
-set_option maxRecDepth 1024 in
 /-- `increment_operand_loop_step` over the twin's pure member. -/
 theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2563,7 +2559,6 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
 private noncomputable abbrev incrementOperandMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand.member
 
-set_option maxRecDepth 100000 in
 /-- `increment_operand_step` over the twin's pure member. -/
 theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2591,7 +2586,6 @@ theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev nativeOperandsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.native_operands.member
 
-set_option maxRecDepth 100000 in
 /-- `native_operands_step` over the twin's pure member. -/
 theorem native_operands_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2898,7 +2892,6 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
 private noncomputable abbrev nativeArithmeticMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.native_arithmetic.member
 
-set_option maxRecDepth 100000 in
 /-- `native_arithmetic_step` over the twin's pure member. -/
 theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3156,7 +3149,6 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev unfoldMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold.member
 
-set_option maxRecDepth 100000 in
 /-- `unfold_step` over the twin's pure member. -/
 theorem unfold_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
