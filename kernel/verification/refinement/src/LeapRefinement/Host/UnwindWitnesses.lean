@@ -333,8 +333,7 @@ theorem stagedDropEntryCode_steps {A : ABI} (path : std.path.PathBuf) (t : Nat) 
         (.waiting f_r t) [.leave ⟨.removeFile, path, .Ok (), t⟩] (.running (res (.Ok ()))) ∧
       FinishedFrom (stagedDropEntryCode (A := A) path).body
         (.running (res (.Ok ()))) [] ((stagedDropEntryCode (A := A) path).pack ()) := by
-  simp only [stagedDropEntryCode, Body.Kernel.snapshot.Staged.Insts.CoreOpsDropDrop.drop,
-    Bool.false_eq_true, ↓reduceDIte]
+  simp only [stagedDropEntryCode, Body.Kernel.snapshot.Staged.Insts.CoreOpsDropDrop.drop]
   refine ⟨.inl none, fun r => .inr ⟨r, ()⟩,
     readBind_enter (k := .removeFile) _ t,
     readBind_leave (k := .removeFile) _ (.Ok ()) t, ?_⟩
@@ -733,7 +732,7 @@ theorem witness_empty_drops_unwind_then_resumed_call_session (threads : NonZeroU
       nextTicket := 2 }
   let r4 : Resources code 0 := { r0 with stack := laneStack [], nextTicket := 2 }
   have s0 : BoundaryStep (sessionPublicOps 0) (witnessAtom log) [] r0 l0 r1 :=
-    mkStep rfl ⟨_, wHeap_declaring, by dsimp [sessionPublicOps, sessionArgsAt, r0, r1]; exact ite_cond_eq_true _ _ (eq_true rfl)⟩ rfl
+    mkStep rfl ⟨_, wHeap_declaring, by dsimp [sessionPublicOps, sessionArgsAt, r0, r1]; exact ite_eq_left_of_eq_true _ _ (eq_true rfl)⟩ rfl
       ⟨_, wHeap_read, rfl, rfl⟩ (fun _ _ _ h => by cases h)
       (by dsimp only [r0, r1, wBase, l0, wAct, Label.bracket]; rw [laneStack_self]; exact .enter rfl)
       (fun l hl => by dsimp only [r0, r1, wBase, laneStack]; exact ite_eq_right (fun h => (hl h).elim))
@@ -742,7 +741,7 @@ theorem witness_empty_drops_unwind_then_resumed_call_session (threads : NonZeroU
       (by dsimp only [r1, r2, l1, wAct, Label.bracket]; rw [laneStack_self, laneStack_self]; exact .leaveUnwoundABI)
       (fun l hl => laneStack_other _ _ l hl)
   have s2 : BoundaryStep (sessionPublicOps 0) (witnessAtom log) [l0, l1] r2 l2 r3 :=
-    mkStep rfl ⟨_, wHeap_declaring, by dsimp [sessionPublicOps, sessionArgsAt, r2, r3]; exact ite_cond_eq_true _ _ (eq_true rfl)⟩ rfl
+    mkStep rfl ⟨_, wHeap_declaring, by dsimp [sessionPublicOps, sessionArgsAt, r2, r3]; exact ite_eq_left_of_eq_true _ _ (eq_true rfl)⟩ rfl
       ⟨_, wHeap_read, rfl, rfl⟩ (fun _ _ _ h => by cases h)
       (by dsimp only [r2, r3, l2, wAct, Label.bracket]; rw [laneStack_self, laneStack_self]; exact .enter rfl)
       (fun l hl => laneStack_other _ _ l hl)
@@ -1294,7 +1293,7 @@ private theorem caller_append_unwound {D : HandleDiscipline witnessABI}
     · have habi := (hinner l (hi ▸ List.mem_append_right _ List.mem_cons_self)).2.1
       rw [Label.isABI, hobs] at habi; cases habi
     · have hlen := congrArg List.length heq
-      simp [seg] at hlen
+      simp at hlen
       cases post with
       | nil => cases hl'
       | cons _ _ => simp at hlen
@@ -1750,7 +1749,7 @@ theorem witness_encode_err (src : std.path.PathBuf) (data : Slice U8) (ioErr : c
   · rw [hlog_eq]; exact openCalls_append_normal (by simp [lNew, OpenCalls]) hinner1
   · simp [cellsUnl, smReleased, StdMutexState.set]
   · simp [cellsUnl, cellsRem, fsAfterRemove]
-  · simp [cellsUnl, cellsRem, fsAfterRemove, cellsDrop, fsAfterDropBufPartial]
+  · simp [cellsUnl, cellsRem, fsAfterRemove, fsAfterDropBufPartial]
 
 /-- **Witness 2 (`bufIntoInner` returns `Err`)**: full `BoundaryReplay` + `WellBehavedCaller` from
 `ProcessStart`: `bufIntoInner` returns `Err` (retaining `.bufWriter 0 0` in `drops` for
@@ -1977,7 +1976,7 @@ theorem witness_intoInner_err (src : std.path.PathBuf)
   · rw [hlog_eq]; exact openCalls_append_normal (by simp [lNew, OpenCalls]) hinner2
   · simp [cellsUnl, smReleased, StdMutexState.set]
   · simp [cellsUnl, cellsRem, fsAfterRemove]
-  · simp [cellsUnl, cellsRem, fsAfterRemove, cellsDrop, fsAfterDropBufPartial]
+  · simp [cellsUnl, cellsRem, fsAfterRemove, fsAfterDropBufPartial]
 
 /-- **Witness 3 + 4a (Unwind inside `write_staged` + caught panic followed by a resumed call on the
 same lane)**:
@@ -2365,11 +2364,11 @@ theorem witness_unwind_write_staged_then_resumed_call (src : std.path.PathBuf) :
     · intro h u hu
       simp [witnessDiscipline, cR] at hu; obtain ⟨rfl, rfl⟩ := hu
       refine ⟨lNew0 ++ [⟨wAct 1, .enterABI (.newObj 1) ()⟩], ⟨wAct 1, .leaveABI (.newObj 1) () (1 : Nat) ()⟩,
-        stagingPrefixLabels cU src 2 ++ lUnwTail, by simp [lNew0, lNew1, List.append_assoc],
+        stagingPrefixLabels cU src 2 ++ lUnwTail, by simp [lNew0, lNew1],
         ⟨.newObj 1, (), 1, (), rfl, by simp [witnessDiscipline]⟩, fun l' hl' => ?_⟩
       have hsub : stagingPrefixLabels cU src 2 ++ lUnwTail =
           ⟨wAct 2, .enterABI cU ()⟩ :: innerU ++ [⟨wAct 2, .leaveUnwoundABI cU ()⟩] := by
-        simp [innerU, stagingPrefixLabels, lUnwTail, List.append_assoc]
+        simp [innerU, stagingPrefixLabels, lUnwTail]
       rw [hsub] at hl'
       rcases List.mem_cons.mp hl' with rfl | hrest
       · exact ⟨by simp, fun _ _ ho => by cases ho; simp [witnessDiscipline, cU]⟩
@@ -2398,7 +2397,7 @@ theorem witness_unwind_write_staged_then_resumed_call (src : std.path.PathBuf) :
   · rw [hlog_eq]; exact openCalls_append_normal hpreOpen hinnerR
   · simp [cellsResUnl, smReleased, StdMutexState.set]
   · simp [cellsResUnl, cellsRem, fsAfterRemove]
-  · simp [cellsResUnl, cellsRem, fsAfterRemove, cellsB, fsAfterDropBufEmpty, fsAfterOpen]
+  · simp [cellsResUnl, cellsRem, fsAfterRemove, fsAfterDropBufEmpty, fsAfterOpen]
 
 /-- **Witness 4c (Caught `write_bootstrap` panic with EMPTY drop stack and NO earlier unwind label,
 followed by a resumed call returning normally on the SAME lane)**. -/

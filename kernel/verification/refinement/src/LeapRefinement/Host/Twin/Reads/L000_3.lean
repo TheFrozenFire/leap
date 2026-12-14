@@ -8,7 +8,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop2
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop3
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.is_zero
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.literal_has_occ_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.offset_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.verify_recs_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.beat
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.fixed
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.unlimited
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.native.boolean
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_3

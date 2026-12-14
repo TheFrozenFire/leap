@@ -14,8 +14,6 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
 
-set_option maxHeartbeats 20000000 in
--- An arm's pure run is the body's run once the pure program's entry unfolds.
 def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
   cases c with
   | newInput threads => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.new threads, fun _ _ _ h => h⟩

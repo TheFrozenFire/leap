@@ -193,7 +193,7 @@ private theorem chars_next_cons {sl : Slice U8} {i : Nat} {x : Char} {rest : Lis
   · unfold core.str.iter.IteratorChars.next
     simp only [hlt, ↓reduceIte, h, fromUTF8_charsBytes, String.toList_ofList, List.head?_cons]
   · have hdd : sl.val.drop (i + x.utf8Size) = (sl.val.drop i).drop x.utf8Size := by
-      simp [List.drop_drop, Nat.add_comm]
+      simp [List.drop_drop]
     rw [hdd, h, hsplit, List.drop_left' hlen]
 
 private theorem chars_next_nil {sl : Slice U8} {i : Nat} (h : sl.val.drop i = []) :
@@ -286,7 +286,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
     hCo2Ev hListEv hcall
   core_opaque dsimp only [Proof.Core.string_list_loop.body] at hcall
   by_cases hi : i > 0#usize
-  · rw [if_pos hi] at hcall
+  · rw [ite_eq_left hi] at hcall
     have hpos : 0 < i.val := hi
     obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
     have hi1Val : i1.val = i.val - 1 := by
@@ -382,7 +382,7 @@ theorem string_list_loop_step {W : World} {fs : Proof.Core.Functions}
             exact ⟨G', hp04.trans hp', hr⟩
           · obtain ⟨G', a, hp', h1, h2, h3, h4⟩ := hrec.2 vOut en' heq
             exact ⟨G', a, hp04.trans hp', h1, h2, h3, h4⟩
-  · rw [if_neg hi] at hcall
+  · rw [ite_eq_right hi] at hcall
     have hzero : i.val = 0 := by have : ¬ (0 < i.val) := hi; omega
     cases Result.ok_injective hcall
     refine ⟨fun _ _ heq => (nomatch heq), fun vOut en' heq => ?_⟩
@@ -824,12 +824,12 @@ theorem string_constructor_stepP {W : World} {c : PureClosures} {o : Option Inpu
   obtain ⟨hp1, hsupPost⟩ := Inv.of_string_expansion_supported hinv hsup
   cases b with
   | false =>
-    rw [dif_neg Bool.false_ne_true] at h
+    rw [dite_eq_right Bool.false_ne_true] at h
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, hp1, trivial⟩
   | true =>
-    rw [dif_pos rfl] at h
+    rw [dite_eq_left rfl] at h
     have hWrap := (hsupPost rfl).2
     obtain ⟨⟨r1, self2⟩, q3, hlistT, h⟩ := bind_call_ok h
     have hleg3 : AllReplies (LegalReply c o) q3 := by

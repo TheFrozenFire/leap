@@ -2641,7 +2641,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
         cases hi
         dsimp only [m, g']
         rw [hcp]
-        show s.transaction = _
+        change s.transaction = _
         rw [hrep.marks.transaction]
         cases g.marks <;> rfl
       | succ i' => exact hrep.marks.parents i' m' hi
@@ -2683,7 +2683,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
       · dsimp only [m]
         refine ⟨by rw [hs', hcp, hlenU], fun j => ?_⟩
         rw [hs', hcp]
-        show memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
+        change memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
           (alloc.vec.Vec.len s.dependency_undo).val).any (fun e => e.val == j))
         rw [hlenU, List.drop_length]
         simp
@@ -2696,7 +2696,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
       obtain ⟨m'', hm'', rfl⟩ := List.mem_map.mp hx
       dsimp only [m]
       rw [hcp]
-      show (alloc.vec.Vec.len s.dependency_undo).val ≥ _
+      change (alloc.vec.Vec.len s.dependency_undo).val ≥ _
       rw [hlenU]
       exact (hrep.marks.depUndo m'' hm'').1
     outermostUndo := fun m' hlast => by
@@ -2706,7 +2706,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
         cases hlast
         dsimp only [m]
         rw [hcp]
-        show (alloc.vec.Vec.len s.dependency_undo).val = 0
+        change (alloc.vec.Vec.len s.dependency_undo).val = 0
         rw [hlenU, hrep.marks.outermost hg]
         rfl
       | cons a rest' =>
@@ -3035,7 +3035,7 @@ private theorem commit_transaction_twin_src_local {e e' : env.Environment} {own 
   obtain ⟨hv, -⟩ := body_lift_ok h
   unfold env.Environment.commit_transaction
   simp only [hb, hu, hs1, bind_ok]
-  show Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
+  change Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
     Result.ok e'
   rw [hm1, bind_ok]
   simp only [hb1, hu1, hs2, bind_ok]
@@ -3689,8 +3689,8 @@ private theorem repMarks_commit_open
       exact ⟨ha.lengths, ha.closures, ha.names, ha.parents, ha.identities, ha.repeated, ha.blocks, ha.active⟩
     chain := pairwise_drop_mid hchain (fun _ h => h)
     nameChain := pairwise_drop_mid hnchain (fun a ha =>
-      ⟨by show arenaVals a.names <+: arenaVals e5.names; rw [hnamesEq]; exact ha.1,
-       by show arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeysEq]; exact ha.2⟩)
+      ⟨by change arenaVals a.names <+: arenaVals e5.names; rw [hnamesEq]; exact ha.1,
+       by change arenaVals a.name_keys <+: arenaVals e5.name_keys; rw [hkeysEq]; exact ha.2⟩)
     depUndo := fun m' hm' => by
       have hne : cp.parent ≠ none := by
         rw [hpar]

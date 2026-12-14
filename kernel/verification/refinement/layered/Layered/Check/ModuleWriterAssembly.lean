@@ -226,7 +226,7 @@ theorem write_block_header {input : parse.Input} {names : Slice U32}
         rw [flagEq] at bootstrapAt <;>
         first
         | simpa [pendingSelection, physical] using bootstrapAt
-        | simp only [Bool.true_eq, ↓reduceIte] at bootstrapAt
+        | simp only [↓reduceIte] at bootstrapAt
           obtain ⟨identity, selectedAt, returned⟩ := bind_eq_ok bootstrapAt
           unfold pendingSelection
           rw [physical, selectedAt, bind_ok]

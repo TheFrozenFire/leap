@@ -131,6 +131,16 @@ private def contractExpr (e : Expr) : CoreM Expr :=
     | .letE n ty val body _ => .letE n ty val body false
     | other => other))
 
+/-- `auditArg% x A → B` is the nondependent arrow `A → B` whose binder is named `x`: a premise of a release result that
+its conclusion does not mention. The label is written in the contract and compared with the result's binder name. -/
+scoped syntax:25 (name := auditArg) "auditArg% " ident term:max " → " term:25 : term
+
+@[scoped term_elab auditArg] def elabAuditArg : Term.TermElab := fun stx _ => do
+  let `(auditArg% $x $a → $b) := stx | throwUnsupportedSyntax
+  let domain ← Term.elabType a
+  let codomain ← Term.elabType b
+  return .forallE x.getId domain codomain .default
+
 /-- Each named release result is checked against an independently elaborated contract. -/
 elab "#audit_export " n:ident " : " t:term : command => liftTermElabM do
   let name ← realizeGlobalConstNoOverloadWithInfo n

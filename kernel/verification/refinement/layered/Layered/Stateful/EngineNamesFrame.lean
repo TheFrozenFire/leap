@@ -204,7 +204,7 @@ theorem names_from_error {c : NamesFrameContext} {e : error_ast.Error error.Diag
 theorem names_from_str {c : NamesFrameContext} {m : Str} {f : nbe.Failure}
     (h : (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromShared0Str).into m = .ok f) :
     FailureNamesOK f c.names := by
-  simp only [core.convert.IntoFrom, nbe.Failure.Insts.CoreConvertFromShared0Str] at h
+  simp only [nbe.Failure.Insts.CoreConvertFromShared0Str] at h
   unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at h
   obtain ⟨e, he, h⟩ := bind_eq_ok h
   exact names_from_error h
@@ -212,7 +212,7 @@ theorem names_from_str {c : NamesFrameContext} {m : Str} {f : nbe.Failure}
 theorem names_from_string {c : NamesFrameContext} {m : String} {f : nbe.Failure}
     (h : (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromString).into m = .ok f) :
     FailureNamesOK f c.names := by
-  simp only [core.convert.IntoFrom, nbe.Failure.Insts.CoreConvertFromString] at h
+  simp only [nbe.Failure.Insts.CoreConvertFromString] at h
   unfold nbe.Failure.Insts.CoreConvertFromString.from at h
   obtain ⟨e, he, h⟩ := bind_eq_ok h
   exact names_from_error h

@@ -76,14 +76,14 @@ theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls :
   | 0, out, res, i, hk, hi, h => by
     unfold scope_backend.Storage.level_args_at_loop at h
     have hn : ¬ i < len := fun hlt => by have : i.val < len.val := hlt; omega
-    rw [if_neg hn] at h
+    rw [ite_eq_right hn] at h
     cases Result.ok_injective h
     have : ls.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
     simp [this]
   | k + 1, out, res, i, hk, hi, h => by
     unfold scope_backend.Storage.level_args_at_loop at h
-    have hlt : i < len := by show i.val < len.val; omega
-    rw [if_pos hlt] at h
+    have hlt : i < len := by change i.val < len.val; omega
+    rw [ite_eq_left hlt] at h
     simp only [lift, bind_ok] at h
     obtain ⟨x, hx, hB⟩ := bind_eq_ok h
     obtain ⟨out1, hout1, hC⟩ := bind_eq_ok hB
@@ -228,7 +228,7 @@ private theorem level_args_loop_of_ok {s : scope_backend.Storage} {off len : Usi
     exact ⟨List.nil, by simp, by simp⟩
   | k + 1, i, out, res, rem, inRange, address, run => by
     unfold scope_backend.Storage.level_args_at_loop at run
-    have more : i < len := by show i.val < len.val; omega
+    have more : i < len := by change i.val < len.val; omega
     simp only [more, ite_true, lift, bind_ok] at run
     obtain ⟨x, read, run⟩ := bind_eq_ok run
     obtain ⟨out1, push, run⟩ := bind_eq_ok run

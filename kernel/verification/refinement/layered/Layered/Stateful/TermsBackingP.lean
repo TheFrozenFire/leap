@@ -1218,7 +1218,6 @@ theorem Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop.backing_body_fram
       exact ⟨trivial, hl1.trans k1, hl2.trans k2, k3,
         fun hb => HintBasesUnpacked.of_isNone (congrArg Option.isNone hf1) (congrArg Option.isNone hf2) (k4 hb)⟩
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k v q rest out legal run held
@@ -1227,7 +1226,6 @@ theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621
   rw [hl, hf]
   exact held
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k q rest out legal run held
@@ -1271,7 +1269,6 @@ local macro "replayArenaRewind " excl:term : tactic => `(tactic| (
     exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1
 ))
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 := by
   intro o key s n q rest out legal run held

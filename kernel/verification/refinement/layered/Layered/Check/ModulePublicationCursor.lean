@@ -507,7 +507,6 @@ private theorem insert_registration_directory_indices
           change (index.wrapping_add 1#usize).val = index.val + 1 at stepIndex
           omega
 
-set_option maxHeartbeats 600000 in
 -- Invert the nested results for partial groups, inductives and singleton quotient checks.
 private theorem block_publication_calls_with_registration {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}

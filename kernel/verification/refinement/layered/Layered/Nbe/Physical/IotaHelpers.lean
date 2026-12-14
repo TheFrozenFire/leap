@@ -458,7 +458,7 @@ theorem k_constructor_stepP {W : World} {c : PureClosures} {own : Option InputId
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G1, hp1, (by receipt)⟩
   | Ok tyV =>
-    simp only [Prod.fst, Prod.snd] at h
+    simp only at h
     obtain ⟨ty, htyR, htySc, htyU, htyEv⟩ := hvtPost
     obtain ⟨⟨r1, self2⟩, q3, hwhT, h⟩ := bind_call_ok h
     have hleg3 : AllReplies (LegalReply c own) q3 := by
@@ -474,7 +474,7 @@ theorem k_constructor_stepP {W : World} {c : PureClosures} {own : Option InputId
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G2, hp12, (by receipt)⟩
     | Ok tyW =>
-      simp only [Prod.fst, Prod.snd] at h
+      simp only at h
       obtain ⟨ty', hty'R, hty'Sc, hty'U, hty'Ev⟩ := hwhPost
       have hty'U0 : UsableBy (G.handles.val major) (G2.handles.val tyW) := by
         have h1 : G1.handles.val tyV = G2.handles.val tyV := by
@@ -537,7 +537,7 @@ theorem k_constructor_stepP {W : World} {c : PureClosures} {own : Option InputId
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                     exact ⟨G2, hp12.trans hpD, (by receipt)⟩
                   | Ok declI =>
-                    simp only [Prod.fst, Prod.snd] at h
+                    simp only at h
                     obtain ⟨henD, hgetI⟩ := hokD declI rfl
                     subst enD
                     cases hkind : declI.kind with
@@ -611,7 +611,7 @@ theorem k_constructor_stepP {W : World} {c : PureClosures} {own : Option InputId
                           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                           exact ⟨G4, hp14, (by receipt)⟩
                         | Ok val3 =>
-                          simp only [Prod.fst, Prod.snd] at h
+                          simp only at h
                           obtain ⟨vc, hvcR, hvcSc, hvcU, hvcEv⟩ := hamPost
                           have hJoinRef :
                               ((G3.handles.val cV).join (LocalOrigin.joinList (s3.val.map G3.handles.val))).Refines
@@ -638,7 +638,7 @@ theorem k_constructor_stepP {W : World} {c : PureClosures} {own : Option InputId
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                             exact ⟨G5, hp15, (by receipt)⟩
                           | Ok val4 =>
-                            simp only [Prod.fst, Prod.snd] at h
+                            simp only at h
                             obtain ⟨ct, hctR, hctSc, hctU, hctEv⟩ := hvt3Post
                             have hctU0 : UsableBy (G.handles.val major) (G5.handles.val val4) :=
                               usableBy_trans hvcU0 hctU
@@ -1740,7 +1740,7 @@ theorem proof_only_structure_stepP {W : World} {c : PureClosures} {own : Option 
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, hpD, (by receipt)⟩
   | Ok dInd =>
-    simp only [Prod.fst, Prod.snd] at h
+    simp only at h
     obtain ⟨henD, hgetInd⟩ := hokD dInd rfl
     subst enD
     obtain ⟨vw, hvw⟩ : ∃ vw, nbe.Engine.view en = ok vw := ⟨_, rfl⟩
@@ -2046,7 +2046,7 @@ theorem major_premise_loop_stepP {W : World} {c : PureClosures} {own : Option In
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [majorPremiseLoopMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise_loop.member.eq_body] at h
-  simp only [Prod.fst, Prod.snd] at h
+  simp only at h
   obtain ⟨⟨oNext, iter1⟩, hnext, h⟩ := bind_lift_ok h
   rcases enumerate_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hiter1S, hiter1I, hiter1C⟩
   · have hiEq : iter.iter.i = pre.val.length := by rw [hSliceEq] at hge; omega
@@ -2065,7 +2065,7 @@ theorem major_premise_loop_stepP {W : World} {c : PureClosures} {own : Option In
       cases Result.ok_injective h
       exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
     | Ok pV =>
-      simp only [Prod.fst, Prod.snd] at h
+      simp only at h
       obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
       obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
       obtain ⟨bPi, hbPi, h⟩ := bind_lift_ok h
@@ -2136,7 +2136,7 @@ theorem major_premise_loop_stepP {W : World} {c : PureClosures} {own : Option In
       cases Result.ok_injective h
       exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
     | Ok pV =>
-      simp only [Prod.fst, Prod.snd] at h
+      simp only at h
       obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
       obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
       obtain ⟨bPi, hbPi, h⟩ := bind_lift_ok h
@@ -2184,7 +2184,7 @@ theorem major_premise_loop_stepP {W : World} {c : PureClosures} {own : Option In
           cases Result.ok_injective h
           exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩)⟩
         | Ok val1 =>
-          simp only [Prod.fst, Prod.snd] at h
+          simp only at h
           obtain ⟨T', hT'R, hT'Sc0, hT'U0, hT'Ev⟩ := hinstPost
           have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
             origin_join_refines_of_parts hPUo haVU1
@@ -2564,7 +2564,7 @@ theorem constructor_of_family_stepP {W : World} {c : PureClosures} {own : Option
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [constructorOfFamilyMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.constructor_of_family.member.eq_body] at h
-  simp only [Prod.fst, Prod.snd] at h
+  simp only at h
   obtain ⟨⟨rWh, self1⟩, q2, hwhT, h⟩ := bind_call_ok h
   have hleg2 : AllReplies (LegalReply c own) q2 := by
     obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwhT
@@ -2577,7 +2577,7 @@ theorem constructor_of_family_stepP {W : World} {c : PureClosures} {own : Option
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G1, hp1, (by receipt)⟩
   | Ok expW =>
-    simp only [Prod.fst, Prod.snd] at h
+    simp only at h
     obtain ⟨E', hE'R, hE'Sc, hE'U, hE'Ev⟩ := hwhPost
     have hE'Uo : UsableBy o (G1.handles.val expW) := usableBy_trans hEU hE'U
     obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
@@ -3707,7 +3707,7 @@ theorem same_family_instance_stepP {W : World} {c : PureClosures} {own : Option 
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [sameFamilyInstanceMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.same_family_instance.member.eq_body] at h
-  simp only [Prod.fst, Prod.snd] at h
+  simp only at h
   obtain ⟨⟨r1, self1⟩, q2, hwh1T, h⟩ := bind_call_ok h
   have hleg2 : AllReplies (LegalReply c own) q2 := by
     obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwh1T
@@ -3720,7 +3720,7 @@ theorem same_family_instance_stepP {W : World} {c : PureClosures} {own : Option 
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G1, hp1, (by receipt)⟩
   | Ok actW =>
-    simp only [Prod.fst, Prod.snd] at h
+    simp only at h
     obtain ⟨A', hA'R, hA'Sc, hA'U, hA'Ev⟩ := hwh1Post
     have hG1e : G1.handles.val expected = G.handles.val expected := hp1.ghost.valOrigin hER
     obtain ⟨⟨r2, self2⟩, q3, hwh2T, h⟩ := bind_call_ok h
@@ -3737,7 +3737,7 @@ theorem same_family_instance_stepP {W : World} {c : PureClosures} {own : Option 
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G2, hp12, (by receipt)⟩
     | Ok expW =>
-      simp only [Prod.fst, Prod.snd] at h
+      simp only at h
       obtain ⟨E', hE'R, hE'Sc, hE'U, hE'Ev⟩ := hwh2Post
       let o := (G.handles.val actual).join (G.handles.val expected)
       have hoA : o.Allows Δ := (LocalOrigin.join_allows_refines hAA hEA).1

@@ -1091,14 +1091,14 @@ theorem staticWorld_extends_of_priv_ext {t₀ t₁ : term.Terms}
     unfold staticWorld at h ⊢
     dsimp only at h ⊢
     by_cases hex0 : ∃ u', LvlEval (arenaCell t₀.u.levels) l u'
-    · rw [dif_pos hex0] at h
+    · rw [dite_eq_left hex0] at h
       have hu0 : LvlEval (arenaCell t₀.u.levels) l u := by
         rw [Option.some.injEq] at h; rw [← h]; exact hex0.choose_spec
       have hex1 : ∃ u', LvlEval (arenaCell t₁.u.levels) l u' := ⟨u, hu0.mono hxL⟩
-      rw [dif_pos hex1]
+      rw [dite_eq_left hex1]
       congr 1
       exact LvlEval.functional hex1.choose_spec (hu0.mono hxL)
-    · rw [dif_neg hex0] at h; exact absurd h (by simp)
+    · rw [dite_eq_right hex0] at h; exact absurd h (by simp)
 
 mutual
 def InBaseVal (N : Nat) : CVal → Prop
@@ -1573,10 +1573,10 @@ private theorem decl_to_rows {t : term.Terms} {ev : env.Environment} {ctx : synt
   unfold staticWorld at hd
   dsimp only at hd
   by_cases hex : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d)
-  · rw [dif_pos hex] at hd
+  · rw [dite_eq_left hex] at hd
     have hc : rows n = some hex.choose := Result.ok_injective (hg.symm.trans hex.choose_spec)
     exact ⟨hex.choose, hc, (Option.some.inj hd).symm⟩
-  · rw [dif_neg hex] at hd
+  · rw [dite_eq_right hex] at hd
     cases hd
 
 /-- Downward arena restriction for `AbsentArg` when `t₁` extends `t₀` on `nodes`. -/

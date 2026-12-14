@@ -4,8 +4,6 @@ public import Kernel.Types
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
 set_option maxRecDepth 2048
-set_option linter.unusedVariables false
-set_option linter.dupNamespace false
 
 namespace Shared0F.Insts
 

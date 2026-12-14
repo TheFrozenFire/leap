@@ -502,7 +502,7 @@ theorem retry_open_first {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U3
     have hxl := hxs.length_eq
     have hloc2 : ck2.en.locals.val ≠ [] := by
       rw [hl2]
-      show c1.en.locals.val ≠ []
+      change c1.en.locals.val ≠ []
       rw [hloc1]
       intro hz
       apply hlsne

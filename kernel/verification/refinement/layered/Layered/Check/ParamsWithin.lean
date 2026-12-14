@@ -358,8 +358,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         · simp only [hb, ↓reduceIte, bind_ok] at h
           exact key _ [] h (by simp) (by simp [NodeLevelsOK, hLvl, he hb]) (by simp [nodeChildren])
         · have hf : empty = false := Bool.eq_false_iff.mpr hb
-          simp only [hf, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
-            bind_ok, Aeneas.Std.bind_assoc] at h
+          simp only [hf, Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at h
           obtain ⟨bad, hArgs, h⟩ := bind_eq_ok h
           cases bad
           · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h

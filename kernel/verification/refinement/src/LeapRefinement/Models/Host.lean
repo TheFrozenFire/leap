@@ -17,7 +17,6 @@ and `BigUint`). Has no dependency on `EndStatement`.
 
 @[expose] public section
 
-set_option linter.style.openClassical false
 
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel KernelModel Leap.Refinement.Fixpoint

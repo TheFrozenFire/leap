@@ -89,7 +89,7 @@ private theorem card_update {s s' : NameSet} {k : U32} (v : Bool)
   rw [List.mem_toFinset, ← mem_keysOf, h]
   by_cases hq : q = k
   · subst hq; cases v <;> simp
-  · cases v <;> simp [Function.update_of_ne hq, hq, ← mem_keysOf]
+  · cases v <;> simp [hq, ← mem_keysOf]
 
 private theorem ins_spec {s s' : NameSet} {k : U32} {b : Bool}
     (h : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
@@ -108,14 +108,14 @@ private theorem ins_spec {s s' : NameSet} {k : U32} {b : Bool}
   · rw [hm]
     by_cases hq : q = k
     · subst hq; simp
-    · simp [Function.update_of_ne hq, hq]
+    · simp [hq]
   · rw [card_eq, card_eq, card_update (s := s) (s' := s') (k := k) true (fun q => by rw [hm])]
     subst hb
     cases hk : setMem s k
     · have : k ∉ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
-      simp [Finset.card_insert_eq_ite, this]
+      simp [this]
     · have : k ∈ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
-      simp [Finset.card_insert_eq_ite, this]
+      simp [this]
 
 private theorem rem_spec {s s' : NameSet} {k : U32} {b : Bool}
     (h : std.collections.hash.set.HashSet.remove core.cmp.EqU32 U32.Insts.CoreHashHash
@@ -128,7 +128,7 @@ private theorem rem_spec {s s' : NameSet} {k : U32} {b : Bool}
   · rw [hm]
     by_cases hq : q = k
     · subst hq; simp
-    · simp [Function.update_of_ne hq, hq]
+    · simp [hq]
   · rw [card_eq, card_eq, card_update (s := s) (s' := s') (k := k) false (fun q => by rw [hm])]
     subst hb
     cases hk : setMem s k
@@ -152,7 +152,7 @@ private theorem resolve_spec {needed needed' : NameSet} {missing missing' : Usiz
   unfold Counted at hc
   cases b with
   | true =>
-    simp only [↓reduceIte, lift, bind_ok] at h
+    simp only [lift, bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     refine ⟨?_, hmem⟩
     simp only [↓reduceIte] at hcard
@@ -490,7 +490,7 @@ private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usi
       · rfl
     exact ih _ _ h hterms hSN hCN (ExprInv.skip hinv he hmem)
   | true =>
-    simp only [↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
     have hlt : e.val < termLen dw.terms.scope := by
       have hnv' := hnv
@@ -799,7 +799,7 @@ private theorem expressions_resolving_spec {s : parse.Input} {rows : U32 → Opt
       cases Result.ok_injective hst
       exact ih _ _ _ _ _ h hterms hSN hCN hinv.skip
     | true =>
-      simp only [↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hst
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hst
       obtain ⟨nv, hnv, hst⟩ := bind_eq_ok hst
       have hlt : e.val < termLen dw.terms.scope := by
         have hnv' := hnv
@@ -1365,7 +1365,7 @@ private theorem empty_set {s : NameSet}
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok s) : ∀ q, setMem s q = false := by
   unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
-  simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault, rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default,
+  simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default,
     bind_ok] at h
   cases Result.ok_injective h
   intro q
@@ -1546,7 +1546,7 @@ theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   obtain ⟨hwalk_todo, hwalk_same⟩ := expressions_empty _ _ hwalk
   -- `n` is among the collected names
   unfold core.mem.take at htake
-  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault, alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
   have hnL : n ∈ walk.names.val := by
     obtain ⟨u, hb, hown⟩ := dependencyTermName_own hn
@@ -1558,8 +1558,7 @@ theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
     unfold Counted card
     unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hneeded0
-    simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault,
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default, bind_ok] at hneeded0
+    simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default, bind_ok] at hneeded0
     cases Result.ok_injective hneeded0
     rfl
   obtain ⟨hc1, hmem1⟩ := loop1_spec walk.names _ _ _ _ hl1 hc0 (fun j x hj _ => absurd hj (by simp))

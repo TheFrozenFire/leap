@@ -108,7 +108,7 @@ theorem Kernel.nbe.Engine.check_value_binders_loop0.phys_kept : Kernel.nbe.Engin
   intro loop ih
   intros
   name_phys_call call
-  simp only [packed_kind_ne, bind_ok, bind_tc_ok, decide_eq_true_eq, ne_eq, ite_not,
+  simp only [packed_kind_ne, bind_ok, decide_eq_true_eq, ne_eq, ite_not,
     scope_backend.PackedNode.binary, scope_backend.PackedNode.impl.kind] at call
   unwind call
   all_goals finish_phys_loop call loop ih
@@ -126,7 +126,7 @@ theorem Kernel.nbe.Engine.check_telescope_inner_loop0.phys_kept : Kernel.nbe.Eng
   intro loop ih
   intros
   name_phys_call call
-  simp only [packed_kind_ne, bind_ok, bind_tc_ok, decide_eq_true_eq, ne_eq, ite_not,
+  simp only [packed_kind_ne, bind_ok, decide_eq_true_eq, ne_eq, ite_not,
     scope_backend.PackedNode.binary, scope_backend.PackedNode.impl.kind] at call
   unwind call
   all_goals finish_phys_loop call loop ih

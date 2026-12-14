@@ -72,7 +72,7 @@ theorem unannotated_loop_ok :
   case App f arg =>
     subst n
     obtain ⟨rf, ra, rfl, hf, ha⟩ := raw_inv hc hr
-    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+    simp only [Aeneas.Std.bind_assoc] at h
     peel h as ⟨vf, hviewF⟩
     obtain ⟨nf, hcf⟩ := rawTermDenotes_cell hf
     have hvf := view_node_cell hviewF hcf
@@ -97,7 +97,7 @@ theorem unannotated_loop_ok :
     case App g1 arg1 =>
       subst nf
       obtain ⟨rg, rb, rfl, hg, hb⟩ := raw_inv hcf hf
-      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+      simp only [Aeneas.Std.bind_assoc] at h
       peel h as ⟨vg, hviewG⟩
       obtain ⟨ng, hcg⟩ := rawTermDenotes_cell hg
       have hvg := view_node_cell hviewG hcg
@@ -254,7 +254,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
                   termCell t.scope body1.val = some (.Bound (core.convert.num.FromU32Bool.from binary)) := by
                 intro body1 hs1e
                 subst hs1e
-                simp only [lift, bind_ok] at h7
+                simp only at h7
                 obtain ⟨n2, hn2, h8⟩ := bind_eq_ok h7
                 have hc2 := view_node_scalar_cell hn2
                 cases n2 with

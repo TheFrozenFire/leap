@@ -302,7 +302,7 @@ private theorem prunedCache_clear_root {pc pc' : nbe.PrunedCache} (h : nbe.Prune
       simp only [bind_ok] at hps
       exact (Result.ok_injective hps).symm
     have hfill := core.slice.Slice.fill.spec nbe.PrunedSlot.Insts.CoreCloneClone pc.slots.slice ps
-      (by simp [nbe.PrunedSlot.Insts.CoreCloneClone, nbe.PrunedSlot.Insts.CoreCloneClone.clone])
+      (by simp [nbe.PrunedSlot.Insts.CoreCloneClone.clone])
     rw [hs1, WP.spec_ok] at hfill
     intro sl hsl
     have hsl' : sl ∈ s1.val := hsl
@@ -1832,7 +1832,7 @@ theorem check_telescope_sound (W : World)
         have hp1T := hp1.trans hpT
         rcases err with (e | e) | dg
         all_goals
-          try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          try simp only at hs
           try dsimp only at hs
           try simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hs
         all_goals first

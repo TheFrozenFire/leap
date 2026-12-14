@@ -5,12 +5,10 @@ defaultTargets = ["Metalean"]
 [leanOptions]
 autoImplicit = false
 maxHeartbeats = 20000
-weak.linter.mathlibStandardSet = true
-weak.linter.style.header = false      # temporary
-weak.linter.flexible = false          # temporary
-weak.linter.style.longLine = false    # temporary
-weak.linter.style.multiGoal = false   # temporary
-weak.linter.style.emptyLine = false   # judgements use blank lines 
+linter.extra.unreachableTactic = true
+weak.linter.style.show = true
+weak.linter.style.setOption = true
+weak.linter.style.openClassical = true
 
 [[lean_lib]]
 name = "Metalean"
