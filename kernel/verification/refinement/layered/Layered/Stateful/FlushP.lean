@@ -1196,7 +1196,9 @@ private theorem workerAuthorized_stepP
     {op : U32} {accepted : Bool} {native' : NativeVerdicts}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (dead : ctx.live = false) (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
-    (envOK : EnvOK t ev ctx rows) (knownRes : KnownResolutions ev ctx ctx.known)
+    (envOK : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (knownRes : KnownResolutions ev ctx ctx.known)
     (closed : DeclsClosed t ev) (holder : HolderOK t ev s.verdict_known s.native)
     (key : s.verdict_known = ctx.known)
     (storeInv : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
@@ -1216,7 +1218,7 @@ private theorem workerAuthorized_stepP
   have knownNew : nbe.Known.new ev ctx = .ok ctx.known := known_new_nonlive dead
   have prior : VerdictsOK t ev ctx s.native := (key ▸ holder) ctx knownRes.headsAt
   obtain ⟨post, _⟩ :=
-    authorized_verdictsP phys.store phys.levels phys.inst envOK knownNew knownRes closed prior legal run
+    authorized_verdictsP phys.store phys.levels phys.inst envOK keysBase knownNew knownRes closed prior legal run
   obtain ⟨backing, mapKeep⟩ := native_authorized_backingP legal run
   have termsPhys : TermsPhysOK terms := ⟨post.store, post.levels, post.inst⟩
   have levelVals : arenaVals terms.u.levels = arenaVals t.u.levels :=
@@ -1447,7 +1449,9 @@ private theorem workerDeclarationLoop_cert_coreP
     {isTheorem : Bool} {lim : limits.Limits}
     {o : Option InputId} {q rest : Cursor pureSignature} {rows : U32 → Option env.Decl} {G : Ghost}
     (dead : ctx.live = false) (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
-    (envOK : EnvOK t ev ctx rows) (knownRes : KnownResolutions ev ctx ctx.known)
+    (envOK : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (knownRes : KnownResolutions ev ctx ctx.known)
     (safeNat : ∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
       ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
         NatReservedOK (staticWorld t' ev ctx ctx.known))
@@ -1468,7 +1472,9 @@ private theorem workerDeclarationLoop_cert_coreP
       (res : term.Terms × nbe.Store × WorkerResult) _ =>
       let (t, ev, ctx, s, d, value, isThm, _) := p
       ctx.live = false → TermsPhysOK t → LevelMapBaseOK t →
-      EnvOK t ev ctx rows → KnownResolutions ev ctx ctx.known →
+      EnvOK t ev ctx rows →
+      FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base →
+      KnownResolutions ev ctx ctx.known →
       (∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
         ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
           NatReservedOK (staticWorld t' ev ctx ctx.known)) →
@@ -1481,12 +1487,12 @@ private theorem workerDeclarationLoop_cert_coreP
       res.2.2 = .Ok () →
       Layered.Check.DeclDerivesCert (staticWorld t ev ctx ctx.known) d value isThm)
     _ ?_ () _ q (out, store, .Ok ()) rest run
-    dead phys flat envOK knownRes safeNat ⟨G, storeVs.choose, storeVs.choose_spec, empty⟩ closed holder
+    dead phys flat envOK keysBase knownRes safeNat ⟨G, storeVs.choose, storeVs.choose_spec, empty⟩ closed holder
     hsafe dTyBound dValBound legal rfl
   intro _ ⟨t, ev, ctx, store, d, value, isThm, lim⟩ calls ih q res rest run
-    dead phys flat envOK knownRes safeNat ⟨G, vs, storeInv, empty⟩ closed holder
+    dead phys flat envOK keysBase knownRes safeNat ⟨G, vs, storeInv, empty⟩ closed holder
     hsafe dTyBound dValBound legal okRes
-  dsimp only at run dead phys flat envOK knownRes safeNat closed holder hsafe dTyBound dValBound okRes ⊢
+  dsimp only at run dead phys flat envOK keysBase knownRes safeNat closed holder hsafe dTyBound dValBound okRes ⊢
   obtain ⟨frozen, frozenRun, run⟩ := bind_lift_ok run
   obtain ⟨params, paramsRun, run⟩ := bind_lift_ok run
   obtain ⟨en, _, newRun, run⟩ := bind_body_ok run
@@ -1577,14 +1583,14 @@ private theorem workerDeclarationLoop_cert_coreP
     obtain ⟨checkedNodes, checkedLevels⟩ := workerPrefixExtends phys checkedPhys checkedPre
     obtain ⟨termsPhys, termsPre, _, _, termsFlat, termsEnvOK, termsClosed,
       termsHolder, _, termsWorld, termsInv, _, _, _⟩ :=
-      workerAuthorized_stepP dead checkedPhys checkedFlat checkedEnvOK knownRes
+      workerAuthorized_stepP dead checkedPhys checkedFlat checkedEnvOK keysBase knownRes
         checkedClosed checkedHolder checkedKey checkedInv legalAfterTyped authorized
     have lenLe1 : termLen t.scope ≤ termLen checked.t.scope :=
       termLen_le_of_prefix phys.store.terms.store checkedPhys.store.terms.store checkedPre
     have lenLe2 : termLen checked.t.scope ≤ termLen terms.scope :=
       termLen_le_of_prefix checkedPhys.store.terms.store termsPhys.store.terms.store termsPre
     have nextCert := ih () _ mid res rest (MBody.evalWith_call_ok run)
-      dead termsPhys termsFlat termsEnvOK knownRes
+      dead termsPhys termsFlat termsEnvOK keysBase knownRes
       (fun t' ht' hpre' => safeNat t' ht' ((checkedPre.trans termsPre).trans hpre'))
       ⟨G₂, native', termsInv, checkedEmpty⟩
       termsClosed (checkedKey.symm ▸ termsHolder)
@@ -1709,7 +1715,7 @@ theorem check_declaration_soundP
   have dValBoundS : ∀ v, job.value = some v → v.val < termLen s.t.scope := fun v hv =>
     workerTermClosed_lt_termLen src (valid.closed.2 v (by simp [hv]))
   have hlenEq : termLen t.scope = termLen s.t.scope := fork.1.2.2.1
-  have hcertT := workerDeclarationLoop_cert_coreP dead ht flat forkEnv known safeNat
+  have hcertT := workerDeclarationLoop_cert_coreP dead ht flat forkEnv hsnapE.2.2.tables.2.1.base known safeNat
     ⟨vs, storeInv⟩ empty closed receipts valid.safe.1 (hlenEq.symm ▸ dTyBoundS)
     (fun v hv => hlenEq.symm ▸ dValBoundS v hv) hq loop
   have hNodesExt : TermArenasExtend s.t.scope t.scope :=
@@ -2026,7 +2032,7 @@ private theorem workerDeclarationLoop_full_postP
     obtain ⟨checkedGen, checkedHolder, checkedBounds, G₂, checkedInv, checkedEmpty⟩ := checkedStore
     obtain ⟨termsPhys, termsPre, termsBack, termsMap, termsFlat, termsEnvOK, termsClosed,
       termsHolder, termsBounds, _, termsInv, termsArenas, termsLevelCells, termsNodeCells⟩ :=
-      workerAuthorized_stepP dead checkedPhys checkedFlat checkedEnvOK knownRes
+      workerAuthorized_stepP dead checkedPhys checkedFlat checkedEnvOK keys.tables.2.1.base knownRes
         checkedClosed checkedHolder checkedKey checkedInv legalAfterTyped authorized
     have termsNames : TermNamesIn terms ev.names :=
       ⟨fun i u hu => checkedNames.levels i u (by rw [← termsLevelCells]; exact hu),
@@ -9300,7 +9306,7 @@ theorem query_loop_simP
     have hflat1 : LevelMapBaseOK ck2.en.t := hrep.phys.levelMapBase.of_mapKeep hmap2
     obtain ⟨hp3, hpre3, hbk3, hmap3, hpk3, _, henvOK2, hclosed2, hhold2, _, hstoreInv3,
         harenas3, hlevels3, hnodes3⟩ :=
-      queryAuthorized_stepP hp2.terms.terms hflat1 henvOK1 hkn hkr hclosed1 hhold1 hvk1Eq
+      queryAuthorized_stepP hp2.terms.terms hflat1 henvOK1 hrep.phys.keys.tables.2.1.base hkn hkr hclosed1 hhold1 hvk1Eq
         hstoreInv2 hlegAfterAns hAuth
     have hnames2 : TermNamesIn t2 s.env.names :=
       ⟨fun i u hu => hnames1.levels i u (hlevels3 ▸ hu),

@@ -32,6 +32,14 @@ def show(revision, path):
     return subprocess.check_output(["git", "-C", top, "show", f"{revision}:{REFINEMENT}/{path}"], text=True)
 
 
+def written(command, line):
+    """Whether a source line starts the release-audit command of a required-binders.tsv row, whose name a command in a
+    namespace writes without its namespace."""
+    keyword, name = command.split(" ")
+    words = line.split(" ")
+    return words[0] == keyword and len(words) > 1 and (words[1] == name or name.endswith("." + words[1]))
+
+
 def required_warnings():
     """The unused-variable warnings of the required binders, at their positions in HEAD's sources."""
     lines = []
@@ -39,7 +47,7 @@ def required_warnings():
         path, command, variable, count = row.split("\t")
         assert count == "1"
         source = show("HEAD", path).split("\n")
-        start = next(i for i, l in enumerate(source) if l.startswith(command + " "))
+        start = next(i for i, l in enumerate(source) if written(command, l))
         line = next(i for i in range(start, len(source)) if f"({variable} :" in source[i])
         lines.append(UNUSED.format(path, line + 1, source[line].index(f"({variable} :") + 1, variable))
     return lines
@@ -404,3 +412,45 @@ run("required binder's name in another declaration", {"default": (1, log([warnin
     ["unused-variables"], tree=statement(HOST, HOST, OTHER), listed=[("unused-variables-new.txt", "gateHost\thost")])
 run("required binder missing", {"default": (1, build_log(warnings=REQUIRED[:1])),
                                 "extra": (1, build_log(warnings=REQUIRED[:1]))}, ["unused-variables"])
+# The required binders of Claims.lean: each outer site must occur once, under its own command and at the outer `∀`.
+CLAIMS_PATH = "audit/ReleaseAudit/Claims.lean"
+CLAIMS = show("HEAD", CLAIMS_PATH)
+HNEW = "(hnew : parse.Input.new threads = Result.ok i0)"
+HNEW_WARNING = next(w for w in REQUIRED if "`hnew`" in w)
+WITHOUT_HNEW = [w for w in REQUIRED if w != HNEW_WARNING]
+HKN = "(hkn : nbe.Known.new i1.env synthetic.Context.LIVE = Result.ok kn)"
+JOBS = "      i7.jobs.val = []"
+GATE_CLAIMS = "\ntheorem gateClaims (hnew : True) : True := trivial\n"
+
+
+def claims(edit):
+    return write({CLAIMS_PATH: edit})
+
+
+run("Claims outer binders listed", {}, None, listed=[
+    ("binders-required.txt", "Claims.lean\t#audit_export Layered.Check.nested_transaction_trace\thnew\t1\n"),
+    ("binders-required.txt", "Claims.lean\t#audit_export Layered.Check.footprint_relative_soundness_and_consistency\tm₀\t1\n"),
+    ("binders-required.txt", "Claims.lean\t#audit_conditional Leap.EndStatement.kernel_sound_of_obligations\tobl\t1\n"),
+    ("binders-required.txt",
+     "Claims.lean\t#audit_conditional Leap.EndStatement.positional_sound_of_obligations\tobl\t1\n")])
+run("Claims outer binder missing", {"default": (1, build_log(warnings=WITHOUT_HNEW)),
+                                    "extra": (1, build_log(warnings=WITHOUT_HNEW))}, ["unused-variables"])
+DUPLICATE = CLAIMS.replace(HKN + ",", HKN + " (hnew : True),")
+run("Claims outer binder twice in its command", {"default": (1, log([warning_at(
+    CLAIMS_PATH, DUPLICATE, "(hnew : True)", "hnew")]))}, ["unused-variables"],
+    tree=claims(lambda t: t.replace(HKN + ",", HKN + " (hnew : True),")))
+# The outer binder is renamed (same width, so the other sites keep their positions) and its name moves.
+RENAMED = CLAIMS.replace(HNEW, HNEW.replace("hnew", "hnwx"))
+run("Claims outer binder moved to another declaration", {
+    "default": (1, build_log(warnings=WITHOUT_HNEW + [warning_at(CLAIMS_PATH, RENAMED + GATE_CLAIMS,
+                                                                  "(hnew : True)", "hnew")])),
+    "extra": (1, build_log(warnings=WITHOUT_HNEW))}, ["unused-variables"],
+    tree=claims(lambda t: t.replace(HNEW, HNEW.replace("hnew", "hnwx")) + GATE_CLAIMS),
+    listed=[("unused-variables-new.txt", "gateClaims\thnew")])
+NESTED = RENAMED.replace(JOBS + "\n", JOBS + " ∧ ∀ (hnew : True), True\n", 1)
+run("Claims outer binder replaced by a nested one", {
+    "default": (1, build_log(warnings=WITHOUT_HNEW + [warning_at(CLAIMS_PATH, NESTED, "∀ (hnew : True)", "hnew")])),
+    "extra": (1, build_log(warnings=WITHOUT_HNEW))}, ["unused-variables"],
+    tree=claims(lambda t: t.replace(HNEW, HNEW.replace("hnew", "hnwx")).replace(JOBS + "\n",
+                                                                                JOBS + " ∧ ∀ (hnew : True), True\n", 1)),
+    listed=[("unused-variables-new.txt", "nested_transaction_trace\thnew\t#audit_export:nested")])

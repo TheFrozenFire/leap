@@ -1,3 +1,19 @@
 file	declaration	variable	count
 audit/ReleaseAudit/Statement.lean	#audit_export Leap.Statement.kernel_sound	host	1
 audit/ReleaseAudit/DagStatement.lean	#audit_export Layered.Stateful.kernel_sound_dag	host	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hArc	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hMapErr	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hnew	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hkn0	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hc1	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hb1	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hc2	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hb2	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hcm	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hb3	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hrb	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.nested_transaction_trace	hkn	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.footprint_relative_soundness_and_consistency	m₀	1
+audit/ReleaseAudit/Claims.lean	#audit_export Layered.Check.footprint_relative_soundness_and_consistency	hSupp	1
+audit/ReleaseAudit/Claims.lean	#audit_conditional Leap.EndStatement.kernel_sound_of_obligations	obl	1
+audit/ReleaseAudit/Claims.lean	#audit_conditional Leap.EndStatement.positional_sound_of_obligations	obl	1
