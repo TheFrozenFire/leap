@@ -2961,8 +2961,8 @@ private theorem query_loop0_failed {s : parse.Input} {ps : alloc.vec.Vec U32} {q
 private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
     {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
-  unfold parse.query.Input.query at h
+    (h : parse.query.Input.query' s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
+  unfold parse.query.Input.query' at h
   obtain ⟨iter, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact query_loop0_failed hfail iter r s' h
 

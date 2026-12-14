@@ -36,6 +36,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.install_
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.may_have_nested_loop0_loop1
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_1

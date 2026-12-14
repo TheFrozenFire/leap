@@ -342,7 +342,7 @@ def core.bool.Bool.then_some {T : Type _} : Bool → T → Result (Option T) :=
     Name pattern: [core::borrow::{core::borrow::Borrow<@T, @T>}::borrow]
     Visibility: public -/
 @[rust_fun "core::borrow::{core::borrow::Borrow<@T, @T>}::borrow"]
-def core.borrow.Borrow.Blanket.borrow {T : Type _} : T → Result T :=
+def core.borrow.Borrow.Blanket.borrow' {T : Type _} : T → Result T :=
   fun x => Std.Result.ok x
 
 /-- [core::cmp::impls::{impl core::cmp::PartialEq<bool> for bool}::ne]:
@@ -1598,7 +1598,7 @@ def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next
     Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::chain] -/
 @[rust_fun
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::chain"]
-def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain
+def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain'
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {U : Type _}
   {Clause0_IntoIter : Type _} (_ :
   core.iter.traits.iterator.Iterator A Clause0_Item)
@@ -1766,7 +1766,7 @@ def core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::filter"]
 def
-  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter'
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (_ : core.iter.traits.iterator.Iterator I
   Clause0_Item) (_ :
@@ -1896,7 +1896,7 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain
     Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::map] -/
 @[rust_fun
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::map"]
-def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
+def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map'
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {B1 : Type _}
   {F1 : Type _} (_ :
   core.iter.traits.iterator.Iterator I Clause0_Item)

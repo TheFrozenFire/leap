@@ -277,7 +277,7 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
 /-- On a successful query the retry loop receives receipts from the input returned by the
 last operand guard. A definitional equality query checks the left operand before the right. -/
 theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
-    (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
+    (run : parse.query.Input.query' inp params q n = Result.ok (.Ok answer, out)) :
     ∃ flushed ready known hm store, inp.flush = Result.ok (.Ok (), flushed) ∧
       (match q with
        | .Whnf e | .Infer e =>
@@ -294,7 +294,7 @@ theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
       (HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
        VerdictsOK ready.t ready.env synthetic.Context.LIVE store.native) := by
-  unfold parse.query.Input.query at run
+  unfold parse.query.Input.query' at run
   obtain ⟨iter, -, run⟩ := bind_eq_ok run
   exact query_loop0_entry iter out run
 

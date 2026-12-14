@@ -23,14 +23,14 @@ namespace Layered.Check
 name and name-key tables and builds the input's arenas over them, and installs the frozen verdicts. -/
 theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp : parse.Input} (h : snapshot.thaw.thaw fr threads = Result.ok inp) :
+    {inp : parse.Input} (h : snapshot.thaw.thaw' fr threads = Result.ok inp) :
     scope_backend.Storage.from_frozen fr.storage = Result.ok inp.t.scope ∧
     (∃ b, storage.Base.share fr.levels = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.t.u.levels) ∧
     (∃ b, storage.Base.share fr.names = Result.ok b ∧ verified_arena.Arena.from_base b = Result.ok inp.env.names) ∧
     (∃ b, storage.Base.share fr.name_keys = Result.ok b ∧
       verified_arena.Arena.from_base b = Result.ok inp.env.name_keys) ∧
     inp.base_verdicts = fr.verdicts := by
-  unfold snapshot.thaw.thaw at h
+  unfold snapshot.thaw.thaw' at h
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h

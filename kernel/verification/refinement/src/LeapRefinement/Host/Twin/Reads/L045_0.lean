@@ -32,6 +32,6 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifa
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifact.Input.open_module_artifact
 set_option maxRecDepth 100000 in
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.query.Input.query
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.query.Input.query'
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L045_0

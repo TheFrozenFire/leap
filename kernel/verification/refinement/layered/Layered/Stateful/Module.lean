@@ -5237,7 +5237,7 @@ private theorem get_base_loop_arcStr_ok_mp (m : storage.Map (alloc.sync.Arc Str)
     obtain ⟨tag, h1, h⟩ := bind_eq_ok h
     rw [h1, bind_ok]
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    simp only [core.borrow.BorrowArc, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    simp only [core.borrow.BorrowArc, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       alloc.sync.Arc.as_ref, alloc.sync.Arc.borrow,
       core.cmp.impls.PartialEqShared.eq, Str.Insts.CoreCmpEq, alloc.sync.Arc.Insts.CoreCmpEq,
       core.cmp.PartialEqArc, alloc.sync.Arc.eq] at hs1 ⊢
@@ -5279,7 +5279,7 @@ private theorem get_base_loop_arcStr_ok_mpr (m : storage.Map (alloc.sync.Arc Str
     obtain ⟨tag, h1, h⟩ := bind_eq_ok h
     rw [h1, bind_ok]
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    simp only [core.borrow.BorrowArc, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    simp only [core.borrow.BorrowArc, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       alloc.sync.Arc.as_ref, alloc.sync.Arc.borrow,
       core.cmp.impls.PartialEqShared.eq, Str.Insts.CoreCmpEq, alloc.sync.Arc.Insts.CoreCmpEq,
       core.cmp.PartialEqArc, alloc.sync.Arc.eq] at hs1 ⊢
@@ -19542,7 +19542,7 @@ private theorem search_u32_total {V : Type} (q : U32) (xs : List (U32 × V)) :
     have heq : core.cmp.EqU32.partialEqInst.eq p.1 q = .ok (decide (p.1 = q)) := lawfulEq_u32 p.1 q
     unfold KernelModel.FiniteMap.search
     dsimp only [core.borrow.Borrow.Blanket]
-    simp only [core.borrow.Borrow.Blanket.borrow, bind_ok]
+    simp only [core.borrow.Borrow.Blanket.borrow', bind_ok]
     by_cases hpq : p.1 = q
     · exact ⟨some p, by simp [hpq]⟩
     · exact ⟨r, by simp [hpq, hr]⟩
@@ -36318,7 +36318,7 @@ private theorem thawedScope {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ : pa
 
 private theorem thawInputCalls {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ s' : parse.Input}
     {threads : NonZeroUsize} (hf : RepFrozen f k s₀)
-    (call : snapshot.thaw.thaw f threads = .ok s') :
+    (call : snapshot.thaw.thaw' f threads = .ok s') :
     ∃ (init : parse.Input) (terms : term.Terms) (scope : scope_backend.Storage)
       (levels : verified_arena.Arena level_ast.Univ) (levelMap : verified_interner.Interner level_ast.Univ U32)
       (names : verified_arena.Arena (alloc.sync.Arc Str))
@@ -36334,7 +36334,7 @@ private theorem thawInputCalls {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ s
         { init with
           t := { terms with scope := scope, u := { levels := levels, map := levelMap } }
           env := ev, count := f.count, views := f.views, base_verdicts := f.verdicts } false = .ok s' := by
-  simp only [snapshot.thaw.thaw, lift, alloc.sync.Arc.deref, bind_ok] at call
+  simp only [snapshot.thaw.thaw', lift, alloc.sync.Arc.deref, bind_ok] at call
   obtain ⟨terms, ht, call⟩ := bind_eq_ok call
   obtain ⟨scope, hsc, call⟩ := bind_eq_ok call
   obtain ⟨bl, hbl, call⟩ := bind_eq_ok call
@@ -39634,7 +39634,7 @@ private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost}
           · exact hRawSame.repFrozen hRawRep
           · exact (hRawSame.trans (freeze_frozen_renew_pages legal renewed)).repFrozen hRawRep
 
-/-- Replays the generated `snapshot.thaw.thaw` prefix up to `refresh_context`, yielding a
+/-- Replays the generated `snapshot.thaw.thaw'` prefix up to `refresh_context`, yielding a
 page-equivalent `frOut` satisfying `RepFrozen frOut k s₀` whose source `thaw` reduces to
 `refresh_context mid false` with all flat-base preconditions ready for `refresh_context_packed_src`. -/
 theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
@@ -39650,7 +39650,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
       (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context mid false).eval
         (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context mid false).entry qTail = .ok (s', rest) ∧
       (parse.views.Input.refresh_context mid false = .ok s' →
-        snapshot.thaw.thaw frOut threads = .ok s') ∧
+        snapshot.thaw.thaw' frOut threads = .ok s') ∧
       (∀ m, env.Environment.impl.name_map mid.env = .ok m → ∀ fm, m.flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
       (∀ fm, mid.views.«local».flat = some fm →
@@ -39712,7 +39712,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
   have hbfEq : bfS = fr.storage.free_bounds := shareFrozenBase hfbMatch.1 hbfS
   subst hbfEq
   have hscTail := (body_lift_ok hscRun).1
-  -- Continue main `snapshot.thaw.thaw` body
+  -- Continue main `snapshot.thaw.thaw'` body
   obtain ⟨fr3, hfr3, run⟩ := body_bind_lift_ok run
   have hfr3Eq : fr3 = fr := (Result.ok_injective hfr3).symm; subst fr3
   obtain ⟨blv, _, hblvRun, run⟩ := body_bind_ok run
@@ -39804,7 +39804,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
   obtain ⟨_, hdeclsFlat, _, _, _, _, _, _, _, hviewsRep, _⟩ := hfrOut.declsMatch
   refine ⟨frOut, _, _, hfrOut, legal, run, ?_, ?_, ?_, ?_, ?_⟩
   · intro href
-    unfold snapshot.thaw.thaw
+    unfold snapshot.thaw.thaw'
     simp only [lift, alloc.sync.Arc.deref, bind_ok, frOut,
       htermsSrc, hscSrc, hblvSame.share_self hblvS, halv, hlmC, hlm, hinitSrc,
       hbnmSame.share_self hbnmS, hanm, hbnkSame.share_self hbnkS, hank,
@@ -40063,13 +40063,13 @@ private theorem thawSeedFields {threads : NonZeroUsize} {init : parse.Input}
   exact ⟨⟨by rw [ctxFields.1, ctxFields.2]; exact hc, by rw [ctxFields.1]⟩,
     emptyPackage, rfl, rfl, rfl, hfp⟩
 
-/-- `snapshot.thaw.thaw`: from structural `RepFrozen fr k s₀` produces a fresh unpoisoned
+/-- `snapshot.thaw.thaw'`: from structural `RepFrozen fr k s₀` produces a fresh unpoisoned
 `parse.Input` satisfying `RepM s' k.thaw g' 0` with `TermsCellsEq` and `NamesCellsEq` agreeing
 with `s₀`. -/
 theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} {s₀ : parse.Input}
     {threads : NonZeroUsize} {s' : parse.Input}
     (hfr : RepFrozen fr k s₀)
-    (hcall : snapshot.thaw.thaw fr threads = .ok s') :
+    (hcall : snapshot.thaw.thaw' fr threads = .ok s') :
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧ RepM s' k.thaw g' 0 := by
   obtain ⟨init, terms, sc, levels, lm, names, keys, ev, hi, ht, hsc, lvEq, nmEq, keyEq, hlm, hev, refresh⟩ :=
     thawInputCalls hfr hcall
@@ -40375,7 +40375,7 @@ end
 
 /-- Certified flat-image encoding invariant relating an immutable format-v10 flat `Image` to the
 quiescent source input `s₀` and bootstrap registry payload `bootstrap` it was encoded from
-(`snapshot.encode.encode`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
+(`snapshot.encode.encode'`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
 carries the loader witness (`Loaded`), decoded projection (`decodeProjection`), derived section
 agreement (`DerivedAgree`), inductive encoder table invariants (`EncoderTablesOK`), row-level
 agreement with `s₀` (`WriterRowsWith`), and exact `BOOTSTRAP` section bytes (`bootstrapEq`). -/

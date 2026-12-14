@@ -6360,7 +6360,7 @@ private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
   induction xs with
   | nil => rfl
   | cons p ps ih =>
-    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, core.cmp.PartialEqU32, liftFun2, core.cmp.impls.PartialEqU32.eq,
       bind_ok, List.find?]
     by_cases hpk : p.1 = k

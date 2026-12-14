@@ -8926,8 +8926,8 @@ theorem begin_module_artifact_failed_twin
       exact ⟨⟨e, hr.symm⟩, hs'.symm⟩
 
 /-- Composes `thaw_body_before_refresh` with `refresh_context_packed_src` so a generated
-`snapshot.thaw.thaw` run yields a page-equivalent `frOut` satisfying `RepFrozen frOut k s₀`
-and `snapshot.thaw.thaw frOut threads = .ok s'`. -/
+`snapshot.thaw.thaw'` run yields a page-equivalent `frOut` satisfying `RepFrozen frOut k s₀`
+and `snapshot.thaw.thaw' frOut threads = .ok s'`. -/
 theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK}
     {s₀ s' : parse.Input} {threads : NonZeroUsize}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -8936,7 +8936,7 @@ theorem thaw_body_to_src {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.F
     (run : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).eval
       (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr threads).entry q = .ok (s', rest)) :
     ∃ frOut : alloc.sync.Arc snapshot.thaw.Frozen,
-      RepFrozen frOut k s₀ ∧ snapshot.thaw.thaw frOut threads = .ok s' := by
+      RepFrozen frOut k s₀ ∧ snapshot.thaw.thaw' frOut threads = .ok s' := by
   obtain ⟨frOut, mid, qTail, hfrOut, hlegalTail, hrefRun, hthawOfRef, hfmN, hfmL, hfmD, hfmC⟩ :=
     thaw_body_before_refresh hfr legal run
   have hrefSrc : parse.views.Input.refresh_context mid false = .ok s' :=

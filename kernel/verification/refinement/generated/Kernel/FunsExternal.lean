@@ -109,7 +109,7 @@ def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
     Name pattern: [core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp]
     Visibility: public -/
 @[rust_fun "core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp"]
-def core.cmp.Reverse.Insts.CoreCmpOrd.cmp
+def core.cmp.Reverse.Insts.CoreCmpOrd.cmp'
   {T : Type _} (OrdInst : core.cmp.Ord T)
   (x y : core.cmp.Reverse T) : Result Ordering := OrdInst.cmp y x
 
@@ -648,7 +648,7 @@ axiom
 @[rust_fun
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::map"]
 axiom
-  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map'
   {K : Type _} {V : Type _} {B : Type _} {F : Type _}
   (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBInst :
   core.ops.function.FnMut F (K × V) B) :
@@ -809,7 +809,7 @@ axiom Box.Insts.CoreFmtDebug.fmt
     Name pattern: [alloc::io::read::Read::read]
     Visibility: public -/
 @[trait_default, rust_fun "alloc::io::read::Read::read"]
-axiom alloc.io.read.Read.read.default
+axiom alloc.io.read.Read.read'.default
   {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
@@ -819,14 +819,14 @@ axiom alloc.io.read.Read.read.default
     Name pattern: [memchr::memchr::memchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memchr"]
-axiom memchr.memchr.memchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memchr'' : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [memchr::memchr::memrchr]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 59:0-59:60
     Name pattern: [memchr::memchr::memrchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memrchr"]
-axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 50:4-50:53

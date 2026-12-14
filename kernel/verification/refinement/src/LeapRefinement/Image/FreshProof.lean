@@ -102,7 +102,7 @@ theorem frame_step {S : Nat → Prop} {x x' : Kernel.flat.writer.Writer W} (hf :
 (`WriterInputOK` and the directory checks) as hypotheses whose producers are separate. -/
 theorem fresh_writer : FreshWriter := by
   intro W wi si abs input source w0 w fp hs hfp hok hbase h hchk
-  unfold Kernel.snapshot.encode.encode at h
+  unfold Kernel.snapshot.encode.encode' at h
   obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
   cases r0 with
   | Err e => (try simp only at h); exact absurd (Result.ok_injective h) (by simp)

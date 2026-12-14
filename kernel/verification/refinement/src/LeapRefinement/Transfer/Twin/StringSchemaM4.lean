@@ -259,10 +259,10 @@ theorem nbe.string_schema.supported.decl_lookup_src
       ev key).eval
       (Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
         ev key).entry q = ok (out, rest)) :
-    nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
+    nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
       ev key = ok out := by
   erw [Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_body] at run
-  erw [Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_def]
+  erw [Kernel.nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_def]
   obtain ⟨map, mapRun, run⟩ := body_bind_lift_ok run
   have mapEq : map = ev.decls.deref := (Result.ok_injective mapRun).symm
   subst map
@@ -467,9 +467,9 @@ theorem nbe.string_schema.matches_schema.cons_list_domain_src
       ((t, listDecl, levelsStore), u) e).eval
       (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
         ((t, listDecl, levelsStore), u) e).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
   erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
   exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
     packed extra args levels legal run
 
@@ -484,9 +484,9 @@ theorem nbe.string_schema.matches_schema.cons_list_codomain_src
       ((t, listDecl, levelsStore), u) e).eval
       (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
         ((t, listDecl, levelsStore), u) e).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
   erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
   exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
     packed extra args levels legal run
 
@@ -637,8 +637,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
       (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2
         t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
-      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool
       t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, domainDecl, dl), du)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, bodyDecl, bl), bu)
@@ -668,9 +668,9 @@ theorem nbe.string_schema.matches_schema.cons_list_type_src
       (t, (ls, listDecl, ll), u) e).eval
       (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
         (t, (ls, listDecl, ll), u) e).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (ls, listDecl, ll), u) e = ok out := by
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (ls, listDecl, ll), u) e = ok out := by
   erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
   exact nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_1_closure_matches_schema_closure_12_closure_1_closure_1_closure_1_src
     packed extra lsPacked lsExtra lsArgs llWF lsPacked lsExtra lsArgs llWF legal run
 
@@ -692,7 +692,7 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
         t e ds (bs, (ls, listDecl, ll), u)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool
       t e ds (bs, (ls, listDecl, ll), u) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ds
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, (ls, listDecl, ll), u)
@@ -874,7 +874,7 @@ private theorem string_binding_src {ev ev' : env.Environment} {key : Option U32}
   rw [nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut.eq_def]
   obtain ⟨value, _, first, run⟩ := body_bind_ok run
   have firstSource : core.option.Option.and_then
-      nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl
+      nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl
       key ev = ok value := by
     -- The optional lookup delegates to the declaration map only for an inhabited slot.
     unfold core.option.Option.and_then

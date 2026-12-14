@@ -2602,7 +2602,7 @@ noncomputable def from_mapped_tail (mapped : _root_.flat.mapped.Mapped) (source 
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize
         z ()
     let m ←
-      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
+      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map'
         (Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
         (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
         (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize))
@@ -2658,7 +2658,7 @@ theorem from_mapped_tail_spec (mapped : _root_.flat.mapped.Mapped) (source : U64
       Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter,
       core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
       core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map,
-      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map,
+      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map',
       core.iter.traits.iterator.Iterator.collect.default,
       alloc.vec.FromIteratorVec.from_iter,
       core.iter.traits.collect.IntoIterator.Blanket.into_iter,

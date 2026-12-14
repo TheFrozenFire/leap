@@ -19,7 +19,7 @@ meta import LeapRefinement.Host.ReadsCores
 @[expose] public section
 
 set_option maxRecDepth 100000 in
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_2 Kernel.parse.Input.mutual_definitions_loop0_loop0
 set_option maxRecDepth 100000 in

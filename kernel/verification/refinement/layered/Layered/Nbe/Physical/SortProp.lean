@@ -136,7 +136,7 @@ theorem source_sort_level_step {W : World} {fs : Proof.Core.Functions}
       · exact ⟨G1, hp12, hslOut⟩
       · exact ⟨G1, hp12, fun _ hf => by cases hf⟩
 
-/-- Batch B step theorem for `nbe.Engine.type_level.closure.closure` on `Proof.Core`. -/
+/-- Batch B step theorem for `nbe.Engine.type_level.closure.closure'` on `Proof.Core`. -/
 theorem type_level_inner_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     TypeLevelInnerClosureSpec W
@@ -185,7 +185,7 @@ private theorem type_level_pi_branch {W G G1 Δ} {en en1 en' : nbe.Engine}
         | core.result.Result.Ok val2 =>
           let (r3, en4) ← nbe.Engine.under
             ({ call_once := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs } :
-              core.ops.function.FnOnce nbe.Engine.type_level.closure.closure (nbe.Engine × nbe.V)
+              core.ops.function.FnOnce nbe.Engine.type_level.closure.closure' (nbe.Engine × nbe.V)
                 ((core.result.Result U32 nbe.Fail) × nbe.Engine)) en3 val1 val
           match r3 with
           | core.result.Result.Ok val3 =>
@@ -364,7 +364,7 @@ theorem type_level_step {W : World} {fs : Proof.Core.Functions}
     | Err _ => receipt
     | Ok l => exact hcallOut
 
-/-- Batch B step theorem for `nbe.Engine.is_prop_type.closure.closure` on `Proof.Core`. -/
+/-- Batch B step theorem for `nbe.Engine.is_prop_type.closure.closure'` on `Proof.Core`. -/
 theorem is_prop_type_inner_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     IsPropTypeInnerClosureSpec W
@@ -407,7 +407,7 @@ private theorem is_prop_pi_branch {W G Δ} {en en' : nbe.Engine}
       | core.result.Result.Ok val =>
         nbe.Engine.under
           ({ call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs } :
-            core.ops.function.FnOnce nbe.Engine.is_prop_type.closure.closure (nbe.Engine × nbe.V)
+            core.ops.function.FnOnce nbe.Engine.is_prop_type.closure.closure' (nbe.Engine × nbe.V)
               ((core.result.Result Bool nbe.Fail) × nbe.Engine)) en1 val c
       | core.result.Result.Err e => ok (core.result.Result.Err e, en1)) = ok (r, en')) :
     IsPropResult W G Δ en en' c P r := by

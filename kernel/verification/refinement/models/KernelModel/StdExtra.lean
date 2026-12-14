@@ -252,7 +252,7 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
   fun self p => ok ⟨self, p⟩
 
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::take_while"]
-def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while
+def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while'
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
   (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
   (_ : core.ops.function.FnMut P Clause0_Item Bool)

@@ -9,7 +9,7 @@ import Layered.Nbe.Physical.CoreBodiesD
 
 Proves step preservation on `Proof.Core` for all 6 `checked_type` components:
 - `nbe.Engine.checked_head_type` (`CheckedHeadTypeSpec`),
-- `nbe.Engine.checked_type.closure.closure` (`UnderInferFullClosureSpec`),
+- `nbe.Engine.checked_type.closure.closure'` (`UnderInferFullClosureSpec`),
 - `nbe.Engine.checked_type.closure.closure_1` (`CheckedTypeClosure1Spec`),
 - `nbe.Engine.checked_type.closure.closure_2` (`CheckedTypeClosure2Spec`),
 - `nbe.Engine.checked_type.closure` (`CheckedTypeClosureSpec`),

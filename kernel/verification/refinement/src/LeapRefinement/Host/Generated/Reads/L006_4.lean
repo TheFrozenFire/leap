@@ -41,7 +41,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.sc
 set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.from_image
 set_option maxRecDepth 100000 in
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.thaw
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
 set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.write_bootstrap
 set_option maxRecDepth 100000 in
