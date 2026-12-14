@@ -16,37 +16,37 @@ open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
 
 def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
   cases c with
-  | newInput threads => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.new threads, fun _ _ _ h => h⟩
-  | strName _ pfx s => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.str_name args.val pfx (stringToStr s args.property), fun _ _ _ h => h⟩
-  | numName _ pfx k => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.num_name args pfx k, fun _ _ _ h => h⟩
-  | level _ u => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.level args u, fun _ _ _ h => h⟩
-  | node _ e => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.node args e, fun _ _ _ h => h⟩
-  | declare _ d => exact ⟨Leap.Host.Twin.Body.Kernel.declaration.Input.declare args d, fun _ _ _ h => h⟩
-  | flush _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.flush args, fun _ _ _ h => h⟩
-  | checkpoint _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint args, fun _ _ _ h => h⟩
-  | commitCp _ _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint args.1 args.2, fun _ _ _ h => h⟩
-  | rollbackCp _ _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback args.1 args.2, fun _ _ _ h => h⟩
-  | whnfUnder _ params e n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under args.val (listToVec params args.property) e n, fun _ _ _ h => h⟩
-  | inferUnder _ params e n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under args.val (listToVec params args.property) e n, fun _ _ _ h => h⟩
-  | defEqUnder _ params a b n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under args.val (listToVec params args.property) a b n, fun _ _ _ h => h⟩
-  | releaseMem _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory args, fun _ _ _ h => h⟩
+  | newInput threads => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.new threads, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | strName _ pfx s => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.str_name args.val pfx (stringToStr s args.property), fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | numName _ pfx k => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.num_name args pfx k, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | level _ u => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.level args u, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | node _ e => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.node args e, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | declare _ d => exact ⟨Leap.Host.Twin.Body.Kernel.declaration.Input.declare args d, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | flush _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.flush args, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | checkpoint _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint args, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | commitCp _ _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint args.1 args.2, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | rollbackCp _ _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback args.1 args.2, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | whnfUnder _ params e n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under args.val (listToVec params args.property) e n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | inferUnder _ params e n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under args.val (listToVec params args.property) e n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | defEqUnder _ params a b n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under args.val (listToVec params args.property) a b n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | releaseMem _ => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory args, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
   | inspect _ op =>
     cases op with
-    | getDecl n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_decl args n, fun _ _ _ h => h⟩
-    | nameKey n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.name_key args n, fun _ _ _ h => h⟩
-    | nameText n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.name_text args n, fun _ _ _ h => h⟩
-    | nameCount => exact ⟨Body.lift (Kernel.parse.Input.name_count args), fun _ _ _ h => (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
-    | getLevel l => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_level args l, fun _ _ _ h => h⟩
-    | getNode e => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_node args e, fun _ _ _ h => h⟩
-    | termCounts => exact ⟨Body.lift (Kernel.parse.Input.term_counts args), fun _ _ _ h => (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
-    | visibleConstant n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.visible_constant args n, fun _ _ _ h => h⟩
-    | declared n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.declared args n, fun _ _ _ h => h⟩
-    | repeated n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.repeated args n, fun _ _ _ h => h⟩
-    | viewGeneration => exact ⟨Body.lift (Kernel.parse.views.Input.view_generation args), fun _ _ _ h => (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
+    | getDecl n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_decl args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | nameKey n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.name_key args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | nameText n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.name_text args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | nameCount => exact ⟨Body.lift (Kernel.parse.Input.name_count args), fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
+    | getLevel l => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_level args l, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | getNode e => exact ⟨Leap.Host.Twin.Body.Kernel.parse.Input.get_node args e, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | termCounts => exact ⟨Body.lift (Kernel.parse.Input.term_counts args), fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
+    | visibleConstant n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.visible_constant args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | declared n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.declared args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | repeated n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.repeated args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | viewGeneration => exact ⟨Body.lift (Kernel.parse.views.Input.view_generation args), fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
   | viewOp _ op =>
     cases op with
-    | declarationName n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name args n, fun _ _ _ h => h⟩
-    | displayName n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name args n, fun _ _ _ h => h⟩
-  | takeRelease _ => exact ⟨Body.lift (parse.Input.take_large_checking_release args), fun _ _ _ h => (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
+    | declarationName n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+    | displayName n => exact ⟨Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name args n, fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact h⟩
+  | takeRelease _ => exact ⟨Body.lift (parse.Input.take_large_checking_release args), fun _ _ _ h => by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩
 
 end Leap.EndStatement

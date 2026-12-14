@@ -1881,11 +1881,12 @@ def emit_coarse_entry():
     lifted = re.compile(r"exact ⟨_, (Body\.lift \(.+?\)), fun p => .*⟩$")
     arms = []
     for line in lines:
+        dsimp = "by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; "
         if m := core.search(line):
-            line = line[:m.start()] + f"exact ⟨Leap.Host.Twin.Body.{m[1]} {m[2]}, fun _ _ _ h => h⟩"
+            line = line[:m.start()] + f"exact ⟨Leap.Host.Twin.Body.{m[1]} {m[2]}, fun _ _ _ h => {dsimp}exact h⟩"
         elif m := lifted.search(line):
-            line = line[:m.start()] + (f"exact ⟨{m[1]}, fun _ _ _ h => "
-                                       "(congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩")
+            line = line[:m.start()] + (f"exact ⟨{m[1]}, fun _ _ _ h => {dsimp}"
+                                       "exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩")
         elif "exact" in line:
             raise ValueError(f"sessionEntryCode arm neither a core nor a lifted function: {line}")
         arms.append(line)
