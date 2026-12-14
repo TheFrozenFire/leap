@@ -8137,12 +8137,6 @@ derive_transfer_source private_decls_contains_key_L000_7_src
   with "0"
 
 set_option maxHeartbeats 1200000 in
--- reason: derive_transfer_source elaborates the Twin body of register_installed.closure
-derive_transfer_source private_register_installed_closure_src
-  from Leap.Host.Twin.Body.Kernel.parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-  with "0"
-
-set_option maxHeartbeats 1200000 in
 -- reason: derive_transfer_source elaborates the Twin body of Arena.index (names)
 derive_transfer_source private_names_index_L000_5_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5
@@ -8746,7 +8740,8 @@ private theorem register_installed_src {s out : parse.Input} {names types : Slic
         exact (body_lift_ok hrec).1
       | some cur =>
         rw [hcur] at hrec; dsimp only at hrec
-        exact private_register_installed_closure_src hid4 hq4 hrec
+        exact Leap.Host.Transfer.parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+          hid4 hq4 hrec
     rw [hrec', bind_ok]
     exact (body_lift_ok h).1
 
