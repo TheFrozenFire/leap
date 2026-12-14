@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 import Mathlib.Tactic.FinCases
@@ -80,11 +81,23 @@ private theorem sourceBind {α β : Type} {fitA : Fits α} {fitB : Fits β}
 
 private partial def collectKeyFacts (e : Expr) (type : Expr) : MetaM (List (Expr × Expr)) := do
   let type ← whnf type
+  if type.isConstOf ``True then return []
   if type.isAppOfArity ``And 2 then
     let l ← collectKeyFacts (mkProj ``And 0 e) type.appFn!.appArg!
     let r ← collectKeyFacts (mkProj ``And 1 e) type.appArg!
     return l ++ r
   return [(e, type)]
+
+/-- The input tuple can contain dozens of untracked fields. Project the
+nontrivial facts once, before following any of the returning branches. -/
+elab "project_key_input " held:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName held.getId
+  let facts ← collectKeyFacts decl.toExpr decl.type
+  let mut goal ← getMainGoal
+  for (proof, type) in facts do
+    let g ← goal.assert held.getId type proof
+    goal := (← g.intro held.getId).2
+  replaceMainGoal [← goal.clear decl.fvarId]
 
 private partial def keyProof (facts : List (Expr × Expr)) (prop : Expr) (depth : Nat := 12) : MetaM Expr := do
   let prop ← whnf prop
@@ -93,7 +106,7 @@ private partial def keyProof (facts : List (Expr × Expr)) (prop : Expr) (depth 
   if prop.isAppOfArity ``And 2 then
     let l ← keyProof facts prop.appFn!.appArg! depth
     let r ← keyProof facts prop.appArg! depth
-    return ← mkAppM ``And.intro #[l, r]
+    return mkApp4 (mkConst ``And.intro) prop.appFn!.appArg! prop.appArg! l r
   if let some (_, lhs, rhs) := prop.eq? then
     if ← isDefEq lhs rhs then return ← mkEqRefl lhs
   for (proof, ty) in facts do
@@ -129,6 +142,26 @@ private theorem keyAfterDispatch {α : Type} [Fits α] {k : nbe.Known} {x y : α
     (shape : x = y) (held : Fits.fits k x) : Fits.fits k y :=
   shape ▸ held
 
+/-- A fresh output of a bind has no frame facts until the call is inspected.
+Discharge the engine-free cases by structure alone. -/
+private partial def trivialKey? (ty : Expr) : MetaM (Option Expr) := do
+  let ty ← whnf ty
+  if ty.isConstOf ``True then return some (mkConst ``True.intro)
+  if ty.isAppOfArity ``And 2 then
+    let a := ty.appFn!.appArg!
+    let b := ty.appArg!
+    let some l ← trivialKey? a | return none
+    let some r ← trivialKey? b | return none
+    return some (mkApp4 (mkConst ``And.intro) a b l r)
+  return none
+
+private def closeTrivialKey : TacticM Bool := withMainContext do
+  let goal ← getMainGoal
+  let some proof ← trivialKey? (← goal.getType) | return false
+  goal.assign proof
+  replaceMainGoal []
+  return true
+
 elab "keep_key_assuming" : tactic => withMainContext do
   let goal ← getMainGoal
   let target ← goal.getType
@@ -162,48 +195,84 @@ elab "keep_key_assuming" : tactic => withMainContext do
   replaceMainGoal []
 
 
-private theorem keyMBody_pos {I α : Type} {In Out : I → Type}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {q : Cursor pureSignature}
-    {p : Prop} [Decidable p] {yes : p → MBody pureSignature I In Out α}
-    {no : ¬p → MBody pureSignature I In Out α} (hp : p) :
-    (dite p yes no).evalWith calls (dite p yes no).entry q =
-      (yes hp).evalWith calls (yes hp).entry q := by
-  rw [dite_eq_left hp]
+/-- Branch on a generated dispatch without rewriting the surrounding evaluator. -/
+private theorem keyDite {α : Sort _} (P : α → Prop) (Q : Prop)
+    (c : Prop) [Decidable c] (t : c → α) (e : ¬c → α) (run : P (dite c t e))
+    (yes : ∀ h, P (t h) → Q) (no : ∀ h, P (e h) → Q) : Q := by
+  by_cases h : c
+  · rw [dite_eq_left h] at run
+    exact yes h run
+  · rw [dite_eq_right h] at run
+    exact no h run
 
-private theorem keyMBody_neg {I α : Type} {In Out : I → Type}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {q : Cursor pureSignature}
-    {p : Prop} [Decidable p] {yes : p → MBody pureSignature I In Out α}
-    {no : ¬p → MBody pureSignature I In Out α} (hp : ¬p) :
-    (dite p yes no).evalWith calls (dite p yes no).entry q =
-      (no hp).evalWith calls (no hp).entry q := by
-  rw [dite_eq_right hp]
+private theorem keyIte {α : Sort _} (P : α → Prop) (Q : Prop)
+    (c : Prop) [Decidable c] (t e : α) (run : P (ite c t e))
+    (yes : P t → Q) (no : P e → Q) : Q := by
+  by_cases h : c
+  · rw [ite_eq_left h] at run
+    exact yes run
+  · rw [ite_eq_right h] at run
+    exact no run
 
+/-- Eliminate an untracked discriminant with a motive over the run alone.
+The key hypotheses and the continuation stay outside the case split. -/
+private def splitKeyCases (run : Ident) (node : Expr) (major : Nat) : TacticM Unit := do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let type := (← instantiateMVars decl.type).headBeta.consumeMData
+  let some (_, lhs, _) := type.eq? | throwError "expected run"
+  let lhs := lhs.consumeMData
+  let old := if lhs.isAppOf ``MBody.evalWith || lhs.isAppOf ``Body.eval then
+    lhs.getArg! (lhs.getAppNumArgs - 3) else lhs
+  let discr := node.getArg! major
+  let domain ← inferType discr
+  let info ← getConstInfoInduct node.getAppFn.constName!.getPrefix
+  let motive ← withLocalDeclD `x domain fun x => do
+    let body := mkAppN node.getAppFn (node.getAppArgs.set! major x)
+    let selected := type.replace fun e => if e == old then some body else none
+    mkLambdaFVars #[x] (← mkArrow selected (← goal.getType))
+  let cases := mkConst (mkCasesOnName info.name) (.zero :: node.getAppFn.constLevels!.tail!)
+  let mut proof := mkAppN cases (node.getAppArgs.extract 0 info.numParams ++ #[motive, discr])
+  let mut goals := #[]
+  for ctor in info.ctors do
+    let branch ← mkFreshExprSyntheticOpaqueMVar (← inferType proof).bindingDomain!
+    proof := mkApp proof branch
+    let sub ← branch.mvarId!.clear decl.fvarId
+    let (_, sub) ← sub.introN (← getConstInfoCtor ctor).numFields
+    let (_, sub) ← sub.intro run.getId
+    goals := goals.push sub
+  goal.assign (mkApp proof decl.toExpr)
+  replaceMainGoal goals.toList
+
+private def splitKeyIf (run : Ident) (node : Expr) : TacticM Unit := do
+  let g ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let type ← instantiateMVars decl.type
+  let alpha ← inferType node
+  let pred ← withLocalDeclD `branch alpha fun b => mkLambdaFVars #[b] (type.replace fun e =>
+    if e.consumeMData == node.consumeMData then some b else none)
+  let dep := node.isAppOf ``dite
+  let rule := if dep then ``keyDite else ``keyIte
+  let proof := mkAppN (mkConst rule node.getAppFn.constLevels!)
+    (#[alpha, pred, ← g.getType] ++ node.getAppArgs.extract 1 5 ++ #[decl.toExpr])
+  let ty ← inferType proof
+  let yes ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let no ← mkFreshExprSyntheticOpaqueMVar ty.bindingBody!.bindingDomain!
+  g.assign (mkApp2 proof yes no)
+  let mut goals := #[]
+  for arg in #[yes, no] do
+    let sub ← arg.mvarId!.clear decl.fvarId
+    let (_, sub) ← sub.introN (if dep then 1 else 0)
+    let (_, sub) ← sub.intro run.getId
+    goals := goals.push sub
+  replaceMainGoal goals.toList
 
 private def splitKeyRun (run : Ident) (node : Expr) : TacticM Unit := do
   let head := node.getAppFn
   let some nm := head.constName? | throwError "expected a generated dispatch, got {head}"
   let env ← getEnv
   if nm == ``dite || nm == ``ite then
-    let condition ← Term.exprToSyntax (node.getArg! 1)
-    let selected := mkIdent (← mkFreshUserName `selected)
-    evalTactic (← `(tactic| by_cases $selected:ident : $condition:term))
-    let [yes, no] ← getGoals | throwError "expected two branches"
-    setGoals [yes]
-    evalTactic (← `(tactic|
-      first
-      | replace $run:ident := (keyMBody_pos $selected).symm.trans $run
-      | replace $run:ident := (body_dite_pos $selected).symm.trans $run
-      | erw [dite_eq_left $selected] at $run:ident
-      | erw [ite_eq_left $selected] at $run:ident))
-    let trueBranch ← getGoals
-    setGoals [no]
-    evalTactic (← `(tactic|
-      first
-      | replace $run:ident := (keyMBody_neg $selected).symm.trans $run
-      | replace $run:ident := (body_dite_neg $selected).symm.trans $run
-      | erw [dite_eq_right $selected] at $run:ident
-      | erw [ite_eq_right $selected] at $run:ident))
-    setGoals (trueBranch ++ (← getGoals))
+    splitKeyIf run node
     return
   if let some matcher ← matchMatcherApp? node then
     for discr in matcher.discrs do
@@ -220,6 +289,9 @@ private def splitKeyRun (run : Ident) (node : Expr) : TacticM Unit := do
       if nm.getString! != "casesOn" then throwError "expected a recursor, got {head}"
       let info ← getConstInfoInduct nm.getPrefix
       pure (info.numParams + 1 + info.numIndices)
+  if nm.getPrefix == ``Option || nm.getPrefix == ``core.result.Result then
+    splitKeyCases run node major
+    return
   let discr := node.getArg! major
   let discrSyntax ← Term.exprToSyntax discr
   if discr.isFVar then
@@ -252,6 +324,26 @@ private theorem constantEqRec {α β : Sort _} {a b : α} (x : β) (h : a = b) :
   cases h
   rfl
 
+/-- Compute only the selected dispatch, leaving the rest of the body opaque. -/
+private partial def keyHead (e : Expr) : MetaM Expr := do
+  let e := e.consumeMData.headBeta.consumeMData
+  if e.isHeadBetaTarget then return ← keyHead e.headBeta
+  if e.isLet then return ← keyHead (e.letBody!.instantiate1 e.letValue!)
+  if let some e ← reduceRecMatcher? e then return ← keyHead e
+  return e
+
+private def reduceKeyBranch (run : Ident) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let type := (← instantiateMVars decl.type).headBeta.consumeMData
+  let some (_, lhs, _) := type.eq? | throwError "expected run in branch"
+  let lhs := lhs.consumeMData
+  let old := if lhs.isAppOf ``MBody.evalWith || lhs.isAppOf ``Body.eval then
+    lhs.getArg! (lhs.getAppNumArgs - 3) else lhs
+  let reduced ← keyHead old
+  let type := type.replace fun e => if e == old then some reduced else none
+  if type != decl.type then
+    replaceMainGoal [← (← getMainGoal).changeLocalDecl decl.fvarId type]
+
 private structure KeyBranch where
   runId : FVarId
   runType : Expr
@@ -265,7 +357,7 @@ elab "keep_key_branches " run:ident " => " replay:tacticSeq : tactic => do
   let mut checked : Array KeyBranch := #[]
   for branch in branches do
     setGoals [branch]
-    evalTactic (← `(tactic| try dsimp only at $run:ident))
+    reduceKeyBranch run
     let goal ← getMainGoal
     let decl ← goal.withContext (getLocalDeclFromUserName run.getId)
     let target ← goal.getType
@@ -291,7 +383,7 @@ private def sourceFrameParameters (callee : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels callee
   let inputs ← forallTelescope (← inferType fn) fun xs _ =>
     xs.mapM fun x => return (← x.fvarId!.getDecl).userName
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) callee
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) callee
     | return Array.replicate inputs.size false
   unless info.declNames.size == 1 do throwError "expected a single source fixed point"
   let induct := callee ++ `fixpoint_induct
@@ -348,33 +440,78 @@ private def addSourceKeyFact (proof : Expr) : TacticM Unit := withMainContext do
   replaceMainGoal [g]
   evalTactic (← `(tactic| keep_key_assuming))
 
+private def keyContinuations (goal : MVarId) (decl : LocalDecl) (run : Ident)
+    (ty proof : Expr) (n : Nat) : TacticM Unit := do
+  let front ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let back ← mkFreshExprSyntheticOpaqueMVar ty.bindingBody!.bindingDomain!
+  goal.assign (mkApp2 proof front back)
+  let mut goals := #[]
+  for arg in #[front, back] do
+    let (_, g) ← arg.mvarId!.introN n
+    let g ← g.clear decl.fvarId
+    let g ← if arg == back then do pure (← g.intro `kept).2 else pure g
+    let (_, g) ← g.intro run.getId
+    goals := goals.push g
+  replaceMainGoal goals.toList
+
+private def sourceKeyBind (run : Ident) (lhs : Expr) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let alpha := lhs.getArg! (lhs.getAppNumArgs - 4)
+  let fit ← synthInstance (mkApp (mkConst ``Fits) (← whnf alpha))
+  let proof := mkAppN (mkConst ``sourceBind) #[alpha, target.getArg! 0, fit, target.getArg! 1,
+    target.getArg! 2, lhs.appFn!.appArg!, lhs.appArg!, target.appArg!, decl.toExpr]
+  keyContinuations goal decl run (← inferType proof) proof 1
+
+private theorem keyUncurry {α β γ : Type} (f : α → β → γ) (p : α × β) :
+    Aeneas.Std.uncurry f p = f p.1 p.2 := by
+  cases p
+  rfl
+
+private def keyReturnGoal (run : Ident) (lhs : Expr) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let rule := mkAppN (mkConst ``keyReturn) (target.getAppArgs.extract 0 3 ++
+    #[lhs.appArg!, target.appArg!, decl.toExpr])
+  let sub ← mkFreshExprSyntheticOpaqueMVar (← inferType rule).bindingDomain!
+  goal.assign (mkApp rule sub)
+  replaceMainGoal [sub.mvarId!]
+  evalTactic (← `(tactic| keep_key_assuming))
+
 syntax "keep_key_source" ident : tactic
 
 elab_rules : tactic
   | `(tactic| keep_key_source $run:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_key_assuming))
-      return
-    catch _ => saved.restore
-    let lhs ← getRunLhs run
+    if ← closeTrivialKey then return
+    let lhs := (← getRunLhs run).headBeta.consumeMData
     let head := lhs.getAppFn.constName?.getD .anonymous
     let suffix := match head with | .str _ last => last | _ => ""
     if head == ``Result.ok then
-      evalTactic (← `(tactic| (apply keyReturn $run; keep_key_assuming)))
+      keyReturnGoal run lhs
+    else if head == ``Aeneas.Std.uncurry then
+      withMainContext do
+        let decl ← getLocalDeclFromUserName run.getId
+        let e ← mkAppM ``keyUncurry #[lhs.appFn!.appArg!, lhs.appArg!]
+        let proof ← mkEqTrans (← mkEqSymm e) decl.toExpr
+        let goal ← (← getMainGoal).assert run.getId (← inferType proof) proof
+        let goal ← goal.clear decl.fvarId
+        let (_, goal) ← goal.intro run.getId
+        replaceMainGoal [goal]
+        reduceKeyBranch run
+      evalTactic (← `(tactic| keep_key_source $run))
     else if head == ``Result.fail then
       evalTactic (← `(tactic| exact (vis_not_ok $run).elim))
     else if head == ``Result.div then
       evalTactic (← `(tactic| exact (div_not_ok $run).elim))
     else if head == ``Aeneas.Std.bind || head == ``Bind.bind then
-      evalTactic (← `(tactic| (refine sourceBind (fitA := by expose_key_carrier; infer_instance) $run ?_ ?_ <;> try clear $run:ident)))
-      let [first, next] ← getGoals | throwError "expected two source bind goals"
-      setGoals [first]
-      evalTactic (← `(tactic| (intro a stepRun; keep_key_source stepRun)))
-      let firstGoals ← getGoals
-      setGoals [next]
-      evalTactic (← `(tactic| (intro a kept stepRun; keep_key_source stepRun)))
-      setGoals (firstGoals ++ (← getGoals))
+      sourceKeyBind run lhs
+      let branches ← getGoals
+      for branch in branches do
+        setGoals [branch]
+        evalTactic (← `(tactic| keep_key_source $run))
+        unless (← getGoals).isEmpty do throwError "unproved source bind branch"
     else if head == ``Eq.ndrec_symm || head == ``Eq.ndrec || head == ``Eq.rec then
       evalTactic (← `(tactic| (simp only [constantNdrec, constantNdrecForward, constantEqRec] at $run:ident; keep_key_source $run)))
     else if head == ``dite || head == ``ite || suffix == "rec" || suffix == "casesOn"
@@ -398,13 +535,13 @@ elab_rules : tactic
         let rule := mkConst (sourceFrameName head) lhs.getAppFn.constLevels!
         addSourceKeyFact (mkAppN rule (#[key] ++ sourceFrameArgs lhs.getAppArgs params ++
           #[rhs.appArg!, call.toExpr]))
-    else if (PartialFixpoint.eqnInfoExt.find? (← getEnv) head).isSome then
+    else if (← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) head).isSome then
       throwError "missing verdict-key frame for source fixed point {head}"
     else if head != .anonymous then
       let callee := mkIdent head
       evalTactic (← `(tactic| (unfold $callee:ident at $run:ident; (try dsimp only at $run:ident); keep_key_source $run)))
     else
-      evalTactic (← `(tactic| (dsimp only at $run:ident; keep_key_source $run)))
+      evalTactic (← `(tactic| first | keep_key_assuming | (dsimp only at $run:ident; keep_key_source $run)))
 
 
 elab "derive_source_key " fn:ident : command => do
@@ -414,9 +551,8 @@ elab "derive_source_key " fn:ident : command => do
   let introFixed := (List.range fixed).toArray.map (fun i => mkIdent (Name.mkSimple s!"parameter{i}"))
   let introRest := (List.range (params.size - fixed)).toArray.map (fun i => mkIdent (Name.mkSimple s!"argument{i}"))
   let theoremName := mkIdent (`_root_ ++ sourceFrameName callee)
-  if (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome then
+  if ← Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) callee then
     elabCommand (← `(command|
-      set_option maxHeartbeats 1500000 in
       theorem $theoremName : source_key_spec $fn := by
         intro key $introFixed:ident*
         partial_induct $fn
@@ -425,13 +561,21 @@ elab "derive_source_key " fn:ident : command => do
         keep_key_source run))
   else
     elabCommand (← `(command|
-      set_option maxHeartbeats 1500000 in
       theorem $theoremName : source_key_spec $fn := by
         intro key $introFixed:ident* $introRest:ident* out run held
         unfold $fn at run
         keep_key_source run))
 
+derive_source_key Kernel.nbe.Engine.push
+derive_source_key Kernel.nbe.Engine.nat
+derive_source_key Kernel.nbe.Engine.sort
+derive_source_key Kernel.nbe.Engine.fresh
+derive_source_key Kernel.nbe.Engine.neutral_apply_head
+derive_source_key Kernel.nbe.Engine.neutral_apply_slice
+derive_source_key Kernel.nbe.Engine.fail_depth_limit
+derive_source_key Kernel.nbe.Engine.take_failure
 derive_source_key Kernel.nbe.Engine.extend_loop
+derive_source_key Kernel.nbe.Engine.extend
 derive_source_key Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_source_key Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_source_key Kernel.nbe.Engine.complete_env_loop0
@@ -451,10 +595,24 @@ derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_source_key Kernel.nbe.Engine.conv_loop1
 
+derive_source_key Kernel.nbe.Engine.fail
+derive_source_key Kernel.nbe.Engine.fail_str
+derive_source_key Kernel.nbe.Engine.fail_lookup
+derive_source_key Kernel.nbe.Engine.list
+derive_source_key Kernel.nbe.Engine.intern_frame_one
+derive_source_key Kernel.nbe.Engine.intern_frame
+derive_source_key Kernel.nbe.Engine.closed_loop
+derive_source_key Kernel.nbe.Engine.closed
+derive_source_key Kernel.nbe.Engine.sparse_frame
+derive_source_key Kernel.nbe.Engine.complete_env
+derive_source_key Kernel.nbe.Engine.prune_sparse
+derive_source_key Kernel.nbe.Engine.masked_key
+derive_source_key Kernel.nbe.Engine.prune
+
 elab "split_key_mbody" run:ident : tactic => withMainContext do
   let lhs ← getRunLhs run
   unless lhs.isAppOf ``MBody.evalWith do throwError "expected a local body"
-  splitKeyRun run (lhs.getArg! (lhs.getAppNumArgs - 3))
+  splitKeyRun run (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
 
 private theorem workerHeartbeat_budget {en out : nbe.Engine} {budget : limits.Budget}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -575,7 +733,7 @@ private theorem keyOfBody {I α : Type} {In Out : I → Type}
 private def keyBodyNode (run : Ident) : TacticM Expr := withMainContext do
   let lhs ← getRunLhs run
   unless lhs.isAppOf ``Body.eval do throwError "expected a body"
-  return (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+  return (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
 
 private def UnitKeySpec {A B : Type} (fitA : Fits A) (fitB : Fits B)
     (_ : Unit) (p : A) (_ : Cursor pureSignature) (out : B) (_ : Cursor pureSignature) : Prop :=
@@ -590,29 +748,129 @@ private theorem keyUnitBody {A B : Type} {fitA : Fits A} {fitB : Fits B} {k : nb
   Body.mutual_spec (spec := UnitKeySpec fitA fitB) body loop i args q out rest run k held
 
 
+/-- Instantiate the bind rule from the run spine. The two continuations
+share the original output and cursor, including their dependent types. -/
+private def keyBindGoals (run : Ident) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected returning bind"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
+  let alpha := node.getArg! (node.getAppNumArgs - 4)
+  let beta := node.getArg! (node.getAppNumArgs - 3)
+  let first := node.appFn!.appArg!
+  let next := node.appArg!
+  let result := rhs.appArg!
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  unless target.isAppOfArity ``Fits.fits 4 do throwError "expected a key frame"
+  let fit ← synthInstance (mkApp (mkConst ``Fits) (← whnf alpha))
+  let common := #[target.getArg! 2, fit, target.getArg! 1, first, next,
+    lhs.appArg!, result.appArg!, result.appFn!.appArg!, decl.toExpr]
+  let proof := if lhs.isAppOf ``MBody.evalWith then
+      mkAppN (mkConst ``keyBind) (#[lhs.getArg! 1, alpha, beta, lhs.getArg! 2, lhs.getArg! 3,
+        lhs.getArg! 5] ++ common)
+    else mkAppN (mkConst ``keyBodyBind) (#[alpha, beta] ++ common)
+  let ty ← inferType proof
+  keyContinuations goal decl run ty proof 2
+
+/-- Use the oracle at the index in the call itself. -/
+private def keyCall (run ih key : Ident) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected call equation"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! 6).consumeMData.headBeta.consumeMData
+  let result := rhs.appArg!
+  let args := #[node.appFn!.appArg!, node.appArg!, lhs.appArg!, result.appFn!.appArg!, result.appArg!]
+  let call := mkAppN (mkConst ``MBody.evalWith_call_ok)
+    (lhs.getAppArgs.extract 0 4 ++ #[lhs.getArg! 5] ++ args.extract 0 3 ++ #[result.appArg!, result.appFn!.appArg!, decl.toExpr])
+  let frame := mkAppN (← getLocalDeclFromUserName ih.getId).toExpr
+    (args ++ #[call, (← getLocalDeclFromUserName key.getId).toExpr])
+  let ty ← inferType frame
+  let premise ← mkFreshExprSyntheticOpaqueMVar ty.bindingDomain!
+  let goal ← getMainGoal
+  goal.assign (mkApp frame premise)
+  replaceMainGoal [premise.mvarId!]
+  evalTactic (← `(tactic| keep_key_assuming))
+
+private def keyLift (run : Ident) (rule : Name) : TacticM Unit := withMainContext do
+  let goal ← getMainGoal
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected lift equation"
+  let lhs := lhs.consumeMData
+  let node := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
+  let result := rhs.appArg!
+  let target := (← instantiateMVars (← goal.getType)).consumeMData.headBeta
+  let params := if rule == ``keyBodyLift then #[lhs.getArg! 1] else
+    #[lhs.getArg! 1, lhs.getArg! 4, lhs.getArg! 2, lhs.getArg! 3, lhs.getArg! 5]
+  let proof := mkAppN (mkConst rule) (params ++ #[target.getArg! 2, target.getArg! 1, node.appArg!,
+    lhs.appArg!, result.appArg!, result.appFn!.appArg!, decl.toExpr])
+  let sub ← mkFreshExprSyntheticOpaqueMVar (← inferType proof).bindingDomain!
+  goal.assign (mkApp proof sub)
+  let g ← sub.mvarId!.clear decl.fvarId
+  let (_, g) ← g.intro run.getId
+  replaceMainGoal [g]
+
+private def bodyFrameName (callee : Name) : Name :=
+  `WorkerStoreKey ++ callee ++ `body_key_frame
+
+elab "body_key_spec " fn:ident : term => do
+  let declName ← realizeGlobalConstNoOverloadWithInfo fn
+  let fn := mkConst declName
+  forallTelescope (← inferType fn) fun xs result => do
+    let some input ← xs.findSomeM? fun x => do sourceInputKey x (← inferType x)
+      | throwError "expected engine or store argument"
+    let body := mkAppN fn xs
+    let cursor := mkApp (mkConst ``Cursor) (mkConst ``pureSignature)
+    withLocalDeclD `key (mkConst ``nbe.Known) fun key =>
+      withLocalDeclD `q cursor fun q =>
+      withLocalDeclD `out result.appArg! fun out =>
+      withLocalDeclD `rest cursor fun rest => do
+        let lhs ← mkAppM ``Body.eval #[body, ← mkAppM ``Body.entry #[body], q]
+        let rhs ← mkAppM ``Result.ok #[← mkAppM ``Prod.mk #[out, rest]]
+        let post ← mkAppM ``Fits.fits #[key, out]
+        let type ← mkArrow (← mkEq lhs rhs) (← mkArrow (← mkEq input key) post)
+        mkForallFVars (#[key] ++ xs ++ #[q, out, rest]) type
+
+private def useBodyFrame (run : Ident) (node : Expr) (frame : Name) : TacticM Unit := withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected returning call"
+  let target := (← getMainTarget).consumeMData.headBeta
+  let mut args := #[]
+  for param in [`scopeKey, `quoteKey] do
+    let ty ← inferType (mkAppN (mkConst frame) args)
+    if ty.bindingName!.eraseMacroScopes == param then
+      let some d := (← getLCtx).findDecl? (fun d => if d.userName.eraseMacroScopes == param then some d else none)
+        | throwError "missing frame {param}"
+      Term.addLocalVarInfo (mkIdent param) d.toExpr
+      args := args.push d.toExpr
+  let result := rhs.appArg!
+  let proof := mkAppN (mkConst frame) (args ++ #[target.getArg! 2] ++ node.getAppArgs ++
+    #[lhs.appArg!, result.appFn!.appArg!, result.appArg!, decl.toExpr])
+  let sub ← mkFreshExprSyntheticOpaqueMVar (← inferType proof).bindingDomain!
+  (← getMainGoal).assign (mkApp proof sub)
+  replaceMainGoal [sub.mvarId!]
+  evalTactic (← `(tactic| keep_key_assuming))
+
 syntax "keep_key_member" ident ident ident : tactic
 syntax "keep_key_body_raw" ident : tactic
 
 elab_rules : tactic
   | `(tactic| keep_key_body_raw $run:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_key_assuming))
-      return
-    catch _ => saved.restore
+    if ← closeTrivialKey then return
     let body ← keyBodyNode run
     let head := body.getAppFn.constName?.getD .anonymous
     if head == ``Body.lift then
-      evalTactic (← `(tactic| (refine keyBodyLift $run ?_; (try clear $run:ident); intro sourceRun; keep_key_source sourceRun)))
+      keyLift run ``keyBodyLift
+      evalTactic (← `(tactic| keep_key_source $run))
     else if head == ``Body.bind then
-      evalTactic (← `(tactic| (refine keyBodyBind (fitA := by expose_key_carrier; infer_instance) $run ?_ ?_ <;> try clear $run:ident)))
-      let [first, next] ← getGoals | throwError "expected two body bind goals"
-      setGoals [first]
-      evalTactic (← `(tactic| (intro a mid stepRun; keep_key_body_raw stepRun)))
-      let firstGoals ← getGoals
-      setGoals [next]
-      evalTactic (← `(tactic| (intro a mid kept stepRun; keep_key_body_raw stepRun)))
-      setGoals (firstGoals ++ (← getGoals))
+      keyBindGoals run
+      let branches ← getGoals
+      for branch in branches do
+        setGoals [branch]
+        evalTactic (← `(tactic| keep_key_body_raw $run))
+        unless (← getGoals).isEmpty do throwError "unproved bind branch"
+    else if (← getEnv).contains (bodyFrameName head) then
+      useBodyFrame run body (bodyFrameName head)
     else if head == ``Twin.Body.Kernel.nbe.Engine.heartbeat || head == ``Twin.Body.Kernel.nbe.Engine.level_eq then
       withMainContext do
         let input ← Term.exprToSyntax (body.getArg! 0)
@@ -660,63 +918,61 @@ elab_rules : tactic
 private def selectKeyRun (run : Ident) : TacticM Name := withMainContext do
   let lhs ← getRunLhs run
   unless lhs.isAppOf ``MBody.evalWith do throwError "expected a local body"
-  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData.headBeta.consumeMData
   return body.getAppFn.constName?.getD .anonymous
 
 elab_rules : tactic
   | `(tactic| keep_key_member $run:ident $ih:ident $k:ident) => do
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| keep_key_assuming))
-      return
-    catch _ => saved.restore
+    if ← closeTrivialKey then return
     let head ← selectKeyRun run
     if head == ``MBody.lift then
-      evalTactic (← `(tactic| refine localHold $run ?_; (try clear $run:ident); intro sourceRun; keep_key_source sourceRun))
+      keyLift run ``localHold
+      evalTactic (← `(tactic| keep_key_source $run))
     else if head == ``MBody.bind then
-      evalTactic (← `(tactic| (refine keyBind (fitA := by expose_key_carrier; infer_instance) $run ?_ ?_ <;> try clear $run:ident)))
-      let [first, next] ← getGoals | throwError "expected two bind goals"
-      setGoals [first]
-      evalTactic (← `(tactic| (intro a mid stepRun; keep_key_member stepRun $ih $k)))
-      let firstGoals ← getGoals
-      setGoals [next]
-      evalTactic (← `(tactic| (intro a mid kept stepRun; keep_key_member stepRun $ih $k)))
-      setGoals (firstGoals ++ (← getGoals))
+      keyBindGoals run
+      let branches ← getGoals
+      for branch in branches do
+        setGoals [branch]
+        evalTactic (← `(tactic| keep_key_member $run $ih $k))
+        unless (← getGoals).isEmpty do throwError "unproved bind branch"
     else if head == ``MBody.ofBody then
-      evalTactic (← `(tactic| (refine keyOfBody $run ?_; (try clear $run:ident); intro stepRun; keep_key_body_raw stepRun)))
+      keyLift run ``keyOfBody
+      evalTactic (← `(tactic| keep_key_body_raw $run))
     else if head == ``MBody.call then
-      evalTactic (← `(tactic|
-        (have discharged := $ih _ _ _ _ _ (MBody.evalWith_call_ok $run) $k (by keep_key_assuming)
-         keep_key_assuming)))
+      keyCall run ih k
     else
       evalTactic (← `(tactic|
         (split_key_mbody $run:ident; keep_key_branches $run => keep_key_member $run $ih $k)))
 
 
 
-private partial def keyCarrierTree (input family : Ident) (count : TSyntax `num)
-    (lo hi : Nat) : CommandElabM (TSyntax `term) := do
-  if lo == hi then
-    let numeral := Syntax.mkNumLit (toString lo)
-    return ← `(term|
-      if found : $input = ($numeral:num : Fin $count:num) then
-        found.symm ▸ (by expose_key_carrier; infer_instance : Fits ($family $numeral:num))
-      else ⟨fun _ _ => False⟩)
-  let mid := (lo + hi) / 2
-  let cutoff := Syntax.mkNumLit (toString mid)
-  let left ← keyCarrierTree input family count lo mid
-  let right ← keyCarrierTree input family count (mid + 1) hi
-  `(term| if ($input : Fin $count:num).val ≤ $cutoff:num then $left else $right)
+/-- Lift the generated type family one Fin case at a time. Each step checks
+only its own carrier and the already typed tail. -/
+@[instance_reducible] private def consFits {n : Nat} (head : Type) (tail : Fin n → Type)
+    (first : Fits head) (rest : ∀ i, Fits (tail i)) :
+    ∀ i : Fin (n + 1), Fits (Fin.cases (motive := fun _ => Type) head tail i) :=
+  Fin.cases first rest
 
-elab "derive_key_carrier " dest:ident family:ident count:num : command => do
-  let input := mkIdent `i
-  let tail ← keyCarrierTree input family count 0 (count.getNat - 1)
-  elabCommand (← `(command|
-    @[instance_reducible] def $dest ($input : Fin $count:num) : Fits ($family $input) := $tail))
+private partial def carrierCases (family : Expr) : MetaM Expr := do
+  let family := family.consumeMData
+  if family.isLambda then
+    unless family.bindingBody!.isAppOf ``Fin.elim0 do throwError "expected empty Fin family"
+    return mkLambda `i .default family.bindingDomain!
+      (mkApp2 (mkConst ``Fin.elim0 [.succ .zero]) (mkApp (mkConst ``Fits) family.bindingBody!) (.bvar 0))
+  unless family.isAppOfArity ``Fin.cases 4 do throwError "expected generated Fin family"
+  let head := family.getArg! 2
+  let tail := family.getArg! 3
+  let first ← synthInstance (mkApp (mkConst ``Fits) (← whnf head))
+  return mkApp5 (mkConst ``consFits) (family.getArg! 0) head tail first (← carrierCases tail)
 
+elab "key_carrier% " family:ident : term => do
+  let decl ← realizeGlobalConstNoOverloadWithInfo family
+  let some root := (← getConstInfo decl).value? | throwError "missing carrier family"
+  let some cases := (← getConstInfo root.constName!).value? | throwError "missing Fin cases"
+  carrierCases cases
 
-derive_key_carrier memberInput EIn 147
-derive_key_carrier memberOutput EOut 147
+@[instance_reducible] def memberInput (i : Fin 147) : Fits (EIn i) := (key_carrier% EIn) i
+@[instance_reducible] def memberOutput (i : Fin 147) : Fits (EOut i) := (key_carrier% EOut) i
 
 
 def MemberSpec (i : Fin 147) (x : EIn i) (_ : Cursor pureSignature)
@@ -727,8 +983,8 @@ def MemberSpec (i : Fin 147) (x : EIn i) (_ : Cursor pureSignature)
 private abbrev QIn := Twin.Body.Kernel.nbe.Engine.quote.In
 private abbrev QOut := Twin.Body.Kernel.nbe.Engine.quote.Out
 private abbrev qMembers := Twin.Body.Kernel.nbe.Engine.quote.members
-derive_key_carrier quoteInput QIn 4
-derive_key_carrier quoteOutput QOut 4
+@[instance_reducible] def quoteInput (i : Fin 4) : Fits (QIn i) := (key_carrier% QIn) i
+@[instance_reducible] def quoteOutput (i : Fin 4) : Fits (QOut i) := (key_carrier% QOut) i
 
 def QuoteSpec (i : Fin 4) (x : QIn i) (_ : Cursor pureSignature)
     (out : QOut i) (_ : Cursor pureSignature) : Prop :=
@@ -742,6 +998,35 @@ abbrev QuoteKey := ∀ {i x q out rest},
     QuoteSpec i x q out rest
 
 
+elab "derive_body_key " fn:ident params:ident* : command => do
+  let callee ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
+  let inputs ← liftTermElabM do forallTelescope (← inferType (mkConst callee)) fun xs _ => pure xs.size
+  let args := (List.range inputs).toArray.map fun i => mkIdent (Name.mkSimple s!"arg{i}")
+  let declName := mkIdent (`_root_ ++ bodyFrameName callee)
+  let binders ← params.mapM fun (param : Ident) => do
+    let ty := mkIdent (if param.getId == `scopeKey then `ScopeKey else `QuoteKey)
+    `(bracketedBinder| ($param:ident : $ty))
+  elabCommand (← `(command|
+    theorem $declName:ident $binders:bracketedBinder* : body_key_spec $fn := by
+      intro key $args:ident* q out rest run held
+      keep_key_body_raw run))
+
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.import_level
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.const_levels
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.named
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.exact_vars
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.unknown_decl
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.decl
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.constant
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.sparse_key
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
+
 private partial def keyMemberNames (e : Expr) : MetaM (Array Name) := do
   let e := e.consumeMData
   if e.isLambda then return ← keyMemberNames e.bindingBody!
@@ -751,6 +1036,18 @@ private partial def keyMemberNames (e : Expr) : MetaM (Array Name) := do
   let some member := (e.getArg! 2).getAppFn.constName?
     | throwError "expected named generated body"
   return #[member] ++ (← keyMemberNames (e.getArg! 3))
+
+/-- Expose just the selected constructor tree. -/
+elab "key_member_run " run:ident member:ident x:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | throwError "expected run"
+  let member ← realizeGlobalConstNoOverloadWithInfo member
+  let some value := (← getConstInfo member).value? | throwError "missing body"
+  let body := (mkApp value (← getLocalDeclFromUserName x.getId).toExpr).headBeta
+  let args := lhs.getAppArgs
+  let entry ← mkAppM ``MBody.entry #[body]
+  let lhs := mkAppN lhs.getAppFn ((args.set! 6 body).set! 7 entry)
+  replaceMainGoal [← (← getMainGoal).changeLocalDecl decl.fvarId (← mkEq lhs rhs)]
 
 elab "derive_key_members " membersName:ident specName:ident inputName:ident count:num lo:num hi:num : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
@@ -763,12 +1060,11 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
     let step := mkIdent (membersName.getId ++ Name.mkSimple s!"keyMember{i}")
     let body := mkIdent names[i]!
     elabCommand (← `(command|
-      set_option maxHeartbeats 3600000 in
       private theorem $step (x : $inputName $idx:num) :
           Leap.Host.Occurrence.MBodySpec $specName ($specName $idx:num x) ($membersName $idx:num x) := by
         intro cc ih q out rest run k held
-        change ($body x).evalWith cc ($body x).entry q = .ok (out, rest) at run
-        unfold $body at run
+        project_key_input held
+        key_member_run run $body x
         keep_key_member run ih k))
 
 
@@ -788,7 +1084,6 @@ elab "close_scoped_key_members " group:ident : tactic => do
       goal.assign proof
   setGoals []
 
-set_option maxHeartbeats 8000000 in
 private theorem scopeKeyFrame : ScopeKey := by
   intro i x q out rest run
   refine Body.mutual_spec (spec := MemberSpec) members ?_ i x q out rest run
@@ -797,7 +1092,6 @@ private theorem scopeKeyFrame : ScopeKey := by
   close_scoped_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
 
-set_option maxHeartbeats 2000000 in
 private theorem keyQuoteMember_0 (x : QIn 0) :
     Leap.Host.Occurrence.MBodySpec QuoteSpec (QuoteSpec 0 x) (qMembers 0 x) := by
   intro cc ih q out rest run k held
@@ -806,7 +1100,6 @@ private theorem keyQuoteMember_0 (x : QIn 0) :
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.quote.member at run
   keep_key_member run ih k
 
-set_option maxHeartbeats 2000000 in
 private theorem keyQuoteMember_1 (scopeKey : ScopeKey) (x : QIn 1) :
     Leap.Host.Occurrence.MBodySpec QuoteSpec (QuoteSpec 1 x) (qMembers 1 x) := by
   intro cc ih q out rest run k held
@@ -815,7 +1108,6 @@ private theorem keyQuoteMember_1 (scopeKey : ScopeKey) (x : QIn 1) :
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at run
   keep_key_member run ih k
 
-set_option maxHeartbeats 2000000 in
 private theorem keyQuoteMember_2 (scopeKey : ScopeKey) (x : QIn 2) :
     Leap.Host.Occurrence.MBodySpec QuoteSpec (QuoteSpec 2 x) (qMembers 2 x) := by
   intro cc ih q out rest run k held
@@ -824,7 +1116,6 @@ private theorem keyQuoteMember_2 (scopeKey : ScopeKey) (x : QIn 2) :
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.quote_body.member at run
   keep_key_member run ih k
 
-set_option maxHeartbeats 2000000 in
 private theorem keyQuoteMember_3 (x : QIn 3) :
     Leap.Host.Occurrence.MBodySpec QuoteSpec (QuoteSpec 3 x) (qMembers 3 x) := by
   intro cc ih q out rest run k held
@@ -844,7 +1135,16 @@ theorem quoteKeyFromScope (scopeKey : ScopeKey) : QuoteKey := by
   · exact keyQuoteMember_3
 
 
-set_option maxHeartbeats 3800000 in
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope_inner scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value_binders scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr quoteKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.build_diagnostic scopeKey quoteKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.exception_loop0 scopeKey quoteKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.exception scopeKey quoteKey
+
 private theorem wrapper_check_decl_type {en : nbe.Engine} {ty : U32}
     {q rest : Cursor pureSignature}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -858,7 +1158,6 @@ private theorem wrapper_check_decl_type {en : nbe.Engine} {ty : U32}
   dsimp only at run
   keep_key_body_raw run
 
-set_option maxHeartbeats 3800000 in
 private theorem wrapper_check_decl_value {en : nbe.Engine} {v ty : U32}
     {q rest : Cursor pureSignature}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -872,7 +1171,6 @@ private theorem wrapper_check_decl_value {en : nbe.Engine} {v ty : U32}
   dsimp only at run
   keep_key_body_raw run
 
-set_option maxHeartbeats 3800000 in
 private theorem wrapper_infer_term {en : nbe.Engine} {check : Bool} {v : U32}
     {q rest : Cursor pureSignature}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -886,7 +1184,6 @@ private theorem wrapper_infer_term {en : nbe.Engine} {check : Bool} {v : U32}
   dsimp only at run
   keep_key_body_raw run
 
-set_option maxHeartbeats 3800000 in
 private theorem wrapper_eval_term {en : nbe.Engine} {v : U32}
     {q rest : Cursor pureSignature}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -900,7 +1197,6 @@ private theorem wrapper_eval_term {en : nbe.Engine} {v : U32}
   dsimp only at run
   keep_key_body_raw run
 
-set_option maxHeartbeats 3800000 in
 private theorem wrapper_types_agree {en : nbe.Engine} {x y : nbe.V}
     {q rest : Cursor pureSignature}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -914,7 +1210,6 @@ private theorem wrapper_types_agree {en : nbe.Engine} {x y : nbe.V}
   dsimp only at run
   keep_key_body_raw run
 
-set_option maxHeartbeats 3800000 in
 private theorem wrapper_read_back {en : nbe.Engine} {v : nbe.V}
     {q rest : Cursor pureSignature}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}

@@ -719,7 +719,7 @@ theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
     have hcl1' := hcl1 hcl
     have hcl' : StoreClearable { e1.s with sorts := t' } := by
       have hsorts : TableClearable t' := hcl1'.sorts.insert (table_key_u32_live l) ht'
-      cases hcl1'; constructor <;> assumption
+      exact { hcl1' with sorts := hsorts }
     have hok' : SortTableOK (EngineRd { e1 with s := { e1.s with sorts := t' } }) := by
       intro k w hhas
       rcases table_insert_has ht' hhas with ⟨rfl, rfl⟩ | hold
@@ -775,7 +775,7 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
     have hext : StoreExtends (EngineRd e) (EngineRd { e with s := { e.s with vars := t } }) :=
       StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
     have hcl' : StoreClearable { e.s with vars := t } := by
-      cases hcl; constructor <;> assumption
+      exact { hcl with vars := htCl }
     exact ⟨hslot, hext, hcl', hok.mono hext htSub, rfl, rfl, rfl, rfl⟩
   | Vacant slot =>
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
@@ -789,14 +789,14 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
     have hext : StoreExtends (EngineRd e) (EngineRd { e1 with s := { e1.s with vars := t1 } }) :=
       (hext0.trans hext1).trans hext2
     have hclMid : StoreClearable { e.s with vars := t } := by
-      cases hcl; constructor <;> assumption
+      exact { hcl with vars := htCl }
     have hcl1' := hcl1 hclMid
     have hcl' : StoreClearable { e1.s with vars := t1 } := by
       obtain ⟨old, vacant, empty⟩ := probe_vacant hprobe
       have hvarsEq : e1.s.vars = t := congrArg (fun x : nbe.Engine => x.s.vars) he1
       rw [hvarsEq] at ht1
       have hvars : TableClearable t1 := htCl.insert_at vacant empty (pack_ne_empty_right hkey hty) ht1
-      cases hcl1'; constructor <;> assumption
+      exact { hcl1' with vars := hvars }
     have hok' : VarsTableOK (EngineRd { e1 with s := { e1.s with vars := t1 } }) := by
       intro k w lv' ty' hpk hhas
       rcases insert_at_has ht1 hhas with ⟨rfl, rfl⟩ | hold
@@ -852,10 +852,10 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
       have hn1 : e1.s.nats = vn := by rw [he1]
       simp [hn1, hvn', hid']
     have hclMid : StoreClearable { e.s with nats := vn } := by
-      cases hcl; constructor <;> assumption
+      exact { hcl with }
     have hcl1' := hcl1 hclMid
     have hcl' : StoreClearable { e1.s with nat_ids := hm } := by
-      cases hcl1'; constructor <;> assumption
+      exact { hcl1' with }
     have hok' : NatIdsOK (EngineRd { e1 with s := { e1.s with nat_ids := hm } }) := by
       intro b w hmem
       rcases hashmap_insert_entries_mem eq_spec_arc_biguint hhm b w hmem with ⟨rfl, rfl⟩ | hold
@@ -1204,7 +1204,7 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
       have hext := hext1.trans hext2
       have hcl' : StoreClearable { e1.s with heads := t' } := by
         have hheads : TableClearable t' := hcl1'.heads.insert (pack_ne_empty_right hkey hls) ht'
-        cases hcl1'; constructor <;> assumption
+        exact { hcl1' with heads := hheads }
       have hok' : HeadsTableOK (EngineRd { e1 with s := { e1.s with heads := t' } }) := by
         intro k w n' ls' hpk hhas
         rcases table_insert_has ht' hhas with ⟨rfl, rfl⟩ | hold
@@ -1341,7 +1341,7 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       have hext := hext1.trans hext2
       have hcl' : StoreClearable { e1.s with literals := hm } := by
-        cases hcl1; constructor <;> assumption
+        exact { hcl1 with }
       have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
         hnat1.mono hext2 (fun _ _ hm' => hm')
       have hlitsEq : e1.s.literals = e.s.literals := by
@@ -1377,7 +1377,7 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
       have hext := hext1.trans hext2
       have hcl1' := hcl1 hcl
       have hcl' : StoreClearable { e1.s with literals := hm } := by
-        cases hcl1'; constructor <;> assumption
+        exact { hcl1' with }
       have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
         rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
       have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := hm } }) :=

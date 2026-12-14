@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Check.VerifierCalls
 import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
@@ -5304,7 +5305,7 @@ local elab "intro_verifier_fixed " count:num : tactic => do
 elab "derive_verifier_backing " fn:ident : command => do
   let (fnName, sig, fixedCount, isLoop) ← liftTermElabM do
     let callee ← realizeGlobalConstNoOverloadWithInfo fn
-    let isLoop := (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome
+    let isLoop ← Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) callee
     let fixed ← if isLoop then verifierFixedParameters callee else pure #[]
     return (callee, ← verifierBackingType callee fixed, fixed.size, isLoop)
   let frameName := mkPrivateName (← getEnv) (`Layered.Stateful ++ verifierBackingName fnName ++ `Spec)

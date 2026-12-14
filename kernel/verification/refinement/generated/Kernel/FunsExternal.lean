@@ -324,7 +324,7 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
     Unit core.fmt.Error) × core.fmt.Formatter)
 
 /-- The value of the sealed stand-in `alloc.sync.Arc.get_mut`. -/
-def alloc.sync.Arc.get_mut.source {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
+def alloc.sync.Arc.get_mut.source {T : Type _} (_ : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   ok (some a, fun o => o.getD a)
 
 /-- The opaque carrier of `alloc.sync.Arc.get_mut`'s value: the kernel cannot unfold `alloc.sync.Arc.get_mut` past it. -/
@@ -357,7 +357,7 @@ theorem alloc.sync.Arc.get_mut.law {T : Type _} (A : Type _) (a : alloc.sync.Arc
   exact .inr ⟨rfl, fun _ => rfl⟩
 
 /-- The value of the sealed stand-in `alloc.vec.Vec.capacity`. -/
-def alloc.vec.Vec.capacity.source {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
+def alloc.vec.Vec.capacity.source {T : Type _} (_ : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
   ok (alloc.vec.Vec.len v)
 
 /-- The opaque carrier of `alloc.vec.Vec.capacity`'s value: the kernel cannot unfold `alloc.vec.Vec.capacity` past it. -/
@@ -443,7 +443,7 @@ def num_traits.cast.ToPrimitive.to_u32.default
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
 /-- The value of the sealed stand-in `core.sync.atomic.AtomicBoolAlign1U8.load`. -/
-def core.sync.atomic.AtomicBoolAlign1U8.load.source (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : Result Bool :=
+def core.sync.atomic.AtomicBoolAlign1U8.load.source (_ : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (_ : core.sync.atomic.Ordering) : Result Bool :=
   ok false
 
 /-- The opaque carrier of `core.sync.atomic.AtomicBoolAlign1U8.load`'s value: the kernel cannot unfold `core.sync.atomic.AtomicBoolAlign1U8.load` past it. -/
@@ -1341,7 +1341,7 @@ theorem std.sync.once_lock.OnceLock.new.eq_source : @std.sync.once_lock.OnceLock
   exact (@std.sync.once_lock.OnceLock.new.sealed T).2
 
 /-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.get_or_init`. -/
-def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
+def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (_ : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
   coreopsfunctionFnOnceFTupleTInst.call_once f ()
 
 /-- The opaque carrier of `std.sync.once_lock.OnceLock.get_or_init`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.get_or_init` past it. -/
@@ -1453,7 +1453,7 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
 axiom std.process.id : Result Std.U32
 
 /-- The value of the sealed stand-in `core.mem.size_of_val`. -/
-def core.mem.size_of_val.source {T : Type _} (x : T) : Result Std.Usize :=
+def core.mem.size_of_val.source {T : Type _} (_ : T) : Result Std.Usize :=
   ok 0#usize
 
 /-- The opaque carrier of `core.mem.size_of_val`'s value: the kernel cannot unfold `core.mem.size_of_val` past it. -/
@@ -1475,7 +1475,7 @@ theorem core.mem.size_of_val.eq_source : @core.mem.size_of_val = @core.mem.size_
   exact (@core.mem.size_of_val.sealed T x).2
 
 /-- The value of the sealed stand-in `alloc.string.String.capacity`. -/
-def alloc.string.String.capacity.source (s : String) : Result Std.Usize :=
+def alloc.string.String.capacity.source (_ : String) : Result Std.Usize :=
   ok 0#usize
 
 /-- The opaque carrier of `alloc.string.String.capacity`'s value: the kernel cannot unfold `alloc.string.String.capacity` past it. -/
