@@ -191,7 +191,6 @@ private theorem empty_slice_val :
 /-- `verified_leaf_scope::parameters` (`verified_leaf_scope.rs:37-71`): a leaf it reports as not
 polymorphic mentions only closed levels. -/
 theorem parameters_false {node : expr_ast.Node} {source : verified_arena.Arena level_ast.Univ}
-    (hw : ArenaWF source)
     (h : verified_leaf_scope.parameters node source = ok false) :
     NodeLevelsOK (LevelClosedA (arenaCell source)) node := by
   unfold verified_leaf_scope.parameters at h
