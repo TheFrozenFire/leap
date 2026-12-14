@@ -269,7 +269,7 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
 certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
-    {names : Slice U32} {raw : RawTerm} (hw : TermStoreWF t.scope)
+    {names : Slice U32} {raw : RawTerm}
     (hr : RawTermDenotes (termCell t.scope) e raw)
     (h : inductive.has_occ t ev e names = Result.ok false) :
     ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
