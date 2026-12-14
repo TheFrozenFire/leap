@@ -220,7 +220,7 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
         have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hqR.xN
         refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR))⟩, fun hg => hgR ?_,
           (x, A1) :: ps, ?_, fun p hp => ?_, fun e' xs' hs' => ?_⟩
-        · exact (gadgets_after hq1.outer.env.table hwf1 hq1.outer.levels.mem
+        · exact (gadgets_after hq1.outer.env.table
             (hg.of_eq hgad1 hq1.xN hq1.xL) hsomeg hnoneg).of_eq hgad2 hx13 hl13
         · simp only [List.map_cons]
           refine List.pairwise_cons.mpr ⟨fun b hb => ?_, hpwR⟩
