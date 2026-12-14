@@ -26,14 +26,14 @@ def ls(directory):
 
 
 models = [p for p in ls("models/KernelModel") if posixpath.dirname(p) == "models/KernelModel" and p.endswith(".lean")]
-patches = [p for p in ls("../aeneas/patches") if posixpath.dirname(p) == "../aeneas/patches"]
 paths = [image["STAMP"], image["TRANSLATE"], image["CALLS"], *image["KERNEL_PATHS"],
          image["ROOT"] + "/generated/Kernel/Types.lean", image["ROOT"] + "/generated/Kernel/Funs.lean",
          image["ROOT"] + "/generated/Kernel/FunsExternal.lean", posixpath.normpath(f"{refinement}/{stamp['STAMP']}"),
-         *(posixpath.normpath(f"{refinement}/{name}") for name in stamp["closure_digest_names"](models, patches))]
+         *(posixpath.normpath(f"{refinement}/{name}") for name in stamp["closure_digest_names"](models))]
 paths.extend([
     "kernel/verification/audit/fixtures/host-graph.py",
     "kernel/verification/aeneas/gen-host-graph.py",
+    "kernel/verification/aeneas/selection.txt",
     "kernel/verification/aeneas/unused-opaque.tsv",
     f"{refinement}/scripts/check_external_templates.py",
 ])
