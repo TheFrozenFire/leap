@@ -215,7 +215,7 @@ vm_up() {
     vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < <(cat "$REMOTE_DIR/vm-perf.sh" "$REMOTE_DIR/vm-setup.sh") >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
-    (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
+    (flock 9 && vm_prepare_disk "$id") 9>> "$R/lock/$id.setup" || return 1
   fi
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds and perf
   # for the running kernel (the build windows' counters: validation, probes, qualified sessions).
@@ -290,26 +290,10 @@ vm_prune_synced() {
     { say "$id: could not remove its copies of deleted checkouts"; return 1; }
 }
 
-# Remove the VM's checkouts of deleted worktrees, and on a kernel VM supply the host's current kernel cache working set,
-# before setup trims the disk.
+# Remove the VM's checkouts of deleted worktrees before setup trims the disk.
 vm_prepare_disk() {
-  local id=$1 role=$2
+  local id=$1
   vm_prune_worktrees "$id" || return 1
-  if [ "$role" = kernel ]; then
-    [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
-    # A disk too full for the list first loses its least recently used kernel build (never while the other slot's job
-    # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too).
-    vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
-        vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
-    # Below the lease minimum after setup, a kernel VM no other job uses loses its least recently used kernel builds,
-    # one at a time.
-    local k
-    vm_busy "$id" || for k in 1 2 3; do
-      vm_setup "$id" 2> /dev/null && return 0
-      vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
-    done
-  fi
   vm_setup "$id"
 }
 
@@ -1044,23 +1028,6 @@ sync_shared() {
   echo "$synced" > "$R/shared/$id"
 }
 
-# sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
-# the host, when their manifest or top-level entries changed since the last sync; nothing for a checkout without them,
-# or without the project's manifest (a retired project's stale packages). Files equal to another checkout's
-# copy on the VM are hard-linked from it instead of sent.
-sync_packages() {
-  local id=$1 project=$2 sig key other
-  [ -f "$project/lake-manifest.json" ] && [ -d "$project/.lake/packages" ] || return 0
-  sig=$( { cat "$project/lake-manifest.json"; find "$project/.lake/packages" -maxdepth 3 -printf '%p %T@\n' | sort; } | sha256sum | cut -c1-16)
-  key=$(echo "$project" | sha256sum | cut -c1-16)
-  [ "$(cat "$R/shared/$id-$key" 2>/dev/null)" = "$sig" ] && return 0
-  say "syncing $project/.lake/packages to $id"
-  other=$(vm_ssh "$id" "ls -d /home/agent/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake/packages 2>/dev/null | grep -vx '$project/.lake/packages' | head -1" || true)
-  vm_ssh "$id" "mkdir -p '$project/.lake'"
-  vm_rsync "$id" -aH --delete ${other:+--link-dest="$other/"} "$project/.lake/packages/" "$id:$project/.lake/packages/"
-  echo "$sig" > "$R/shared/$id-$key"
-}
-
 # vm_push ID REPO SHA REF: commit SHA of REPO pushed to ref REF of the VM's clone. A push whose connection drops (the
 # VM's receive-pack ends mid-stream: "unexpected disconnect while reading sideband packet") is tried again, three
 # times in all: a session's VM, minutes of setup in, would otherwise be lost to one dropped connection.
@@ -1466,51 +1433,34 @@ budget_warn() {
   fi
 }
 
-# kernel_verify_build ID PROJECT: on kernel VM ID, Lake's artifact cache and the Lake project PROJECT's build outputs
-# checked once after each boot or disk restore of the VM (Boat restores bring back memory, so the boot id stays; the
-# lazy disk's boot-epoch marks each restore). Lake hard-links artifacts into the builds, and a restore does not keep
-# hard links: it left cache files with the content of another version of the build file they had been linked to,
-# under the old name, which Lake then served. So every artifact whose content does not hash to its name is removed
-# (Lake builds what it was for again), and every build output whose content does not hash to its .hash is removed with
-# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash, run by the pinned toolchain's
-# lean). Each check runs whole before anything is removed or marked: a check that fails marks nothing and fails the
-# job's preparation. A marker holds the restore it covers and the toolchain that checked it.
-kernel_verify_build() {
-  local id=$1 project=$2 r
+# kernel_verify_cache ID: on kernel VM ID, Lake's artifact cache (~/rk-lake, which kernel Lake builds such as
+# kernel/verification/six-roots read) checked once after each boot or disk restore of the VM (Boat restores bring back
+# memory, so the boot id stays; the lazy disk's boot-epoch marks each restore). Lake hard-links artifacts into the
+# builds, and a restore does not keep hard links: it left cache files with the content of another version of the build
+# file they had been linked to, under the old name, which Lake then served. So every artifact whose content does not
+# hash to its name is removed (Lake builds what it was for again; lake-hashes.lean checks with Lake's hash, run by the
+# pinned toolchain's lean). The check runs whole before anything is removed or marked: a check that fails marks
+# nothing and fails the job's preparation. A marker holds the restore it covers and the toolchain that checked it.
+kernel_verify_cache() {
+  local id=$1 bad
   vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" ||
     { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
-  r=$(vm_ssh "$id" bash -s -- "$project" "$LEAN_ELAN" <<'SH'
+  bad=$(vm_ssh "$id" bash -s -- "$LEAN_ELAN" <<'SH'
 set -o pipefail
-p=$1 elan=$2 A=/home/agent/rk-lake/artifacts
+elan=$1 A=/home/agent/rk-lake/artifacts
 lean=/home/agent/.elan/toolchains/$elan/bin/lean
 [ -n "$elan" ] && [ -x "$lean" ] || { echo "no lean at $lean" >&2; exit 1; }
-check() { "$lean" --run /home/agent/.local/lake-hashes.lean "$@"; }
 restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null) $elan"
-bad=0 outs=0
+bad=0
 if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then
-  stale=$(check artifacts $A) || { echo "the artifact check failed" >&2; exit 1; }
+  stale=$("$lean" --run /home/agent/.local/lake-hashes.lean artifacts $A) || { echo "the artifact check failed" >&2; exit 1; }
   while IFS= read -r a; do [ -z "$a" ] || { rm -f "$a"; bad=$((bad + 1)); }; done <<< "$stale"
   echo "$restore" > $A/../.remote-verified
 fi
-m=$p/.lake/.remote-verified
-if [ -d $p/.lake/build ] && [ "$(cat $m 2>/dev/null)" != "$restore" ]; then
-  stale=$(check outputs $p/.lake/build) || { echo "the build output check failed" >&2; exit 1; }
-  while IFS= read -r o; do
-    [ -n "$o" ] || continue
-    rel=${o#$p/.lake/build/}
-    case $rel in ir/*) stem=$p/.lake/build/lib/lean/${rel#ir/} ;; *) stem=$p/.lake/build/$rel ;; esac
-    stem=${stem%.*}
-    rm -f "$o" "$o.hash" "$stem".{olean,olean.hash,ilean,ilean.hash,trace} "${stem/\/lib\/lean\//\/ir\/}".{c,c.hash}
-    outs=$((outs + 1))
-  done <<< "$stale"
-fi
-[ ! -d $p/.lake ] || echo "$restore" > $m
-echo "$bad $outs"
+echo "$bad"
 SH
-) || { say "$id: checking the kernel cache and $project's build outputs against their hashes failed"; return 1; }
-  read -r bad outs <<< "$r"
+) || { say "$id: checking the kernel's Lake artifact cache against its names failed"; return 1; }
   [ "$bad" = 0 ] || say "$id: removed $bad cache artifacts whose content does not match their names"
-  [ "$outs" = 0 ] || say "$id: removed $outs build outputs of $project that differ from their .hash; Lake builds them again"
 }
 
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
