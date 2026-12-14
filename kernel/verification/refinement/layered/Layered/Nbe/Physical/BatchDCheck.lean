@@ -7,16 +7,16 @@ import Layered.Nbe.Physical.Infer
 /-!
 # Batch D Summary & Axiom Verification
 
-Verifies all 22 Batch D `Proof.Core` step theorems (reaching 143/178 components, with only the
-35 conversion components of Batch E remaining):
+Verifies the Batch D `Proof.Core` step theorems:
 - `SpineType` (2): `spine_type_loop`, `spine_type`
 - `CheckedType` (6): `checked_head_type`, `checked_type.closure.closure'`,
   `checked_type.closure.closure_1`, `checked_type.closure.closure_2`, `checked_type.closure`,
   `checked_type`
 - `ProjectionType` (3): `projection_type_loop0_loop0`, `projection_type_loop0`, `projection_type`
-- `Infer` (11): `check_argument`, `infer_compound.closure`, `infer_compound.closure_1`,
-  `infer_compound.closure_2`, `infer_compound_loop0`, `infer_compound_loop1`, `infer_compound`,
-  `infer.closure`, `infer.closure_1`, `infer.closure_2`, `infer`
+- `Infer` (13): `check_argument`, `infer_compound.closure`, `infer_compound.closure_1`,
+  `infer_compound.closure_2`, `infer_compound_loop0`, `infer_compound_loop1`,
+  `infer_compound_loop1_loop1`, `infer_compound_loop1_loop2`, `infer_compound`, `infer.closure`,
+  `infer.closure_1`, `infer.closure_2`, `infer`
 together with `BatchC2Check` (transitively checking Gate + Batch A + Batch B + Batch C1 + Batch C2)
 and `CoreContract_admissible`, with clean Metalean-free axioms.
 -/
