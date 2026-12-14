@@ -170,10 +170,10 @@ def takeWhileNext {I P T : Type _} (it : Iterator I T) (p : core.ops.function.Fn
     Result (Option T × core.iter.adapters.take_while.TakeWhile I P) := do
   if self.flag then .ok (none, self)
   else
-    let (item, iter) ← it.next self.iter
+    let (item, iter) ← it.next self.source
     match item with
     -- An exhausted source ends this call only: as in `self.iter.next()?`, the flag is set by the predicate alone.
-    | none => .ok (none, { self with iter })
+    | none => .ok (none, { self with source := iter })
     | some x =>
       let (keep, predicate) ← p.call_mut self.predicate x
       if keep then .ok (some x, ⟨iter, false, predicate⟩)

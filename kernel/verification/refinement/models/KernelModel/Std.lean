@@ -117,12 +117,12 @@ def mapIterator {I F T U : Type _} (it : Iterator I T) (f : core.ops.function.Fn
 /-- Filter preserves its predicate after both successful and rejected elements. -/
 def filterNext {I P T : Type _} (it : Iterator I T) (p : core.ops.function.FnMut P T Bool)
     (self : core.iter.adapters.filter.Filter I P) : Result (Option T × core.iter.adapters.filter.Filter I P) := do
-  let (item, iter) ← it.next self.iter
+  let (item, iter) ← it.next self.source
   match item with
-  | none => .ok (none, {self with iter})
+  | none => .ok (none, {self with source := iter})
   | some x =>
     let (keep, predicate) ← p.call_mut self.predicate x
-    let self := {self with iter, predicate}
+    let self := {self with source := iter, predicate}
     if keep then .ok (some x, self) else filterNext it p self
 partial_fixpoint
 
@@ -3018,4 +3018,4 @@ def Pair.Insts.CoreCmpPartialOrdPair.le {U T : Type _} (first : core.cmp.Partial
 
 def core.io.seek.Seek.stream_position.default {Self : Type _} (inst : core.io.seek.Seek Self)
     (self : Self) : Result ((core.result.Result Std.U64 core.io.error.Error) × Self) :=
-  inst.seek self (.Current 0#i64)
+  inst.seek' self (.Current 0#i64)
