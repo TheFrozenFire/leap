@@ -271,6 +271,15 @@ private def ApplyManyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Eng
           ((G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)))
           (.applySpine vf (argCodes.drop i.val) vr)
 
+private theorem apply_many_origin_allows_refines {G : Ghost} {Δ : Ctx} {f : nbe.V}
+    {us : List nbe.V} (hallowF : (G.handles.val f).Allows Δ)
+    (hallowUs : ∀ u ∈ us, (G.handles.val u).Allows Δ) :
+    let o := (G.handles.val f).join (LocalOrigin.joinList (us.map G.handles.val))
+    o.Allows Δ ∧ (G.handles.val f).Refines o ∧ ∀ u ∈ us, UsableBy o (G.handles.val u) := by
+  obtain ⟨h1, h2, h3⟩ := LocalOrigin.joinList_allows_refines hallowF (fun y hy => by
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowUs w hw)
+  exact ⟨h1, h2, fun u hu => h3 _ (List.mem_map_of_mem hu)⟩
+
 private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
     {args : Slice nbe.V} {f : nbe.V} {i : Usize} {hd : nbe.Head} {sp : U32}
     {ch : CHead} {base argCodes : List CVal} {bvs : List nbe.V}
@@ -297,10 +306,7 @@ private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
   have hextra : List.Forall₂ (ReadsVal (EngineRd en)) s1.val (argCodes.drop i.val) := by
     rw [hs1Val]; exact forall₂_drop i.val hargs
   have ⟨hGfEq, hargUs⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
-  have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-    origin_joinList_allows (fun x hx => by
-      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx; exact hallowArgs u hu)
-  have hfa := LocalOrigin.join_allows_refines hallowF hdropAllow
+  obtain ⟨_, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   have hjoinEq :
       ((headOrigin G (EngineRd en) hd).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
         (LocalOrigin.joinList (s1.val.map G.handles.val)) =
@@ -313,13 +319,9 @@ private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
     rw [hjoinEq]
     intro u hu
     rcases List.mem_append.mp hu with hub | hus
-    · exact (hargUs u hub).trans hfa.2.1
+    · exact (hargUs u hub).trans hfRef
     · rw [hs1Val] at hus
-      have hmem : G.handles.val u ∈ (args.val.drop i.val).map G.handles.val :=
-        List.mem_map_of_mem hus
-      have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-        intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-      exact (origin_mem_joinList_refines hmem hall).trans hfa.2.2
+      exact hargUsO u hus
   obtain ⟨G', hp, hreadV2, hGv2⟩ := Inv.of_neutral_apply_slice hinv hh hspR hbvs hextra
     (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh') hcompat hnas
   rw [hjoinEq] at hGv2
@@ -348,16 +350,7 @@ private theorem apply_many_drop_origin {W : World} {G G1 : Ghost} {Δ : Ctx}
     ((G1.handles.val vNext).join
       (LocalOrigin.joinList ((args.val.drop iNext.val).map G1.handles.val))).Refines
       ((G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))) := by
-  let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
-  have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-    origin_joinList_allows (fun y hy => by
-      obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw)
-  have hoSplit := LocalOrigin.join_allows_refines hallowF hdropAllow
-  have hargUsO : ∀ u ∈ args.val.drop i.val, UsableBy o (G.handles.val u) := by
-    intro u hu
-    have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-      intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-    exact (origin_mem_joinList_refines (List.mem_map_of_mem hu) hall).trans hoSplit.2.2
+  obtain ⟨_, _, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   have hsub : ∀ u ∈ args.val.drop iNext.val, u ∈ args.val.drop i.val := by
     intro u hu
     rw [drop_split_take_drop args.val i.val iNext.val hiLe]
@@ -660,16 +653,7 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
         | Sum.inr p => ok p) = ok (r, en')) :
     ApplyManyResult W G Δ en en' args f i vf argCodes r := by
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
-  have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-    origin_joinList_allows (fun y hy => by
-      obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw)
-  have hoSplit := LocalOrigin.join_allows_refines hallowF hdropAllow
-  have hoAllow : o.Allows Δ := hoSplit.1
-  have hargUsO : ∀ u ∈ args.val.drop i.val, UsableBy o (G.handles.val u) := by
-    intro u hu
-    have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-      intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-    exact (origin_mem_joinList_refines (List.mem_map_of_mem hu) hall).trans hoSplit.2.2
+  obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   obtain ⟨v2, hv2, hs⟩ := bind_eq_ok hs
   have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
   obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV2
@@ -690,7 +674,7 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
     have hi2Val := usize_add_one_val hi2 hgetV2
     obtain ⟨vVal, hvalR, hscVal, huVal, happEv⟩ := happOut
     have hfaRef : ((G.handles.val f).join (G.handles.val v2)).Refines o :=
-      origin_join_refines hoSplit.2.1 (hargUsO v2 hv2Mem)
+      origin_join_refines hfRef (hargUsO v2 hv2Mem)
     have huValO : UsableBy o (G1.handles.val val) := huVal.trans hfaRef
     have hargs1 : List.Forall₂ (ReadsVal (EngineRd self1)) args.val argCodes :=
       List.Forall₂.imp (fun _ _ hr => hr.mono hp1.ext) hargs
@@ -720,16 +704,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
     obtain ⟨s, hs, hk⟩ := bind_eq_ok h
     let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
-    have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-      origin_joinList_allows (fun y hy => by
-        obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw)
-    have hoSplit := LocalOrigin.join_allows_refines hallowF hdropAllow
-    have hoAllow : o.Allows Δ := hoSplit.1
-    have hargUsO : ∀ u ∈ args.val.drop i.val, UsableBy o (G.handles.val u) := by
-      intro u hu
-      have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-        intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-      exact (origin_mem_joinList_refines (List.mem_map_of_mem hu) hall).trans hoSplit.2.2
+    obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
     cases v1 with
     | Neutral hd sp =>
       cases hreadF with
@@ -766,7 +741,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨G2, hp2, hevOut⟩ := hc.eval_under_args (o := o)
           (as_ := (argCodes.drop i.val).take (next.val - i.val)) hinv hσ1 (CVal.Below.lam_inv hbelF)
           (by rw [hslVal]; exact List.forall₂_take _ (forall₂_drop i.val hargs)) hbelAs hoAllow
-          (hlamUs.trans hoSplit.2.1)
+          (hlamUs.trans hfRef)
           (by intro u hu; rw [hslVal] at hu; exact hargUsO u (List.mem_of_mem_take hu))
           (fun hf => by
             obtain ⟨c, hcf⟩ := hlamFree (hfree' hf)
@@ -1060,16 +1035,7 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
         (args, self1, val, i2, e1, c1) qA = ok ((r, en'), rest)) :
     ApplyManyResult W G Δ en en' args f i vf argCodes r := by
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
-  have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-    origin_joinList_allows (fun y hy => by
-      obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw)
-  have hoSplit := LocalOrigin.join_allows_refines hallowF hdropAllow
-  have hoAllow : o.Allows Δ := hoSplit.1
-  have hargUsO : ∀ u ∈ args.val.drop i.val, UsableBy o (G.handles.val u) := by
-    intro u hu
-    have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-      intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-    exact (origin_mem_joinList_refines (List.mem_map_of_mem hu) hall).trans hoSplit.2.2
+  obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
   obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV2
   have hv2Mem : v2 ∈ args.val.drop i.val := by
@@ -1089,7 +1055,7 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
     have hi2Val := usize_add_one_val hi2 hgetV2
     obtain ⟨vVal, hvalR, hscVal, huVal, happEv⟩ := happOut
     have hfaRef : ((G.handles.val f).join (G.handles.val v2)).Refines o :=
-      origin_join_refines hoSplit.2.1 (hargUsO v2 hv2Mem)
+      origin_join_refines hfRef (hargUsO v2 hv2Mem)
     have huValO : UsableBy o (G1.handles.val val) := huVal.trans hfaRef
     have hargs1 : List.Forall₂ (ReadsVal (EngineRd self1)) args.val argCodes :=
       List.Forall₂.imp (fun _ _ hr => hr.mono hp1.ext) hargs
@@ -1143,16 +1109,7 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
   dsimp only at h
   have hlenEq : (Slice.len args).val = args.val.length := rfl
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
-  have hdropAllow : (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val)).Allows Δ :=
-    origin_joinList_allows (fun y hy => by
-      obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw)
-  have hoSplit := LocalOrigin.join_allows_refines hallowF hdropAllow
-  have hoAllow : o.Allows Δ := hoSplit.1
-  have hargUsO : ∀ u ∈ args.val.drop i.val, UsableBy o (G.handles.val u) := by
-    intro u hu
-    have hall : ∀ y ∈ (args.val.drop i.val).map G.handles.val, y.Allows Δ := by
-      intro y hy; obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy; exact hallowArgs w hw
-    exact (origin_mem_joinList_refines (List.mem_map_of_mem hu) hall).trans hoSplit.2.2
+  obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   by_cases hlt : i < Slice.len args
   · replace h := (evalWith_dite_pos hlt).symm.trans h
     have hilt : i.val < args.val.length := hlt
@@ -1201,7 +1158,7 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
         obtain ⟨G2, hp2, hevOut⟩ := @hEvalUnderArgs qL hlegL G Δ en self2 env1 sl
           body1 σ1 ((argCodes.drop i.val).take (next.val - i.val)) o r1 hinv hσ1 (CVal.Below.lam_inv hbelF)
           (by rw [hslVal]; exact List.forall₂_take _ (forall₂_drop i.val hargs)) hbelAs hoAllow
-          (hlamUs.trans hoSplit.2.1)
+          (hlamUs.trans hfRef)
           (by intro u hu; rw [hslVal] at hu; exact hargUsO u (List.mem_of_mem_take hu))
           (fun hf => by
             obtain ⟨cc0, hcf⟩ := hlamFree (hfree' hf)
