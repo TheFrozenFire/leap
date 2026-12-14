@@ -2350,7 +2350,6 @@ private theorem instantiatePiBodies_postP {W : World} {cl : PureClosures} {own :
 private noncomputable abbrev convPisLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_loop_step` over the twin's pure member. -/
 theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2585,7 +2584,6 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
 private noncomputable abbrev convPisClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_closure_step` over the twin's pure member. -/
 theorem conv_pis_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2611,7 +2609,6 @@ theorem conv_pis_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convPisMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_step` over the twin's pure member. -/
 theorem conv_pis_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hClos : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2639,7 +2636,6 @@ theorem conv_pis_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
 private noncomputable abbrev bodyTypeMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.member
 
-set_option maxRecDepth 100000 in
 /-- `body_type_step` over the twin's pure member. -/
 theorem body_type_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hInfer : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3120,7 +3116,6 @@ private theorem applyLambdaBodies_postP {W : World} {cl : PureClosures} {own : O
 private noncomputable abbrev convLambdasLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_loop_step` over the twin's pure member. -/
 theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3268,7 +3263,6 @@ theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev convLambdasClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_closure_step` over the twin's pure member. -/
 theorem conv_lambdas_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3294,7 +3288,6 @@ theorem conv_lambdas_closure_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev convLambdasMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_step` over the twin's pure member. -/
 theorem conv_lambdas_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hClos : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3322,7 +3315,6 @@ theorem conv_lambdas_stepP {W : World} {cl : PureClosures} {own : Option InputId
 private noncomputable abbrev convEtaClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_eta_closure_step` over the twin's pure member. -/
 theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3497,7 +3489,6 @@ theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convEtaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_eta_step` over the twin's pure member. -/
 theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3739,7 +3730,6 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
 private noncomputable abbrev convStructureEtaLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_structure_eta_loop_step` over the twin's pure member. -/
 theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3898,7 +3888,6 @@ theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Opt
 private noncomputable abbrev convStructureEtaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_structure_eta_step` over the twin's pure member. -/
 theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -4135,7 +4124,6 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev convUnitMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_unit.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_unit_step` over the twin's pure member. -/
 theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)

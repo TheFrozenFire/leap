@@ -1207,7 +1207,6 @@ private theorem projectionDone_postP {W : World} {cl : PureClosures} {own : Opti
         fun _ _ heq => nomatch heq⟩
 
 
-set_option maxRecDepth 100000 in
 -- The large argument tuple is projected through the recursive branch.
 /-- Replay one round of the dependent projection field loop at a legal reply cursor. -/
 theorem projection_type_loop0_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1653,7 +1652,6 @@ private theorem projectionType_evidence {W : World} {G₁ G₂ G₃ G₄ : Ghost
       (fields context current allow) (whnfResult context current allow) pi (domain context current allow)
       (guard context current allow)
 
-set_option maxRecDepth 100000 in
 -- The member has nested declaration guards and a large loop argument tuple.
 /-- Replay projection typing over a legal reply cursor. -/
 theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1936,7 +1934,6 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev projectionParamLoopMember :=
   Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member
 
-set_option maxRecDepth 100000 in
 -- The large argument tuple is projected through the recursive branch.
 /-- Replay one round of the projection parameter instantiation loop at a legal reply cursor. -/
 theorem projection_type_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}

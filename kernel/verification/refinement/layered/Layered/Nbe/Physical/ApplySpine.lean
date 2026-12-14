@@ -1058,7 +1058,6 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
           exact List.mem_cons_of_mem _ (hi2Val ▸ ha)))
         (huValO Δ hoAllow) hdrop1Allow (atCursor_of hrecT))
 
-set_option maxRecDepth 100000 in
 /-- `apply_many_loop_step` over the twin's pure member. -/
 theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1230,7 +1229,6 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
 private noncomputable abbrev applyManyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_many_step` over the twin's pure member. -/
 theorem apply_many_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1253,7 +1251,6 @@ theorem apply_many_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev applySpineMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_spine_step` over the twin's pure member. -/
 theorem apply_spine_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
