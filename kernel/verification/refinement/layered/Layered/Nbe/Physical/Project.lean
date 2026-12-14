@@ -6,7 +6,7 @@ import LeapRefinement.Host.Twin.Bodies.L014_0
 # Physical-Gate Proof 3: `project` (`Proof.Core.project`)
 
 Proves `project_step`: under `CoreContract W fs`, the body of `nbe.Engine.project`
-in the 178-component `Proof.Core` block satisfies `ProjectSpec W`, covering:
+in the `Proof.Core` block satisfies `ProjectSpec W`, covering:
 - `Val.Str` expansion via `string_constructor` + `whnf` (`Derives.strProj`) or unsupported
   fallback (`Derives.neutralProj`),
 - Constructor projection with `never_zero = true` (`Derives.ctorProjNever`) and

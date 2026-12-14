@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 5: `apply` (`Proof.Core.apply`)
 
-Proves `apply_step` on the 178-component `Proof.Core` block:
+Proves `apply_step` on the `Proof.Core` block:
 - `Neutral (.Const n _ .Constructor) 0#u32` with `some n = en.known.nat_succ` and `nat_value a = some bu`:
   allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`).
 - All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.spinesPos`

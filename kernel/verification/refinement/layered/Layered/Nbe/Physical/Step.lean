@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 4: `step` + `step.closure` (`Proof.Core.step*`)
 
-Proves `step_closure_step` and `step_step` on the 178-component `Proof.Core` block:
+Proves `step_closure_step` and `step_step` on the `Proof.Core` block:
 - `step`: non-neutral → `Ok none`; neutral with `s.red = STUCK` → `Ok none`;
   `s.red ≠ NONE, STUCK` → `CacheOK.red` hit; `s.red = NONE` → `charge_probe` +
   `guarded step.closure` + `Inv.setRed`, with uniform `EnginePost` on both `Ok` and `Err`.
