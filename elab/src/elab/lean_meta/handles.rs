@@ -405,8 +405,8 @@ impl Handles {
     }
 
     /// Restore the bindings of a synchronized metavariable context. A conversion that reached no metavariable,
-    /// external handle or lazy value names what it named before: the expression store only grows within the
-    /// declaration, and free variables keep their engine variables until `map_fvar` changes one.
+    /// universe metavariable, external handle or lazy value names what it named before: the expression store only
+    /// grows within the declaration, and free variables keep their engine variables until `map_fvar` changes one.
     pub(super) fn rename_to(&mut self, to: &Renames) {
         if self.rebind_to(to) {
             self.invalidate_aliases();
