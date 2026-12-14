@@ -194,6 +194,63 @@ theorem prefix_below_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bound
   cases Result.ok_injective h
   exact ⟨h1, h2⟩
 
+#decompose scope_backend.Storage.rewind RewindS.split
+  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 0 (branch 0 (letAt 0 (branch 0 (afterLets (branch 0 (letAt 2 (full))))))))))))))))))))) => RewindS.chain
+  afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (afterLets (branch 0 (letAt 2 (full))))))))))))))))))) => RewindS.chain
+
+/-- A truncation chain of `Storage::rewind` that reports success truncated every column. -/
+private theorem rewind_chain_ok {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
+    {keep : Usize} {b : Bool} {a1 : verified_arena.Arena (Std.Array U32 2#usize)}
+    {a2 : verified_arena.Arena U32} {a3 : verified_arena.Arena U64}
+    {a4 : verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    {a5 : verified_arena.Arena (alloc.sync.Arc String)} {a6 : verified_arena.Arena (Std.Array U32 2#usize)}
+    (h : RewindS.chain s cp keep b = .ok (a1, a2, a3, a4, a5, a6, true)) :
+    b = true ∧
+      verified_arena.Arena.truncate s.extra cp.extra = .ok (true, a1) ∧
+      verified_arena.Arena.truncate s.level_args cp.level_args = .ok (true, a2) ∧
+      verified_arena.Arena.truncate s.wide_masks cp.wide_masks = .ok (true, a3) ∧
+      verified_arena.Arena.truncate s.nats cp.nats = .ok (true, a4) ∧
+      verified_arena.Arena.truncate s.strs cp.strs = .ok (true, a5) ∧
+      verified_arena.Arena.truncate s.free_bounds keep = .ok (true, a6) := by
+  unfold RewindS.chain at h
+  cases b
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨bi0, y0⟩, hy0, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bi0
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨bi1, y1⟩, hy1, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bi1
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨bi2, y2⟩, hy2, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bi2
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨bi3, y3⟩, hy3, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bi3
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨bi4, y4⟩, hy4, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases bi4
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at h
+  rw [ite_eq_left rfl] at h
+  obtain ⟨⟨okb, y5⟩, hy5, h⟩ := bind_eq_ok h
+  obtain ⟨e1, hq⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨e2, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e3, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e4, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e5, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e6, e7⟩ := Prod.mk.inj hq
+  subst e1 e2 e3 e4 e5 e6 e7
+  exact ⟨rfl, hy0, hy1, hy2, hy3, hy4, hy5⟩
+
 /-- What a successful `Storage::rewind` to `cp` leaves: every node arena truncated to its checkpoint
 length, the base free-bound table cut at the first handle at or above `cp.packed`, the free-name cache
 restricted below `cp.packed`, the other caches released, the values cleared, and the dense tail either
@@ -221,7 +278,7 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
       ((s'.free_tail.val = [] ∧ (cp.packed.val ≤ s.free_tail_base.val ∨ cp.packed = s.base_len)) ∨
         (s.free_tail_base.val < cp.packed.val ∧ s'.free_tail_base = s.free_tail_base ∧
           s'.free_tail.val = s.free_tail.val.take (cp.packed.val - s.free_tail_base.val))) := by
-  unfold scope_backend.Storage.rewind at h
+  rw [RewindS.split] at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
   obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
@@ -231,45 +288,45 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
   obtain ⟨ct0, _, h⟩ := bind_eq_ok h
   cases ct0
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct1, _, h⟩ := bind_eq_ok h
   cases ct1
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct2, _, h⟩ := bind_eq_ok h
   cases ct2
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct3, _, h⟩ := bind_eq_ok h
   cases ct3
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct4, _, h⟩ := bind_eq_ok h
   cases ct4
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct5, _, h⟩ := bind_eq_ok h
   cases ct5
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct6, _, h⟩ := bind_eq_ok h
   cases ct6
   case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [ite_eq_right Bool.false_ne_true] at h
     cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
   rcases sres with _ | p
   · try dsimp only at h
@@ -282,42 +339,7 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
       obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, h⟩ := bind_eq_ok h
       obtain ⟨c3, hc3, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      cases b8
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨bi0, y0⟩, hy0, hif⟩ := bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-      cases bi0
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨bi1, y1⟩, hy1, hif⟩ := bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-      cases bi1
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨bi2, y2⟩, hy2, hif⟩ := bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-      cases bi2
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨bi3, y3⟩, hy3, hif⟩ := bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-      cases bi3
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨bi4, y4⟩, hy4, hif⟩ := bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-      cases bi4
-      case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-      simp only [↓reduceIte] at hif
-      obtain ⟨⟨okb, y5⟩, hy5, hif⟩ := bind_eq_ok hif
-      obtain ⟨e1, hq⟩ := Prod.mk.inj (Result.ok_injective hif)
-      obtain ⟨e2, hq⟩ := Prod.mk.inj hq
-      obtain ⟨e3, hq⟩ := Prod.mk.inj hq
-      obtain ⟨e4, hq⟩ := Prod.mk.inj hq
-      obtain ⟨e5, hq⟩ := Prod.mk.inj hq
-      obtain ⟨e6, e7⟩ := Prod.mk.inj hq
-      subst e1 e2 e3 e4 e5 e6 e7
+      obtain ⟨rfl, hy0, hy1, hy2, hy3, hy4, hy5⟩ := rewind_chain_ok hif
       split at htl
       · rename_i hle
         obtain ⟨v2, hv2, htl⟩ := bind_eq_ok htl
@@ -370,42 +392,7 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
             have hfin := Result.ok_injective hs1x
             injection hfin with hfin
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj hfin
-            cases b7
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi0, y0⟩, hy0, hif⟩ := bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi0
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi1, y1⟩, hy1, hif⟩ := bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi1
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi2, y2⟩, hy2, hif⟩ := bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi2
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi3, y3⟩, hy3, hif⟩ := bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi3
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi4, y4⟩, hy4, hif⟩ := bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi4
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨okb, y5⟩, hy5, hif⟩ := bind_eq_ok hif
-            obtain ⟨e1, hq⟩ := Prod.mk.inj (Result.ok_injective hif)
-            obtain ⟨e2, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e3, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e4, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e5, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e6, e7⟩ := Prod.mk.inj hq
-            subst e1 e2 e3 e4 e5 e6 e7
+            obtain ⟨rfl, hy0, hy1, hy2, hy3, hy4, hy5⟩ := rewind_chain_ok hif
             refine ⟨keep, hk1, hk2, ha, hy0, hy1, hy2, hy3, hy4, hy5, hc3, hc, hc1, hc2, ?_, rfl, Or.inl ⟨by rw [← (Result.ok_injective hv1 : alloc.vec.Vec.new U32 = v1)]; rfl, Or.inr hcpeq⟩⟩
             rw [← (Result.ok_injective hv : alloc.vec.Vec.new U32 = v)]
             rfl
@@ -424,14 +411,14 @@ private theorem clear_all_if_above_false {th th' : scope_backend.TermHints} {cp 
     obtain ⟨b1, -, h⟩ := bind_eq_ok h
     cases b1 with
     | true =>
-      simp only [↓reduceIte] at h
+      rw [ite_eq_left rfl] at h
       exact (Prod.mk.inj (Result.ok_injective h)).2.symm
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rw [ite_eq_right Bool.false_ne_true] at h
       obtain ⟨b2, -, h⟩ := bind_eq_ok h
       cases b2 with
       | true =>
-        simp only [↓reduceIte] at h
+        rw [ite_eq_left rfl] at h
         exact (Prod.mk.inj (Result.ok_injective h)).2.symm
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
@@ -463,7 +450,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
     intro x w hxlt hfp
     obtain ⟨nd, hnd⟩ := hdec' x (by omega)
     exact fingerprint_packed_back_of_prefix hw' hx hnd hfp
-  unfold scope_backend.Storage.rewind at h
+  rw [RewindS.split] at h
   obtain ⟨c, -, h⟩ := bind_eq_ok h
   obtain ⟨c1, -, h⟩ := bind_eq_ok h
   obtain ⟨c2, -, h⟩ := bind_eq_ok h
@@ -472,31 +459,31 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
   obtain ⟨ct0, -, h⟩ := bind_eq_ok h
   cases ct0
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct1, -, h⟩ := bind_eq_ok h
   cases ct1
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct2, -, h⟩ := bind_eq_ok h
   cases ct2
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct3, -, h⟩ := bind_eq_ok h
   cases ct3
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct4, -, h⟩ := bind_eq_ok h
   cases ct4
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct5, -, h⟩ := bind_eq_ok h
   cases ct5
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨ct6, -, h⟩ := bind_eq_ok h
   cases ct6
   case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
-  simp only [↓reduceIte] at h
+  rw [ite_eq_left rfl] at h
   obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
   rcases sres with _ | p
   · dsimp only at h
