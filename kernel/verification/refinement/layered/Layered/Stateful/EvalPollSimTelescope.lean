@@ -678,59 +678,6 @@ theorem checker_telescope_minor_premise_false_poll_sim
 
 /-! ### 4. Specialized polling telescope 4: `check_ctor` (`inductive.rs:1547`) -/
 
-private theorem recursive_arg_non_pi
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    {ck1 : check.Checker} {val : U32} {inds0 : Slice inductive.Ind}
-    {params0 levels0 : Slice U32} {xs0 : alloc.vec.Vec U32}
-    {s0 : _root_.Sum
-      (core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic) × check.Checker)
-      (check.Checker × U32 × alloc.vec.Vec U32 × env.Environment × synthetic.Context)}
-    {calls : ∀ _ : Unit,
-      Slice inductive.Ind × Slice U32 × Slice U32 × check.Checker × U32 ×
-        alloc.vec.Vec U32 × env.Environment × synthetic.Context →
-      Core pureSignature (core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic) × check.Checker)}
-    (tok₀ : limits.CancelToken) (hwf1 : EvalTransferWF ck1.en)
-    (hlegA : AllReplies (LegalReply pureClosures own) q)
-    (s0Run : MBody.evalWith calls
-      ((MBody.ofBody (Twin.Body.Kernel.inductive.ind_app ck1 val inds0 params0 levels0)).bind fun a =>
-        MBody.lift (do
-          let (o, ck2) := a
-          let o1 ← core.option.Option.map
-            inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
-            o (val, xs0)
-          Result.ok (Sum.inl (core.result.Result.Ok o1, ck2))))
-      ((MBody.ofBody (Twin.Body.Kernel.inductive.ind_app ck1 val inds0 params0 levels0)).bind fun a =>
-        MBody.lift (do
-          let (o, ck2) := a
-          let o1 ← core.option.Option.map
-            inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
-            o (val, xs0)
-          Result.ok (Sum.inl (core.result.Result.Ok o1, ck2)))).entry q = Result.ok (s0, rest)) :
-    ∃ o1 ck2,
-      s0 = Sum.inl (core.result.Result.Ok o1, ck2) ∧
-      ((do
-        let (o, ck2) ← inductive.ind_app (withTokenChecker tok₀ ck1) val inds0 params0 levels0
-        let o1 ← core.option.Option.map
-          inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
-          o (val, xs0)
-        Result.ok (Sum.inl (core.result.Result.Ok o1, ck2))) :
-        Result (_root_.Sum
-          (core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic) ×
-            check.Checker)
-          (check.Checker × U32 × alloc.vec.Vec U32 × env.Environment × synthetic.Context))) =
-        Result.ok (Sum.inl (core.result.Result.Ok o1, withTokenChecker tok₀ ck2)) ∧
-      EvalTransferWF ck2.en ∧ EngineStepFrame ck1.en ck2.en ∧
-      (RecordedModeOK ck1.en → RecordedModeOK ck2.en) := by
-  obtain ⟨⟨o, ck2⟩, _, iaRun, s0Run⟩ := bind_body_ok s0Run
-  obtain ⟨hiaSrc, hck2eq⟩ := inductive_ind_app_flat_src tok₀ hwf1 hlegA iaRun
-  have fin := (MBody.evalWith_lift_ok s0Run).1
-  obtain ⟨o1, ho1, fin⟩ := bind_eq_ok fin
-  have hs0Eq : s0 = Sum.inl (core.result.Result.Ok o1, ck2) := (Result.ok_injective fin).symm
-  refine ⟨o1, ck2, hs0Eq, ?_, hck2eq ▸ hwf1, hck2eq ▸ EngineStepFrame.refl _, hck2eq ▸ id⟩
-  rw [hiaSrc, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  rw [ho1, bind_ok]
-
 -- `recursive_argument_loop` nests Pi/non-Pi branches inside `Body.mutual_spec`.
 private theorem inductive_recursive_argument_false_poll_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -1274,37 +1221,6 @@ private theorem inductive_positive_false_poll_sim_gen
                 have finT := (MBody.evalWith_lift_ok run).1
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
                 exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
-
-private theorem check_ctor_call_mut_loop_src
-    {iter : core.slice.iter.Iter U32} {binders out : alloc.vec.Vec U32}
-    {q rest : Cursor pureSignature}
-    (run : (Twin.Body.Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
-      iter binders).eval
-      (Twin.Body.Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
-      iter binders).entry q = Result.ok (out, rest)) :
-    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
-      iter binders = Result.ok out ∧ rest = q := by
-  rw [Twin.Body.Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter U32 × alloc.vec.Vec U32)
-      (start : Cursor pureSignature) (res : alloc.vec.Vec U32) (finish : Cursor pureSignature) :=
-    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
-      p.1 p.2 = Result.ok res ∧ finish = start
-  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, binders) q out rest run
-  intro _ ⟨it, bs⟩ calls ih start value finish run
-  dsimp only [spec] at run ⊢
-  rw [inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop.eq_def]
-  obtain ⟨⟨o, it1⟩, ho, run⟩ := bind_lift_ok run
-  rw [ho, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases o with
-  | none =>
-    have fin := MBody.evalWith_lift_ok run
-    exact ⟨fin.1, fin.2⟩
-  | some y =>
-    dsimp only
-    obtain ⟨bs1, hbs1, run⟩ := bind_lift_ok run
-    rw [hbs1, bind_ok]
-    exact ih () (it1, bs1) start value finish (MBody.evalWith_call_ok run)
 
 -- `check_ctor` callback splits param-domain and field-positivity branches with four writebacks.
 private theorem check_ctor_cb_false_poll_sim

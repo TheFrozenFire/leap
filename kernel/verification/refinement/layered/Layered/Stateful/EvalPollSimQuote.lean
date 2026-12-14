@@ -108,12 +108,6 @@ theorem allFalsePolls_split {q₁ q₂ rest : Cursor pureSignature}
   · have : u₂' = u₂ := List.append_cancel_right (hu₂'.symm.trans hu₂)
     subst this; exact hsp.2
 
-private theorem hasRecMode_of_teuc_fields {strict : Bool} {en en' : nbe.Engine}
-    (h : HasRecMode strict en) (hn : en'.native = en.native) (hw : en'.wanted = en.wanted)
-    (ha : en'.aborted = en.aborted) (hp : en'.probe = en.probe) :
-    HasRecMode strict en' :=
-  h.of_eq hn hw ha hp
-
 private theorem bind_ok_and {α β : Type} {f : Result α} {g : α → Result β}
     {a : α} {b : β} {P : α → Prop} {Q : Prop}
     (h1 : f = Result.ok a ∧ P a) (h2 : P a → g a = Result.ok b ∧ Q) :

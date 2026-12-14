@@ -10,9 +10,8 @@ import LeapRefinement.Transfer.Twin.NbeViewImpl
 # Step 4 Worker Pre-Verdict Physical Run Theorems (`EvalPollSimWorkerSpecs`)
 
 Open public theorem heads and proved run-bound helper for the eight pre-verdict `nbe.Engine`
-calls made by `WorkerTypedP` (`nbe.rs:6650-6858`), `nbe.diagnostic.exception_loop0`
-(`Funs.lean:49034, 49121`), and `Checker.reduce` → `weak_head` (`query_loop_simP`), called
-directly by M4 worker and query proofs:
+calls made by `WorkerTypedP`, `nbe.diagnostic.exception_loop0`, and `Checker.reduce` through
+`weak_head`. The M4 worker and query proofs apply these theorems directly.
 
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP` — expression bound premise)
@@ -118,8 +117,7 @@ theorem engine_eval_bound_of_run {own : Option InputId} {q rest : Cursor pureSig
 /-! ### 3. The eight pre-verdict worker physical run theorems -/
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.eval en env1 e` (`stateful-layer-plan.md` §4 row 4–5).
-Drops the `e.val < termLen en.t.scope` premise (supplied unconditionally from any returning run
-by `engine_eval_bound_of_run`). Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
+A returning run reads the packed node for `e` before polling. The output preserves `en.t`. -/
 theorem engine_eval_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
     {res : core.result.Result nbe.V nbe.Fail}
@@ -200,7 +198,7 @@ theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Curso
   sorry
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,
-called by `nbe.diagnostic.exception_loop0`, `Funs.lean:49034, 49121`).
+called by `nbe.diagnostic.exception_loop0`).
 Splits `.Value` (identity) vs `.Term`, delegating `.Term` directly to
 `engine_eval_worker_phys_runP` with no caller expression-bound premise and no change to `TyAt`.
 Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/

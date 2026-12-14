@@ -127,11 +127,6 @@ abbrev WorkerMethodPost {α : Type} (rows : U32 → Option env.Decl)
       (TermStringsUtf8 en.t → ∀ storage, errorStorage err = some storage →
         TermStringsUtf8 storage.terms))
 
-private theorem WorkerVerdictPost.refl' {rows : U32 → Option env.Decl} {en : nbe.Engine}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) :
-    WorkerVerdictPost rows en en :=
-  ⟨⟨⟨hp, TermsPrefix.refl _, rfl, rfl, id⟩, id, hwf, rfl⟩, rfl⟩
-
 private theorem WorkerVerdictPost.trans' {rows : U32 → Option env.Decl} {a b c : nbe.Engine}
     (h1 : WorkerVerdictPost rows a b) (h2 : WorkerVerdictPost rows b c) :
     WorkerVerdictPost rows a c :=

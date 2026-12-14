@@ -120,7 +120,8 @@ meta def mentionsAnyTEUCTy (ty : Expr) : Bool :=
   mentionsTEUCTy ty || ty.foldConsts false fun c acc =>
     acc || c == ``nbe.View || c == ``scope_backend.Storage || c == ``verified_arena.Arena
 
-meta structure SimCtx where
+private meta structure SimCtx where
+  splitLifts : Bool
   t₀ : Expr
   env₀ : Expr
   ctx₀ : Expr
@@ -306,16 +307,54 @@ private meta def splitProdAndClean (aFV hrun hleg hfalse : FVarId) (goal : MVarI
     let sub ← sub.withContext do sub.change gt' (checkDefEq := false)
     return (hrun', hleg, hfalse, sub)
 
+/-- Collect the unproved continuations of a structural proof segment. -/
+meta structure ProofParts where
+  steps : Option (IO.Ref Nat)
+  deferred : IO.Ref (Array (Expr × Expr))
+
+/-- Advance one structural solver step when the current segment still has work to do. -/
+meta def ProofParts.takeStep (parts : ProofParts) : BaseIO Bool := do
+  let some steps := parts.steps | return true
+  let count ← steps.get
+  if count == 0 then return false
+  steps.set (count - 1)
+  return true
+
+/-- Generalize a continuation over its local run and call hypotheses. Stable binder names allow
+resuming the proof with a fresh local context in a later declaration. -/
+meta def ProofParts.defer (parts : ProofParts) (names : Array (FVarId × Name))
+    (goal : MVarId) : MetaM Unit := goal.withContext do
+  let mut lctx ← getLCtx
+  for (id, binderName) in names do
+    lctx := lctx.setUserName id binderName
+  let ty ← withLCtx lctx (← getLocalInstances) do
+    instantiateMVars (← mkForallFVars lctx.getFVars (← goal.getType))
+  let args := lctx.foldl (init := #[]) fun args decl =>
+    if decl.isLet then args else args.push decl.toExpr
+  let premise := mkFVar (← mkFreshFVarId)
+  parts.deferred.modify (·.push (premise, ty))
+  goal.assign (mkAppN premise args)
+
+private meta partial def solvePureTokenStep (parts : ProofParts) (fuel : Nat) (tok₀ : Expr)
+    (h : FVarId) (goal : MVarId) : TermElabM Unit := goal.withContext do
+  if fuel == 0 then throwError "pure token proof reached its structural recursion limit"
+  unless ← parts.takeStep do
+    return ← parts.defer #[(tok₀.fvarId!, `simToken), (h, `simPureRun)] goal
+  solveTokOkStep (solvePureTokenStep parts (fuel - 1) tok₀) tok₀ none h goal
+
 /-- Wrapper around `solveTokOk` that strips `MData`, splits `casesOn`/`.rec` eliminators
 (e.g. `let (x, y) := a`), and unfolds mismatched `rhs` matchers before delegating to `solveTokOk`. -/
-private meta partial def solveLiftTok (fuel : Nat) (tok₀ : Expr) (h : FVarId) (goal : MVarId) :
+private meta partial def solveLiftTok (parts : ProofParts)
+    (fuel : Nat) (tok₀ : Expr) (h : FVarId) (goal : MVarId) :
     TermElabM Unit := goal.withContext do
   if fuel == 0 then
     throwError "solveLiftTok: out of fuel"
+  unless ← parts.takeStep do
+    return ← parts.defer #[(tok₀.fvarId!, `simToken), (h, `simLiftRun)] goal
   let hTy ← instantiateMVars (← h.getType)
   let gTy ← instantiateMVars (← goal.getType)
-  let some (_, lhs0, _) := hTy.eq? | return ← solveTokOk 120 tok₀ none h goal
-  let some (_, rhs0, _) := gTy.eq? | return ← solveTokOk 120 tok₀ none h goal
+  let some (_, lhs0, _) := hTy.eq? | return ← solvePureTokenStep parts 120 tok₀ h goal
+  let some (_, rhs0, _) := gTy.eq? | return ← solvePureTokenStep parts 120 tok₀ h goal
   let lhs ← dsimpClean (stripMDataHead lhs0)
   let rhs ← dsimpProdTok (stripMDataHead rhs0)
   -- Handle `UScalar` literal matcher (`match d with | 0#32#uscalar => ...`) by generalizing `d` across `h` & `goal` first!
@@ -365,9 +404,9 @@ private meta partial def solveLiftTok (fuel : Nat) (tok₀ : Expr) (h : FVarId) 
                     if let some (_, _, r) := t.eq? then
                       if r.isAppOf ``Result.ok then hf2 := some ld.fvarId
                   let some hf2' := hf2 | throwError "solveLiftTok: lost eq hyp after rhs UScalar split"
-                  solveLiftTok (fuel - 1) tok₀ hf2' s2
+                  solveLiftTok parts (fuel - 1) tok₀ hf2' s2
             else
-              solveLiftTok (fuel - 1) tok₀ hf sub
+              solveLiftTok parts (fuel - 1) tok₀ hf sub
         return
   -- Handle `dite`/`ite` on `lhs` when `rhs` is NOT `dite`/`ite` (without dependent `split`!)
   if lhs.isAppOfArity ``dite 5 && !(rhs.isAppOfArity ``dite 5 || rhs.isAppOfArity ``ite 5) then
@@ -384,7 +423,7 @@ private meta partial def solveLiftTok (fuel : Nat) (tok₀ : Expr) (h : FVarId) 
           if rem.isEmpty then pure true else do restoreState saved; pure false
         catch _ => do restoreState saved; pure false
       unless closed do
-        solveLiftTok (fuel - 1) tok₀ h' sub
+        solveLiftTok parts (fuel - 1) tok₀ h' sub
     return
   if lhs.isAppOfArity ``ite 5 && !(rhs.isAppOfArity ``dite 5 || rhs.isAppOfArity ``ite 5) then
     let [subT, subE] ← applyWithHyps goal ``tok_ok_ite_lhs #[mkFVar h]
@@ -400,7 +439,7 @@ private meta partial def solveLiftTok (fuel : Nat) (tok₀ : Expr) (h : FVarId) 
           if rem.isEmpty then pure true else do restoreState saved; pure false
         catch _ => do restoreState saved; pure false
       unless closed do
-        solveLiftTok (fuel - 1) tok₀ h' sub
+        solveLiftTok parts (fuel - 1) tok₀ h' sub
     return
   -- Split matcher / `casesOn` / `.rec` (e.g. `let (x, y) := a`, `Option.rec`, `Result.rec`)
   if let some d ← findElimScrutee? lhs then
@@ -422,23 +461,39 @@ private meta partial def solveLiftTok (fuel : Nat) (tok₀ : Expr) (h : FVarId) 
         let (hNew', sub) ← retypeReducedHyp sub hNew ht'
         let sub ← sub.withContext do sub.change gt' (checkDefEq := false)
         return (hNew', sub)
-      solveLiftTok (fuel - 1) tok₀ hNew' sub
+      solveLiftTok parts (fuel - 1) tok₀ hNew' sub
     return
   -- Unfold `rhs` matcher when `lhs` is `ite`/`dite`
   if (lhs.isAppOfArity ``ite 5 || lhs.isAppOfArity ``dite 5) then
     if let some rhs' ← unfoldMatcherApp? rhs then
       let goal ← goal.change (← mkEq rhs' (gTy.getArg! 2))
-      return ← solveLiftTok (fuel - 1) tok₀ h goal
+      return ← solveLiftTok parts (fuel - 1) tok₀ h goal
+  -- A split of the Twin body can leave the source matcher on a definitionally equal scrutinee.
+  if let some scrutinee ← findElimScrutee? rhs then
+    for decl in ← getLCtx do
+      let some (_, left, right) := decl.type.consumeMData.eq? | continue
+      let some head := right.getAppFn.constName? | continue
+      let some (.ctorInfo _) := (← getEnv).find? head | continue
+      if ← withReducible (isDefEq left scrutinee) then
+        let target ← mkEq rhs (gTy.getArg! 2)
+        let abstracted ← kabstract target scrutinee
+        let motive := mkLambda `scrutinee .default (← inferType scrutinee) abstracted
+        let equation ← mkCongrArg motive decl.toExpr
+        let goal ← goal.replaceTargetEq (abstracted.instantiate1 right) equation
+        return ← solveLiftTok parts (fuel - 1) tok₀ h goal
   -- Strip `MData` in `h` and `goal` before handing off to `solveTokOk`
   let (h', goal) ← retypeReducedHyp goal h (← mkEq lhs (hTy.getArg! 2))
   let goal ← goal.withContext do goal.change (← mkEq rhs (gTy.getArg! 2))
-  solveTokOk 120 tok₀ none h' goal
+  solvePureTokenStep parts 120 tok₀ h' goal
 
 /-- Wrapper around `solveTEUC` that strips `MData` and splits `casesOn`/`.rec` eliminators. -/
-private meta partial def solveLiftTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) (h : FVarId) (goal : MVarId) :
+private meta partial def solveLiftTEUC (parts : ProofParts) (fuel : Nat) (t₀ env₀ ctx₀ : Expr) (h : FVarId) (goal : MVarId) :
     TermElabM Unit := goal.withContext do
   if fuel == 0 then
     throwError "solveLiftTEUC: out of fuel"
+  unless ← parts.takeStep do
+    return ← parts.defer #[(t₀.fvarId!, `simTerms), (env₀.fvarId!, `simEnv),
+      (ctx₀.fvarId!, `simContext), (h, `simFrameRun)] goal
   let gTy ← instantiateMVars (← goal.getType)
   if let some prf ← proveTEUC gTy then
     goal.assign prf
@@ -453,28 +508,28 @@ private meta partial def solveLiftTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) 
     let g1 ← goal.assert `h (← inferType hNew) hNew
     let (h', g2) ← g1.intro1P
     let g3 ← try g2.clear h catch _ => pure g2
-    return ← solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ h' g3
+    return ← solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ h' g3
   if (lhs.isAppOf ``Eq.ndrec || lhs.isAppOf ``Eq.rec) && lhs.getAppArgs.size == 6 then
     let eqPrf ← mkAppM ``eq_ndrec_const_eq #[lhs.getArg! 3, lhs.getArg! 5]
     let hNew ← mkEqTrans (← mkEqSymm eqPrf) (mkFVar h)
     let g1 ← goal.assert `h (← inferType hNew) hNew
     let (h', g2) ← g1.intro1P
     let g3 ← try g2.clear h catch _ => pure g2
-    return ← solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ h' g3
+    return ← solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ h' g3
   -- Step through `dite` / `ite` inside `solveLiftTEUC` so `Eq.ndrec` inside branches is also stripped!
   if lhs.isAppOfArity ``dite 5 then
     let [subT, subE] ← applyWithH goal ``wf_dite h | throwError "solveLiftTEUC: wf_dite failed"
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (h', sub) ← sub.intro1P
-      solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ h' sub
+      solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ h' sub
     return
   if lhs.isAppOfArity ``ite 5 then
     let [subT, subE] ← applyWithH goal ``wf_ite h | throwError "solveLiftTEUC: wf_ite failed"
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (h', sub) ← sub.intro1P
-      solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ h' sub
+      solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ h' sub
     return
   -- Handle `UScalar` literal matcher in `solveLiftTEUC` via `split`!
   if let some ma ← matchMatcherApp? lhs (alsoCasesOn := false) then
@@ -493,7 +548,7 @@ private meta partial def solveLiftTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) 
               if let some (_, _, r) := t.eq? then
                 if r.isAppOf ``Result.ok then hFound := some ld.fvarId
             let some hf := hFound | throwError "solveLiftTEUC: lost eq hyp after UScalar split"
-            solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ hf sub
+            solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ hf sub
         return
   if let some d ← findElimScrutee? lhs then
     let (discrFVar, hUse, goal) ← goal.withContext do
@@ -511,14 +566,14 @@ private meta partial def solveLiftTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) 
         let ht' ← dsimpClean (← instantiateMVars (← hNew.getType))
         let (hNew', sub) ← retypeReducedHyp sub hNew ht'
         return (hNew', sub)
-      solveLiftTEUC (fuel - 1) t₀ env₀ ctx₀ hNew' sub
+      solveLiftTEUC parts (fuel - 1) t₀ env₀ ctx₀ hNew' sub
     return
   let (h', goal) ← retypeReducedHyp goal h (← mkEq lhs (hTy.getArg! 2))
   solveTEUC 120 t₀ env₀ ctx₀ none h' goal
 
 private abbrev SimContinuation := FVarId → FVarId → FVarId → MVarId → TermElabM Unit
 
-private meta def solveSimBind (recurse : SimContinuation) (ctx : SimCtx)
+private meta def solveSimBind (parts : ProofParts) (recurse : SimContinuation) (ctx : SimCtx)
     (hrun hleg hfalse : FVarId) (goal : MVarId) (m rhs : Expr) : TermElabM Unit := do
   let mArgs := m.getAppArgs
   let b := mArgs[mArgs.size - 2]!.consumeMData.headBeta
@@ -549,10 +604,10 @@ private meta def solveSimBind (recurse : SimContinuation) (ctx : SimCtx)
         if ← isDefEq (← ha.getType) (← subMTok.getType) then
           subMTok.assign (mkFVar ha)
         else
-          solveLiftTok 60 ctx.tok₀ ha subMTok
+          solveLiftTok parts 60 ctx.tok₀ ha subMTok
       else
-        solveLiftTok 60 ctx.tok₀ ha subMTok
-    solveLiftTEUC 60 ctx.t₀ ctx.env₀ ctx.ctx₀ ha subMWF
+        solveLiftTok parts 60 ctx.tok₀ ha subMTok
+    solveLiftTEUC parts 60 ctx.t₀ ctx.env₀ ctx.ctx₀ ha subMWF
     -- Solve `hk`
     let (aFV, subK) ← subK.intro1P
     let (_, subK) ← subK.intro1P
@@ -724,34 +779,6 @@ private meta def solveSimConditional (recurse : SimContinuation) (ctx : SimCtx)
     return true
   return false
 
-/-- Collect the unproved continuations of a structural proof segment. -/
-meta structure ProofParts where
-  steps : Option (IO.Ref Nat)
-  deferred : IO.Ref (Array (Expr × Expr))
-
-/-- Advance one structural solver step when the current segment still has work to do. -/
-meta def ProofParts.takeStep (parts : ProofParts) : BaseIO Bool := do
-  let some steps := parts.steps | return true
-  let count ← steps.get
-  if count == 0 then return false
-  steps.set (count - 1)
-  return true
-
-/-- Generalize a continuation over its local run and call hypotheses. Stable binder names allow
-resuming the proof with a fresh local context in a later declaration. -/
-meta def ProofParts.defer (parts : ProofParts) (names : Array (FVarId × Name))
-    (goal : MVarId) : MetaM Unit := goal.withContext do
-  let mut lctx ← getLCtx
-  for (id, binderName) in names do
-    lctx := lctx.setUserName id binderName
-  let ty ← withLCtx lctx (← getLocalInstances) do
-    instantiateMVars (← mkForallFVars lctx.getFVars (← goal.getType))
-  let args := lctx.foldl (init := #[]) fun args decl =>
-    if decl.isLet then args else args.push decl.toExpr
-  let premise := mkFVar (← mkFreshFVarId)
-  parts.deferred.modify (·.push (premise, ty))
-  goal.assign (mkAppN premise args)
-
 /-- Add one checked implication lemma, or finish the public theorem by discharging all
 remaining continuation premises. The premises precede the original theorem type. -/
 meta def assembleProofParts (theoremName : Name) (steps : Option Nat)
@@ -806,6 +833,7 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
     if fuel == 0 then
       throwError "solveMBodySim: out of fuel on\n  hrun: {← hrun.getType}\n  goal: {← goal.getType}"
     let fuel := fuel - 1
+    let liftParts := { parts with steps := if ctx.splitLifts then parts.steps else none }
     let hTy ← instantiateMVars (← hrun.getType)
     let gTy ← instantiateMVars (← goal.getType)
     let (m0, q, w, rest) ← parseEvalWithEq hTy
@@ -871,11 +899,11 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
           if ← isDefEq (← hm1.getType) (← subTok.getType) then
             subTok.assign (mkFVar hm1)
           else
-            solveLiftTok 60 ctx.tok₀ hm1 subTok
+            solveLiftTok liftParts 60 ctx.tok₀ hm1 subTok
         else
-          solveLiftTok 60 ctx.tok₀ hm1 subTok
+          solveLiftTok liftParts 60 ctx.tok₀ hm1 subTok
       let (hm2, subWF) ← subWF.intro1P
-      solveLiftTEUC 60 ctx.t₀ ctx.env₀ ctx.ctx₀ hm2 subWF
+      solveLiftTEUC liftParts 60 ctx.t₀ ctx.env₀ ctx.ctx₀ hm2 subWF
       return
 
     -- 4. `MBody.ofBody extBody`
@@ -948,7 +976,7 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
 
     if m.isAppOf ``MBody.bind &&
        (rhs.isAppOf ``Aeneas.Std.bind || rhs.isAppOf ``Bind.bind) then
-      return ← solveSimBind (solveMBodySim parts fuel ctx) ctx hrun hleg hfalse goal m rhs
+      return ← solveSimBind liftParts (solveMBodySim parts fuel ctx) ctx hrun hleg hfalse goal m rhs
 
     if ← solveSimConditional (solveMBodySim parts fuel ctx) ctx hrun hleg hfalse goal m rhs then
       return
@@ -1002,7 +1030,7 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
 
     throwError "solveMBodySim: stuck on\n  m fn: {m.getAppFn} ({m.getAppArgs.size})\n  rhs fn: {rhs.getAppFn} ({rhs.getAppArgs.size})\n  m:   {m}\n  rhs: {rhs}"
 
-private meta def startSimProof (parts : ProofParts) (owner : Name) : TermElabM (Expr × Expr) := do
+private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner : Name) : TermElabM (Expr × Expr) := do
   let memName := owner ++ `member
   let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
@@ -1124,19 +1152,27 @@ private meta def startSimProof (parts : ProofParts) (owner : Name) : TermElabM (
       else
         let some rhsBody ← unfoldDefinition? rhsSrc | throwError "derive_l014_step {owner}: cannot unfold {srcName}"
         replaceRhsInGoal gMain rhsBody
-    let ctx : SimCtx := { t₀, env₀, ctx₀, tok₀, hst, hpre, hcc }
+    let ctx : SimCtx := { splitLifts, t₀, env₀, ctx₀, tok₀, hst, hpre, hcc }
     solveMBodySim parts 400 ctx hrun1 hlegFV hfalseFV gMain
   return (thmTy, ← instantiateMVars mvar)
 
-private meta def resumeSimProof (parts : ProofParts) (ty : Expr) : TermElabM Expr := do
+private meta def resumeSimProof (splitLifts : Bool) (parts : ProofParts) (ty : Expr) : TermElabM Expr := do
   let proof ← mkFreshExprMVar ty
   let (_, goal) ← proof.mvarId!.introNP ty.getForallArity
   goal.withContext do
     let arg (binderName : Name) : TermElabM Expr := return (← getLocalDeclFromUserName binderName).toExpr
+    let lctx ← getLCtx
+    if let some run := lctx.findFromUserName? `simFrameRun then
+      return ← solveLiftTEUC parts 60 (← arg `simTerms) (← arg `simEnv) (← arg `simContext) run.fvarId goal
+    if let some run := lctx.findFromUserName? `simPureRun then
+      return ← solvePureTokenStep parts 120 (← arg `simToken) run.fvarId goal
+    if let some run := lctx.findFromUserName? `simLiftRun then
+      return ← solveLiftTok parts 60 (← arg `simToken) run.fvarId goal
     let hcc ← arg `simCalls
     let hpre ← forallTelescope (← inferType hcc) fun args _ =>
       mkLambdaFVars args (mkProj ``And 0 (mkAppN hcc args))
     let ctx : SimCtx := {
+      splitLifts
       t₀ := ← arg `simTerms
       env₀ := ← arg `simEnv
       ctx₀ := ← arg `simContext
@@ -1147,19 +1183,20 @@ private meta def resumeSimProof (parts : ProofParts) (ty : Expr) : TermElabM Exp
       (← arg `simPolls).fvarId! goal
   instantiateMVars proof
 
-private meta def deriveL014Step (owner : Name) (steps : Option Nat) : TermElabM Unit := do
+private meta def deriveL014Step (owner : Name) (steps : Option Nat) (splitLifts : Bool) : TermElabM Unit := do
   let theoremName := `Layered.Stateful.EvalPollSim.L014.Step ++ l014MemberKey owner
-  assembleProofParts theoremName steps (startSimProof · owner) resumeSimProof
+  assembleProofParts theoremName steps (startSimProof splitLifts · owner) (resumeSimProof splitLifts)
 
 /-- Derive the false-poll induction step for the selected evaluator member. -/
 elab "derive_l014_step " key:ident : command => liftTermElabM do
-  deriveL014Step (← l014MemberOwner key) none
+  deriveL014Step (← l014MemberOwner key) none false
 
-/-- Factor the false-poll induction step through its remaining run continuations. -/
-elab "split_l014_step " key:ident steps:num : command => liftTermElabM do
+/-- Factor a false-poll step through its remaining run continuations. With `including_lifts`,
+count the token and frame proof steps inside each lifted computation as well. -/
+elab "split_l014_step " key:ident steps:num lifts:(" including_lifts")? : command => liftTermElabM do
   let count := steps.getNat
   if count == 0 then throwErrorAt steps "a proof segment needs at least one solver step"
-  deriveL014Step (← l014MemberOwner key) (some count)
+  deriveL014Step (← l014MemberOwner key) (some count) lifts.isSome
 
 /-! ### 3. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
 

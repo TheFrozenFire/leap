@@ -410,7 +410,6 @@ private theorem storageNodeWithHints_source (s : scope_backend.Storage) (node : 
   cases node <;> rfl
 
 -- Replay the shared write path for every constructor except `Free`.
-set_option pp.maxSteps 800 in
 private theorem storage_node_flat_src_aux
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
