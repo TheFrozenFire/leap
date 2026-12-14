@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Transfer.AgreePost
 public import LeapRefinement.Transfer.Twin.ParseViewNames
 public import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
 public import LeapRefinement.Host.Twin.Bodies.L000_11
@@ -27,153 +28,11 @@ open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Generated
 
 namespace Leap.Host.Transfer
 
-/-! ### 1. `AgreePost`: reply agreement paired with a pure postcondition -/
+/-! ### 1. `parse.artifact.io.bootstrap.decode_bootstrap_registry_src` -/
 
-private def AgreePost {α : Type} (own : Option InputId)
-    (core : Core pureSignature α) (P : α → Prop) : Prop :=
-  ∀ q r rest, core q = ok (r, rest) → AllReplies (LegalReply pureClosures own) q →
-    P r ∧ ∃ used, q = used ++ rest ∧ Matches pureSourceCall used
-
-private theorem AgreePost.agree {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} {P : α → Prop}
-    (h : AgreePost own core P) : PureReplyAgreement own core :=
-  fun q r rest run hq => (h q r rest run hq).2
-
-private theorem AgreePost.of_agree {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} (h : PureReplyAgreement own core) :
-    AgreePost own core (fun _ => True) :=
-  fun q r rest run hq => ⟨trivial, h q r rest run hq⟩
-
-private theorem AgreePost.lift {α : Type} {own : Option InputId}
-    {value : Result α} {P : α → Prop}
-    (hp : ∀ a, value = ok a → P a) :
-    AgreePost own ((Body.lift (σ := pureSignature) value).eval (Body.lift value).entry) P := by
-  intro q r rest run _
-  obtain ⟨hv, hq⟩ := body_lift_ok run
-  exact ⟨hp r hv, [], hq.symm, by simp [Matches]⟩
-
-private theorem AgreePost.bind {α β : Type} {own : Option InputId}
-    {first : Body pureSignature α} {next : α → Body pureSignature β}
-    {P : α → Prop} {Q : β → Prop}
-    (h1 : AgreePost own (first.eval first.entry) P)
-    (h2 : ∀ a, P a → AgreePost own ((next a).eval (next a).entry) Q) :
-    AgreePost own ((first.bind next).eval (first.bind next).entry) Q := by
-  intro q r rest run hq
-  obtain ⟨a, mid, front, back⟩ := body_bind_ok run
-  obtain ⟨pa, left, hleft, agreeLeft⟩ := h1 q a mid front hq
-  have hmid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hleft ▸ hq)
-  obtain ⟨qr, right, hright, agreeRight⟩ := h2 a pa mid r rest back hmid
-  refine ⟨qr, left ++ right, by rw [hleft, hright, List.append_assoc], fun ev mem => ?_⟩
-  rcases List.mem_append.mp mem with mem | mem
-  · exact agreeLeft ev mem
-  · exact agreeRight ev mem
-
-private theorem AgreePost.dite {α : Type} {own : Option InputId}
-    {p : Prop} [decision : Decidable p] {t : p → Body pureSignature α} {e : ¬ p → Body pureSignature α}
-    {P : α → Prop}
-    (ht : ∀ hp, AgreePost own ((t hp).eval (t hp).entry) P)
-    (he : ∀ hnp, AgreePost own ((e hnp).eval (e hnp).entry) P) :
-    AgreePost own ((_root_.dite p t e).eval (_root_.dite p t e).entry) P := by
-  cases decision with
-  | isTrue hp => exact ht hp
-  | isFalse hnp => exact he hnp
-
-private theorem AgreePost.mlift {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type} {v : Result α} {P : α → Prop}
-    (hp : ∀ a, v = ok a → P a) :
-    AgreePost own ((MBody.lift v).evalWith calls (MBody.lift v).entry) P := by
-  intro q r rest run _
-  obtain ⟨hv, hq⟩ := MBody.evalWith_lift_ok run
-  exact ⟨hp r hv, [], hq.symm, by simp [Matches]⟩
-
-private theorem AgreePost.mbind {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α β : Type}
-    {first : MBody pureSignature I In Out α} {next : α → MBody pureSignature I In Out β}
-    {P : α → Prop} {Q : β → Prop}
-    (h1 : AgreePost own (first.evalWith calls first.entry) P)
-    (h2 : ∀ a, P a → AgreePost own ((next a).evalWith calls (next a).entry) Q) :
-    AgreePost own ((first.bind next).evalWith calls (first.bind next).entry) Q := by
-  intro q r rest run hq
-  obtain ⟨a, mid, front, back⟩ := MBody.evalWith_bind_ok run
-  obtain ⟨pa, left, hleft, agreeLeft⟩ := h1 q a mid front hq
-  have hmid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hleft ▸ hq)
-  obtain ⟨qr, right, hright, agreeRight⟩ := h2 a pa mid r rest back hmid
-  refine ⟨qr, left ++ right, by rw [hleft, hright, List.append_assoc], fun ev mem => ?_⟩
-  rcases List.mem_append.mp mem with mem | mem
-  · exact agreeLeft ev mem
-  · exact agreeRight ev mem
-
-private theorem AgreePost.mdite {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type}
-    {p : Prop} [decision : Decidable p]
-    {t : p → MBody pureSignature I In Out α} {e : ¬ p → MBody pureSignature I In Out α}
-    {P : α → Prop}
-    (ht : ∀ hp, AgreePost own ((t hp).evalWith calls (t hp).entry) P)
-    (he : ∀ hnp, AgreePost own ((e hnp).evalWith calls (e hnp).entry) P) :
-    AgreePost own ((_root_.dite p t e).evalWith calls (_root_.dite p t e).entry) P := by
-  cases decision with
-  | isTrue hp => exact ht hp
-  | isFalse hnp => exact he hnp
-
-private theorem AgreePost.mofBody {I : Type} {In Out : I → Type} {own : Option InputId}
-    {calls : ∀ i, In i → Core pureSignature (Out i)} {α : Type}
-    {body : Body pureSignature α} {P : α → Prop}
-    (h : AgreePost own (body.eval body.entry) P) :
-    AgreePost own ((MBody.ofBody body).evalWith calls (MBody.ofBody body).entry) P := by
-  intro q r rest run hq
-  exact h q r rest (MBody.evalWith_ofBody_ok run) hq
-
-private def MemberAgreePost {I : Type} {In Out : I → Type} (own : Option InputId)
-    (Inv : ∀ i, In i → Prop) (Post : ∀ i, In i → Out i → Prop) (i : I) (st : In i)
-    (q : Cursor pureSignature) (r : Out i) (rest : Cursor pureSignature) : Prop :=
-  Inv i st → AllReplies (LegalReply pureClosures own) q →
-    Post i st r ∧ ∃ used, q = used ++ rest ∧ Matches pureSourceCall used
-
-private theorem AgreePost.mcall {I : Type} {In Out : I → Type} {own : Option InputId}
-    {Inv : ∀ i, In i → Prop} {Post : ∀ i, In i → Out i → Prop}
-    {calls : ∀ i, In i → Core pureSignature (Out i)}
-    {i : I} {st : In i}
-    (oracle : CoreSpec (MemberAgreePost own Inv Post i st) (calls i st))
-    (hinv : Inv i st) :
-    AgreePost own ((MBody.call i st).evalWith calls (MBody.call i st).entry) (Post i st) := by
-  intro q r rest run hq
-  exact oracle q r rest (MBody.evalWith_call_ok run) hinv hq
-
-private theorem AgreePost.mutual {I : Type} {In Out : I → Type} {own : Option InputId}
-    {bodies : ∀ i, In i → MBody pureSignature I In Out (Out i)}
-    {entry : I} {initial : In entry}
-    (Inv : ∀ i, In i → Prop) (Post : ∀ i, In i → Out i → Prop)
-    (members : ∀ i st, ∀ calls,
-      (∀ j st', CoreSpec (MemberAgreePost own Inv Post j st') (calls j st')) →
-      Inv i st → AgreePost own ((bodies i st).evalWith calls (bodies i st).entry) (Post i st))
-    (hstart : Inv entry initial) :
-    AgreePost own ((Body.mutual bodies entry initial).eval (Body.mutual bodies entry initial).entry)
-      (Post entry initial) := by
-  intro q r rest run hq
-  exact Body.mutual_spec bodies (fun i st calls oracle q' r' rest' run' hinv hq' =>
-    members i st calls oracle hinv q' r' rest' run' hq') entry initial q r rest run hstart hq
-
-private theorem AgreePost.mutualUnit {In Out : Type} {own : Option InputId}
-    {bodies : ∀ _ : Unit, (fun _ => In) () → MBody pureSignature Unit (fun _ => In) (fun _ => Out) Out}
-    {initial : In} {Q : Out → Prop}
-    (Inv : In → Prop)
-    (members : ∀ st calls,
-      (∀ st', CoreSpec (MemberAgreePost own (fun _ => Inv) (fun _ _ => Q) () st') (calls () st')) →
-      Inv st → AgreePost own ((bodies () st).evalWith calls (bodies () st).entry) Q)
-    (hstart : Inv initial) :
-    AgreePost own ((Body.mutual bodies () initial).eval (Body.mutual bodies () initial).entry) Q :=
-  AgreePost.mutual (fun _ => Inv) (fun _ _ => Q) (fun idx st calls oracle hinv => by
-    cases idx; exact members st calls (fun st' => oracle () st') hinv) hstart
-
-private theorem AgreePost.mono {α : Type} {own : Option InputId}
-    {core : Core pureSignature α} {P Q : α → Prop}
-    (h : AgreePost own core P) (himp : ∀ a, P a → Q a) : AgreePost own core Q :=
-  fun q r rest run hq => let ⟨hp, ha⟩ := h q r rest run hq; ⟨himp r hp, ha⟩
-
-/-! ### 2. `parse.artifact.io.bootstrap.decode_bootstrap_registry_src` -/
-
-/-- All maps and bases of `ModuleViews` are unpacked local tables (`flat = none`), as holds on a fresh
-loaded input throughout `decode_bootstrap_registry`. -/
+/-- The eleven `ModuleViews` tables read or mutated by bootstrap registry transfer are unpacked
+local tables (`flat = none`), as holds on a fresh loaded input throughout
+`decode_bootstrap_registry`. -/
 def ViewsAllUnpacked (v : parse.views.ModuleViews) : Prop :=
   v.modules.flat = none ∧ v.ordinals_by_name.flat = none ∧ v.names.flat = none ∧
   v.closures.flat = none ∧ v.native_modules.flat = none ∧ v.native_indices.flat = none ∧
@@ -456,7 +315,7 @@ private theorem refresh_context_unpacked_post {own : Option InputId} {self : par
     | none => exact AgreePost.mlift fun _ _ => trivial
     | some _ =>
       refine AgreePost.mbind
-        (AgreePost.mofBody (AgreePost.of_agree (spelling_unpacked_agree hdecls hnameMap hv.2.2.2.2.2.2.2.2.2.1 hv.2.2.2.1)))
+        (AgreePost.membed (AgreePost.of_agree (spelling_unpacked_agree hdecls hnameMap hv.2.2.2.2.2.2.2.2.2.1 hv.2.2.2.1)))
         fun _ _ => AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => AgreePost.mcall (oracle () _) rfl
   refine AgreePost.bind (AgreePost.of_agree hLoop) fun _ _ => ?_
   exact AgreePost.lift fun out hout => by
@@ -522,7 +381,7 @@ private theorem bootstrap_layout_matches_unpacked_agree {own : Option InputId} {
         rw [Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut.eq_body]
         exact AgreePost.bind (AgreePost.of_agree (mapContains_i3697110665_L000_6_unpacked hv.2.2.2.2.1))
           fun _ _ => AgreePost.lift fun r hr => by cases Result.ok_injective hr; rfl
-      refine AgreePost.mbind (AgreePost.mofBody hcl) fun a1 ha1 => ?_
+      refine AgreePost.mbind (AgreePost.membed hcl) fun a1 ha1 => ?_
       refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle () _) ha1)
         (fun _ => AgreePost.mlift fun _ _ => trivial)
   have hAll2 : ∀ iter, PureReplyAgreement own
@@ -546,7 +405,7 @@ private theorem bootstrap_layout_matches_unpacked_agree {own : Option InputId} {
           fun _ _ => AgreePost.lift fun r hr => by
             obtain ⟨_, _, hr⟩ := bind_eq_ok hr
             cases Result.ok_injective hr; rfl
-      refine AgreePost.mbind (AgreePost.mofBody hcl) fun a1 ha1 => ?_
+      refine AgreePost.mbind (AgreePost.membed hcl) fun a1 ha1 => ?_
       refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle () _) ha1)
         (fun _ => AgreePost.mlift fun _ _ => trivial)
   have hWritable : PureReplyAgreement own
@@ -650,7 +509,7 @@ private theorem add_module_unpacked_post {own : Option InputId} {v : parse.views
       refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun out h => by
           cases Result.ok_injective h; exact hmvEq ▸ hmv)
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-      refine AgreePost.mbind (AgreePost.mofBody (AgreePost.of_agree (mapGet_i2580547887_L000_7_unpacked (hmvEq ▸ hmv.1))))
+      refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree (mapGet_i2580547887_L000_7_unpacked (hmvEq ▸ hmv.1))))
         fun o _ => ?_
       cases o with
       | none =>
@@ -661,7 +520,7 @@ private theorem add_module_unpacked_post {own : Option InputId} {v : parse.views
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-        refine AgreePost.mbind (AgreePost.mofBody (AgreePost.of_agree (baseIndex_vecU64_L000_7_unpacked (hmvEq ▸ hmv.2.2.2.1))))
+        refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree (baseIndex_vecU64_L000_7_unpacked (hmvEq ▸ hmv.2.2.2.1))))
           fun _ _ => ?_
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
         refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -861,7 +720,7 @@ private theorem read_module_unpacked_post {own : Option InputId} {input : parse.
                   (fun _ => AgreePost.mlift fun out h => by cases Result.ok_injective h; trivial)
                   fun _ => ?_
                 iterate 12 refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-                refine AgreePost.mbind (AgreePost.mofBody (restore_bootstrap_copy_unpacked_post hvSt))
+                refine AgreePost.mbind (AgreePost.membed (restore_bootstrap_copy_unpacked_post hvSt))
                   fun inp1 ⟨hv1, henv1, ht1⟩ => ?_
                 exact AgreePost.mlift fun out h => by
                   obtain ⟨⟨r3, reader3⟩, _, h⟩ := bind_eq_ok h
@@ -908,7 +767,7 @@ private theorem read_module_unpacked_post {own : Option InputId} {input : parse.
               cases Result.ok_injective h; exact hst
         | none =>
           refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-          refine AgreePost.mbind (AgreePost.mofBody (restore_bootstrap_module_unpacked_post (hst ▸ hv)))
+          refine AgreePost.mbind (AgreePost.membed (restore_bootstrap_module_unpacked_post (hst ▸ hv)))
             fun aMod ⟨hv1, henv1, ht1⟩ => ?_
           have henv1' : aMod.2.env = input.env := henv1.trans (by rw [hst])
           have ht1' : aMod.2.t = input.t := ht1.trans (by rw [hst])
@@ -957,7 +816,7 @@ private theorem read_module_unpacked_post {own : Option InputId} {input : parse.
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-                    refine AgreePost.mbind (AgreePost.mofBody (hLoop2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hv1))
+                    refine AgreePost.mbind (AgreePost.membed (hLoop2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hv1))
                       fun s hs => ?_
                     exact AgreePost.mlift fun out h => by
                       cases s with
@@ -1016,9 +875,9 @@ theorem parse.artifact.io.bootstrap.decode_bootstrap_registry_src {input : parse
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
       refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-      refine AgreePost.mbind (AgreePost.mofBody (finish_bootstrap_declarations_post
+      refine AgreePost.mbind (AgreePost.membed (finish_bootstrap_declarations_post
         (henvSt ▸ hdecls) (henvSt ▸ hnameMap) hvSt)) fun inpFin ⟨hvFin, _, _⟩ => ?_
-      refine AgreePost.mbind (AgreePost.mofBody (AgreePost.of_agree (bootstrap_layout_matches_unpacked_agree hvFin)))
+      refine AgreePost.mbind (AgreePost.membed (AgreePost.of_agree (bootstrap_layout_matches_unpacked_agree hvFin)))
         fun _ _ => ?_
       exact AgreePost.mlift fun _ _ => trivial
     | some _ =>
@@ -1076,13 +935,13 @@ theorem parse.artifact.io.bootstrap.decode_bootstrap_registry_src {input : parse
                 | inr _ => exact AgreePost.mlift fun out h => by cases Result.ok_injective h; trivial
                 | inl _ =>
                   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-                  refine AgreePost.mbind (AgreePost.mofBody (read_module_unpacked_post hvSt))
+                  refine AgreePost.mbind (AgreePost.membed (read_module_unpacked_post hvSt))
                     fun aRM ⟨hvRM, henvRM, htRM⟩ => ?_
                   cases aRM.1 with
                   | Err _ => exact AgreePost.mlift fun out h => by cases Result.ok_injective h; trivial
                   | Ok _ =>
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-                    refine AgreePost.mbind (AgreePost.mofBody (mapInsert_i4233408301_L006_3_unpacked hvRM.2.2.2.2.2.2.1))
+                    refine AgreePost.mbind (AgreePost.membed (mapInsert_i4233408301_L006_3_unpacked hvRM.2.2.2.2.2.2.1))
                       fun mArt hmArt => ?_
                     exact AgreePost.mlift fun out h => by
                       cases Result.ok_injective h
@@ -1185,7 +1044,7 @@ theorem parse.artifact.io.bootstrap.decode_bootstrap_registry_src {input : parse
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
                     refine AgreePost.mbind
-                      (AgreePost.mofBody (AgreePost.of_agree
+                      (AgreePost.membed (AgreePost.of_agree
                         (hLoop2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
                           (hst ▸ hv) (by rw [hst]) (by rw [hst]))))
                       fun _ _ => AgreePost.mlift fun _ _ => trivial

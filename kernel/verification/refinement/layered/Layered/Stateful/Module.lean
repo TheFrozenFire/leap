@@ -46071,27 +46071,6 @@ private theorem thawedBase_of_read {k : Leap.Host.Generated.PageRecordKind}
   | pagesNew hlegal =>
     exact ⟨⟨pg, hlegal.1, hlegal.2.1, hlegal.2.2, rfl⟩, fun r hr => hq r (List.mem_cons_of_mem _ hr)⟩
 
-private theorem terms_new_twin_src {own : Option InputId}
-    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature} {out : term.Terms}
-    (hq : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.term.Terms.new).eval
-      (Leap.Host.Twin.Body.Kernel.term.Terms.new).entry q = .ok (out, rest)) :
-    term.Terms.new = .ok out ∧
-      Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) rest := by
-  rw [Leap.Host.Twin.Body.Kernel.term.Terms.new.eq_body,
-    Leap.Host.Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.eq_body] at hrun
-  obtain ⟨sc, hsc, hrun1⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
-  obtain ⟨u, mid, huRun, hrun2⟩ := Leap.Host.PureRun.body_bind_ok hrun1
-  have hu := Leap.Host.Transfer.term.Universes.Insts.CoreDefaultDefault.default_src hq huRun
-  obtain ⟨pref, hpref⟩ := Leap.Host.PureRun.body_prefix _ _ huRun
-  have hmid : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) mid :=
-    Leap.Host.PureRun.allReplies_suffix (hpref ▸ hq)
-  obtain ⟨hfinal, rfl⟩ := Leap.Host.PureRun.body_lift_ok hrun2
-  refine ⟨?_, hmid⟩
-  unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default
-  rw [hsc, Std.bind_ok, hu, Std.bind_ok]
-  exact hfinal
-
 private theorem loadedMapUndo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {b : storage.Base (K × V)} {layout : storage.Lookup}
     {map : storage.Map K V} (call : storage.Map.from_lookup H E S b layout = .ok map) : map.undo = none := by
@@ -46259,16 +46238,15 @@ private theorem fromImageCalls {img : alloc.sync.Arc flat.Image} {s : parse.Inpu
   obtain ⟨levelTable, levelMapRead, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
   -- Terms.new + FREE_NAMES + FREE_BOUNDS + from_image_parts
   obtain ⟨terms, q9, htRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
-  obtain ⟨ht, hq9⟩ := terms_new_twin_src hq8 htRun
+  have ht := Leap.Host.Transfer.terms_new_src hq8 htRun
+  have hq9 := freeze_cursor_after hq8 htRun
   obtain ⟨ifn, hifn, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hifn
   obtain ⟨freeNames, hfn, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
   obtain ⟨ifb, hifb, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call; obtain rfl := derefOk hifb
   obtain ⟨freeBounds, hfb, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
   obtain ⟨r, q10, hrRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
   have hr := from_image_parts_twin_src hq9 hrRun
-  obtain ⟨pref10, hpref10⟩ := Leap.Host.PureRun.body_prefix _ _ hrRun
-  have hq10 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q10 :=
-    Leap.Host.PureRun.allReplies_suffix (hpref10 ▸ hq9)
+  have hq10 := freeze_cursor_after hq9 hrRun
   cases r with
   | Err err =>
     cases Result.ok_injective (Leap.Host.PureRun.body_lift_ok call).1
@@ -46323,9 +46301,7 @@ private theorem fromImageCalls {img : alloc.sync.Arc flat.Image} {s : parse.Inpu
     -- parse.Input.new + Environment.from_loaded + refresh_context
     obtain ⟨init, q16, hiRun, call⟩ := Leap.Host.PureRun.body_bind_ok call
     have hi := Leap.Host.Transfer.input_new_src hq15 hiRun
-    obtain ⟨pref16, hpref16⟩ := Leap.Host.PureRun.body_prefix _ _ hiRun
-    have hq16 : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q16 :=
-      Leap.Host.PureRun.allReplies_suffix (hpref16 ▸ hq15)
+    have hq16 := freeze_cursor_after hq15 hiRun
     obtain ⟨ev, he, call⟩ := Leap.Host.PureRun.body_bind_lift_ok call
     obtain ⟨i14, hi14, call'⟩ := Leap.Host.PureRun.body_bind_lift_ok call
     obtain rfl := derefOk hi14
@@ -46347,7 +46323,7 @@ private theorem fromImageCalls {img : alloc.sync.Arc flat.Image} {s : parse.Inpu
 
 /-- Successful flat loading retains the producer's declaration and arena relations.
 The bootstrap registry is restored on top of these physical tables. -/
-private structure FromImageRep (img : flat.Image) (threads : NonZeroUsize) (s₀ s : parse.Input)
+structure FromImageRep (img : flat.Image) (threads : NonZeroUsize) (s₀ s : parse.Input)
     (rows : U32 → Option env.Decl) : Prop where
   packed : RepPacked s rows
   terms : TermsCellsEq s.t s₀.t
@@ -46369,7 +46345,10 @@ private structure FromImageRep (img : flat.Image) (threads : NonZeroUsize) (s₀
     s = { init with t := s.t, env := s.env, count := s.count, context := ctx, generations := gen } ∧
     s.root = false ∧ EnvJournaled s.env (List.nil : List env.Environment) ∧ s.env.written = none
 
-private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
+/-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
+certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
+into a fresh `parse.Input` satisfying `FromImageRep img threads s₀ s' g₀.rows`. -/
+theorem from_image_sim (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
     (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
@@ -46459,15 +46438,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨evNames, evKeys, evDisplay, evIntern, evDecls, compact, _, unwritten, undo, declLeases, nameLeases⟩ :=
     loadedEnvReadFields hev
   obtain ⟨levelEq, levelLease⟩ := loadedLevelMapFields hlm
-  have hdefViews : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views := by
-    have made := hi
-    unfold parse.Input.new at made
-    iterate 16 obtain ⟨_, _, made⟩ := bind_eq_ok made
-    obtain ⟨views, hv, made⟩ := bind_eq_ok made
-    obtain ⟨_, _, made⟩ := bind_eq_ok made
-    cases Result.ok_injective made
-    exact hv
-  obtain ⟨hUnpInit, hCurInit⟩ := viewsAllUnpacked_of_default hdefViews
+  obtain ⟨hUnpInit, hCurInit⟩ := viewsAllUnpacked_of_default (NewRootSimProof.M6DSBatch14.inputDefaultViews hi)
   have refresh : parse.views.Input.refresh_context
       { init with t := { terms with scope := sc, u := { levels := levels, map := lm } }
                   env := ev, count := img.count } false = .ok s' :=
@@ -46648,27 +46619,6 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨fa, onlyFlat⟩ := mapShape
   rw [eShape, evDecls, onlyFlat]
   exact flatOnly_decl_keys (onlyFlat ▸ declMapOK) (onlyFlat ▸ declSound)
-
-/-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
-certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
-into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
-`s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
-theorem from_image_sim (w64 : System.Platform.numBits = 64)
-    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
-    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
-    {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
-    {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
-    {threads : NonZeroUsize} {own : Option InputId}
-    {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
-    (hrep₀ : RepM s₀ k₀ g₀ ctr₀)
-    (henc : ImageEncodesInput img s₀ bootstrap)
-    (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
-    (hcall : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).eval
-      (Leap.Host.Twin.Body.Kernel.snapshot.thaw.from_image img threads).entry q = .ok (.Ok s', rest)) :
-    RepPacked s' g₀.rows ∧ TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
-      s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
-  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ henc hlegal hcall
-  exact ⟨loaded.packed, loaded.terms, loaded.names, loaded.failed, loaded.transaction, loaded.jobs⟩
 
 end
 
@@ -50729,16 +50679,6 @@ private theorem BootstrapRegistryReplay.inactive {old input out : parse.Input} {
 
 /-! ### Fresh registry and writer header agreement -/
 
-private theorem bootstrapDefaultViews {threads : NonZeroUsize} {init : parse.Input}
-    (made : parse.Input.new threads = .ok init) :
-    parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views := by
-  unfold parse.Input.new at made
-  iterate 16 obtain ⟨_, _, made⟩ := bind_eq_ok made
-  obtain ⟨views, hv, made⟩ := bind_eq_ok made
-  obtain ⟨_, _, made⟩ := bind_eq_ok made
-  cases Result.ok_injective made
-  exact hv
-
 private theorem bootstrapStrMapEmpty {K V : Type} [DecidableEq K]
     (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
     (BH : core.hash.Hash Str) (BE : core.cmp.Eq Str) (BS : storage.StableHash Str)
@@ -52419,7 +52359,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · cases herr
   cases core.result.Result.Ok.inj himgEq
   have encoded := snapshot_encode_sim hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc hbytesImg hfpImg hdirImg hloadedImg
-  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ encoded hq1 fromImage
+  have loaded := from_image_sim w64 hsize hsizeUsize hrep₀ encoded hq1 fromImage
   obtain ⟨init, ctxSeed, genSeed, made, inputShape, plainSeed, journal, written⟩ := loaded.seed
   have inputViews : input.views = init.views := by rw [inputShape]
   have hctxSeed : input.context = ctxSeed := by rw [inputShape]
@@ -52431,7 +52371,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     rw [hctxSeed, hgenSeed, inputViews, hfpSeed, hrtSeed]
     exact inputShape
   have hvUnpacked : Leap.Host.Transfer.ViewsAllUnpacked input.views :=
-    (viewsAllUnpacked_of_default (inputViews.symm ▸ bootstrapDefaultViews made)).1
+    (viewsAllUnpacked_of_default (inputViews.symm ▸ NewRootSimProof.M6DSBatch14.inputDefaultViews made)).1
   have registryCall : parse.artifact.io.bootstrap.decode_bootstrap_registry input img rawSecsL rawTcL =
       .ok (.Ok (), plain) :=
     Leap.Host.Transfer.parse.artifact.io.bootstrap.decode_bootstrap_registry_src
@@ -52442,7 +52382,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ownerLength⟩ :=
     bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc encoded registryCall
   have start := bootstrapSeedRegistry (image := img) (seen := seenInit) (k := k₀)
-    (inputViews.symm ▸ bootstrapDefaultViews made)
+    (inputViews.symm ▸ NewRootSimProof.M6DSBatch14.inputDefaultViews made)
   subst rawSecsL
   have source := repM_bootstrap_views hrep₀ hinv₀ hq₀ hregEnc
   obtain ⟨keyNodup, keyCount, allOwned, coverage⟩ := bootstrapSectionKeys hrep₀ hinv₀ hregEnc

@@ -1904,15 +1904,6 @@ theorem into_io_eof : Kernel.flat.Rejection.into_io .Eof = ok alloc.io.read.read
     core.result.Result.unwrap_err, core.slice.index.Slice.index]
   simp
 
-/-- An observation of a backing reads the backing's bytes. -/
-theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
-    (hobs : Kernel.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
-  unfold Kernel.flat.observe at hobs
-  obtain ⟨a, ha, hobs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hobs
-  obtain ⟨_, -, hobs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hobs
-  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hobs)
-  exact ha
-
 /-- The sections `from_mapped` collects run through the backing's range between each pair of
 bounds. -/
 theorem runs_sections (mapped : _root_.flat.mapped.Mapped) :
