@@ -10,8 +10,8 @@ of another policy (its pass did not elaborate the command synchronously) is not 
 The synchronous pass has a row of stock's policy for every command the shard's profiled build (build/heartbeats.tsv) has
 in a module stock's side has: a command it lacks one for (the pass failed, found the module up to date, its output was
 cut short, or it elaborated the command under another policy) is listed per module, and so is a shard without
-synchronous rows or one that joins no row although stock's side has rows; each makes the report incomplete (`complete`
-false), so that its ratio is not compared with others.
+synchronous rows, one whose stock rows are not made yet, or one that joins no row although stock's side has rows; each
+makes the report incomplete (`complete` false), so that its ratio is not compared with others.
 
 Writes OUT/heartbeats/NAME.tsv per project, the joined rows (module, k, leap's line, stock's line, leap's and stock's
 heartbeats and ends), OUT/heartbeats/report.md, OUT/heartbeats/summary.json (per project: commands joined, leap's
@@ -93,6 +93,7 @@ def main():
         stock_file = STOCK / name / k / 'rows.tsv'
         if not stock_file.is_file():
             pending.append(f'{name} {ws} {targets} {k}')
+            summary['complete'] = False
             report += [f'Stock rows for key {k} are being made; the next nightly reports this project.', '']
             continue
         leap, stock = leap_rows(leap_file), stock_rows(stock_file)
