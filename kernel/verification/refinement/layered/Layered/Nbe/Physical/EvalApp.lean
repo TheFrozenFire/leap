@@ -80,20 +80,6 @@ private theorem evalOrigin_eq_of_envOrigin {W Δ H1 H2 env1 a}
     evalOrigin W Δ H1 env1 a = evalOrigin W Δ H2 env1 a := by
   unfold evalOrigin; rw [heq]
 
-private theorem do_bind_ok {α β : Type} {a : α} {x : Result α} {f : α → Result β}
-    (hx : x = ok a) : Std.bind x f = f a := by
-  rw [hx, bind_ok]
-
-private theorem do_bind_pair_ok {α β γ : Type} {a : α} {b : β} {x : Result (α × β)}
-    {f : α → β → Result γ} (hx : x = ok (a, b)) :
-    (do let (u, v) ← x; f u v) = f a b := by
-  rw [hx, bind_ok]
-  rfl
-
-private theorem bind_eq_of_eq_ok {α β : Type} {x : Result α} {a : α} {f : α → Result β}
-    (hx : x = ok a) : (do let u ← x; f u) = f a := by
-  rw [hx, bind_ok]
-
 private theorem smallvec_with_capacity_val {A α : Type} {inst : smallvec.Array A α}
     {n : Usize} {sv : smallvec.SmallVec A α}
     (h : smallvec.SmallVec.with_capacity inst n = ok sv) : sv.data.val = [] := by
@@ -224,23 +210,6 @@ private theorem peelApps_hasFree_arg {W : World} {e head : U32} {args : List U32
     rcases List.mem_cons.mp hm with rfl | hm'
     · exact .appR hnd hf
     · exact .appL hnd (ih a hm' hf)
-
-private theorem evalOrigin_refines_o_of_hasFree {W : World} {Δ : Ctx} {H : Handles}
-    {env1 : nbe.EnvId} {a : U32} {o : LocalOrigin}
-    (huEnv : UsableBy o (H.env env1))
-    (hfree : HasFree W a → o = .dependent Δ.context) :
-    (evalOrigin W Δ H env1 a).Refines o := by
-  unfold evalOrigin
-  by_cases hf : HasFree W a
-  · simp only [hf, ↓reduceIte, hfree hf]; exact LocalOrigin.Refines.refl _
-  · simp only [hf, ↓reduceIte]; exact huEnv
-
-private theorem evalOrigin_dep_of_hasFree {W : World} {Δ : Ctx} {H : Handles}
-    {env1 : nbe.EnvId} {e a : U32}
-    (himp : HasFree W a → HasFree W e) :
-    HasFree W a → evalOrigin W Δ H env1 e = .dependent Δ.context :=
-  fun hf => evalOrigin_has_free (himp hf)
-
 
 /-! ### 2. `eval_lam_args_loop0` and `eval_lam_args` -/
 
