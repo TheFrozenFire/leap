@@ -721,7 +721,6 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
       obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
       have hb : arenaLen ev.names < Usize.max := hfresh ▸ name_index_room (Layered.Terms.massert_ok hguard)
       obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
-      try dsimp only at h
       obtain ⟨⟨found, self1⟩, hrec, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨-, hgi⟩ := map_get_entry_vacant (H1 := env.NameKey.Insts.CoreHashHash)

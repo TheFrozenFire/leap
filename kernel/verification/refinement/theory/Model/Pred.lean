@@ -416,6 +416,15 @@ theorem supportConvT_map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ�
   · have := TypeEqR.map ext hK hconv
     simpa [Ctx.entry_map, Expr.map_subst] using this
 
+private theorem expr_map_var {ζ₀ ζ₁ : Sigs} {ℓ n : Nat} (pre : ζ₀ ⟶ ζ₁) (v : Var n) :
+    (Expr.var v : Expr ζ₀ ℓ n).map pre = .var v := rfl
+
+private theorem expr_map_ind {ζ₀ ζ₁ : Sigs} {ι : IndSig} {ℓ n : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (η : Head ζ₀ (.inductive ι)) (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ₀ ℓ n) (is : Fin (ι.nindices s) → Expr ζ₀ ℓ n) :
+    (Expr.ind η s ls ps is).map pre =
+      .ind (η.map pre) s ls (fun p => (ps p).map pre) (fun i => (is i).map pre) := rfl
+
 theorem writtenCtorTeleT_lift {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
     {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}
     {ρ₀ : Roles E₀ pre₀} {ρ₁ : Roles E₁ pre₁} {ext : E₀.as ⟶ E₁.as}
@@ -437,7 +446,7 @@ theorem writtenCtorTeleT_lift {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : En
   · rw [decor_map_srcFields, ← Ctx.map_append]; exact CtxWF.map ext hok₂
   · have := TypeEqR.map ext hK hw
     rw [decor_map_srcFields, ← Ctx.map_append]
-    simp only [Expr.map] at this
+    simp only [expr_map_ind, expr_map_var] at this
     convert this using 3
   · refine ⟨hd.map ext.sigs, ?_, ?_⟩
     · simpa [RoleCoord.map] using Roles.denote_map hext (rc := .ind η sSort) hhd

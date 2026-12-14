@@ -3,7 +3,6 @@ public import KernelModel.Std
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
-set_option maxRecDepth 2048
 
 /-!
 ## Primitive `Hash::hash` dispatch boundaries and composite `Hash::hash` delegations

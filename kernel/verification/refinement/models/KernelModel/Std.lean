@@ -3,7 +3,6 @@ public import Kernel.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
-set_option maxRecDepth 2048
 
 namespace Shared0F.Insts
 
