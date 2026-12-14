@@ -303,11 +303,18 @@ fn build_with(
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let (mut settings, leap_only, olean_only) = match inputs {
-        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false, false),
+        super::Inputs::Stock { project, .. } => {
+            let mut settings = super::options::resolve(project, lake_workspace, &targets);
+            synchronous_roots(&mut settings, &targets);
+            (settings, false, false)
+        }
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            (rows.settings(), rows.leap_only, rows.olean_only)
+            let mut settings = rows.settings();
+            let roots: Vec<&str> = rows.modules.iter().filter(|m| m.package == rows.root).map(|m| m.name.as_str()).collect();
+            synchronous_roots(&mut settings, &roots);
+            (settings, rows.leap_only, rows.olean_only)
         }
     };
     #[derive(serde::Deserialize)]
@@ -1783,6 +1790,24 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
+}
+
+/// The heartbeat report's synchronous pass (`LEAP_ELAB_SYNC`; ideas/heartbeats.md, G2): the root package's modules
+/// `roots` elaborate with `Elab.async` false unless Lake sets it, so that a command's proofs and linters run inside the
+/// command, as on stock's side of the report (`bench/heartbeats/stock-heartbeats.lean`). Their module keys change with
+/// their settings; the other modules' do not.
+fn synchronous_roots(settings: &mut std::collections::HashMap<String, Box<serde_json::value::RawValue>>, roots: &[&str]) {
+    if std::env::var_os("LEAP_ELAB_SYNC").is_none() { return; }
+    for &m in roots {
+        let mut row: serde_json::Value = settings.get(m).map_or_else(
+            || serde_json::json!({"settings": [], "package": null, "precompile": false}),
+            |raw| serde_json::from_str(raw.get()).expect("a module's Lake settings"));
+        let list = row.get_mut("settings").and_then(|s| s.as_array_mut()).expect("a module's Lake settings list");
+        if !list.iter().any(|s| s.get("name").and_then(|n| n.as_str()) == Some("Elab.async")) {
+            list.push(serde_json::json!({"name": "Elab.async", "value": false, "frontend": true}));
+        }
+        settings.insert(m.to_owned(), serde_json::value::to_raw_value(&row).expect("a module's Lake settings"));
+    }
 }
 
 /// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
