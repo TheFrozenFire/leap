@@ -12487,7 +12487,9 @@ private theorem display_ret_bound_aux (s : parse.Input)
         exact ⟨hn1Lt, hle1.trans (Layered.Check.intern_name_grow hin).1, hkeys2,
           num_name_compact hcomp1 hnumCall⟩
 
-theorem display_name_ret_bound_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+/-- Return-handle bound for `display_name` (covering direct `copy_of`/`minted` hits, `Root`,
+recursive prefix hits, and newly interned results on both `RepM` and `RepMFailed`). -/
+theorem _root_.Layered.Stateful.display_name_ret_bound {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hn : n.val < arenaLen s.env.names)
@@ -12521,16 +12523,6 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (hcall : parse.views.Input.display_name s n = .ok (ret, s')) :
     (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' :=
   DisplayNameProof.display_name_repM_sim_impl hrep hinv hcall
-
-/-- Return-handle bound for `display_name` (covering direct `copy_of`/`minted` hits, `Root`,
-recursive prefix hits, and newly interned results on both `RepM` and `RepMFailed`). -/
-theorem display_name_ret_bound {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {n ret : U32}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hn : n.val < arenaLen s.env.names)
-    (hcall : parse.views.Input.display_name s n = .ok (ret, s')) :
-    ret.val < arenaLen s'.env.names :=
-  DisplayNameProof.display_name_ret_bound_impl hrep hn hcall
 
 section ViewDeclarationNameSection
 theorem map_empty_of_unpacked_zero {m : storage.Map U32 U32}
@@ -15931,7 +15923,8 @@ theorem declaration_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : 
   unfold parse.views.Input.declaration_name at hcall
   exact view_declaration_name_sim_impl hrep hinv id hcall
 
-theorem declaration_name_ret_bound_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+/-- Return-handle bound for `declaration_name` on both `RepM` and `RepMFailed`. -/
+theorem _root_.Layered.Stateful.declaration_name_ret_bound {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hn : n.val < arenaLen s.env.names)
@@ -15990,15 +15983,6 @@ theorem declaration_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGh
     (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
     ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows :=
   ViewDeclarationNameProof.declaration_name_repM_sim_impl hrep hinv hcall
-
-/-- Return-handle bound for `declaration_name` on both `RepM` and `RepMFailed`. -/
-theorem declaration_name_ret_bound {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {n ret : U32}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hn : n.val < arenaLen s.env.names)
-    (hcall : parse.views.Input.declaration_name s n = .ok (ret, s')) :
-    ret.val < arenaLen s'.env.names :=
-  ViewDeclarationNameProof.declaration_name_ret_bound_impl hrep hn hcall
 
 private theorem rad_exists_lookup_entry_of_owner {om : storage.packed.OwnerMap} {n : U32} {o : Option U32}
     (h : storage.packed.OwnerMap.owner om n = .ok o) :

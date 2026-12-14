@@ -6908,7 +6908,7 @@ private theorem enter_module_view_twin_sim
               simp only [core.option.Option.is_some_and,
                 parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once,
                 core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
-                Str.Insts.CoreCmpPartialEqStr.eq, Std.bind_ok] at hb3
+                Str.Insts.CoreCmpPartialEqStr.eq] at hb3
               have hrawEq : rawNat = modName := by
                 obtain ⟨b, hb1, hb2⟩ := bind_eq_ok hb3
                 have hb1' := Result.ok_injective hb1
@@ -6987,24 +6987,8 @@ private theorem enter_module_view_twin_sim
                 | some _ => cases hbf
               have hnoArtName : ∀ a ∈ k.artifacts, a.2.2.name ≠ modStr := by
                 intro a ha hnm
-                have hartA : k.artifactOf a.1 = some a.2.2 := by
-                  unfold Model.KM.artifactOf
-                  obtain ⟨i0, hi0, hget0⟩ := List.getElem_of_mem ha
-                  cases hfind : k.artifacts.find? (fun p => p.1 == a.1) with
-                  | none =>
-                    have := List.find?_eq_none.mp hfind a ha
-                    simp at this
-                  | some p =>
-                    have hpMem := List.mem_of_find?_eq_some hfind
-                    have hp1 : p.1 = a.1 := by simpa using List.find?_some hfind
-                    obtain ⟨i1, hi1, hget1⟩ := List.getElem_of_mem hpMem
-                    have hiEq : i1 = i0 := (List.Nodup.getElem_inj_iff hinv.artifactsNodup.1).mp (by
-                      change (k.artifacts.map Prod.fst)[i1]'(by simpa using hi1) =
-                        (k.artifacts.map Prod.fst)[i0]'(by simpa using hi0)
-                      rw [List.getElem_map, List.getElem_map, hget1, hget0, hp1])
-                    subst hiEq
-                    have hpa : p = a := hget1.symm.trans hget0
-                    simp [hpa]
+                have hartA : k.artifactOf a.1 = some a.2.2 :=
+                  Model.KM.artifactOf_of_mem hinv.artifactsNodup.1 ha
                 let aIdx : U32 := ⟨BitVec.ofNat 32 a.1.toNat⟩
                 have haIdx : UInt32.ofNat aIdx.val = a.1 := by
                   apply UInt32.eq_of_toBitVec_eq
@@ -7022,13 +7006,8 @@ private theorem enter_module_view_twin_sim
                   k.artifactOf (UInt32.ofNat idx.val) = some art →
                   strToUTF8? rawNm = some art.name → rawNm ≠ modName := by
                 intro idx art rawNm hart hraw heq; subst heq; rw [hstr] at hraw
-                unfold Model.KM.artifactOf at hart
-                cases hfind : k.artifacts.find? (fun p => p.1 == UInt32.ofNat idx.val) with
-                | none => rw [hfind] at hart; cases hart
-                | some p =>
-                  rw [hfind] at hart
-                  have hpEq : p.2.2 = art := Option.some.inj hart
-                  exact hnoArtName p (List.mem_of_find?_eq_some hfind) (hpEq ▸ (Option.some.inj hraw).symm)
+                obtain ⟨_, mem⟩ := Model.KM.artifactOf_some hart
+                exact hnoArtName _ mem (Option.some.inj hraw).symm
               obtain ⟨lenClo, hlenClo, haddCall⟩ := body_bind_lift_ok haddCall
               obtain ⟨rTry, hrTry, haddCall⟩ := body_bind_lift_ok haddCall
               obtain ⟨rMap, hrMap, haddCall⟩ := body_bind_lift_ok haddCall
