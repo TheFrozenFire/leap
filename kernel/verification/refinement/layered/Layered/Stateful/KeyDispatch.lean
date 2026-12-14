@@ -219,6 +219,8 @@ def keyLift (run : Ident) (rule : Name) : TacticM Unit := withMainContext do
   let (_, g) ← g.intro run.getId
   replaceMainGoal [g]
 
+universe u
+
 private def rangeLeaf {n : Nat} (P : Fin n → Sort u) (j : Fin n) (arm : P j)
     (i : Fin n) (lo : j.val ≤ i.val) (hi : i.val < j.val + 1) : P i :=
   (show j = i from Fin.ext (Nat.le_antisymm lo (Nat.le_of_lt_succ hi))) ▸ arm
