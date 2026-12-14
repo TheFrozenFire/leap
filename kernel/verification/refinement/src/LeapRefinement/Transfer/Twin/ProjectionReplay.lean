@@ -243,24 +243,12 @@ derive_transfer_source Leap.Host.Transfer.check.Checker.free_src
   from Leap.Host.Twin.Body.Kernel.check.Checker.free
   with "0.0.0.0.0.0" "0.0.0.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.projection_packed_node_index_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
 derive_transfer_source Leap.Host.Transfer.projection_extra_pair_index_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3110139888.LeapRefinement.Host.Twin.Bodies.L000_8
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.projection_level_arg_index_src
   from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1739470851.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.projection_natural_index_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2805640494.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.projection_string_index_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1803398216.LeapRefinement.Host.Twin.Bodies.L000_10
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.nodes_equal_loop_flat_src
@@ -282,10 +270,6 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.same_packed_flat
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.same_node_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.same_node
   with "0.0.0" "0.1.0" "0.2.0" "0.4.0" "0.5.0"
-
-derive_transfer_source Leap.Host.Transfer.projection_packed_node_try_get_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.try_get.i339822582.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once_flat_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
