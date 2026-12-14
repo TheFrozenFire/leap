@@ -64,6 +64,11 @@ pub struct Io {
     /// build records the files its elaboration reads (`include_str` and the like), on which its cached artifact
     /// depends, and a program run what its result depends on.
     pub observed: Option<Observed>,
+    /// If set, freeze [`Self::observed`] once `IO.FS.rename` atomically publishes this path, so post-publication work
+    /// in the same process (such as inline native library builds after `LakeOptions meta` publishes its metadata) is
+    /// excluded from the published output's dependencies.
+    observed_until: Option<std::path::PathBuf>,
+    observed_frozen: bool,
 }
 
 /// What Lean code observed of the world outside the process, through the primitives that read it: each path made
@@ -104,12 +109,38 @@ fn absolute(path: &str) -> std::path::PathBuf {
 
 /// Record with `f` what Lean code observes, while recording.
 fn observe<H: Host>(rt: &mut Rt<H>, f: impl FnOnce(&mut Observed)) {
-    if let Some(o) = &mut rt.io.observed {
-        f(o);
-    }
+    rt.io.record(f);
 }
 
 impl Io {
+    /// Begin recording observations into a fresh [`Observed`], optionally freezing them once `IO.FS.rename`
+    /// atomically publishes `until`.
+    pub fn start_observing(&mut self, until: Option<std::path::PathBuf>) {
+        self.observed = Some(Default::default());
+        self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self.observed_frozen = false;
+    }
+    /// Finish recording and return the observations collected so far.
+    pub fn take_observed(&mut self) -> Option<Observed> {
+        self.observed_until = None;
+        self.observed_frozen = false;
+        self.observed.take()
+    }
+    fn record(&mut self, f: impl FnOnce(&mut Observed)) {
+        if !self.observed_frozen {
+            if let Some(o) = &mut self.observed {
+                f(o);
+            }
+        }
+    }
+    fn is_observing(&self) -> bool {
+        self.observed.is_some() && !self.observed_frozen
+    }
+    fn note_rename(&mut self, dst: &str) {
+        if self.observed_until.as_ref().is_some_and(|until| absolute(dst) == *until) {
+            self.observed_frozen = true;
+        }
+    }
     /// The current standard streams, which revert to the process's.
     pub fn take_streams(&mut self) -> [Option<Obj>; 3] {
         std::mem::take(&mut self.streams)
@@ -687,7 +718,10 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.rename (old new : @&)`.
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
-        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else { return unit() };
+        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else {
+            rt.io.note_rename(to.str());
+            return unit();
+        };
         let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
         fail(io_error(os_code(&e), Some(both.borrow())))
     }
@@ -868,7 +902,7 @@ crate::prim! {
         let cwd = if cwd.is_scalar() { None } else { Some(c_text(cwd.field(0))) };
         let inherit_env = sa.scalar_field::<u8>(5, 0) != 0;
         let setsid = sa.scalar_field::<u8>(5, 1) != 0;
-        if rt.io.observed.is_some() {
+        if rt.io.is_observing() {
             let string = |o: Ref| String::from_utf8_lossy(c_text(o).as_bytes()).into_owned();
             let vars = sa.field(4);
             let spawn = Spawn {
@@ -1035,5 +1069,42 @@ crate::prim! {
         let r: Obj = rt.apply_obj(f, [Obj::scalar(0)])?;
         eprintln(rt, &format!("{}\nAllocation profiling data is not available, compile lean using `-D RUNTIME_STATS=ON`\n", msg.str()))?;
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_freezes_at_until_rename() {
+        let mut io = Io::default();
+        let target = std::path::PathBuf::from("/tmp/leap-observed-until-test.json");
+        io.start_observing(Some(target.clone()));
+        assert!(io.is_observing());
+
+        io.record(|o| { o.env.insert("BEFORE".into()); });
+        io.note_rename("/tmp/other-file.json");
+        assert!(io.is_observing());
+        io.record(|o| { o.env.insert("STILL_BEFORE".into()); });
+
+        io.note_rename("/tmp/leap-observed-until-test.json");
+        assert!(!io.is_observing());
+        io.record(|o| { o.env.insert("AFTER".into()); });
+
+        let obs = io.take_observed().expect("recorded observations");
+        assert!(obs.env.contains("BEFORE"));
+        assert!(obs.env.contains("STILL_BEFORE"));
+        assert!(!obs.env.contains("AFTER"));
+        assert!(!io.is_observing());
+
+        // Subsequent recording starts unfrozen with no leftover `until` path.
+        io.start_observing(None);
+        assert!(io.is_observing());
+        io.note_rename("/tmp/leap-observed-until-test.json");
+        assert!(io.is_observing());
+        io.record(|o| { o.env.insert("NEXT".into()); });
+        let next = io.take_observed().expect("next observations");
+        assert!(next.env.contains("NEXT"));
     }
 }

@@ -2432,6 +2432,11 @@ impl Workspace {
         let (natives_sysroot, _) = self.prepare_lake_sysroot(&leap);
         let natives_out = self.state.join("natives-built.json");
         let meta_out = self.state.join(format!("meta-{}.json", std::process::id()));
+        let meta_out = std::path::absolute(&meta_out).unwrap_or(meta_out);
+        let mut run_env = given.to_vec();
+        // Freeze resolver observations once `LakeOptions meta` atomically publishes `meta_out`, so inline native
+        // builds that run afterwards on the same process do not taint the workspace plan's dependencies.
+        run_env.push(("LEAP_OBSERVED_UNTIL", meta_out.display().to_string()));
         let mut args = vec![
             String::from("meta"),
             meta_out.display().to_string(),
@@ -2459,7 +2464,7 @@ impl Workspace {
                 &args,
                 &leap,
                 &self.dir,
-                &given,
+                &run_env,
                 |stdin| {
                     if meta_handled || !meta_out.is_file() {
                         return;
@@ -4455,7 +4460,7 @@ fn run_program_core(
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
-        .arg("--run-main").args(args).env_remove("LEAP_LEAN_PATH");
+        .arg("--run-main").args(args).env_remove("LEAP_LEAN_PATH").env_remove("LEAP_OBSERVED_UNTIL");
     for (k, v) in env {
         match v {
             Some(v) => { build.env(k, v); }
