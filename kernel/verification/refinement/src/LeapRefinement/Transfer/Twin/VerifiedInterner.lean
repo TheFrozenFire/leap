@@ -152,7 +152,7 @@ theorem verified_interner.Interner.insert_src
               e1.1 key value)
             (fun m1 => ok ({ base := e1.2 m1, tail := self.tail, «private» := false, leases := self.leases } : verified_interner.Interner level_ast.Univ U32)) = ok r
         rw [hins']
-        first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
+        rw [bind_ok]
         simpa only [hp] using (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
@@ -214,7 +214,7 @@ theorem verified_interner.Interner.insert_U32_src
               PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value)
             (fun m1 => ok ({ base := e1.2 m1, tail := self.tail, «private» := false, leases := self.leases } : verified_interner.Interner U32 U32)) = ok r
         rw [hins']
-        first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
+        rw [bind_ok]
         simpa only [hp] using (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
       simp only [hb, Bool.false_eq_true, ↓reduceIte]

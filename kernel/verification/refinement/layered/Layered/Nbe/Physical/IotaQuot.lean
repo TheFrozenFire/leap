@@ -941,7 +941,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                                       | true =>
                                                         simp only [↓reduceIte] at hs12
                                                         have hlvlPos : lvl.Positive :=
-                                                          universes_positive_sound hp7.inv hlvlR hpos
+                                                          universes_positive_sound hlvlR hpos
                                                         have hcVsU7 : ∀ u ∈ cVs, UsableBy o (G7.handles.val u) := fun u hu => by
                                                           obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
                                                           rw [hp47.ghost.valOrigin hru]
@@ -1354,7 +1354,7 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                                 cases hs1For with
                                 | cons hl0 _ => exact ⟨_, _, rfl, hl0⟩
                               obtain ⟨l, usRest, husEq, hl1R⟩ := husCons
-                              have hlPos : l.Positive := universes_positive_sound hp1.inv hl1R hbPos
+                              have hlPos : l.Positive := universes_positive_sound hl1R hbPos
                               obtain ⟨family, _, hs2⟩ := bind_eq_ok hs2
                               obtain ⟨samePkg, _, hs2⟩ := bind_eq_ok hs2
                               obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
@@ -2695,7 +2695,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                                                       | true =>
                                                         replace hs12 := (evalWith_dite_pos (rfl : true = true)).symm.trans hs12
                                                         have hlvlPos : lvl.Positive :=
-                                                          universes_positive_sound hp7.inv hlvlR hpos
+                                                          universes_positive_sound hlvlR hpos
                                                         have hcVsU7 : ∀ u ∈ cVs, UsableBy o (G7.handles.val u) := fun u hu => by
                                                           obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
                                                           rw [hp47.ghost.valOrigin hru]
@@ -3197,7 +3197,7 @@ theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                                 cases hs1For with
                                 | cons hl0 _ => exact ⟨_, _, rfl, hl0⟩
                               obtain ⟨l, usRest, husEq, hl1R⟩ := husCons
-                              have hlPos : l.Positive := universes_positive_sound hp1.inv hl1R hbPos
+                              have hlPos : l.Positive := universes_positive_sound hl1R hbPos
                               obtain ⟨vw1c, hvw1c, hs2⟩ := bind_lift_ok hs2
                               have hvw1cEq : vw1c = vw1 := Result.ok_injective (hvw1c.symm.trans hvw1)
                               subst vw1c

@@ -1616,7 +1616,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       evalM kE ka ℓ (fuel + 1) e ρ st = .ok (v, st') →
       EvalPost E ℓ e ρ v ∧ StoreInv E ℓ st' := by
   intro e ρ v st st' hst hev
-  unfold evalM at hev
+  unfold evalM evalMStep at hev
   refine withCache_sound hst (fun s v₀ hs h => hs.1 e ρ v₀ h) (fun s v₀ hs hp => hs.insertEval hp) ?_ ?_ hev
   · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
   · intro v₀ s' hev n ℓ₀ k Γ ls σ e' hΓ hden hρ
@@ -3624,7 +3624,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       whnfM kE ka ℓ (fuel + 1) unfoldDelta vctx v st = .ok (w, st') →
       WhnfPost E ℓ vctx v w ∧ StoreInv E ℓ st' := by
   intro unfoldDelta vctx v w st st' hst hw
-  unfold whnfM at hw
+  unfold whnfM whnfMStep at hw
   refine withCache_sound hst (fun s w₀ hs h => hs.2.1 unfoldDelta vctx v w₀ h)
     (fun s w₀ hs hp => hs.insertWhnf hp) ?_ ?_ hw
   · intro w₀ s_in s₁ hs_in hw_in
@@ -4424,7 +4424,7 @@ private theorem whnfToNat_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
       whnfToNatM kE ka ℓ (fuel + 1) vctx natPos v st = .ok (res, st') →
       WhnfToNatPost E ℓ vctx natPos v res ∧ StoreInv E ℓ st' := by
   intro vctx natPos v res st st' hst h
-  unfold whnfToNatM at h
+  unfold whnfToNatM whnfToNatMStep at h
   cases hw : whnfM kE ka ℓ fuel true vctx v st with
   | error _ => rw [hw] at h; cases h
   | «ok» p =>
@@ -4708,7 +4708,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
       inferValM kE ka ℓ (fuel + 1) vctx v st = .ok (vt, st') →
       InferValPost E ℓ vctx v vt ∧ StoreInv E ℓ st' := by
   intro vctx v vt st st' hst hinf
-  unfold inferValM at hinf
+  unfold inferValM inferValMStep at hinf
   refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.1 vctx v vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferVal hp) ?_ ?_ hinf
   · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases v <;> store_pres ih
@@ -5023,7 +5023,7 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
       inferOnlyM kE ka ℓ (fuel + 1) vctx e ρ st = .ok (vt, st') →
       InferOnlyPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st' := by
   intro vctx e ρ vt st st' hst hinf
-  unfold inferOnlyM at hinf
+  unfold inferOnlyM inferOnlyMStep at hinf
   refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.2.1 vctx e ρ vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferOnly hp) ?_ ?_ hinf
   · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
@@ -5488,7 +5488,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
   have ih := ihAll fuel (Nat.le_refl fuel)
   intro vctx v₁ v₂ res st st' hst hconv
-  unfold convM at hconv
+  unfold convM convMStep at hconv
   refine withConvCache_sound hE hst
     (fun heq => by
       subst heq
@@ -7181,12 +7181,12 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
   intro vctx v ke st st' hst hq
   have hst' : StoreInv E ℓ st' :=
     (show StorePres (StoreInv E ℓ) (quoteM kE ka ℓ (fuel + 1) vctx v) by
-      cases v <;> (dsimp only [quoteM]; store_pres ih)).pres ke st st' hst hq
+      cases v <;> (dsimp only [quoteM, quoteMStep]; store_pres ih)).pres ke st st' hst hq
   refine ⟨?_, hst'⟩
   intro n Γ e hΓ hctx hv ⟨T0, hT0⟩
   have hvctxSz : vctx.size = n := hctx.1
   subst hvctxSz
-  unfold quoteM at hq
+  unfold quoteM quoteMStep at hq
   cases hv with
   | sort hl =>
     obtain ⟨rfl, _⟩ := storeM_pure_eq_some hq
@@ -8034,7 +8034,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     intro ihAll fieldIdx hchk
     have ih := ihAll fuel (Nat.lt_succ_self fuel)
     have ihPrev : ∀ m < fuel, FuelSound kE ka E ℓ m := fun m hm => ihAll m (Nat.lt_succ_of_lt hm)
-    unfold checkGenericProj at hchk
+    unfold checkGenericProj checkGenericProjStep at hchk
     dsimp only at hchk
     have hsplitIte : ∀ (b : Bool) (r : Option Bool), (if b = true then some true else r) = some true → b = true ∨ r = some true := by
       intro b r h; cases b <;> simp at h ⊢; exact h
@@ -8484,7 +8484,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       InferPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st' := by
   have ih := ihAll fuel (Nat.le_refl fuel)
   intro vctx e ρ vt_out st st_out hst hinf
-  unfold inferM at hinf
+  unfold inferM inferMStep at hinf
   refine withCache_sound (Inv := StoreInv E ℓ) (Post := InferPost E ℓ vctx e ρ) hst
     (fun s v₀ hs hlu => hs.2.2.2.2.1 vctx e ρ v₀ hlu)
     (fun s v₀ hs hp => hs.insertInfer hp)

@@ -199,6 +199,19 @@ private theorem native_verify_member {ev : env.Environment} {ctx : synthetic.Con
             · exact early ((evalWith_dite_neg definition).symm.trans run)
       · exact early ((evalWith_dite_neg params).symm.trans run)
 
+/-- A `verify_loop` exit that returns `(t₀, vs₀)` early carries the step relation to its output. -/
+private theorem loop_early {P : term.Terms → NativeVerdicts → term.Terms → NativeVerdicts → Prop}
+    (t : term.Terms) (vs : NativeVerdicts) (calls : ∀ j, VerifierIn j → Core pureSignature (VerifierOut j))
+    (out : VerifyLoopResult) (rest : Cursor pureSignature)
+    {t₀ : term.Terms} {vs₀ : NativeVerdicts} {q₀ : Cursor pureSignature}
+    (hStep : P t vs t₀ vs₀)
+    (bad : (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).evalWith calls
+      (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).entry q₀ = .ok (out, rest)) :
+    P t vs (loopOutPair out).1 (loopOutPair out).2 := by
+  obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok bad
+  cases Result.ok_injective eq
+  exact hStep
+
 #decompose Twin.Body.Kernel.native.verify_loop.member VerifyLoop.member_split
   argArg 3 (lam 1 (full)) => VerifyLoop.twinMore
   argArg 4 (lam 1 (full)) => VerifyLoop.twinDone
@@ -222,14 +235,7 @@ private theorem native_verify_loop_done {ev : env.Environment} {ctx : synthetic.
     P t vs (loopOutPair out).1 (loopOutPair out).2 := by
   unfold VerifyLoop.twinDone at run
   dsimp only at run
-  have early {t₀ : term.Terms} {vs₀ : NativeVerdicts} {q₀ : Cursor pureSignature}
-      (hStep : P t vs t₀ vs₀)
-      (bad : (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).evalWith calls
-        (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).entry q₀ = .ok (out, rest)) :
-      P t vs (loopOutPair out).1 (loopOutPair out).2 := by
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok bad
-    cases Result.ok_injective eq
-    exact hStep
+  have early := @loop_early P t vs calls out rest
   obtain ⟨known, afterKnown, knownRun, run⟩ := bind_body_ok run
   cases hn : known.nat with
   | none =>
@@ -291,14 +297,7 @@ private theorem native_verify_loop_more {ev : env.Environment} {ctx : synthetic.
     P t vs (loopOutPair out).1 (loopOutPair out).2 := by
   unfold VerifyLoop.twinMore at run
   dsimp only at run
-  have early {t₀ : term.Terms} {vs₀ : NativeVerdicts} {q₀ : Cursor pureSignature}
-      (hStep : P t vs t₀ vs₀)
-      (bad : (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).evalWith calls
-        (MBody.lift (Result.ok (.inl (t₀, vs₀) : VerifyLoopResult))).entry q₀ = .ok (out, rest)) :
-      P t vs (loopOutPair out).1 (loopOutPair out).2 := by
-    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok bad
-    cases Result.ok_injective eq
-    exact hStep
+  have early := @loop_early P t vs calls out rest
   obtain ⟨dep, _, run⟩ := bind_lift_ok run
   obtain ⟨text, _, run⟩ := bind_lift_ok run
   obtain ⟨target, _, run⟩ := bind_lift_ok run

@@ -301,7 +301,7 @@ theorem verified_level_store_make_imax_frameP {src src' : Levels} {hints hints' 
           refine ⟨post, fun idx hi => ?_⟩
           obtain ⟨semL, semU⟩ := sem idx hi
           refine ⟨fun ua ub ha hb => ?_, fun {ps hps u v} ha hb => ?_⟩
-          · have hgt := definitely_positive_lvlEval hw.mem hb (hp ▸ hpos)
+          · have hgt := definitely_positive_lvlEval hb (hp ▸ hpos)
             have hEq : Lvl.max ua ub = Lvl.imax ua ub := by
               funext φ; have := hgt φ; simp [Lvl.max, Lvl.imax, show ub φ ≠ 0 by omega]
             rw [← hEq]; exact semL ua ub ha hb
