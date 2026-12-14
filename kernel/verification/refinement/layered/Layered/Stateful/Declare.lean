@@ -5975,25 +5975,25 @@ private theorem quotientSortFrame {rows : U32 → Option env.Decl} {en out : nbe
 
 private theorem quotientInferTermFrame {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)} {e : U32} {check1 : Bool}
-    (pre : EnginePhysOK rows en) (bound : e.val < termLen en.t.scope)
+    (pre : EnginePhysOK rows en)
     (run : nbe.Engine.infer_term en check1 e = .ok (r,out)) :
     EnginePhysOK rows out ∧ TermsPrefix en.t out.t := by
   unfold nbe.Engine.infer_term at run
   obtain ⟨⟨_, _⟩, infer, run⟩ := bind_eq_ok run
-  obtain ⟨post, same⟩ := engine_infer_phys_frame pre bound infer
+  obtain ⟨post, same⟩ := engine_infer_phys_frame pre infer
   obtain ⟨final, pref, _⟩ := diagnostic_verdict_phys_frame post run
   exact ⟨final, same ▸ pref⟩
 
 private theorem quotientInferSortFrame {rows : U32 → Option env.Decl} {ck post : check.Checker}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {e : U32}
-    (pre : EnginePhysOK rows ck.en) (bound : e.val < termLen ck.en.t.scope)
+    (pre : EnginePhysOK rows ck.en)
     (run : check.Checker.infer_sort ck e true = .ok (r,post)) :
     EnginePhysOK rows post.en ∧ TermsPrefix ck.en.t post.en.t ∧ post.en.env = ck.en.env ∧
       TermsBackingKept ck.en.t post.en.t := by
   unfold check.Checker.infer_sort at run
   peel run as ⟨step, infer⟩
   obtain ⟨verdict, en⟩ := step
-  obtain ⟨p1, pref1⟩ := quotientInferTermFrame pre bound infer
+  obtain ⟨p1, pref1⟩ := quotientInferTermFrame pre infer
   have backing1 : TermsBackingKept ck.en.t en.t := queryInferTermBacking infer
   have ev1 := congrArg NamesKey.env (engine_infer_term_keeps_key infer)
   cases verdict with
@@ -6207,7 +6207,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
           obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
           cases Result.ok_injective build
           exact ⟨_, bBx.bind (by qmem) (by quot_vars) h, by qmem⟩
-  obtain ⟨roots, ready, hTy⟩ := ready
+  obtain ⟨roots, ready, -⟩ := ready
   obtain ⟨sameShape, _, run⟩ := bind_eq_ok run
   cases sameShape with
   | false =>
@@ -6218,7 +6218,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
   | true =>
     simp only [↓reduceIte] at run
     obtain ⟨⟨res, ck7⟩, infer, run⟩ := bind_eq_ok run
-    have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys (ready.inRange _ hTy) infer
+    have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys infer
     cases res <;> cases Result.ok_injective run <;> exact ⟨out, ready.pref.trans pref, env.trans ready.env, ready.backing.trans backing⟩
 
 private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
