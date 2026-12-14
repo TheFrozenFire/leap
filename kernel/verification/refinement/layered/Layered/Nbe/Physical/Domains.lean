@@ -203,7 +203,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact lam_domain_closure_branch hc hinv hget (by rw [hsvEq]; rfl)
         (.lam hsv henvR) henvR (CVal.Below.lam_inv hbel) (fun _ hk => CVal.Below.lam_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domLam hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | Pi d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -215,7 +216,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact lam_domain_closure_branch hc hinv hget (by rw [hsvEq]; rfl)
         (.pi hsv henvR) henvR (CVal.Below.pi_inv hbel) (fun _ hk => CVal.Below.pi_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domPi hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -227,7 +229,8 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G, EnginePost.refl hinv, _, hD,
         fun _ hk => (CVal.Below.lamType_inv hk).1, hDomUs,
         fun _ _ _ => .domLamType⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     rw [hsvEq] at hs; exact absurd hs (by simp)
 
@@ -700,7 +703,8 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     cases hpR with
     | lamType hsv' hD henvR =>
@@ -734,7 +738,8 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
           fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.lamType_inv hP).2 hva),
           huVr.trans hRef,
           fun Δ' hcur hΔ' => .instLamType (hevVr Δ' hcur (hRef Δ' hΔ'))⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ => exact absurd h (by simp)
 
 
@@ -888,7 +893,8 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact lam_domain_closure_branchP hEval hleg hinv hget (by rw [hsvEq]; rfl)
         (.lam hsv henvR) henvR (CVal.Below.lam_inv hbel) (fun _ hk => CVal.Below.lam_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domLam hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | Pi d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -900,7 +906,8 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact lam_domain_closure_branchP hEval hleg hinv hget (by rw [hsvEq]; rfl)
         (.pi hsv henvR) henvR (CVal.Below.pi_inv hbel) (fun _ hk => CVal.Below.pi_inv hk)
         hallow hEnvUs hFreeD (fun hd => .domPi hd) h
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     rw [hsvEq] at hs hsv
     cases Result.ok_injective hs
@@ -913,7 +920,8 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact ⟨G, EnginePost.refl hinv, _, hD,
         fun _ hk => (CVal.Below.lamType_inv hk).1, hDomUs,
         fun _ _ _ => .domLamType⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     rw [hsvEq] at hs; exact absurd hs (by simp)
 
@@ -1500,7 +1508,8 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | LamType d env1 body =>
     cases hpR with
     | lamType hsv' hD henvR =>
@@ -1535,7 +1544,8 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.lamType_inv hP).2 hva),
           huVr.trans hRef,
           fun Δ' hcur hΔ' => .instLamType (hevVr Δ' hcur (hRef Δ' hΔ'))⟩
-    | _ => simp_all
+    | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
+      rw [hsv] at hsv'; cases hsv'
   | _ =>
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
     exact absurd h' (by simp)

@@ -1575,7 +1575,11 @@ def inferM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → KExpr → VE
       (inferOnlyM kE ka ℓ fuel) (convM kE ka ℓ fuel) (inferM kE ka ℓ fuel)
       (checkGenericProj kE ka ℓ fuel) vctx e ρ st
 
-/-- Generic structure projection elimination check. -/
+/-- Verify `GenericProjOK` for field `fi` of unindexed single-constructor `(p, s, 0)` at `fls`.
+Uses the O(f) `of_allRecAllowed` fast path whenever all ordinary fields `0..f` satisfy `recAllowed`,
+and otherwise checks mentioned earlier fields recursively and checks `kProjMotiveBody` in the
+generic parameter context `Γ₁`. Returns `some true` on success, `some false` on definite failure,
+and `none` on fuel exhaustion. -/
 def checkGenericProj (kE : KEnv) (ka : KAccel) (ℓ : Nat) :
     Nat → Nat → Nat → Nat → KInductive → KCtor → Array FLevel → Sum Nat Nat → Option Bool
   | 0, _, _, _, _, _, _, _ => none
