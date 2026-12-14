@@ -154,12 +154,6 @@ private theorem option_u32_eq_iff_a {x y : Option U32} {b : Bool}
   · subst h; simp
   · cases h; simp
 
-private theorem pack_inj_u32_a {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
 private theorem forall₂_unique_a {α β : Type} {P : α → β → Prop}
     (hf : ∀ x y₁ y₂, P x y₁ → P x y₂ → y₁ = y₂) :
     ∀ {xs : List α} {ys₁ ys₂ : List β}, List.Forall₂ P xs ys₁ → List.Forall₂ P xs ys₂ → ys₁ = ys₂
@@ -2127,7 +2121,7 @@ private theorem eval_const_head_spec {W G Δ} {en en' : nbe.Engine} {vw : nbe.Vi
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨s0, e0, n0, f0, tus0, us0, hkEq, hsr0, hnd0, hargs0, hlvls0⟩ :=
           hinv.cache.constSubstLists key l (table_get_has' ho)
-        obtain ⟨hsEq, heEq⟩ := pack_inj_u32_a (hkEq.symm.trans (pack_val hkey))
+        obtain ⟨hsEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hkey))
         subst hsEq; subst heEq
         rw [hndW] at hnd0; cases hnd0
         rw [hls] at hargs0; cases hargs0
