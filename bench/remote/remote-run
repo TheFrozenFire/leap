@@ -267,14 +267,10 @@ fi
 [ ! -s "$deleted" ] || vm_ssh "$id" "cd '$top' && xargs -0 rm -f" < "$deleted"
 
 if [ "$role" = kernel ]; then
+  # The Lean project's dependencies come from the host; its own build stays on the VM.
+  sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
-  # A worktree that still has the kernel's Lean project (kernel/verification/aeneas/lean, retired) gets its
-  # dependencies from the host and its build checked against Lake's hashes; its own build stays on the VM.
-  kernel_lean=$top/kernel/verification/aeneas/lean
-  if [ -d "$kernel_lean" ]; then
-    sync_packages "$id" "$kernel_lean"
-    kernel_verify_build "$id" "$kernel_lean"
-  fi
+  kernel_verify_build "$id" "$top/kernel/verification/aeneas/lean"
   # Files the command names under the kernel scratch directory (probes run with `lake lean`) on the VM at the same paths.
   for a in "${args[@]}"; do
     case $a in
