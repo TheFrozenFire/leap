@@ -786,7 +786,7 @@ theorem Inv.of_terms_level_eq_zero {W G Δ} {en : nbe.Engine} {n : U32} {d : Dec
   refine ⟨d, np, ni, ctors, rec, refl, nst, all, resLvl, idx, u, hd, hkind, hu, ?_⟩
   cases b with
   | true =>
-    have hu0 := verified_universe_equivalent_sound_lvlEval hinv.world.srcLevels.1 huEval h0Eval h
+    have hu0 := verified_universe_equivalent_sound_lvlEval huEval h0Eval h
     simp [hu0, Lvl.zero]
   | false =>
     have hne := verified_universe_equivalent_zero_complete hinv.world.srcLevelArenaWF huEval h0Eval h (.inr rfl)
