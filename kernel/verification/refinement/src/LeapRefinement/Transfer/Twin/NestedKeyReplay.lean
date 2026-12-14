@@ -7,10 +7,6 @@ meta import LeapRefinement.Transfer.Derive
 
 public section
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.view_node_flat_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node
-  with "0.0.0" "0.1.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.const_universe_args_flat_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args
   with "0.0.0" "0.2.0"

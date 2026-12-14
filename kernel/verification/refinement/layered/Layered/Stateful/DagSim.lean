@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
@@ -328,7 +329,7 @@ private partial def findTxInput (x : Expr) (ty : Expr) : MetaM (Option Expr) := 
 private def txFrameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   let fiName := fnName ++ `fixpoint_induct
@@ -536,7 +537,7 @@ local elab "derive_tx_frame " fn:ident : command => do
   let frameName := txFramePrefix ++ declName ++ `Type
   let frameIdent := mkIdent (`_root_ ++ frameName)
   let recursive ← liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) declName | return false
+    let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) declName | return false
     return info.declNames.size == 1
   liftTermElabM do
     let levels := (← getConstInfo declName).levelParams

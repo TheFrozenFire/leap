@@ -20,7 +20,6 @@ private abbrev FingerprintNameRead (c : PureClosures) (o : Option InputId) (ev :
       (Twin.Body.Kernel.env.Environment.name_key ev n).entry q = ok (key, rest) →
     ev.name_key n = ok key
 
-set_option maxHeartbeats 1500000 in
 -- The round reduces the cases of the generated name-key dispatch.
 private theorem fingerprint_name_loop_src_aux {c : PureClosures} {o : Option InputId}
     {todo : alloc.vec.Vec (U32 × Bool)} {fp : declaration.identical.Fingerprints}
@@ -113,7 +112,6 @@ private abbrev FingerprintLevelRead (cl : PureClosures) (o : Option InputId) (te
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       level_ast.Univ.Insts.Leap_kernelStoragePageRecord terms.u.levels i = ok value
 
-set_option maxHeartbeats 1500000 in
 -- The round reduces the cases of the generated universe dispatch.
 private theorem fingerprint_level_loop_src_aux {cl : PureClosures} {o : Option InputId}
     {todo : alloc.vec.Vec (U32 × Bool)} {fp : declaration.identical.Fingerprints}
@@ -359,7 +357,6 @@ private abbrev FingerprintReads (o : Option InputId) (i : parse.Input)
   ArenaWF t.u.levels ∧ TermStoreWF t.scope ∧ ArenaWF ev.name_keys ∧
     ArenaWF i.env.names ∧ ArenaWF i.t.u.levels ∧ ArenaWF i.env.name_keys ∧ IdentityRead o i
 
-set_option maxHeartbeats 2400000 in
 -- The round reduces the generated node dispatch and the recursive tuple it returns.
 private theorem fingerprint_expr_loop_src {o : Option InputId} {input : parse.Input}
     {env : env.Environment} {t : term.Terms} {fp : declaration.identical.Fingerprints}

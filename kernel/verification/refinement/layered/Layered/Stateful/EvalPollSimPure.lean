@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EvalPollSimExt
 import Lean
 
@@ -450,7 +451,7 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
         let fullTy ← mkForallFVars (#[tok₀] ++ xs) fullBody
         let fnParamNames ← xs.mapM fun x => return (← x.fvarId!.getDecl).userName
         pure (fullTy, xs.size, fnParamNames)
-  let isPartial := (Lean.Elab.PartialFixpoint.eqnInfoExt.find? env fnName).isSome
+  let isPartial ← Leap.Refinement.Fixpoint.singletonFixpoint env fnName
   let mvar ← mkFreshExprSyntheticOpaqueMVar fullTy
   let mut g := mvar.mvarId!
   if isPartial then
@@ -550,7 +551,6 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
 
 /-! ### 4. All 105 transitive `Engine` / `Store` / `Budget` helpers in topological order -/
 
-set_option maxHeartbeats 1200000 in
 -- Deriving unconditional token-replacement lemmas across all 105 pure/external helpers.
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop0
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop1

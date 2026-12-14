@@ -8,7 +8,6 @@ open Aeneas.Std.WP
 set_option autoImplicit true
 set_option maxRecDepth 2048
 noncomputable section
-open Classical
 
 namespace KernelModel
 
@@ -17,11 +16,11 @@ namespace FiniteMap
 def empty : FiniteMap K V := ⟨[], by simp⟩
 
 def lookup (m : FiniteMap K V) (k : K) : Option V :=
-  (m.entries.find? (fun p => p.1 = k)).map Prod.snd
+  (m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _))).map Prod.snd
 
 def erase (m : FiniteMap K V) (k : K) : FiniteMap K V :=
-  ⟨m.entries.filter (fun p => p.1 ≠ k), by
-    exact m.unique.sublist ((show (m.entries.filter (fun p => decide (p.1 ≠ k))).Sublist m.entries from List.filter_sublist).map Prod.fst)⟩
+  ⟨m.entries.filter (fun p => @decide (p.1 ≠ k) (@instDecidableNot _ (Classical.propDecidable _))), by
+    exact m.unique.sublist ((show (m.entries.filter (fun p => @decide (p.1 ≠ k) (@instDecidableNot _ (Classical.propDecidable _)))).Sublist m.entries from List.filter_sublist).map Prod.fst)⟩
 
 def put (m : FiniteMap K V) (k : K) (v : V) : FiniteMap K V :=
   ⟨(k, v) :: (m.erase k).entries, by
@@ -88,11 +87,12 @@ theorem mapCapacity_bound (m : std.collections.hash.map.HashMap K V S A) :
   (mapCapacityVal m).2
 
 def updateValue (m : FiniteMap K V) (k : K) (v : V) : FiniteMap K V :=
-  ⟨m.entries.map (fun p => (p.1, if p.1 = k then v else p.2)), by
+  ⟨m.entries.map (fun p => (p.1, @ite _ (p.1 = k) (Classical.propDecidable _) v p.2)), by
     simpa only [List.map_map, Function.comp_def] using m.unique⟩
 
 /-- The mathematical finite map made by cloning entries. A non-lawful Clone may identify distinct keys; such a dictionary is outside the HashMap contract. -/
 def clonedContents (entries : List (K × V)) : Result (FiniteMap K V) :=
+  letI : DecidableEq K := fun a b => Classical.propDecidable (a = b)
   if h : (entries.map Prod.fst).Nodup then ok ⟨entries, h⟩ else fail panic
 
 def cloneEntries (ck : core.clone.Clone K) (cv : core.clone.Clone V) :
@@ -104,7 +104,7 @@ def cloneEntries (ck : core.clone.Clone K) (cv : core.clone.Clone V) :
     let xs ← cloneEntries ck cv xs
     ok ((k, v) :: xs)
 
-def withContents (m : std.collections.hash.map.HashMap K V S A) (c : FiniteMap K V) :
+def withContents (_ : std.collections.hash.map.HashMap K V S A) (c : FiniteMap K V) :
     Result (std.collections.hash.map.HashMap K V S A) :=
   if h : c.entries.length ≤ Usize.max then ok ⟨c, h⟩
   else fail maximumSizeExceeded
@@ -245,8 +245,8 @@ def std.collections.hash.map.HashMap.clear
   "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::entry"]
 def std.collections.hash.map.HashMap.entry
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq K) (corehashHashInst : core.hash.Hash K)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
+  (corecmpEqInst : core.cmp.Eq K) (_ : core.hash.Hash K)
+  (_ : core.hash.BuildHasher S Clause2_Hasher) :
   std.collections.hash.map.HashMap K V S A → K → Result
     ((std.collections.hash.map.Entry K V A) × (std.collections.hash.map.Entry K
     V A → std.collections.hash.map.HashMap K V S A)) :=
@@ -276,10 +276,10 @@ def std.collections.hash.map.HashMap.entry
   "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::get"]
 def std.collections.hash.map.HashMap.get
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
+  {Clause2_Hasher : Type _} (_ : core.cmp.Eq K) (_ :
+  core.hash.Hash K) (_ : core.hash.BuildHasher S
   Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
+  (_ : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
   std.collections.hash.map.HashMap K V S A → Q → Result (Option V) :=
   fun m q => do
     let found ← KernelModel.FiniteMap.search coreborrowBorrowInst corecmpEqInst1 q m.contents.entries
@@ -293,10 +293,10 @@ def std.collections.hash.map.HashMap.get
   "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::contains_key"]
 def std.collections.hash.map.HashMap.contains_key
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
+  {Clause2_Hasher : Type _} (_ : core.cmp.Eq K) (_ :
+  core.hash.Hash K) (_ : core.hash.BuildHasher S
   Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
+  (_ : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
   std.collections.hash.map.HashMap K V S A → Q → Result Bool :=
   fun m q => do
     let found ← KernelModel.FiniteMap.search coreborrowBorrowInst corecmpEqInst1 q m.contents.entries
@@ -310,8 +310,8 @@ def std.collections.hash.map.HashMap.contains_key
   "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::insert"]
 def std.collections.hash.map.HashMap.insert
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq K) (corehashHashInst : core.hash.Hash K)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
+  (corecmpEqInst : core.cmp.Eq K) (_ : core.hash.Hash K)
+  (_ : core.hash.BuildHasher S Clause2_Hasher) :
   std.collections.hash.map.HashMap K V S A → K → V → Result ((Option V) ×
     (std.collections.hash.map.HashMap K V S A)) :=
   fun m k v => do
@@ -328,10 +328,10 @@ def std.collections.hash.map.HashMap.insert
   "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::remove"]
 def std.collections.hash.map.HashMap.remove
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
+  {Clause2_Hasher : Type _} (_ : core.cmp.Eq K) (_ :
+  core.hash.Hash K) (_ : core.hash.BuildHasher S
   Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
+  (_ : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
   std.collections.hash.map.HashMap K V S A → Q → Result ((Option V) ×
     (std.collections.hash.map.HashMap K V S A)) :=
   fun m q => do
@@ -351,7 +351,7 @@ def std.collections.hash.map.HashMap.remove
 def std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} (corecloneCloneInst :
   core.clone.Clone K) (corecloneCloneInst1 : core.clone.Clone V)
-  (corecloneCloneInst2 : core.clone.Clone S) (corecloneCloneInst3 :
+  (_ : core.clone.Clone S) (_ :
   core.clone.Clone A) :
   std.collections.hash.map.HashMap K V S A → Result
     (std.collections.hash.map.HashMap K V S A) :=
@@ -446,9 +446,9 @@ def std.collections.hash.map.VacantEntry.insert
   "std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::contains"]
 def std.collections.hash.set.HashSet.contains
   {T : Type _} {S : Type _} {A : Type _} {Q : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq T) (corehashHashInst : core.hash.Hash T)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher)
-  (coreborrowBorrowInst : core.borrow.Borrow T Q) (corehashHashInst1 :
+  (_ : core.cmp.Eq T) (_ : core.hash.Hash T)
+  (_ : core.hash.BuildHasher S Clause2_Hasher)
+  (coreborrowBorrowInst : core.borrow.Borrow T Q) (_ :
   core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
   std.collections.hash.set.HashSet T S A → Q → Result Bool :=
   fun m q => do
@@ -585,7 +585,7 @@ def rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.hash_one
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::new"]
 def smallvec.SmallVec.new
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   Result (smallvec.SmallVec A Clause0_Item) :=
   ok ⟨alloc.vec.Vec.new _⟩
@@ -596,7 +596,7 @@ def smallvec.SmallVec.new
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::with_capacity"]
 def smallvec.SmallVec.with_capacity
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   Std.Usize → Result (smallvec.SmallVec A Clause0_Item) :=
   fun n => do
@@ -609,7 +609,7 @@ def smallvec.SmallVec.with_capacity
 
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::is_empty"]
 def smallvec.SmallVec.is_empty
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result Bool :=
   fun v => ok v.data.val.isEmpty
@@ -617,8 +617,8 @@ def smallvec.SmallVec.is_empty
 @[rust_fun "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::reserve"]
 def std.collections.hash.map.HashMap.reserve
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq K) (corehashHashInst : core.hash.Hash K)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
+  (_ : core.cmp.Eq K) (_ : core.hash.Hash K)
+  (_ : core.hash.BuildHasher S Clause2_Hasher) :
   std.collections.hash.map.HashMap K V S A → Std.Usize → Result
     (std.collections.hash.map.HashMap K V S A) :=
   fun m additional => do
@@ -654,7 +654,7 @@ def std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::len"]
 def smallvec.SmallVec.len
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result Std.Usize :=
   fun v => ok (alloc.vec.Vec.len v.data)
@@ -665,7 +665,7 @@ def smallvec.SmallVec.len
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::push"]
 def smallvec.SmallVec.push
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Clause0_Item → Result (smallvec.SmallVec A
     Clause0_Item) :=
@@ -677,7 +677,7 @@ def smallvec.SmallVec.push
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::clear"]
 def smallvec.SmallVec.clear
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result (smallvec.SmallVec A Clause0_Item) :=
   fun _ => ok ⟨alloc.vec.Vec.new _⟩
@@ -688,8 +688,8 @@ def smallvec.SmallVec.clear
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::from_slice"]
 def smallvec.SmallVec.from_slice
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) (coremarkerCopyInst : core.marker.Copy Clause0_Item) :
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
+  Clause0_Item) (_ : core.marker.Copy Clause0_Item) :
   Slice Clause0_Item → Result (smallvec.SmallVec A Clause0_Item) :=
   fun s => ok ⟨⟨s⟩⟩
 
@@ -700,8 +700,8 @@ def smallvec.SmallVec.from_slice
 @[rust_fun
   "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::extend_from_slice"]
 def smallvec.SmallVec.extend_from_slice
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) (coremarkerCopyInst : core.marker.Copy Clause0_Item) :
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
+  Clause0_Item) (_ : core.marker.Copy Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Slice Clause0_Item → Result
     (smallvec.SmallVec A Clause0_Item) :=
   fun v s =>
@@ -716,7 +716,7 @@ def smallvec.SmallVec.extend_from_slice
 @[rust_fun
   "smallvec::{core::ops::deref::Deref<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref"]
 def smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result (Slice Clause0_Item) :=
   fun v => ok v.data.slice
@@ -728,7 +728,7 @@ def smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
 @[rust_fun
   "smallvec::{core::ops::deref::DerefMut<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref_mut"]
 def smallvec.SmallVec.Insts.CoreOpsDerefDerefMutSlice.deref_mut
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result ((Slice Clause0_Item) × (Slice
     Clause0_Item → smallvec.SmallVec A Clause0_Item)) :=
@@ -742,7 +742,7 @@ def smallvec.SmallVec.Insts.CoreOpsDerefDerefMutSlice.deref_mut
   "smallvec::{core::ops::index::Index<smallvec::SmallVec<@A, @Clause0_Item>, @I, @Clause1_Output>}::index"]
 def smallvec.SmallVec.Insts.CoreOpsIndexIndex.index
   {A : Type _} {I : Type _} {Clause0_Item : Type _} {Clause1_Output : Type _}
-  (ArrayInst : smallvec.Array A Clause0_Item)
+  (_ : smallvec.Array A Clause0_Item)
   (coresliceindexSliceIndexISliceClause1_OutputInst :
   core.slice.index.SliceIndex I (Slice Clause0_Item) Clause1_Output) :
   smallvec.SmallVec A Clause0_Item → I → Result Clause1_Output :=
@@ -756,7 +756,7 @@ def smallvec.SmallVec.Insts.CoreOpsIndexIndex.index
   "smallvec::{core::iter::traits::collect::FromIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item>}::from_iter"]
 def smallvec.SmallVec.Insts.CoreIterTraitsCollectFromIterator.from_iter
   {A : Type _} {I : Type _} {Clause0_Item : Type _} {Clause1_IntoIter : Type _}
-  (ArrayInst : smallvec.Array A Clause0_Item)
+  (_ : smallvec.Array A Clause0_Item)
   (coreitertraitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator I Clause0_Item Clause1_IntoIter) :
   I → Result (smallvec.SmallVec A Clause0_Item) :=
@@ -769,7 +769,7 @@ def smallvec.SmallVec.Insts.CoreIterTraitsCollectFromIterator.from_iter
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::next"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.IntoIter A Clause0_Item → Result ((Option Clause0_Item) ×
     (smallvec.IntoIter A Clause0_Item)) :=
@@ -783,8 +783,8 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::map"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
-  {A : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _} (ArrayInst :
-  smallvec.Array A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBInst :
+  {A : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _} (_ :
+  smallvec.Array A Clause0_Item) (_ :
   core.ops.function.FnMut F Clause0_Item B) :
   smallvec.IntoIter A Clause0_Item → F → Result (core.iter.adapters.map.Map
     (smallvec.IntoIter A Clause0_Item) F) :=
@@ -796,7 +796,7 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::all"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.all
-  {A : Type _} {Clause0_Item : Type _} {F : Type _} (ArrayInst : smallvec.Array
+  {A : Type _} {Clause0_Item : Type _} {F : Type _} (_ : smallvec.Array
   A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBoolInst :
   core.ops.function.FnMut F Clause0_Item Bool) :
   smallvec.IntoIter A Clause0_Item → F → Result (Bool × (smallvec.IntoIter A
@@ -809,7 +809,7 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.all
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::any"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.any
-  {A : Type _} {Clause0_Item : Type _} {F : Type _} (ArrayInst : smallvec.Array
+  {A : Type _} {Clause0_Item : Type _} {F : Type _} (_ : smallvec.Array
   A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBoolInst :
   core.ops.function.FnMut F Clause0_Item Bool) :
   smallvec.IntoIter A Clause0_Item → F → Result (Bool × (smallvec.IntoIter A
@@ -822,7 +822,7 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.any
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::find"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.find
-  {A : Type _} {Clause0_Item : Type _} {P : Type _} (ArrayInst : smallvec.Array
+  {A : Type _} {Clause0_Item : Type _} {P : Type _} (_ : smallvec.Array
   A Clause0_Item) (coreopsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
   core.ops.function.FnMut P Clause0_Item Bool) :
   smallvec.IntoIter A Clause0_Item → P → Result ((Option Clause0_Item) ×
@@ -835,7 +835,7 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.find
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::position"]
 def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.position
-  {A : Type _} {Clause0_Item : Type _} {P : Type _} (ArrayInst : smallvec.Array
+  {A : Type _} {Clause0_Item : Type _} {P : Type _} (_ : smallvec.Array
   A Clause0_Item) (coreopsfunctionFnMutPTupleClause0_ItemBoolInst :
   core.ops.function.FnMut P Clause0_Item Bool) :
   smallvec.IntoIter A Clause0_Item → P → Result ((Option Std.Usize) ×
@@ -861,7 +861,7 @@ def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.sum
 @[rust_fun
   "smallvec::{core::iter::traits::collect::IntoIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item, smallvec::IntoIter<@A, @Clause0_Item>>}::into_iter"]
 def smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result (smallvec.IntoIter A Clause0_Item) :=
   fun v => ok ⟨v.data.val⟩
@@ -873,7 +873,7 @@ def smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIte
 @[rust_fun
   "smallvec::{core::iter::traits::collect::IntoIterator<&'a smallvec::SmallVec<@A, @Clause0_Item>, &'a @Clause0_Item, core::slice::iter::Iter<'a, @Clause0_Item>>}::into_iter"]
 def SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIter.into_iter
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
+  {A : Type _} {Clause0_Item : Type _} (_ : smallvec.Array A
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result (core.slice.iter.Iter Clause0_Item) :=
   fun v => core.slice.Slice.iter v.data.slice
@@ -883,7 +883,7 @@ def SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIt
     Name pattern: [smallvec::{smallvec::Array<[@T; 8], @T>}::size]
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::Array<[@T; 8], @T>}::size"]
-def ArrayT8.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize :=
+def ArrayT8.Insts.SmallvecArray.size (_ : Type _) : Result Std.Usize :=
   ok 8#usize
 
 /-- [smallvec::{impl smallvec::Array<T> for [T; 4usize]}::size]:
@@ -891,7 +891,7 @@ def ArrayT8.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize :=
     Name pattern: [smallvec::{smallvec::Array<[@T; 4], @T>}::size]
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::Array<[@T; 4], @T>}::size"]
-def ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize :=
+def ArrayT4.Insts.SmallvecArray.size (_ : Type _) : Result Std.Usize :=
   ok 4#usize
 
 /-- [smallvec::{impl smallvec::Array<T> for [T; 16usize]}::size]:
@@ -899,14 +899,14 @@ def ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize :=
     Name pattern: [smallvec::{smallvec::Array<[@T; 16], @T>}::size]
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::Array<[@T; 16], @T>}::size"]
-def ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize :=
+def ArrayT16.Insts.SmallvecArray.size (_ : Type _) : Result Std.Usize :=
   ok 16#usize
 
 namespace KernelModel
 
 /-- Lawfulness required for the identity-key specifications. It is a hypothesis about the translated Rust comparison, not an axiom about arbitrary Eq dictionaries. -/
 def EqSpec (eq : core.cmp.Eq K) : Prop :=
-  ∀ k q, eq.partialEqInst.eq k q = ok (decide (k = q))
+  ∀ k q, eq.partialEqInst.eq k q = ok (@decide (k = q) (Classical.propDecidable _))
 
 /-- Lawfulness of a borrowed-key view, including termination of Borrow and Eq. -/
 def BorrowSpec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K → Q) : Prop :=
@@ -914,8 +914,8 @@ def BorrowSpec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K 
 
 theorem search_spec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eq view) (q : Q) (entries : List (K × V)) :
-    FiniteMap.search borrow eq q entries = ok (entries.find? (fun p => view p.1 = q)) := by
-  have heq : ∀ k q, eq.partialEqInst.eq k q = ok (decide (k = q)) := h.2
+    FiniteMap.search borrow eq q entries = ok (entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))) := by
+  have heq : ∀ k q, eq.partialEqInst.eq k q = ok (@decide (k = q) (Classical.propDecidable _)) := h.2
   induction entries with
   | nil => rfl
   | cons p ps ih =>
@@ -933,7 +933,7 @@ theorem withContents_spec (m : std.collections.hash.map.HashMap K V S A) (c : Fi
     (hashQ : core.hash.Hash Q) (eqQ : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eqQ view) (m : std.collections.hash.map.HashMap K V S A) (q : Q) :
     std.collections.hash.map.HashMap.get eqK hashK build borrow hashQ eqQ m q
-      ⦃ r => r = (m.contents.entries.find? (fun p => view p.1 = q)).map Prod.snd ⦄ := by
+      ⦃ r => r = (m.contents.entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))).map Prod.snd ⦄ := by
   simp [std.collections.hash.map.HashMap.get, search_spec borrow eqQ view h]
 
 @[step] theorem map_contains_spec (eqK : core.cmp.Eq K) (hashK : core.hash.Hash K)
@@ -941,16 +941,16 @@ theorem withContents_spec (m : std.collections.hash.map.HashMap K V S A) (c : Fi
     (hashQ : core.hash.Hash Q) (eqQ : core.cmp.Eq Q) (view : K → Q)
     (h : BorrowSpec borrow eqQ view) (m : std.collections.hash.map.HashMap K V S A) (q : Q) :
     std.collections.hash.map.HashMap.contains_key eqK hashK build borrow hashQ eqQ m q
-      ⦃ r => r = (m.contents.entries.find? (fun p => view p.1 = q)).isSome ⦄ := by
+      ⦃ r => r = (m.contents.entries.find? (fun p => @decide (view p.1 = q) (Classical.propDecidable _))).isSome ⦄ := by
   simp [std.collections.hash.map.HashMap.contains_key, search_spec borrow eqQ view h]
 
 theorem search_identity (eqK : core.cmp.Eq K) (h : EqSpec eqK) (m : FiniteMap K V) (k : K) :
     FiniteMap.search ⟨fun k => ok k⟩ eqK k m.entries =
-      ok (m.entries.find? (fun p => p.1 = k)) :=
+      ok (m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _))) :=
   search_spec _ _ id ⟨fun _ => rfl, h⟩ k m.entries
 
 theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
-    (h : entries.find? (fun p => decide (p.1 = k)) = some p) : p.1 = k := by
+    (h : entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = some p) : p.1 = k := by
   have := List.find?_some h
   simpa using this
 
@@ -966,7 +966,7 @@ theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
     (Nat.le_trans (FiniteMap.put_length_le _ _ _) hSize)
   obtain ⟨m', hret, hc⟩ := hp
   simp only [std.collections.hash.map.HashMap.insert, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [hret, bind_ok, spec_ok]
@@ -989,7 +989,7 @@ theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
     std.collections.hash.map.HashMap.remove eqK hashK build ⟨fun k => ok k⟩ hashK eqK m k
       ⦃ old m' => old = m.contents.lookup k ∧ m'.contents.lookup k = none ⦄ := by
   simp only [std.collections.hash.map.HashMap.remove, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [spec_ok]
@@ -1066,14 +1066,14 @@ namespace KernelModel
 
 theorem lookup_updateValue (m : FiniteMap K V) (k q : K) (v : V) :
     (updateValue m k v).lookup q =
-      (m.entries.find? (fun p => decide (p.1 = q))).map
-        (fun p => if p.1 = k then v else p.2) := by
+      (m.entries.find? (fun p => @decide (p.1 = q) (Classical.propDecidable _))).map
+        (fun p => @ite _ (p.1 = k) (Classical.propDecidable _) v p.2) := by
   simp [FiniteMap.lookup, updateValue, List.find?_map, Function.comp_def]
 
 theorem lookup_updateValue_same (m : FiniteMap K V) (k : K) (old v : V)
     (h : m.lookup k = some old) : (updateValue m k v).lookup k = some v := by
   rw [lookup_updateValue]
-  generalize hf : m.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none => simp only [FiniteMap.lookup, hf, Option.map_none] at h; contradiction
   | some p => simp [find_key _ _ _ hf]
@@ -1090,7 +1090,7 @@ theorem lookup_updateValue_same (m : FiniteMap K V) (k : K) (old v : V)
           | .Occupied o => .Occupied {o with value := v}
           | .Vacant o => .Vacant {o with value := some v})).contents.lookup k = some v ⦄ := by
   simp only [std.collections.hash.map.HashMap.entry, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none =>
     simp only [hSize, ↓reduceDIte, spec_ok]
@@ -1201,7 +1201,7 @@ theorem FiniteMap.lookup_erase_other (m : FiniteMap K V) (k q : K) (h : q ≠ k)
     std.collections.hash.map.HashMap.remove eqK hashK build ⟨fun k => ok k⟩ hashK eqK m k
       ⦃ _ m' => m'.contents.lookup q = m.contents.lookup q ⦄ := by
   simp only [std.collections.hash.map.HashMap.remove, search_identity eqK hEq, bind_ok]
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
+  generalize hf : m.contents.entries.find? (fun p => @decide (p.1 = k) (Classical.propDecidable _)) = found
   cases found with
   | none => simp
   | some p =>

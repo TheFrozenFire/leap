@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EngineNamesFacts
 import Layered.Stateful.EnginePhysCore
 
@@ -487,7 +488,7 @@ elab "derive_names_frame " fn:ident : command => do
   let frameType := mkIdent (declName ++ `NamesFrame)
   let theoremName := mkIdent (declName ++ `names_kept)
   let recursive ← liftTermElabM do
-    pure (PartialFixpoint.eqnInfoExt.find? (← getEnv) declName).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) declName
   elabCommand (← `(command| helper_names_type $fn))
   if recursive then
     elabWithHeartbeats 4000000 (← `(command|

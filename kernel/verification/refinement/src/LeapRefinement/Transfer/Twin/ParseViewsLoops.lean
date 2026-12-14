@@ -285,10 +285,8 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
               hvc, hnb1', ite_eq_left hb1, hnb2', ite_eq_left hb2] at ⊢
             simp only [bind_ok, hbk] at ⊢
             rw [← hi6v] at ⊢
-            first
-              | change Std.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
-              | show Bind.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
-            first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+            change Std.bind (ok (Sum.inr (mv, bk i6, f0, ls, ri1, sv))) _ = ok w0
+            rw [bind_ok]
             change mv.pop_ready_loop (bk i6) f0 ls ri1 sv = ok w0
             exact (hcall () _ _ _ _ hcall1).2 hb' hq1
           · rw [ite_eq_right hb2] at hv2
@@ -326,11 +324,8 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
             simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_left hc2, hvr,
               hvc, hnb1', ite_eq_right hb1, hnb2', ite_eq_left hb2] at ⊢
             simp only [bind_ok, hbk] at ⊢
-            trace_state
-            first
-              | change Std.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
-              | show Bind.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
-            first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+            change Std.bind (ok (Sum.inr (mv, bk vc, f0, ls, ch1, sv))) _ = ok w0
+            rw [bind_ok]
             change mv.pop_ready_loop (bk vc) f0 ls ch1 sv = ok w0
             exact (hcall () _ _ _ _ hcall1).2 hb' hq1
           · rw [ite_eq_right hb2] at hv2
@@ -368,10 +363,8 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
           simp only [bind_ok, ite_eq_left hc, ht1, hch1, hri1, ite_eq_right hc2,
             hv1, hnb2', ite_eq_left hb2] at ⊢
           simp only [bind_ok, hbk] at ⊢
-          first
-            | change Std.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
-            | show Bind.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
-          first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+          change Std.bind (ok (Sum.inr (mv, bk v1, f0, ls, ch1, sv))) _ = ok w0
+          rw [bind_ok]
           change mv.pop_ready_loop (bk v1) f0 ls ch1 sv = ok w0
           exact (hcall () _ _ _ _ hcall1).2 hb' hq1
         · rw [ite_eq_right hb2] at hv2
@@ -418,7 +411,7 @@ theorem parse.views.ModuleViews.pop_ready_src
     obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
     change Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
     rw [hm1]
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     obtain ⟨e2, he2, h⟩ := body_bind_lift_ok h
     rw [he2, bind_ok]
     by_cases hc2 : e2 = true
@@ -479,10 +472,9 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
     have hqP : AllReplies (LegalReply pureClosures own) midP := by
       rw [hpre] at hq'; exact allReplies_suffix hq'
     obtain ⟨ao, ar⟩ := pr
-    first | change Std.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
-          | show Bind.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
+    change Std.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
     rw [hpop']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     cases ao with
     | none =>
       change Result.ok rk = Result.ok w0
@@ -500,29 +492,20 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
         rw [hpre2] at hqP; exact allReplies_suffix hqP
       have hcall1 : callCore () (bd.2, mvv, a4.2 bd.1, dp, a1.2 rn, a2) midB = ok (w0, mid0) :=
         MBody.evalWith_call_ok hrun
-      first | change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
-            | show Bind.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
+      change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
       rw [hm1]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      rw [bind_ok]
       try dsimp only
-      first | change Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
-            | show Bind.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
+      change Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
       rw [h2]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      first | show Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Usize)) dp val) _ = Result.ok w0
-            | show Bind.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Usize)) dp val) _ = Result.ok w0
+      rw [bind_ok]
       rw [h3]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      try dsimp only
-      first | show Std.bind (lift (ig.deref_mut)) _ = Result.ok w0
-            | show Bind.bind (lift (ig.deref_mut)) _ = Result.ok w0
+      rw [bind_ok]
       rw [h4]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      try dsimp only
-      first | change Std.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
-            | show Bind.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
+      rw [bind_ok]
+      change Std.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
       rw [hrel']
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      rw [bind_ok]
       change parse.views.ModuleViews.canonical_ranks_loop1 (bd.2) mvv (a4.2 bd.1) dp (a1.2 rn) a2 = ok w0
       exact (hcall () _ _ _ _ hcall1).2 hb' hqB
   exact key.2 hb hq
@@ -598,10 +581,9 @@ theorem parse.views.Input.refresh_context_loop_src
     dsimp only at hrun ⊢
     cases ao with
     | none =>
-      first | change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
-            | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
       rw [hnx]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      rw [bind_ok]
       change Result.ok na = Result.ok w0
       exact (MBody.evalWith_lift_ok hrun).1
     | some val =>
@@ -611,19 +593,16 @@ theorem parse.views.Input.refresh_context_loop_src
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hspell
       have hqS : AllReplies (LegalReply pureClosures own) midS := by
         rw [hpre] at hq'; exact allReplies_suffix hq'
-      first | change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
-            | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      change Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
       rw [hnx]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      first | change Std.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
-            | show Bind.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
+      rw [bind_ok]
+      change Std.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
       rw [hspell']
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      first | change Std.bind (na.update val.1 a1) _ = Result.ok w0
-            | show Bind.bind (na.update val.1 a1) _ = Result.ok w0
+      rw [bind_ok]
+      change Std.bind (na.update val.1 a1) _ = Result.ok w0
       obtain ⟨a2, hupd, hrun⟩ := bind_lift_ok hrun
       rw [hupd]
-      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      rw [bind_ok]
       have hcall1 : callCore () (ar, sl, a2) midS = ok (w0, mid0) := MBody.evalWith_call_ok hrun
       change parse.views.Input.refresh_context_loop ar sl a2 = ok w0
       exact (hcall () _ _ _ _ hcall1).2 hN hL hD hC hqS
