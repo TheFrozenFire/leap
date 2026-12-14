@@ -1896,10 +1896,6 @@ end suffix2
 
 /-! ### 3. Assembly of `ExtendingWriterDecodes` from the section specs -/
 
-/-- `ExtendingWriterDecodes` from the extending section specs, the shared `PackedDecodeRoundTripSpec`
-and `StorageTableSpec`, and `base_image_reads`: each section's base bytes decode through the base
-directory to the witness's `baseV`, which agrees with the input's arena prefixes
-(`ExtendingBaseWitness.prefix*`), and the suffix records decode to the rest. -/
 private theorem writtenExtendedSection {fp : U64} {source : U64 × U64} {count64 : U64}
     {sections : List (List U8)} {B : ByteArray} {dir : Directory} {id baseCount count : Nat}
     {baseBytes suffix : List U8}
@@ -2863,6 +2859,10 @@ private theorem extendingWriterFromWrites (hPacked : WritePackedNodesExtendingSp
     hpackRec hextraRec hlaRead hwmRead baseWords hreads hin4 hbpp hdecNat hdecStr hdecLvl hdecName
     hdecDisp
 
+/-- `ExtendingWriterDecodes` from the extending section specs, the shared `PackedDecodeRoundTripSpec`
+and `StorageTableSpec`, and `base_image_reads`: each section's base bytes decode through the base
+directory to the witness's `baseV`, which agrees with the input's arena prefixes
+(`ExtendingBaseWitness.prefix*`), and the suffix records decode to the rest. -/
 theorem extending_writer_decodes_of_sections
     (hPacked : WritePackedNodesExtendingSpec) (hExtra : WriteExtraExtendingSpec)
     (hLevelArgs : WriteLevelArgsExtendingSpec) (hWideMasks : WriteWideMasksExtendingSpec)
