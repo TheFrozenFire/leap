@@ -1,5 +1,6 @@
 """The heartbeat report's task policy: leap-rows.py names each command's policy from its profile lines, and report.py
-joins only the rows of stock's side's (`python3 -m unittest bench/heartbeats/test_report.py`)."""
+joins only the rows of stock's side's, and names the modules the synchronous pass lacks
+(`python3 -m unittest bench/heartbeats/test_report.py`)."""
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,12 @@ class TaskPolicyTest(unittest.TestCase):
         kept, mismatched = report.synchronous(rows)
         self.assertEqual(list(kept), [('M', 0)])
         self.assertEqual(mismatched, [('M', 1), ('M', 2)])
+
+    def test_modules_the_synchronous_pass_lacks_are_named(self):
+        profiled = {('A', 0): None, ('A', 1): None, ('B', 0): None, ('Dep', 0): None}
+        self.assertEqual(report.uncovered(profiled, {('A', 0): None}, {'A', 'B'}), ['B'])
+        self.assertEqual(report.uncovered(profiled, {}, {'A', 'B'}), ['A', 'B'])
+        self.assertEqual(report.uncovered(profiled, {('A', 1): None, ('B', 0): None}, {'A', 'B'}), [])
 
     def test_a_profile_line_without_its_policy_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

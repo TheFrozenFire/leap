@@ -446,9 +446,10 @@ function series() {
   const ms = msAll.filter(p => p.shape === 'user' && p.method !== 'probe');
   const mk = k => ms.filter(p => p[k] != null).map(p => ({ ...p, v: p[k] }));
   // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects,
-  // from the reports that join one task policy on both sides (`taskPolicy`); the earlier reports joined leap's
-  // asynchronous rows with stock's synchronous ones and stay in the data, not in the ratio.
-  const hb = (DATA.heartbeats || []).filter(r => r.taskPolicy === 'sync').map(r => {
+  // from the reports that join one task policy on both sides (`taskPolicy`) and whose synchronous pass covered every
+  // profiled module of every project (`complete`); the earlier reports joined leap's asynchronous rows with stock's
+  // synchronous ones and stay in the data, not in the ratio.
+  const hb = (DATA.heartbeats || []).filter(r => r.taskPolicy === 'sync' && r.complete).map(r => {
     const ps = Object.values(r.projects || {});
     const leap = ps.reduce((a, x) => a + x.leap, 0), stock = ps.reduce((a, x) => a + x.stock, 0);
     return stock ? { ...at(r), r, v: leap / stock, over: ps.reduce((a, x) => a + x.over, 0), commands: ps.reduce((a, x) => a + x.commands, 0) } : null;
