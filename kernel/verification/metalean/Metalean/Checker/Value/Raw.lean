@@ -1883,6 +1883,7 @@ def saturateAllInds (kE : KEnv) (selfPos selfNparams : Nat) (selfNindices : Arra
     pure (.letE t' v' b')
   | e => pure e
 termination_by 2 * sizeOf e
+decreasing_by all_goals (simp_wf; first | done | omega)
 
 def saturateApp (kE : KEnv) (selfPos selfNparams : Nat) (selfNindices : Array Nat)
     (e : KExpr) (args : List KExpr) : Except Failure KExpr :=
@@ -1896,6 +1897,7 @@ def saturateApp (kE : KEnv) (selfPos selfNparams : Nat) (selfNindices : Array Na
     let h' ← saturateAllInds kE selfPos selfNparams selfNindices h
     pure (kApps h' args.toArray)
 termination_by 2 * sizeOf e + 1
+decreasing_by all_goals (simp_wf; first | done | omega)
 
 def saturateAllIndsList (kE : KEnv) (selfPos selfNparams : Nat) (selfNindices : Array Nat)
     (es : List KExpr) : Except Failure (List KExpr) :=
@@ -1906,6 +1908,7 @@ def saturateAllIndsList (kE : KEnv) (selfPos selfNparams : Nat) (selfNindices : 
     let xs' ← saturateAllIndsList kE selfPos selfNparams selfNindices xs
     pure (x' :: xs')
 termination_by 2 * sizeOf es
+decreasing_by all_goals (simp_wf; first | done | omega)
 end
 
 /-- Map source field context `(P ++ fields[0..leanPos-1])` to ordinary-field context `(P ++ ords[0..targetOrdCount-1])`. -/
@@ -3532,6 +3535,7 @@ def indHeadsToAxiomsInC (pos numPrim : Nat)
     pure (.letE t' v' b')
   | e => pure e
 termination_by sizeOf e
+decreasing_by all_goals (simp_wf; first | done | omega)
 
 def indHeadsToAxiomsInCList (pos numPrim : Nat)
     (ctorFlatPos : Std.HashMap (Nat × Nat) Nat)
@@ -3543,6 +3547,7 @@ def indHeadsToAxiomsInCList (pos numPrim : Nat)
     let xs' ← indHeadsToAxiomsInCList pos numPrim ctorFlatPos metaOrders xs
     pure (x' :: xs')
 termination_by sizeOf es
+decreasing_by all_goals (simp_wf; first | done | omega)
 end
 
 /-- Build the expected Lean-order recursor type for `(pos, sNat)` translated into world `C` (`stC`). -/

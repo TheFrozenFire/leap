@@ -12,7 +12,6 @@ to the generated `Twin.Body.Kernel.nbe.Engine` entry points.
 -/
 
 set_option autoImplicit false
-set_option maxRecDepth 100000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
