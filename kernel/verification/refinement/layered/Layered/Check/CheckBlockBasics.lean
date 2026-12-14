@@ -593,7 +593,7 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
-  have hflat := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hflat := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1
   have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt hcn
   obtain ⟨-, -, hxk, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hcn
   simp only at hout hflat hsp hxk

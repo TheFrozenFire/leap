@@ -550,7 +550,8 @@ theorem str_name_compact {ev ev' : env.Environment} {pre n : U32} {part : Str} (
   obtain ⟨_, -, run⟩ := bind_eq_ok run
   exact (ordinaryNameTables (by intro h; cases h) run).2
 
-private theorem reservedRecursorNamesLoopFlat :
+/-- The recursor-name loop keeps the name map's flat table. -/
+theorem reserved_recursor_names_loop_fixed :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
       inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
@@ -564,15 +565,6 @@ private theorem reservedRecursorNamesLoopFlat :
     obtain ⟨⟨_, ev⟩, hname, h⟩ := bind_eq_ok h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     exact (ih _ _ _ _ h).trans (strNameFlat hname).2
-
-/-- The recursor-name loop keeps the name map's flat table, on consistent name tables. -/
-theorem reserved_recursor_names_loop_fixed :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      out.2.env.name_map.flat = inp.env.name_map.flat := by
-  intro iter inp names out h _
-  exact reservedRecursorNamesLoopFlat iter inp names out h
 
 /-- `Environment::num_name` without a compact interning table leaves none. Route: as `str_name_compact`, through
 `num_name_in`'s `none` arm. -/
