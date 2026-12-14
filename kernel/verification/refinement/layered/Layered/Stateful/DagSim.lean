@@ -249,7 +249,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
   | ⟨.thaw fid threads, pre, ret, post, _⟩ =>
       ∃ arcFr inp',
         pre.frozens fid = some arcFr ∧
-        snapshot.thaw.thaw arcFr threads = .ok inp' ∧
+        snapshot.thaw.thaw' arcFr threads = .ok inp' ∧
         ret = pre.nextInputId ∧
         post = pre.allocInput inp'
 
@@ -527,9 +527,6 @@ local elab_rules : tactic
   | `(tactic| finish_tx_mutual $call:ident [ $[$fns:ident $ihs:ident],* ]) =>
     finishTxFrame call (fns.zip ihs |>.map fun (a, b) => (a.getId, b.getId))
 
-private def elabTxWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
-  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
-
 local elab "derive_tx_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let thmName := txFramePrefix ++ declName ++ `kept
@@ -550,7 +547,7 @@ local elab "derive_tx_frame " fn:ident : command => do
       hints := .regular 0
       safety := .safe })
   if recursive then
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         tx_intro_fixed $fn
@@ -561,7 +558,7 @@ local elab "derive_tx_frame " fn:ident : command => do
         tx_unwind call
         all_goals finish_tx_loop call loop ih))
   else
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         intros
@@ -652,7 +649,7 @@ derive_tx_frame Kernel.parse.Input.check_string_literals_loop
 derive_tx_frame Kernel.parse.Input.check_string_literals
 derive_tx_frame Kernel.parse.query.Input.query_loop0_loop0
 derive_tx_frame Kernel.parse.query.Input.query_loop0
-derive_tx_frame Kernel.parse.query.Input.query
+derive_tx_frame Kernel.parse.query.Input.query'
 derive_tx_frame Kernel.parse.query.Input.whnf_under
 derive_tx_frame Kernel.parse.query.Input.infer_under
 derive_tx_frame Kernel.parse.query.Input.is_def_eq_under
@@ -934,7 +931,6 @@ derive_tx_frame Kernel.inductive.Nested.replace_uncached_loop
 private abbrev NestedReplaceOut :=
   core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
 
-set_option maxHeartbeats 4000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.replace.kept :
     ∀ self input e (out : NestedReplaceOut),
       inductive.Nested.replace self input e = Result.ok out → KeepsTx.keeps input.transaction out := by
@@ -1001,7 +997,6 @@ private abbrev RestoreP4 := fun (fn : inductive.Nested → parse.Input → U32 �
     fn n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok out →
     KeepsTx.keeps input.transaction out
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore_all.kept
     (self : inductive.Nested) (input : parse.Input) (es : Slice U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreAllOut)
@@ -1071,7 +1066,6 @@ theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductiv
       all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
   exact hAll self input es out h
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore.kept
     (self : inductive.Nested) (input : parse.Input) (e : U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreOut)
@@ -1391,9 +1385,9 @@ private theorem from_image_tx {img threads inp'}
   · cases Result.ok_injective h
 
 private theorem thaw_tx {fr threads inp'}
-    (h : snapshot.thaw.thaw fr threads = Result.ok inp') :
+    (h : snapshot.thaw.thaw' fr threads = Result.ok inp') :
     inp'.transaction = none := by
-  unfold snapshot.thaw.thaw at h
+  unfold snapshot.thaw.thaw' at h
   unwind h
   have h1 := F.refresh_context _ false inp' h
   dsimp only at h1
@@ -4011,7 +4005,7 @@ theorem dag_step_thaw {emitted : List (List UInt8)}
     {kF : Model.FrozenK} {mF : Meaning}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
     (hcertF : CertFrozen emitted kF mF fr)
-    (hcall : snapshot.thaw.thaw fr threads = .ok s') :
+    (hcall : snapshot.thaw.thaw' fr threads = .ok s') :
     ∃ (g' : RepGhost),
       kF.Quiescent ∧
       meaningOfInput s' = mF ∧
@@ -13071,8 +13065,8 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     · rename_i hjEq; subst hjEq
       have hpost : post = pre.allocInput s' := (Option.some.inj leave).symm
       let fr : alloc.sync.Arc snapshot.thaw.Frozen := args.down
-      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).eval
-          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).entry used = .ok (s', []) := run
+      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).eval
+          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).entry used = .ok (s', []) := run
       obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr hfrLive
       obtain ⟨_, hcertF⟩ := hsim.frozenCert fid fr hfrLive
       obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness

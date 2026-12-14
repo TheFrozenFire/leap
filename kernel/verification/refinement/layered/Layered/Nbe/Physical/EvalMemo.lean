@@ -730,13 +730,148 @@ private theorem eval_under_args_mut_keyed_core {W : World} {fs : Proof.Core.Func
   eval_under_args_mut_keyed hc.eval_memo_keyed hinv hrep hbel hargs hargsBel hoAllow huEnv huPushed hnf hMask hpat
     hpp hmk
 
+/-- The free-mask path of `eval_under_args_mut` (non-bound node, nonzero short bound, no free
+variables): prune the pushed arguments under the mask, or fall back to the loop and `eval_memo`. -/
+private theorem eval_under_args_mut_step_mask {W : World} {fs : Proof.Core.Functions}
+    (hc : CoreContract W fs) {G Δ} {en en' : nbe.Engine} {env1 env1' : nbe.EnvId} {pushed : Slice nbe.V}
+    {n n' : Usize} {body : U32} {σ : CEnv} {as_ : List CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
+    (hargs : List.Forall₂ (ReadsVal (EngineRd en)) (pushed.val.take n.val) as_)
+    (hargsBel : ∀ a ∈ as_, a.Below en.d.val)
+    (hoAllow : o.Allows Δ) (huEnv : UsableBy o (G.handles.env env1))
+    (huPushed : ∀ u ∈ pushed.val.take n.val, UsableBy o (G.handles.val u))
+    (hdep : HasFree W body → ∃ c, o = .dependent c)
+    (h : Proof.Core.eval_under_args_mut (Proof.Core.body fs) en env1 pushed n body = ok (r, en', env1', n'))
+    {vw bp m sb} (hvw : en.view = ok vw) (hbp : nbe.View.impl.packed vw body = ok bp)
+    (hkd : ¬ bp.kind = .Bound) (hm : bp.meta = ok m) (hsb : m.short_bound = ok sb)
+    (hsb0 : ¬ sb = 0#u16) (hb1 : m.has_free = ok false) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      ((env1' = env1 ∧ n' = n) ∨
+       (n' = 0#usize ∧ EnvRep (EngineRd en') env1' (pushArgs σ as_) ∧ UsableBy o (G'.handles.env env1'))) ∧
+      match (generalizing := false) r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok v =>
+        ∃ a, ReadsVal (EngineRd en') v a ∧ ScopedBy (pushArgs σ as_).Below a ∧
+          UsableBy o (G'.handles.val v) ∧
+          Evidence W G'.locals o (.eval (pushArgs σ as_) body a) := by
+  rw [Proof.Core.eval_under_args_mut.eq_body] at h
+  core_opaque dsimp only [Proof.Core.eval_under_args_mut.body] at h
+  obtain ⟨vw', hvw', h⟩ := bind_eq_ok h
+  rw [hvw] at hvw'
+  cases Result.ok_injective hvw'
+  obtain ⟨bp', hbp', h⟩ := bind_eq_ok h
+  rw [hbp] at hbp'
+  cases Result.ok_injective hbp'
+  have hpat : PackedAt en body bp := ⟨vw, hvw, hbp⟩
+  obtain ⟨pk, hpk, h⟩ := bind_eq_ok h
+  have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
+  subst hpkEq
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  have hbF : b = false := by
+    cases hk : bp.kind with
+    | Bound => exact absurd hk hkd
+    | _ =>
+      rw [hk] at hb
+      unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hb
+      exact (Result.ok_injective hb).symm
+  subst hbF
+  rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
+  obtain ⟨m', hm', h⟩ := bind_eq_ok h
+  rw [hm] at hm'
+  cases Result.ok_injective hm'
+  obtain ⟨sb', hsb', h⟩ := bind_eq_ok h
+  rw [hsb] at hsb'
+  cases Result.ok_injective hsb'
+  change (if sb = 0#u16 then _ else _) = ok (r, en', env1', n') at h
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hsb0)] at h
+  obtain ⟨b1, hb1', h⟩ := bind_eq_ok h
+  rw [hb1] at hb1'
+  cases Result.ok_injective hb1'
+  have hfallback := eval_under_args_mut_fallback (r := r) (en' := en') (env1' := env1') (n' := n')
+    hc hinv hrep hbel hargs hargsBel hoAllow huEnv huPushed hdep hpat
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs
+  have hnf : ¬ HasFree W body :=
+    hinv.world.packedHasFreeFalse vw body bp hvw hbp (packed_meta_has_free_iff hm hb1)
+  obtain ⟨oMask, hoMask, hs⟩ := bind_eq_ok hs
+  obtain ⟨⟨tM, mVal⟩, htm, hs⟩ := bind_eq_ok hs
+  have hMaskInfo : tM = en.t ∧
+      (mVal ≠ scope_backend.ALL_VARIABLES →
+        ∀ i, (i < 64 ∧ mVal.val.testBit i = true) ↔ ¬ Avoids W body i) := by
+    cases oMask with
+    | some im =>
+      obtain ⟨m1, hm1, htm⟩ := bind_eq_ok htm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
+      have hm1Eq : m1 = core.convert.num.FromU64U32.from im := by
+        simp only [lift] at hm1; exact (Result.ok_injective hm1).symm
+      have hvm : nbe.View.mask vw body = ok m1 := by
+        unfold nbe.View.mask
+        rw [hbp, bind_ok, hoMask, bind_ok, hm1Eq]
+      exact ⟨rfl, fun hne => hinv.world.viewMask vw body m1 hvw hvm hne⟩
+    | none =>
+      obtain ⟨b2, _, htm⟩ := bind_eq_ok htm
+      cases b2 with
+      | true =>
+        rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at htm
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
+        exact ⟨rfl, fun hne => absurd rfl hne⟩
+      | false =>
+        rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at htm
+        obtain ⟨m1, hm1, htm⟩ := bind_eq_ok htm
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
+        exact ⟨rfl, fun hne => hinv.world.packedMask vw body bp m1 hvw hbp hm1 hne⟩
+  obtain ⟨htMEq, hMaskSpec⟩ := hMaskInfo
+  subst htMEq
+  obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+  change (if mVal != scope_backend.ALL_VARIABLES then _ else _) = ok s1 at hs1
+  by_cases hneAllB : (mVal != scope_backend.ALL_VARIABLES) = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hneAllB)] at hs1
+    have hneAll : mVal ≠ scope_backend.ALL_VARIABLES := bne_iff_ne.mp hneAllB
+    have hMask := hMaskSpec hneAll
+    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨cons_hit, _, hs1⟩ := bind_eq_ok hs1
+    cases cons_hit with
+    | true =>
+      rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs
+      exact hfallback h
+    | false =>
+      rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
+      obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨_, hs2Val⟩ := slice_index_range_to_spec hs2
+      obtain ⟨⟨r0, self1⟩, hpp, hs1⟩ := bind_eq_ok hs1
+      cases r0 with
+      | Err f =>
+        obtain ⟨G1, hp1, hppOut⟩ := prune_pushed_spec hinv hrep (hs2Val.symm ▸ hargs)
+          hoAllow huEnv (hs2Val.symm ▸ huPushed) hpp
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, .inl ⟨rfl, rfl⟩, hppOut⟩
+      | Ok keyEnv =>
+        obtain ⟨⟨r1, self2⟩, hmk, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨G2, hpost, hout⟩ := eval_under_args_mut_keyed_core hc hinv hrep hbel
+          (hs2Val.symm ▸ hargs) hargsBel hoAllow huEnv (hs2Val.symm ▸ huPushed) hnf hMask hpat hpp hmk
+        exact ⟨G2, hpost, .inl ⟨rfl, rfl⟩, hout⟩
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hneAllB)] at hs1
+    cases Result.ok_injective hs1
+    cases Result.ok_injective hs
+    exact hfallback h
+
 /-- Physical-gate step theorem for `nbe.Engine.eval_under_args_mut` on `Proof.Core`. -/
 theorem eval_under_args_mut_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalUnderArgsMutSpec W (Proof.Core.eval_under_args_mut (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_under_args_mut.eq_body]
   intro G Δ en en' env1 env1' pushed n n' body σ as_ o r
     hinv hrep hbel hnLe hargs hargsBel hoAllow huEnv huPushed hdep h
+  have h0 := h
+  rw [Proof.Core.eval_under_args_mut.eq_body] at h
   core_opaque dsimp only [Proof.Core.eval_under_args_mut.body] at h
   have hlenEq : (pushed.val.take n.val).length = as_.length := hargs.length_eq
   have hlenN : as_.length = n.val := by
@@ -887,6 +1022,7 @@ theorem eval_under_args_mut_step {W : World} {fs : Proof.Core.Functions}
         intro Δ' hcur hΔ'
         exact Derives.eval_agree (hev0 Δ' hcur (hRef Δ' hΔ')) rfl hAgree hRestr
     · -- `short_bound ≠ 0`: try `prune_pushed` + `eval_memo_keyed`, else extend loop + `eval_memo`
+      rename_i hsb0
       obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
       have hfallback := eval_under_args_mut_fallback (r := r) (en' := en') (env1' := env1') (n' := n')
         hc hinv hrep hbel hargs hargsBel hoAllow huEnv huPushed hdep hpat
@@ -897,78 +1033,8 @@ theorem eval_under_args_mut_step {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs
         exact hfallback h
       | false =>
-        rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs
-        have hnf : ¬ HasFree W body :=
-          hinv.world.packedHasFreeFalse vw body bp hvw hbp (packed_meta_has_free_iff hm hb1)
-        obtain ⟨oMask, hoMask, hs⟩ := bind_eq_ok hs
-        obtain ⟨⟨tM, mVal⟩, htm, hs⟩ := bind_eq_ok hs
-        have hMaskInfo : tM = en.t ∧
-            (mVal ≠ scope_backend.ALL_VARIABLES →
-              ∀ i, (i < 64 ∧ mVal.val.testBit i = true) ↔ ¬ Avoids W body i) := by
-          cases oMask with
-          | some im =>
-            obtain ⟨m1, hm1, htm⟩ := bind_eq_ok htm
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
-            have hm1Eq : m1 = core.convert.num.FromU64U32.from im := by
-              simp only [lift] at hm1; exact (Result.ok_injective hm1).symm
-            have hvm : nbe.View.mask vw body = ok m1 := by
-              unfold nbe.View.mask
-              rw [hbp, bind_ok, hoMask, bind_ok, hm1Eq]
-            exact ⟨rfl, fun hne => hinv.world.viewMask vw body m1 hvw hvm hne⟩
-          | none =>
-            obtain ⟨b2, _, htm⟩ := bind_eq_ok htm
-            cases b2 with
-            | true =>
-              rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at htm
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
-              exact ⟨rfl, fun hne => absurd rfl hne⟩
-            | false =>
-              rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at htm
-              obtain ⟨m1, hm1, htm⟩ := bind_eq_ok htm
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
-              exact ⟨rfl, fun hne => hinv.world.packedMask vw body bp m1 hvw hbp hm1 hne⟩
-        obtain ⟨htMEq, hMaskSpec⟩ := hMaskInfo
-        subst htMEq
-        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-        change (if mVal != scope_backend.ALL_VARIABLES then _ else _) = ok s1 at hs1
-        by_cases hneAllB : (mVal != scope_backend.ALL_VARIABLES) = true
-        · rw [ite_eq_left_of_eq_true _ _ (eq_true hneAllB)] at hs1
-          have hneAll : mVal ≠ scope_backend.ALL_VARIABLES := bne_iff_ne.mp hneAllB
-          have hMask := hMaskSpec hneAll
-          obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨cons_hit, _, hs1⟩ := bind_eq_ok hs1
-          cases cons_hit with
-          | true =>
-            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
-            cases Result.ok_injective hs1
-            cases Result.ok_injective hs
-            exact hfallback h
-          | false =>
-            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
-            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨_, hs2Val⟩ := slice_index_range_to_spec hs2
-            obtain ⟨⟨r0, self1⟩, hpp, hs1⟩ := bind_eq_ok hs1
-            cases r0 with
-            | Err f =>
-              obtain ⟨G1, hp1, hppOut⟩ := prune_pushed_spec hinv hrep (hs2Val.symm ▸ hargs)
-                hoAllow huEnv (hs2Val.symm ▸ huPushed) hpp
-              cases Result.ok_injective hs1
-              cases Result.ok_injective hs
-              obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G1, hp1, .inl ⟨rfl, rfl⟩, hppOut⟩
-            | Ok keyEnv =>
-              obtain ⟨⟨r1, self2⟩, hmk, hs1⟩ := bind_eq_ok hs1
-              cases Result.ok_injective hs1
-              cases Result.ok_injective hs
-              obtain ⟨rfl, rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              obtain ⟨G2, hpost, hout⟩ := eval_under_args_mut_keyed_core hc hinv hrep hbel
-                (hs2Val.symm ▸ hargs) hargsBel hoAllow huEnv (hs2Val.symm ▸ huPushed) hnf hMask hpat hpp hmk
-              exact ⟨G2, hpost, .inl ⟨rfl, rfl⟩, hout⟩
-        · rw [ite_eq_right_of_eq_false _ _ (eq_false hneAllB)] at hs1
-          cases Result.ok_injective hs1
-          cases Result.ok_injective hs
-          exact hfallback h
+        exact eval_under_args_mut_step_mask hc hinv hrep hbel hargs hargsBel hoAllow huEnv huPushed hdep h0
+          hvw hbp hkd hm hsb hsb0 hb1
 
 /-- Physical-gate step theorem for `nbe.Engine.eval_under_args` on `Proof.Core`. -/
 theorem eval_under_args_step {W : World} {fs : Proof.Core.Functions}
@@ -1040,7 +1106,6 @@ private theorem evalMemoGuardedResult {I : Type} {In Out : I → Type}
       hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
     exact ⟨G2, (hp1.trans hp2).trans hp3, by cases result <;> exact hres⟩
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_step` over the twin's pure member: `guarded` is inlined in the member, with depth-limit failure and restoration of the caller's depth. The closure and keyed evaluations
 use their group contracts, and `fast_key_env_inline` uses its source equation. -/
 theorem eval_memo_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1263,7 +1328,6 @@ private theorem eval_under_args_mut_fallbackP {W : World} {cl : PureClosures} {o
       evalOrigin_refines_of_dep hoAllow huEnv3' hdep
     exact ⟨a, hvr, hsc, huV.trans hRef, fun Δ' hcur hΔ' => hev Δ' hcur (hRef Δ' hΔ')⟩
 
-set_option maxRecDepth 100000 in
 /-- Replay evaluation under mutable arguments on a legal reply cursor. -/
 theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1554,7 +1618,6 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
 private noncomputable abbrev evalMemoC0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_closure_step` over the twin's pure member. -/
 theorem eval_memo_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1574,7 +1637,6 @@ theorem eval_memo_closure_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev evalMemoC1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_closure1_step` over the twin's pure member. -/
 theorem eval_memo_closure1_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1594,7 +1656,6 @@ theorem eval_memo_closure1_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev evalMemoKeyedCMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_keyed_closure_step` over the twin's pure member. -/
 theorem eval_memo_keyed_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1614,7 +1675,6 @@ theorem eval_memo_keyed_closure_stepP {W : World} {cl : PureClosures} {own : Opt
 private noncomputable abbrev evalMemoKeyedMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_keyed_step` over the twin's pure member. -/
 theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1787,7 +1847,6 @@ theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev evalUnderArgsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_under_args_step` over the twin's pure member. -/
 theorem eval_under_args_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

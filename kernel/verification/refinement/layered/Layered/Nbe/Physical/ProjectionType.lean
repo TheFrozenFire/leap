@@ -744,14 +744,7 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                         have hlenEq : sargs.length = params.val := by
                           rw [hsargsLen, ← cast_u32_usize_val i4, hspEq]
                         obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
-                        have hjoinRef : ((G.handles.val s).join (G.handles.val st)).Refines
-                            ((G.handles.val s).join (G.handles.val st)) := LocalOrigin.Refines.refl _
-                        have hjoinA : ((G.handles.val s).join (G.handles.val st)).Allows Δ :=
-                          (LocalOrigin.join_allows_refines hsA hstA).1
-                        have hsUsJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G.handles.val s) :=
-                          (LocalOrigin.join_allows_refines hsA hstA).2.1
-                        have hstUsJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G.handles.val st) :=
-                          (LocalOrigin.join_allows_refines hsA hstA).2.2
+                        obtain ⟨hjoinA, hsUsJoin, hstUsJoin⟩ := LocalOrigin.join_allows_refines hsA hstA
                         have huBJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G1.handles.val stVal) :=
                           huB.trans hstUsJoin
                         have hs1Spec :
@@ -1214,7 +1207,6 @@ private theorem projectionDone_postP {W : World} {cl : PureClosures} {own : Opti
         fun _ _ heq => nomatch heq⟩
 
 
-set_option maxRecDepth 100000 in
 -- The large argument tuple is projected through the recursive branch.
 /-- Replay one round of the dependent projection field loop at a legal reply cursor. -/
 theorem projection_type_loop0_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1660,7 +1652,6 @@ private theorem projectionType_evidence {W : World} {G₁ G₂ G₃ G₄ : Ghost
       (fields context current allow) (whnfResult context current allow) pi (domain context current allow)
       (guard context current allow)
 
-set_option maxRecDepth 100000 in
 -- The member has nested declaration guards and a large loop argument tuple.
 /-- Replay projection typing over a legal reply cursor. -/
 theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1802,8 +1793,7 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
               · have sameIndex : ¬ (indices != 0#usize) = true := fun h => bne_iff_ne.mp h hind0
                 replace hcall := (evalWith_dite_neg sameIndex).symm.trans hcall
                 by_cases hct1 : alloc.vec.Vec.len ctors = 1#usize
-                · have hctNe : (alloc.vec.Vec.len ctors != 1#usize) = false := by simp [hct1]
-                  replace hcall := (evalWith_dite_neg (show ¬ (alloc.vec.Vec.len ctors != 1#usize) = true by simp [hct1])).symm.trans hcall
+                · replace hcall := (evalWith_dite_neg (show ¬ (alloc.vec.Vec.len ctors != 1#usize) = true by simp [hct1])).symm.trans hcall
                   obtain ⟨vs, hbvs⟩ : ∃ vs, SpineHandles (EngineRd self1) sp vs := by
                     cases hsp with
                     | spine hnd hvs _ hall _ => exact ⟨_, _, hnd, hvs, hall⟩
@@ -1815,22 +1805,14 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
                   have hforAll := spine_forall2_pt hsp hbvs
                   have hsargsLen : sargs.length = i4.val := by rw [← hforAll.length_eq, hi4Val]
                   by_cases hspEq : UScalar.cast .Usize i4 = params
-                  · have hspNe : (UScalar.cast .Usize i4 != params) = false := by simp [hspEq]
-                    replace hcall := (evalWith_dite_neg (show ¬ (UScalar.cast .Usize i4 != params) = true by simp [hspEq])).symm.trans hcall
+                  · replace hcall := (evalWith_dite_neg (show ¬ (UScalar.cast .Usize i4 != params) = true by simp [hspEq])).symm.trans hcall
                     have hlenEq : sargs.length = params.val := by
                       rw [hsargsLen, ← cast_u32_usize_val i4, hspEq]
                     obtain ⟨s1, qS1, hs1, hcall⟩ := MBody.evalWith_bind_ok hcall
                     have legalS1 : AllReplies (LegalReply cl own) qS1 := by
                       obtain ⟨front, cut⟩ := member_prefix hpre _ _ hs1
                       exact allReplies_suffix (cut ▸ legalGuard)
-                    have hjoinRef : ((G.handles.val s).join (G.handles.val st)).Refines
-                        ((G.handles.val s).join (G.handles.val st)) := LocalOrigin.Refines.refl _
-                    have hjoinA : ((G.handles.val s).join (G.handles.val st)).Allows Δ :=
-                      (LocalOrigin.join_allows_refines hsA hstA).1
-                    have hsUsJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G.handles.val s) :=
-                      (LocalOrigin.join_allows_refines hsA hstA).2.1
-                    have hstUsJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G.handles.val st) :=
-                      (LocalOrigin.join_allows_refines hsA hstA).2.2
+                    obtain ⟨hjoinA, hsUsJoin, hstUsJoin⟩ := LocalOrigin.join_allows_refines hsA hstA
                     have huBJoin : UsableBy ((G.handles.val s).join (G.handles.val st)) (G1.handles.val stVal) :=
                       huB.trans hstUsJoin
                     have hs1Spec := projectionOwnerGuard_postP (check := check1) (resLvl := result)
@@ -1952,7 +1934,6 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev projectionParamLoopMember :=
   Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member
 
-set_option maxRecDepth 100000 in
 -- The large argument tuple is projected through the recursive branch.
 /-- Replay one round of the projection parameter instantiation loop at a legal reply cursor. -/
 theorem projection_type_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}

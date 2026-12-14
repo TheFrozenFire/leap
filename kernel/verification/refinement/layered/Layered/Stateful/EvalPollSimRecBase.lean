@@ -563,7 +563,7 @@ derive_rec_mode Kernel.nbe.Engine.literal
 derive_rec_mode Kernel.nbe.Engine.neutral_apply_head
 derive_rec_mode Kernel.nbe.Engine.neutral_apply_slice
 derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic
+derive_rec_mode Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_rec_mode Kernel.nbe.Engine.major_function_expected
 derive_rec_mode Kernel.nbe.Engine.named
 derive_rec_mode Kernel.nbe.Engine.neutral_apply

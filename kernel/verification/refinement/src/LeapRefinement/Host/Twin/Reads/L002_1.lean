@@ -29,7 +29,7 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.in
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_rules_loop
 set_option maxRecDepth 100000 in
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.reserve_names_loop
 set_option maxRecDepth 100000 in

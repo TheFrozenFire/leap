@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 5: `apply` (`Proof.Core.apply`)
 
-Proves `apply_step` on the 178-component `Proof.Core` block:
+Proves `apply_step` on the `Proof.Core` block:
 - `Neutral (.Const n _ .Constructor) 0#u32` with `some n = en.known.nat_succ` and `nat_value a = some bu`:
   allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`).
 - All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.spinesPos`
@@ -300,7 +300,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev applyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_step` over the twin's pure member. -/
 theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

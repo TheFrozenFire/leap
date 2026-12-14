@@ -36,9 +36,9 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.without
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.parse.Input.insert_decl
 set_option maxRecDepth 100000 in

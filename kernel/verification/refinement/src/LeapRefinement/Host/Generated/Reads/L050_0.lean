@@ -18,6 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L050_0 Kernel.pa
 set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L050_0 Kernel.parse.artifact.Input.open_module_artifact
 set_option maxRecDepth 100000 in
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L050_0 Kernel.parse.query.Input.query
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L050_0 Kernel.parse.query.Input.query'
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L050_0

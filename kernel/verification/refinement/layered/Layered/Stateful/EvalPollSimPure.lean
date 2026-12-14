@@ -610,7 +610,7 @@ derive_tok_ok Kernel.nbe.Engine.literal
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_head
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_slice
 derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic
+derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_tok_ok Kernel.nbe.Engine.major_function_expected
 derive_tok_ok Kernel.nbe.Engine.named
 derive_tok_ok Kernel.nbe.Engine.neutral_apply

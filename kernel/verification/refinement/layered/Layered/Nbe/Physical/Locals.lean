@@ -680,7 +680,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev makeLocalMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.make_local.member
 
-set_option maxRecDepth 100000 in
 /-- `make_local_step` over the twin's pure member. -/
 theorem make_local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -765,7 +764,6 @@ theorem make_local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev localMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.local.member
 
-set_option maxRecDepth 100000 in
 /-- `local_step` over the twin's pure member. -/
 theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

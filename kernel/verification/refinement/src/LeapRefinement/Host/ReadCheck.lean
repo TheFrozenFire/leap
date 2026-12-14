@@ -227,59 +227,100 @@ partial def exprStructEq (a b : Expr) : Bool :=
   | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ => s₁ == s₂ && i₁ == i₂ && exprStructEq e₁ e₂
   | _, _ => false
 
-def countHeadForalls : Expr → Nat
-  | .forallE _ _ b _ => 1 + countHeadForalls b
-  | _ => 0
+def stripHeadForalls (e : Expr) (n : Nat := 0) : Nat × Expr :=
+  match e with
+  | .forallE _ _ b _ => stripHeadForalls b (n + 1)
+  | _ => (n, e)
+
+def countHeadForalls (e : Expr) : Nat := (stripHeadForalls e).1
+
+/-- Cached validated explicit-fixpoint group data for a single `check_host_reads` invocation: the validated `FixInfo`,
+its O(n) right-nested `PProd` slot-to-getter map, and member index map. -/
+structure ExplicitGroupCacheEntry where
+  info : Leap.Refinement.Fixpoint.FixInfo
+  projToGetter : Std.HashMap Expr Name
+  idxOf : Std.HashMap Name Nat
+
+def buildExplicitGroupCacheEntry (info : Leap.Refinement.Fixpoint.FixInfo) : ExplicitGroupCacheEntry := Id.run do
+  let n := info.declNames.size
+  let mut projToGetter : Std.HashMap Expr Name := {}
+  let mut idxOf : Std.HashMap Name Nat := {}
+  let mut cur := mkBVar 0
+  for j in [:n] do
+    let nm := info.declNames[j]!
+    idxOf := idxOf.insert nm j
+    let slot := if j + 1 < n then Expr.proj ``PProd 0 cur else cur
+    projToGetter := projToGetter.insert slot nm
+    if j + 1 < n then cur := Expr.proj ``PProd 1 cur
+  return ⟨info, projToGetter, idxOf⟩
 
 /-- Structurally verify a declared `f.eq_def` theorem for an explicit `Lean.Order.fix` group member directly against
 the validated packed functional `info.components` (independent of the equation's proof or supplied callee list; no
-`isDefEq`, no `simp`, no unfolding of the open helper). -/
-def checkExplicitUnfoldEqn (env : Environment) (f : Name) (info : Leap.Refinement.Fixpoint.FixInfo)
+`isDefEq`, no `simp`, no `whnf`, no unfolding of the open helper). -/
+def checkExplicitUnfoldEqn (env : Environment) (f : Name) (entry : ExplicitGroupCacheEntry)
     (eqNm : Name) : MetaM Unit := do
-  let some (.thmInfo eqInfo) := env.find? eqNm
+  let info := entry.info
+  let some eqInfo := env.find? eqNm
     | throwError "missing unfolding theorem {eqNm} for {f}"
+  if env.getModuleIdxFor? eqNm != env.getModuleIdxFor? f then
+    throwError "unfolding theorem {eqNm} must be declared in the same module as {f}"
+  -- In Lean 4's module system, theorems imported from a `module` without `import all` are exposed as
+  -- `axiomInfo` in the public `.olean`; local declarations in the current module must still be `thmInfo`.
+  match eqInfo with
+  | .thmInfo _ => pure ()
+  | .axiomInfo ai =>
+    if (env.getModuleIdxFor? eqNm).isNone || ai.isUnsafe || !Lean.wasOriginallyTheorem env eqNm then
+      throwError "missing unfolding theorem {eqNm} for {f}"
+    if (← Lean.collectAxioms eqNm).contains eqNm then
+      throwError "missing unfolding theorem {eqNm} for {f}"
+  | _ => throwError "missing unfolding theorem {eqNm} for {f}"
   unless eqInfo.levelParams.isEmpty do throwError "unexpected universe parameters on {eqNm}"
-  let some idx := info.declNames.idxOf? f | throwError "{f} not in fixpoint group {info.declNameNonRec}"
+  let some idx := entry.idxOf[f]? | throwError "{f} not in fixpoint group {info.declNameNonRec}"
   unless info.declNames.size == info.components.size && idx < info.components.size do
     throwError "missing component {idx} for {f} in {info.declNameNonRec}"
-  let some packVal := (env.find? info.declNameNonRec).bind (·.value?)
-    | throwError "missing pack {info.declNameNonRec}"
-  let_expr Lean.Order.fix ty _ _ _ := packVal
-    | throwError "expected Lean.Order.fix at {info.declNameNonRec}"
-  let n := info.declNames.size
-  let mut projToGetter : Std.HashMap Expr Name := {}
-  for j in [:n] do
-    projToGetter := projToGetter.insert (PProdN.proj n j ty (mkBVar 0)) info.declNames[j]!
   let part := info.components[idx]!
   let calleeConsts ← part.getAppArgs.mapM fun slot => do
-    let some g := projToGetter[slot]?
+    let some g := entry.projToGetter[slot]?
       | throwError "unvalidated callee slot {slot} in {info.declNameNonRec} at {idx}"
     pure (mkConst g)
   let expectedApp := mkAppN part.getAppFn calleeConsts
   let expectedArity := countHeadForalls (← getConstInfo f).type
-  forallTelescope eqInfo.type fun xs eqTy => do
-    unless xs.size == expectedArity do
-      throwError "{eqNm}: expected {expectedArity} arguments for {f}, got {xs.size}"
-    let some (_, lhs, rhs) := eqTy.eq? | throwError "{eqNm} is not an equality: {eqTy}"
-    let expectedLhs := mkAppN (mkConst f) xs
-    let expectedRhs := mkAppN expectedApp xs
-    unless exprStructEq lhs expectedLhs do
-      throwError "{eqNm}: LHS {lhs} does not match {expectedLhs}"
-    unless exprStructEq rhs expectedRhs do
-      throwError "{eqNm}: RHS {rhs} does not match expected fixpoint unfolding {expectedRhs}"
+  let (arity, eqTy) := stripHeadForalls eqInfo.type
+  unless arity == expectedArity do
+    throwError "{eqNm}: expected {expectedArity} arguments for {f}, got {arity}"
+  let some (_, lhs, rhs) := eqTy.eq? | throwError "{eqNm} is not an equality: {eqTy}"
+  let bvars := (Array.range arity).map fun i => mkBVar (arity - 1 - i)
+  let expectedLhs := mkAppN (mkConst f) bvars
+  let expectedRhs := mkAppN expectedApp bvars
+  unless exprStructEq lhs expectedLhs do
+    throwError "{eqNm}: LHS {lhs} does not match {expectedLhs}"
+  unless exprStructEq rhs expectedRhs do
+    throwError "{eqNm}: RHS {rhs} does not match expected fixpoint unfolding {expectedRhs}"
 
-def ownEquationFor (f? : Option Name) : MetaM (Option Name) := do
+def ownEquationForWithCache (groupCache? : Option (IO.Ref (Std.HashMap Name ExplicitGroupCacheEntry)))
+    (f? : Option Name) : MetaM (Option Name) := do
   let some f := f? | return none
   let env ← getEnv
+  if let some ref := groupCache? then
+    if let some entry := (← ref.get)[f]? then
+      let eqNm := f ++ `eq_def
+      checkExplicitUnfoldEqn env f entry eqNm
+      return some eqNm
   if let some info ← Leap.Refinement.Fixpoint.fixInfo? env f then
     if info.components.isEmpty then
       if env.contains (f ++ `eq_def) then return some (f ++ `eq_def)
       return ← getUnfoldEqnFor? f (nonRec := true)
     else
+      let entry := buildExplicitGroupCacheEntry info
+      if let some ref := groupCache? then
+        ref.modify fun m => info.declNames.foldl (fun acc nm => acc.insert nm entry) m
       let eqNm := f ++ `eq_def
-      checkExplicitUnfoldEqn env f info eqNm
+      checkExplicitUnfoldEqn env f entry eqNm
       return some eqNm
   try getUnfoldEqnFor? f (nonRec := true) catch _ => return none
+
+def ownEquationFor (f? : Option Name) : MetaM (Option Name) :=
+  ownEquationForWithCache none f?
 
 /-- The members of a mutual block's recovery family: recoveries of local members, indexed by nested `Fin.cases`. -/
 partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
@@ -359,7 +400,8 @@ def checkConfined (recovery : Name) : MetaM Unit := do
   catch e => throwError "{recovery.getPrefix}: {e.toMessageData}"
 
 /-- Walk one recovery of the host instance `inst`. -/
-def checkRecovery (inst n : Name) : MetaM Unit := do
+def checkRecovery (inst n : Name)
+    (groupCache? : Option (IO.Ref (Std.HashMap Name ExplicitGroupCacheEntry)) := none) : MetaM Unit := do
   checkConfined n
   let .thmInfo t ← getConstInfo n | throwError "{n} is not a theorem"
   let v := (stripLams t.value).headBeta
@@ -371,7 +413,7 @@ def checkRecovery (inst n : Name) : MetaM Unit := do
     let cache ← IO.mkRef (none : Option (Option Name))
     let getOwnEqn : MetaM (Option Name) := do
       if let some res := ← cache.get then return res
-      let res ← ownEquationFor targetHead?
+      let res ← ownEquationForWithCache groupCache? targetHead?
       cache.set (some res)
       return res
     walk inst getOwnEqn {} (← argNamed v `self)
@@ -384,11 +426,12 @@ def checkRecovery (inst n : Name) : MetaM Unit := do
 elab "check_host_reads " inst:ident : command => liftTermElabM do
   let inst := inst.getId
   requireModule inst `Recovers
+  let groupCache ← IO.mkRef ({} : Std.HashMap Name ExplicitGroupCacheEntry)
   let mut count : Nat := 0
   for (n, info) in (← getEnv).constants.map₂ do
     if (bodyNs inst).isPrefixOf n && !n.isInternal && n.getString! == "recovers" then
       unless info matches .thmInfo _ do throwError "{n} is not a theorem"
-      checkRecovery inst n
+      checkRecovery inst n (some groupCache)
       count := count + 1
   if count == 0 then throwError "this module declares no recovery of {inst}"
   logInfo m!"{count} recoveries of {inst} are combinator trees"

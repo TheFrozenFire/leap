@@ -2034,10 +2034,10 @@ theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
     {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
     {out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input}
     (hfailed : s.transaction_failed = true)
-    (hrun : (Twin.Body.Kernel.parse.query.Input.query s params query n).eval
-      (Twin.Body.Kernel.parse.query.Input.query s params query n).entry q = .ok (out, rest)) :
+    (hrun : (Twin.Body.Kernel.parse.query.Input.query' s params query n).eval
+      (Twin.Body.Kernel.parse.query.Input.query' s params query n).entry q = .ok (out, rest)) :
     ∃ err, out = (.Err err, s) := by
-  unfold Twin.Body.Kernel.parse.query.Input.query at hrun
+  unfold Twin.Body.Kernel.parse.query.Input.query' at hrun
   obtain ⟨iter, _, loop⟩ := body_bind_lift_ok hrun
   exact failedQueryLoopRun hfailed loop
 
@@ -2047,8 +2047,8 @@ theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
     {finish : (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) →
       Result (core.result.Result α (error_ast.Error error.Diagnostic) × parse.Input)}
     (hfailed : s.transaction_failed = true)
-    (hrun : ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).eval
-      ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).entry q
+    (hrun : ((Twin.Body.Kernel.parse.query.Input.query' s params query n).bind fun x => Body.lift (finish x)).eval
+      ((Twin.Body.Kernel.parse.query.Input.query' s params query n).bind fun x => Body.lift (finish x)).entry q
       = .ok ((r, out), rest))
     (hfinish : ∀ err, finish (.Err err, s) = .ok (.Err err, s)) :
     ∃ err, r = .Err err ∧ out = s := by

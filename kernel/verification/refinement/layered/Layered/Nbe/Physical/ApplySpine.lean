@@ -67,17 +67,6 @@ theorem Derives.applySpine_neutral_append {W : World} {Δ : Ctx} {ch : CHead}
     rw [List.append_assoc, List.singleton_append] at htail
     exact .applySpineCons hstep htail
 
-private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
-  have hlt : i.val < s.val.length := by
-    unfold Slice.index_usize at h
-    cases hg : s.val[i.val]? with
-    | none => simp [hg] at h
-    | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
-  have hsp := Slice.index_usize_spec s i hlt
-  rw [h, WP.spec_ok] at hsp
-  rw [List.getElem?_eq_getElem hlt, ← hsp]
-
 private theorem usize_add_one_val {α : Type} {args : Slice α} {i i' : Usize} {v : α}
     (h : lift (Usize.wrapping_add i 1#usize) = ok i') (hentry : args.val[i.val]? = some v) :
     i'.val = i.val + 1 := by
@@ -85,7 +74,7 @@ private theorem usize_add_one_val {α : Type} {args : Slice α} {i i' : Usize} {
   exact Leap.Refinement.Models.usize_wrapping_succ_val i
     (List.getElem?_eq_some_iff.mp hentry).1 args.property
 
-private theorem forall₂_getElem_some' {α β : Type} {P : α → β → Prop} :
+theorem forall₂_getElem_some {α β : Type} {P : α → β → Prop} :
     ∀ {xs : List α} {ys : List β} {k : Nat} {x : α},
       List.Forall₂ P xs ys → xs[k]? = some x → ∃ y, ys[k]? = some y ∧ P x y
   | [], [], _, _, .nil, h => by simp at h
@@ -94,7 +83,7 @@ private theorem forall₂_getElem_some' {α β : Type} {P : α → β → Prop} 
     subst h; exact ⟨y0, rfl, hp⟩
   | _ :: xs, _ :: ys, k + 1, x, .cons _ hrest, h => by
     simp only [List.getElem?_cons_succ] at h ⊢
-    exact forall₂_getElem_some' hrest h
+    exact forall₂_getElem_some hrest h
 
 private theorem drop_eq_cons_of_getElem? {α : Type} {xs : List α} {i : Nat} {x : α}
     (h : xs[i]? = some x) : xs.drop i = x :: xs.drop (i + 1) := by
@@ -543,8 +532,8 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
             obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
             simp only [hv2, hv3, bind_ok] at hs
             obtain ⟨opt, hopt, hs⟩ := bind_eq_ok hs
-            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq' hv3
-            obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some' hargs hgetV3
+            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq hv3
+            obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some hargs hgetV3
             cases opt with
             | none =>
               simp only [core.option.Option.is_some] at hs
@@ -637,7 +626,7 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
         let (r1, self1) ← Proof.Core.apply fs en f v2
         match r1 with
         | core.result.Result.Ok val =>
-          let i2 ← lift (i.wrapping_add nbe.evaluatorUsize1)
+          let i2 ← lift (i.wrapping_add 1#usize)
           ok (Sum.inl (self1, val, i2))
         | core.result.Result.Err _ =>
           ok (Sum.inr (Sum.inr (r1, self1)))) = ok s)
@@ -655,8 +644,8 @@ private theorem apply_many_loop_fallback {W : World} {fs : Proof.Core.Functions}
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
   obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   obtain ⟨v2, hv2, hs⟩ := bind_eq_ok hs
-  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
-  obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV2
+  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq hv2
+  obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some hargs hgetV2
   have hv2Mem : v2 ∈ args.val.drop i.val := by
     rw [drop_eq_cons_of_getElem? hgetV2]; exact List.mem_cons_self ..
   have hbelAi : a_i.Below en.d.val :=
@@ -721,7 +710,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨i3, hi3, hs⟩ := bind_eq_ok hs
         have hgetI : args.val[i.val]? = some (args.val[i.val]'hilt) := List.getElem?_eq_getElem hilt
         have hi3Val := usize_add_one_val hi3 hgetI
-        obtain ⟨a_i, hgetA, -⟩ := forall₂_getElem_some' hargs hgetI
+        obtain ⟨a_i, hgetA, -⟩ := forall₂_getElem_some hargs hgetI
         obtain ⟨⟨e1', next, body1⟩, hpeel, hs⟩ := bind_eq_ok hs
         simp only [Aeneas.Std.uncurry_apply_pair] at hs
         obtain ⟨he1, hge, hle, hfree', hder'⟩ :=
@@ -927,8 +916,8 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
             obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
             simp only [hv2, hv3, bind_ok] at hs
             obtain ⟨opt, hopt, hs⟩ := bind_eq_ok hs
-            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq' hv3
-            obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some' hargs hgetV3
+            have hgetV3 : args.val[i.val]? = some v3 := slice_index_usize_eq hv3
+            obtain ⟨a_i, hgetA, hv3R⟩ := forall₂_getElem_some hargs hgetV3
             cases opt with
             | none =>
               simp only [core.option.Option.is_some] at hs
@@ -1030,14 +1019,14 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
     (hv2 : Slice.index_usize args i = ok v2)
     (happT : cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index (en, f, v2) q = ok ((r1, self1), qA))
     (hErr : ∀ e0, r1 = .Err e0 → r = .Err e0 ∧ en' = self1)
-    (hOk : ∀ val, r1 = .Ok val → ∃ i2, lift (i.wrapping_add nbe.evaluatorUsize1) = ok i2 ∧
+    (hOk : ∀ val, r1 = .Ok val → ∃ i2, lift (i.wrapping_add 1#usize) = ok i2 ∧
       cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many_loop0.index
         (args, self1, val, i2, e1, c1) qA = ok ((r, en'), rest)) :
     ApplyManyResult W G Δ en en' args f i vf argCodes r := by
   let o := (G.handles.val f).join (LocalOrigin.joinList ((args.val.drop i.val).map G.handles.val))
   obtain ⟨hoAllow, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
-  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
-  obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV2
+  have hgetV2 : args.val[i.val]? = some v2 := slice_index_usize_eq hv2
+  obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some hargs hgetV2
   have hv2Mem : v2 ∈ args.val.drop i.val := by
     rw [drop_eq_cons_of_getElem? hgetV2]; exact List.mem_cons_self ..
   have hbelAi : a_i.Below en.d.val :=
@@ -1069,7 +1058,6 @@ private theorem apply_many_loop_fallbackP {W : World} {c : PureClosures} {own : 
           exact List.mem_cons_of_mem _ (hi2Val ▸ ha)))
         (huValO Δ hoAllow) hdrop1Allow (atCursor_of hrecT))
 
-set_option maxRecDepth 100000 in
 /-- `apply_many_loop_step` over the twin's pure member. -/
 theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1133,7 +1121,7 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
         obtain ⟨i3, hi3, step⟩ := bind_lift_ok step
         have hgetI : args.val[i.val]? = some (args.val[i.val]'hilt) := List.getElem?_eq_getElem hilt
         have hi3Val := usize_add_one_val hi3 hgetI
-        obtain ⟨a_i, hgetA, -⟩ := forall₂_getElem_some' hargs hgetI
+        obtain ⟨a_i, hgetA, -⟩ := forall₂_getElem_some hargs hgetI
         obtain ⟨⟨e1', next, body1⟩, qL, hpeelT, step⟩ := bind_body_ok step
         have hlegL : AllReplies (LegalReply c own) qL := by
           obtain ⟨u, rfl⟩ := body_prefix _ _ hpeelT; exact allReplies_suffix hleg
@@ -1241,7 +1229,6 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
 private noncomputable abbrev applyManyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_many_step` over the twin's pure member. -/
 theorem apply_many_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1264,7 +1251,6 @@ theorem apply_many_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev applySpineMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_spine_step` over the twin's pure member. -/
 theorem apply_spine_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

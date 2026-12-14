@@ -2362,7 +2362,7 @@ theorem projection_error_spec {e e' : nbe.Engine} {s : nbe.V} {n i : U32} {msg :
     e' = { e with failure := e'.failure } := by
   unfold nbe.Engine.projection_error at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  unfold nbe.diagnostic.Engine.diagnostic at h
+  unfold nbe.diagnostic.Engine.diagnostic' at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact engine_fail_spec _ h
 

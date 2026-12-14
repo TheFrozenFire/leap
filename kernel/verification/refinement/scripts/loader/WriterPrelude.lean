@@ -1,5 +1,5 @@
 private noncomputable def writerSeekProbe : core.io.seek.Seek Nat where
-  seek := fun count origin => match origin with
+  seek' := fun count origin => match origin with
     | .Current offset => if offset ≠ 0#i64 then fail .panic else
         if count = 0 then ok (.Ok 23#u64, count + 1) else ok (.Err alloc.io.read.readExactEof, count + 1)
     | _ => fail .panic

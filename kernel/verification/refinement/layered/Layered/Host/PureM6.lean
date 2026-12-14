@@ -197,7 +197,7 @@ noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (Sim
   | .loadBootstrapMappedRoot _ secs tc threads, args =>
       snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
   | .freeze _, args => snapshot.thaw.freeze args.down
-  | .thaw _ threads, args => snapshot.thaw.thaw args.down threads
+  | .thaw _ threads, args => snapshot.thaw.thaw' args.down threads
 
 /-- `args` are the resolved operands of `c` in `st`. -/
 def simpleArgsAtM6 (st : SimpleStateM6) : (c : CallM6) → SimpleArgsM6 c → Prop

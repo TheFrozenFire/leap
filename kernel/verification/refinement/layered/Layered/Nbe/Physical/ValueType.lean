@@ -157,7 +157,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 noncomputable abbrev constTypeMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.member
 
-set_option maxRecDepth 100000 in
 /-- `const_type_step` over the twin's pure member. -/
 theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -701,9 +700,8 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
 
 open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
 
-set_option maxRecDepth 100000 in
 /-- The `Neutral` cache arm of `nbe.Engine.value_type`'s member: the type-cache lookup, the guarded
-closure call at index 49, the depth bookkeeping around it, and the cache insert. Written with record
+closure call, the depth bookkeeping around it, and the cache insert. Written with record
 updates, which are definitionally the twin's field-by-field literals (`rfl`), and linked to the
 member's `Sum.casesOn` arm by `rfl` at the use site. -/
 private noncomputable abbrev valueTypeCacheBody (en : nbe.Engine) (v : nbe.V) (sp : U32)
@@ -874,7 +872,6 @@ theorem value_type_closure_stepP {W : World} {cl : PureClosures} {own : Option I
     exact ⟨τ, htR, hsc, hu, hev⟩
 
 
-set_option maxRecDepth 100000 in
 /-- Replay value typing on a legal reply cursor, including the guarded cache miss. -/
 theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1064,7 +1061,6 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev headTypeMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.head_type.member
 
-set_option maxRecDepth 100000 in
 /-- `head_type_step` over the twin's pure member. -/
 theorem head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

@@ -43,7 +43,7 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backen
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.from_image
 set_option maxRecDepth 100000 in
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.thaw
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
 set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.write_bootstrap
 set_option maxRecDepth 100000 in

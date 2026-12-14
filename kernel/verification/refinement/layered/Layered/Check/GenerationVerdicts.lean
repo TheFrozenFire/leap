@@ -21,7 +21,6 @@ namespace EngineVerdictProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Lean Elab Meta Command Tactic
-set_option maxRecDepth 20000
 
 /-- The verdict table and the key identifying its context. -/
 abbrev verdictFields (s : nbe.Store) := (s.native, s.verdict_known)
@@ -452,7 +451,7 @@ derive_verdicts_frame Kernel.nbe.Engine.nat
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_head
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_verdicts_frame Kernel.nbe.Engine.apply_many_loop0_loop0
-derive_verdicts_frame Kernel.nbe.diagnostic.Engine.diagnostic
+derive_verdicts_frame Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_verdicts_frame Kernel.nbe.Engine.fail_lookup
 derive_verdicts_frame Kernel.nbe.Engine.lookup
 derive_verdicts_frame Kernel.nbe.Engine.intern_frame_one

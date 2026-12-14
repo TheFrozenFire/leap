@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Physical-Gate Proof 4: `step` + `step.closure` (`Proof.Core.step*`)
 
-Proves `step_closure_step` and `step_step` on the 178-component `Proof.Core` block:
+Proves `step_closure_step` and `step_step` on the `Proof.Core` block:
 - `step`: non-neutral → `Ok none`; neutral with `s.red = STUCK` → `Ok none`;
   `s.red ≠ NONE, STUCK` → `CacheOK.red` hit; `s.red = NONE` → `charge_probe` +
   `guarded step.closure` + `Inv.setRed`, with uniform `EnginePost` on both `Ok` and `Err`.
@@ -429,7 +429,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev stepMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.step.member
 
-set_option maxRecDepth 100000 in
 /-- `step_step` over the twin's pure member. `guarded` is replayed by hand: its true branch is
 `of_control` then `of_fail_depth_limit`, its false branch `of_control`, the `step.closure` call at
 `step.closure…call_once.index`, then `of_control` again. `charge_probe` enters through `charge_probe_specP`, since
@@ -579,7 +578,6 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev stepClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `step_closure_step` over the twin's pure member. -/
 theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

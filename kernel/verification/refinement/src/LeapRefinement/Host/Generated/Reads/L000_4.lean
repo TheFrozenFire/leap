@@ -21,11 +21,11 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nb
 set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.closed_level
 set_option maxRecDepth 100000 in
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
 set_option maxRecDepth 100000 in
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 set_option maxRecDepth 100000 in
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
 set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nested_key.same_level
 set_option maxRecDepth 100000 in

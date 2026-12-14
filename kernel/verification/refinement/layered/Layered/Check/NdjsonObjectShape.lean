@@ -61,7 +61,7 @@ private theorem matching_chunk_key {v : json.Value} {chunk : Slice U32} {pair v'
   | Ok raw =>
     simp only [json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorDiagnosticValueBool.call_mut,
       core.result.Result.as_ref, core.result.Result.is_ok_and,
-      json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once,
+      json.Value.get.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once,
       bind_ok] at compared
     obtain ⟨answer, test, compared⟩ := bind_eq_ok compared
     have answerTrue := (Prod.mk.inj (Result.ok_injective compared)).1

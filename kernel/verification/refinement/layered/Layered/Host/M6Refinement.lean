@@ -242,7 +242,7 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
   | .freeze _, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down
   | .thaw _ threads, args =>
-      Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw args.down threads
+      Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' args.down threads
 
 set_option maxHeartbeats 2000000 in
 -- Unfolding `pureM6Program.entry` across all 13 `CallM6` arms mirrors `CoarseEntry.lean`.

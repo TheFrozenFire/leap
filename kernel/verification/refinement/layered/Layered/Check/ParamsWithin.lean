@@ -210,7 +210,7 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
   cases Result.ok_injective hi
   have hall := any_false (Q := fun l => InScope (arenaCell t.u.levels) ps.val hnd l) (p0 := (t, ps)) slice_pops
     (fun x b p' hx => by
-      simp only [inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
+      simp only [inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
       obtain ⟨b0, hb0, hx⟩ := bind_eq_ok hx
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
       exact ⟨rfl, fun hb => allowed_inScope hnd hb0 (by simpa using hb)⟩) _ _ _ ha rfl

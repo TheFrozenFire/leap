@@ -184,7 +184,7 @@ private theorem strSchema_bindings_map (ev : env.Environment) :
         exact ⟨rfl, fun _ hd => by cases hd⟩
       | some h =>
         simp only [core.option.Option.and_then,
-          nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
+          nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
           env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at hy1
         obtain ⟨o, ho, hy1⟩ := bind_eq_ok hy1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hy1)

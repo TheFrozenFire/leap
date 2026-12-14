@@ -805,8 +805,8 @@ theorem query_loop0_balanced
       MBalanced.result_cases (fun _ => MBalanced.call () _) (fun _ => MBalanced.lift _)
 
 theorem query_balanced (self : parse.Input) (params : alloc.vec.Vec U32) (q : parse.query.Query) (n : Usize) :
-    HandlesBalanced (Twin.Body.Kernel.parse.query.Input.query self params q n) := by
-  unfold Twin.Body.Kernel.parse.query.Input.query
+    HandlesBalanced (Twin.Body.Kernel.parse.query.Input.query' self params q n) := by
+  unfold Twin.Body.Kernel.parse.query.Input.query'
   exact HandlesBalanced.bind (HandlesBalanced.lift _) fun _ => query_loop0_balanced _ self params q n
 
 theorem whnf_under_balanced (self : parse.Input) (params : alloc.vec.Vec U32) (e : U32) (n : Usize) :

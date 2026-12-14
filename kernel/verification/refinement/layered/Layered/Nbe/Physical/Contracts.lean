@@ -8,7 +8,7 @@ import Layered.Nbe.Physical.InvBatchD
 import Layered.Nbe.Physical.FailureTac
 
 /-!
-# Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
+# Route L Physical-Half Contracts on the `Proof.Core` Block
 
 Defines:
 - `FastKeyEnvSpec W`: explicit contract for `nbe.Engine.fast_key_env` (outside `Proof.Core`),
@@ -3417,10 +3417,10 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   sort_level : SortLevelSpec W (Proof.Core.sort_level fs)
   type_level : TypeLevelSpec W (Proof.Core.type_level fs)
   type_level_c : TypeLevelClosureSpec W (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once fs)
-  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
+  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
   is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
   is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once fs)
-  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
+  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once fs)
   make_local : LocalSpec W (Proof.Core.make_local fs)
   string_list_loop : StringListLoopSpec W (Proof.Core.string_list_loop fs)
   string_list : StringListSpec W (Proof.Core.string_list fs)
@@ -3450,7 +3450,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   spine_type_loop : SpineTypeLoopSpec W (Proof.Core.spine_type_loop fs)
   checked_head_type : CheckedHeadTypeSpec W (Proof.Core.checked_head_type fs)
   checked_type_c : CheckedTypeClosureSpec W (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once fs)
-  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
+  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once fs)
   checked_type_cc1 : CheckedTypeClosure1Spec W (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once fs)
   checked_type_cc2 : CheckedTypeClosure2Spec W (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once fs)
   projection_type_loop0 : ProjTypeLoop0Spec W (Proof.Core.projection_type_loop0 fs)
@@ -3971,10 +3971,10 @@ contract_adm source_sort_level Proof.Core.source_sort_level SourceSortLevelSpec
 contract_adm sort_level Proof.Core.sort_level SortLevelSpec
 contract_adm type_level Proof.Core.type_level TypeLevelSpec
 contract_adm type_level_c Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once TypeLevelClosureSpec
-contract_adm type_level_cc Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once TypeLevelInnerClosureSpec
+contract_adm type_level_cc Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once TypeLevelInnerClosureSpec
 contract_adm is_prop_type Proof.Core.is_prop_type IsPropTypeSpec
 contract_adm is_prop_type_c Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once IsPropTypeClosureSpec
-contract_adm is_prop_type_cc Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once IsPropTypeInnerClosureSpec
+contract_adm is_prop_type_cc Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once IsPropTypeInnerClosureSpec
 contract_adm make_local Proof.Core.make_local LocalSpec
 contract_adm string_list_loop Proof.Core.string_list_loop StringListLoopSpec
 contract_adm string_list Proof.Core.string_list StringListSpec
@@ -4004,7 +4004,7 @@ contract_adm same_family_instance Proof.Core.same_family_instance SameFamilySpec
 contract_adm spine_type_loop Proof.Core.spine_type_loop SpineTypeLoopSpec
 contract_adm checked_head_type Proof.Core.checked_head_type CheckedHeadTypeSpec
 contract_adm checked_type_c Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once CheckedTypeClosureSpec
-contract_adm checked_type_cc0 Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once UnderInferFullClosureSpec
+contract_adm checked_type_cc0 Proof.Core.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once UnderInferFullClosureSpec
 contract_adm checked_type_cc1 Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once CheckedTypeClosure1Spec
 contract_adm checked_type_cc2 Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once CheckedTypeClosure2Spec
 contract_adm projection_type_loop0 Proof.Core.projection_type_loop0 ProjTypeLoop0Spec

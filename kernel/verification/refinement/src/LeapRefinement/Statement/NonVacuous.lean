@@ -1884,7 +1884,7 @@ theorem context_new_init_ok :
       rw [hheq, bind_ok]
       have hlt : idx < 2 ^ UScalarTy.Usize.numBits := by omega
       simp only [hlt, ↓reduceDIte, bind_ok, core.result.Result.ok, core.option.Option.and_then,
-        synthetic.Context.new.closure.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once]
+        synthetic.Context.new.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once]
       unfold Array.index_usize
       have hget : (Array.repeat 25#usize (none : Option U32))[Usize.ofNatCore idx hlt]? = some none := by
         change (List.replicate (25#usize).val (none : Option U32))[(Usize.ofNatCore idx hlt).val]? = some none
@@ -2403,7 +2403,7 @@ theorem quietEval_level_one {p : Nat} {tls : ThreadLocal p} :
               unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
                 KernelModel.FiniteMap.search
               simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-                List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+                List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
               have hne : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero (.Succ 0#u32) = Result.ok false := by unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
               simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte,
                 KernelModel.FiniteMap.search]; rfl))
@@ -2819,7 +2819,7 @@ theorem quietEval_storage_construct_type {p : Nat} {tls : ThreadLocal p} :
                     unfold singletonMap singletonHashMap putHashMap emptyHashMap
                       std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
                     simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-                      List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+                      List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
                     have hne : core.cmp.impls.PartialEqU32.eq tagSort0 tagSort1 = false := by
                       unfold tagSort0 tagSort1 hashSort0 hashSort1; decide
                     simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte,
@@ -2874,7 +2874,7 @@ theorem quietEval_storage_construct_type {p : Nat} {tls : ThreadLocal p} :
                   unfold singletonMap singletonHashMap putHashMap emptyHashMap
                     std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
                   simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-                    List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+                    List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
                   have hne : core.cmp.impls.PartialEqU32.eq tagSort0 tagSort1 = false := by
                     unfold tagSort0 tagSort1 hashSort0 hashSort1; decide
                   simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte,
@@ -4192,7 +4192,7 @@ theorem lookupDeclInMap_singleton (k0 : U32) (d : env.Decl) (k : U32) :
   unfold lookupDeclInMap storage.Map.get singletonMap singletonHashMap putHashMap emptyHashMap
   simp only [std.collections.hash.map.HashMap.get, KernelModel.FiniteMap.put,
     KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase, List.filter_nil,
-    KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+    KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
     core.cmp.EqU32, bind_ok]
   by_cases h : k = k0
   · subst h
@@ -4821,7 +4821,7 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
     table.Table.live_size, nbe.env_index.IdIndex.live_size,
     std.collections.hash.map.HashMap.len,
     core.slice.Slice.iter, core.iter.traits.iterator.Iterator.chain.default,
-    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain,
+    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain',
     core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map,
     core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
     SharedArray.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
@@ -5371,7 +5371,7 @@ theorem quietEval_universes_level_hit_0 {p : Nat} {tls : ThreadLocal p} :
         unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
           KernelModel.FiniteMap.search
         simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-          List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+          List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
         have heq : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero level_ast.Univ.Zero = Result.ok true := by
           unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
         simp only [heq, bind_ok, ↓reduceIte]; rfl))
@@ -5414,7 +5414,7 @@ theorem quietEval_universes_level_0_to_1 {p : Nat} {tls : ThreadLocal p} :
           unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
             KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have hne : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero (.Succ 0#u32) = Result.ok false := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte, KernelModel.FiniteMap.search]; rfl))
@@ -5503,7 +5503,7 @@ theorem quietEval_universes_level_hit_1_in_u2 {p : Nat} {tls : ThreadLocal p} :
         unfold pairMap pairHashMap singletonHashMap putHashMap emptyHashMap
           std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
         simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-          List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+          List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
         have heq11 : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq (.Succ 0#u32) (.Succ 0#u32) = Result.ok true := by
           unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant, core.cmp.impls.PartialEqU32.eq, lift]
         simp only [heq11, bind_ok, ↓reduceIte]; rfl))
@@ -5546,14 +5546,14 @@ theorem quietEval_universes_level_1_to_2 {p : Nat} {tls : ThreadLocal p} :
           unfold pairMap pairHashMap singletonHashMap putHashMap emptyHashMap
             std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have hne01 : ¬ (level_ast.Univ.Zero = level_ast.Univ.Succ 0#u32) := by intro hc; cases hc
           have hne1 : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq (.Succ 0#u32) (.Succ 1#u32) = Result.ok false := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant, core.cmp.impls.PartialEqU32.eq, lift]
           have hne0 : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero (.Succ 1#u32) = Result.ok false := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [ne_eq, hne01, not_false_eq_true, decide_true, ↓reduceIte,
-            KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket.borrow, hne1, hne0, bind_ok, Bool.false_eq_true]; rfl))
+            KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket.borrow', hne1, hne0, bind_ok, Bool.false_eq_true]; rfl))
         dsimp only
         rw [dite_eq_left_of_eq_true (by simp [pairMap, core.option.Option.is_none])]
         exact QuietEval.lift rfl
@@ -5643,7 +5643,7 @@ theorem quietEval_universes_level_hit_1_in_u3 {p : Nat} {tls : ThreadLocal p} :
         unfold tripleMap tripleHashMap pairHashMap singletonHashMap putHashMap emptyHashMap
           std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
         simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-          List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+          List.filter_nil, List.filter_cons, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
         have hne01 : ¬ (level_ast.Univ.Zero = level_ast.Univ.Succ 0#u32) := by intro hc; cases hc
         have hne12 : ¬ (level_ast.Univ.Succ 0#u32 = level_ast.Univ.Succ 1#u32) := by intro hc; cases hc
         have hne21 : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq (.Succ 1#u32) (.Succ 0#u32) = Result.ok false := by
@@ -5651,7 +5651,7 @@ theorem quietEval_universes_level_hit_1_in_u3 {p : Nat} {tls : ThreadLocal p} :
         have heq11 : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq (.Succ 0#u32) (.Succ 0#u32) = Result.ok true := by
           unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant, core.cmp.impls.PartialEqU32.eq, lift]
         simp only [ne_eq, hne01, hne12, not_false_eq_true, decide_true, ↓reduceIte,
-          KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket.borrow, hne21, heq11, bind_ok, Bool.false_eq_true]; rfl))
+          KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket.borrow', hne21, heq11, bind_ok, Bool.false_eq_true]; rfl))
       exact QuietEval.lift rfl
     · apply QuietEval.bind (a := Sum.inr (some 1#u32, univArena3, univInterner3))
       · apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
@@ -6806,7 +6806,7 @@ theorem quietEval_terms_level_hit_base0 {p : Nat} {tls : ThreadLocal p}
           unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
             KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have heq : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero level_ast.Univ.Zero = Result.ok true := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [heq, bind_ok, ↓reduceIte]; rfl))
@@ -6873,7 +6873,7 @@ theorem quietEval_terms_level_miss_priv1 {p : Nat} {tls : ThreadLocal p}
           unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
             KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have hne : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero (.Succ 0#u32) = Result.ok false := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte, KernelModel.FiniteMap.search]; rfl))
@@ -7027,7 +7027,7 @@ theorem quietEval_terms_node_sort1_priv {p : Nat} {tls : ThreadLocal p}
       (singletonHashMap tagSort0 0#u32) tagSort1 = Result.ok none := by
     unfold singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get KernelModel.FiniteMap.search
     simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-      List.filter_nil, core.borrow.Borrow.Blanket.borrow, bind_ok,
+      List.filter_nil, core.borrow.Borrow.Blanket.borrow', bind_ok,
       hne_tag, Bool.false_eq_true, ↓reduceIte, KernelModel.FiniteMap.search]
     rfl
   let m' := singletonHashMap tagSort1 1#u32
@@ -7334,7 +7334,7 @@ theorem quietEval_importer_level_0 {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, core.cmp.impls.PartialEqU32.eq, bind_ok]
   let ret0 : alloc.vec.Vec (U32 × Bool) :=
     alloc.vec.Vec.from (List.cons (0#u32, false) List.nil) (by simp; scalar_tac)
@@ -7401,7 +7401,7 @@ theorem quietEval_importer_level_1 {p : Nat} {tls : ThreadLocal p}
       (singletonHashMap 0#u32 0#u32) 1#u32 = Result.ok false := by
     unfold singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.contains_key
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   have hck0_true : std.collections.hash.map.HashMap.contains_key core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
@@ -7409,7 +7409,7 @@ theorem quietEval_importer_level_1 {p : Nat} {tls : ThreadLocal p}
       (singletonHashMap 0#u32 0#u32) 0#u32 = Result.ok true := by
     unfold singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.contains_key
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   have hidx0 : std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket U32)
@@ -7419,7 +7419,7 @@ theorem quietEval_importer_level_1 {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   have hins1 : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
@@ -7440,7 +7440,7 @@ theorem quietEval_importer_level_1 {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   let retT : alloc.vec.Vec (U32 × Bool) :=
     alloc.vec.Vec.from (List.cons (1#u32, true) List.nil) (by simp; scalar_tac)
@@ -7568,7 +7568,7 @@ theorem quietEval_importer_expr_0 {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, core.cmp.impls.PartialEqU32.eq, bind_ok]
   let retT : alloc.vec.Vec (U32 × Bool) :=
     alloc.vec.Vec.from (List.cons (0#u32, true) List.nil) (by simp; scalar_tac)
@@ -7633,7 +7633,7 @@ theorem quietEval_importer_expr_0_hit {p : Nat} {tls : ThreadLocal p}
       (singletonHashMap 0#u32 0#u32) 0#u32 = Result.ok true := by
     unfold singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.contains_key
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   have hidx0 : std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket U32)
@@ -7643,7 +7643,7 @@ theorem quietEval_importer_expr_0_hit {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   unfold Body.Kernel.error.Importer.expr
   apply QuietEval.bind (QuietEval.lift (v := (Array.make 1#usize (List.cons (0#u32, false) List.nil) (by simp)).to_slice) rfl)
@@ -7685,7 +7685,7 @@ theorem quietEval_importer_expr_1 {p : Nat} {tls : ThreadLocal p}
       (singletonHashMap 0#u32 0#u32) 1#u32 = Result.ok false := by
     unfold singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.contains_key
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   have hins1 : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
@@ -7706,7 +7706,7 @@ theorem quietEval_importer_expr_1 {p : Nat} {tls : ThreadLocal p}
       std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
       std.collections.hash.map.HashMap.get
     simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put,
-      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+      KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
       core.cmp.EqU32, bind_ok]
   let retT : alloc.vec.Vec (U32 × Bool) :=
     alloc.vec.Vec.from (List.cons (1#u32, true) List.nil) (by simp; scalar_tac)
@@ -10126,7 +10126,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
           unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
             KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have heq : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero .Zero = Result.ok true := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [level_ast.Univ.Insts.CoreCmpEq, heq, bind_ok, ↓reduceIte]; rfl))
@@ -10203,7 +10203,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
                 unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
                   KernelModel.FiniteMap.search
                 simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-                  List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+                  List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
                 have heq : core.cmp.impls.PartialEqU32.eq tagSort0 tagSort0 = true := by decide
                 simp))
               split
@@ -10267,7 +10267,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
           unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
             KernelModel.FiniteMap.search
           simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty, KernelModel.FiniteMap.erase,
-            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow, bind_ok]
+            List.filter_nil, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow', bind_ok]
           have hne : level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq level_ast.Univ.Zero (.Succ 0#u32) = Result.ok false := by
             unfold level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq; simp [level_ast.Univ.read_discriminant]
           simp only [hne, bind_ok, Bool.false_eq_true, ↓reduceIte, KernelModel.FiniteMap.search]; rfl))
@@ -10402,7 +10402,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
                   unfold tagSort0 tagSort1 hashSort0 hashSort1; decide
                 unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
                 simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-                  KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+                  KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
                   hne_tag, bind_ok]))
               split
               · exact QuietEval.lift rfl
@@ -10446,7 +10446,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
                     unfold tagSort0 tagSort1 hashSort0 hashSort1; decide
                   unfold singletonMap singletonHashMap putHashMap emptyHashMap std.collections.hash.map.HashMap.get
                   simp [KernelModel.FiniteMap.search, KernelModel.FiniteMap.put, KernelModel.FiniteMap.empty,
-                    KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
+                    KernelModel.FiniteMap.erase, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
                     hne_tag, bind_ok]))
                 split
                 · exact QuietEval.lift rfl

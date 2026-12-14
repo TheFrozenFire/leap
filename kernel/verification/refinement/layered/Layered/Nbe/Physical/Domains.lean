@@ -858,7 +858,6 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
 private noncomputable abbrev lamDomainMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.member
 
-set_option maxRecDepth 100000 in
 /-- `lam_domain_step` over the twin's pure member. -/
 theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -928,7 +927,6 @@ theorem lam_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev tyValueMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.member
 
-set_option maxRecDepth 100000 in
 /-- `ty_value_step` over the twin's pure member. -/
 theorem ty_value_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1092,7 +1090,6 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev tyPiMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_pi.member
 
-set_option maxRecDepth 100000 in
 /-- `ty_pi_step` over the twin's pure member. -/
 theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1180,7 +1177,6 @@ theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev piDomainMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_domain.member
 
-set_option maxRecDepth 100000 in
 /-- `pi_domain_step` over the twin's pure member. -/
 theorem pi_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1239,7 +1235,6 @@ theorem pi_domain_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev piApplyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_apply.member
 
-set_option maxRecDepth 100000 in
 /-- `pi_apply_step` over the twin's pure member. -/
 theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1433,7 +1428,6 @@ theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev instantiateMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.member
 
-set_option maxRecDepth 100000 in
 /-- `instantiate_step` over the twin's pure member. -/
 theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

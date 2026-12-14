@@ -86,7 +86,7 @@ noncomputable def m6EntryCode (c : CallM6) (args : ArgsM6 c) : EntryCode (Entry.
   | loadBootstrapMapped _ secs tc threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (abiDigest tc) threads) (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped.recovers args.1.val (abiSections secs args.2.down) (abiDigest tc) threads)).body, fun p => p.2⟩
   | loadBootstrapMappedRoot _ secs tc threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (abiDigest tc) threads) (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root.recovers args.1.val (abiSections secs args.2.down) (abiDigest tc) threads)).body, fun p => p.2⟩
   | freeze _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze args.down) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze.recovers args.down)).body, fun p => p.2⟩
-  | thaw _ threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw args.down threads) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw.recovers args.down threads)).body, fun p => p.2⟩
+  | thaw _ threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw' args.down threads) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw'.recovers args.down threads)).body, fun p => p.2⟩
 
 /-! ### Public handle-table operations -/
 
