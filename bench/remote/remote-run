@@ -26,7 +26,7 @@ fi
 # elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
 # at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
 # target, the tests included, and lean-meta's lake build), on the caller's own VM (REMOTE_VM; role `check`, which
-# reads no shared data); a kernel session's checkout (under ~/kp-wt/) checks on its VM, and a commit's check
+# reads no shared data); a kernel session's checkout (under ~/code/leap-kernel-worktrees/) checks on its VM, and a commit's check
 # (REMOTE_COMMIT, `land`'s: role `commit`) on REMOTE_VM.
 case ${REMOTE_BUILD:-release} in
   release) cargo='cargo build --release -q' bin=target/release/leap-elab ;;
@@ -41,7 +41,7 @@ esac
 # dependency validation's back-to-back parts (`deps-part.sh OUT mathlib|compstark-deps ...`) take the `deps` VM, kept
 # for them.
 case $top in
-  "$HOME"/kp-wt/*) role=kernel ;;
+  "$HOME"/code/leap-kernel-worktrees/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
        check/*) role=check ;;
        */xlarge/*) role=worker-xl ;;
@@ -274,7 +274,7 @@ if [ "$role" = kernel ]; then
   # Files the command names under the kernel scratch directory (probes run with `lake lean`) on the VM at the same paths.
   for a in "${args[@]}"; do
     case $a in
-      "$HOME"/kp-wt/scratch/*)
+      "$HOME"/scratch/leap-kernel/*)
         [ -f "$a" ] || continue
         vm_ssh "$id" "mkdir -p '$(dirname "$a")'"
         vm_rsync "$id" -a "$a" "$id:$a" ;;

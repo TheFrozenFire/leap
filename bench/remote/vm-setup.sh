@@ -231,7 +231,7 @@ if [ "$(free_gb)" -lt $TARGET ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}"
   (
     set +e
     keep=$(mktemp)
-    { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
+    { cat $H/rk-lake/.keep 2>/dev/null; find $H/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
     # Artifacts a build wrote in the last six hours stay: it may be running.
     cd $H/rk-lake/artifacts && find . -maxdepth 1 -type f -mmin +360 -printf '%f\n' | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
     rm -f $keep

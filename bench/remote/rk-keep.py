@@ -4,7 +4,7 @@ into OUT: the kernel VMs' working set of Lake's artifact cache (kernel-vm.sh cop
 disk runs short)."""
 import glob, os, sys
 hs = set()
-for root in glob.glob(os.path.expanduser('~/kp-wt/*/kernel/verification/aeneas/lean/.lake')):
+for root in glob.glob(os.path.expanduser('~/code/leap-kernel-worktrees/*/kernel/verification/aeneas/lean/.lake')):
     for dp, _, fn in os.walk(root):
         for f in fn:
             if f.endswith('.hash'):
