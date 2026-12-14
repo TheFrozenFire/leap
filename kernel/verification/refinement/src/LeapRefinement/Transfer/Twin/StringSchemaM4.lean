@@ -249,7 +249,7 @@ theorem nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTu
     packed extra packed extra args levels packed extra args legal run
 
 /-- The string schema's declaration lookup reads the captured environment's declaration map. -/
-theorem nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
+theorem nbe.string_schema.supported.decl_lookup_src
     {ev : env.Environment} {key : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Option (alloc.sync.Arc env.Decl)}
     (mapWF : ∀ fm, ev.decls.flat = some fm →
@@ -457,7 +457,7 @@ theorem nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunct
     packed extra args levels legal run
 
 /-- Check the list type with the corresponding bound index. -/
-theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.cons_list_domain_src
     {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
@@ -474,7 +474,7 @@ theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.
     packed extra args levels legal run
 
 /-- Check the list type with the corresponding bound index. -/
-theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.cons_list_codomain_src
     {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
@@ -648,15 +648,15 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    exact nbe.string_schema.matches_schema.cons_list_domain_src
       dsPacked dsExtra dsArgs dlWF legal run
   · intro bodyExpr q rest out legal run
     dsimp only [codomain] at run
-    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    exact nbe.string_schema.matches_schema.cons_list_codomain_src
       bsPacked bsExtra bsArgs blWF legal run
 
 /-- Replay the last two cons constructor type checks. -/
-theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.cons_list_type_src
     {t ls ll : term.Terms} {listDecl : env.Decl} {u e : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
@@ -706,7 +706,7 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
       dsPacked dsExtra legal run
   · intro bodyExpr q rest out legal run
     dsimp only [codomain] at run
-    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    exact nbe.string_schema.matches_schema.cons_list_type_src
       bsPacked bsExtra lsPacked lsExtra lsArgs llWF legal run
 
 /-- Replay the cons constructor checks after the universe domain. -/
@@ -882,7 +882,7 @@ private theorem string_binding_src {ev ev' : env.Environment} {key : Option U32}
     | none => exact (body_lift_ok first).1
     | some n =>
       dsimp only at first
-      exact nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
+      exact nbe.string_schema.supported.decl_lookup_src
         declMap legal first
   rw [firstSource, bind_ok]
   have result := (body_lift_ok run).1
@@ -1109,7 +1109,6 @@ private abbrev StringLiteralSeen :=
 
 private abbrev StringLiteralVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
-set_option maxHeartbeats 1000000 in
 -- The loop keeps its input until it either finds a string or exhausts the worklist.
 theorem parse.Input.check_string_literals_loop_src {s : parse.Input}
     {todo : alloc.vec.Vec U32}

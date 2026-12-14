@@ -97,7 +97,7 @@ def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne
 
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T, @A>}::reserve"]
 noncomputable def alloc.vec.Vec.reserve
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Std.Usize → Result (alloc.vec.Vec T) :=
+  {T : Type _} (_ : Type _) : alloc.vec.Vec T → Std.Usize → Result (alloc.vec.Vec T) :=
   fun v additional => do
     let sz ← core.mem.size_of T
     let needed := v.val.length + additional.val
@@ -109,7 +109,7 @@ noncomputable def alloc.vec.Vec.reserve
 
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T, @A>}::extend_from_within"]
 def alloc.vec.Vec.extend_from_within
-  {T : Type _} (A : Type _) {R : Type _}
+  {T : Type _} (_ : Type _) {R : Type _}
   (corecloneCloneInst : core.clone.Clone T)
   (coreopsrangeRangeBoundsRUsizeInst : core.ops.range.RangeBounds R Std.Usize) :
   alloc.vec.Vec T → R → Result (alloc.vec.Vec T) :=
@@ -135,12 +135,12 @@ def alloc.vec.Vec.extend_from_within
 
 @[rust_fun "alloc::boxed::{core::iter::traits::collect::IntoIterator<&'a alloc::boxed::Box<[@T], @A>, &'a @T, core::slice::iter::Iter<'a, @T>>}::into_iter"]
 def SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-  {T : Type _} (A : Type _) : Slice T → Result (core.slice.iter.Iter T) :=
+  {T : Type _} (_ : Type _) : Slice T → Result (core.slice.iter.Iter T) :=
   core.slice.Slice.iter
 
 @[rust_fun "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back"]
 def alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
-  {T : Type _} {A : Type _} :
+  {T : Type _} {_ : Type _} :
   alloc.vec.into_iter.IntoIter T → Result ((Option T) × alloc.vec.into_iter.IntoIter T) :=
   fun iter =>
     if h : 0 < iter.val.length then
@@ -195,8 +195,8 @@ def core.iter.traits.iterator.Iterator.count.default
 @[trait_default, rust_fun "core::iter::traits::iterator::Iterator::take_while"]
 def core.iter.traits.iterator.Iterator.take_while.default
   {Self : Type _} {P : Type _} {Clause0_Item : Type _}
-  (IteratorInst : core.iter.traits.iterator.Iterator Self Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool) :
+  (_ : core.iter.traits.iterator.Iterator Self Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool) :
   Self → P → Result (core.iter.adapters.take_while.TakeWhile Self P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -222,8 +222,8 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::chain"]
 def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.chain
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {U : Type _} {Clause0_IntoIter : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool)
+  (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool)
   (traitscollectIntoIteratorInst : core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
   core.iter.adapters.take_while.TakeWhile I P → U →
     Result (core.iter.adapters.chain.Chain (core.iter.adapters.take_while.TakeWhile I P) Clause0_IntoIter) :=
@@ -234,9 +234,9 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::map"]
 def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.map
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F Clause0_Item B) :
+  (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool)
+  (_ : core.ops.function.FnMut F Clause0_Item B) :
   core.iter.adapters.take_while.TakeWhile I P → F →
     Result (core.iter.adapters.map.Map (core.iter.adapters.take_while.TakeWhile I P) F) :=
   fun self f => ok ⟨self, f⟩
@@ -244,9 +244,9 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::filter"]
 def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.filter
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut P1 Clause0_Item Bool) :
+  (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool)
+  (_ : core.ops.function.FnMut P1 Clause0_Item Bool) :
   core.iter.adapters.take_while.TakeWhile I P → P1 →
     Result (core.iter.adapters.filter.Filter (core.iter.adapters.take_while.TakeWhile I P) P1) :=
   fun self p => ok ⟨self, p⟩
@@ -254,9 +254,9 @@ def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator
 @[rust_fun "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::take_while"]
 def core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while
   {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut P1 Clause0_Item Bool) :
+  (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool)
+  (_ : core.ops.function.FnMut P1 Clause0_Item Bool) :
   core.iter.adapters.take_while.TakeWhile I P → P1 →
     Result (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.take_while.TakeWhile I P) P1) :=
   fun self p => ok ⟨self, false, p⟩
@@ -326,7 +326,7 @@ def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.count
 @[rust_fun "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::take_while"]
 def core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.take_while
   {T : Type _} {P : Type _} {N : Std.Usize}
-  (opsfunctionFnMutPTupleSharedTBoolInst : core.ops.function.FnMut P T Bool) :
+  (_ : core.ops.function.FnMut P T Bool) :
   core.array.iter.IntoIter T N → P → Result (core.iter.adapters.take_while.TakeWhile (core.array.iter.IntoIter T N) P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -346,9 +346,9 @@ def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.count
 @[rust_fun "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::take_while"]
 def core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.take_while
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {P : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A Clause0_Item)
-  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B Clause0_Item)
-  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P Clause0_Item Bool) :
+  (_ : core.iter.traits.iterator.Iterator A Clause0_Item)
+  (_ : core.iter.traits.iterator.Iterator B Clause0_Item)
+  (_ : core.ops.function.FnMut P Clause0_Item Bool) :
   core.iter.adapters.chain.Chain A B → P → Result (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.chain.Chain A B) P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -378,9 +378,9 @@ def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.count
 @[rust_fun "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::take_while"]
 def core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.take_while
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {P : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I Clause0_Item)
-  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F Clause0_Item B)
-  (opsfunctionFnMutPTupleSharedBBoolInst : core.ops.function.FnMut P B Bool) :
+  (_ : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (_ : core.ops.function.FnMut F Clause0_Item B)
+  (_ : core.ops.function.FnMut P B Bool) :
   core.iter.adapters.map.Map I F → P → Result (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.map.Map I F) P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -395,9 +395,9 @@ def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.count
 @[rust_fun "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::take_while"]
 def core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.take_while
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _} {P : Type _}
-  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A Clause0_Item)
-  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B Clause1_Item)
-  (opsfunctionFnMutPTupleSharedPairBoolInst : core.ops.function.FnMut P (Clause0_Item × Clause1_Item) Bool) :
+  (_ : core.iter.traits.iterator.Iterator A Clause0_Item)
+  (_ : core.iter.traits.iterator.Iterator B Clause1_Item)
+  (_ : core.ops.function.FnMut P (Clause0_Item × Clause1_Item) Bool) :
   core.iter.adapters.zip.Zip A B → P → Result (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.zip.Zip A B) P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -414,7 +414,7 @@ def core.slice.iter.ChunksExact.Insts.CoreIterTraitsIteratorIteratorSharedASlice
 
 @[rust_fun "alloc::vec::into_iter::{core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::count"]
 def alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.count
-  {T : Type _} {A : Type _} : alloc.vec.into_iter.IntoIter T → Result Std.Usize :=
+  {T : Type _} {_ : Type _} : alloc.vec.into_iter.IntoIter T → Result Std.Usize :=
   StdModel.count (core.iter.traits.iterator.IteratorVecIntoIter T)
 
 @[rust_fun "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'a, @T, @A>, @T>}::count"]
@@ -425,7 +425,7 @@ def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.count
 @[rust_fun "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'a, @T, @A>, @T>}::take_while"]
 def alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.take_while
   {T : Type _} {A : Type _} {P : Type _}
-  (coreopsfunctionFnMutPTupleShared0TBoolInst : core.ops.function.FnMut P T Bool) :
+  (_ : core.ops.function.FnMut P T Bool) :
   alloc.vec.drain.Drain T A → P → Result (core.iter.adapters.take_while.TakeWhile (alloc.vec.drain.Drain T A) P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -441,7 +441,7 @@ def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.count
 
 @[rust_fun "leap_kernel::json::{core::iter::traits::iterator::Iterator<leap_kernel::json::Elements<'a>, leap_kernel::json::Value<'a>>}::take_while"]
 def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.take_while
-  {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst : core.ops.function.FnMut P json.Value Bool) :
+  {P : Type _} (_ : core.ops.function.FnMut P json.Value Bool) :
   json.Elements → P → Result (core.iter.adapters.take_while.TakeWhile json.Elements P) :=
   fun self p => ok ⟨self, false, p⟩
 
@@ -578,7 +578,7 @@ def core.slice.Slice.last_mut
 
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::swap_remove"]
 def alloc.vec.Vec.swap_remove
-  {T : Type _} (A : Type _) :
+  {T : Type _} (_ : Type _) :
   alloc.vec.Vec T → Std.Usize → Result (T × (alloc.vec.Vec T)) :=
   fun v idx =>
     if hlt : idx.val < v.val.length then

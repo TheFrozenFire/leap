@@ -333,7 +333,6 @@ private theorem insert_arc_source {s : env.Environment} {d : alloc.sync.Arc env.
           Bool.false_eq_true, ↓reduceIte, ← journal, lift] using fallback
 
 
-set_option maxHeartbeats 1500000 in
 -- Replay the source result through the exclusive edit and the lookup fallback.
 /-- Both legal borrow replies in insertion give the source result. -/
 theorem env.Environment.insert_arc_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}

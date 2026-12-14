@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Check.HintUnpacked
 import Layered.Check.VerifierLevelP
 import Layered.Stateful.CallFrames
@@ -633,7 +634,7 @@ private def sourceFrameParameters (callee : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels callee
   let inputs ← forallTelescope (← inferType fn) fun xs _ =>
     xs.mapM fun x => return (← x.fvarId!.getDecl).userName
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) callee
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) callee
     | return Array.replicate inputs.size false
   unless info.declNames.size == 1 do throwError "expected a single source fixed point"
   let induct := callee ++ `fixpoint_induct
@@ -929,7 +930,7 @@ elab_rules : tactic
         evalTactic (← `(tactic| keep_backing_assuming))
         setGoals savedGoals
         addBackingFact (mkApp partialProof (← instantiateMVars heldMVar))
-    else if (PartialFixpoint.eqnInfoExt.find? (← getEnv) head).isSome then
+    else if (← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) head).isSome then
       throwError "missing backing-key frame for source fixed point {head}"
     else if head != .anonymous then
       let callee := mkIdent head
@@ -944,7 +945,7 @@ elab "derive_source_backing " fn:ident : command => do
   let introFixed := (List.range fixed).toArray.map (fun i => mkIdent (Name.mkSimple s!"parameter{i}"))
   let introRest := (List.range (params.size - fixed)).toArray.map (fun i => mkIdent (Name.mkSimple s!"argument{i}"))
   let theoremName := mkIdent (`_root_ ++ sourceFrameName callee)
-  if (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome then
+  if ← Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) callee then
     elabCommand (← `(command|
       theorem $theoremName : source_backing_spec $fn := by
         intro key $introFixed:ident*

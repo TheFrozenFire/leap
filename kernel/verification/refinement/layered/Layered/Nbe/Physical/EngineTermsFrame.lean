@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.CoreBodiesA1
 import Layered.Nbe.Physical.CoreBodiesB
@@ -52,7 +53,7 @@ private def frameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
   let fiName := fnName ++ `fixpoint_induct
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   executeReservedNameAction fiName
@@ -151,7 +152,7 @@ set_option maxHeartbeats 6000000 in
 -- one elaboration checks the admissibility of every component of the evaluator block
 run_cmd do
   liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
+    let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
       | throwError "missing evaluator block"
     let proofs ← info.declNames.toList.mapM fun decl => do
       let getter := `Proof.Core ++ decl.replacePrefix `Kernel.nbe.Engine .anonymous
@@ -182,7 +183,7 @@ run_cmd do
     logInfo m!"Term frame admissibility covers {proofs.length} evaluator components."
 
 private def evaluatorComponents : CoreM (Array Name) := do
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) ``Kernel.nbe.reduction.Engine.scoped_whnf
     | throwError "missing evaluator block"
   return info.declNames.map fun orig => `Proof.Core ++ orig.replacePrefix `Kernel.nbe.Engine .anonymous
 
@@ -513,7 +514,7 @@ elab "derive_terms_frame " fn:ident : command => do
   let theoremName := mkIdent (declName ++ `terms_kept)
   let recursive ← liftTermElabM do
     let env ← getEnv
-    pure (PartialFixpoint.eqnInfoExt.find? env declName).isSome
+    Leap.Refinement.Fixpoint.singletonFixpoint env declName
   elabCommand (← `(command| helper_frame_type $fn))
   if recursive then
     elabWithHeartbeats 250000 (← `(command|

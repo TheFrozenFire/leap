@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EvalPollSimWF
 import Lean
 
@@ -430,7 +431,7 @@ elab "derive_rec_mode " fnIdent:ident : command => liftTermElabM do
         let fullTy ← mkForallFVars (#[nv₀, wn₀, ab₀, pr₀] ++ xs) fullBody
         let fnParamNames ← xs.mapM fun x => return (← x.fvarId!.getDecl).userName
         pure (fullTy, xs.size, wfDecls.size, fnParamNames)
-  let isPartial := (Lean.Elab.PartialFixpoint.eqnInfoExt.find? env fnName).isSome
+  let isPartial ← Leap.Refinement.Fixpoint.singletonFixpoint env fnName
   let mvar ← mkFreshExprSyntheticOpaqueMVar fullTy
   let mut g := mvar.mvarId!
   if isPartial then
@@ -503,7 +504,6 @@ elab "derive_rec_mode " fnIdent:ident : command => liftTermElabM do
 
 /-! ### 4. All 105 transitive pure/external helpers -/
 
-set_option maxHeartbeats 1200000 in
 -- Deriving `(native, wanted, aborted, probe)` preservation across all 105 pure/external helpers.
 derive_rec_mode Kernel.nbe.Engine.absent_arguments_loop0
 derive_rec_mode Kernel.nbe.Engine.absent_arguments_loop1
