@@ -282,7 +282,7 @@ theorem c5_ok {e u : U32}
   obtain ⟨l, hle, h⟩ := syn_sort h
   simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
   obtain ⟨a, hla, h⟩ := syn_succ h
-  simp only [closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
+  simp only [closure_5.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
     bind_ok] at h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
   have hc := syn_level hv
@@ -302,7 +302,7 @@ theorem c3_ok {d : env.Decl} {e u i : U32}
   simp only [closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
   simp only [closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
-  simp only [closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
+  simp only [closure_3.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
   split at hf
   · rename_i h1
     obtain ⟨x, hx, hf⟩ := bind_eq_ok hf
@@ -393,7 +393,7 @@ theorem c_typeOne {d : env.Decl}
     obtain ⟨l, hle, h⟩ := syn_sort h
     simp only [closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
     obtain ⟨a, hla, h⟩ := syn_succ h
-    simp only [closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
+    simp only [closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
     exact ⟨c_mono hb, l, a, hle, hla, syn_zero h⟩
 
 theorem c_ofListDom {d d1 : env.Decl} {e : U32}
@@ -407,7 +407,7 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
   simp only [closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hc
   obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
   obtain ⟨ls2, sl2, hcc, hsl2, hc⟩ := syn_constant hn hc
-  simp only [closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
+  simp only [closure_6.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
   simp only [closure_6.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once] at hc
   split at hf
   · rename_i h1
@@ -467,10 +467,10 @@ theorem c_consSig {d d1 : env.Decl} {u : U32}
   simp only [closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb1
   obtain ⟨a2, b2, hb1c, ha2, hb2⟩ := syn_pi hb1
   simp only [closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha2
-  simp only [closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb2
+  simp only [closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb2
   obtain ⟨a3, b3, hb2c, ha3, hb3⟩ := syn_pi hb2
-  simp only [closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha3
-  simp only [closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb3
+  simp only [closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha3
+  simp only [closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb3
   exact ⟨a1, b1, a2, b2, a3, b3, hd, c5_ok ha1, hb1c, syn_bound ha2, hb2c,
     c3_ok hn ha3, c3_ok hn hb3⟩
 

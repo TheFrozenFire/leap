@@ -419,13 +419,13 @@ fn sequences() {
             name,
             format!("returns ({name} Unit {v}) (fun (x,v) => x == {popped} && v.val == {rest})"),
         );
-        let name = "alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back";
+        let name = "alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back";
         let mut iter = xs.to_vec().into_iter();
         let last = option(iter.next_back(), |x| format!("{x}#u32"));
         guard(
             name,
             format!(
-                "returns ({name} (A := Unit) {v}) (fun (x,it) => x == {last} && it.val == {})",
+                "returns ((core.iter.traits.double_ended.DoubleEndedIteratorVecIntoIter U32).next_back {v}) (fun (x,it) => x == {last} && it.val == {})",
                 words(iter.as_slice())
             ),
         );

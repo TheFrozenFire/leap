@@ -14,6 +14,11 @@ from external_values.stamped import build_stamp, stamped_kernel
 from check_external_templates import GEN, ROOT, linked_declarations, parse_template_decls, split_binders_and_type
 
 
+# Pinned Aeneas library methods the generated code calls in place of a linked model (external_values/LibraryModels.lean).
+# Their Rust comparisons are required and checked with the linked ones, outside linked-model coverage.
+LIBRARY_PROBES = {"alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back"}
+
+
 def kernel_values(decls, linked):
     """Build Rust paths for crate constants implemented by a linked value."""
     result = []
@@ -58,7 +63,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     stamp = build_stamp()
     subprocess.run(["lake", "build", "Kernel.FunsExternal", "LeapRefinement.Models.Host", "LeapRefinement.Host.Refused", "LeapRefinement.Host.Recorded"], cwd=ROOT, check=True)
-    for lemma in ("ReserveBounds.lean", "TakeWhileSite.lean", "CapacitySites.lean", "OrderSites.lean", "RecursorCountSite.lean", "HelperRelations.lean", "TypeFields.lean", "BoundaryDelegations.lean"):
+    for lemma in ("ReserveBounds.lean", "TakeWhileSite.lean", "CapacitySites.lean", "OrderSites.lean", "RecursorCountSite.lean", "HelperRelations.lean", "TypeFields.lean", "BoundaryDelegations.lean",
+                  "LibraryModels.lean"):
         subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(Path(__file__).parent / "external_values" / lemma)],
                        cwd=ROOT, check=True)
     loader, host_cases, references = check_loader_values()
@@ -78,7 +84,10 @@ def main():
     records = [line.split("\t") for line in (output / "rust-values.tsv").read_text().splitlines()]
     if not records or any(len(row) != 2 for row in records):
         raise ValueError("invalid Rust comparison inventory")
-    names = {name for name, _ in records} | loader
+    library = {name for name, _ in records} & LIBRARY_PROBES
+    if library != LIBRARY_PROBES:
+        raise ValueError(f"missing library Rust probes: {sorted(LIBRARY_PROBES - library)}")
+    names = {name for name, _ in records} - library | loader
     if unknown := names - set(inventory):
         raise ValueError(f"unlinked Rust probes: {sorted(unknown)}")
     controls.verify(output, records, lean_comparison)

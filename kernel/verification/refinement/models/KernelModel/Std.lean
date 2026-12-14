@@ -2338,7 +2338,7 @@ def core.str.iter.Bytes.Insts.CoreIterTraitsIteratorIteratorU8.all
   Std.U8 Bool) :
   core.str.iter.Bytes → F → Result (Bool × core.str.iter.Bytes) :=
   fun self p => do
-  let (b, iter) ← StdModel.all (core.iter.traits.iterator.IteratorSliceIter U8) opsfunctionFnMutFTupleU8BoolInst self.iter p
+  let (b, iter) ← StdModel.all (core.iter.traits.iterator.IteratorSliceIter U8) opsfunctionFnMutFTupleU8BoolInst self.source p
   Std.Result.ok (b, ⟨iter⟩)
 
 /-- [core::slice::{[T]}::starts_with]:
