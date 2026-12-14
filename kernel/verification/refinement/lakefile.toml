@@ -5,6 +5,7 @@ packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
 autoImplicit = false
+maxHeartbeats = 20000
 linter.extra.unreachableTactic = true
 weak.linter.style.show = true
 weak.linter.style.setOption = true

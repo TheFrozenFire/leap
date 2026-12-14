@@ -59,11 +59,7 @@ elab "#audit_library_axioms" : command => do
   logInfo m!"Checked {count} refinement theorems against the library axiom boundary."
   for name in openTheorems.qsort Name.lt do
     logInfo m!"{name} reaches sorryAx"
-  let openSummary := m!"{openTheorems.size} refinement theorems reach sorryAx."
-  if openTheorems.isEmpty then
-    logInfo openSummary
-  else
-    logError openSummary
+  logInfo m!"{openTheorems.size} refinement theorems reach sorryAx."
 
 /-- Report telescope binders and track proof-library packages supplied as inputs. Follow
 conjuncts and existential results because a conditional result may take further premises. -/

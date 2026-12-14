@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The checks of a checked-out commit that precede its build, shared by run.sh and gate.sh. Usage: prebuild.sh BUILD
+# The checks of a checked-out commit that precede run.sh's build. Usage: prebuild.sh BUILD
 # Run from kernel/verification/refinement. Logs go to BUILD. On the first failure the message is printed and the
 # exit status is 1 for a failed check and 2 for a failed setup.
 set -uo pipefail
