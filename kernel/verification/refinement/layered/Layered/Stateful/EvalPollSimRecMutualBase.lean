@@ -5,11 +5,10 @@ import Layered.Stateful.EvalPollSimMutualBase
 # Unconditional `TEUCFrame` + `HasRecMode` External Callee Lemmas (`EvalPollSimRecMutualBase`)
 
 Proves `TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r`
-for all 53 `MBody.ofBody` external callees of `L014_0` on **any** legal cursor `q` (no `AllFalsePolls`).
+for `MBody.ofBody` external callees of `L014_0` whose outputs carry frame or mode data, on any legal cursor.
 -/
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
@@ -77,7 +76,7 @@ theorem nbe.Engine.heartbeat.ext_rec
   obtain ⟨res, en'⟩ := r
   obtain ⟨ht, henv, hctx, hs, hnat, hwan, hab, hpr⟩ := heartbeat_rec_uncond run
   exact ⟨⟨trivial, ht.trans he.1, henv.trans he.2.1, hctx.trans he.2.2.1,
-    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩, (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_eq hnat hwan hab hpr⟩
+    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩, (by cases res <;> exact trivial), hrec.of_eq hnat hwan hab hpr⟩
 
 theorem nbe.Engine.charge_probe.ext_rec
     (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -91,7 +90,7 @@ theorem nbe.Engine.charge_probe.ext_rec
   obtain ⟨res, en'⟩ := r
   obtain ⟨ht, henv, hctx, hs, hrec'⟩ := charge_probe_rec_uncond hrec run
   exact ⟨⟨trivial, ht.trans he.1, henv.trans he.2.1, hctx.trans he.2.2.1,
-    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩, (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec'⟩
+    hs ▸ he.2.2.2.1, hs ▸ he.2.2.2.2⟩, (by cases res <;> exact trivial), hrec'⟩
 
 theorem nbe.Engine.absent_arguments.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -103,7 +102,7 @@ theorem nbe.Engine.absent_arguments.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := absent_arguments_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.absent_arguments.rec_mode en.native en.wanted en.aborted en.probe en n r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.absent_arguments.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.absent_arguments.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.apply_many_loop0_loop0.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -130,7 +129,7 @@ theorem nbe.Engine.binds_unused.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := binds_unused_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.binds_unused.rec_mode en.native en.wanted en.aborted en.probe en p r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.binds_unused.teuc_wf t₀ env₀ ctx₀ en p r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.binds_unused.teuc_wf t₀ env₀ ctx₀ en p r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.check_constant.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -142,7 +141,7 @@ theorem nbe.Engine.check_constant.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := check_constant_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.check_constant.rec_mode en.native en.wanted en.aborted en.probe en n levels r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.check_constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.check_constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.const_levels.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -154,7 +153,7 @@ theorem nbe.Engine.const_levels.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := const_levels_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.const_levels.rec_mode en.native en.wanted en.aborted en.probe en e r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.const_levels.teuc_wf t₀ env₀ ctx₀ en e r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.const_levels.teuc_wf t₀ env₀ ctx₀ en e r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.constant.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -166,7 +165,7 @@ theorem nbe.Engine.constant.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := constant_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.constant.rec_mode en.native en.wanted en.aborted en.probe en n levels r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.decl.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -178,7 +177,7 @@ theorem nbe.Engine.decl.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := decl_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.decl.rec_mode en.native en.wanted en.aborted en.probe en n r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.decl.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.decl.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.eval_const_head.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -191,7 +190,7 @@ theorem nbe.Engine.eval_const_head.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := eval_const_head_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.eval_const_head.rec_mode en.native en.wanted en.aborted en.probe en env1 head hp_node r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.eval_const_head.teuc_wf t₀ env₀ ctx₀ en env1 head hp_node r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.eval_const_head.teuc_wf t₀ env₀ ctx₀ en env1 head hp_node r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.fast_key_env_inline.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -204,7 +203,7 @@ theorem nbe.Engine.fast_key_env_inline.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := fast_key_env_inline_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.fast_key_env_inline.rec_mode en.native en.wanted en.aborted en.probe en env1 e m r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.fast_key_env_inline.teuc_wf t₀ env₀ ctx₀ en env1 e m r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.fast_key_env_inline.teuc_wf t₀ env₀ ctx₀ en env1 e m r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.impl.known.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -216,7 +215,7 @@ theorem nbe.Engine.impl.known.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := known_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.impl.known.rec_mode en.native en.wanted en.aborted en.probe en k what r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.impl.known.teuc_wf t₀ env₀ ctx₀ en k what r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.impl.known.teuc_wf t₀ env₀ ctx₀ en k what r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.impl.string_expansion_supported.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -228,7 +227,7 @@ theorem nbe.Engine.impl.string_expansion_supported.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := string_expansion_supported_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.impl.string_expansion_supported.rec_mode en.native en.wanted en.aborted en.probe en r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.impl.string_expansion_supported.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.impl.string_expansion_supported.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.import_level.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -240,7 +239,7 @@ theorem nbe.Engine.import_level.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := import_level_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.import_level.rec_mode en.native en.wanted en.aborted en.probe en l r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.import_level.teuc_wf t₀ env₀ ctx₀ en l r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.import_level.teuc_wf t₀ env₀ ctx₀ en l r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.infer_compound_loop1_loop0.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -284,7 +283,7 @@ theorem nbe.Engine.level_eq.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := level_eq_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.level_eq.rec_mode en.native en.wanted en.aborted en.probe en a b r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.level_eq.teuc_wf t₀ env₀ ctx₀ en a b r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.level_eq.teuc_wf t₀ env₀ ctx₀ en a b r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.levels_eq.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -296,7 +295,7 @@ theorem nbe.Engine.levels_eq.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := levels_eq_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.levels_eq.rec_mode en.native en.wanted en.aborted en.probe en a b r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.levels_eq.teuc_wf t₀ env₀ ctx₀ en a b r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.levels_eq.teuc_wf t₀ env₀ ctx₀ en a b r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.literal.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -308,7 +307,7 @@ theorem nbe.Engine.literal.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := literal_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.literal.rec_mode en.native en.wanted en.aborted en.probe en e r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.literal.teuc_wf t₀ env₀ ctx₀ en e r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.literal.teuc_wf t₀ env₀ ctx₀ en e r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.major_function_expected.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -321,7 +320,7 @@ theorem nbe.Engine.major_function_expected.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := major_function_expected_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.major_function_expected.rec_mode en.native en.wanted en.aborted en.probe en n levels args r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.major_function_expected.teuc_wf t₀ env₀ ctx₀ en n levels args r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.major_function_expected.teuc_wf t₀ env₀ ctx₀ en n levels args r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.named.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -333,7 +332,7 @@ theorem nbe.Engine.named.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := named_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.named.rec_mode en.native en.wanted en.aborted en.probe en n levels r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.named.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.named.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.nat_constructor.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -345,7 +344,7 @@ theorem nbe.Engine.nat_constructor.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := nat_constructor_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.nat_constructor.rec_mode en.native en.wanted en.aborted en.probe en v r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.nat_constructor.teuc_wf t₀ env₀ ctx₀ en v r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.nat_constructor.teuc_wf t₀ env₀ ctx₀ en v r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.never_zero.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -357,7 +356,7 @@ theorem nbe.Engine.never_zero.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := never_zero_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.never_zero.rec_mode en.native en.wanted en.aborted en.probe en n r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.never_zero.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.never_zero.teuc_wf t₀ env₀ ctx₀ en n r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.pi_uses_binder.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -369,17 +368,7 @@ theorem nbe.Engine.pi_uses_binder.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := pi_uses_binder_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.pi_uses_binder.rec_mode en.native en.wanted en.aborted en.probe en pi r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.pi_uses_binder.teuc_wf t₀ env₀ ctx₀ en pi r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
-
-theorem nbe.Engine.positive_instance.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {en : nbe.Engine} {l : U32} {params : Slice U32} {levels : nbe.List} {r : Bool}
-    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.positive_instance en l params levels).eval
-      (Twin.Body.Kernel.nbe.Engine.positive_instance en l params levels).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
+  exact ⟨WF.nbe.Engine.pi_uses_binder.teuc_wf t₀ env₀ ctx₀ en pi r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.same_closure.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -391,7 +380,7 @@ theorem nbe.Engine.same_closure.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := same_closure_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.same_closure.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.same_closure.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.same_closure.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.same_head.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -403,7 +392,7 @@ theorem nbe.Engine.same_head.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := same_head_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.same_head.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.same_head.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.same_head.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.string_parts.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -415,7 +404,10 @@ theorem nbe.Engine.string_parts.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := string_parts_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.string_parts.rec_mode en.native en.wanted en.aborted en.probe en r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.string_parts.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.string_parts.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨(by
+    cases r.1 with
+    | Ok _ => exact ⟨trivial, trivial, trivial, trivial, trivial⟩
+    | Err _ => exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.string_type.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -427,7 +419,7 @@ theorem nbe.Engine.string_type.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := string_type_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.string_type.rec_mode en.native en.wanted en.aborted en.probe en r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.string_type.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.string_type.teuc_wf t₀ env₀ ctx₀ en r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.subst_level.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -439,7 +431,7 @@ theorem nbe.Engine.subst_level.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := subst_level_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.subst_level.rec_mode en.native en.wanted en.aborted en.probe en envId l r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.subst_level.teuc_wf t₀ env₀ ctx₀ en envId l r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.subst_level.teuc_wf t₀ env₀ ctx₀ en envId l r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.subst_list.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -451,7 +443,7 @@ theorem nbe.Engine.subst_list.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := subst_list_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.subst_list.rec_mode en.native en.wanted en.aborted en.probe en envId list r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.subst_list.teuc_wf t₀ env₀ ctx₀ en envId list r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
+  exact ⟨WF.nbe.Engine.subst_list.teuc_wf t₀ env₀ ctx₀ en envId list r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.subst_root.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -463,168 +455,7 @@ theorem nbe.Engine.subst_root.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := subst_root_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.subst_root.rec_mode en.native en.wanted en.aborted en.probe en n levels r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.subst_root.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split)), hrec.of_recModeFrame hrm.2⟩⟩
-
-theorem env.Environment.contains_decl.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {ev : env.Environment} {n : U32} {r : Bool}
-    (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.env.Environment.contains_decl ev n).eval
-      (Twin.Body.Kernel.env.Environment.contains_decl ev n).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem error.universe_arity.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {ev : env.Environment} {n : U32} {i i' : Usize} {r : error_ast.Error error.Diagnostic}
-    (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.error.universe_arity ev n i i').eval
-      (Twin.Body.Kernel.error.universe_arity ev n i i').entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem error.undefined_universe.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {ev : env.Environment} {levels : verified_arena.Arena level_ast.Univ} {level : U32}
-    {params : Slice U32} {r : error_ast.Error error.Diagnostic}
-    (hev : TEUCFrame.holds t₀ env₀ ctx₀ ev) (hlv : TEUCFrame.holds t₀ env₀ ctx₀ levels)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.error.undefined_universe ev levels level params).eval
-      (Twin.Body.Kernel.error.undefined_universe ev levels level params).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.class.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {n : U32} {r : nbe.Class}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.class vw n).eval
-      (Twin.Body.Kernel.nbe.View.class vw n).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.impl.extra.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {idx : U32} {r : Array U32 2#usize}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.impl.extra vw idx).eval
-      (Twin.Body.Kernel.nbe.View.impl.extra vw idx).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.impl.packed.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {e : U32} {r : scope_backend.PackedNode}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
-      (Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.mask.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {e : U32} {r : U64}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.mask vw e).eval
-      (Twin.Body.Kernel.nbe.View.mask vw e).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.name.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {n : U32} {r : Str}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.name vw n).eval
-      (Twin.Body.Kernel.nbe.View.name vw n).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.nonrec_structure.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {n : U32} {r : Bool}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.nonrec_structure vw n).eval
-      (Twin.Body.Kernel.nbe.View.nonrec_structure vw n).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.peel_apps_from.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {e : U32} {n : Usize} {buf : Array U32 16#usize} {spill : alloc.vec.Vec U32}
-    {r : (U32 × scope_backend.PackedNode × Slice U32) × (Array U32 16#usize × alloc.vec.Vec U32)}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.peel_apps_from vw e n buf spill).eval
-      (Twin.Body.Kernel.nbe.View.peel_apps_from vw e n buf spill).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.str_literal.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {e : U32} {r : Str}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.str_literal vw e).eval
-      (Twin.Body.Kernel.nbe.View.str_literal vw e).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.is_eager_argument.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {e : U32} {r : Bool}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.is_eager_argument vw e).eval
-      (Twin.Body.Kernel.nbe.View.is_eager_argument vw e).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.delta_rank.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {v : nbe.V} {r : U8 × U32}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.delta_rank vw v).eval
-      (Twin.Body.Kernel.nbe.View.delta_rank vw v).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem nbe.View.quot_family.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {vw : nbe.View} {n : U32} {binders : Usize} {domain : Bool} {r : Option U32}
-    (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).eval
-      (Twin.Body.Kernel.nbe.View.quot_family vw n binders domain).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem scope_backend.Storage.mask_from_packed.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {st : scope_backend.Storage} {p : scope_backend.PackedNode} {r : U64}
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed st p).eval
-      (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed st p).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
-theorem term.Terms.positive.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {t : term.Terms} {a : U32} {r : Bool}
-    (ht : TEUCFrame.holds t₀ env₀ ctx₀ t)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.positive t a).eval
-      (Twin.Body.Kernel.term.Terms.positive t a).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
+  exact ⟨WF.nbe.Engine.subst_root.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem term.Universes.imax.ext_rec
     (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
@@ -637,16 +468,6 @@ theorem term.Universes.imax.ext_rec
   have hsrc := term.Universes.imax_src hu.1 hu.2 hleg run
   exact ⟨⟨trivial, universes_imax_wf_pair hu.1 hu.2 hsrc⟩, trivial, trivial⟩
 
-theorem term.Universes.level_allowed.ext_rec
-    (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {u : term.Universes} {l : U32} {params : Slice U32} {r : Bool}
-    (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Universes.level_allowed u l params).eval
-      (Twin.Body.Kernel.term.Universes.level_allowed u l params).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
 theorem term.Universes.param_levels.ext_rec
     (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
     {u : term.Universes} {ps : Slice U32} {r : alloc.vec.Vec U32 × term.Universes}
@@ -658,16 +479,6 @@ theorem term.Universes.param_levels.ext_rec
   have hsrc := term.Universes.param_levels_src hu.1 hu.2 hleg run
   exact ⟨⟨trivial, universes_param_levels_wf_pair hu.1 hu.2 hsrc⟩, trivial, trivial⟩
 
-theorem term.Universes.positive.ext_rec
-    (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {u : term.Universes} {a : U32} {r : Bool}
-    (hu : TEUCFrame.holds t₀ env₀ ctx₀ u)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Universes.positive u a).eval
-      (Twin.Body.Kernel.term.Universes.positive u a).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
-
 theorem term.Universes.succ.ext_rec
     (_hst : StaticTransferWF t₀ env₀) (strict : Bool)
     {u : term.Universes} {a : U32} {r : U32 × term.Universes}
@@ -678,16 +489,6 @@ theorem term.Universes.succ.ext_rec
     TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
   have hsrc := term.Universes.succ_src hu.1 hu.2 hleg run
   exact ⟨⟨trivial, universes_succ_wf_pair hu.1 hu.2 hsrc⟩, trivial, trivial⟩
-
-theorem universe.Terms.level_eq.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {t : term.Terms} {av bv : U32} {r : Bool}
-    (ht : TEUCFrame.holds t₀ env₀ ctx₀ t)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.universe.Terms.level_eq t av bv).eval
-      (Twin.Body.Kernel.universe.Terms.level_eq t av bv).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  exact (by repeat first | exact trivial | constructor | (dsimp only [TEUCFrame.holds, RecOutStrict.holds]; split))
 
 end ExtRec
 
