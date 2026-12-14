@@ -318,7 +318,6 @@ theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
     FlushSimPost s k g ctr r s' := by
@@ -363,7 +362,6 @@ theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ �
     {tid : TokenId}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ σ.draws ∧ ctr ≤ v.val)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures (some iid) σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) used rest (r, s')) :
     CheckpointSimPost s k g ctr tid r s' ∧
@@ -372,7 +370,7 @@ theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ �
   obtain ⟨σ₁, hq₁, hq₂⟩ := SimpleReplies.split hq
   have hsub₁ := SimpleReplies.draws_sub hq₁
   have hsub₂ := SimpleReplies.draws_sub hq₂
-  obtain ⟨k₁, g₁, hstep₁, hext₁, hok₁, herr₁⟩ := flush_simP hrep hinv hσ hq₁ hfl
+  obtain ⟨k₁, g₁, hstep₁, hext₁, hok₁, herr₁⟩ := flush_simP hrep hinv hq₁ hfl
   cases r1 with
   | Err e =>
     unfold BodyRun at hcont
@@ -515,7 +513,6 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s { k with marks := cut :: krest } ⟨rows, m :: rest'⟩ ctr)
     (hinv : Model.Inv { k with marks := cut :: krest })
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s m.cp) used rest
       (r, s')) :
@@ -540,7 +537,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
   cases Result.ok_injective hx
   obtain ⟨⟨r1, s1⟩, u₁, u₂, rfl, hfl, hcont⟩ := BodyRun.bind hrun
   obtain ⟨σ₁, hq₁, hq₂⟩ := SimpleReplies.split hq
-  obtain ⟨kFl, gFl, hstepFl, hExt1, hFlOk, hFlErr⟩ := flush_simP hrep hinv hσ hq₁ hfl
+  obtain ⟨kFl, gFl, hstepFl, hExt1, hFlOk, hFlErr⟩ := flush_simP hrep hinv hq₁ hfl
   cases r1 with
   | Err err =>
     obtain ⟨hv, -⟩ := BodyRun.lift hcont
@@ -1146,7 +1143,7 @@ theorem simple_flush_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     by_cases hfail : (k iid).failed = true
     · exact failedFlushSimPost (by simpa [hfail] using hrep) hrun
     · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1
-        rfl replies hrun
+        replies hrun
   obtain ⟨nextK, nextG, hmodel, hext, hok, herr⟩ := postSim
   have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
     ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
@@ -1449,7 +1446,7 @@ theorem simple_checkpoint_step_of_P {draws draws' : Draws} {pre post : SimpleSta
       obtain ⟨_, _, _, hm, _⟩ := hok cp rfl
       cases hm with
       | checkpoint hk _ => simp [hfail] at hk
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 (hdraw.2 iid) rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 (hdraw.2 iid) replies hrun
   obtain ⟨⟨nextK, nextG, hgrow, hok, herr⟩, hdrawn⟩ := postSim
   cases raw <;> cases ret
   case Ok.Ok cp token =>
@@ -1734,7 +1731,7 @@ theorem simple_commit_step_of_P {draws draws' : Draws} {pre post : SimpleState} 
       rw [← hmarks]
     have postSim : CommitSimPost inp (k iid) m rest (g iid).rows (ctr iid) cut krest ret out :=
       hP (by simpa only [kEq, gEq] using hp) (by simpa only [kEq] using (hsim.allInv iid).1)
-        rfl replies (hc ▸ hrun)
+        replies (hc ▸ hrun)
     obtain ⟨nextK, nextG, hext, hok, herr⟩ := postSim
     cases ret with
     | Ok u =>
