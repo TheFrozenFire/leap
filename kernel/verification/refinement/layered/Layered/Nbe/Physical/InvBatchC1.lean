@@ -27,9 +27,6 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. HashMap Lookup/Contains/Insert Helpers -/
 
-private theorem eq_spec_u32_c1 : KernelModel.EqSpec core.cmp.EqU32 := fun k q => by
-  by_cases h : k = q <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h]
-
 private theorem eq_spec_pair_u32_u32_c1 :
     KernelModel.EqSpec (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) := fun k q => by
   rcases k with ⟨k1, k2⟩; rcases q with ⟨q1, q2⟩
@@ -70,7 +67,7 @@ theorem hashmap_get_mem_u32 {V : Type}
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 m k = ok (some v)) :
     (k, v) ∈ m.contents.entries := by
-  obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem ⟨fun _ => rfl, eq_spec_u32_c1⟩ h
+  obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 h
   exact hk0 ▸ hmem
 
 theorem hashmap_insert_mem_u32 {V : Type}
@@ -79,7 +76,7 @@ theorem hashmap_insert_mem_u32 {V : Type}
     (h : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k v = ok (old, m')) :
     ∀ k' v', (k', v') ∈ m'.contents.entries → (k' = k ∧ v' = v) ∨ (k', v') ∈ m.contents.entries :=
-  hashmap_insert_entries_mem eq_spec_u32_c1 h
+  hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 h
 
 /-! ### 2. Batch C1 Cache and Store Update Lemmas -/
 
@@ -1602,13 +1599,12 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 /-- `Inv.of_heartbeat`'s post for the twin's heartbeat body: the same shape from `heartbeat_specP`
 instead of the source equation (a poll-reaching body has none). -/
 private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result Unit nbe.Fail} {c : PureClosures} {o : Option InputId}
+    {r : core.result.Result Unit nbe.Fail}
     {q : Cursor pureSignature}
-    (hq : AllReplies (LegalReply c o) q)
     (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
-  have he := (heartbeat_specP hq h).1
+  have he := (heartbeat_specP h).1
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
@@ -1616,20 +1612,18 @@ private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
 
 set_option maxRecDepth 100000 in
 /-- `Inv.of_charge_probe` over the twin's pure core: the run hypothesis is the body's run at a
-legal cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
+cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
 a poll site) enters through 2b's `heartbeat_specP` rather than a source equation. -/
 theorem Inv.of_charge_probeP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply c o) q)
+    {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
   obtain ⟨rest, h⟩ := of_bodyAt h
   unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
-  have hq1 : AllReplies (LegalReply c o) q1 := by
-    obtain ⟨u, rfl⟩ := body_prefix _ _ hhbT; exact allReplies_suffix hq
   have h1 : EnginePost W G Δ en self1 G :=
-    Inv.of_heartbeatP hq hinv (bodyAt_of hhbT)
+    Inv.of_heartbeatP hinv (bodyAt_of hhbT)
   obtain ⟨h, -⟩ := body_lift_ok h
   cases r1 with
   | Err e =>

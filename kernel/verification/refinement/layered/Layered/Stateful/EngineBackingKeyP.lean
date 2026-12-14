@@ -1,6 +1,5 @@
 import Layered.Stateful.KeyDispatch
 import Layered.Stateful.TermsBackingP
-import Mathlib.Tactic.FinCases
 
 /-! # Evaluator and wrapper term-store backing preservation on Twin runs
 

@@ -2,7 +2,6 @@ import Layered.Stateful.KeyDispatch
 import LeapRefinement.Fixpoint
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
-import Mathlib.Tactic.FinCases
 
 /-! # Native verdict-key preservation on Twin runs
 
