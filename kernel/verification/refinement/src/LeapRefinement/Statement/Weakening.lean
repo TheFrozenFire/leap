@@ -23,6 +23,15 @@ namespace Leap.Statement
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 open Model (Name ULevel Term Signature Decl IndDecl CtorDecl QuotKind Row)
 
+private theorem expr_wk_sort {ζ : Sigs} {ℓ n : Nat} (u : Level ℓ) :
+    (Expr.sort (ζ := ζ) (n := n) u).wk = .sort u := rfl
+
+private theorem expr_subst_var {ζ : Sigs} {ℓ k n : Nat} (σ : Subst ζ ℓ k n) (i : Var k) :
+    (Expr.var i).subst σ = σ i := rfl
+
+private theorem expr_map_sort {ζ₀ ζ₁ : Sigs} (f : ζ₀ ⟶ ζ₁) {ℓ n : Nat} (u : Level ℓ) :
+    (Expr.sort (ζ := ζ₀) (n := n) u).map f = .sort u := rfl
+
 /-! ### `LocalTele` context well-formedness and prefix-mapping equations -/
 
 theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
@@ -109,7 +118,9 @@ theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    have hwk := d.wk D
+    rw [expr_wk_sort] at hwk
+    exact .ofDefEq hwk
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-- Pointwise type equivalence of `Ctx.get` across `CtxEquiv`.
@@ -151,7 +162,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
           have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+            have h' := ht₂.wk t₂; rw [expr_wk_sort] at h'; exact h'
           have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
@@ -161,7 +172,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
           have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
           have ⟨u, hw2⟩ := hget2.right
           have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+            have h' := hw2.wk t₂; rw [expr_wk_sort] at h'; exact h'
           have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
           have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
@@ -177,7 +188,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
         | last =>
           have ⟨u, ht₁⟩ := ht.left
           have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+            have h' := ht₁.wk t₁; rw [expr_wk_sort] at h'; exact h'
           have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
@@ -187,7 +198,7 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
           have ⟨u, hw1⟩ := hget.left
           have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+            have h' := hw1.wk t₁; rw [expr_wk_sort] at h'; exact h'
           have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
           have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
@@ -359,7 +370,7 @@ theorem Reads.coherent_gen {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Na
     cases h2 with
     | bound _ =>
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [expr_subst_var] at hty; rw [expr_subst_var, expr_subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | sort hu =>
     cases h2 with
@@ -583,8 +594,8 @@ theorem Declared.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀
   obtain ⟨ext, hext'⟩ := hext.toModel
   obtain ⟨hnd, A, hh, u, hty, hthm, hhead, htyp, hval⟩ := h
   refine ⟨hnd, A.map ext.sigs, hh.map ext.sigs, u, ?_, hthm, ?_, ?_, ?_⟩
-  · convert TypedReads.map_nil hext' hwf hnd hty using 1
-    simp [Expr.map]
+  · have h' := TypedReads.map_nil hext' hwf hnd hty
+    rw [expr_map_sort] at h'; exact h'
   · rw [roles_head_eq_toModel] at hhead ⊢
     exact Model.Roles.head_map hext' hhead
   · simpa using Defeq.map ext htyp
@@ -698,8 +709,8 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
     | snocVar hΞ' _ =>
       have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
       refine .snocVar (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
-      · convert TypedReads.map hext hwf hnd hΓ htr using 1
-        simp [Expr.map]
+      · have h' := TypedReads.map hext hwf hnd hΓ htr
+        rw [expr_map_sort] at h'; exact h'
       · rw [localTeleMap_toCtx, expr_subst_localTeleMap, expr_subst_localTeleMap]
         simpa using Defeq.map ext hdq
   | @snocLet n m Ξ ty v doms dom D u _ htr hdq ih =>
@@ -707,8 +718,8 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
     | snocLet hΞ' _ _ =>
       have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
       refine .snocLet (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
-      · convert TypedReads.map hext hwf hnd hΓ htr using 1
-        simp [Expr.map]
+      · have h' := TypedReads.map hext hwf hnd hΓ htr
+        rw [expr_map_sort] at h'; exact h'
       · rw [localTeleMap_toCtx, expr_subst_localTeleMap, expr_subst_localTeleMap]
         simpa using Defeq.map ext hdq
 
@@ -743,8 +754,8 @@ theorem RowMatchesE.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E
     RowMatchesE E₁ ρ₁ row (rc.map ext.sigs) := by
   obtain ⟨hu, hp, hnd, A, hh, u, hty, hhead, htyp, hkind⟩ := h
   refine ⟨hu, hp, hnd, A.map ext.sigs, hh.map ext.sigs, u, ?_, ?_, ?_, ?_⟩
-  · convert TypedReads.map_nil hext hwf hnd hty using 1
-    simp [Expr.map]
+  · have h' := TypedReads.map_nil hext hwf hnd hty
+    rw [expr_map_sort] at h'; exact h'
   · rw [roles_head_eq_toModel] at hhead ⊢
     exact Model.Roles.head_map hext hhead
   · simpa using Defeq.map ext htyp
