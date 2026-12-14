@@ -7,6 +7,7 @@ set_option maxRecDepth 4000
 namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement
 open Layered.Check Layered.Stateful.EvalPollSim.Rec
@@ -93,7 +94,7 @@ private theorem l014_apply_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.apply.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (8 : Fin 147) (en, f, a) q (res, en') rest run).2 legal
+    Engine.apply.index (en, f, a) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -109,7 +110,7 @@ private theorem l014_instantiate_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.instantiate.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (19 : Fin 147) (en, p, a) q (res, en') rest run).2 legal
+    Engine.instantiate.index (en, p, a) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -125,7 +126,7 @@ private theorem l014_lam_domain_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.lam_domain.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (35 : Fin 147) (en, v) q (res, en') rest run).2 legal
+    Engine.lam_domain.index (en, v) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -824,7 +825,7 @@ private theorem l014_ty_value_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (30 : Fin 147) (en, ty) q (res, en') rest run).2 legal
+    Engine.ty_value.index (en, ty) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -1226,7 +1227,7 @@ private theorem l014_sort_level_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (25 : Fin 147) (en, v) q (res, en') rest run).2 legal
+    Engine.sort_level.index (en, v) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial⟩ false ⟨mode, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
@@ -1303,7 +1304,7 @@ private theorem l014_infer_term_frame_run
     TermFrameRunPost keeps en en' := by
   rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at run
   have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    (20 : Fin 147) (en, check₁, env₁, e) q (res, en') rest run).2 legal
+    Engine.infer.index (en, check₁, env₁, e) q (res, en') rest run).2 legal
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial, trivial⟩
       false ⟨mode, trivial, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2

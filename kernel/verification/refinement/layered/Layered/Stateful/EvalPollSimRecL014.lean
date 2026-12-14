@@ -18,6 +18,7 @@ set_option synthInstance.maxSize 2048
 set_option maxRecDepth 4000
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful.EvalPollSim Layered.Stateful.EvalPollSim.Ext
@@ -97,7 +98,7 @@ theorem hasRecMode_with_probe_eq {strict : Bool} {en : nbe.Engine} {o : Option U
 
 /-! ### 2. `L014OutTEUC`, `L014InRec`, `L014OutRec`, and `L014RecSpec` -/
 
-/-- High-priority `RecOutStrict` instance for member 86 (`probe_spines_loop`)'s flattened `.inr`
+/-- High-priority `RecOutStrict` instance for `probe_spines_loop`'s flattened `.inr`
 33-tuple: preserves `native = .Recorded ∧ wanted = none ∧ aborted = false` across both the
 intermediate `Sum` bind inside `probe_spines_loop` and its return into `probe_spines` (`85`). -/
 instance (priority := high) : RecOutStrict
@@ -115,11 +116,9 @@ instance (priority := high) : RecOutStrict
 
 open Lean Meta Elab Command Tactic
 
-set_option maxHeartbeats 2000000 in
 -- Generating concrete Fin 147 dispatch tables for L014OutTEUC, L014InRec, L014OutRec.
 run_cmd liftTermElabM do
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
-  let inC := mkConst ``In
   let outC := mkConst ``Out
 
   -- 1. `L014OutTEUC : term.Terms → env.Environment → synthetic.Context → (i : Fin 147) → Out i → Prop`
@@ -135,11 +134,12 @@ run_cmd liftTermElabM do
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ => do
       let m ← withLocalDeclD `i fin147 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun k => do
-        let kFin ← mkAppOptM ``OfNat.ofNat #[some fin147, some (mkNatLit k), none]
+      let tbl ← buildFin147 m fun owner => do
+        let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
-          if k == 65 || k == 94 then
+          if owner == ``Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ||
+              owner == ``Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
             let w2 ← mkAppM ``Prod.snd #[w]
             let w21 ← mkAppM ``Prod.fst #[w2]
             let w22 ← mkAppM ``Prod.snd #[w2]
@@ -160,6 +160,9 @@ run_cmd liftTermElabM do
     safety := .safe
   })
 
+run_cmd liftTermElabM do
+  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let inC := mkConst ``In
   -- 2. `L014InRec : Bool → (i : Fin 147) → In i → Prop`
   let inRecTy ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict =>
@@ -169,8 +172,8 @@ run_cmd liftTermElabM do
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
       let m ← withLocalDeclD `i fin147 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun k => do
-        let kFin ← mkAppOptM ``OfNat.ofNat #[some fin147, some (mkNatLit k), none]
+      let tbl ← buildFin147 m fun owner => do
+        let kFin := mkConst (owner ++ `index)
         let inTy ← whnf (mkApp inC kFin)
         withLocalDeclD `x inTy fun x => do
           let p ← mkAppM ``RecOutStrict.holds #[strict, x]
@@ -185,6 +188,9 @@ run_cmd liftTermElabM do
     safety := .safe
   })
 
+run_cmd liftTermElabM do
+  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let outC := mkConst ``Out
   -- 3. `L014OutRec : Bool → (i : Fin 147) → Out i → Prop`
   let outRecTy ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict =>
@@ -194,11 +200,12 @@ run_cmd liftTermElabM do
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
       let m ← withLocalDeclD `i fin147 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun k => do
-        let kFin ← mkAppOptM ``OfNat.ofNat #[some fin147, some (mkNatLit k), none]
+      let tbl ← buildFin147 m fun owner => do
+        let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
-          if k == 65 || k == 94 then
+          if owner == ``Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ||
+              owner == ``Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
             let w2 ← mkAppM ``Prod.snd #[w]
             let w21 ← mkAppM ``Prod.fst #[w2]
             let w22 ← mkAppM ``Prod.snd #[w2]
@@ -493,9 +500,6 @@ meta def extRecThmName (bodyFnName : Name) : Name :=
   `Layered.Stateful.EvalPollSim.Rec ++
     (bodyFnName.replacePrefix `Leap.Host.Twin.Body.Kernel .anonymous) ++ `ext_rec
 
-meta def l014RecThmName (k : Nat) : Name :=
-  `Layered.Stateful.EvalPollSim.RecL014 ++ Name.mkSimple s!"rec_{k}"
-
 private meta def reduceMatchers (e : Expr) : MetaM Expr :=
   Meta.transform e (post := fun sub => do
     match ← Meta.reduceMatcher? sub with
@@ -571,33 +575,6 @@ private meta def splitProdAndClean (aFV hrun : FVarId) (goal : MVarId) :
     let ht' ← Core.betaReduce (← dsimpClean (← instantiateMVars (← hrun.getType)))
     let (hrun', sub) ← changeHyp sub hrun ht'
     return (hrun', sub)
-
-/-- Peel a `buildFin147`-generated `Fin.cases` table (`L014OutTEUC`, `L014InRec`, `L014OutRec`)
-at a concrete `k : Fin 147` in O(k) AST steps without unfolding `TEUCFrame.holds`, `RecOutStrict.holds`,
-or `HasRecMode`. -/
-private meta def reduceFin147Table (e : Expr) : MetaM Expr := do
-  let some e' ← unfoldDefinition? e | return e
-  let e' := e'.cleanupAnnotations.headBeta
-  unless e'.isAppOf ``Fin.cases do return e'
-  let args := e'.getAppArgs
-  if args.size < 5 then return e'
-  let idx := args[4]!
-  let extra := args[5:].toArray
-  let idxVal ← whnf (← mkAppM ``Fin.val #[idx])
-  let some n := idxVal.rawNatLit? <|> idxVal.nat? | return e'
-  let rec go (m : Nat) (cur : Expr) : Expr :=
-    if !cur.isLambda then (mkAppN cur extra).headBeta
-    else
-      let body := cur.bindingBody!
-      let fargs := body.getAppArgs
-      if fargs.size < 4 then (mkAppN cur extra).headBeta
-      else match m with
-        | 0 => (mkAppN fargs[2]! extra).headBeta
-        | m' + 1 => go m' fargs[3]!
-  if n == 0 then
-    return (mkAppN args[2]! extra).headBeta
-  else
-    return go (n - 1) args[3]!
 
 private meta partial def unfoldRecStrict (e : Expr) : MetaM Expr := do
   let e ← whnfCore e
@@ -1215,6 +1192,246 @@ private meta def closeLiftGoal (ctx : RecCtx) (h : FVarId) (goal : MVarId) : Ela
         else
           throwError "closeLiftGoal: unexpected non-ok on {ty}\n  lhs: {lhs}"
 
+private meta def closeOfBodyRec (ctx : RecCtx) (bodyApp : Expr) (hb hleg : FVarId) (sub : MVarId) : TermElabM Unit :=
+  sub.withContext do
+    let gTy ← instantiateMVars (← sub.getType)
+    let gTy ← if gTy.isAppOf ``L014OutTEUC then reduceFin147Table gTy else pure gTy
+    let neutral := ctx.strict.isNone
+    if neutral then
+      if let some proof ← proveTEUC gTy then
+        sub.assign proof
+        return
+    let some bodyFn := bodyApp.getAppFn.constName?
+      | throwError "closeOfBodyRec: not a const app: {bodyApp}"
+    let recName := extRecThmName bodyFn
+    let recTy := (← getEnv).find? recName |>.map (·.type)
+    let needsMode := recTy.any fun ty => ty.foldConsts false fun c found => found || c == ``HasRecMode
+    let (lemmaName, project, useSim) :=
+      if !neutral then (recName, false, false)
+      else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.heartbeat then (``heartbeat_teuc, false, false)
+      else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.charge_probe then (``charge_probe_teuc, false, false)
+      else if needsMode then (extSimThmName bodyFn, true, true)
+      else (recName, true, false)
+    let callee ← mkConstWithFreshMVarLevels lemmaName
+    let (mvars, _, conclusion) ← forallMetaTelescope (← inferType callee)
+    let target := if !project then conclusion
+      else conclusion.getArg! (if useSim then 1 else 0)
+    unless ← isDefEq target gTy do
+      throwError "closeOfBodyRec {lemmaName}: conclusion mismatch\n  conclusion: {target}\n  goal: {gTy}"
+    -- Match the run before matching the premises about its arguments.
+    let mut hyps : Array Expr := #[mkFVar hb, ctx.hst, mkFVar hleg]
+    if useSim then
+      let some engine ← bodyApp.getAppArgs.findM? fun a => do
+          return (← whnfR (← inferType a)).isConstOf ``nbe.Engine
+        | throwError "closeOfBodyRec {lemmaName}: no engine argument"
+      let token ← mkAppM ``limits.Budget.cancel #[← mkAppM ``nbe.Engine.budget #[engine]]
+      hyps := hyps.push token
+    else if let some strict := ctx.strict then
+      hyps := hyps.push strict
+    else if project then
+      hyps := hyps.push (mkConst ``Bool.false)
+    for h in hyps do
+      let hTy ← instantiateMVars (← inferType h)
+      for mv in mvars do
+        let mv ← instantiateMVars mv
+        if mv.isMVar then
+          let mTy ← instantiateMVars (← inferType mv)
+          if ← isDefEq mTy hTy then
+            mv.mvarId!.assign h
+            break
+    for mv in mvars do
+      let mv ← instantiateMVars mv
+      if mv.isMVar then
+        let mTy ← instantiateMVars (← inferType mv)
+        if ← isProp mTy then
+          if let some proof ← proveTEUC (← whnf mTy) then
+            mv.mvarId!.assign proof
+          else if !neutral then
+            if let some proof ← proveRecStrict mTy then
+              mv.mvarId!.assign proof
+          else if useSim && mTy.foldConsts false (fun c found => found || c == ``AllFalsePolls) then
+            let excludesPoll ← Term.elabTerm (← `(fun site : PureSite => site ≠ .cancelPoll)) none
+            let readType ← mkAppOptM ``Body.ReadsWithin
+              #[some (mkConst ``pureSignature), none, some excludesPoll, some bodyApp]
+            let read ← mkFreshExprMVar readType
+            let [] ← Tactic.run read.mvarId! do evalTactic (← `(tactic| reads_within))
+              | throwError "closeOfBodyRec {lemmaName}: read bound proof did not finish"
+            let allFalse ← mkAppM ``allFalsePolls_of_reads_no_poll #[mkFVar hb, ← instantiateMVars read]
+            mv.mvarId!.assign allFalse
+    let proof ← instantiateMVars (mkAppN callee mvars)
+    if ← hasAssignableMVar proof then
+      throwError "closeOfBodyRec {lemmaName}: unassigned mvars in {proof}"
+    sub.assign (if project then mkProj ``And (if useSim then 1 else 0) proof else proof)
+
+private abbrev RecContinuation := FVarId → FVarId → MVarId → TermElabM Unit
+
+private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
+    (hrun hleg : FVarId) (goal : MVarId) (b : Expr) : TermElabM Unit := do
+  let m0 := b.getAppArgs.back!
+  let m0b := m0.cleanupAnnotations.headBeta
+  if m0b.isAppOf ``Result.ok then
+    let [sub] ← applyWithHyps goal ``mbody_sim_bind_lift_ok #[mkFVar hrun]
+      | throwError "solveMBodyRec: mbody_sim_bind_lift_ok failed"
+    let (hrun2, sub) ← sub.intro1P
+    return ← recurse hrun2 hleg sub
+  let aTy ← instantiateMVars ((← whnfR (← inferType m0)).appArg!)
+  if !(mentionsAnyTEUCTy aTy) && (!ctx.strict.isSome || !(mentionsRecTy aTy)) then
+    -- Only split `ite` on `Option U32` (specifically `let o2 ← if probed then ok (some PROBE_BUDGET) else ok e.probe`!)
+    let isOptU32 := aTy.isAppOfArity ``Option 1 && (aTy.getArg! 0).isConstOf ``U32
+    if ctx.strict.isSome && isOptU32 && m0b.isAppOfArity ``ite 5 then
+      let [subT, subE] ← applyWithHyps goal ``mbody_rec_bind_lift_ite #[mkFVar hrun]
+        | throwError "solveMBodyRec: mbody_rec_bind_lift_ite failed"
+      for sub in [subT, subE] do
+        let (_, sub) ← sub.intro1P
+        let (hrun', sub) ← sub.intro1P
+        recurse hrun' hleg sub
+      return
+    let [sub] ← applyWithHyps goal ``mbody_rec_bind_lift_skip #[mkFVar hrun]
+      | throwError "solveMBodyRec: mbody_rec_bind_lift_skip failed"
+    let (aFV, sub) ← sub.intro1P
+    let (_haFV, sub) ← sub.intro1P
+    let (hrun2, sub) ← sub.intro1P
+    -- Split Prod-typed `aFV` if it's a `core.mem.take` result or nested pair
+    let (hrun2, sub) ← splitProdAndClean aFV hrun2 sub
+    return ← recurse hrun2 hleg sub
+  if let some strict := ctx.strict then
+    let [subM, subK] ← applyWithHyps goal ``mbody_rec_bind_lift
+        #[mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
+      | throwError "solveMBodyRec: mbody_rec_bind_lift failed"
+    let (_, subM) ← subM.intro1P
+    let (ha, subM) ← subM.intro1P
+    closeLiftGoal ctx ha subM
+    let (aFV, subK) ← subK.intro1P
+    let (_, subK) ← subK.intro1P
+    let (_, subK) ← subK.intro1P
+    let (_, subK) ← subK.intro1P
+    let (hrun2, subK) ← subK.intro1P
+    let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
+    return ← recurse hrun2 hleg subK
+
+private meta def solveRecEmbeddedBind (recurse : RecContinuation) (ctx : RecCtx)
+    (hrun hleg : FVarId) (goal : MVarId) (b : Expr) (strict : Expr) : TermElabM Unit := do
+  let bodyApp := b.getAppArgs.back!
+  let [subB, subK] ← applyWithHyps goal ``mbody_rec_bind_ofBody
+      #[mkFVar hleg, mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
+    | throwError "solveMBodyRec: mbody_rec_bind_ofBody failed"
+  let (_, subB) ← subB.intro1P
+  let (_, subB) ← subB.intro1P
+  let (hb, subB) ← subB.intro1P
+  closeOfBodyRec ctx bodyApp hb hleg subB
+  let (aFV, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (hleg2, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (hrun2, subK) ← subK.intro1P
+  let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
+  return ← recurse hrun2 hleg2 subK
+
+private meta def solveRecCallBind (recurse : RecContinuation) (ctx : RecCtx)
+    (hrun hleg : FVarId) (goal : MVarId) (strict : Expr) : TermElabM Unit := do
+  -- First try ONLY the call preconditions at `ctx.strict`; if `L014InRec ctx.strict j y` fails
+  -- (e.g., probe call!), fall back to `strict = false` BEFORE running the continuation!
+  let callRes ← do
+    let saved ← saveState
+    try
+      let [gT, gR, subK] ← applyWithHyps goal ``mbody_rec_bind_call
+          #[ctx.hcc, mkFVar hleg, mkFVar hrun, strict]
+        | throwError "mbody_rec_bind_call"
+      gT.withContext do
+        let ty ← whnf (← instantiateMVars (← gT.getType))
+        let some p ← proveTEUC ty | throwError "call TEUC failed"
+        gT.assign p
+      gR.withContext do
+        let ty ← instantiateMVars (← gR.getType)
+        let some p ← proveRecStrict ty | throwError "call Rec failed"
+        gR.assign p
+      pure (some subK)
+    catch _ =>
+      restoreState saved
+      pure none
+  let subK ← match callRes with
+    | some subK => pure subK
+    | none =>
+      -- Fallback: call at `strict = false` (probe call like `conv` inside `probe_spines_loop` or `native_operands`!)
+      let [gT, gR, subK] ← applyWithHyps goal ``mbody_rec_bind_call
+          #[ctx.hcc, mkFVar hleg, mkFVar hrun, mkConst ``Bool.false]
+        | throwError "solveMBodyRec: mbody_rec_bind_call (false) failed"
+      gT.withContext do
+        let ty ← whnf (← instantiateMVars (← gT.getType))
+        let some p ← proveTEUC ty | throwError "solveMBodyRec: call(false) TEUC failed: {ty}"
+        gT.assign p
+      gR.withContext do
+        let ty ← instantiateMVars (← gR.getType)
+        let some p ← proveRecStrict ty | throwError "solveMBodyRec: call(false) Rec failed: {ty}"
+        gR.assign p
+      pure subK
+  let (aFV, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (hleg2, subK) ← subK.intro1P
+  let (hOutTFV, subK) ← subK.intro1P
+  let (hOutRFV, subK) ← subK.intro1P
+  let (hrun2, subK) ← subK.intro1P
+  let subK ← subK.withContext do
+    let tTy ← reduceFin147Table (← instantiateMVars (← hOutTFV.getType))
+    let (_, subK) ← changeHyp subK hOutTFV tTy
+    let rTy ← unfoldRecStrict (← instantiateMVars (← hOutRFV.getType))
+    let (_, subK) ← changeHyp subK hOutRFV rTy
+    pure subK
+  let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
+  return ← recurse hrun2 hleg2 subK
+
+private meta def solveRecGeneralBind (recurse : RecContinuation) (ctx : RecCtx)
+    (hrun hleg : FVarId) (goal : MVarId) (b : Expr) : TermElabM Unit := do
+  let aTy := (← whnfR (← inferType b)).getAppArgs.back!
+  let frame ← withLocalDeclD `a aTy fun a => do
+    let teuc ←
+      if b.isAppOf ``MBody.call && ctx.strict.isNone then
+        let args := b.getAppArgs
+        pure <| mkAppN (mkConst ``L014OutTEUC) #[ctx.t₀, ctx.env₀, ctx.ctx₀, args[args.size - 2]!, a]
+      else
+        mkAppM ``TEUCFrame.holds #[ctx.t₀, ctx.env₀, ctx.ctx₀, a]
+    let result ← match ctx.strict with
+      | none => pure teuc
+      | some strict =>
+        mkAppM ``And #[teuc, ← mkAppM ``RecOutStrict.holds #[strict, a]]
+    mkLambdaFVars #[a] result
+  let bindFrame := mkConst ``mbody_frame_bind
+  let (args, infos, result) ← forallMetaTelescope (← inferType bindFrame)
+  let #[frameArg, prefixArg, legalArg, runArg, bodyArg, nextArg] :=
+    (args.zip infos).filterMap fun (arg, info) => if info.isExplicit then some arg else none
+    | throwError "mbody_frame_bind has unexpected parameters"
+  unless ← isDefEq result (← goal.getType) do
+    throwError "mbody_frame_bind has an incompatible continuation"
+  for (arg, value) in #[(runArg, mkFVar hrun), (frameArg, frame), (prefixArg, ctx.hpre),
+      (legalArg, mkFVar hleg)] do
+    unless ← isDefEq (← inferType arg) (← inferType value) do
+      throwError "mbody_frame_bind argument mismatch: {← inferType value}"
+    arg.mvarId!.assign value
+  goal.assign (mkAppN bindFrame args)
+  let subB := bodyArg.mvarId!
+  let subK := nextArg.mvarId!
+  let (_, subB) ← subB.intro1P
+  let (_, subB) ← subB.intro1P
+  let (hrunB, subB) ← subB.intro1P
+  recurse hrunB hleg subB
+  let (aFV, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (_, subK) ← subK.intro1P
+  let (hleg2, subK) ← subK.intro1P
+  let (frameFV, subK) ← subK.intro1P
+  let (hrun2, subK) ← subK.intro1P
+  let subK ← subK.withContext do
+    let frameTy := (← instantiateMVars (← frameFV.getType)).headBeta
+    if frameTy.isAppOf ``L014OutTEUC then
+      (·.2) <$> changeHyp subK frameFV (← reduceFin147Table frameTy)
+    else
+      pure subK
+  let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
+  return ← recurse hrun2 hleg2 subK
+
 /-- Walk the returning `MBody` run, applying the call hypothesis on the legal cursor
 at each recursive call. In recorded mode a call inside a probe can use the weakened
 hypothesis at `strict = false`. -/
@@ -1359,177 +1576,18 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
       gKR.assign p
     return
 
-  -- 4. `MBody.bind`
   if m.isAppOf ``MBody.bind then
     let args := m.getAppArgs
     let b := args[args.size - 2]!.cleanupAnnotations.headBeta
-    let _k := args[args.size - 1]!
-
-    -- 4a. `MBody.bind (MBody.lift m0) k`
+    let recurse := solveMBodyRec fuel ctx
     if b.isAppOf ``MBody.lift then
-      let m0 := b.getAppArgs.back!
-      let m0b := m0.cleanupAnnotations.headBeta
-      if m0b.isAppOf ``Result.ok then
-        let [sub] ← applyWithHyps goal ``mbody_sim_bind_lift_ok #[mkFVar hrun]
-          | throwError "solveMBodyRec: mbody_sim_bind_lift_ok failed"
-        let (hrun2, sub) ← sub.intro1P
-        return ← solveMBodyRec fuel ctx hrun2 hleg sub
-      let aTy ← instantiateMVars ((← whnfR (← inferType m0)).appArg!)
-      if !(mentionsAnyTEUCTy aTy) && (!ctx.strict.isSome || !(mentionsRecTy aTy)) then
-        -- Only split `ite` on `Option U32` (specifically `let o2 ← if probed then ok (some PROBE_BUDGET) else ok e.probe`!)
-        let isOptU32 := aTy.isAppOfArity ``Option 1 && (aTy.getArg! 0).isConstOf ``U32
-        if ctx.strict.isSome && isOptU32 && m0b.isAppOfArity ``ite 5 then
-          let [subT, subE] ← applyWithHyps goal ``mbody_rec_bind_lift_ite #[mkFVar hrun]
-            | throwError "solveMBodyRec: mbody_rec_bind_lift_ite failed"
-          for sub in [subT, subE] do
-            let (_, sub) ← sub.intro1P
-            let (hrun', sub) ← sub.intro1P
-            solveMBodyRec fuel ctx hrun' hleg sub
-          return
-        let [sub] ← applyWithHyps goal ``mbody_rec_bind_lift_skip #[mkFVar hrun]
-          | throwError "solveMBodyRec: mbody_rec_bind_lift_skip failed"
-        let (aFV, sub) ← sub.intro1P
-        let (_haFV, sub) ← sub.intro1P
-        let (hrun2, sub) ← sub.intro1P
-        -- Split Prod-typed `aFV` if it's a `core.mem.take` result or nested pair
-        let (hrun2, sub) ← splitProdAndClean aFV hrun2 sub
-        return ← solveMBodyRec fuel ctx hrun2 hleg sub
-      if let some strict := ctx.strict then
-        let [subM, subK] ← applyWithHyps goal ``mbody_rec_bind_lift
-            #[mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
-          | throwError "solveMBodyRec: mbody_rec_bind_lift failed"
-        let (_, subM) ← subM.intro1P
-        let (ha, subM) ← subM.intro1P
-        closeLiftGoal ctx ha subM
-        let (aFV, subK) ← subK.intro1P
-        let (_, subK) ← subK.intro1P
-        let (_, subK) ← subK.intro1P
-        let (_, subK) ← subK.intro1P
-        let (hrun2, subK) ← subK.intro1P
-        let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-        return ← solveMBodyRec fuel ctx hrun2 hleg subK
-
-    -- 4b. `MBody.bind (MBody.ofBody b0) k`
-    if let some strict := ctx.strict.filter (fun _ => b.isAppOf ``MBody.ofBody) then
-      let bodyApp := b.getAppArgs.back!
-      let [subB, subK] ← applyWithHyps goal ``mbody_rec_bind_ofBody
-          #[mkFVar hleg, mkFVar hrun, ctx.t₀, ctx.env₀, ctx.ctx₀, strict]
-        | throwError "solveMBodyRec: mbody_rec_bind_ofBody failed"
-      let (_, subB) ← subB.intro1P
-      let (_, subB) ← subB.intro1P
-      let (hb, subB) ← subB.intro1P
-      closeOfBodyRec ctx bodyApp hb hleg subB
-      let (aFV, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (hleg2, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (hrun2, subK) ← subK.intro1P
-      let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-      return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
-
-    -- 4c. `MBody.bind (MBody.call j y) k`
-    if let some strict := ctx.strict.filter (fun _ => b.isAppOf ``MBody.call) then
-      -- First try ONLY the call preconditions at `ctx.strict`; if `L014InRec ctx.strict j y` fails
-      -- (e.g., probe call!), fall back to `strict = false` BEFORE running the continuation!
-      let callRes ← do
-        let saved ← saveState
-        try
-          let [gT, gR, subK] ← applyWithHyps goal ``mbody_rec_bind_call
-              #[ctx.hcc, mkFVar hleg, mkFVar hrun, strict]
-            | throwError "mbody_rec_bind_call"
-          gT.withContext do
-            let ty ← whnf (← instantiateMVars (← gT.getType))
-            let some p ← proveTEUC ty | throwError "call TEUC failed"
-            gT.assign p
-          gR.withContext do
-            let ty ← instantiateMVars (← gR.getType)
-            let some p ← proveRecStrict ty | throwError "call Rec failed"
-            gR.assign p
-          pure (some subK)
-        catch _ =>
-          restoreState saved
-          pure none
-      let subK ← match callRes with
-        | some subK => pure subK
-        | none =>
-          -- Fallback: call at `strict = false` (probe call like `conv` inside `probe_spines_loop` or `native_operands`!)
-          let [gT, gR, subK] ← applyWithHyps goal ``mbody_rec_bind_call
-              #[ctx.hcc, mkFVar hleg, mkFVar hrun, mkConst ``Bool.false]
-            | throwError "solveMBodyRec: mbody_rec_bind_call (false) failed"
-          gT.withContext do
-            let ty ← whnf (← instantiateMVars (← gT.getType))
-            let some p ← proveTEUC ty | throwError "solveMBodyRec: call(false) TEUC failed: {ty}"
-            gT.assign p
-          gR.withContext do
-            let ty ← instantiateMVars (← gR.getType)
-            let some p ← proveRecStrict ty | throwError "solveMBodyRec: call(false) Rec failed: {ty}"
-            gR.assign p
-          pure subK
-      let (aFV, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (_, subK) ← subK.intro1P
-      let (hleg2, subK) ← subK.intro1P
-      let (hOutTFV, subK) ← subK.intro1P
-      let (hOutRFV, subK) ← subK.intro1P
-      let (hrun2, subK) ← subK.intro1P
-      let subK ← subK.withContext do
-        let tTy ← reduceFin147Table (← instantiateMVars (← hOutTFV.getType))
-        let (_, subK) ← changeHyp subK hOutTFV tTy
-        let rTy ← unfoldRecStrict (← instantiateMVars (← hOutRFV.getType))
-        let (_, subK) ← changeHyp subK hOutRFV rTy
-        pure subK
-      let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-      return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
-
-    -- 4d. General nested `MBody.bind b k`
-    let aTy := (← whnfR (← inferType b)).getAppArgs.back!
-    let frame ← withLocalDeclD `a aTy fun a => do
-      let teuc ←
-        if b.isAppOf ``MBody.call && ctx.strict.isNone then
-          let args := b.getAppArgs
-          pure <| mkAppN (mkConst ``L014OutTEUC) #[ctx.t₀, ctx.env₀, ctx.ctx₀, args[args.size - 2]!, a]
-        else
-          mkAppM ``TEUCFrame.holds #[ctx.t₀, ctx.env₀, ctx.ctx₀, a]
-      let result ← match ctx.strict with
-        | none => pure teuc
-        | some strict =>
-          mkAppM ``And #[teuc, ← mkAppM ``RecOutStrict.holds #[strict, a]]
-      mkLambdaFVars #[a] result
-    let bindFrame := mkConst ``mbody_frame_bind
-    let (args, infos, result) ← forallMetaTelescope (← inferType bindFrame)
-    let #[frameArg, prefixArg, legalArg, runArg, bodyArg, nextArg] :=
-      (args.zip infos).filterMap fun (arg, info) => if info.isExplicit then some arg else none
-      | throwError "mbody_frame_bind has unexpected parameters"
-    unless ← isDefEq result (← goal.getType) do
-      throwError "mbody_frame_bind has an incompatible continuation"
-    for (arg, value) in #[(runArg, mkFVar hrun), (frameArg, frame), (prefixArg, ctx.hpre),
-        (legalArg, mkFVar hleg)] do
-      unless ← isDefEq (← inferType arg) (← inferType value) do
-        throwError "mbody_frame_bind argument mismatch: {← inferType value}"
-      arg.mvarId!.assign value
-    goal.assign (mkAppN bindFrame args)
-    let subB := bodyArg.mvarId!
-    let subK := nextArg.mvarId!
-    let (_, subB) ← subB.intro1P
-    let (_, subB) ← subB.intro1P
-    let (hrunB, subB) ← subB.intro1P
-    solveMBodyRec fuel ctx hrunB hleg subB
-    let (aFV, subK) ← subK.intro1P
-    let (_, subK) ← subK.intro1P
-    let (_, subK) ← subK.intro1P
-    let (hleg2, subK) ← subK.intro1P
-    let (frameFV, subK) ← subK.intro1P
-    let (hrun2, subK) ← subK.intro1P
-    let subK ← subK.withContext do
-      let frameTy := (← instantiateMVars (← frameFV.getType)).headBeta
-      if frameTy.isAppOf ``L014OutTEUC then
-        (·.2) <$> changeHyp subK frameFV (← reduceFin147Table frameTy)
-      else
-        pure subK
-    let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
-    return ← solveMBodyRec fuel ctx hrun2 hleg2 subK
+      return ← solveRecLiftedBind recurse ctx hrun hleg goal b
+    if let some strict := ctx.strict then
+      if b.isAppOf ``MBody.ofBody then
+        return ← solveRecEmbeddedBind recurse ctx hrun hleg goal b strict
+      if b.isAppOf ``MBody.call then
+        return ← solveRecCallBind recurse ctx hrun hleg goal strict
+    return ← solveRecGeneralBind recurse ctx hrun hleg goal b
 
   -- 5. `ite` / `dite`
   if m.isAppOfArity ``ite 5 then
@@ -1613,84 +1671,12 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
       return ← solveMBodyRec fuel ctx hrun' hleg goal'
 
   throwError "solveMBodyRec: stuck on\n  m: {m}\n  goal: {← goal.getType}"
-where
-  closeOfBodyRec (ctx : RecCtx) (bodyApp : Expr) (hb hleg : FVarId) (sub : MVarId) : TermElabM Unit :=
-    sub.withContext do
-      let gTy ← instantiateMVars (← sub.getType)
-      let gTy ← if gTy.isAppOf ``L014OutTEUC then reduceFin147Table gTy else pure gTy
-      let neutral := ctx.strict.isNone
-      if neutral then
-        if let some proof ← proveTEUC gTy then
-          sub.assign proof
-          return
-      let some bodyFn := bodyApp.getAppFn.constName?
-        | throwError "closeOfBodyRec: not a const app: {bodyApp}"
-      let recName := extRecThmName bodyFn
-      let recTy := (← getEnv).find? recName |>.map (·.type)
-      let needsMode := recTy.any fun ty => ty.foldConsts false fun c found => found || c == ``HasRecMode
-      let (lemmaName, project, useSim) :=
-        if !neutral then (recName, false, false)
-        else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.heartbeat then (``heartbeat_teuc, false, false)
-        else if bodyFn == ``Twin.Body.Kernel.nbe.Engine.charge_probe then (``charge_probe_teuc, false, false)
-        else if needsMode then (extSimThmName bodyFn, true, true)
-        else (recName, true, false)
-      let callee ← mkConstWithFreshMVarLevels lemmaName
-      let (mvars, _, conclusion) ← forallMetaTelescope (← inferType callee)
-      let target := if !project then conclusion
-        else conclusion.getArg! (if useSim then 1 else 0)
-      unless ← isDefEq target gTy do
-        throwError "closeOfBodyRec {lemmaName}: conclusion mismatch\n  conclusion: {target}\n  goal: {gTy}"
-      -- Match the run before matching the premises about its arguments.
-      let mut hyps : Array Expr := #[mkFVar hb, ctx.hst, mkFVar hleg]
-      if useSim then
-        let some engine ← bodyApp.getAppArgs.findM? fun a => do
-            return (← whnfR (← inferType a)).isConstOf ``nbe.Engine
-          | throwError "closeOfBodyRec {lemmaName}: no engine argument"
-        let token ← mkAppM ``limits.Budget.cancel #[← mkAppM ``nbe.Engine.budget #[engine]]
-        hyps := hyps.push token
-      else if let some strict := ctx.strict then
-        hyps := hyps.push strict
-      else if project then
-        hyps := hyps.push (mkConst ``Bool.false)
-      for h in hyps do
-        let hTy ← instantiateMVars (← inferType h)
-        for mv in mvars do
-          let mv ← instantiateMVars mv
-          if mv.isMVar then
-            let mTy ← instantiateMVars (← inferType mv)
-            if ← isDefEq mTy hTy then
-              mv.mvarId!.assign h
-              break
-      for mv in mvars do
-        let mv ← instantiateMVars mv
-        if mv.isMVar then
-          let mTy ← instantiateMVars (← inferType mv)
-          if ← isProp mTy then
-            if let some proof ← proveTEUC (← whnf mTy) then
-              mv.mvarId!.assign proof
-            else if !neutral then
-              if let some proof ← proveRecStrict mTy then
-                mv.mvarId!.assign proof
-            else if useSim && mTy.foldConsts false (fun c found => found || c == ``AllFalsePolls) then
-              let excludesPoll ← Term.elabTerm (← `(fun site : PureSite => site ≠ .cancelPoll)) none
-              let readType ← mkAppOptM ``Body.ReadsWithin
-                #[some (mkConst ``pureSignature), none, some excludesPoll, some bodyApp]
-              let read ← mkFreshExprMVar readType
-              let [] ← Tactic.run read.mvarId! do evalTactic (← `(tactic| reads_within))
-                | throwError "closeOfBodyRec {lemmaName}: read bound proof did not finish"
-              let allFalse ← mkAppM ``allFalsePolls_of_reads_no_poll #[mkFVar hb, ← instantiateMVars read]
-              mv.mvarId!.assign allFalse
-      let proof ← instantiateMVars (mkAppN callee mvars)
-      if ← hasAssignableMVar proof then
-        throwError "closeOfBodyRec {lemmaName}: unassigned mvars in {proof}"
-      sub.assign (if project then mkProj ``And (if useSim then 1 else 0) proof else proof)
 
-private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit := do
+private meta def deriveL014Frame (owner : Name) (recorded : Bool) : TermElabM Unit := do
   let specName := if recorded then ``L014RecSpec else ``Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec
-  let pairs ← l014MemberNames
-  let (memName, _) := pairs[k]!
+  let memName := owner ++ `member
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
-  let kFin ← mkAppOptM ``OfNat.ofNat #[some fin147, some (mkNatLit k), none]
+  let kFin := mkConst (owner ++ `index)
   let ownTy := mkApp (mkConst ``Option (List.cons Level.zero List.nil)) (mkConst ``InputId)
   let ccTy ← withLocalDeclD `i fin147 fun i => do
     mkForallFVars #[i] (← mkArrow (mkApp (mkConst ``In) i)
@@ -1701,6 +1687,7 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ =>
     withLocalDeclD `hst (mkApp2 (mkConst ``StaticTransferWF) t₀ env₀) fun hst =>
+    withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
     withLocalDeclD `cc ccTy fun cc => do
       let hccTy ←
         withLocalDeclD `j fin147 fun j =>
@@ -1712,7 +1699,6 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
           let specTy := mkAppN (mkConst specName) #[own, t₀, env₀, ctx₀, j, y, q, w, rest]
           mkForallFVars #[j, y, q, w, rest] (← mkArrow eqTy specTy)
       withLocalDeclD `hcc hccTy fun hcc =>
-      withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
       withLocalDeclD `q (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q =>
       withLocalDeclD `w (mkApp (mkConst ``Out) kFin) fun w =>
       withLocalDeclD `rest (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun rest => do
@@ -1723,7 +1709,7 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
         let okPairWR ← mkAppM ``Result.ok #[pairWR]
         let runTy ← mkEq evalExpr okPairWR
         let concl := mkAppN (mkConst specName) #[own, t₀, env₀, ctx₀, kFin, x, q, w, rest]
-        mkForallFVars #[own, t₀, env₀, ctx₀, hst, cc, hcc, x, q, w, rest] (← mkArrow runTy concl)
+        mkForallFVars #[own, t₀, env₀, ctx₀, hst, x, cc, hcc, q, w, rest] (← mkArrow runTy concl)
 
   let mvar ← mkFreshExprMVar thmTy
   let (fvs, g0) ← mvar.mvarId!.introNP 12
@@ -1731,28 +1717,19 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
   let env₀ := mkFVar fvs[2]!
   let ctx₀ := mkFVar fvs[3]!
   let hst := mkFVar fvs[4]!
-  let cc := mkFVar fvs[5]!
-  let hcc := mkFVar fvs[6]!
-  let xFV := fvs[7]!
+  let hcc := mkFVar fvs[7]!
+  let xFV := fvs[5]!
   let hrunFV := fvs[11]!
 
   let [gPre, gMain] ← g0.apply (mkConst ``And.intro)
-    | throwError "derive_l014_rec {k}: And.intro failed"
+    | throwError "derive_l014_rec {owner}: And.intro failed"
 
+  let hpre ← g0.withContext do
+    forallTelescope (← inferType hcc) fun args =>
+      Function.const Expr (mkLambdaFVars args (mkProj ``And 0 (mkAppN hcc args)))
   gPre.withContext do
-    let hpre ←
-      withLocalDeclD `j fin147 fun j =>
-      withLocalDeclD `y (mkApp (mkConst ``In) j) fun y =>
-      withLocalDeclD `q1 (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q1 =>
-      withLocalDeclD `w1 (mkApp (mkConst ``Out) j) fun w1 =>
-      withLocalDeclD `mid (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun mid => do
-        let pWM ← mkAppM ``Prod.mk #[w1, mid]
-        let okWM ← mkAppM ``Result.ok #[pWM]
-        let eqTy ← mkEq (mkApp3 cc j y q1) okWM
-        withLocalDeclD `h eqTy fun h => do
-          mkLambdaFVars #[j, y, q1, w1, mid, h] (mkProj ``And 0 (mkAppN hcc #[j, y, q1, w1, mid, h]))
     let [] ← applyWithHyps gPre ``member_prefix #[hpre, mkFVar hrunFV]
-      | throwError "derive_l014_rec {k}: member_prefix failed"
+      | throwError "derive_l014_rec {owner}: member_prefix failed"
 
   let (hlegFV, gMain) ← gMain.intro1P
   let (hteucFV, gMain) ← gMain.intro1P
@@ -1764,24 +1741,13 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
     else
       pure (none, gMain)
   gMain.withContext do
-    let hpre ←
-      withLocalDeclD `j fin147 fun j =>
-      withLocalDeclD `y (mkApp (mkConst ``In) j) fun y =>
-      withLocalDeclD `q1 (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q1 =>
-      withLocalDeclD `w1 (mkApp (mkConst ``Out) j) fun w1 =>
-      withLocalDeclD `mid (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun mid => do
-        let pWM ← mkAppM ``Prod.mk #[w1, mid]
-        let okWM ← mkAppM ``Result.ok #[pWM]
-        let eqTy ← mkEq (mkApp3 cc j y q1) okWM
-        withLocalDeclD `h eqTy fun h => do
-          mkLambdaFVars #[j, y, q1, w1, mid, h] (mkProj ``And 0 (mkAppN hcc #[j, y, q1, w1, mid, h]))
     let memConst := mkConst memName
     let memArity ← forallTelescope (← inferType memConst) fun xs _ => pure xs.size
     let xMemArgs ← unpackTuple (mkFVar xFV) memArity
     let m1 := mkAppN memConst xMemArgs
     let m2 ← match ← unfoldDefinition? m1 with | some v => pure v | none => pure m1
     let (hrun1, gMain) ← replaceMBodyInRun gMain hrunFV m2
-    let teucTy ← whnf (← instantiateMVars (← hteucFV.getType))
+    let teucTy ← whnf (← reduceFin147Table (← instantiateMVars (← hteucFV.getType)))
     let (_, gMain) ← changeHyp gMain hteucFV teucTy
     let gMain ← match mode with
       | none => pure gMain
@@ -1793,32 +1759,33 @@ private meta def deriveL014Frame (k : Nat) (recorded : Bool) : TermElabM Unit :=
 
   let proof ← instantiateMVars mvar
   if ← hasAssignableMVar proof then
-    throwError "derive_l014_rec {k}: proof has unassigned mvars"
+    throwError "derive_l014_rec {owner}: proof has unassigned mvars"
   addDecl (.thmDecl {
-    «name» := if recorded then l014RecThmName k
-      else `Layered.Stateful.EvalPollSim.ArbL014 ++ Name.mkSimple s!"teuc_{k}"
+    «name» := (if recorded then `Layered.Stateful.EvalPollSim.RecL014.Rec
+      else `Layered.Stateful.EvalPollSim.ArbL014.Teuc) ++ l014MemberKey owner
     levelParams := []
     type := thmTy
     value := proof
   })
 
 /-- Derive the frame and mode induction step for the selected recorded member. -/
-elab "derive_l014_rec " kLit:num : command => liftTermElabM do
-  deriveL014Frame kLit.getNat true
+elab "derive_l014_rec " key:ident : command => liftTermElabM do
+  deriveL014Frame (← l014MemberOwner key) true
 
 /-- Derive the frame induction step for the selected member on any legal cursor. -/
-elab "derive_l014_teuc " kLit:num : command => liftTermElabM do
-  deriveL014Frame kLit.getNat false
+elab "derive_l014_teuc " key:ident : command => liftTermElabM do
+  deriveL014Frame (← l014MemberOwner key) false
 
-/-! ### 5. Direct proofs for the 4 `conv_{lambdas,pis}` members (`64`, `65`, `93`, `94`) -/
+/-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
 
-theorem rec_64 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
-    (ctx₀ : synthetic.Context) (_hst : StaticTransferWF t₀ env₀)
+theorem Rec.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_lambdas.index)
     (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
     (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014RecSpec own t₀ env₀ ctx₀ j y q w rest)
-    (x : In (64 : Fin 147)) (q : Cursor pureSignature) (w : Out (64 : Fin 147)) (rest : Cursor pureSignature)
-    (run : (members 64 x).evalWith cc (members 64 x).entry q = Result.ok (w, rest)) :
-    L014RecSpec own t₀ env₀ ctx₀ 64 x q w rest := by
+    (q : Cursor pureSignature) (w : Out Engine.conv_lambdas.index) (rest : Cursor pureSignature)
+    (run : (members Engine.conv_lambdas.index x).evalWith cc (members Engine.conv_lambdas.index x).entry q = Result.ok (w, rest)) :
+    L014RecSpec own t₀ env₀ ctx₀ Engine.conv_lambdas.index x q w rest := by
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hteuc strict hrec
   rcases x with ⟨self, vx, vy⟩
@@ -1832,20 +1799,24 @@ theorem rec_64 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environm
   obtain ⟨⟨res, c, b0, b1, back2⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
   have hcall' := MBody.evalWith_call_ok hcall
-  obtain ⟨hteucBack, hrecBack⟩ := (hcc 65 ((vx, vy, self, self.d), PUnit.unit) q
+  obtain ⟨hteucBack, hrecBack⟩ := (hcc Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+    ((vx, vy, self, self.d), PUnit.unit) q
     (res, c, b0, b1, back2) rest hcall').2 hleg ⟨hteuc.1, trivial⟩ strict ⟨hrec.1, trivial⟩
   change Result.ok (res, { (back2 c).2.2.1 with d := self.d }) = Result.ok (wres, wen) at hliftEq
   cases Result.ok_injective hliftEq
   exact ⟨⟨trivial, hteucBack.1, hteucBack.2.1, hteucBack.2.2.1, hteucBack.2.2.2.1, hteucBack.2.2.2.2⟩,
     ⟨(by cases wres <;> trivial), hrecBack⟩⟩
 
-theorem rec_65 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
-    (ctx₀ : synthetic.Context) (_hst : StaticTransferWF t₀ env₀)
+theorem Rec.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)
     (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
     (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014RecSpec own t₀ env₀ ctx₀ j y q w rest)
-    (x : In (65 : Fin 147)) (q : Cursor pureSignature) (w : Out (65 : Fin 147)) (rest : Cursor pureSignature)
-    (run : (members 65 x).evalWith cc (members 65 x).entry q = Result.ok (w, rest)) :
-    L014RecSpec own t₀ env₀ ctx₀ 65 x q w rest := by
+    (q : Cursor pureSignature) (w : Out Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) (rest : Cursor pureSignature)
+    (run : (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).evalWith cc
+      (members Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).entry q = Result.ok (w, rest)) :
+    L014RecSpec own t₀ env₀ ctx₀ Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x q w rest := by
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hteuc strict hrec
   rcases x with ⟨⟨v, v1, e, i⟩, ⟨⟩⟩
@@ -1858,18 +1829,20 @@ theorem rec_65 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environm
   obtain ⟨⟨r, v2, v3, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
   have hcall' := MBody.evalWith_call_ok hcall
-  obtain ⟨hteuc66, hrec66⟩ := (hcc 66 (v, v1, e, i) q (r, v2, v3, e1) rest hcall').2
+  obtain ⟨hteucLoop, hrecLoop⟩ := (hcc Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+    (v, v1, e, i) q (r, v2, v3, e1) rest hcall').2
     hleg ⟨trivial, trivial, heT, trivial⟩ strict ⟨trivial, trivial, heR, trivial⟩
   cases Result.ok_injective hliftEq
-  exact ⟨hteuc66.2.2.2, hrec66.2.2.2⟩
+  exact ⟨hteucLoop.2.2.2, hrecLoop.2.2.2⟩
 
-theorem rec_93 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
-    (ctx₀ : synthetic.Context) (_hst : StaticTransferWF t₀ env₀)
+theorem Rec.Engine.conv_pis (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_pis.index)
     (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
     (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014RecSpec own t₀ env₀ ctx₀ j y q w rest)
-    (x : In (93 : Fin 147)) (q : Cursor pureSignature) (w : Out (93 : Fin 147)) (rest : Cursor pureSignature)
-    (run : (members 93 x).evalWith cc (members 93 x).entry q = Result.ok (w, rest)) :
-    L014RecSpec own t₀ env₀ ctx₀ 93 x q w rest := by
+    (q : Cursor pureSignature) (w : Out Engine.conv_pis.index) (rest : Cursor pureSignature)
+    (run : (members Engine.conv_pis.index x).evalWith cc (members Engine.conv_pis.index x).entry q = Result.ok (w, rest)) :
+    L014RecSpec own t₀ env₀ ctx₀ Engine.conv_pis.index x q w rest := by
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hteuc strict hrec
   rcases x with ⟨self, vx, vy⟩
@@ -1883,20 +1856,24 @@ theorem rec_93 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environm
   obtain ⟨⟨res, c, b0, b1, back2⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
   have hcall' := MBody.evalWith_call_ok hcall
-  obtain ⟨hteucBack, hrecBack⟩ := (hcc 94 ((vx, vy, self, self.d), PUnit.unit) q
+  obtain ⟨hteucBack, hrecBack⟩ := (hcc Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+    ((vx, vy, self, self.d), PUnit.unit) q
     (res, c, b0, b1, back2) rest hcall').2 hleg ⟨hteuc.1, trivial⟩ strict ⟨hrec.1, trivial⟩
   change Result.ok (res, { (back2 c).2.2.1 with d := self.d }) = Result.ok (wres, wen) at hliftEq
   cases Result.ok_injective hliftEq
   exact ⟨⟨trivial, hteucBack.1, hteucBack.2.1, hteucBack.2.2.1, hteucBack.2.2.2.1, hteucBack.2.2.2.2⟩,
     ⟨(by cases wres <;> trivial), hrecBack⟩⟩
 
-theorem rec_94 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
-    (ctx₀ : synthetic.Context) (_hst : StaticTransferWF t₀ env₀)
+theorem Rec.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)
     (cc : ∀ i : Fin 147, In i → Core pureSignature (Out i))
     (hcc : ∀ j y q w rest, cc j y q = Result.ok (w, rest) → L014RecSpec own t₀ env₀ ctx₀ j y q w rest)
-    (x : In (94 : Fin 147)) (q : Cursor pureSignature) (w : Out (94 : Fin 147)) (rest : Cursor pureSignature)
-    (run : (members 94 x).evalWith cc (members 94 x).entry q = Result.ok (w, rest)) :
-    L014RecSpec own t₀ env₀ ctx₀ 94 x q w rest := by
+    (q : Cursor pureSignature) (w : Out Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) (rest : Cursor pureSignature)
+    (run : (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).evalWith cc
+      (members Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x).entry q = Result.ok (w, rest)) :
+    L014RecSpec own t₀ env₀ ctx₀ Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x q w rest := by
   refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
   intro hleg hteuc strict hrec
   rcases x with ⟨⟨v, v1, e, i⟩, ⟨⟩⟩
@@ -1909,9 +1886,10 @@ theorem rec_94 (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environm
   obtain ⟨⟨r, v2, v3, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
   obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
   have hcall' := MBody.evalWith_call_ok hcall
-  obtain ⟨hteuc95, hrec95⟩ := (hcc 95 (v, v1, e, i) q (r, v2, v3, e1) rest hcall').2
+  obtain ⟨hteucLoop, hrecLoop⟩ := (hcc Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+    (v, v1, e, i) q (r, v2, v3, e1) rest hcall').2
     hleg ⟨trivial, trivial, heT, trivial⟩ strict ⟨trivial, trivial, heR, trivial⟩
   cases Result.ok_injective hliftEq
-  exact ⟨hteuc95.2.2.2, hrec95.2.2.2⟩
+  exact ⟨hteucLoop.2.2.2, hrecLoop.2.2.2⟩
 
 end Layered.Stateful.EvalPollSim.RecL014

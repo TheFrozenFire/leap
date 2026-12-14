@@ -11,7 +11,7 @@ Provides:
    and `∀ used, q = used ++ rest → AllFalsePolls used`.
 2. `MBody` lockstep simulation combinators and the `solveMBodySim` / `derive_l014_step` metaprogram.
 3. Concrete `L014Spec` for `Body.mutual_spec` over all 147 members of `L014_0` (handling members
-   65 & 94 `conv_{lambdas,pis}.call_mut` via their `back2`-preserving existential postcondition).
+   `conv_lambdas` and `conv_pis` closure writebacks via their `back2`-preserving existential postcondition).
 -/
 
 set_option autoImplicit false

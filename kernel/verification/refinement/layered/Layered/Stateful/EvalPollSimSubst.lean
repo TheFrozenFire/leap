@@ -385,7 +385,6 @@ local macro "instantiate_child " value:ident : tactic => `(tactic| (
   replace wf := childWF
 ))
 
-set_option maxHeartbeats 6000000 in
 -- Agreement follows the node-view dispatch and carries the updated store through each child.
 private theorem term.Terms.instantiate_levels.go_src_with_wf
     {t₀ t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstantiateCache}
@@ -771,7 +770,6 @@ local macro "scope_intern" : tactic => `(tactic| (
   replace wf : ScopeReplayOK s₀ store' := ⟨postScope.storeWF, postScope.hints, wf.2.2.trans postExt⟩
 ))
 
-set_option maxHeartbeats 6000000 in
 -- The recursive calls may extend the arenas before the parent interns its shifted node.
 private theorem verified_scope_engine.shift_src_with_wf
     {s₀ s : scope_backend.Storage} {e cutoff amount : U32}
@@ -853,7 +851,7 @@ local macro "scope_shift_argument" : tactic => `(tactic| (
   replace wf := shiftedWF
   scope_return step
 ))
-set_option maxHeartbeats 6000000 in
+
 -- The traversal carries the returned storage through recursive calls and the cache write.
 private theorem verified_scope_engine.subst_src_with_wf
     {s₀ s : scope_backend.Storage} {e argument depth : U32}
@@ -919,7 +917,6 @@ private theorem verified_scope_engine.subst_src_with_wf
             cases Result.ok_injective source
             exact scope_save_subst_wf (value := argument) wf saved
 
-set_option maxHeartbeats 6000000 in
 -- The traversal carries the returned storage through recursive calls and the cache write.
 private theorem verified_scope_engine.block_src_with_wf
     {s₀ s : scope_backend.Storage} {e depth : U32}

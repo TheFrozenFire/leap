@@ -731,7 +731,6 @@ private theorem recursive_arg_non_pi
   simp only [Aeneas.Std.uncurry_apply_pair]
   rw [ho1, bind_ok]
 
-set_option maxHeartbeats 800000 in
 -- `recursive_argument_loop` nests Pi/non-Pi branches inside `Body.mutual_spec`.
 private theorem inductive_recursive_argument_false_poll_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -872,7 +871,6 @@ private theorem inductive_recursive_argument_false_poll_sim_gen
       exact ⟨by simp only [bind_ok] <;> rfl, hck2eq ▸ hwf1, hfr1.trans (hck2eq ▸ EngineStepFrame.refl _),
         fun h => hck2eq ▸ hrec1 h⟩
 
-set_option maxHeartbeats 800000 in
 -- `positive_loop` has six diagnostic/reduction branches inside `Body.mutual_spec`.
 private theorem inductive_positive_false_poll_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -1308,7 +1306,6 @@ private theorem check_ctor_call_mut_loop_src
     rw [hbs1, bind_ok]
     exact ih () (it1, bs1) start value finish (MBody.evalWith_call_ok run)
 
-set_option maxHeartbeats 1600000 in
 -- `check_ctor` callback splits param-domain and field-positivity branches with four writebacks.
 private theorem check_ctor_cb_false_poll_sim
     {own : Option InputId} {q rest : Cursor pureSignature}

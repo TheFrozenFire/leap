@@ -118,7 +118,6 @@ private theorem record_free_bound_hints_eq {s out : scope_backend.Storage} {inde
        unwind call
        all_goals (cases Result.ok_injective call; rfl))
 
-set_option maxHeartbeats 4500000 in
 -- Unwinding all inline push paths.
 private theorem push_binary_inline_hints_eq {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
@@ -141,7 +140,6 @@ private theorem push_binary_inline_hints_eq' {s : scope_backend.Storage} {kind :
     out.2.hints = s.hints :=
   (push_binary_inline_hints_eq call).1
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding all inline push paths.
 private theorem try_push_inline_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
     {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}
@@ -187,7 +185,6 @@ private theorem pack_and_push_loop_hints_eq' {s s' : scope_backend.Storage} {mt 
       Result.ok s') : s'.hints = s.hints :=
   pack_and_push_loop_hints_eq _ s s' i rfl h
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding slow node packing paths.
 private theorem pack_and_push_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
@@ -386,7 +383,6 @@ local macro "prepareNodeLookupFlat" : tactic => `(tactic| (
     exact ⟨finish, by cases Result.ok_injective finish; rw [hp]; exact bases⟩
 ))
 
-set_option maxHeartbeats 10000000 in
 -- Expression-kind dispatch with shared write path.
 set_option pp.maxSteps 800 in
 private theorem storage_node_flat_src_aux
@@ -613,7 +609,6 @@ private theorem intern_binary_loop0_loop0_same (s : scope_backend.Storage)
     | exact ih _ _ h id s' heq
     | (subst heq; cases Result.ok_injective h; try rfl)
 
-set_option maxHeartbeats 3200000 in
 -- Replay covers candidate scans and all three bound-node write paths.
 private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : Option U32}
     {i tag : U32} {hash : U64} {out : Option U32 × scope_backend.Storage}
@@ -853,7 +848,6 @@ private def binaryOutHints : BinaryScanOut → scope_backend.TermHints
   | .inl (_, s) => s.hints
   | .inr (_, s) => s.hints
 
-set_option maxHeartbeats 3500000 in
 -- Replay covers packed candidate scan and inline/slow binary writes.
 private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word hash : U64} {a b tag : U32} {len : Usize} {inc : Bool} {next : Option U32}
@@ -1258,7 +1252,6 @@ local macro "rangeNodeFlat" : tactic => `(tactic| (
     exact TermsPrefix.trans hpreAcc hpreStep
 ))
 
-set_option maxHeartbeats 2500000 in
 -- Mutual recursion over expression constructors.
 private theorem terms_abstract_range_go_flat_src {t : term.Terms} {e : U32}
     {bounds : U32 × U32} {depth : U32} {cache : RangeMemoFlat} {out : U32 × term.Terms × RangeMemoFlat}
@@ -1448,7 +1441,6 @@ private theorem checker_free_flat_src {ck : check.Checker} {e out : U32}
   rw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
   exact (body_lift_ok run).1
 
-set_option maxHeartbeats 1500000 in
 -- Loop replay for consecutive free-variable check.
 private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice U32}
     {out : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -1517,7 +1509,6 @@ private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice 
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
-set_option maxHeartbeats 2500000 in
 -- Loop replay over contiguous binder range.
 private theorem checker_bind_loop0_flat_src
     {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {t : term.Terms}
@@ -1624,7 +1615,6 @@ private theorem checker_bind_loop0_flat_src
       strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) q out rest run).2 pre legal
 
-set_option maxHeartbeats 2500000 in
 -- Loop replay over arbitrary binder slice.
 private theorem checker_bind_loop1_flat_src
     {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {t : term.Terms}

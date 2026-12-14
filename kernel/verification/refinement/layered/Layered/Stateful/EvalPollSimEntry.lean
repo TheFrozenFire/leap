@@ -59,7 +59,6 @@ theorem nbe_known_new_src_of_live {ev : env.Environment} {ctx : synthetic.Contex
     rw [ite_eq_right hnot]
     exact (body_lift_ok ((body_dite_neg hnot).symm.trans run)).1
 
-set_option maxHeartbeats 1500000 in
 -- Generalizes VerifierEngineP.engine_new_fresh_budget_normalizedP to arbitrary store/flags/live.
 /-- General `nbe.Engine.new` simulation for any store, `frozen`, `unsafe_`, `partial`, requiring
 `NameMapFlatOK ev` only when `ctx.live = true`. -/

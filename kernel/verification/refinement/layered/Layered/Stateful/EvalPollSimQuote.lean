@@ -21,6 +21,7 @@ set_option maxRecDepth 4000
 namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host.Twin.Body.Kernel.nbe
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer Leap.Host.Accessors
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful Layered.Check
@@ -219,9 +220,9 @@ theorem l014_eval_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.eval.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (31 : Fin 147) (en, env1, e)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.eval.index (en, env1, e)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (31 : Fin 147) (en, env1, e)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.eval.index (en, env1, e)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -241,9 +242,9 @@ theorem l014_whnf_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.whnf.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (26 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.whnf.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (26 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.whnf.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -263,9 +264,9 @@ private theorem l014_infer_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.infer.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (20 : Fin 147) (en, check1, env1, e)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.infer.index (en, check1, env1, e)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (20 : Fin 147) (en, check1, env1, e)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.infer.index (en, check1, env1, e)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial, trivial⟩).2.2⟩
@@ -285,9 +286,9 @@ private theorem l014_conv_types_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.conv_types.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (37 : Fin 147) (en, x, y)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.conv_types.index (en, x, y)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (37 : Fin 147) (en, x, y)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.conv_types.index (en, x, y)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -307,9 +308,9 @@ private theorem l014_sort_level_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.sort_level.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (25 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.sort_level.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (25 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.sort_level.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -329,9 +330,9 @@ private theorem l014_lam_domain_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.lam_domain.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (35 : Fin 147) (en, v)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.lam_domain.index (en, v)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (35 : Fin 147) (en, v)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.lam_domain.index (en, v)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
@@ -351,9 +352,9 @@ private theorem l014_apply_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.apply.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (8 : Fin 147) (en, f, a)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.apply.index (en, f, a)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (8 : Fin 147) (en, f, a)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.apply.index (en, f, a)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -373,9 +374,9 @@ private theorem l014_instantiate_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.instantiate.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (19 : Fin 147) (en, p, a)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.instantiate.index (en, p, a)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (19 : Fin 147) (en, p, a)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.instantiate.index (en, p, a)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
@@ -395,9 +396,9 @@ private theorem l014_ty_value_false_poll_gen
   rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst (30 : Fin 147) (en, ty)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.ty_value.index (en, ty)
     q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst (30 : Fin 147) (en, ty)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.ty_value.index (en, ty)
     q (res, en') rest run).2 hleg ⟨hte, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩

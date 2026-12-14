@@ -20,33 +20,12 @@ open Lean Meta Elab Tactic
 
 namespace Layered.Stateful.EvalPollSim.ArbL014
 
-/-- Use the checked member theorems to construct the dependent dispatch over the group. -/
-elab "l014_teuc_steps" own:ident terms:ident env:ident ctx:ident static:ident : tactic => do
-  let fields ← #[own, terms, env, ctx, static].mapM fun id => mkFVar <$> getFVarId id
-  liftMetaTactic fun goal => goal.withContext do
-    let target ← instantiateMVars (← goal.getType)
-    unless target.isForall do
-      throwError "expected the member index"
-    let idx := target.bindingDomain!
-    let motive := Expr.lam target.bindingName! idx target.bindingBody! target.bindingInfo!
-    let table ← buildFin147 motive fun k => do
-      let i ← mkAppOptM ``OfNat.ofNat #[some idx, some (mkNatLit k), none]
-      forallTelescopeReducing (mkApp motive i) fun args _ => do
-        let member := mkConst (`Layered.Stateful.EvalPollSim.ArbL014 ++ Name.mkSimple s!"teuc_{k}")
-        -- The step statement takes the member input before the recursive calls.
-        let step := mkAppN member (fields ++ #[args[1]!, args[2]!, args[0]!] ++ args.extract 3 args.size)
-        mkLambdaFVars args step
-    goal.assign table
-    return []
-
-set_option maxHeartbeats 6000000 in
 -- Assemble the dependent dispatch over the 147 generated member types.
 private theorem l014_teuc_knot_step (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀) :
     ∀ i x, MBodySpec (L014TEUCSpec own t₀ env₀ ctx₀) (L014TEUCSpec own t₀ env₀ ctx₀ i x) (members i x) := by
-  l014_teuc_steps own t₀ env₀ ctx₀ hst
+  l014_step_family Layered.Stateful.EvalPollSim.ArbL014.Teuc [own, t₀, env₀, ctx₀, hst]
 
-set_option maxHeartbeats 6000000 in
 -- Elaborate the returning-run induction against the full member table.
 /-- M6 step 4(a): every member of `L014_0` keeps its `TEUCFrame` on any legal cursor in every native mode, through
 on-demand workers, the `Whnf`, `Infer` and `DefEq` queries and pending verdict requests. -/
