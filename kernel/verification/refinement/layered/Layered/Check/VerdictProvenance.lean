@@ -43,6 +43,7 @@ inductive NativeMatch : term.Terms → env.Environment → synthetic.Context →
       {rows : U32 → Option env.Decl} {k : nbe.Known} {vs vs' : NativeVerdicts} {n : U32}
       {owner : Option InputId} {used : Cursor pureSignature} :
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
+      FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base →
       nbe.Known.new ev ctx = Result.ok k → KnownResolutions ev ctx k → DeclsClosed t ev →
       (∀ m, (m, true) ∈ vs.contents.entries → NativeMatch t ev ctx m) →
       NativeVerifierRun t ev ctx vs n t' vs' owner used → NativeMatch t ev ctx n

@@ -1137,7 +1137,7 @@ private theorem nativeMatch_knownNat {t ev ctx n} (receipt : NativeMatch t ev ct
     (∃ zero, synthetic.resolve ev ctx (toStr "Nat.zero") = Result.ok (some zero)) ∧
     (∃ succ, synthetic.resolve ev ctx (toStr "Nat.succ") = Result.ok (some succ)) := by
   induction receipt with
-  | run _ _ _ envOK known resolve _ _ receipt _ =>
+  | run _ _ _ envOK _ known resolve _ _ receipt _ =>
     obtain ⟨observed, nat, zero, succ, returned, natAt, zeroAt, succAt⟩ :=
       nativeVerify_knownNatP envOK.nameMapFlat receipt.legal receipt.returns
     have same := Result.ok_injective (known.symm.trans returned)
@@ -1450,7 +1450,7 @@ theorem worker_declDerivesCert_sound
         (fun u => (srcLevelsOfWorld_u32 W u).symm)
     have vf : VerifyPhysOK s.t ev job.context job.context.known :=
       ⟨hphysTerms.store, hphysTerms.levels, hphysTerms.inst,
-        ⟨g.rows, hEnvOK⟩, hKnownRes, hDeclsClosed, workerDeclsMapAgree hsnapE.1⟩
+        ⟨g.rows, hEnvOK⟩, hsnapE.2.2.tables.2.1.base, hKnownRes, hDeclsClosed, workerDeclsMapAgree hsnapE.1⟩
     rintro ⟨witness, op, cls, opRead, auth⟩
     obtain ⟨⟨hN, rN⟩, ⟨hZ, rZ⟩, ⟨hS, rS⟩⟩ := nativeMatch_knownNat auth.2
     have hknN : job.context.known.nat = some hN :=
@@ -1644,7 +1644,12 @@ theorem worker_declDerivesCert_sound
       have atHead : DenotesHead N cname 0 hOp := ⟨occ, coord, resC, coC, hden⟩
       refine ⟨hOp, hden, Layered.Stateful.Native.nativeMatch_verifiedClosed
         (S_drop := S_drop) (L := N) (P := Pe) (Bl := Bl)
-        authC.2 vf hKnownNew rfl rfl rfl hsubW hcleanW hSdropC hAgreeMasked
+        authC.2 vf hKnownNew (fun sp hsp m₁ m₂ hden hres => by
+          have hkc := arenaCell_agree hkeysS.tables.2.1 hsnapE.2.2.tables.2.1 hsnapE.2.1.2.2.2
+          rw [hkc] at hden
+          exact hDecodeInj m₁ m₂ sp (workerDecodeName_of hden)
+            (hSpellsDecode sp (Layered.Session.strLit_fixed sp hsp) m₂ hres))
+        rfl rfl rfl hsubW hcleanW hSdropC hAgreeMasked
         (staticWorld_natOp_to_opOfSpelling hkeysS hsnapE.2.1 hsnapE.2.2 opReadC)
         (.ofKey hKeepC) ?_ atHead ?_ ?_⟩
       · intro d' hread'

@@ -352,7 +352,9 @@ private theorem package_store_selected_holderP {inp : parse.Input} {ctx : alloc.
 theorem take_package_store_frameP {inp out : parse.Input} {store : nbe.Store}
     {rows : U32 → Option env.Decl} {owner : Option InputId} {q rest : Cursor pureSignature}
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (envOK : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
+    (envOK : EnvOK inp.t inp.env inp.context rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
+    (cached : CachedContextOK inp)
     (closed : DeclsClosed inp.t inp.env)
     (package : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
@@ -373,7 +375,7 @@ theorem take_package_store_frameP {inp out : parse.Input} {store : nbe.Store}
   have known : nbe.Known.new inp.env inp.context = .ok inp.context.known := by
     simp [nbe.Known.new, synthetic.known, dead]
   have resolved := cached.1
-  have post := record_frame_verdictsP hs hl hi envOK known resolved closed
+  have post := record_frame_verdictsP hs hl hi envOK keysBase known resolved closed
     (selectedHolder inp.context (key.symm ▸ resolved.headsAt)) recordLegal recorded
   have returnedKey : store.verdict_known = inp.context.known := (congrArg nbe.Store.verdict_known storeEq).trans key
   exact ⟨by rw [outEq], by rw [outEq], by rw [outEq], returnedKey, post, returnedKey.symm ▸ post.verdicts.holder resolved⟩
@@ -386,7 +388,9 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {owner : Option InputId} {q rest : Cursor pureSignature}
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (envOK : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
+    (envOK : EnvOK inp.t inp.env inp.context rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord inp.env.name_keys.base)
+    (cached : CachedContextOK inp)
     (closed : DeclsClosed inp.t inp.env)
     (package : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
@@ -406,7 +410,7 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
   obtain ⟨⟨store, recorded⟩, cursor, taken, _⟩ := body_bind_ok run
   obtain ⟨_, cut⟩ := body_prefix _ _ taken
   exact ⟨store, recorded, cursor, taken, allReplies_suffix (cut ▸ legal),
-    take_package_store_frameP hs hl hi envOK cached closed package base legal taken⟩
+    take_package_store_frameP hs hl hi envOK keysBase cached closed package base legal taken⟩
 
 /-- `take_package_store` (`parse.rs`): it reads the context, moves the package verdicts out of the input into a
 store, selects that store for the context, and records the receipts of the visible operations into it. The input

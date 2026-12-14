@@ -33854,7 +33854,9 @@ theorem native_record_phys_frameP {rows : U32 → Option env.Decl}
     {vs vs' : NativeVerdicts} {ops : Slice U32}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
-    (henv : EnvOK t ev ctx rows) (hknown : nbe.Known.new ev ctx = .ok ctx.known)
+    (henv : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (hknown : nbe.Known.new ev ctx = .ok ctx.known)
     (hres : KnownResolutions ev ctx ctx.known) (hclosed : DeclsClosed t ev)
     (hhold : HolderOK t ev ctx.known vs)
     (legal : AllReplies (LegalReply pureClosures owner) q)
@@ -33864,7 +33866,7 @@ theorem native_record_phys_frameP {rows : U32 → Option env.Decl}
     TermsCellsEq t' t ∧ HolderOK t' ev ctx.known vs' ∧
     TermArenasEq t'.scope t.scope ∧ PackingKeep t t' ∧ t'.scope.free_bounds = t.scope.free_bounds := by
   obtain ⟨store, levels, inst, _, _, cells, levelCells, arenas, packing, bounds, verdicts⟩ :=
-    record_frame_verdictsP ht.store ht.levels ht.inst henv hknown hres hclosed (hhold ctx hres.headsAt) legal run
+    record_frame_verdictsP ht.store ht.levels ht.inst henv keysBase hknown hres hclosed (hhold ctx hres.headsAt) legal run
   have termLength := congrArg List.length arenas.packed
   rw [Leap.Refinement.Terms.arenaVals_length store.terms.store.packed,
     Leap.Refinement.Terms.arenaVals_length ht.store.terms.store.packed] at termLength
@@ -34733,7 +34735,7 @@ private theorem freezeRecordReadyP {s : parse.Input} {t : term.Terms} {k : Model
     (fun st mem => (rep.caches.pool st mem).holder) pool
   let old := rep.packed.terms.phys
   obtain ⟨phys, names, cells, holder, arenas, packing, bounds⟩ :=
-    native_record_phys_frameP old rep.packed.termNames checkedEnv hkey res rep.caches.declsClosed
+    native_record_phys_frameP old rep.packed.termNames checkedEnv rep.packed.nameKeysBase hkey res rep.caches.declsClosed
       (hvs.holder res) legal record
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, heads, previous, -, -, -⟩ := rep.packed.unleased
   have backing := native_record_backingP ⟨heads, previous⟩ legal record

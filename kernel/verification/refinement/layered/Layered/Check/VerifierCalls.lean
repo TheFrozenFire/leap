@@ -262,6 +262,7 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
        body.eval body.entry q = .ok (spelling, afterName)) ∧
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref spelling = .ok text ∧
       native.Op.of text = .ok (some op) ∧
+      AllReplies (LegalReply pureClosures owner) afterRow ∧
       (let body := Twin.Body.Kernel.native.Closure.of t ev n
        body.eval body.entry afterRow = .ok (some closure, beforeLoop)) ∧
       op.dependencies = .ok deps ∧
@@ -313,7 +314,7 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
             · replace run := (evalWith_dite_pos definition).symm.trans run
               obtain ⟨closure, beforeLoop, closed, run⟩ := bind_body_ok run
               obtain ⟨_, cut⟩ := body_prefix _ _ closed
-              have legal := allReplies_suffix (cut ▸ legal)
+              have legalBefore := allReplies_suffix (cut ▸ legal)
               cases closure with
               | none => exact (refuse run).elim
               | some closure =>
@@ -324,7 +325,7 @@ theorem nativeVerify_dependencies_startP {t out : term.Terms} {ev : env.Environm
                 · exact (Bool.false_ne_true (congrArg Prod.fst (Result.ok_injective done))).elim
                 · obtain rfl := Result.ok_injective done
                   exact ⟨spelling, text, op, closure, deps, afterName, afterRow, beforeLoop, nameRun, deref,
-                    recognized, closed, dependencies, legal,
+                    recognized, legal, closed, dependencies, legalBefore,
                     actual (2 : Fin 3) (t, ev, ctx, vs, n, op, closure, deps, 0#usize) beforeLoop _ _
                       (MBody.evalWith_call_ok loopRun)⟩
             · exact (refuse ((evalWith_dite_neg definition).symm.trans run)).elim
@@ -399,7 +400,7 @@ theorem nativeVerify_knownNatP {t t' : term.Terms} {ev : env.Environment} {ctx :
       body.eval body.entry q = .ok ((true, t', after), rest)) :
     ∃ known nat zero succ, nbe.Known.new ev ctx = .ok known ∧
       known.nat = some nat ∧ known.nat_zero = some zero ∧ known.nat_succ = some succ := by
-  obtain ⟨_, _, op, closure, deps, _, _, before, _, _, _, _, _, legal, loop⟩ :=
+  obtain ⟨_, _, op, closure, deps, _, _, before, _, _, _, _, _, _, legal, loop⟩ :=
     nativeVerify_dependencies_startP legal run
   rw [Twin.Body.Kernel.native.verify_loop.eq_body] at loop
   have post := Body.mutual_spec_of_runs (spec := knownNatSpec owner) _
@@ -680,7 +681,7 @@ theorem nativeRecord_frameP {P : term.Terms → NativeVerdicts → Prop}
 theorem NativeMatch.natZero {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ∃ zero, synthetic.resolve ev ctx (toStr "Nat.zero") = Result.ok (some zero) := by
   induction receipt with
-  | run _ _ _ envOK known resolve _ _ receipt _ =>
+  | run _ _ _ envOK _ known resolve _ _ receipt _ =>
     obtain ⟨observed, _, zero, _, returned, _, zeroAt, _⟩ :=
       nativeVerify_knownNatP envOK.nameMapFlat receipt.legal receipt.returns
     have same := Result.ok_injective (known.symm.trans returned)
@@ -693,7 +694,7 @@ theorem NativeMatch.natZero {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
 theorem NativeMatch.queryRow {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ∃ d : env.Decl, lookupDeclInMap ev.decls n = .ok (some d) ∧ d.params.val = [] ∧ declSafe d := by
   induction receipt with
-  | run _ _ _ envOK _ _ _ _ receipt _ => exact receipt.queryRow envOK
+  | run _ _ _ envOK _ _ _ _ _ receipt _ => exact receipt.queryRow envOK
   | grow _ _ _ _ _ rows _ ih =>
     obtain ⟨d, read, params, safe⟩ := ih
     exact ⟨d, rows.safe read safe, params, safe⟩

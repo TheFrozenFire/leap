@@ -2625,7 +2625,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
   have vf : VerifyPhysOK en.t en.env en.context en.known :=
-    ⟨store, levels, inst, ⟨g.rows, envOK⟩, kres, closed, queryDeclsMapAgree envOK.table⟩
+    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, queryDeclsMapAgree envOK.table⟩
   rintro ⟨witness, op, cls, opRead, auth⟩
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
@@ -2685,7 +2685,11 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
           rw [hEq] at hdm ⊢
           exact hEng.decl_rec_clean m dm np ni nm nmin rules k ind rl hdm hkd hmem }
     refine ⟨hOp, hden, nativeMatch_verifiedClosed (S_drop := fun _ => false) (L := N) (P := Pe) (Bl := Bl)
-      auth.2 vf known rfl rfl rfl hsubW (Layered.Check.knownClean_none _) rfl
+      auth.2 vf known (fun sp hsp m₁ m₂ hden hres => by
+        rw [envEq] at hden
+        exact hc.decodeInj m₁ m₂ sp (queryDecodeName_of hden)
+          (hc.spellingsDecode sp (Layered.Session.strLit_fixed sp hsp) m₂ hres))
+      rfl rfl rfl hsubW (Layered.Check.knownClean_none _) rfl
       (by rw [Layered.Check.maskWorld_false]; exact agrees)
       (spell n op opRead auth.2)
       (by rw [Layered.Check.maskWorld_false]; exact .ofKey trivial) ?_ atHead ?_ ?_⟩
