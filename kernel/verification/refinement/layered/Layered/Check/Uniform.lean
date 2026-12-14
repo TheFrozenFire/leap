@@ -116,18 +116,6 @@ theorem slice_u32_ne_false {a b : Slice U32}
         · simp [hxy, Pure.pure] at hc
   · simp at hc
 
-private theorem node_ne_bound {n : expr_ast.Node} {i : U32} {b : Bool}
-    (h : core.cmp.PartialEq.ne.trait_default expr_ast.Node.Insts.CoreCmpPartialEqNode n (.Bound i) = Result.ok b)
-    (hb : b = false) : n = .Bound i := by
-  subst hb
-  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
-  obtain ⟨c, hc, h⟩ := bind_eq_ok h
-  have hc' : c = true := by simpa using (Result.ok_injective h)
-  subst hc'
-  change expr_ast.Node.Insts.CoreCmpPartialEqNode.eq n (.Bound i) = Result.ok true at hc
-  unfold expr_ast.Node.Insts.CoreCmpPartialEqNode.eq at hc
-  cases n <;> simp_all [expr_ast.Node.read_discriminant, lift, core.cmp.impls.PartialEqU32.eq]
-
 private theorem nodeView_ne_bound {n : scope_backend.NodeView} {i : U32} {b : Bool}
     (h : core.cmp.PartialEq.ne.trait_default scope_backend.NodeView.Insts.CoreCmpPartialEqNodeView
       n (.Bound i) = Result.ok b) (hb : b = false) : n = .Bound i := by
@@ -146,7 +134,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     {e : U32} {np : Usize} {depth : U32}
     {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {f : U32} {args : small_args.Arguments} {n : U32} {empty : Bool}
-    {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32} (_hw : TermStoreWF t.scope)
+    {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32}
     (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
@@ -384,7 +372,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
               have hslen : s4.val.length < 2 ^ 32 := by rw [hs4v, hlen, hlenEq']; exact hnp
               refine Uniform.hit hsh hn1 hlenEq' hlv hdep' (fun i hi => ?_)
               have hi' : i < s4.val.length := by rw [hs4v, hlen, hlenEq']; exact hi
-              obtain ⟨-, bv, hbv, hcell⟩ := uniform_loop_ok hw hslen (by rw [hs4v, hlen, hlenEq']; exact hdep') _ _ hloop rfl hiter'.1
+              obtain ⟨-, bv, hbv, hcell⟩ := uniform_loop_ok hslen (by rw [hs4v, hlen, hlenEq']; exact hdep') _ _ hloop rfl hiter'.1
                 (by rw [hiter'.2.1, hiter'.2.2]) i hi' (by rw [hiter'.2.2]; omega)
               have hx : (argsVal args)[i]? = some (s4.val[i]'hi') := by
                 rw [← hs4v]; exact List.getElem?_eq_getElem hi'
