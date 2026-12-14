@@ -59,7 +59,7 @@ theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environme
   have keptUniverses : retained.u = store'.u := by
     unfold nbe.Store.keep_verdicts_for at keep
     unwind keep
-    all_goals cases Result.ok_injective keep <;> rfl
+    all_goals (cases Result.ok_injective keep; rfl)
   rw [keep, bind_ok]
   iterate 9
     obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run

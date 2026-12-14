@@ -4,7 +4,6 @@ public import KernelModel.Std
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
 open core.iter.traits.iterator core.iter.traits.collect
-set_option maxRecDepth 2048
 
 /-!
 ## Additional pure deterministic Rust stdlib models

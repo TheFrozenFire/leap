@@ -498,13 +498,15 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a'
                   core.cmp.impls.OrdUsize.min] at htr
                 cases Result.ok_injective htr
                 refine ⟨by simp [alloc.vec.Vec.from_val], rfl, ?_⟩
-                split <;> simp_all [UScalar.lt_equiv] <;> omega,
+                split <;> simp_all [UScalar.lt_equiv]
+                omega,
               fun fl hf i hi => by
                 simp only [storage.Base.truncate, hf, bind_ok, lift, hi, core.option.Option.expect,
                   ofOption, alloc.vec.Vec.truncate, core.cmp.impls.OrdUsize.min] at htr
                 cases Result.ok_injective htr
                 refine ⟨rfl, _, rfl, by simp [alloc.vec.Vec.from_val], ?_⟩
-                split <;> simp_all [UScalar.lt_equiv] <;> omega⟩
+                split <;> simp_all [UScalar.lt_equiv]
+                omega⟩
             rw [← hbase'] at hl' hshape
             obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
             have hlen : arenaLen a' = n.val := by

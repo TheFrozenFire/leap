@@ -779,7 +779,6 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
 /-- Full two-sided conversion soundness for `Derives.convProof` (`SoundnessMotive`). -/
 theorem sound_convProof {W : World} {g : GenContextC} {Δ : Ctx}
     {x y tx ty : CVal} {dir : Bool}
-    (_hx : ¬ IsTypeOrLit x) (_hy : ¬ IsTypeOrLit y)
     (ihVx : SoundnessMotive W g Δ (.vtype .io x tx))
     (ihProp : SoundnessMotive W g Δ (.isProp tx true))
     (ihVy : SoundnessMotive W g Δ (.vtype .io y ty))
