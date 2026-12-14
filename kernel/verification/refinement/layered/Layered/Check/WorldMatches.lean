@@ -189,7 +189,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
         nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once,
         term.Frozen.impl.packed, storage.Base.contiguous, bind_ok] at hs5
       cases Result.ok_injective hs5
-      first | rfl | simp [alloc.vec.Vec.deref]
+      simp [alloc.vec.Vec.deref]
   · cases frozen1 with
     | none =>
       simp only [core.option.Option.map_or] at hs7
@@ -200,7 +200,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
         nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once,
         term.Frozen.impl.extra, storage.Base.contiguous, bind_ok] at hs7
       cases Result.ok_injective hs7
-      first | rfl | simp [alloc.vec.Vec.deref]
+      simp [alloc.vec.Vec.deref]
   · unfold env.Environment.impl.checking_cache at ho
     cases hcc : env2.checking_cache with
     | none =>
