@@ -429,7 +429,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev stepMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.step.member
 
-set_option maxRecDepth 100000 in
 /-- `step_step` over the twin's pure member. `guarded` is replayed by hand: its true branch is
 `of_control` then `of_fail_depth_limit`, its false branch `of_control`, the `step.closure` call at
 `step.closure…call_once.index`, then `of_control` again. `charge_probe` enters through `charge_probe_specP`, since
@@ -579,7 +578,6 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev stepClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `step_closure_step` over the twin's pure member. -/
 theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

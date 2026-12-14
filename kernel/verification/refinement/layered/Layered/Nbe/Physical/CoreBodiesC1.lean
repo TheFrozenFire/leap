@@ -12,7 +12,6 @@ Invokes `core_component_body` once for each Batch C1 component not already in `C
   `increment_operand`
 -/
 
-set_option maxRecDepth 20000
 
 core_component_body Proof.Core.local
 core_component_body Proof.Core.make_local

@@ -173,11 +173,6 @@ private theorem view_is_pi_true {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {a
     (h : nbe.View.is_pi vw v = ok true) : IsPi a :=
   (view_is_pi_spec hvw hr h).mp rfl
 
-private theorem view_is_pi_false {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {a : CVal}
-    (hvw : nbe.Engine.view en = ok vw) (hr : ReadsVal (EngineRd en) v a)
-    (h : nbe.View.is_pi vw v = ok false) : ¬ IsPi a := fun hpi =>
-  Bool.false_ne_true ((view_is_pi_spec hvw hr h).mpr hpi)
-
 /-! ### 1. `k_constructor` -/
 
 theorem k_constructor_step {W : World} {fs : Proof.Core.Functions}

@@ -7,7 +7,6 @@ public meta import Lean
 
 @[expose] public section
 
-set_option maxRecDepth 20000 in
 fixpoint_block Proof.Core for Kernel.nbe.reduction.Engine.scoped_whnf relative_to Kernel.nbe.Engine
 
 open Lean Elab Meta Command

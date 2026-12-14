@@ -1106,7 +1106,6 @@ private theorem evalMemoGuardedResult {I : Type} {In Out : I → Type}
       hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
     exact ⟨G2, (hp1.trans hp2).trans hp3, by cases result <;> exact hres⟩
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_step` over the twin's pure member: `guarded` is inlined in the member, with depth-limit failure and restoration of the caller's depth. The closure and keyed evaluations
 use their group contracts, and `fast_key_env_inline` uses its source equation. -/
 theorem eval_memo_stepP {W : World} {cl : PureClosures} {own : Option InputId}
@@ -1329,7 +1328,6 @@ private theorem eval_under_args_mut_fallbackP {W : World} {cl : PureClosures} {o
       evalOrigin_refines_of_dep hoAllow huEnv3' hdep
     exact ⟨a, hvr, hsc, huV.trans hRef, fun Δ' hcur hΔ' => hev Δ' hcur (hRef Δ' hΔ')⟩
 
-set_option maxRecDepth 100000 in
 /-- Replay evaluation under mutable arguments on a legal reply cursor. -/
 theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1620,7 +1618,6 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
 private noncomputable abbrev evalMemoC0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_closure_step` over the twin's pure member. -/
 theorem eval_memo_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1640,7 +1637,6 @@ theorem eval_memo_closure_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev evalMemoC1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_closure1_step` over the twin's pure member. -/
 theorem eval_memo_closure1_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1660,7 +1656,6 @@ theorem eval_memo_closure1_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev evalMemoKeyedCMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_keyed_closure_step` over the twin's pure member. -/
 theorem eval_memo_keyed_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1680,7 +1675,6 @@ theorem eval_memo_keyed_closure_stepP {W : World} {cl : PureClosures} {own : Opt
 private noncomputable abbrev evalMemoKeyedMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_memo_keyed_step` over the twin's pure member. -/
 theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1853,7 +1847,6 @@ theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option Inpu
 private noncomputable abbrev evalUnderArgsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.member
 
-set_option maxRecDepth 100000 in
 /-- `eval_under_args_step` over the twin's pure member. -/
 theorem eval_under_args_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
