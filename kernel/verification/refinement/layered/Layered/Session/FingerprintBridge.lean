@@ -69,7 +69,7 @@ theorem level_cell {t : term.Terms} {l : U32} {x : level_ast.Univ}
   exact arenaCell_of_index h
 
 theorem levelFp_spec {t : term.Terms} {ev : env.Environment}
-    (hwfK : ArenaWF ev.name_keys) {l : U32} {h : U128} (hl : LevelFp t ev l h) :
+    {l : U32} {h : U128} (hl : LevelFp t ev l h) :
     SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels) l h.val := by
   induction hl with
   | zero hx habs =>
@@ -101,7 +101,7 @@ theorem levelFp_spec {t : term.Terms} {ev : env.Environment}
     exact .imax (level_cell hx) iha ihb
 
 theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment}
-    (hwfK : ArenaWF ev.name_keys) {L : List U32} {h0 h : U128} (hc : ConstArgsFp t ev L h0 h) :
+    {L : List U32} {h0 h : U128} (hc : ConstArgsFp t ev L h0 h) :
     ∃ hls, List.Forall₂ (SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels)) L hls ∧
       h.val = hls.foldl specFpAbsorbWide h0.val := by
   induction hc with
@@ -110,7 +110,7 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment}
     obtain ⟨hls, hf, hv⟩ := ih
     rw [absorb_wide_eq] at habs
     cases Result.ok_injective habs
-    refine ⟨_ :: hls, .cons (levelFp_spec hwfK hu) hf, ?_⟩
+    refine ⟨_ :: hls, .cons (levelFp_spec hu) hf, ?_⟩
     rw [hv, ofNat128_val (specFpAbsorbWide_lt _ _)]
     rfl
 
@@ -152,7 +152,7 @@ theorem strOfString_bytes {s : String} {x : Str} (h : StdModel.strOfString s = R
 
 /-- An expression's exact structural fingerprint is its independent one at the input's cells. -/
 theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfK : ArenaWF inp.env.name_keys) {e : U32} {h : U128} (he : ExprFp inp e h) :
+    {e : U32} {h : U128} (he : ExprFp inp e h) :
     SpecFpExpr inp e h.val := by
   induction he with
   | @bound _ idx _ hx habs =>
@@ -173,11 +173,11 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
     simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
     cases Result.ok_injective habs
     rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .sort hx (levelFp_spec hwfK hl)
+    exact .sort hx (levelFp_spec hl)
   | @const _ _ us sl _ _ _ hx hsl hc h0 hargs =>
     simp only [seed_eq, absorb_eq, absorb_wide_eq, lift, bind_ok] at h0
     cases Result.ok_injective h0
-    obtain ⟨hls, hf, hval⟩ := constArgsFp_spec hwfK hargs
+    obtain ⟨hls, hf, hval⟩ := constArgsFp_spec hargs
     rw [as_slice_val hsl] at hf
     rw [hval, ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
@@ -239,11 +239,11 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
 expression at that input. -/
 theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
     (hwfN : TermStoreWF inp.t.scope)
-    (hwfK : ArenaWF inp.env.name_keys) (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
+    (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>
-  exprFp_spec hv hwfK (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
+  exprFp_spec hv (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
 
 #print axioms fingerprint_of_preInput
 
