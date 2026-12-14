@@ -10,13 +10,13 @@ import LeapRefinement.Host.Twin.Bodies.L014_0
 /-!
 # Batch D: `check_argument`, `infer_compound*`, and `infer*`
 
-Proves step preservation on `Proof.Core` for all 11 inference components:
+Proves step preservation on `Proof.Core` for all 13 inference components:
 - `nbe.Engine.check_argument` (`CheckArgumentSpec`),
-- `nbe.Engine.infer_compound.closure` / `closure_2` (`UnderInferFullClosureSpec`),
-- `nbe.Engine.infer_compound.closure_4` (`InferCompoundClosure4Spec`),
+- `nbe.Engine.infer_compound.closure` / `closure_1` (`UnderInferFullClosureSpec`),
+- `nbe.Engine.infer_compound.closure_2` (`InferCompoundClosure4Spec`),
 - `nbe.Engine.infer_compound_loop0` (`InferCompoundLoop0Spec`),
 - `nbe.Engine.infer_compound_loop1` (`InferCompoundLoop1Spec`),
-- `nbe.Engine.infer_compound_loop1_loop1` / `_loop2` (`InferCompoundLoop1Loop1Spec` / `Loop2Spec`),
+- `nbe.Engine.infer_compound_loop1_loop1` / `_loop2` (`InferCompoundLoop1Loop1Spec` / `InferCompoundLoop1Loop2Spec`),
 - `nbe.Engine.infer_compound` (`InferSpec`),
 - `nbe.Engine.infer.closure` (`InferClosureSpec`),
 - `nbe.Engine.infer.closure_1` / `closure_2` (`InferCompoundClosureFnSpec`),
@@ -31,7 +31,7 @@ namespace Layered.Nbe.Physical
 
 /-! ### Local Helpers -/
 
-private theorem pack_inj_u32_inf {a b c d : U32}
+theorem pack_inj_u32_inf {a b c d : U32}
     (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
   have hb : b.val < 2 ^ 32 := b.hBounds
   have hd : d.val < 2 ^ 32 := d.hBounds
