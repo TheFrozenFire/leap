@@ -100,7 +100,7 @@ theorem hasRecMode_with_probe_eq {strict : Bool} {en : nbe.Engine} {o : Option U
 
 /-- High-priority `RecOutStrict` instance for `probe_spines_loop`'s flattened `.inr`
 33-tuple: preserves `native = .Recorded ∧ wanted = none ∧ aborted = false` across both the
-intermediate `Sum` bind inside `probe_spines_loop` and its return into `probe_spines` (`85`). -/
+intermediate `Sum` bind inside `probe_spines_loop` and its return into `probe_spines`. -/
 instance (priority := high) : RecOutStrict
     (core.result.Result Bool nbe.Fail × term.Terms × Slice scope_backend.PackedNode ×
      Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment × synthetic.Context ×
