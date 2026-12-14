@@ -340,8 +340,8 @@ theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {g
 /-- The gadget set `inductive::unannotated` uses is canonical: the cached one, or the one `Gadgets::find`
 returns over the checker's rows. -/
 theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
-    (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hrows : EnvRows ck.en.env rows)
+    (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
     (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = Result.ok g) :
     GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
@@ -354,7 +354,7 @@ theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 �
 missing one is found by `Gadgets::find` over the checker's rows. -/
 theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
     (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.unannotated ck ty = Result.ok (e, ck')) :
     ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       GadgetsInv ck.en.t rows (some g) ∧
@@ -362,7 +362,7 @@ theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 �
         ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
-  exact ⟨g, rfl, hsome, gadgets_after hrows hwn hwl hg hsome hnone, hun⟩
+  exact ⟨g, rfl, hsome, gadgets_after hrows hg hsome hnone, hun⟩
 
 #print axioms unannotated_gadgets
 
