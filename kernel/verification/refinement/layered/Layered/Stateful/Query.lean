@@ -2946,6 +2946,15 @@ private theorem engineWorld_natOp_to_opOfSpelling {en : nbe.Engine} (keys : Name
     exact ⟨_, querySpellingTwoStrings den, txt ▸ readOp⟩
   · cases read
 
+/-- Reserved safety at the world read off a pass's terms. -/
+theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev : env.Environment} {kn : nbe.Known}
+    {t : term.Terms} {s : nbe.Store} (st : QueryState rows ev kn t s)
+    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) :
+    ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+      Layered.Nbe.Physical.NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn) := by
+  intro m auth
+  exact auth.2.natReservedOK st.env (knownOK_live hK)
+
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known} {t : term.Terms} {st : nbe.Store}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
