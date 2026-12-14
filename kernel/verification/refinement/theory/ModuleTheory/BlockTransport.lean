@@ -479,7 +479,7 @@ theorem auxDiscovery_placed {ζs ζt : Sigs} {Es : Env ζs} {Et : Env ζt}
     refine ⟨tree.mapHead (ResolvedHead.map φ), ?_, ?_⟩
     · simpa only [List.getElem_map, SubmittedFormer.reloc, SubmittedCtor.reloc, SignatureView.reloc] using
         seeds (List.getElem?_eq_getElem h₁) (List.getElem?_eq_getElem h₃) decoded
-    · simpa only [placeDiscovery, List.getElem_map, DExpr.peelPis_mapHead, peel, Option.map_some]
+    · simp only [placeDiscovery, List.getElem_map, DExpr.peelPis_mapHead, peel, Option.map_some]
   · exact replaceQueue_mapHead tests replaced (List.prefix_refl _) (fun _ hx _ he => .seed hx he)
   · intro a
     have reg := registry a
@@ -620,7 +620,7 @@ theorem submittedCorresp_placed {Ws Wt Ws₁ Wt₁ : TWorld} {φ : Placement →
   have count' : ι.nctors s = ((types.map (SubmittedFormer.reloc ρ))[s.val]'(by
       simp only [List.length_map]; have := s.isLt; omega)).constructors.length := by
     simpa only [List.getElem_map, SubmittedFormer.reloc, List.length_map] using count
-  refine ⟨by simpa only [List.getElem_map, SubmittedFormer.reloc, SignatureView.reloc, fParams, ps'],
+  refine ⟨by simp only [List.getElem_map, SubmittedFormer.reloc, SignatureView.reloc, fParams, ps'],
     by simpa only [List.getElem_map, SubmittedFormer.reloc] using fIndices,
     count', ⟨arityExpr len (A.mapHead m.ρ), arityLevel len u, ?_, ?_⟩, ?_⟩
   · obtain ⟨tree, bindings⟩ := former s.val f fAt
@@ -645,7 +645,7 @@ theorem submittedCorresp_placed {Ws Wt Ws₁ Wt₁ : TWorld} {φ : Placement →
       ps nd .nil (fun _ => none) d.sig.ty (arityExpr nlevels C) (.sort (arityLevel nlevels uC)) at CRead
     have moved := certifiedTypedRead_placed m.env m.seed wf targetWF mapped (.inl rfl)
       (MapsToHeadRen.noRec_liftSelf m.ρ) tree cb nd' (by constructor) CRead
-    refine ⟨by simpa only [List.getElem_map, SubmittedFormer.reloc, SubmittedCtor.reloc, SignatureView.reloc, p, ps'],
+    refine ⟨by simp only [List.getElem_map, SubmittedFormer.reloc, SubmittedCtor.reloc, SignatureView.reloc, p, ps'],
       by simpa only [List.getElem_map, SubmittedFormer.reloc, SubmittedCtor.reloc] using arity,
       C.mapHead extended, uC, ?_, submittedCtorType_placed m.env CType⟩
     simp only [List.getElem_map, SubmittedFormer.reloc, SubmittedCtor.reloc, SignatureView.reloc]

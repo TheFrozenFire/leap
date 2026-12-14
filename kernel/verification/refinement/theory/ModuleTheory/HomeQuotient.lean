@@ -195,7 +195,7 @@ theorem CutWF.quotMatch {h : ModuleCut Nat} (wf : CutWF C h) : QuotCapturesMatch
   induction wf with
   | fresh => intro r hr; cases hr
   | fileBase _ _ _ m _ _ => exact m
-  | thawBase _ heq ih => change QuotCapturesMatch C _; rw [← heq]; exact ih
+  | thawBase _ heq ih => rw [← heq]; exact ih
   | submitted _ _ _ _ _ _ _ m _ _ ih | placedSubmitted _ _ _ _ _ _ _ m _ _ ih
   | replay _ _ _ _ m _ _ ih =>
     intro r hr tag hk
