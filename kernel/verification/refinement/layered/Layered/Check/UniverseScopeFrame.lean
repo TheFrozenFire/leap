@@ -123,7 +123,6 @@ elab "close_restore" : tactic => withMainContext do
     catch _ => saved.restore
   throwError "close_restore: no closing frame"
 
-set_option maxHeartbeats 20000000 in -- reason: Aeneas 48-argument inner scan loop
 /-- The inner scan of a node's children threads the terms through unchanged. -/
 private theorem params_scan_inner_terms :
     ∀ t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s out,
@@ -171,7 +170,6 @@ elab "inner_scan_terms" : tactic => withMainContext do
     evalTactic (← `(tactic| subst $hInner:ident))
     return
 
-set_option maxHeartbeats 20000000 in -- reason: Aeneas 46-argument worklist scan loop
 /-- The worklist scan threads the terms through unchanged. -/
 private theorem params_scan_terms :
     ∀ t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out,
@@ -189,7 +187,6 @@ private theorem params_scan_terms' {t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p
     (h : parse.Input.params_within_fast_loop0_loop0 t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s = Aeneas.Std.Result.ok out) : out.1 = t := by
   exact params_scan_terms t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out h
 
-set_option maxHeartbeats 20000000 in -- reason: Aeneas multi-branch restore scan loop
 private theorem params_restore_frame :
 ∀ i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s out,
       parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s = Result.ok out →
@@ -216,7 +213,6 @@ theorem params_within_fast_scan_terms {i root decl_mask mask_id flat nodes_len s
     out.1.t = i.t :=
   restore_terms (params_restore_frame' run)
 
-set_option maxHeartbeats 20000000 in -- reason: outer parameter-scope loop with recording_deps split
 private theorem params_within_loop_frame (params : Slice U32) (root : U32) :
     ∀ (self : parse.Input) (decl_mask : U128) (iter : core.slice.iter.Iter U32) out,
       parse.Input.params_within_fast_loop0 params self root decl_mask iter = Result.ok out →

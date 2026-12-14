@@ -476,7 +476,6 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   simp only [hn, hs, cleanSource, bind_ok]
   exact endEq
 
-set_option maxHeartbeats 1500000 in
 -- A worker installs its job budget before running check_typed.
 private theorem workerEngine_new_normalize_budget_src {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}

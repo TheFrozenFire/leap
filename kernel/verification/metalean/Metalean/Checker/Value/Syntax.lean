@@ -271,7 +271,6 @@ with
     | .letE t v b => mixHash 14 (mixHash t.cachedHash (mixHash v.cachedHash b.cachedHash))
   deriving Inhabited
 
-set_option maxHeartbeats 800000 in
 -- 18-constructor mutual equality block with ctorIdx-guarded reflexivity sub-proofs
 mutual
 def KExpr.beqRawSpec : (e₁ e₂ : KExpr) → { b : Bool // e₁ = e₂ → b = true }

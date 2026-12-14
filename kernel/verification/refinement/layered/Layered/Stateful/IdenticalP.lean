@@ -278,7 +278,6 @@ private abbrev IdenticalOut := Twin.Body.Kernel.declaration.identical.Input.iden
 private noncomputable abbrev identicalMutual :=
   Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.member
 
-set_option maxHeartbeats 1000000 in
 private theorem identical_mutual_roundP {o : Option InputId} {s : parse.Input}
     {cc : ∀ i, IdenticalIn i → Core pureSignature (IdenticalOut i)}
     (dupRead : DuplicateReadSpec o s.env)

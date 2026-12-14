@@ -357,7 +357,6 @@ theorem quotient_primitive_prerequisites {inp out : parse.Input} {d : env.Decl} 
       exact primitive_prior_row (inp := inp) (msg := toStr "quotient eliminators require the primitive Quot.mk constructor") table (lit_fits "ctor" (by decide)) mkRun yes
   exact ⟨requiredQ, requiredMk⟩
 
-set_option maxHeartbeats 5500000 in
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)

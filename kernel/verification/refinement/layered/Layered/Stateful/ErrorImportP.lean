@@ -502,7 +502,6 @@ private theorem importLevels_frame
     exact ih () (next, imp', root, todo, e, ready, e', ready', n, n', us, nextLevels, s, t, t')
       mid result tail (MBody.evalWith_call_ok run) frame' (allReplies_suffix (cut ▸ legal))
 
-set_option maxHeartbeats 1500000 in
 -- The importer loop unfolds the generated expression dispatch.
 private theorem importExpressionLoop_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}

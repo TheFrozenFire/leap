@@ -70,7 +70,6 @@ private def loopRelSpec (ev : env.Environment) (ctx : synthetic.Context)
     P p.1 p.2.2.2.1 (loopOutPair out).1 (loopOutPair out).2
   | ⟨_ + 3, h⟩, _, _, _, _ => absurd h (by omega)
 
-set_option maxHeartbeats 2500000 in
 -- Unfolding all three mutual members of `native.authorized` / `verify` / `verify_loop` across every branch.
 /-- Mutual induction over `authorized`, `verify`, and `verify_loop` for both `true` and `false`
 verdicts: early refusals keep `(t, vs)` unchanged, dependency authorizations chain via `trans`,

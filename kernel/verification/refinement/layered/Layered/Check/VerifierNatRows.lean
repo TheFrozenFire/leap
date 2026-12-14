@@ -35,7 +35,6 @@ private def SchemaDecl (W : Nbe.World) (n : U32) : Form → Prop
   | .checkValue _ _ e _ => SchemaUse W.node n e → ∃ d, W.decl n = some d
   | _ => True
 
-set_option maxHeartbeats 800000 in
 -- Induction generates a case for each evaluator judgment.
 private theorem schema_decl {W Δ form n} (derivation : Derives W Δ form) :
     SchemaDecl W n form := by
@@ -1390,7 +1389,6 @@ private def natRowsSpec (ev : env.Environment) (ctx : synthetic.Context)
     ResolvedNatRows ev ctx
   | ⟨_ + 3, h⟩, _, _, _, _ => absurd h (by omega)
 
-set_option maxHeartbeats 2500000 in
 -- Unfolding the three mutual verifier members across every refusal and positive branch.
 /-- The selected native schemas read both reserved Nat constructor rows on a positive run. -/
 theorem nativeVerify_nat_rowsP {t out : term.Terms} {ev : env.Environment}

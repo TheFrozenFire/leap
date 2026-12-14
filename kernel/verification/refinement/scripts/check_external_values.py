@@ -59,7 +59,7 @@ def main():
     stamp = build_stamp()
     subprocess.run(["lake", "build", "Kernel.FunsExternal", "LeapRefinement.Models.Host", "LeapRefinement.Host.Refused", "LeapRefinement.Host.Recorded"], cwd=ROOT, check=True)
     for lemma in ("ReserveBounds.lean", "TakeWhileSite.lean", "CapacitySites.lean", "OrderSites.lean", "RecursorCountSite.lean", "HelperRelations.lean", "TypeFields.lean", "BoundaryDelegations.lean"):
-        subprocess.run(["lake", "env", "lean", str(Path(__file__).parent / "external_values" / lemma)],
+        subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(Path(__file__).parent / "external_values" / lemma)],
                        cwd=ROOT, check=True)
     loader, host_cases, references = check_loader_values()
     inventory, sources, manual = coverage.get_inventory(output)
@@ -96,7 +96,7 @@ def main():
     lean = output / "ExternalValues.lean"
     prelude = probe.with_name("prelude.lean").read_text()
     lean.write_text(prelude + "\n" + "".join(lean_comparison(name, equation) + "\n" for name, equation in records))
-    result = subprocess.run(["lake", "env", "lean", str(lean)], cwd=ROOT, text=True,
+    result = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(lean)], cwd=ROOT, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (output / "equations.log").write_text(result.stdout)
     diagnostics = {int(i) for i in re.findall(r"^.*\.lean:(\d+):\d+: error", result.stdout, re.M)}

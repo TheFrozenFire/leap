@@ -10,7 +10,7 @@ Reads:
   - generated/Kernel/Monotonicity.lean
   - generated/Kernel/Generated.stamp
   - models/KernelModel/*.lean
-  - the output of `lake env lean scripts/dump_m1_deps.lean`
+  - the output of `lake env lean -DmaxHeartbeats=20000 scripts/dump_m1_deps.lean`
 
 Writes:
   - inventory/m1-closure.tsv      (per-symbol closure, dispositions, M1 & M1-M3 parents)

@@ -1797,7 +1797,6 @@ private theorem save_subst_key {s s' : scope_backend.Storage} {e v d r : U32}
   wind_using run []
   all_goals scope_key_return run
 
-set_option maxHeartbeats 4000000 in
 -- The scope traversal unfolds every node shape and its recursive returns.
 private theorem scope_shift_key (amount : U32) :
     ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
@@ -1815,7 +1814,6 @@ private theorem scope_shift_key' {s : scope_backend.Storage} {e cutoff amount : 
     scopeKey out.2 = scopeKey s :=
   scope_shift_key amount s e cutoff out h
 
-set_option maxHeartbeats 4000000 in
 -- Block substitution unfolds each node shape and its memo updates.
 private theorem scope_block_key :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
@@ -1827,7 +1825,6 @@ private theorem scope_block_key :
   all_goals steps_with (ih _ _ _ _)
   all_goals scope_key_return h
 
-set_option maxHeartbeats 4000000 in
 -- Single substitution unfolds each node shape and its memo updates.
 private theorem scope_subst_key (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
@@ -1917,7 +1914,6 @@ private theorem save_abstract_key {s s' : scope_backend.Storage} {e target depth
   wind_using h []
   all_goals scope_key_return h
 
-set_option maxHeartbeats 4000000 in
 -- Abstraction unfolds each node shape and its memo updates.
 private theorem scope_close_key (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
@@ -1991,7 +1987,6 @@ theorem terms_apps_loop_page_bases {iter : core.slice.iter.Iter U32} {t : term.T
   obtain ⟨key, u⟩ := apps_loop_page_key iter t f out run
   exact ⟨scope_page_bases_of_key key, u⟩
 
-set_option maxHeartbeats 4000000 in
 -- Range abstraction unfolds each node shape and its recursive returns.
 private theorem abstract_range_scope_key (bounds : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
