@@ -28,35 +28,19 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.checked_local
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.defeq
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.infer
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.infer_sort
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.is_prop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.Checker.reduce
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.check.check_typed
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.declaration.Input.mutual_definition_block_loop
-set_option maxRecDepth 100000 in
 derive_same_mutual_member Kernel.inductive.Nested.replace 0
-set_option maxRecDepth 100000 in
 derive_same_mutual_member Kernel.inductive.Nested.replace 1
-set_option maxRecDepth 100000 in
 derive_same_mutual_finish Kernel.inductive.Nested.replace
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.replace Kernel.inductive.Nested.replace_uncached
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.restore_recursor
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Nested.source_error
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L022_0 Kernel.inductive.Recursors.declarations
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L022_0

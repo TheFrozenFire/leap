@@ -11,29 +11,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.screen_copy_name
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.ModuleViews.release_dependents_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop1
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop2
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.family
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.first_constructor
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.single_inductive
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_6

@@ -18,11 +18,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.decides_bool
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.fuel_recursion
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.parse.artifact.decls.BlockReader.read_block_loop0
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L026_1

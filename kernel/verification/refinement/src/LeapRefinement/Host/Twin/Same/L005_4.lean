@@ -14,29 +14,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.artifact.decls.write_names
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.query.check_levels
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.reorder_jobs_loop1_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.transaction.Input.clear_checking_stores_for_mask
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.check_quotient_bucket
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.display_name
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.minted_prefix
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.quotient_member_among
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.register_artifact_declaration
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.Input.screen_copy_names
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.ModuleViews.canonical_ranks_loop1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_4 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_4

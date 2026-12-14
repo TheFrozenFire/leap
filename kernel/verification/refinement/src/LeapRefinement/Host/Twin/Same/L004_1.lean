@@ -16,29 +16,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.check_block_closed
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.constructor_field_origins
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.dependencies.DependencyWalk.expressions
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.dependencies.DependencyWalk.expressions_resolving
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.has_occ_walk
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.has_recursive_ctor_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32.call_once
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.pi_arity
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.reject_nested_names
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.reserved_recursor_names_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_1 Kernel.inductive.signature_binder_origins_loop
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L004_1

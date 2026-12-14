@@ -25,29 +25,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.dite_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.euclid_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_logic_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_measure_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_recursion_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_step_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_entry_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_step_branch_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_step_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.mod_branch_schemas
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.mod_unfold_schemas
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L024_2

@@ -19,17 +19,10 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.artifact.Input.begin_module_artifact
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.artifact.io.Input.commit_module_artifact
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.artifact.io.Input.import_module_artifact
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.query.Input.infer_under
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.query.Input.is_def_eq_under
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L046_0 Kernel.parse.query.Input.whnf_under
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L046_0
