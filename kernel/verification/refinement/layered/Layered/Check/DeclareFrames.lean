@@ -171,7 +171,6 @@ theorem input_install_views_frame
     inp'.transaction_failed = inp.transaction_failed := by
   sorry
 
-set_option maxHeartbeats 1300000 in
 /-- The successful safe installer validates the row's signature at the input's context, inserts the row and
 queues its job at that context. -/
 theorem input_install_safe_calls
@@ -588,7 +587,6 @@ private theorem validate_all_rules_outer_eq' {n0 : U32}
     InputOuterEq (litOut s) input :=
   validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
 
-set_option maxHeartbeats 1300000 in
 theorem validate_all_outer_eq {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -993,7 +991,6 @@ private theorem install_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl
   cases Result.ok_injective hi
   exact install_rules_loop_outer_eq iter s _ replaced
 
-set_option maxHeartbeats 1300000 in
 theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0} {c c' : nbe.Store}
     (hg : inductive.generate_inner s c is0 cs0 rn = Result.ok (r0, s', c')) :
@@ -1129,7 +1126,6 @@ private theorem nested_check_container_levels_outer_eq {ns : inductive.Nested} {
   unwind hc
   exact hLoop _ s (r0, s') hc
 
-set_option maxHeartbeats 2600000 in
 private theorem nested_restore_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {e : U32} {rm : Slice (U32 × U32)} {r0}
     (hr : inductive.Nested.restore ns s e rm = Result.ok (r0, s')) :
@@ -1383,7 +1379,6 @@ private theorem zero_rank_family_outer_eq {i o n np all aux us ps target target'
   unwind h
   exact loopFrame _ _ _ _ _ h
 
-set_option maxHeartbeats 1300000 in
 private theorem check_zero_rank_outer_eq {i o n result r}
     (h : inductive.Nested.check_zero_rank n i result = Result.ok (r, o)) : GenFrame o i := by
   have containerLoop (result : U32) : ∀ n i g out,
@@ -1417,7 +1412,6 @@ private theorem check_zero_rank_outer_eq {i o n result r}
   unwind h using [container, inner]
   all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
 
-set_option maxHeartbeats 1300000 in
 theorem generate_nested_outer_eq {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {recs : inductive.BlockRecords}
@@ -1603,7 +1597,6 @@ theorem block_header_outer_eq {s s' : parse.Input} {inds : Slice inductive.Ind} 
   unwind hb
   all_goals (cases Result.ok_injective hb; clear_steps; simp_all only [InputOuterEq, and_self])
 
-set_option maxHeartbeats 1300000 in
 /-- Unconditional outer framing of `inductive::check_block`, for generated and supplied recursors. -/
 theorem check_block_outer_eq {s s' : parse.Input} {is0 : alloc.vec.Vec inductive.Ind}
     {cs0 : alloc.vec.Vec inductive.Ctor} {hd : inductive.BlockHeader} {recs : inductive.BlockRecords} {r}
@@ -2210,7 +2203,6 @@ private theorem decl_contains_taken {i : parse.Input} {key : U32} {b : Bool}
 
 private abbrev OccupiedSet := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
 
-set_option maxHeartbeats 1300000 in
 private theorem identical_ctor_occupancy (i : parse.Input) (ib : declaration.InductiveBlock) :
     ∀ (it : core.slice.iter.Iter declaration.Constructor) (used : OccupiedSet) (occupied missing : Bool)
       (out : _root_.Sum (parse.Input × declaration.InductiveBlock × OccupiedSet × Bool × Bool)
@@ -2266,7 +2258,6 @@ private theorem identical_former_check_err (i : parse.Input) (ib : declaration.I
     | exact ih _ _ _ h b bad
     | (cases Result.ok_injective h; cases bad)
 
-set_option maxHeartbeats 1300000 in
 private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.InductiveBlock) :
     ∀ it names used occupied missing answer,
       declaration.identical.Input.identical_block_loop0 it i ib names used occupied missing =
@@ -2420,7 +2411,6 @@ private theorem identical_mutual_check_err (i : parse.Input) (safety : declarati
         | (cases Result.ok_injective h; cases bad)
   exact fun it out h => tail it safety out h
 
-set_option maxHeartbeats 1300000 in
 private theorem identical_mutual_occupancy {input : parse.Input} {defs : Slice declaration.MutualDefinition}
     {safety : declaration.Safety} {ans : Bool}
     (h : declaration.identical.Input.identical_mutual_definitions input defs safety = Result.ok (.Ok ans)) :
@@ -2499,7 +2489,6 @@ theorem mutual_names_list :
     rw [ih _ _ _ h, vec_push_val pushed, tail]
     simp
 
-set_option maxHeartbeats 1300000 in
 private theorem redeclaration_occupancy {i : parse.Input} {d : declaration.Declaration} {ans : Bool}
     {names types : alloc.vec.Vec U32}
     (h : declaration.identical.Input.identical_redeclaration i d = Result.ok (.Ok ans))
@@ -2648,7 +2637,6 @@ private theorem quotient_declare_outer_eq {i o d kind}
     exact InputOuterEq.refl _
   exact insertedFrame.trans (checkedFrame.trans ((named atEq).trans ((named atMk).trans (choiceFrame.trans firstFrame))))
 
-set_option maxHeartbeats 2600000 in
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,
 `transaction`, and `transaction_failed` with ZERO external `hNoMod'` assumption. -/

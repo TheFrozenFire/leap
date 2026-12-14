@@ -1218,7 +1218,6 @@ theorem Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop.backing_body_fram
       exact ⟨trivial, hl1.trans k1, hl2.trans k2, k3,
         fun hb => HintBasesUnpacked.of_isNone (congrArg Option.isNone hf1) (congrArg Option.isNone hf2) (k4 hb)⟩
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k v q rest out legal run held
@@ -1227,7 +1226,6 @@ theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621
   rw [hl, hf]
   exact held
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12 := by
   intro o key self k q rest out legal run held
@@ -1271,7 +1269,6 @@ local macro "replayArenaRewind " excl:term : tactic => `(tactic| (
     exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1
 ))
 
-set_option linter.dupNamespace false in
 theorem Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8.backing_body_frame :
     body_backing_spec Leap.Host.Twin.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Twin.Bodies.L001_8 := by
   intro o key s n q rest out legal run held
@@ -1673,7 +1670,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_boun
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0_loop0
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.intern_binary
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Storage.node` across its hint, inline, and slow push branches.
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.node
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.construct
@@ -1682,7 +1678,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.close
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.single
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.many
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Storage.rewind` across its seven arena truncations and hint cleanup branches.
 derive_body_backing Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.scope_adapter.close
@@ -1693,7 +1688,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.constant
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.app
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.apps_loop
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.apps
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Terms.abstract_range.go` across all expression node constructors.
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.abstract_range.go
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.abstract_range
@@ -1703,7 +1697,6 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.subst
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.subst_many
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels_loop
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels
-set_option maxHeartbeats 2000000 in
 -- Unfolding `Terms.instantiate_levels.go` across all expression node constructors.
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels.go
 derive_body_backing Leap.Host.Twin.Body.Kernel.term.Terms.instantiate_levels

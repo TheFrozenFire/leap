@@ -767,7 +767,6 @@ private theorem query_view_child_bound {L : verified_arena.Arena level_ast.Univ}
   obtain ⟨_, hit⟩ := rawTermDenotes_cell hchild
   exact termCell_some_lt hok.store.packed hit
 
-set_option maxHeartbeats 1500000 in
 private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize) :
     ∀ (ck : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
       parse.query.open_loop0_loop0 ck n locals q e i = .ok out →
@@ -3940,7 +3939,6 @@ private def quoteSpineOutput : (nbe.Engine × U32) ⊕ QuoteBackingResult → nb
   | .inl out => out.1
   | .inr out => out.2
 
-set_option maxHeartbeats 3000000 in
 -- The mutual frame unfolds each readback branch and the spine loop.
 include laws in
 private theorem quote_terms_frame :
@@ -5160,7 +5158,6 @@ section VerifierBacking
 -- Some schema loops capture the parameters of all preceding checks.
 set_option maxRecDepth 8192
 -- Unwinding the largest schema checks traverses many dependent matches.
-set_option maxHeartbeats 3000000
 
 private theorem verifierConstBacking {t : term.Terms} {nm : U32} {levels : Slice U32}
     {out : U32 × term.Terms} (h : term.Terms.constant t nm levels = .ok out) :
@@ -5492,7 +5489,6 @@ private theorem validation_succ_backing {t : term.Terms} {l : U32} {out : U32 ×
     (h : term.Terms.succ t l = .ok out) : TermsBackingKept t out.2 :=
   verifierSuccBacking (out := out.1) h
 
-set_option maxHeartbeats 3000000 in
 -- The expected type branches on every reserved name.
 private theorem validation_expected_type_backing {ck : check.Checker} {nm : Str} {u : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -5530,7 +5526,6 @@ private theorem validate_take_backing {t : term.Terms} {out : term.Terms × term
     (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : TermsBackingKept t out.1 :=
   queryBackingOfEqual (Layered.Session.mem_take_terms (z := out.2) h)
 
-set_option maxHeartbeats 3000000 in
 -- The validator branches on the declaration kind and reserved shape.
 /-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
 theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -5854,7 +5849,6 @@ private def minorOutTerms (out : MinorOut) : term.Terms :=
   match out with
   | .inl (_, ck) | .inr (_, _, ck) => ck.en.t
 
-set_option maxHeartbeats 6000000 in
 private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
       packed extra metas ev ctx packed' extra' metas' ev' ctx' out,

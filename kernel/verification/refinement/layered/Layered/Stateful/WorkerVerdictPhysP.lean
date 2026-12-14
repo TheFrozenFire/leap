@@ -241,7 +241,6 @@ private theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
     cases Result.ok_injective call
     first | rfl | assumption
 
-set_option maxHeartbeats 4000000 in
 -- `try_push_inline` branches on every `expr_ast.Node` constructor; only `.Str` can write `strs`.
 private theorem tryPushInline_strs_of_ne {s : scope_backend.Storage} {node : expr_ast.Node}
     {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}

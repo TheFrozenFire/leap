@@ -153,7 +153,6 @@ theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_backend.
       Result.ok s') : scopeKey s' = scopeKey s :=
   pack_and_push_loop_key _ s s' i rfl h
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
 theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
@@ -163,7 +162,6 @@ theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend
   wind_using h [arena_push_backing, record_free_bound_key]
   all_goals key_close h
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
 theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
@@ -172,7 +170,6 @@ theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {
   wind_using h [arena_push_backing, record_free_bound_key, push_binary_inline_key]
   all_goals key_close h
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
 theorem pack_and_push_key {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
@@ -206,7 +203,6 @@ theorem storage_push_node_slow_unpacked {s : scope_backend.Storage} {node : expr
     HintBasesUnpacked s.hints → HintBasesUnpacked out.2.hints :=
   scope_key_hints_unpacked (push_node_slow_key call)
 
-set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
 theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
@@ -279,7 +275,6 @@ private theorem binary_candidates_key' {s : scope_backend.Storage} {kind : scope
       ph nd hi = Result.ok out) : scopeKey (foundStore s out) = scopeKey s :=
   binary_candidates_key s kind binder tw a b len hash tag ib ph nd hi iter out h
 
-set_option maxHeartbeats 4000000 in
 -- The bound interner unfolds the packed hint and append paths.
 private theorem intern_bound_loop0_key (s : scope_backend.Storage) (i : U32) (hash : U64)
     (tag : U32) :
@@ -290,7 +285,6 @@ private theorem intern_bound_loop0_key (s : scope_backend.Storage) (i : U32) (ha
   wind_using h [arena_push_backing, push_node_slow_key, termHints_insert_key, bound_candidates_key']
   all_goals first | exact ih _ _ h | scope_key_return h
 
-set_option maxHeartbeats 4000000 in
 -- The binary interner unfolds both packed and inline node writes.
 private theorem intern_binary_loop0_key (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :

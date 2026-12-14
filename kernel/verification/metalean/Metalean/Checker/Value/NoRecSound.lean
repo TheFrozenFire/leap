@@ -1622,7 +1622,6 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           exact ⟨t₁', t₂', hdt₁, hdt₂,
             (TypeEqR.ofDefEq hdef₁).trans ((hpi1.trans hpi2).trans (TypeEqR.ofDefEq hdef₂).symm)⟩
 
-set_option maxHeartbeats 800000 in
 -- `noRecInferWhnf_step` discharges all 14 `KExpr` constructors (including primary/auxiliary `.recr` and quotient heads) in one mutual step.
 private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
     {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ fuel : Nat}

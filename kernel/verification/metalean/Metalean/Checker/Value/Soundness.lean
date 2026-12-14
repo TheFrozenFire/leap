@@ -5479,7 +5479,6 @@ private theorem convRecrPreM_pres {P : Store → Prop} {ℓ : Nat}
     · cases h; exact hst
   · cases h; exact hst
 
-set_option maxHeartbeats 800000 in
 -- `conv_step` handles all Val×Val conversion branches (sort, pi, lam, eta, proof-irrel, structure-eta, delta, head congruence) in one mutual step
 private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ihAll : ∀ m ≤ fuel, FuelSound kE ka E ℓ m) :
@@ -7475,7 +7474,6 @@ private theorem instSubst_noProj_lift_hρ {ζ : Sigs} {E : Env ζ} {ℓ k n : Na
     rw [hΔ' Δ] at hΓΔ hu₁ ⊢
     exact hρ p (Nat.le_of_succ_le hnp) (Ctx.snoc .nil A ++ Δ) hΓΔ u U hu₁
 
-set_option maxHeartbeats 800000 in
 -- 17-case well-founded recursion over `KExpr.instSubst`
 private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ₀ m k : Nat}
     {fls : Array FLevel} {rls : Fin ℓ₀ → RawLevel ℓ}
@@ -8476,7 +8474,6 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         · rename_i baseTy nf flExp? hbi
           exact hbaseInfo baseTy nf flExp? (by simpa [Sum.map_inr] using hbi) hchk
 
-set_option maxHeartbeats 800000 in
 -- Large case split over every `KExpr` constructor for the unified `inferM` induction step.
 private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)

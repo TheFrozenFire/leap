@@ -502,7 +502,6 @@ private theorem importLevels_frame
     exact ih () (next, imp', root, todo, e, ready, e', ready', n, n', us, nextLevels, s, t, t')
       mid result tail (MBody.evalWith_call_ok run) frame' (allReplies_suffix (cut ▸ legal))
 
-set_option maxHeartbeats 1500000 in
 -- The importer loop unfolds the generated expression dispatch.
 private theorem importExpressionLoop_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
@@ -888,7 +887,6 @@ theorem error_import_terms_frameP
     cases (Prod.mk.inj (Result.ok_injective done)).2
     exact ⟨frame.1.target, frame.1.targetNames, frame.1.grows, frame.2⟩
 
-set_option linter.unusedVariables false in
 /-- Importing a diagnostic preserves the caller’s physical frame and backing. -/
 theorem error_import_phys_frameP
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {base out : term.Terms}

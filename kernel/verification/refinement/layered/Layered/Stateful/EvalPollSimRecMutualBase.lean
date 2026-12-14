@@ -10,9 +10,6 @@ for all 53 `MBody.ofBody` external callees of `L014_0` on **any** legal cursor `
 
 set_option autoImplicit false
 set_option synthInstance.maxSize 2048
-set_option linter.unusedVariables false
-set_option linter.unusedTactic false
-set_option linter.unreachableTactic false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer

@@ -17,7 +17,6 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-set_option maxHeartbeats 4000000 in
 /-- No row lowers the mutex cell counter. -/
 theorem cellEffect_mutexNext_le {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (heff : CellEffect s l pos t preds) : s.stdMutexes.nextId ≤ t.stdMutexes.nextId := by

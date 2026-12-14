@@ -14,7 +14,6 @@ private abbrev VerifierCall {α : Type} (b : Body pureSignature α)
     (start : Cursor pureSignature) (value : α) (rest : Cursor pureSignature) : Prop :=
   b.eval b.entry start = .ok (value, rest)
 
-set_option maxHeartbeats 1800000 in
 -- A positive schema check rules out each of the generated body's short-circuit refusals.
 /-- On either success arm, the actual wrapping, type check and left-hand check have returned.
 The unequal-arm result additionally records checking the right-hand side and comparing the

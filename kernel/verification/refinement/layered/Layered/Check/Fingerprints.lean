@@ -922,7 +922,6 @@ private theorem fp_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : S
     apply congrArg Result.ok
     exact Slice.ext _ _ vals.symm
 
-set_option maxHeartbeats 900000 in
 -- `expr_loop` unwinds across all 12 node constructors with packed-storage decoding
 theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t.scope) :
     ∀ todo f i root t ev r f',

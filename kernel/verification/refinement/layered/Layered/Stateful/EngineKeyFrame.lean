@@ -13,7 +13,6 @@ open Layered.Check
 
 set_option autoImplicit false
 set_option maxRecDepth 20000
-set_option linter.dupNamespace false
 
 namespace Layered.Stateful
 

@@ -39,7 +39,6 @@ private theorem workerEngine_is_level_zero_soundP
 open Layered.Check Layered.Session
 open Leap.Host.Occurrence (Body)
 
-set_option maxHeartbeats 1500000
 
 abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → Option env.Decl)
     (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (body : Body pureSignature (α × nbe.Engine))
@@ -1817,7 +1816,6 @@ private theorem workerSortLevel_postP {W : Layered.Nbe.World} {o : Option InputI
   · intro f hit
     rwa [hit] at result
 
-set_option maxHeartbeats 4200000 in
 theorem workerTelescope_soundP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {ty : U32}
     {r : core.result.Result U32 nbe.Fail}
@@ -2291,7 +2289,6 @@ private theorem workerValuePending_frameP {W : Layered.Nbe.World} {o : Option In
       · exact worker_replay_mono second.ghost.locals (Evidence.replay tvEv hiA) Δ' hf
       · exact ConversionEvidence.replay (convOk hOk) (LocalOrigin.join_allows_refines vAllows₁ tvAllows).1 Δ' hf
 
-set_option maxHeartbeats 4200000 in
 private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v ty saved : U32}
     {env env' : nbe.EnvId} {same : Bool} {doms : PendingDomains} {ev : Kernel.env.Environment} {ctx : synthetic.Context}
@@ -2669,7 +2666,6 @@ private theorem workerValueInner_frameP {W : Layered.Nbe.World} {o : Option Inpu
             (hevD₂ Δ' hf) (hevD₂ Δ' hf) (fun _ => .convRefl) (fun hd' => by cases hd')
             envBound dBoundOld (hcv Δ' hf)
 
-set_option maxHeartbeats 3200000 in
 theorem workerCheckValue_soundP {W : Layered.Nbe.World} {o : Option InputId}
     {q rest : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {value ty : U32}
     {r : core.result.Result Bool nbe.Fail}
@@ -2841,7 +2837,6 @@ private theorem workerDiagnosticLevels_src {o : Option InputId} {q rest : Cursor
     rw [sourceEq, bind_ok]
     exact ih () _ after out rest (MBody.evalWith_call_ok run) source wf flat legal
 
-set_option maxHeartbeats 4200000 in
 private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 → Option env.Decl} {Δ : Ctx}
     {q rest : Cursor pureSignature} {G : Ghost} {en : nbe.Engine} {envId : U32} {e len : U32}
     {vars : alloc.vec.Vec U32} {mentioned : Usize} {values : alloc.vec.Vec U32}

@@ -63,7 +63,6 @@ local macro "accept_quotient_guard " h:ident r:ident " unless " p:term : tactic 
      exact ($r (Result.ok_injective rejected).symm).elim
    rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at $h:ident))
 
-set_option maxHeartbeats 2500000 in
 -- The equality check inlines its nested row and safety guards.
 /-- A successful primitive check reaches the signature's actual sort checker
 with intact physical stores, including after the optional equality check. -/

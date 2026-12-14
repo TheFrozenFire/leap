@@ -899,7 +899,6 @@ private theorem cache_empty' (t : term.Terms) (ps us : List U32) (vals : List Lv
   rw [h] at hl
   simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
-set_option maxHeartbeats 6000000 in
 -- Nine node cases of `instantiate_levels.go` carry `InstPrivGrow`, `StoreOK`, `CacheInst`, and `RawLvlMap`.
 /-- `term.Terms.instantiate_levels.go` without `LevelMapBaseOK`. -/
 theorem term_instantiate_levels_go_frameP {ps us : Slice U32} {vals : List Lvl}

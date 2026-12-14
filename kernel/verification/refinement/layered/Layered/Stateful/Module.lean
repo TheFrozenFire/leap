@@ -4656,8 +4656,6 @@ def EqRoutePreserved (s s' : parse.Input) (rows : U32 → Option env.Decl) : Pro
 
 section EnterViewProofSection
 set_option maxRecDepth 8000
-set_option linter.style.setOption false
-set_option linter.unusedSimpArgs false
 namespace EnterViewProof
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
@@ -27756,7 +27754,6 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
           parse.artifact.arena.Encoder.term_key enc h' view = .ok key)
 
 section EncoderDeclarationExactProof
-set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 namespace EncoderDeclarationExactProof
 open Layered.Check.ModuleCodec Leap.Refinement.Fixpoint
@@ -28348,7 +28345,6 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
   exact EncoderDeclarationExactProof.encoder_declaration_exact_aux henc hcall
 
 section EncoderNameLevelProof
-set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 namespace EncoderNameLevelProof
 open Leap.EndStatement.ModuleWire
@@ -31207,7 +31203,6 @@ theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env
   exact unrelocatedFixed hp.keys.keys hden fixed hcall
 
 section EncoderTermSelfOnlySection
-set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 namespace EncoderTermSelfOnlyProof
 

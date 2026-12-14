@@ -3889,7 +3889,6 @@ private theorem dexprOpenAt_closedAt_cv {P : List OpenBinderT} {d : DExpr Sessio
     | proj _ _ _ ih => intro k h; exact ih k h
   exact hgo (dexprToOpen d) 0 (by simpa using hcl)
 
-set_option maxHeartbeats 800000 in
 -- Large proof context for specialized container ordinary-field walk setup.
 /-- §2.1 container ordinary walk setup: for an ordinary field `f` of container constructor `(a, c)`
 at written position `g := wr bev a c f`, produces the specialized start term `s_0`, its canonical
@@ -5075,7 +5074,7 @@ theorem ordCut_eq_evPos_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     ordCut bev a c f.val (Nat.le_of_lt f.isLt) = (evPos bev a c f).val := by
   unfold ordCut; rw [dite_eq_left f.isLt]; rfl
 
-set_option maxHeartbeats 800000 in -- reason: combines canonical-walk reading and telescope comparison in both Subcase A and Subcase B
+-- reason: combines canonical-walk reading and telescope comparison in both Subcase A and Subcase B
 /-- Core §2.2 step: for a non-child ordinary field `f` (`auxIsChild ... f = false`), given that
 `ordToDefAuxRen f.val` is well-typed into `defAuxOrdCtx f.val`, the `defAuxEnv`-type `ty_defAux`
 converts to `(e₀.rename (ordToDefAuxRen f.val)).map (baseToDefAux ...).sigs`. -/
@@ -7310,7 +7309,7 @@ private theorem avoidsPriv_apps_iff_cv {priv : Nat → Name} :
     · rintro ⟨hf, hall⟩
       exact ⟨⟨hf, hall x (List.mem_cons_self ..)⟩, fun y hy => hall y (List.mem_cons_of_mem _ hy)⟩
 
-set_option maxHeartbeats 800000 in -- reason: builds positive child field witness by combining collapse, canonical-walk comparison, and extTerm β-reduction
+-- reason: builds positive child field witness by combining collapse, canonical-walk comparison, and extTerm β-reduction
 /-- Positive child ordinary field witness (`ctor-valid.md` §2.3). -/
 theorem aux_ordChild {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
@@ -13146,7 +13145,7 @@ private theorem aux_recField_bDoms_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn
     intro _ _ hn _ _ h; subst hn; exact h
   exact hgo_c (show (ev.recExit r_ev).arity = n_s0 by change ev.recArity r_ev = n_s0; omega) Δ_b_raw (m.cast hlen_s0_b.symm) hr_bs
 
-set_option maxHeartbeats 1600000 in -- reason: combines SpecOrigin/PartialRepl walk comparison with defAuxEnv telescope and index reflection
+-- reason: combines SpecOrigin/PartialRepl walk comparison with defAuxEnv telescope and index reflection
 /-- Native recursive-field reflection to the written collapsed exit (`ctor-valid.md` §3.2 step 4,
 `zero-graph.md` §6): converts container `rfd`'s telescope and indices directly to the renamed
 collapsed exit at `wrRec bev a c r_f`. -/

@@ -2,7 +2,6 @@ import Layered.Stateful.Module
 
 section ModuleEncodeSection
 set_option autoImplicit false
-set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 
 namespace Layered.Stateful

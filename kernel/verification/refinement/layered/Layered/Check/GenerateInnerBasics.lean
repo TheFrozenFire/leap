@@ -557,7 +557,6 @@ private theorem computationInferPost {ck ck' : check.Checker} {e w : U32}
           (use Δ (evalOrigin_allows_of_env allows)) quote
         exact ⟨G2, post.trans after⟩
 
-set_option maxHeartbeats 400000 in
 private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Rule}
     {ck ck' : check.Checker} {levels : List Lvl}
     (run : inductive.RecursorApp.check_rule app ck rule = Result.ok (.Ok (), ck'))

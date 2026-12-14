@@ -328,7 +328,6 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
       cvis, primitive, fun ne => member (by simp [ne]), validate, call⟩
 
 
-set_option maxHeartbeats 1500000 in
 -- The primitive checker inlines the guards for the family, constructor and equality rows.
 theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk eq : U32}

@@ -3,10 +3,7 @@ public import Kernel.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
-set_option maxHeartbeats 200000
 set_option maxRecDepth 2048
-set_option linter.unusedVariables false
-set_option linter.dupNamespace false
 
 namespace Shared0F.Insts
 
