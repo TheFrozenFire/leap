@@ -134,84 +134,6 @@ private theorem push_binary_inline_hints_eq {s : scope_backend.Storage} {kind : 
     | exact ⟨by assumption, fun h => by cases h⟩
     | exact ⟨rfl, fun h => by cases h⟩
 
-private theorem push_binary_inline_hints_eq' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {a b : U32} {out : Option (Option U32) × scope_backend.Storage}
-    (call : s.push_binary_inline kind binder a b = Result.ok out) :
-    out.2.hints = s.hints :=
-  (push_binary_inline_hints_eq call).1
-
--- Unwinding all inline push paths.
-private theorem try_push_inline_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}
-    (h : s.try_push_inline node leaf = Result.ok r) : r.2.hints = s.hints := by
-  obtain ⟨val, s'⟩ := r
-  dsimp only
-  unfold scope_backend.Storage.try_push_inline at h
-  wind_using h [record_free_bound_hints_eq, push_binary_inline_hints_eq']
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
-private theorem pack_and_push_loop_hints_eq {mt : scope_backend.Meta} {index : U32}
-    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i1 : U16} :
-    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
-      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-        Result.ok s' → s'.hints = s.hints
-  | 0, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hn, ↓reduceIte] at h
-    cases Result.ok_injective h; rfl
-  | k + 1, s, s', i, hk, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨x, _, h⟩ := bind_eq_ok h
-    obtain ⟨a1, _, h⟩ := bind_eq_ok h
-    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
-      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
-      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
-    exact pack_and_push_loop_hints_eq k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
-
-private theorem pack_and_push_loop_hints_eq' {s s' : scope_backend.Storage} {mt : scope_backend.Meta}
-    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
-    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
-    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
-    {sl : Slice U32} {i : Usize} {i1 : U16}
-    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
-      Result.ok s') : s'.hints = s.hints :=
-  pack_and_push_loop_hints_eq _ s s' i rfl h
-
--- Unwinding slow node packing paths.
-private theorem pack_and_push_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
-    (h : s.pack_and_push node mt = Result.ok r) : r.2.hints = s.hints := by
-  obtain ⟨val, s'⟩ := r
-  dsimp only
-  unfold scope_backend.Storage.pack_and_push at h
-  wind_using h [record_free_bound_hints_eq, pack_and_push_loop_hints_eq']
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
-private theorem push_node_slow_hints_eq {s : scope_backend.Storage} {node : expr_ast.Node}
-    {leaf : Bool} {r : Option U32 × scope_backend.Storage}
-    (h : s.push_node_slow node leaf = Result.ok r) : r.2.hints = s.hints := by
-  unfold scope_backend.Storage.push_node_slow at h
-  wind_using h [pack_and_push_hints_eq]
-  all_goals first | exact pack_and_push_hints_eq h | (cases Result.ok_injective h; rfl)
-
-private theorem free_variable_hints_eq {s s' : scope_backend.Storage} {var : U32}
-    {o : Option U32} (h : s.free_variable var = Result.ok (o, s')) : s'.hints = s.hints := by
-  unfold scope_backend.Storage.free_variable at h
-  wind_using h [record_free_bound_hints_eq]
-  all_goals
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    first | rfl | assumption
-
 private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
     {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
     Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by
@@ -398,7 +320,7 @@ private theorem storage_node_flat_src_aux
   cases node
   case Free _ =>
     have hf := scope_backend.Storage.free_variable_src wf.packed legal run
-    exact ⟨hf, (free_variable_hints_eq hf).symm ▸ bases⟩
+    exact ⟨hf, (Layered.Terms.free_variable_hints hf).1.symm ▸ bases⟩
   all_goals dsimp only [↓reduceIte, ↓reduceDIte] at run ⊢
   all_goals prepareNodeLookupFlat
   all_goals
@@ -422,7 +344,7 @@ private theorem storage_node_flat_src_aux
       rw [slowSource, bind_ok]
       obtain ⟨_, prePhase⟩ := body_prefix _ _ pushSlow
       replace legal := allReplies_suffix (prePhase ▸ legal)
-      have slowHints : HintBasesFlatOK sc.hints := (push_node_slow_hints_eq slowSource).symm ▸ bases
+      have slowHints : HintBasesFlatOK sc.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
       cases result
       all_goals
         simp only [Aeneas.Std.uncurry_apply_pair] at push ⊢
@@ -435,7 +357,7 @@ private theorem storage_node_flat_src_aux
       · nodeInsertFlat slowHints
     | some res =>
       dsimp only at push ⊢
-      have inlineHints : HintBasesFlatOK sc.hints := (try_push_inline_hints_eq inlineSource).symm ▸ bases
+      have inlineHints : HintBasesFlatOK sc.hints := (Layered.Terms.try_push_inline_hints inlineSource).1.symm ▸ bases
       cases res
       all_goals
         obtain ⟨resultEq, rfl⟩ := body_lift_ok push
@@ -791,7 +713,7 @@ private theorem intern_bound_loop_flat_src {s : scope_backend.Storage} {next : O
               simp only [Aeneas.Std.uncurry_apply_pair]
               obtain ⟨_, pre⟩ := body_prefix _ _ slow
               replace legal := allReplies_suffix (pre ▸ legal)
-              have slowHints : HintBasesFlatOK storage.hints := (push_node_slow_hints_eq source).symm ▸ bases
+              have slowHints : HintBasesFlatOK storage.hints := (Layered.Terms.push_node_slow_hints source).1.symm ▸ bases
               cases idx with
               | none =>
                 have finish := (MBody.evalWith_lift_ok run).1
@@ -999,7 +921,7 @@ private theorem intern_binary_loop_flat_src {s : scope_backend.Storage} {kind : 
             have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
             obtain ⟨_, pre⟩ := body_prefix _ _ slow
             replace legal := allReplies_suffix (pre ▸ legal)
-            have slowHints : HintBasesFlatOK storage.hints := (push_node_slow_hints_eq slowSource).symm ▸ bases
+            have slowHints : HintBasesFlatOK storage.hints := (Layered.Terms.push_node_slow_hints slowSource).1.symm ▸ bases
             cases found
             all_goals
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
