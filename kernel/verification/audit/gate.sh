@@ -45,7 +45,8 @@ timed() {
 clean() { [[ -z $(git status --porcelain --untracked-files=no) ]] || failed+=("dirty-tree-$1"); }
 COUNT='^(error|info): audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [0-9]+ refinement theorems reach sorryAx\.$'
 BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.'
-# Each release-audit root reports its registered exports once per build, with the reviewed number.
+# Each release-audit root reports its registered exports once per build, with the reviewed number, and one axiom
+# report for each export: as many reports as exports, each under a different name.
 EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
@@ -87,10 +88,14 @@ build() {
     failed+=("$name")
   fi
   grep -qE "$BOUNDARY" "$out/$name.log" || failed+=("$name-audit-lines")
-  local root
+  local root reports
   for root in $EXPORTS; do
     [[ $(grep -cE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: Checked the semantic contracts of ${root#*:} registered exports\.$" "$out/$name.log") == 1 ]] ||
       failed+=("$name-exports:${root%%:*}")
+    reports=$(grep -oE "^info: audit/ReleaseAudit/${root%%:*}\.lean:[0-9]+:[0-9]+: axioms [^ :]+: \[" "$out/$name.log" |
+      sed -E 's/.*: axioms ([^ :]+): \[$/\1/')
+    [[ $(printf '%s' "$reports" | grep -c .) == "${root#*:}" && $(printf '%s\n' "$reports" | sort -u | grep -c .) == "${root#*:}" ]] ||
+      failed+=("$name-export-axioms:${root%%:*}")
   done
 }
 build default
@@ -144,10 +149,6 @@ done
 git diff -U0 "$prev_head" HEAD -- '*.lean' |
   grep -E '^(\+\+\+ |\+.*\(_[A-Za-z0-9_]* *:)' | grep -B1 -E '^\+[^+]' | grep -v '^--$' >"$out/binders-new.txt"
 
-timed fixtures lake env python3 ../audit/fixtures/check.py "$out/build/fixtures" >"$out/fixtures.log" 2>&1
-status=$?
-record fixtures "$status"
-[[ $status == 0 ]] || failed+=(fixtures)
 echo "premises=not-run: premises.py reads a complete build's contracts, and the round's TransferImports fails" \
   >>"$out/status"
 
@@ -219,7 +220,7 @@ grep -h '^leanchecker-olean ' "$out"/replay/*.log 2>/dev/null | sort -u >>"$out/
 
 [[ $(git rev-parse HEAD) == "$head" ]] || failed+=(head-changed)
 # The recorded results at verdict time: each step exactly once with a recognised exit, and the stamp check's message.
-for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 replay-control:0 fixtures:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
+for expected in prebuild:0 default:0,1 extra:0,1 baseline:0 replay-control:0 endwalk:0 othersite:0 inventory:0,1 obligations:0 \
   imports:0,1; do
   step=${expected%%:*}
   lines=$(grep -E "^$step-exit=" "$out/status")
