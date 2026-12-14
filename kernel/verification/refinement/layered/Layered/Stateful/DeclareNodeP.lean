@@ -480,18 +480,6 @@ private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storag
   rw [copied, bind_ok]
   exact intern_bound_loop_src wf bases legal run
 
-private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by
-  rw [source, bind_ok]
-
-private theorem bind_nested3_ok {A B C D : Type} {step : Result A} {a : A}
-    {first : A → Result B} {second : B → Result C} {third : C → Result D}
-    (source : step = Result.ok a) :
-    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
-      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
-  rw [source, bind_ok]
-
 private theorem record_free_bound_hints {s out : scope_backend.Storage} {index free : U32}
     (call : s.record_free_bound index free = Result.ok out) : out.hints = s.hints := by
   unfold scope_backend.Storage.record_free_bound at call
@@ -581,7 +569,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
     obtain ⟨_, pre⟩ := body_prefix _ _ read
     replace legal := allReplies_suffix (pre ▸ legal)
     obtain ⟨matched, cmp, work⟩ := bind_lift_ok work
-    refine (bind_nested_ok cmp).trans ?_
+    refine (bind_bind_ok_of cmp).trans ?_
     cases matched with
     | inr _ =>
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -603,7 +591,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
   | none =>
     dsimp only at work ⊢
     obtain ⟨cache, afterLookup, lookup, afterCache⟩ := MBody.evalWith_bind_ok work
-    refine (bind_nested_ok (a := cache) ?_).trans ?_
+    refine (bind_bind_ok_of (a := cache) ?_).trans ?_
     · by_cases useBase : inc = true
       · rw [ite_eq_left useBase]
         replace lookup := (evalWith_dite_pos useBase).symm.trans lookup
@@ -686,13 +674,13 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
                 | cases h; exact Layered.Check.HintUnpacked.storage_push_node_slow_unpacked slowSource bases
                 | cases h
         obtain ⟨sourceChoice, goodHints, legal⟩ := advance
-        refine (bind_nested_ok sourceChoice).trans ?_
+        refine (bind_bind_ok_of sourceChoice).trans ?_
         obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
         cases stage with
         | inr out =>
           dsimp only at commit ⊢
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          refine (bind_nested_ok commitEq).trans ?_
+          refine (bind_bind_ok_of commitEq).trans ?_
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -707,9 +695,9 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
           have sourceIns := scope_backend.TermHints.insert_src
             (fun _ flat => by rw [valid.1] at flat; cases flat)
             (fun _ flat => by rw [valid.2] at flat; cases flat) legal ins
-          refine (bind_nested3_ok sourceIns).trans ?_
+          refine (bind_bind_bind_ok_of sourceIns).trans ?_
           obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-          refine (bind_nested_ok commitEq).trans ?_
+          refine (bind_bind_ok_of commitEq).trans ?_
           cases Result.ok_injective commitEq
           dsimp only at work ⊢
           obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work

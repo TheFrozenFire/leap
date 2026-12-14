@@ -20,10 +20,9 @@ derive_transfer_source Leap.Host.Transfer.declaration.identical.Fingerprints.nam
   from Leap.Host.Twin.Body.Kernel.declaration.identical.Fingerprints.name
   with "1.3.0"
 
-set_option maxHeartbeats 600000 in
 -- The iterator transport preserves the projected capture at each step.
 derive_transfer_source Leap.Host.Transfer.StdModel.any.i1532174455_src
-  from Leap.Host.Twin.Body.StdModel.any.i1532174455.LeapRefinement.Host.Twin.Bodies.L004_1
+  from Leap.Host.Twin.Body.StdModel.any.i1321165747.LeapRefinement.Host.Twin.Bodies.L004_1
   with "1.0.1.0.0"
 
 set_option maxHeartbeats 600000 in

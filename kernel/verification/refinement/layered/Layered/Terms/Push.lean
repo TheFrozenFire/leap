@@ -793,6 +793,55 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
   · cases Result.ok_injective h
     exact binPlan_spec hwf hk hst
 
+private theorem binWide_some {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {combined : U64} {out : scope_backend.Storage}
+    (h : binWide sc kind binder a b pa pb combined = ok (.inr (none, out))) : False := by
+  unfold binWide at h
+  unwind h
+  all_goals cases Result.ok_injective h
+
+private theorem binMask_some {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {out : scope_backend.Storage}
+    (h : binMask sc kind binder a b pa pb = ok (.inr (none, out))) : False := by
+  unfold binMask at h
+  unwind h
+  all_goals first | exact binWide_some h | cases Result.ok_injective h
+
+private theorem binPlan_none {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {u : U32} {out : scope_backend.Storage}
+    (h : binPlan sc kind binder a b pa pb u = ok (.inr (none, out))) : out = sc := by
+  unfold binPlan at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals first | rfl | exact (binMask_some ‹_›).elim
+
+private theorem binCommit_none {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {t : scope_backend.PackedNode × scope_backend.PackedNode × U32} {out : scope_backend.Storage}
+    (h : binCommit sc kind binder a b t = ok (none, out)) : False := by
+  obtain ⟨pa, pb, u⟩ := t
+  unfold binCommit at h
+  unwind h
+  all_goals cases Result.ok_injective h
+
+/-- A binary inline push that returns no handle at all leaves the store unchanged. -/
+theorem push_binary_inline_none {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {out : scope_backend.Storage}
+    (h : scope_backend.Storage.push_binary_inline s kind binder a b = ok (none, out)) : out = s := by
+  rw [push_binary_inline_split] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨plan, planEq, h⟩ := bind_eq_ok h
+  rcases plan with t | p
+  · exact (binCommit_none h).elim
+  · cases Result.ok_injective h
+    exact binPlan_none planEq
+
+
 theorem let_dec {S : scope_backend.Storage} {t v body b u : U32} {flags : U8} {rng : U16}
     {h2 : ([v, body] : List U32).length = (2#usize : Usize).val}
     (hx : arenaCell S.extra b.val = some (Array.make 2#usize [v, body] h2)) :
