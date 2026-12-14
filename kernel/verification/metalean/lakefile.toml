@@ -4,6 +4,7 @@ defaultTargets = ["Metalean"]
 
 [leanOptions]
 autoImplicit = false
+maxHeartbeats = 20000
 weak.linter.mathlibStandardSet = true
 weak.linter.style.header = false      # temporary
 weak.linter.flexible = false          # temporary

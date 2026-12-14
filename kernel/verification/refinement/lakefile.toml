@@ -5,6 +5,7 @@ packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
 autoImplicit = false
+maxHeartbeats = 20000
 weak.linter.mathlibStandardSet = true
 weak.linter.style.header = false
 weak.linter.flexible = false
