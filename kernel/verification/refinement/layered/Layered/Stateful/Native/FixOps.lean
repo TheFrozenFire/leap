@@ -7187,7 +7187,7 @@ theorem fix_functional_closed_readP {v : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨rows, st⟩ := hst.vs
   have hsrc := Layered.Check.native_fix_functional_srcP st.store.terms.store st.envOK legal hcall
   obtain ⟨d, val, hints, body, head, args, sl, hrow, hkind, harm, hspine, hsliced, hfour, hlast⟩ :=
-    Layered.Check.fix_functional_row st.envOK.table st.store.terms.store hsrc
+    Layered.Check.fix_functional_row st.envOK.table hsrc
   rcases harm with ⟨-, -, hbv⟩ | ⟨habs, _⟩; swap; cases habs
   subst body
   obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
@@ -7327,7 +7327,7 @@ theorem fix_functional_wrapped_readP {v : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨rows, st⟩ := hst.vs
   have hsrc := Layered.Check.native_fix_functional_srcP st.store.terms.store st.envOK legal1 hcall
   obtain ⟨d, val, hints, body, head, args, sl, hrow, hkind, harm, hspine, hsliced, hfour, hlast⟩ :=
-    Layered.Check.fix_functional_row st.envOK.table st.store.terms.store hsrc
+    Layered.Check.fix_functional_row st.envOK.table hsrc
   rcases harm with ⟨habs, _⟩ | ⟨-, dom', hdomEq, hlamCell⟩
   · cases habs
   cases Option.some.inj hdomEq
@@ -7383,7 +7383,7 @@ theorem bitwise_function_closed_readP {v : native.Verifier} {G : Ghost} {Δ : La
   obtain ⟨rows, st⟩ := hst.vs
   have hsrc := Layered.Check.native_bitwise_function_srcP st.store.terms.store st.envOK legal hcall
   obtain ⟨d, val, hints, head, empty, hrow, hkind, happ, _⟩ :=
-    Layered.Check.bitwise_function_row st.envOK.table st.store.terms.store hsrc
+    Layered.Check.bitwise_function_row st.envOK.table hsrc
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl op = some (Layered.Check.declInfo d) := by
     rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl op = _
@@ -8187,7 +8187,7 @@ theorem verifier_gcd_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
     obtain ⟨rows1, st1⟩ := hst1.vs
     have hsrc := Layered.Check.native_fix_functional_srcP st1.store.terms.store st1.envOK l1 hff'
     obtain ⟨_, _, _, _, _, _, _, _, _, harm, _, _, _, _⟩ :=
-      Layered.Check.fix_functional_row st1.envOK.table st1.store.terms.store hsrc
+      Layered.Check.fix_functional_row st1.envOK.table hsrc
     rcases harm with ⟨-, h, -⟩ | ⟨h, _⟩
     · exact h
     · cases h
