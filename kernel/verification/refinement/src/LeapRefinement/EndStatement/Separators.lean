@@ -273,9 +273,8 @@ where `x` is present in `ev2.post` and `ev3.post` and absent in `ev0.post`, `ev1
 3. Negative 2: a forged `savedFrame` at `idx = 2` listing `x` at the empty mark refutes `PhysicalAt p`.
 4. Negative 3: a forged `currentState` at `idx = 2` omitting `x` refutes `PhysicalAt p`. -/
 theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
-    (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
+    (inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     (xKey : U32) (dX : Kernel.env.Decl) (subX : SubmittedRecord)
-    (_hpost0 : ev0.post.inputs 0 = some inp0)
     (hpost1 : ev1.post.inputs 0 = some inp1)
     (hpost2 : ev2.post.inputs 0 = some inp2)
     (hpost3 : ev3.post.inputs 0 = some inp3)
@@ -357,10 +356,8 @@ theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
 /-- Negative separator (M2·B3 — dropped-row fresh `declare` followed by input drop):
 even when input `0` is dropped at event 2 (so `(endState p).inputs 0 = none`), `PhysicalAt p`
 on `freshReceipt 1` checks event 1's post-state and refutes an empty `installedDelta = []`! -/
-theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent) (inp1 : Kernel.parse.Input)
-    (aKey : U32) (arenas : CapturedArenas)
-    (_hpost1 : ev1.post.inputs 0 = some inp1)
-    (_hdrop2 : ev2.post.inputs 0 = none) :
+theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent)
+    (aKey : U32) (arenas : CapturedArenas) :
     let p : RustPrefix := [ev0, ev1, ev2]
     let sub : SubmittedRecord := {
       epoch := 0
@@ -895,8 +892,6 @@ private theorem strToUTF8?_mkStr_T : strToUTF8? (mkStr "T" (by decide)) = some "
 private theorem strToUTF8?_mkStr_List : strToUTF8? (mkStr "List" (by decide)) = some "List" := by
   rw [strToUTF8?_mkStr_eq]; decide
 private theorem strToUTF8?_mkStr_Tree : strToUTF8? (mkStr "Tree" (by decide)) = some "Tree" := by
-  rw [strToUTF8?_mkStr_eq]; decide
-private theorem strToUTF8?_mkStr_node : strToUTF8? (mkStr "node" (by decide)) = some "node" := by
   rw [strToUTF8?_mkStr_eq]; decide
 private theorem strToUTF8?_mkStr_x : strToUTF8? (mkStr "x" (by decide)) = some "x" := by
   rw [strToUTF8?_mkStr_eq]; decide
@@ -2064,7 +2059,11 @@ theorem _root_.Leap.SessionTheory.ContainerHit.isApp {reg : List (AuxEntryAt Hd 
   obtain ⟨hs, -, -, -, d, hd, -⟩ := h
   cases e with
   | app f a => exact ⟨f, a, rfl⟩
-  | _ => simp [DExpr.spine] at hs <;> (obtain ⟨-, -, rfl⟩ := hs; simp at hd)
+  | const =>
+    simp [DExpr.spine] at hs
+    obtain ⟨-, -, rfl⟩ := hs
+    simp at hd
+  | _ => simp [DExpr.spine] at hs
 
 /-- A hit determines its head, levels, arguments and container. -/
 theorem _root_.Leap.SessionTheory.ContainerHit.functional {reg reg' : List (AuxEntryAt Hd Pl)} {e : DExpr Hd} {hd hd' : Hd}
@@ -2446,54 +2445,56 @@ def idxTreeSig : IndSig := {
   auxCtors := fun a => Fin.elim0 a
 }
 
-/-- Pre-conversion index-alias separator on `OrientedRuleRhs`:
-wrapping a middle index argument `k_q(x)` in a definitionally equal `let`-alias
-(`Let (Sort 0) (Sort 0) (Sort 0)` vs `Sort 0`) refutes `OrientedRuleRhs` because
-`OrientedRuleRhs` enforces `ExprTreeEq` (pre-conversion structural equality) on `(ihSpecs q).2`,
-while the canonical raw `Sort 0` index passes `OrientedRuleRhs`. -/
-theorem sep_B5_letIndexAliasRefuted
+local macro "idxAliasArenaData" : term => `({
+  mkSimpleArenas cKeys with
+  nodes := fun
+    | 0  => some (.«Sort» 0#u32)           -- Prop (expected middle index)
+    | 1  => some (.«Sort» 1#u32)           -- Type
+    | 2  => some (.Bound 2#u32)            -- M (nBinders = 3: M, m, f0)
+    | 3  => some (.Bound 1#u32)            -- m
+    | 4  => some (.Bound 0#u32)            -- f0
+    | 5  => some (.Const 3#u32 none)       -- rec
+    | 6  => some (.App 5#u32 2#u32)        -- rec M
+    | 7  => some (.App 6#u32 3#u32)        -- rec M m
+    | 8  => some (.App 7#u32 0#u32)        -- rec M m Prop  (good index)
+    | 9  => some (.App 8#u32 4#u32)        -- rec M m Prop f0
+    | 10 => some (.App 3#u32 4#u32)        -- m f0
+    | 11 => some (.App 10#u32 9#u32)       -- m f0 (rec M m Prop f0)
+    | 12 => some (.Lam 1#u32 11#u32)       -- λ f0 => ...
+    | 13 => some (.Lam 1#u32 12#u32)       -- λ m f0 => ...
+    | 14 => some (.Lam 1#u32 13#u32)       -- λ M m f0 => ... (GOOD RHS)
+    | 15 => some (.Let 1#u32 0#u32 0#u32)  -- let _ : Type := Prop in Prop (let-wrapped alias!)
+    | 16 => some (.App 7#u32 15#u32)       -- rec M m (let _ := Prop in Prop)
+    | 17 => some (.App 16#u32 4#u32)       -- rec M m (let ...) f0
+    | 18 => some (.App 10#u32 17#u32)      -- m f0 (rec M m (let ...) f0)
+    | 19 => some (.Lam 1#u32 18#u32)       -- λ f0 => ...
+    | 20 => some (.Lam 1#u32 19#u32)       -- λ m f0 => ...
+    | 21 => some (.Lam 1#u32 20#u32)       -- λ M m f0 => ... (BAD let-alias RHS)
+    | _  => none
+})
+
+private def idxAliasArenas : CapturedArenas := idxAliasArenaData
+
+private theorem index_alias_ih_core
     {ζ₀ : Sigs} {E₀ : Env ζ₀}
-    (I : Inductive ζ₀ idxTreeSig)
+    {I : Inductive ζ₀ idxTreeSig}
     (decor : IndBlockDecor (E₀.snoc (.«inductive» I)) .here)
     (hPermId : decor.ctorPerm (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = Perm.id 1) :
-    let aIdx : CapturedArenas := {
-      mkSimpleArenas cKeys with
-      nodes := fun
-        | 0  => some (.«Sort» 0#u32)           -- Prop (expected middle index)
-        | 1  => some (.«Sort» 1#u32)           -- Type
-        | 2  => some (.Bound 2#u32)            -- M (nBinders = 3: M, m, f0)
-        | 3  => some (.Bound 1#u32)            -- m
-        | 4  => some (.Bound 0#u32)            -- f0
-        | 5  => some (.Const 3#u32 none)       -- rec
-        | 6  => some (.App 5#u32 2#u32)        -- rec M
-        | 7  => some (.App 6#u32 3#u32)        -- rec M m
-        | 8  => some (.App 7#u32 0#u32)        -- rec M m Prop  (good index)
-        | 9  => some (.App 8#u32 4#u32)        -- rec M m Prop f0
-        | 10 => some (.App 3#u32 4#u32)        -- m f0
-        | 11 => some (.App 10#u32 9#u32)       -- m f0 (rec M m Prop f0)
-        | 12 => some (.Lam 1#u32 11#u32)       -- λ f0 => ...
-        | 13 => some (.Lam 1#u32 12#u32)       -- λ m f0 => ...
-        | 14 => some (.Lam 1#u32 13#u32)       -- λ M m f0 => ... (GOOD RHS)
-        | 15 => some (.Let 1#u32 0#u32 0#u32)  -- let _ : Type := Prop in Prop (let-wrapped alias!)
-        | 16 => some (.App 7#u32 15#u32)       -- rec M m (let _ := Prop in Prop)
-        | 17 => some (.App 16#u32 4#u32)       -- rec M m (let ...) f0
-        | 18 => some (.App 10#u32 17#u32)      -- m f0 (rec M m (let ...) f0)
-        | 19 => some (.Lam 1#u32 18#u32)       -- λ f0 => ...
-        | 20 => some (.Lam 1#u32 19#u32)       -- λ m f0 => ...
-        | 21 => some (.Lam 1#u32 20#u32)       -- λ M m f0 => ... (BAD let-alias RHS)
-        | _  => none
-    }
-    OrientedRuleRhs decor aIdx (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩) ⟨0, by decide⟩
-      (fun _ => ([], [0#u32])) 14#u32 ∧
-    ¬ OrientedRuleRhs decor aIdx (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩) ⟨0, by decide⟩
-      (fun _ => ([], [0#u32])) 21#u32 := by
-  intro aIdx
+    publicIhCoreIdx decor (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ ⟨0, by decide⟩ = ⟨0, by decide⟩ := by
   have hord : publicIhOrder decor (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = [⟨0, by decide⟩] := by
     unfold publicIhOrder
     rw [hPermId]
     simp [idxTreeSig, IndSig.allCtorNIhs, List.finRange]
-  have hcore0 : publicIhCoreIdx decor (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ ⟨0, by decide⟩ = ⟨0, by decide⟩ := by
-    simp [publicIhCoreIdx, hord]
+  simp [publicIhCoreIdx, hord]
+
+private theorem index_alias_canonical
+    {ζ₀ : Sigs} {E₀ : Env ζ₀}
+    {I : Inductive ζ₀ idxTreeSig}
+    (decor : IndBlockDecor (E₀.snoc (.«inductive» I)) .here)
+    (hPermId : decor.ctorPerm (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = Perm.id 1) :
+    OrientedRuleRhs decor idxAliasArenas (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩)
+      ⟨0, by decide⟩ (fun _ => ([], [0#u32])) 14#u32 := by
+  have hcore0 := index_alias_ih_core decor hPermId
   have hArity : idxTreeSig.allCtorArity (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = 1 := rfl
   have hNIhs : idxTreeSig.allCtorNIhs (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = 1 := rfl
   have hIhArity : idxTreeSig.allCtorIhArity (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ ⟨0, by decide⟩ = 0 := rfl
@@ -2503,63 +2504,163 @@ theorem sep_B5_letIndexAliasRefuted
     have hsum : Fin.sum idxTreeSig.nctors = 1 := by decide
     have hlt := (Fin.encodeSigma idxTreeSig.nctors ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩).isLt
     exact Nat.lt_one_iff.mp (Nat.lt_of_lt_of_eq hlt hsum)
-  constructor
-  · refine ⟨[1#u32, 1#u32, 1#u32], 11#u32, by simp [peelRawLamsWithDoms, idxTreeSig, aIdx],
-      ⟨1#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas], by rw [hArity, hMinors, hMinorIdx]; rfl⟩,
-      by simp [rawAppSpine, aIdx, mkSimpleArenas, hArity, hNIhs],
-      ?_, ?_⟩
-    · intro k
-      rcases k with ⟨k, hk⟩
-      have hk0 : k = 0 := by rw [hArity] at hk; omega
-      subst hk0
-      exact ⟨4#u32, 0#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas], rfl, by simp [hArity]⟩
-    · intro q
-      rcases q with ⟨q, hq⟩
-      have hq0 : q = 0 := by rw [hNIhs] at hq; omega
-      subst hq0
-      refine ⟨9#u32, [], 9#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas, hArity],
-        by simp [peelRawLamsWithDoms, hcore0, hIhArity], .nil,
-        ⟨3#u32, none, by simp [rawAppSpine, aIdx, mkSimpleArenas],
-          ⟨.str (.str .anonymous "U") "rec", cKeys_Urec, cKeys_Urec⟩, rfl, fun j => Fin.elim0 j⟩,
-        by rw [hcore0]; simp [rawAppSpine, aIdx, mkSimpleArenas, idxTreeSig, IndSig.allCtorIhTarget, IndSig.allNindices], ?_, ?_, ?_⟩
-      · intro b
-        rcases b with ⟨b, hb⟩
-        have hb2 : b = 0 ∨ b = 1 := by simp [idxTreeSig] at hb; omega
-        rcases hb2 with rfl | rfl
-        · refine ⟨2#u32, 2#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas], rfl, ?_⟩
-          dsimp only; rw [hcore0, hIhArity, hArity, hMinors]; rfl
-        · refine ⟨3#u32, 1#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas], rfl, ?_⟩
-          dsimp only; rw [hcore0, hIhArity, hArity, hMinors]; rfl
-      · rw [hcore0]
-        change List.Forall₂ (ExprTreeEq aIdx aIdx) ([0#u32]) ([0#u32])
-        exact List.Forall₂.cons (.sort rfl rfl (.zero rfl rfl)) .nil
-      · refine ⟨4#u32, by rw [hcore0]; simp [rawAppSpine, aIdx, mkSimpleArenas, idxTreeSig, IndSig.allCtorIhTarget, IndSig.allNindices],
-          ⟨0#u32, by simp [rawAppSpine, aIdx, mkSimpleArenas], by rw [hcore0, hPermId]; simp [Perm.id, idxTreeSig, IndSig.allCtorIhFieldPos, IndSig.allCtorNfields]⟩,
-          by simp [rawAppSpine, aIdx, mkSimpleArenas, hcore0, hIhArity],
-          fun x => by rw [hcore0, hIhArity] at x; exact Fin.elim0 x⟩
-  · rintro ⟨_, body, hpeel, _, _, _, hIhs⟩
-    have hbody : body = 18#u32 := by
-      simp [peelRawLamsWithDoms, idxTreeSig, aIdx] at hpeel
-      exact hpeel.2.symm
-    subst hbody
-    obtain ⟨ihNode, _, ihBody, hihArg, hihPeel, _, _, _, _, hIdxEq, _⟩ := hIhs ⟨0, by decide⟩
-    have hihNodeEq : ihNode = 17#u32 := by
-      simp [rawAppSpine, aIdx, hArity] at hihArg
-      exact hihArg.symm
-    subst hihNodeEq
-    have hihBodyEq : ihBody = 17#u32 := by
-      simp [peelRawLamsWithDoms, hcore0, hIhArity] at hihPeel
-      exact hihPeel.2.symm
-    subst hihBodyEq
-    rw [hcore0] at hIdxEq
-    change List.Forall₂ (ExprTreeEq aIdx aIdx) ([15#u32]) ([0#u32]) at hIdxEq
-    cases hIdxEq with
-    | cons hEq _ =>
-      cases hEq with
-      | letE h1 h2 _ _ _ => simp [aIdx] at h2
-      | bound h1 _ | free h1 _ | sort h1 _ _ | const h1 _ _ _ | app h1 _ _ _
-      | lam h1 _ _ _ | pi h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ =>
-        simp [aIdx] at h1
+  refine ⟨[1#u32, 1#u32, 1#u32], 11#u32, rfl,
+    ⟨1#u32, rfl, by rw [hArity, hMinors, hMinorIdx]; rfl⟩,
+    by rw [hArity, hNIhs]; rfl,
+    ?_, ?_⟩
+  · intro k
+    rcases k with ⟨k, hk⟩
+    have hk0 : k = 0 := by rw [hArity] at hk; omega
+    subst hk0
+    exact ⟨4#u32, 0#u32, rfl, rfl, by simp [hArity]⟩
+  · intro q
+    rcases q with ⟨q, hq⟩
+    have hq0 : q = 0 := by rw [hNIhs] at hq; omega
+    subst hq0
+    refine ⟨9#u32, [], 9#u32, by rw [hArity]; rfl,
+      by rw [hcore0, hIhArity]; rfl, .nil,
+      ⟨3#u32, none, rfl,
+        ⟨.str (.str .anonymous "U") "rec", cKeys_Urec, cKeys_Urec⟩, rfl, fun j => Fin.elim0 j⟩,
+      by rw [hcore0]; rfl, ?_, ?_, ?_⟩
+    · intro b
+      rcases b with ⟨b, hb⟩
+      have hb2 : b = 0 ∨ b = 1 := by simp [idxTreeSig] at hb; omega
+      rcases hb2 with rfl | rfl
+      · refine ⟨2#u32, 2#u32, rfl, rfl, ?_⟩
+        dsimp only; rw [hcore0, hIhArity, hArity, hMinors]; rfl
+      · refine ⟨3#u32, 1#u32, rfl, rfl, ?_⟩
+        dsimp only; rw [hcore0, hIhArity, hArity, hMinors]; rfl
+    · rw [hcore0]
+      change List.Forall₂ (ExprTreeEq idxAliasArenas idxAliasArenas) ([0#u32]) ([0#u32])
+      exact List.Forall₂.cons (.sort rfl rfl (.zero rfl rfl)) .nil
+    · refine ⟨4#u32, by rw [hcore0]; rfl,
+        ⟨0#u32, rfl, by rw [hcore0, hPermId]; simp [Perm.id, idxTreeSig, IndSig.allCtorIhFieldPos, IndSig.allCtorNfields]⟩,
+        by simp [rawAppSpine, idxAliasArenas, mkSimpleArenas, hcore0, hIhArity],
+        fun x => by rw [hcore0, hIhArity] at x; exact Fin.elim0 x⟩
+
+private theorem let_not_sort_tree {a : CapturedArenas} {x y ty v body level : U32}
+    (hx : a.nodes x.val = some (.Let ty v body)) (hy : a.nodes y.val = some (.«Sort» level))
+    (h : ExprTreeEq a a x y) : False := by
+  cases h with
+  | letE hleft hright _ _ _ => simp [hy] at hright
+  | bound hleft _ | free hleft _ | sort hleft _ _ | const hleft _ _ _ | app hleft _ _ _
+  | lam hleft _ _ _ | pi hleft _ _ _ | natLit hleft _ | strLit hleft _ | proj hleft _ _ _ =>
+    simp [hx] at hleft
+
+private theorem index_alias_refuted
+    {ζ₀ : Sigs} {E₀ : Env ζ₀}
+    {I : Inductive ζ₀ idxTreeSig}
+    (decor : IndBlockDecor (E₀.snoc (.«inductive» I)) .here)
+    (hPermId : decor.ctorPerm (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = Perm.id 1) :
+    ¬ OrientedRuleRhs decor idxAliasArenas (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩)
+      ⟨0, by decide⟩ (fun _ => ([], [0#u32])) 21#u32 := by
+  have hcore0 := index_alias_ih_core decor hPermId
+  have hArity : idxTreeSig.allCtorArity (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = 1 := rfl
+  have hIhArity : idxTreeSig.allCtorIhArity (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ ⟨0, by decide⟩ = 0 := rfl
+  rintro ⟨doms, body, hpeel, -, -, -, hIhs⟩
+  have hbody : body = 18#u32 := by
+    simp [peelRawLamsWithDoms, idxTreeSig, idxAliasArenas] at hpeel
+    exact hpeel.2.symm
+  subst hbody
+  obtain ⟨ihNode, ihDoms, ihBody, hihArg, hihPeel, -, -, -, -, hIdxEq, -⟩ := hIhs ⟨0, by decide⟩
+  have hihNodeEq : ihNode = 17#u32 := by
+    simp [rawAppSpine, idxAliasArenas, hArity] at hihArg
+    exact hihArg.symm
+  subst hihNodeEq
+  have hihBodyEq : ihBody = 17#u32 := by
+    simp [peelRawLamsWithDoms, hcore0, hIhArity] at hihPeel
+    exact hihPeel.2.symm
+  subst hihBodyEq
+  rw [hcore0] at hIdxEq
+  change List.Forall₂ (ExprTreeEq idxAliasArenas idxAliasArenas) ([15#u32]) ([0#u32]) at hIdxEq
+  cases hIdxEq with
+  | cons hEq _ => exact let_not_sort_tree rfl rfl hEq
+
+
+/-- Pre-conversion index-alias separator on `OrientedRuleRhs`:
+wrapping a middle index argument `k_q(x)` in a definitionally equal `let`-alias
+(`Let (Sort 1) (Sort 0) (Sort 0)` vs `Sort 0`) refutes `OrientedRuleRhs` because
+`OrientedRuleRhs` enforces `ExprTreeEq` (pre-conversion structural equality) on `(ihSpecs q).2`,
+while the canonical raw `Sort 0` index passes `OrientedRuleRhs`. -/
+theorem sep_B5_letIndexAliasRefuted
+    {ζ₀ : Sigs} {E₀ : Env ζ₀}
+    (I : Inductive ζ₀ idxTreeSig)
+    (decor : IndBlockDecor (E₀.snoc (.«inductive» I)) .here)
+    (hPermId : decor.ctorPerm (.inl ⟨0, by decide⟩) ⟨0, by decide⟩ = Perm.id 1) :
+    let aIdx : CapturedArenas := idxAliasArenaData
+    OrientedRuleRhs decor aIdx (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩) ⟨0, by decide⟩
+      (fun _ => ([], [0#u32])) 14#u32 ∧
+    ¬ OrientedRuleRhs decor aIdx (fun _ => 3#u32) List.nil (.inl ⟨0, by decide⟩) ⟨0, by decide⟩
+      (fun _ => ([], [0#u32])) 21#u32 := by
+  exact ⟨index_alias_canonical decor hPermId, index_alias_refuted decor hPermId⟩
+
+private abbrev unreadQuotientEvent (a : CapturedArenas) (psVec : alloc.vec.Vec U32)
+    (ty : U32) : SubmittedRecord :=
+  let d : Kernel.env.Decl := {
+    «name» := 1#u32, params := psVec, ty, kind := .Quot "type",
+    unsafe_ := false, «partial» := false, identity := none
+  }
+  {
+    epoch := 0
+    captured := {
+      eventIdx := 1
+      decl := .Quotient ⟨1#u32, psVec, ty⟩ .«Type»
+      preArenas := a, expectedNames := [1#u32], submittedSafe := true
+    }
+    rows := { rows := [(1#u32, d)], removed := [], postArenas := a }
+  }
+
+private theorem unread_quotient_bound (h : HistoryCut) (W₀ W₁ : World)
+    (a : CapturedArenas) (psVec : alloc.vec.Vec U32)
+    (hnodeRead : a.nodes 0 = some (.Bound 0#u32)) :
+    ¬ StepDeclCore true h (unreadQuotientEvent a psVec 0#u32) W₀ W₁ := by
+  intro hStep
+  have hbody := hStep.2.2.2
+  simp only [isRefusedSafeMutual, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at hbody
+  obtain ⟨hnodup, d, hbody⟩ := hbody
+  obtain ⟨ηEq, occEq, A₀, u, Hspec, hproof⟩ := hbody.2.2.2.2.2.2
+  have hden := hproof.2.2.2.1.1
+  cases hden with
+  | bound hlt _ => omega
+  | free hnode _ | sort hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
+  | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
+    simp [hnodeRead] at hnode
+
+private theorem quotient_type_not_sort {ζ : Sigs} {E : Env ζ}
+    {ηEq : Head ζ (.«inductive» Eq.sig)} {k : Nat} {l : Level k}
+    {Hspec : HeadSpec (ζ.snoc .quot) k}
+    (hWF : EnvWF E) (hEqBlock : (E.get ηEq).block = Eq.block)
+    (hSpec : quotHeadSpec (E.snoc (.quot ηEq)) .here .type ((List.finRange k).map Level.param) = some Hspec)
+    (hTeq : TypeEq (E.snoc (.quot ηEq)) (@Ctx.nil (ζ.snoc .quot) k 0) (.sort l) Hspec.type) :
+    False := by
+  have hWF' := EnvWF.snoc hWF (EntryWF.quot hEqBlock)
+  obtain ⟨A, B, hQTy⟩ := quotType_headSpec_is_forallE hSpec
+  rw [hQTy] at hTeq
+  have hnil : (E.snoc (.quot ηEq))[@Ctx.nil _ k 0] ⊢ ok := by constructor
+  exact typeEq_sort_ne_forallE hWF' hnil hTeq
+
+private theorem unread_quotient_sort (h : HistoryCut) (W₀ W₁ : World)
+    (a : CapturedArenas) (psVec : alloc.vec.Vec U32)
+    (hWF0 : EnvWF W₀.E) (hnodeRead : a.nodes 1 = some (.«Sort» 0#u32)) :
+    ¬ StepDeclCore true h (unreadQuotientEvent a psVec 1#u32) W₀ W₁ := by
+  intro hStep
+  have hbody := hStep.2.2.2
+  simp only [isRefusedSafeMutual, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at hbody
+  obtain ⟨hnodup, d, hbody⟩ := hbody
+  obtain ⟨ηEq, occEq, A₀, u, Hspec, hproof⟩ := hbody.2.2.2.2.2.2
+  have hden := hproof.2.2.2.1.1
+  have hEqBlock := hproof.2.2.1
+  have hSpec := hproof.2.2.2.2.1
+  obtain ⟨hζ, hE, hTeq, -⟩ := hproof.2.2.2.2.2
+  have hA0 : ∃ l, A₀ = .sort l := by
+    cases hden with
+    | sort _ _ => exact ⟨_, rfl⟩
+    | bound _ hnode | free hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
+    | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
+      simp [hnodeRead] at hnode
+  obtain ⟨l, rfl⟩ := hA0
+  exact quotient_type_not_sort hWF0 hEqBlock hSpec hTeq
+
 
 /-- Negative separator (unread quotient `.Type` signature — identical installed signatures):
 both installed rows carry the exact submitted `params = [u]` and exact submitted `ty` handle
@@ -2611,31 +2712,7 @@ theorem sep_H12_unreadQuotientSig (h : HistoryCut) (W₀ W₁ : World)
     ¬ StepDeclCore true h evBound W₀ W₁ ∧
     ¬ StepDeclCore true h evSort W₀ W₁ := by
   intro qKeys a psVec dBound dSort evBound evSort
-  constructor
-  · rintro ⟨_, _, _, hbody⟩
-    simp only [evBound, isRefusedSafeMutual, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at hbody
-    obtain ⟨_, _, _, _, _, _, _, _, ηEq, _, A₀, _, _, _, _, _, ⟨hden, _⟩, _⟩ := hbody
-    cases hden with
-    | bound hlt _ => omega
-    | free hnode _ | sort hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
-    | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
-      simp [a] at hnode
-  · rintro ⟨_, _, _, hbody⟩
-    simp only [evSort, isRefusedSafeMutual, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at hbody
-    obtain ⟨hnodup, _, _, _, _, _, _, _, ηEq, _, A₀, u, Hspec, _, _, hEqBlock, ⟨hden, _⟩, hSpec, hζ, hE, hTeq, _⟩ := hbody
-    have hA0 : ∃ l, A₀ = .sort l := by
-      cases hden with
-      | sort _ _ => exact ⟨_, rfl⟩
-      | bound _ hnode | free hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
-      | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
-        simp [a] at hnode
-    obtain ⟨l, rfl⟩ := hA0
-    have hWF1 : EnvWF (W₀.E.snoc (.quot ηEq)) := EnvWF.snoc hWF0 (EntryWF.quot hEqBlock)
-    obtain ⟨QA, QB, hQTy⟩ := quotType_headSpec_is_forallE hSpec
-    rw [hQTy] at hTeq
-    simp only [Expr.map] at hTeq
-    have hnil : (W₀.E.snoc (.quot ηEq))[@Ctx.nil _ psVec.val.length 0] ⊢ ok := by constructor
-    exact typeEq_sort_ne_forallE hWF1 hnil hTeq
+  exact ⟨unread_quotient_bound h W₀ W₁ a psVec rfl, unread_quotient_sort h W₀ W₁ a psVec hWF0 rfl⟩
 
 /-- Negative separator (quotient eliminator before `.Constructor`):
 in a world `W₀` whose `coord` contains no `.quotMk` occurrence, submitting `Quotient .Lift` or
@@ -2931,104 +3008,74 @@ theorem sep_H10_natZeroWithoutSucc_pos :
   exact SafeScopedExpr.natLit rfl ⟨oZero, .const .axiom 0 Head.here, by simp [B_nat], by simp [B_nat]⟩
     (fun h => by cases h)
 
-/-- Full `QueryPost` positive & negative separator (infer + WHNF over `punitEnv` with inhabited
-input guards):
-on `a` with `3 = fun (x : Type) => x`, `4 = (x : Type) → Type`, `5 = (x : Prop) → Type`,
-`6 = fun (x : Prop) => x`:
-1. Positive (`infer`): `QueryPost` holds for `inferUnder [] 3 1 = .expr 4`.
-2. Negative (`infer`): `QueryPost` is REFUTED for `inferUnder [] 3 1 = .expr 5` (wrong domain `Prop`).
-3. Positive (`whnf`): `QueryPost` holds for `whnfUnder [] 3 1 = .expr 3`.
-4. Negative (`whnf`): `QueryPost` is REFUTED for `whnfUnder [] 3 1 = .expr 6` (wrong domain `Prop`). -/
-theorem sep_H10_queryPostFull :
-    let W := mkPUnitWorldAt (.fresh 0)
-    let a : CapturedArenas := {
-      mkSimpleArenas cKeys with
-      nodes := fun
-        | 0 => some (.«Sort» 0#u32)         -- Prop
-        | 1 => some (.«Sort» 1#u32)         -- Type
-        | 2 => some (.Bound 0#u32)          -- x
-        | 3 => some (.Lam 1#u32 2#u32)      -- fun (x : Type) => x
-        | 4 => some (.Pi 1#u32 1#u32)       -- (x : Type) → Type
-        | 5 => some (.Pi 0#u32 1#u32)       -- (x : Prop) → Type (WRONG domain!)
-        | 6 => some (.Lam 0#u32 2#u32)      -- fun (x : Prop) => x (WRONG domain!)
-        | _ => none
-    }
-    QueryPost W 0 1 .infer List.nil 3#u32 none 1#usize (.expr 4#u32) a a ∧
-    ¬ QueryPost W 0 1 .infer List.nil 3#u32 none 1#usize (.expr 5#u32) a a ∧
-    QueryPost W 0 1 .whnf List.nil 3#u32 none 1#usize (.expr 3#u32) a a ∧
-    ¬ QueryPost W 0 1 .whnf List.nil 3#u32 none 1#usize (.expr 6#u32) a a := by
-  intro W a
-  let B := W.atScope { epoch := 0, eventIdx := 1, arenas := a, stage := .completed }
-  have hInvType : ∀ {n m} {Ξ : LocalTele punitSigs 0 n m} {D : Expr punitSigs 0 n},
-      ExprDenotes punitEnv .all B a.nodes a.levels List.nil List.nodup_nil Ξ (fun _ => none) 1#u32 D →
+local macro "querySeparatorArenaData" : term => `({
+  mkSimpleArenas cKeys with
+  nodes := fun
+    | 0 => some (.«Sort» 0#u32)         -- Prop
+    | 1 => some (.«Sort» 1#u32)         -- Type
+    | 2 => some (.Bound 0#u32)          -- x
+    | 3 => some (.Lam 1#u32 2#u32)      -- fun (x : Type) => x
+    | 4 => some (.Pi 1#u32 1#u32)       -- (x : Type) → Type
+    | 5 => some (.Pi 0#u32 1#u32)       -- (x : Prop) → Type (WRONG domain!)
+    | 6 => some (.Lam 0#u32 2#u32)      -- fun (x : Prop) => x (WRONG domain!)
+    | _ => none
+})
+
+private def querySeparatorArenas : CapturedArenas := querySeparatorArenaData
+
+private theorem query_separator_type {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) :
+    ∀ {n m} {Ξ : LocalTele punitSigs 0 n m} {D : Expr punitSigs 0 n},
+      ExprDenotes punitEnv .all B querySeparatorArenas.nodes querySeparatorArenas.levels List.nil List.nodup_nil Ξ (fun _ => none) 1#u32 D →
       D = .sort (.succ .zero) := by
-    intro n m Ξ D hr'
-    match hr' with
-    | .sort hnode huniv =>
-      simp [a] at hnode; subst hnode
-      obtain ⟨rl, hrl, rfl⟩ := huniv
-      cases hrl with
-      | succ hl1 hrl0 =>
-        simp [a, mkSimpleArenas] at hl1; subst hl1
-        cases hrl0 with
-        | zero _ => rfl
-        | param hl0 _ | succ hl0 _ | max hl0 _ _ | imax hl0 _ _ => simp [a, mkSimpleArenas] at hl0
-      | zero hl1 | param hl1 _ | max hl1 _ _ | imax hl1 _ _ => simp [a, mkSimpleArenas] at hl1
-    | .bound _ hnode | .free hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
-    | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
-      simp [a] at hnode
-  have hReadType : ∀ {n m} (Ξ : LocalTele punitSigs 0 n m),
-      TypedRead punitEnv .all B a.nodes a.levels List.nil List.nodup_nil Ξ (fun _ => none)
-        1#u32 (.sort (.succ .zero)) (.sort (.succ (.succ .zero))) := by
-    intro n m Ξ
-    refine ⟨.sort rfl ⟨.succ .zero, .succ rfl (.zero rfl), rfl⟩,
-      Defeq.sortDF, fun r' hr' => ?_⟩
-    rw [hInvType hr']; exact Defeq.sortDF
-  have hVar0Ty : punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
-      (.var ⟨0, by decide⟩ : Expr punitSigs 0 1) : .sort (.succ .zero) := by
-    have h := Defeq.var (E := punitEnv) (Γ := (LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx)
-      (v := ⟨0, by decide⟩) (l := .succ (.succ .zero))
-      (by
-        change punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
-          (.sort (.succ .zero) : Expr punitSigs 0 1) : .sort (.succ (.succ .zero))
-        exact Defeq.sortDF)
-    exact h
-  have hReadVar0 : TypedRead punitEnv .all B a.nodes a.levels List.nil List.nodup_nil
-      (.snocVar .nil (.sort (.succ .zero))) (fun _ => none)
-      2#u32 (.var ⟨0, by decide⟩) (.sort (.succ .zero)) := by
-    refine ⟨.bound (idx := 0#u32) (by decide) rfl, hVar0Ty, fun r' hr' => ?_⟩
-    match hr' with
-    | .bound _ hnode => simp [a] at hnode; subst hnode; exact hVar0Ty
-    | .free hnode _ | .sort hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
-    | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
-      simp [a] at hnode
-  have hScope3 : SafeScopedExpr B a List.nil 0 3#u32 :=
-    .lam rfl (.sort rfl (.succ rfl (.zero rfl))) (.bound rfl (by decide))
-  have hPeel3 : peelWrittenBinders a.nodes 1 3#u32 = some ([.inl 1#u32], 2#u32) := by
-    simp [peelWrittenBinders, a]
-  have hTele3 : PeelTeleDenotes punitEnv B a List.nil List.nodup_nil ([.inl 1#u32])
-      (.snocVar .nil (.sort (.succ .zero))) := by
-    have := PeelTeleDenotes.snocVar (E := punitEnv) (B := B) (arenas := a) (ps := List.nil)
-      (hnodup := List.nodup_nil) .nil (hReadType .nil).1
-    simpa using this
-  have hTeleWF3 : LocalTeleWF punitEnv (ℓ := 0) (.snocVar .nil (.sort (.succ .zero))) :=
-    .snocVar .nil (u := .succ (.succ .zero)) (by simpa using (Defeq.sortDF (E := punitEnv) (Γ := (@LocalTele.nil punitSigs 0).toCtx) (l := .succ .zero)))
-  have hInvProp : ∀ {D : Expr punitSigs 0 0},
-      ExprDenotes punitEnv .all B a.nodes a.levels List.nil List.nodup_nil .nil (fun _ => none) 0#u32 D →
-      D = .sort .zero := by
-    intro D hr'
-    match hr' with
-    | .sort hnode huniv =>
-      simp [a] at hnode; subst hnode
-      obtain ⟨rl, hrl, rfl⟩ := huniv
-      cases hrl with
+  intro n m Ξ D hr'
+  match hr' with
+  | .sort hnode huniv =>
+    simp [querySeparatorArenas] at hnode; subst hnode
+    obtain ⟨rl, hrl, rfl⟩ := huniv
+    cases hrl with
+    | succ hl1 hrl0 =>
+      simp [querySeparatorArenas, mkSimpleArenas] at hl1; subst hl1
+      cases hrl0 with
       | zero _ => rfl
-      | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ => simp [a, mkSimpleArenas] at hl
-    | .bound _ hnode | .free hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
-    | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
-      simp [a] at hnode
-  have hRefuteDom0 : ∀ {n m : Nat} {Ξ : LocalTele punitSigs 0 n m} {doms : List U32},
-      ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ doms →
+      | param hl0 _ | succ hl0 _ | max hl0 _ _ | imax hl0 _ _ => simp [querySeparatorArenas, mkSimpleArenas] at hl0
+    | zero hl1 | param hl1 _ | max hl1 _ _ | imax hl1 _ _ => simp [querySeparatorArenas, mkSimpleArenas] at hl1
+  | .bound _ hnode | .free hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
+  | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
+    simp [querySeparatorArenas] at hnode
+
+private theorem query_separator_var_type :
+    punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
+      (.var ⟨0, by decide⟩ : Expr punitSigs 0 1) : .sort (.succ .zero) := by
+  have h := Defeq.var (E := punitEnv) (Γ := (LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx)
+    (v := ⟨0, by decide⟩) (l := .succ (.succ .zero))
+    (by
+      change punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
+        (.sort (.succ .zero) : Expr punitSigs 0 1) : .sort (.succ (.succ .zero))
+      exact Defeq.sortDF)
+  exact h
+
+private theorem query_separator_prop {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) :
+    ∀ {D : Expr punitSigs 0 0},
+      ExprDenotes punitEnv .all B querySeparatorArenas.nodes querySeparatorArenas.levels List.nil List.nodup_nil .nil (fun _ => none) 0#u32 D →
+      D = .sort .zero := by
+  intro D hr'
+  match hr' with
+  | .sort hnode huniv =>
+    simp [querySeparatorArenas] at hnode; subst hnode
+    obtain ⟨rl, hrl, rfl⟩ := huniv
+    cases hrl with
+    | zero _ => rfl
+    | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ => simp [querySeparatorArenas, mkSimpleArenas] at hl
+  | .bound _ hnode | .free hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
+  | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
+    simp [querySeparatorArenas] at hnode
+
+private theorem query_separator_refute_domain {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) :
+    ∀ {n m : Nat} {Ξ : LocalTele punitSigs 0 n m} {doms : List U32},
+      ReturnedDomainsMatch punitEnv B querySeparatorArenas List.nil List.nodup_nil Ξ doms →
       n = 1 → m = 1 → HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) →
       doms = [0#u32] → False := fun hR =>
     ReturnedDomainsMatch.rec
@@ -3046,7 +3093,7 @@ theorem sep_H10_queryPostFull :
         | nil =>
           simp only [List.nil_append, List.cons.injEq, and_true] at hdom
           subst hdom
-          have hD := hInvProp hTR.1
+          have hD := query_separator_prop B hTR.1
           subst hD
           exact punit_sort_zero_ne_one hEq
         | cons _ _ => simp at hdom)
@@ -3056,8 +3103,11 @@ theorem sep_H10_queryPostFull :
         have hΞeq : Ξ'.snocLet A' v' = LocalTele.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
         cases hΞeq)
       hR
-  have hPrevNil : ∀ {bs0} {n0 m0} {Ξ0 : LocalTele punitSigs 0 n0 m0},
-      PeelTeleDenotes punitEnv B a List.nil List.nodup_nil bs0 Ξ0 →
+
+private theorem query_separator_peel_nil {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) :
+    ∀ {bs0} {n0 m0} {Ξ0 : LocalTele punitSigs 0 n0 m0},
+      PeelTeleDenotes punitEnv B querySeparatorArenas List.nil List.nodup_nil bs0 Ξ0 →
       bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@LocalTele.nil punitSigs 0) := fun h =>
     PeelTeleDenotes.rec
       (motive := fun bs0 {n0 m0} Ξ0 _ => bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@LocalTele.nil punitSigs 0))
@@ -3065,8 +3115,11 @@ theorem sep_H10_queryPostFull :
       (fun _ _ _ heq => by simp at heq)
       (fun _ _ _ _ heq => by simp at heq)
       h
-  have hInvPeel3 : ∀ {bs : List (U32 ⊕ (U32 × U32))} {n m : Nat} {Ξ : LocalTele punitSigs 0 n m},
-      PeelTeleDenotes punitEnv B a List.nil List.nodup_nil bs Ξ →
+
+private theorem query_separator_peel_lam {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) :
+    ∀ {bs : List (U32 ⊕ (U32 × U32))} {n m : Nat} {Ξ : LocalTele punitSigs 0 n m},
+      PeelTeleDenotes punitEnv B querySeparatorArenas List.nil List.nodup_nil bs Ξ →
       bs = [.inl 1#u32] → n = 1 →
       m = 1 ∧ HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) := fun hP =>
     PeelTeleDenotes.rec
@@ -3077,15 +3130,69 @@ theorem sep_H10_queryPostFull :
         cases bs' with
         | nil =>
           simp at hbs; subst hbs
-          obtain ⟨rfl, rfl, hΞ0⟩ := hPrevNil hprev rfl
+          obtain ⟨rfl, rfl, hΞ0⟩ := query_separator_peel_nil B hprev rfl
           have hΞ0' : Ξ' = .nil := eq_of_heq hΞ0
           subst hΞ0'
-          have hA := hInvType hden; subst hA
+          have hA := query_separator_type B hden; subst hA
           exact ⟨rfl, HEq.rfl⟩
         | cons _ _ => simp at hbs)
       (fun {bs' n' m' Ξ' d v A e} _ _ _ _ hbs _ => by
         cases bs' <;> simp at hbs)
       hP
+
+private theorem query_separator_bound {pre : punitEnv.as ⟶ punitEnv.as}
+    (B : BindingTable punitEnv pre) {m : Nat} {Ξ : LocalTele punitSigs 0 1 m}
+    {e : Expr punitSigs 0 1}
+    (h : ExprDenotes punitEnv .all B querySeparatorArenas.nodes querySeparatorArenas.levels
+      List.nil List.nodup_nil Ξ (fun _ => none) 2#u32 e) :
+    e = .var ⟨0, by decide⟩ := by
+  match h with
+  | .bound _ hnode => simp [querySeparatorArenas] at hnode; subst hnode; rfl
+  | .free hnode _ | .sort hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
+  | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
+    simp [querySeparatorArenas] at hnode
+
+/-- Full `QueryPost` positive & negative separator (infer + WHNF over `punitEnv` with inhabited
+input guards):
+on `a` with `3 = fun (x : Type) => x`, `4 = (x : Type) → Type`, `5 = (x : Prop) → Type`,
+`6 = fun (x : Prop) => x`:
+1. Positive (`infer`): `QueryPost` holds for `inferUnder [] 3 1 = .expr 4`.
+2. Negative (`infer`): `QueryPost` is REFUTED for `inferUnder [] 3 1 = .expr 5` (wrong domain `Prop`).
+3. Positive (`whnf`): `QueryPost` holds for `whnfUnder [] 3 1 = .expr 3`.
+4. Negative (`whnf`): `QueryPost` is REFUTED for `whnfUnder [] 3 1 = .expr 6` (wrong domain `Prop`). -/
+theorem sep_H10_queryPostFull :
+    let W := mkPUnitWorldAt (.fresh 0)
+    let a : CapturedArenas := querySeparatorArenaData
+    QueryPost W 0 1 .infer List.nil 3#u32 none 1#usize (.expr 4#u32) a a ∧
+    ¬ QueryPost W 0 1 .infer List.nil 3#u32 none 1#usize (.expr 5#u32) a a ∧
+    QueryPost W 0 1 .whnf List.nil 3#u32 none 1#usize (.expr 3#u32) a a ∧
+    ¬ QueryPost W 0 1 .whnf List.nil 3#u32 none 1#usize (.expr 6#u32) a a := by
+  intro W a
+  let B := W.atScope { epoch := 0, eventIdx := 1, arenas := a, stage := .completed }
+  have hReadType : ∀ {n m} (Ξ : LocalTele punitSigs 0 n m),
+      TypedRead punitEnv .all B a.nodes a.levels List.nil List.nodup_nil Ξ (fun _ => none)
+        1#u32 (.sort (.succ .zero)) (.sort (.succ (.succ .zero))) := by
+    intro n m Ξ
+    refine ⟨.sort rfl ⟨.succ .zero, .succ rfl (.zero rfl), rfl⟩,
+      Defeq.sortDF, fun r' hr' => ?_⟩
+    rw [query_separator_type B hr']; exact Defeq.sortDF
+  have hVar0Ty := query_separator_var_type
+  have hReadVar0 : TypedRead punitEnv .all B a.nodes a.levels List.nil List.nodup_nil
+      (.snocVar .nil (.sort (.succ .zero))) (fun _ => none)
+      2#u32 (.var ⟨0, by decide⟩) (.sort (.succ .zero)) := by
+    refine ⟨.bound (idx := 0#u32) (by decide) rfl, hVar0Ty, fun r' hr' => ?_⟩
+    rw [query_separator_bound B hr']; exact hVar0Ty
+  have hScope3 : SafeScopedExpr B a List.nil 0 3#u32 :=
+    .lam rfl (.sort rfl (.succ rfl (.zero rfl))) (.bound rfl (by decide))
+  have hPeel3 : peelWrittenBinders a.nodes 1 3#u32 = some ([.inl 1#u32], 2#u32) := by
+    simp [peelWrittenBinders, a]
+  have hTele3 : PeelTeleDenotes punitEnv B a List.nil List.nodup_nil ([.inl 1#u32])
+      (.snocVar .nil (.sort (.succ .zero))) := by
+    have := PeelTeleDenotes.snocVar (E := punitEnv) (B := B) (arenas := a) (ps := List.nil)
+      (hnodup := List.nodup_nil) .nil (hReadType .nil).1
+    simpa using this
+  have hTeleWF3 : LocalTeleWF punitEnv (ℓ := 0) (.snocVar .nil (.sort (.succ .zero))) :=
+    .snocVar .nil (u := .succ (.succ .zero)) (by simpa using (Defeq.sortDF (E := punitEnv) (Γ := (@LocalTele.nil punitSigs 0).toCtx) (l := .succ .zero)))
   have hVar0Subst : punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
       (Expr.var ⟨0, by decide⟩ : Expr punitSigs 0 1).subst
         (LocalTele.snocVar .nil (.sort (.succ .zero))).letSubst :
@@ -3103,7 +3210,7 @@ theorem sep_H10_queryPostFull :
     intro _ _ _ bs₁ body₁ hpeel m Ξ hP _
     change peelWrittenBinders a.nodes 1 3#u32 = some (bs₁, body₁) at hpeel
     rw [hPeel3] at hpeel; cases Option.some.inj hpeel
-    obtain ⟨rfl, hΞeq⟩ := hInvPeel3 hP rfl rfl
+    obtain ⟨rfl, hΞeq⟩ := query_separator_peel_lam B hP rfl rfl
     have hΞ : Ξ = .snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞeq
     subst hΞ
     refine ⟨[1#u32], 1#u32, .var ⟨0, by decide⟩, .sort (.succ .zero), .succ (.succ .zero),
@@ -3116,29 +3223,20 @@ theorem sep_H10_queryPostFull :
       ([.inl 1#u32]) 2#u32 hPeel3 1 (.snocVar .nil (.sort (.succ .zero))) hTele3 hTeleWF3
     simp [peelWrittenPis, a] at hpeel
     obtain ⟨rfl, _⟩ := hpeel
-    exact hRefuteDom0 hdoms rfl rfl HEq.rfl rfl
+    exact query_separator_refute_domain B hdoms rfl rfl HEq.rfl rfl
   · -- (3) Positive whnf:
     intro _ _ _ bs₁ body₁ hpeel m Ξ hP _ e T hden hty
     change peelWrittenBinders a.nodes 1 3#u32 = some (bs₁, body₁) at hpeel
     rw [hPeel3] at hpeel; cases Option.some.inj hpeel
-    obtain ⟨rfl, hΞeq⟩ := hInvPeel3 hP rfl rfl
+    obtain ⟨rfl, hΞeq⟩ := query_separator_peel_lam B hP rfl rfl
     have hΞ : Ξ = .snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞeq
     subst hΞ
-    have heEq : e = .var ⟨0, by decide⟩ := by
-      match hden with
-      | .bound _ hnode => simp [a] at hnode; subst hnode; rfl
-      | .free hnode _ | .sort hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
-      | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
-        simp [a] at hnode
+    have heEq := query_separator_bound B hden
     subst heEq
     refine ⟨[1#u32], 2#u32, .var ⟨0, by decide⟩, by simp [peelWrittenLams, a],
       ReturnedDomainsMatch.snocVar .nil (hReadType .nil) Defeq.sortDF, ?_, hty⟩
     refine ⟨.bound (idx := 0#u32) (by decide) rfl, hty, fun r' hr' => ?_⟩
-    match hr' with
-    | .bound _ hnode => simp [a] at hnode; subst hnode; exact hty
-    | .free hnode _ | .sort hnode _ | .const hnode _ _ _ _ | .app hnode _ _ | .lam hnode _ _
-    | .pi hnode _ _ | .letE hnode _ _ _ | .natLit hnode _ | .strLit hnode _ | .proj hnode _ _ _ _ _ _ _ _ _ _ =>
-      simp [a] at hnode
+    rw [query_separator_bound B hr']; exact hty
   · -- (4) Negative whnf:
     intro hQ
     obtain ⟨doms, _, _, hpeel, hdoms, _⟩ := hQ List.nodup_nil hScope3 (fun _ h => by cases h)
@@ -3146,7 +3244,57 @@ theorem sep_H10_queryPostFull :
       (.var ⟨0, by decide⟩) (.sort (.succ .zero)) (.bound (idx := 0#u32) (by decide) rfl) hVar0Subst
     simp [peelWrittenLams, a] at hpeel
     obtain ⟨rfl, _⟩ := hpeel
-    exact hRefuteDom0 hdoms rfl rfl HEq.rfl rfl
+    exact query_separator_refute_domain B hdoms rfl rfl HEq.rfl rfl
+
+private theorem closed_const_inst_empty {ζ : Sigs} {kind : ConstKind}
+    (head : Head ζ (.const kind 0)) :
+    Expr.instL (Fin.elim0 : Param 0 → Level 0) (Expr.const head Fin.elim0 : Expr ζ 0 0) =
+      (Expr.const head Fin.elim0 : Expr ζ 0 0) := by
+  have hlevels : (Fin.elim0 : Param 0 → Level 0) = Level.param := funext fun i => Fin.elim0 i
+  rw [hlevels]
+  exact Expr.instL_param _
+
+private theorem two_axiom_world_types :
+    let ζ₁ := punitSigs.snoc (.const .axiom 0)
+    let E₁ : Env ζ₁ := punitEnv.snoc (.axiom (.sort .zero))
+    let ζ₂ := ζ₁.snoc (.const .axiom 0)
+    let E₂ : Env ζ₂ := E₁.snoc (.axiom (.const Head.here Fin.elim0))
+    let ζ₃ := ζ₂.snoc (.const .axiom 0)
+    let E₃ : Env ζ₃ := E₂.snoc (.axiom (.const (Head.there Head.here) Fin.elim0))
+    EnvWF E₃ ∧ (E₃[@Ctx.nil ζ₃ 0 0] ⊢ .const (Head.there Head.here) Fin.elim0 :
+      .const (Head.there (Head.there Head.here)) Fin.elim0) := by
+  intro ζ₁ E₁ ζ₂ E₂ ζ₃ E₃
+  have hWF0 : EnvWF punitEnv := punitEnv_wf
+  have hWF1 : EnvWF E₁ := EnvWF.snoc hWF0 (EntryWF.axiom ⟨.succ .zero, Defeq.sortDF⟩)
+  have hP1 : E₁[@Ctx.nil ζ₁ 0 0] ⊢ .const Head.here Fin.elim0 : .sort .zero := by
+    have h := Defeq.constDF (E := E₁) (Γ := .nil) (η := Head.here) (ls := Fin.elim0) (l := .succ .zero)
+      (by
+        change E₁[@Ctx.nil ζ₁ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
+        exact Defeq.sortDF)
+    exact h
+  have hWF2 : EnvWF E₂ := EnvWF.snoc hWF1 (EntryWF.axiom ⟨.zero, hP1⟩)
+  have hP2 : E₂[@Ctx.nil ζ₂ 0 0] ⊢ .const (Head.there Head.here) Fin.elim0 : .sort .zero := by
+    have h := Defeq.constDF (E := E₂) (Γ := .nil) (η := Head.there Head.here) (ls := Fin.elim0) (l := .succ .zero)
+      (by
+        change E₂[@Ctx.nil ζ₂ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
+        exact Defeq.sortDF)
+    exact h
+  have hWF3 : EnvWF E₃ := EnvWF.snoc hWF2 (EntryWF.axiom ⟨.zero, hP2⟩)
+  have hP3 : E₃[@Ctx.nil ζ₃ 0 0] ⊢ .const (Head.there (Head.there Head.here)) Fin.elim0 : .sort .zero := by
+    have h := Defeq.constDF (E := E₃) (Γ := .nil) (η := Head.there (Head.there Head.here)) (ls := Fin.elim0) (l := .succ .zero)
+      (by
+        change E₃[@Ctx.nil ζ₃ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
+        exact Defeq.sortDF)
+    exact h
+  have hR3 : E₃[@Ctx.nil ζ₃ 0 0] ⊢ .const (Head.there Head.here) Fin.elim0 :
+      .const (Head.there (Head.there Head.here)) Fin.elim0 := by
+    have hty := closed_const_inst_empty (Head.there (Head.there Head.here) : Head ζ₃ (.const .axiom 0))
+    change (E₃.get (Head.there Head.here)).constType{(Fin.elim0 : Param 0 → Level 0)}.wkClosed =
+      (.const (Head.there (Head.there Head.here)) Fin.elim0 : Expr ζ₃ 0 0) at hty
+    have h := Defeq.constDF (E := E₃) (Γ := .nil) (η := Head.there Head.here) (ls := Fin.elim0) (l := .zero)
+      (by rw [hty]; exact hP3)
+    rw [hty] at h; exact h
+  exact ⟨hWF3, hR3⟩
 
 /-- Non-vacuous positive control for `CatalogueEq`, `AxiomLedger`, `ScopeResolveEq`, and typed
 two-axiom body reading (`P : Prop`, `r : P`, `s : P`, submitted body `D : P := r`):
@@ -3243,42 +3391,7 @@ theorem sep_B2_twoAxiomTypedWorld_pos :
         3#u32 (.const (Head.there Head.here) Fin.elim0)
         (.const (Head.there (Head.there Head.here)) Fin.elim0) := by
   intro a aR dP dR dS subP subR subS h₁ h₂ h₃ ζ₁ E₁ ζ₂ E₂ ζ₃ E₃ pre₃ oP oR oS B₃
-  have hWF0 : EnvWF punitEnv := punitEnv_wf
-  have hWF1 : EnvWF E₁ := EnvWF.snoc hWF0 (EntryWF.axiom ⟨.succ .zero, Defeq.sortDF⟩)
-  have hP1 : E₁[@Ctx.nil ζ₁ 0 0] ⊢ .const Head.here Fin.elim0 : .sort .zero := by
-    have h := Defeq.constDF (E := E₁) (Γ := .nil) (η := Head.here) (ls := Fin.elim0) (l := .succ .zero)
-      (by
-        change E₁[@Ctx.nil ζ₁ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
-        exact Defeq.sortDF)
-    exact h
-  have hWF2 : EnvWF E₂ := EnvWF.snoc hWF1 (EntryWF.axiom ⟨.zero, hP1⟩)
-  have hP2 : E₂[@Ctx.nil ζ₂ 0 0] ⊢ .const (Head.there Head.here) Fin.elim0 : .sort .zero := by
-    have h := Defeq.constDF (E := E₂) (Γ := .nil) (η := Head.there Head.here) (ls := Fin.elim0) (l := .succ .zero)
-      (by
-        change E₂[@Ctx.nil ζ₂ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
-        exact Defeq.sortDF)
-    exact h
-  have hWF3 : EnvWF E₃ := EnvWF.snoc hWF2 (EntryWF.axiom ⟨.zero, hP2⟩)
-  have hP3 : E₃[@Ctx.nil ζ₃ 0 0] ⊢ .const (Head.there (Head.there Head.here)) Fin.elim0 : .sort .zero := by
-    have h := Defeq.constDF (E := E₃) (Γ := .nil) (η := Head.there (Head.there Head.here)) (ls := Fin.elim0) (l := .succ .zero)
-      (by
-        change E₃[@Ctx.nil ζ₃ 0 0] ⊢ .sort .zero : .sort (.succ .zero)
-        exact Defeq.sortDF)
-    exact h
-  have hR3 : E₃[@Ctx.nil ζ₃ 0 0] ⊢ .const (Head.there Head.here) Fin.elim0 :
-      .const (Head.there (Head.there Head.here)) Fin.elim0 := by
-    have hty : (E₃.get (Head.there Head.here)).constType{(Fin.elim0 : Param 0 → Level 0)}.wkClosed =
-        (.const (Head.there (Head.there Head.here)) Fin.elim0 : Expr ζ₃ 0 0) := by
-      have h1 : (E₃.get (Head.there Head.here)).constType =
-          (.const (Head.there (Head.there Head.here)) Fin.elim0 : Expr ζ₃ 0 0) := rfl
-      rw [h1]
-      change (Expr.instL (Fin.elim0 : Param 0 → Level 0)
-        (.const (Head.there (Head.there Head.here)) Fin.elim0 : Expr ζ₃ 0 0)).wkClosed = _
-      simp only [Expr.instL, Expr.wkClosed]
-      congr 1; funext i; exact Fin.elim0 i
-    have h := Defeq.constDF (E := E₃) (Γ := .nil) (η := Head.there Head.here) (ls := Fin.elim0) (l := .zero)
-      (by rw [hty]; exact hP3)
-    rw [hty] at h; exact h
+  obtain ⟨hWF3, hR3⟩ := two_axiom_world_types
   let W₃ : World := {
     ζseed := punitSigs, seedEnv := punitEnv, seedFromPUnit := .refl
     ζ := ζ₃, E := E₃, aboveSeed := pre₃
