@@ -1858,7 +1858,7 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
-      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hg hu
+      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store hg hu
       obtain ⟨ra', ha', hun⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
