@@ -13,19 +13,26 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-theorem enumIntoIter_next {T : Type}
+/-- A step of an enumerated vector iterator yields the current count with the next element and counts it. -/
+theorem enumIntoIter_next_count {T : Type}
     {e e' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter T)} {o : Option (Usize × T)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorVecIntoIter T) e =
       Result.ok (o, e')) :
-    (o = none ∧ e.iter.val = []) ∨ ∃ k x, o = some (k, x) ∧ e.iter.val = x :: e'.iter.val := by
+    (o = none ∧ e.iter.val = []) ∨
+      ∃ x, o = some (e.count, x) ∧ e.iter.val = x :: e'.iter.val ∧ e'.count.val = e.count.val + 1 := by
   unfold core.iter.adapters.enumerate.IteratorEnumerate.next at h
   obtain ⟨⟨o1, it1⟩, hn, h1⟩ := bind_eq_ok h
   rcases intoIter_next hn with ⟨rfl, he⟩ | ⟨x, rfl, he⟩
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
     exact .inl ⟨rfl, he⟩
-  · obtain ⟨c, -, h2⟩ := bind_eq_ok h1
+  · obtain ⟨c, hc, h2⟩ := bind_eq_ok h1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-    exact .inr ⟨_, x, rfl, he⟩
+    refine .inr ⟨x, rfl, he, ?_⟩
+    have h := UScalar.add_equiv e.count 1#usize
+    rw [hc] at h
+    simp at h
+    dsimp only
+    omega
 
 /-- The hashed loop of `parse::has_duplicates` (`parse.rs`), run to its end, saw no name twice and none it had
 seen before. -/

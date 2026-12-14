@@ -99,8 +99,8 @@ theorem visit_of_pages_mut_agree {C Record : Type}
       have h2 := (Prod.mk.inj (Result.ok_injective h)).2
       exact h2 ▸ hc1
 
-/-- `parse.pages.trim_decoded_pages` is the literal identity on any unpacked (`flat = none`) input
-using ONLY `ArcGetMutLaw` (zero `PagesTrimLaw` needed). -/
+/-- `parse.pages.trim_decoded_pages` is the literal identity on any unpacked (`flat = none`) input; the proof
+reads each page cache through the `Arc::get_mut` contract (`arc_pages_mut_agree`). -/
 theorem trim_decoded_pages_unpacked
     {inp inp' : parse.Input} (hu : InputUnpacked inp)
     (h : parse.pages.trim_decoded_pages inp = Result.ok inp') :

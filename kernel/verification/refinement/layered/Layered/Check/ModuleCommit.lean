@@ -191,12 +191,6 @@ private theorem commit_env_frame (arc : ArcGetMutLaw)
   obtain ⟨agree, names, nameKeys, cache⟩ := commit_env_agrees arc call
   exact ⟨names, nameKeys, fun _ rows => rows.agree agree (.inr cache)⟩
 
-private theorem clear_view_fields {before after : parse.views.ModuleViews}
-    (call : before.clear_view = Result.ok after) :
-    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
-  unfold parse.views.ModuleViews.clear_view at call
-  unwind call
-  all_goals cases Result.ok_injective call; rfl
 
 private theorem clear_view_frame {before after : parse.views.ModuleViews}
     (call : parse.views.ModuleViews.clear_view before = Result.ok after) :
@@ -213,13 +207,13 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
     after.partial_definitions = before.partial_definitions ∧
     (mark.current = none → before.current.isSome = true → after.installed_blocks.val = []) ∧
     (before.current = none → after.installed_blocks = before.installed_blocks) := by
+  have current := views_commit_mark_inactive call
   unfold parse.views.ModuleViews.commit at call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨registry, committed, call⟩ := bind_eq_ok call
   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨copies, copyAt, call⟩ := bind_eq_ok call
   have kept : after.artifacts = registry ∧ after.copy_of = copies ∧
-      (mark.current = none → after.current = none) ∧
       after.partial_definitions = before.partial_definitions ∧
       (mark.current = none → before.current.isSome = true → after.installed_blocks.val = []) ∧
       (before.current = none → after.installed_blocks = before.installed_blocks) := by
@@ -229,8 +223,8 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
       · rename_i marked active
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         obtain ⟨blocks, cleared, call⟩ := bind_eq_ok call
-        obtain ⟨artifacts, copies, current, mask, keptBlocks⟩ := clear_view_frame call
-        refine ⟨artifacts, copies, fun _ => current, mask, fun _ _ => ?_, fun inactive => ?_⟩
+        obtain ⟨artifacts, copies, _, mask, keptBlocks⟩ := clear_view_frame call
+        refine ⟨artifacts, copies, mask, fun _ _ => ?_, fun inactive => ?_⟩
         · change after.installed_blocks = blocks at keptBlocks
           rw [keptBlocks]
           unfold alloc.vec.Vec.clear at cleared
@@ -239,17 +233,14 @@ private theorem commit_views_lookups {before after : parse.views.ModuleViews}
         · simp [inactive, core.option.Option.is_some] at active
       · rename_i inactive
         cases Result.ok_injective call
-        refine ⟨rfl, rfl, fun _ => ?_, rfl, fun _ active => ?_, fun _ => rfl⟩
-        · cases present : before.current
-          · rfl
-          · simp [present, core.option.Option.is_some] at inactive
-        · simp [← active, core.option.Option.is_some] at inactive
+        refine ⟨rfl, rfl, rfl, fun _ active => ?_, fun _ => rfl⟩
+        simp [← active, core.option.Option.is_some] at inactive
     · rename_i outer
       cases Result.ok_injective call
-      refine ⟨rfl, rfl, fun markAt => ?_, rfl, fun markAt _ => ?_, fun _ => rfl⟩
-      all_goals simp [markAt, core.option.Option.is_none] at outer
+      refine ⟨rfl, rfl, rfl, fun markAt _ => ?_, fun _ => rfl⟩
+      simp [markAt, core.option.Option.is_none] at outer
   exact ⟨fun key => kept.1.symm ▸ word_map_commit_get committed key,
-    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, kept.2.2⟩
+    fun key => kept.2.1.symm ▸ word_map_commit_get copyAt key, current, kept.2.2⟩
 
 private theorem clear_view_preserves_numbering {before after : parse.views.ModuleViews}
     (call : before.clear_view = Result.ok after) :
@@ -1469,7 +1460,7 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
       call.closed.views.partial_definitions.val = [] ∧ call.closed.views.installed_blocks.val = [] ∧
       ∀ key, moduleMapGet call.closed.views.artifacts key = moduleMapGet call.opened.views.artifacts key := by
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨installed, payloadFrame, _, _⟩ :=
+  obtain ⟨installed, payloadFrame, _, _, _⟩ :=
     trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
   have saved := payloadFrame.trans prepared.1.views
   obtain ⟨flushed, restored, closes, flush, isClose, restore, _, commit, viewsCommit,
@@ -1525,11 +1516,9 @@ theorem ReaderBinds.replay_idle {H : Type} {inst : parse.artifact.SectionHasher 
     enter_module_mask_frame arc markedRows empty entry.enter
   obtain ⟨_, flush, _, _, _, _, _, _, _, jobsAt⟩ := input_checkpoint_frame entry.moduleMark
   obtain ⟨_, _, idleJobs⟩ := flush_rows_views mapErrOk flush
-  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨_, trace, names, _, _⟩ := call.replayed_rows openedRows
-  obtain ⟨_, _, _, replayedWork⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
-  have work := (replayedWork.trans prepared.1.2.2.2.1).trans enteredWork
-  change call.replayed.jobs = entry.marked.jobs at work
+  obtain ⟨_, _, _, _, _, _, replayedWork, _⟩ := call.replay.registration_frame openedRows
+  have work : call.replayed.jobs = entry.marked.jobs :=
+    congrArg Prod.fst (replayedWork.trans enteredWork)
   rw [work, jobsAt, idleJobs]
 
 /-- The outer checkpoint on an inactive, drained input preserves the packed

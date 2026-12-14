@@ -12,12 +12,12 @@ namespace Layered.Check
 
 /-- The native operation at an existing name index is preserved by name-arena growth. -/
 theorem staticWorld_natOp_back_of_lt {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
-    {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows)
+    {kn kn' : nbe.Known} (namesWF : ArenaWF ev.names)
     (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : native.Op)
     (hmLt : m.val < arenaLen ev.names)
     (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
     (staticWorld t ev ctx kn).natOp m = some op := by
-  obtain ⟨s0, hs0⟩ := arenaCell_of_lt hE.namesWF hmLt
+  obtain ⟨s0, hs0⟩ := arenaCell_of_lt namesWF hmLt
   have hc0 : arenaCell ev.names (UScalar.cast .Usize m).val = some s0 := by simpa using hs0
   have ha0 : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
       ev.names (UScalar.cast .Usize m) = Result.ok s0 := index_cell_iff.mpr hc0
@@ -63,7 +63,7 @@ theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {c
   | none => rw [hr] at hdne; exact (hdne rfl).elim
   | some d =>
     have hmLt : m.val < arenaLen ev.names := hE.rowsNamed m d hr
-    exact staticWorld_natOp_back_of_lt hE hxNm m op hmLt hnop
+    exact staticWorld_natOp_back_of_lt hE.namesWF hxNm m op hmLt hnop
 
 theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}

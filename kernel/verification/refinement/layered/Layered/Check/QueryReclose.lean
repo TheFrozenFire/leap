@@ -1,4 +1,5 @@
 import Layered.Check.Query
+import Layered.Check.NativeMatches
 
 /-!
 # Reclosing Opened Queries (`check.rs:266-302`)
@@ -336,39 +337,32 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 #print axioms exprDenotes_reclose
 
-/-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
-telescope, with no free variable, denotes the same expression once its binders are opened to the
-free variables `ids`, read through the stack that maps them back to the telescope's variables. The
-opened body has no loose bound variable (closing is not injective otherwise). -/
+/-- Depth-zero specialization of `exprDenotes_openFree_aux`: opening a written term's `n`
+outermost bound variables to distinct free variables `ids` preserves its reading and projection
+telescope validity under the stack mapping `ids` back to the telescope's variables. -/
 theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
-    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
+    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {body opened : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
-    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb) (hcl : rb.maxBound = 0)
-    (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body b')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes body b')
+    (hrb : RawTermDenotes L.nodes body rb)
+    (hopen : RawTermDenotes L.nodes opened (rb.substBlock (ids.map .free) 0)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
-        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) b b' ∧
-      ExprProjTeleOK L.E L.B L.nodes b b' := by
-  sorry
-
-/-- A term denoted with no free variable in scope (`φ = fun _ => none`) reads as a raw term with no
-free variable. -/
-theorem exprDenotes_none_noFree {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
-    {e : U32} {e' : Expr ζ ps.length n}
-    (h : ExprDenotes E K B nodes levels ps hnodup Ξ (fun _ => none) e e') :
-    ∀ {r : RawTerm}, RawTermDenotes nodes e r → ∀ i, ¬ FreeIn i r := by
-  sorry
-
-open Layered.Nbe in
-/-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
-theorem avoids_of_closed {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
-    (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
-    (hden : RawTermDenotes nodes e r) (hcl : r.maxBound = 0) : ∀ i, Avoids W e i := by
-  sorry
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) opened b' ∧
+      ExprProjTeleOK L.E L.B L.nodes opened b' := by
+  have hmb := exprDenotes_maxBound hden hrb
+  obtain ⟨hd, hp⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids (fun _ _ => rfl) hnd hden hpt
+    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrb (by omega) hopen
+  refine ⟨?_, hp⟩
+  have hφ : (fun fv => (liftFreeN 0 (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse) fv).map
+      (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) =
+      (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) := by
+    funext fv
+    simp only [liftFreeN_apply, Option.map_map]
+    cases extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv <;> rfl
+  rwa [hφ] at hd
 
 /-- The domains `ds` of reclosed binders read, each in the entries of `Ξ` before it, as the type of
 the corresponding entry of `Ξ`. -/
@@ -575,6 +569,123 @@ theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} 
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in
+/-- Soundness of an opened defeq pass given a verified `EnginePost` and replay witnesses for `defeq`
+returning `true`. Used by both `defeq_pass_sound` (source body) and Twin-body query soundness. -/
+theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {ev : env.Environment} {t : term.Terms} {ck ck1 ck' : check.Checker}
+    {ls bs : alloc.vec.Vec U32} {a b ra rb : U32} {n : Usize}
+    {G' G'' : Ghost} {Δ : Ctx} {ta tb : RawTerm} {va vb : CVal}
+    (hrun : OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs)
+    (hbs : bs.val = [ra, rb])
+    (hinv : Inv (engineWorld ck.en) G' Δ ck.en) (ho : OuterOK rows ck.en)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = [])
+    (hta : RawTermDenotes (termCell ck.en.t.scope) a ta)
+    (htb : RawTermDenotes (termCell ck.en.t.scope) b tb)
+    (hpost : QuotePost rows G' Δ ck.en ck1.en G')
+    (hep : EnginePost (engineWorld ck1.en) G' Δ ck1.en ck'.en G'')
+    (hEvA : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty ra va))
+    (hEvB : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty rb vb))
+    (hConv : ConvReplays (engineWorld ck1.en) G''.locals Δ va vb) :
+    ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+    TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+    ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
+    LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧
+    ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+      WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+        ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+      ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+        peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+      ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+      ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+        peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+      ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+        ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+        ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+        (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+        L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T := by
+  refine ⟨hpost.env.trans henv, hpost.context.trans hctx, hpost.known.trans hkn, ht ▸ hpost.xN, ht ▸ hpost.xL,
+    hep.sameT, hpost.outer.store, hpost.outer.levels, hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
+  intro L hL bs₁ body₁ hpeel1 m Ξ hP hWF bs₂ body₂ hpeel2 e₁ e₂ T hdenA hptA hdenB hptB htyA htyB
+  have hnd := nodes_eq_of_agrees hL
+  have hnil : (alloc.vec.Vec.new U32).val = [] := rfl
+  cases hrun with
+  | @cons _ _ _ _ _ _ q' c1 ls1 bodyA rA t1 bs1 _ _ _ hsA hsubA hpushA hq' hrestA =>
+  cases hrestA with
+  | @cons _ _ _ _ _ _ q'' c2 ls2 bodyB rB t2 bs2 _ _ _ hsB hsubB hpushB hq'' hrestB =>
+  have hbs2 : bs2.val = [rA, rB] := by
+    rw [Leap.Refinement.Models.vec_push_val hpushB, Leap.Refinement.Models.vec_push_val hpushA, hnil]; rfl
+  cases hrestB
+  rw [hbs2] at hbs
+  obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
+  -- first operand: opened binders
+  obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
+    openSteps_first nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
+  rw [hloc, List.nil_append] at hloc1
+  rw [hnil, List.nil_append] at hls1
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h)
+  have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
+  have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+    (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
+  -- second operand: no new binders, same locals
+  have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
+  obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
+  obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
+    openSteps_post nativeAuthorizedFrame hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
+      (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
+  obtain ⟨hqB, hrawB⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
+    (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
+  -- the final store and the logical world's nodes
+  have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
+  have hxB := hp2.xN.trans hqB.xN
+  have hnd'' : ∀ u : U32, termCell t2.scope u.val = L.nodes u.val := hnd
+  -- the peeled binders are the opened ones
+  have hpA := peelWrittenBinders_mono hxA n.val a hpeelA
+  rw [peelWrittenBinders_congr hnd'' n.val a, hpeel1] at hpA
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpA).symm
+  have hpB := peelWrittenBinders_mono hxB n.val b hpeelB
+  rw [peelWrittenBinders_congr hnd'' n.val b, hpeel2] at hpB
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpB).symm
+  rw [hloc] at hob
+  have hlen : ids.length = n.val := by rw [hob.length.1]; exact hP.length
+  have hnodup : ids.Nodup := ids_nodup_of_val (hob.ids_val)
+  -- the opened readings
+  have hfsE2 : fs2 = ids.map .free :=
+    freeArgs_eq (hxs.imp fun _ _ h => hqA.xN.cells _ _ h) (by rw [hls1] at hfs2; exact hfs2)
+  rw [hfsE] at hrawA
+  rw [hfsE2] at hrawB
+  have hrA := rawTermDenotes_congr hnd'' (hrawA.mono hxB.cells)
+  have hrB := rawTermDenotes_congr hnd'' hrawB
+  have hbAL := rawTermDenotes_congr hnd'' (hbA.mono hxA.cells)
+  have hbBL := rawTermDenotes_congr hnd'' (hbB.mono hqB.xN.cells)
+  have hmbA := exprDenotes_maxBound hdenA hbAL
+  have hmbB := exprDenotes_maxBound hdenB hbBL
+  have hclA : (tbA.substBlock (ids.map .free) 0).maxBound = 0 :=
+    Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
+  have hclB : (tbB.substBlock (ids.map .free) 0).maxBound = 0 :=
+    Nat.le_zero.mp (maxBound_substBlock_free ids tbB 0 (by omega))
+  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hbAL hrA
+  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hbBL hrB
+  -- the telescope of the opened locals
+  obtain ⟨ρ, hΓ, hEnvT, hrig, -, hfree, hlocOK⟩ := openedTele_sound (T := G''.locals) (Δ := Δ) hL.knownMatch hL hnd
+    (zsF := ({ c1.en with t := t1 } : nbe.Engine).locals.val)
+    (fun lid l hl => by
+      obtain ⟨tyE, hget, hev⟩ := hep.inv.extra.openLocals lid l hl
+      rw [hep.sameLocalsVec] at hget
+      exact ⟨tyE, hget, Evidence.replays hev rfl⟩)
+    (fun c hc => .inl (.inl hc)) (fun z hz c hc => .inr ⟨z, hz, hc⟩) hP hWF hlen
+    ((hob.mono hxA).congr hnd'') (by show zs <+: c1.en.locals.val; rw [hloc1])
+  exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
+    Ξ.letSubst e₁ e₂ T T hΓ hEnvT (fun lvl hne => absurd (hrig lvl) hne) hlocOK hfree
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA.le (Nat.zero_le i))
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB.le (Nat.zero_le i))
+    hdenA' hptA' hdenB' hptB' htyA htyB).1
+
+open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
+  Leap.Refinement.Levels in
 /-- Soundness of the final defeq pass over the checker's input world. -/
 theorem defeq_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
@@ -619,87 +730,7 @@ theorem defeq_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
   obtain ⟨hpost, -⟩ := openRun_post hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
   obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
-  refine ⟨hpost.env.trans henv, hpost.context.trans hctx, hpost.known.trans hkn, ht ▸ hpost.xN, ht ▸ hpost.xL,
-    hep.sameT, hpost.outer.store, hpost.outer.levels, hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
-  intro L hL bs₁ body₁ hpeel1 m Ξ hP hWF bs₂ body₂ hpeel2 e₁ e₂ T hdenA hptA hdenB hptB htyA htyB
-  have hnd := nodes_eq_of_agrees hL
-  have hnil : (alloc.vec.Vec.new U32).val = [] := rfl
-  cases hrun with
-  | @cons _ _ _ _ _ _ q' c1 ls1 bodyA rA t1 bs1 _ _ _ hsA hsubA hpushA hq' hrestA =>
-  cases hrestA with
-  | @cons _ _ _ _ _ _ q'' c2 ls2 bodyB rB t2 bs2 _ _ _ hsB hsubB hpushB hq'' hrestB =>
-  have hbs2 : bs2.val = [rA, rB] := by
-    rw [Leap.Refinement.Models.vec_push_val hpushB, Leap.Refinement.Models.vec_push_val hpushA, hnil]; rfl
-  cases hrestB
-  rw [hbs2] at hbs
-  obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
-  -- first operand: opened binders
-  obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
-  rw [hloc, List.nil_append] at hloc1
-  rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hta .nil (fun h => absurd rfl h)
-  have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
-  have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
-    (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
-  -- second operand: no new binders, same locals
-  have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
-  obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
-  obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
-    openSteps_post hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
-      (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
-  obtain ⟨hqB, hrawB⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
-    (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
-  -- the final store and the logical world's nodes
-  have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
-  have hxB := hp2.xN.trans hqB.xN
-  have hnd'' : ∀ u : U32, termCell t2.scope u.val = L.nodes u.val := hnd
-  -- the peeled binders are the opened ones
-  have hpA := peelWrittenBinders_mono hxA n.val a hpeelA
-  rw [peelWrittenBinders_congr hnd'' n.val a, hpeel1] at hpA
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpA).symm
-  have hpB := peelWrittenBinders_mono hxB n.val b hpeelB
-  rw [peelWrittenBinders_congr hnd'' n.val b, hpeel2] at hpB
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpB).symm
-  rw [hloc] at hob
-  have hlen : ids.length = n.val := by rw [hob.length.1]; exact hP.length
-  have hnodup : ids.Nodup := ids_nodup_of_val (hob.ids_val)
-  -- the opened readings
-  have hfsE2 : fs2 = ids.map .free :=
-    freeArgs_eq (hxs.imp fun _ _ h => hqA.xN.cells _ _ h) (by rw [hls1] at hfs2; exact hfs2)
-  rw [hfsE] at hrawA
-  rw [hfsE2] at hrawB
-  have hrA := rawTermDenotes_congr hnd'' (hrawA.mono hxB.cells)
-  have hrB := rawTermDenotes_congr hnd'' hrawB
-  have hbAL := rawTermDenotes_congr hnd'' (hbA.mono hxA.cells)
-  have hbBL := rawTermDenotes_congr hnd'' (hbB.mono hqB.xN.cells)
-  have hmbA := exprDenotes_maxBound hdenA hbAL
-  have hmbB := exprDenotes_maxBound hdenB hbBL
-  have hclA : (tbA.substBlock (ids.map .free) 0).maxBound = 0 :=
-    Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
-  have hclB : (tbB.substBlock (ids.map .free) 0).maxBound = 0 :=
-    Nat.le_zero.mp (maxBound_substBlock_free ids tbB 0 (by omega))
-  have heClA : RawTermDenotes L.nodes bodyA (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbA 0 (exprDenotes_none_noFree hdenA hbAL) (by omega)]; exact hbAL
-  have heClB : RawTermDenotes L.nodes bodyB (closeStack (tbB.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbB 0 (exprDenotes_none_noFree hdenB hbBL) (by omega)]; exact hbBL
-  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hrA hclA heClA
-  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hrB hclB heClB
-  -- the telescope of the opened locals
-  obtain ⟨ρ, hΓ, hEnvT, hrig, -, hfree, hlocOK⟩ := openedTele_sound (T := G''.locals) (Δ := Δ) hL.knownMatch hL hnd
-    (zsF := ({ c1.en with t := t1 } : nbe.Engine).locals.val)
-    (fun lid l hl => by
-      obtain ⟨tyE, hget, hev⟩ := hep.inv.extra.openLocals lid l hl
-      rw [hep.sameLocalsVec] at hget
-      exact ⟨tyE, hget, Evidence.replays hev rfl⟩)
-    (fun c hc => .inl (.inl hc)) (fun z hz c hc => .inr ⟨z, hz, hc⟩) hP hWF hlen
-    ((hob.mono hxA).congr hnd'') (by show zs <+: c1.en.locals.val; rw [hloc1])
-  exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
-    Ξ.letSubst e₁ e₂ T T hΓ hEnvT (fun lvl hne => absurd (hrig lvl) hne) hlocOK hfree
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA i)
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB i)
-    hdenA' hptA' hdenB' hptB' htyA htyB).1
+  exact defeq_of_true hrun hbs hinv ho ht henv hctx hkn hloc hta htb hpost hep hEvA hEvB hConv
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in

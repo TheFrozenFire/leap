@@ -285,11 +285,13 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
 progresses: without a refresh the context and counter stay, and a refresh after a spelling progresses them. Route: unfold
 to `insert_arc` as in `insert_decl_env`; `rfl` and `ContextProgress.refl` without a refresh,
 `refresh_context_progress` (its record and its progress) at one. -/
-theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+theorem insert_decl_context_frame {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
     out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
-      ContextProgress out inp := by
+      ContextProgress out inp ∧
+      ((out.context = inp.context ∧ out.generations = inp.generations) ∨
+       parse.views.Input.refresh_context { inp with env := out.env } false = .ok out) := by
   unfold parse.Input.insert_decl at h
   simp only [lift, bind_ok] at h
   unfold parse.Input.insert_decl_arc at h
@@ -298,18 +300,31 @@ theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
   cases r with
   | Err _ =>
     cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact ⟨rfl, ContextProgress.refl _⟩
+    exact ⟨rfl, ContextProgress.refl _, .inl ⟨rfl, rfl⟩⟩
   | Ok u =>
     obtain ⟨b, -, h⟩ := bind_eq_ok h
     cases b
     · cases (Prod.mk.inj (Result.ok_injective h)).2
-      exact ⟨rfl, ContextProgress.refl _⟩
+      exact ⟨rfl, ContextProgress.refl _, .inl ⟨rfl, rfl⟩⟩
     · simp only [↓reduceIte] at h
       obtain ⟨self1, hr, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).2
       obtain ⟨hrec, -, hgen, hctx⟩ := refresh_context_progress hr
-      refine ⟨?_, hgen, hctx⟩
-      rw [hrec]
+      refine ⟨?_, ⟨hgen, hctx⟩, .inr ?_⟩
+      · rw [hrec]
+      · have environment := congrArg (·.env) hrec
+        rw [environment]
+        exact hr
+
+
+theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out inp := by
+  obtain ⟨shape, progress, _⟩ := insert_decl_context_frame h
+  exact ⟨shape, progress⟩
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}

@@ -23,7 +23,7 @@ theorems = [
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_of_signature_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_unpacked_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_plain_src" },
-  { theorem = "Leap.Host.Transfer.builtins.validate_inductive_flat_src" },
+  { theorem = "Leap.Host.Transfer.builtins.validate_flat_src" },
 ]
 
 [contracts."Kernel.check.Checker.new"]
@@ -33,7 +33,10 @@ theorems = [{ theorem = "Leap.Host.Transfer.check.Checker.new_fresh_normalize_bu
 theorems = [{ theorem = "Layered.Stateful.check_declaration_soundP" }]
 
 [contracts."Kernel.check.check_typed"]
-theorems = [{ theorem = "Layered.Stateful.check_typed_soundP" }]
+theorems = [
+  { theorem = "Layered.Stateful.workerCheckTyped_certP" },
+  { theorem = "Layered.Stateful.check_typed_worker_phys_runP" },
+]
 
 [contracts."Kernel.declaration.Input.declare"]
 theorems = [
@@ -123,7 +126,7 @@ theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_frameP" }]
 [contracts."Kernel.parse.Input.take_package_store"]
 theorems = [
   { theorem = "Layered.Check.take_package_store_frameP" },
-  { theorem = "Layered.Stateful.package_store_backingP" },
+  { theorem = "Layered.Stateful.package_store_packed_backingP" },
   { theorem = "Layered.Stateful.package_store_split_runP" },
   { theorem = "Layered.Stateful.package_store_tagP" },
 ]
@@ -180,6 +183,7 @@ theorems = [
 [contracts."Kernel.parse.validate_signature"]
 theorems = [
   { theorem = "Leap.Host.Transfer.parse.validate_signature_constant_src" },
+  { theorem = "Leap.Host.Transfer.parse.validate_signature_flat_src" },
   { theorem = "Leap.Host.Transfer.parse.validate_signature_noncomputing_src" },
   { theorem = "Leap.Host.Transfer.parse.validate_signature_of_src" },
 ]

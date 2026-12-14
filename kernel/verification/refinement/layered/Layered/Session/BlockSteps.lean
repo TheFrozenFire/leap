@@ -194,17 +194,6 @@ theorem check_block_literals_kept {input input' : parse.Input} {inds : Slice ind
 
 /-! ### Recursor names -/
 
-theorem rec_ascii : ∀ c ∈ "rec".toList, c.toNat < 128 := by
-  intro c hc
-  have h : ("rec".toList.all fun c => decide (c.toNat < 128)) = true := by decide
-  simp only [List.all_eq_true, decide_eq_true_eq] at h
-  exact h c hc
-
-theorem rec_utf8 : strToUTF8? (toStr "rec") = some "rec" := by
-  apply strToUTF8_of_bytes
-  unfold bv
-  rw [toStr_ascii (s := "rec") (lit_fits _ (by decide)) rec_ascii, sbv_ascii rec_ascii]
-
 /-- Interning `X.rec` for each live name keeps the core, grows the name arenas and keeps the open journal. -/
 theorem reserved_recursor_names_loop_core :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)

@@ -867,7 +867,7 @@ private theorem ModuleInputAt.after_native_registration {checked after : parse.I
         fun row group found => classified row group ((readEq key row).mp found)⟩
   have ready : WriterEntryReady after := ⟨⟨rows, kept⟩, (names.name_keys entry.ready.names entry.ready.compact).1, artifacts,
     terms.symm ▸ entry.ready.store, terms.symm ▸ entry.ready.levels, terms.symm ▸ entry.ready.inst,
-    (names.name_keys entry.ready.names entry.ready.compact).2⟩
+    (names.name_keys entry.ready.names entry.ready.compact).2.1⟩
   obtain ⟨next, coordinate⟩ := prior.after_native_registration (epoch := epoch) trace output freshHistory
   have nextHistory : ModuleHistoryAt next := by
     constructor

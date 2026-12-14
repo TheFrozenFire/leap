@@ -15,12 +15,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
 
-private theorem sourceBind {A B : Type} {step : Result A} {next : A → Result B} {a : A} {b : B}
-    (hStep : step = Result.ok a) (hNext : next a = Result.ok b) :
-    Aeneas.Std.bind step next = Result.ok b := by
-  rw [hStep, bind_ok]
-  exact hNext
-
 private theorem scope_backend.Storage.find_hinted_loop0_src
     {next : Option U32} {s : scope_backend.Storage} {hash : U64} {includeBase leaf : Bool}
     {node : expr_ast.Node} {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32}
@@ -148,7 +142,7 @@ local macro "prepareNodeLookup" : tactic => `(tactic| (
   obtain ⟨_, hashRun, run⟩ := body_bind_lift_ok run
   rw [hashRun, bind_ok]
   obtain ⟨lookup, _, search, run⟩ := body_bind_ok run
-  refine sourceBind (a := lookup) ?_ ?_
+  refine (bind_ok_of (a := lookup) ?_).trans ?_
   on_goal 1 =>
     obtain ⟨_, includeRun, search⟩ := body_bind_lift_ok search
     rw [includeRun, bind_ok]
@@ -398,7 +392,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
     obtain ⟨hints, loaded, run⟩ := bind_lift_ok run
     rw [loaded, bind_ok]
     obtain ⟨route, mid, inspect, run⟩ := MBody.evalWith_bind_ok run
-    refine sourceBind (a := route) ?_ ?_
+    refine (bind_ok_of (a := route) ?_).trans ?_
     · cases hints with
       | none => exact (MBody.evalWith_lift_ok inspect).1
       | some packedHints =>

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check a gated round's import-coverage and transfer-inventory results against their recorded exits and PREV.
+"""Check a gated round's import-coverage, transfer-inventory and binder-site results against PREV.
 
-Usage: gate-reports.py imports|inventory OUT PREV. gate.sh runs each after its step and again at the verdict. The
-recorded exit is the single `imports-exit=` or `inventory-exit=` line of OUT/status. Exits 1 with the reasons when
-the result is not a recognised outcome.
+Usage: gate-reports.py imports|inventory|unused-variables|discarded-bindings|premises OUT PREV. gate.sh runs imports
+and inventory after their step and again at the verdict; the recorded exit is the single `imports-exit=` or
+`inventory-exit=` line of OUT/status. Exits 1 with the reasons when the result is not a recognised outcome.
 
 imports: `check-imports.py --oleans` with no open theorem must exit 0 with no problem row. With open theorems
 TransferImports fails, so exit 1 is recognised when the problem rows are exactly its two missing outputs and PREV's
@@ -12,7 +12,17 @@ log had the same two.
 inventory: `transfer_inventory.py --check` exits 1 exactly when a transfer instantiation is missing, a proof is
 unreached or a borrow record is invalid (transfer_inventory.py's `main`). The report needs numeric SUMMARY rows, and
 an invalid borrow record (a BORROW_RECORD whose status is not `recorded`) fails in any case.
+
+unused-variables, discarded-bindings, premises: the list LIST.txt (binder-sites.py's output, through
+gate-baseline.sh) of OUT and of PREV must each start with its round's HEAD. Sites are counted by file, declaration and
+name, and premises also by family; each count above PREV's is a new site, written to LIST-new.txt. A new unused variable or discarded binding
+fails; new premises are listed for review. The unused variables of required-binders.tsv are the binder names a
+release-audit command (`#audit_export` or `#audit_conditional`) checks: a site matches a row only as an outer binder of
+the command's statement (part `outer`), each row must be matched exactly its listed count of times, they are written to
+binders-required.txt, and they are outside the comparison with PREV. A nested site with a required binder's name is an
+ordinary site.
 """
+import collections
 from pathlib import Path
 import re
 import sys
@@ -89,9 +99,65 @@ def inventory(out, prev):
     return errors
 
 
+def head(directory):
+    lines = [l for l in (directory / "status").read_text().splitlines() if l.startswith("HEAD ")]
+    return lines[0] if len(lines) == 1 else None
+
+
+def site_rows(directory, name, errors):
+    """The rows of a round's site list, or none with an error when it is missing or not headed by the round's HEAD."""
+    path = directory / f"{name}.txt"
+    lines = path.read_text().splitlines() if path.exists() else []
+    if not lines or head(directory) is None or lines[0] != head(directory):
+        errors.append(f"{path} is missing or not headed by its round's HEAD")
+        return []
+    rows = [l.split("\t") for l in lines[1:]]
+    for row in rows:
+        if len(row) != 4:
+            errors.append(f"malformed row in {path}: {row}")
+    return [r for r in rows if len(r) == 4]
+
+
+def outer(row):
+    """Whether an unused-variable row is an outer binder of a release-audit command's statement."""
+    return row[3] in ("#audit_export:outer", "#audit_conditional:outer")
+
+
+def sites(name, out, prev):
+    errors = []
+    # A row's key: file, declaration and name, and a premise's family.
+    key = (lambda r: (*r[:3], r[3].split(":")[0])) if name == "premises" else (lambda r: tuple(r[:3]))
+    new_rows, old_rows = site_rows(out, name, errors), site_rows(prev, name, errors)
+    required = {}
+    if name == "unused-variables":
+        table = [l.split("\t") for l in (Path(__file__).resolve().parent / "required-binders.tsv")
+                 .read_text().splitlines()[1:]]
+        required = {tuple(r[:3]): int(r[3]) for r in table}
+        found = collections.Counter(tuple(r[:3]) for r in new_rows if outer(r))
+        (out / "binders-required.txt").write_text(
+            "".join("\t".join([*site, str(found[site])]) + "\n" for site in sorted(required)))
+        for site, count in sorted(required.items()):
+            if found[site] != count:
+                errors.append(f"required binder {' '.join(site)} occurs {found[site]} times, not {count}")
+    new = [r for r in new_rows if not (tuple(r[:3]) in required and outer(r))]
+    old = collections.Counter(key(r) for r in old_rows if not (tuple(r[:3]) in required and outer(r)))
+    added = []
+    for row in new:
+        if old[key(row)]:
+            old[key(row)] -= 1
+        else:
+            added.append(row)
+    (out / f"{name}-new.txt").write_text("".join("\t".join(r) + "\n" for r in added))
+    if added and name != "premises":
+        errors.append(f"{len(added)} new {name} sites (see {name}-new.txt)")
+    return errors
+
+
 if __name__ == "__main__":
     kind, out, prev = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    errors = {"imports": imports, "inventory": inventory}[kind](out, prev)
+    checks = {"imports": imports, "inventory": inventory}
+    checks.update({n: lambda o, p, n=n: sites(n, o, p) for n in ("unused-variables", "discarded-bindings", "premises")})
+    errors = checks[kind](out, prev)
     if errors:
         print("\n".join(errors))
         sys.exit(1)

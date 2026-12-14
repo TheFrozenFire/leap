@@ -241,9 +241,30 @@ theorem terms_checkpoint_spec {t : term.Terms} {cp : term.TermsCheckpoint}
 
 /-! ### Module views across transactions -/
 
+/-- Clearing local view maps writes only those maps and the view generation. -/
+theorem clear_view_fields {before after : parse.views.ModuleViews}
+    (call : before.clear_view = Result.ok after) :
+    after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
+  unfold parse.views.ModuleViews.clear_view at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+
+/-- Clearing local view maps retains the active view. -/
 theorem clear_view_current {v v' : parse.views.ModuleViews}
-    (h : parse.views.ModuleViews.clear_view v = Result.ok v') : v'.current = v.current := by
-  sorry
+    (call : v.clear_view = Result.ok v') : v'.current = v.current := by
+  have current := congrArg parse.views.ModuleViews.current (clear_view_fields call)
+  exact current
 
 /-- `ModuleViews::begin` keeps the current view and records it in the mark. -/
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}
@@ -266,6 +287,20 @@ theorem views_commit_current {v v' : parse.views.ModuleViews} {mark : parse.view
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     cases Result.ok_injective h
     exact hv
+
+/-- A commit to a mark taken outside a view leaves no current view. -/
+theorem views_commit_mark_inactive {v v' : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (commit : parse.views.ModuleViews.commit v mark = Result.ok v')
+    (inactive : mark.current = none) : v'.current = none := by
+  cases current : v.current with
+  | none => exact views_commit_current commit current
+  | some _ =>
+    unfold parse.views.ModuleViews.commit at commit
+    iterate 6 obtain ⟨_, _, commit⟩ := bind_eq_ok commit
+    simp only [inactive, current, core.option.Option.is_none, core.option.Option.is_some,
+      Option.isNone_none, Option.isSome_some, ↓reduceIte] at commit
+    iterate 2 obtain ⟨_, _, commit⟩ := bind_eq_ok commit
+    exact clear_view_current commit
 
 /-- `ModuleViews::rollback` to a mark taken outside a view leaves no current view. -/
 theorem views_rollback_current {v v' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
@@ -598,6 +633,19 @@ theorem bind_ok_of {α β : Type} {x : Result α} {f : α → Result β} {a : α
     (hx : x = Result.ok a) (hf : f a = Result.ok y) : (do let a ← x; f a) = Result.ok y := by
   subst hx
   simpa using hf
+
+/-- `bind_ok_of` with a fact about the intermediate value handed to the continuation. -/
+theorem bind_ok_step {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β} {P : α → Prop}
+    (read : x = Result.ok a ∧ P a) (rest : P a → f a = Result.ok b) :
+    Aeneas.Std.bind x f = Result.ok b :=
+  bind_ok_of read.1 (rest read.2)
+
+/-- `bind_ok_step` carrying a fact about the final value as well. -/
+theorem bind_ok_path {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
+    {P : α → Prop} {Q : β → Prop}
+    (read : x = Result.ok a ∧ P a) (tail : P a → f a = Result.ok b ∧ Q b) :
+    Aeneas.Std.bind x f = Result.ok b ∧ Q b :=
+  ⟨bind_ok_of read.1 (tail read.2).1, (tail read.2).2⟩
 
 open Classical in
 theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔ Q a) (f : α → β) :

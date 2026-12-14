@@ -351,7 +351,7 @@ private theorem checking_tables_loop_ok (e : env.Environment) (n_names : Usize)
 
 /-- `env.Environment.checking_tables` produces a `CheckingCache` satisfying all `EnvRows` table
 invariants (`dense`, `metaAbsent`, `metaClass`, `metaNonrec`, `metaPresent`). -/
-private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
     {cc : alloc.sync.Arc env.CheckingCache}
     (hE : EnvRows ev rows) (hNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names)
     (hNWF : ArenaWF ev.names)

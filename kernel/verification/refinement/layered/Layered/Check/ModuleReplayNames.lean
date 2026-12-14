@@ -91,13 +91,30 @@ private theorem num_name_to_intern {ev ev' : env.Environment} {pre n : U32} {num
   rw [hev] at hin
   exact ⟨buf, buf', hin⟩
 
+/-- Existing spelling bindings survive decoder interning and publication. -/
+def NameBindingsKept (before after : env.Environment) : Prop :=
+  ∀ text key, nameGet before text = .ok (some key) → nameGet after text = .ok (some key)
+
+private theorem NameBindingsKept.trans {before middle after : env.Environment}
+    (first : NameBindingsKept before middle) (rest : NameBindingsKept middle after) :
+    NameBindingsKept before after :=
+  fun text key read => rest text key (first text key read)
+
+private theorem NameBindingsKept.of_fields {before after : env.Environment}
+    (fields : envNameFields after = envNameFields before) : NameBindingsKept before after := by
+  intro text key read
+  unfold nameGet at *
+  have same : after.name_map = before.name_map := congrArg (·.2.1) fields
+  rw [same]
+  exact read
+
 /-- A returned string interning call either finds a live key or reads the
 prefix while building its display. Only the text validity is inherited. -/
 private theorem name_keys_str {before after : env.Environment} {parent n : U32} {part : Str}
     (names : NameKeysOK before) (hcomp : before.compact_name_intern = none)
     (utf8 : ∃ text, strToUTF8? part = some text)
     (call : before.str_name parent part = Result.ok (n, after)) :
-    NameKeysOK after ∧ after.compact_name_intern = none := by
+    NameKeysOK after ∧ after.compact_name_intern = none ∧ NameBindingsKept before after := by
   obtain ⟨buf, buf', hin⟩ := str_name_to_intern hcomp call
   have hpre : parent.val < arenaLen before.name_keys := by
     rcases intern_name_old_or_display names.tables hin with old | ⟨_, read⟩
@@ -105,14 +122,15 @@ private theorem name_keys_str {before after : env.Environment} {parent n : U32} 
     · unfold keyDisplay at read
       obtain ⟨⟨_, _⟩, formatted, _⟩ := bind_eq_ok read
       exact format_str_parent_live names.tables formatted
-  exact Layered.Session.NameKeysOK.strName names hcomp hpre utf8 call
+  obtain ⟨keys, compact⟩ := Layered.Session.NameKeysOK.strName names hcomp hpre utf8 call
+  exact ⟨keys, compact, (intern_name_frame hin).bindings⟩
 
 /-- Numeric interning obtains prefix liveness from its returned call. -/
 private theorem name_keys_num {before after : env.Environment} {parent n : U32}
     {part : num_bigint.biguint.BigUint} (names : NameKeysOK before)
     (hcomp : before.compact_name_intern = none)
     (call : before.num_name parent part = Result.ok (n, after)) :
-    NameKeysOK after ∧ after.compact_name_intern = none := by
+    NameKeysOK after ∧ after.compact_name_intern = none ∧ NameBindingsKept before after := by
   obtain ⟨buf, buf', hin⟩ := num_name_to_intern hcomp call
   have hpre : parent.val < arenaLen before.name_keys := by
     rcases intern_name_old_or_display names.tables hin with old | ⟨_, read⟩
@@ -120,7 +138,8 @@ private theorem name_keys_num {before after : env.Environment} {parent n : U32}
     · unfold keyDisplay at read
       obtain ⟨⟨_, _⟩, formatted, _⟩ := bind_eq_ok read
       exact format_num_parent_live names.tables formatted
-  exact Layered.Session.NameKeysOK.numName names hcomp hpre call
+  obtain ⟨keys, compact⟩ := Layered.Session.NameKeysOK.numName names hcomp hpre call
+  exact ⟨keys, compact, (intern_name_frame hin).bindings⟩
 
 /-- A structural string suffix read from the receiver's keys is UTF-8. -/
 private theorem name_key_suffix_utf8 {environment : env.Environment} {n parent : U32}
@@ -210,7 +229,8 @@ private theorem ascii_name_loop {text : Str} {bytes : Slice U8}
         · obtain ⟨s2, hidx, hpart⟩ := bind_eq_ok hpart
           obtain ⟨⟨n3, self3⟩, hstr, hpart⟩ := bind_eq_ok hpart
           cases (Prod.mk.inj (Result.ok_injective hpart)).1
-          exact name_keys_str keys hcomp (ascii_component ascii hidx) hstr
+          obtain ⟨nextKeys, nextCompact, _⟩ := name_keys_str keys hcomp (ascii_component ascii hidx) hstr
+          exact ⟨nextKeys, nextCompact⟩
         · cases (Prod.mk.inj (Result.ok_injective hpart)).1
           exact ⟨keys, hcomp⟩
     exact ih _ _ _ _ _ call hnext.1 hnext.2
@@ -246,12 +266,13 @@ before the primitive sort check. -/
 theorem quotient_replay_name_keys {input output : parse.Input} {row : env.Decl} {display : U32}
     (keys : NameKeysOK input.env) (hcomp : input.env.compact_name_intern = none)
     (replayed : quotient.check_replayed input row display = Result.ok (.Ok (), output)) :
-    NameKeysOK output.env ∧ output.env.compact_name_intern = none := by
+    NameKeysOK output.env ∧ output.env.compact_name_intern = none ∧ NameBindingsKept input.env output.env := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, atCtor, _, primitive, _⟩ := quotient_replayed_calls replayed
   rw [quotient_primitive_frame primitive]
   rcases atCtor with ⟨_, _, named, _⟩ | ⟨_, _, rfl, _⟩
-  · exact name_quot_ctor_keys keys hcomp named
-  · exact ⟨keys, hcomp⟩
+  · obtain ⟨newKeys, compact⟩ := name_quot_ctor_keys keys hcomp named
+    exact ⟨newKeys, compact, (name_frame named).bindings⟩
+  · exact ⟨keys, hcomp, fun _ _ read => read⟩
 
 private theorem DecoderNameText.utf8 {entry : env.Environment} {part : Str}
     (read : DecoderNameText entry part) (keys : NameKeysOK entry) :
@@ -264,16 +285,18 @@ private theorem DecoderNameText.utf8 {entry : env.Environment} {part : Str}
 theorem DecoderNameSteps.name_keys {entry after : env.Environment}
     (steps : DecoderNameSteps entry after) (keys : NameKeysOK entry)
     (hcomp : entry.compact_name_intern = none) :
-    NameKeysOK after ∧ after.compact_name_intern = none := by
+    NameKeysOK after ∧ after.compact_name_intern = none ∧ NameBindingsKept entry after := by
   induction steps with
-  | refl => exact ⟨keys, hcomp⟩
+  | refl => exact ⟨keys, hcomp, fun _ _ read => read⟩
   | num call => exact name_keys_num keys hcomp call
   | trans _ _ first second =>
-    obtain ⟨k1, c1⟩ := first keys hcomp
-    exact second k1 c1
+    obtain ⟨k1, c1, names1⟩ := first keys hcomp
+    obtain ⟨k2, c2, names2⟩ := second k1 c1
+    exact ⟨k2, c2, names1.trans names2⟩
   | str _ read call ih =>
-    obtain ⟨k1, c1⟩ := ih keys hcomp
-    exact name_keys_str k1 c1 (read.utf8 keys) call
+    obtain ⟨k1, c1, names1⟩ := ih keys hcomp
+    obtain ⟨k2, c2, names2⟩ := name_keys_str k1 c1 (read.utf8 keys) call
+    exact ⟨k2, c2, names1.trans names2⟩
 
 private theorem name_keys_frame {entry after : env.Environment} (keys : NameKeysOK entry)
     (same : envNameFields after = envNameFields entry) : NameKeysOK after :=
@@ -615,21 +638,26 @@ theorem checkpoint_compact {before after : parse.Input} {cp : parse.transaction.
   have frame := flush_success_frame mapErr mapErrOk store levels memo names.tables.flush flush
   exact (begin_env_compact began).trans frame.compact
 
-private theorem BlockPublication.compact_eq {input output : parse.Input}
+/-- Both name-table frames refer to the same actual precheck state. -/
+private theorem BlockPublication.name_fields {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
-    {reader tail : parse.artifact.wire.Reader} {start : Usize}
-    (publication : BlockPublication input output group declarations reader tail start) :
-    ∃ checked : parse.Input,
+    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
+    (publication : BlockPublication input output group declarations reader tail start)
+    (before : EnvRows input.env prior) :
+    ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
       output.env.compact_name_intern = checked.env.compact_name_intern ∧
       (checked = input ∨ ∃ row display, quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
   cases publication with
-  | rechecked _ _ _ check post _ _ _ _ =>
-    exact ⟨input, by rw [post]; exact mutual_definitions_compact check, .inl rfl⟩
-  | @inserted _ checked _ _ _ _ _ checking _ _ _ publish =>
-    refine ⟨checked, read_block_loop0_loop1_compact _ _ _ _ _ _ _ publish, ?_⟩
-    rcases checking with rfl | ⟨row, display, _, check⟩
-    · exact .inl rfl
+  | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
+    obtain ⟨_, _, _, names, _⟩ :=
+      insert_registration_rows (input := { checked with count }) (before.kept kept) publish
+    refine ⟨checked, names, read_block_loop0_loop1_compact _ _ _ _ _ _ _ publish, ?_⟩
+    rcases checking with same | ⟨row, display, _, check⟩
+    · exact .inl same
     · exact .inr ⟨row, display, check⟩
+  | rechecked _ _ operands check post _ _ _ _ =>
+    exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2.1,
+      by rw [post]; exact mutual_definitions_compact check, .inl rfl⟩
 
 /-- Publication retains the decoder's name interning, including the
 optional quotient constructor spelling. -/
@@ -639,24 +667,24 @@ theorem PayloadBlocksRead.preserves_name_keys {imports needs rows directory inde
     (table : EnvRows input.env prior) (keys : NameKeysOK input.env)
     (hcomp : input.env.compact_name_intern = none)
     (distinct : (declarations.flatten.map env.Decl.name).Nodup) :
-    NameKeysOK output.env ∧ output.env.compact_name_intern = none := by
+    NameKeysOK output.env ∧ output.env.compact_name_intern = none ∧ NameBindingsKept input.env output.env := by
   induction trace generalizing prior with
-  | nil => exact ⟨keys, hcomp⟩
+  | nil => exact ⟨keys, hcomp, fun _ _ read => read⟩
   | @cons _ _ input _ _ _ _ decoded _ complete next _ rest _ _ _ _ _ _ _ decodedAt publication _ _ ih =>
     have parts : (decoded.map env.Decl.name ++ rest.flatten.map env.Decl.name).Nodup := by
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
     have nextRows := (published.rows_frame table (by simpa only [decodedAt] using headKeys)).1
-    obtain ⟨checked, fields, hbranch⟩ := published.name_fields table
-    obtain ⟨checked', hcompEq, hbranch'⟩ := published.compact_eq
-    have hcNext : next.env.compact_name_intern = none := by
-      rcases hbranch' with rfl | ⟨row, display, replayed⟩
-      · exact hcompEq.trans hcomp
-      · exact hcompEq.trans (quotient_replay_name_keys keys hcomp replayed).2
-    rcases hbranch with rfl | ⟨row, display, replayed⟩
-    · exact ih nextRows (name_keys_frame keys fields) hcNext restKeys
-    · exact ih nextRows (name_keys_frame (quotient_replay_name_keys keys hcomp replayed).1 fields) hcNext restKeys
+    obtain ⟨checked, fields, compact, hbranch⟩ := published.name_fields table
+    have ⟨midKeys, midCompact, midBindings⟩ :
+        NameKeysOK next.env ∧ next.env.compact_name_intern = none ∧ NameBindingsKept input.env next.env := by
+      rcases hbranch with rfl | ⟨row, display, replayed⟩
+      · exact ⟨name_keys_frame keys fields, compact.trans hcomp, .of_fields fields⟩
+      · obtain ⟨checkedKeys, checkedCompact, bindings⟩ := quotient_replay_name_keys keys hcomp replayed
+        exact ⟨name_keys_frame checkedKeys fields, compact.trans checkedCompact, bindings.trans (.of_fields fields)⟩
+    obtain ⟨finalKeys, finalCompact, finalBindings⟩ := ih nextRows midKeys midCompact restKeys
+    exact ⟨finalKeys, finalCompact, midBindings.trans finalBindings⟩
 
 /-- The actual opening checkpoints, structural decoder, and block publication
 preserve the name-key invariant throughout a successful acquisition. -/
@@ -688,7 +716,9 @@ theorem ReaderBinds.replayed_name_keys {H : Type} {inst : parse.artifact.Section
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨_, trace, order, _, _⟩ := call.replayed_rows openedRows
   have openedNames := name_keys_frame markedNames fields
-  obtain ⟨preparedNames, preparedComp⟩ := prepared.1.2.2.2.2.name_keys openedNames openedComp
-  exact trace.preserves_name_keys (openedRows.kept prepared.1.1) preparedNames preparedComp (order.symm ▸ distinct)
+  obtain ⟨preparedNames, preparedComp, _⟩ := prepared.1.2.2.2.2.name_keys openedNames openedComp
+  obtain ⟨keys, compact, _⟩ :=
+    trace.preserves_name_keys (openedRows.kept prepared.1.1) preparedNames preparedComp (order.symm ▸ distinct)
+  exact ⟨keys, compact⟩
 
 end Layered.Check.ModuleCodec

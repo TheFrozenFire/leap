@@ -715,22 +715,27 @@ theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepG
     exact marks
   · exact ⟨caches.baseHolder, caches.constant⟩
 
-/-- m3-inductive §1.4 S0 on the generated run: what the recorded prefix of a `check_block` run hands to the
-continuation, without the cursor. `s₁` is the input the block check is called on, `s` the recorded input after
-`take_package_store`, `checks` the recorded package store, `rows` the row table of `s₁`'s environment and
-`s₀ k g ctr` the entry of the failed core. The fields are the output shape of `take_package_store_fieldsP` (only the
-terms and the package verdicts change), the facts of `take_package_store_frameP`, the generation tag of
-`stage_store`, and what the stage invariant and the refusal frames take from the recorded prefix: the arenas
-extended both ways, `StorePhysOK`, the `StoreInv` witness of `BlockStageInv.storeInv` and the failed core at `s`.
-The continuation is not part of the record. `package_store_split_runP` supplies it from the generated run. -/
-structure PackageStoreSplit (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
+/-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
+kept. -/
+structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model.Row) : Prop where
+  unpoisoned : s'.transaction_failed = false
+  grow : ArenasExtend s s'
+  table : ∃ rows', RepStoreCore s' rows' ∧ (∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)
+  caches : RepCachesFailed s'
+  marks : BlockMarksReads s' g
+  kept : BlockMarksKept s s'
+  frame : BlockFrame s s'
+
+/-- m3-inductive §1.4: the recording run of `check_block` leaves a backed package store and
+a neutral failed core at the recorded input. `modelRows` are the caller's tracked model rows
+and `rows` is the row table used by the native recording. -/
+structure PackageStoreSplit (g : RepGhost) (modelRows : List Model.Row)
     (rows : U32 → Option env.Decl) (s₁ s : parse.Input) (checks : nbe.Store) : Prop where
   shape : ∃ empty : NativeVerdicts, s = { s₁ with t := s.t, package_verdicts := (nbe.Known.NONE, empty) }
   known : checks.verdict_known = s₁.context.known
   record : NativeRecordPost s₁.t s.t s₁.env s₁.context rows checks.native
   holder : HolderOK s.t s₁.env checks.verdict_known checks.native
   tag : checks.generation = some s.context.generation
-  grow : ArenasExtend s₁ s
   rewind : ArenasExtend s s₁
   store : StorePhysOK checks s.t.scope s.env.names
   storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
@@ -738,15 +743,16 @@ structure PackageStoreSplit (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (c
     ((checks.generation = none ∨ checks.generation = some s.context.generation) →
       ∀ kn, nbe.Known.new s.env s.context = .ok kn →
         Layered.Nbe.WorldExtends W (staticWorld s.t s.env s.context kn))
-  core : IndFailCore s₀ k g ctr s
+  core : NeutralFailCore s₁ s g modelRows
+  packed : BlockPackedFrame s₁ s
 
 /-- The recorded input has the environment of the input the block check is called on. -/
-theorem PackageStoreSplit.env_eq {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rows : U32 → Option env.Decl} {checks : nbe.Store} (h : PackageStoreSplit s₀ k g ctr rows s₁ s checks) :
+theorem PackageStoreSplit.env_eq {s₁ s : parse.Input} {g : RepGhost} {modelRows : List Model.Row}
+    {rows : U32 → Option env.Decl} {checks : nbe.Store} (h : PackageStoreSplit g modelRows rows s₁ s checks) :
     s.env = s₁.env := by
   obtain ⟨_, shape⟩ := h.shape
-  have env := congrArg parse.Input.env shape
-  exact env
+  have same := congrArg parse.Input.env shape
+  exact same
 
 /-- `parse.Input.return_package_verdicts` physical/error frame: writes `checks.into_verdicts()`
 back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
@@ -783,7 +789,7 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
   · exact ⟨RepPhysFailed.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) phys.core,
       phys.partialShape, phys.live⟩
   · refine ⟨caches.cached, hhold, caches.baseHolder, ?_, caches.poolPhys, caches.entry,
-      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.declsClosed, ?_, caches.constant⟩
+      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.natLitVisible, caches.declsClosed, ?_, caches.constant⟩
     swap
     · exact caches.fingerprints.mono
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
@@ -6512,7 +6518,7 @@ section
 
 open Leap.Refinement.Fixpoint
 
-private theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
+theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
     (terms : termLen s.scope ≤ termLen t.scope) (levels : arenaLen s.u.levels ≤ arenaLen t.u.levels)
     (h : DeclHandlesIn s d) : DeclHandlesIn t d := by
   refine ⟨h.1.trans_le terms, ?_⟩
@@ -8624,7 +8630,7 @@ private theorem nestedRestoreRecursorLoop {entry : parse.Input} {saved : env.Sav
 
 /-- N3.4 `Nested.restore_recursor`: restores one generated recursor (`nm`, `ty`, each `Rule.ctor`
 via `ctor_mapping`, each `Rule.rhs` via `restore_binders`, and `induct` head), leaving all non-`t`
-fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
+fields unchanged and preserving the during-save store core, `ArenasExtend` and `BlockPackedFrame`. -/
 theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl}
     {d : env.Decl} {recmap : Slice (U32 × U32)}
@@ -13163,7 +13169,7 @@ theorem check_block_with_store_body_frame {reply : env.Environment → DeclMapRe
     {header : inductive.BlockHeader}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hext₀ : ArenasExtend s₀ s₁) (hrep : Rep s₁ k g ctr)
-    (hsplit : PackageStoreSplit s₀ k g ctr rows s₁ s checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s₁ s checks)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : checkBlockWithStoreReply reply s checks inds ctors header .Generated =
@@ -13183,17 +13189,15 @@ theorem check_block_split_frame {reply : env.Environment → DeclMapReply}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hext₀ : ArenasExtend s₀ s) (hrep : Rep s k g ctr)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
-    (hsplit : PackageStoreSplit s₀ k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (r, checked, checks'))
     (hreturn : parse.Input.return_package_verdicts checked checks' = .ok s') :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
-  have hcore := IndFailCore.of_rep_extend hext₀ hrep
-  have hext := hsplit.grow
+  have hext := hsplit.core.grow
   have henv := hsplit.env_eq
-  have hcore₁ := hsplit.core
-  obtain ⟨_, hphys, _, _, _⟩ := hcore.2.2
-  obtain ⟨_, hphys₁, _, _, _⟩ := hcore₁.2.2
+  have hphys := hrep.2.2.1.core
+  obtain ⟨_, hphys₁, _⟩ := hsplit.core.table
   have termsLe : termLen s.t.scope ≤ termLen taken.t.scope :=
     arenaLen_le_of_extends hphys.terms.store.terms.store.packed
       hphys₁.terms.store.terms.store.packed hext.2.2.1.packed
@@ -13238,7 +13242,7 @@ theorem check_block_split_unsafe {reply : env.Environment → DeclMapReply}
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))
@@ -15487,7 +15491,7 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {recs : Slice inductive.Rec}
     {used : NameSet} {recnames : alloc.vec.Vec U32}
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k)
-    (hsplit : PackageStoreSplit s₁ k g ctr rows s₁ s checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s₁ s checks)
     (hwf : BlockInputsWF s₁ inds.val ctors.val) (hhdr : BlockHeaderWF s₁ header)
     (hden : DenotesBlockInputs s₁ inds.val ctors.val header b)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
@@ -15546,10 +15550,130 @@ def SafeRowRefs (rows : List Row) : Prop :=
     ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.constNames e,
       ∃ r' ∈ rows, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
+/-- Each constant name of a closed reading of a model term is among the names the term mentions. -/
+theorem toClosedDExpr_constNames_mem_mentions :
+    ∀ {t : Model.Term} {e},
+      Model.OpenTerm.toClosedDExpr t.toOpen = some e →
+      ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
+  | .bound _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .free _, _, h, _, _ => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h
+  | .sort _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .const nm _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h
+    simpa [Model.DExpr.constNames, Model.Term.mentions] using hn
+  | .natLit _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .strLit _, _, h, n, hn => by
+    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
+  | .app f a, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ef, hf, ea, ha, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hf n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions ha n h2)
+  | .lam d b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
+  | .pi d b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with h1 | h2
+    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
+  | .letE t v b, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨et, ht, ev, hv, eb, hb, rfl⟩ := h
+    simp only [Model.DExpr.constNames, List.mem_append] at hn
+    rcases hn with (h1 | h2) | h3
+    · exact List.mem_append_left _ (List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions ht n h1))
+    · exact List.mem_append_left _ (List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hv n h2))
+    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h3)
+  | .proj o _ s, _, h, n, hn => by
+    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨es, hs, rfl⟩ := h
+    exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
+
+/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
+theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
+    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
+  induction hden with
+  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
+    intro nm hm; simp [Model.Term.mentions] at hm
+  | const cell named _ =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_singleton] at hm
+    subst hm
+    exact ⟨_, .const cell, named⟩
+  | app cell _ _ ihf iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
+  | lam cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
+  | pi cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
+  | letE cell _ _ _ iht ihv ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with (hm | hm) | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
+  | proj cell named _ iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact ⟨_, .projOwner cell, named⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
+
 /-- m3-inductive §2.1: `RepRows`' `SafeBlockRefs` read through the row denotation. -/
 theorem rep_safe_row_refs {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : SafeRowRefs (logical k.entries) := by
-  sorry
+  obtain ⟨-, -, -, rows, -⟩ := id hrep
+  intro r hr unsafeR kindR e closed n hn
+  obtain ⟨hrAll, -⟩ := List.mem_filter.mp hr
+  obtain ⟨h, raw, row, den⟩ := rows.complete r hrAll
+  obtain ⟨m, ment, named⟩ :=
+    denotesTerm_mentions_handle den.type n (toClosedDExpr_constNames_mem_mentions closed n hn)
+  have kindRaw : isInductiveKind raw.kind ∨ isConstructorKind raw.kind := by
+    have dk := den.kind
+    rcases kindR with former | ⟨ind, np, nf, ctor⟩
+    · cases hk : r.kind <;> simp only [hk, Model.Kind.isFormer, Bool.false_eq_true] at former
+      rw [hk] at dk
+      cases hraw : raw.kind <;> simp_all [DenotesKind, isInductiveKind]
+    · rw [ctor] at dk
+      cases hraw : raw.kind <;> simp_all [DenotesKind, isConstructorKind]
+  obtain ⟨d', row', safe', part'⟩ :=
+    rows.safeBlockRefs h raw row (den.unsafeEq.trans unsafeR) kindRaw m ment
+  obtain ⟨r', hr', den'⟩ := rows.sound m d' row'
+  refine ⟨r', List.mem_filter.mpr ⟨hr', ?_⟩, DenotesName.functional (rows.envRows.names m d' row' ▸ den'.name) named, ?_, ?_⟩
+  · simp [← den'.unsafeEq, ← den'.partialEq, safe', part']
+  · rw [← den'.unsafeEq]; exact safe'
+  · rw [← den'.partialEq]; exact part'
 
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
 row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
@@ -19005,7 +19129,7 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))
@@ -19061,7 +19185,7 @@ theorem check_block_split_safe_route {reply : env.Environment → DeclMapReply}
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hsplit : PackageStoreSplit s k g ctr rows s taken checks)
+    (hsplit : PackageStoreSplit g (Model.allRows k.entries) rows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcheck : checkBlockWithStoreReply reply taken checks inds ctors header .Generated =
       .ok (.Ok (), checked, checks'))
@@ -19188,86 +19312,6 @@ private def LoweredCtor (s : parse.Input) (np parent : U32)
   ctor.induct = parent ∧ ctor.index.val = raw.2 ∧ ctor.params.val = np.val ∧
   ctor.fields.val = raw.1.fields.val
 
-private theorem enumerate_ctor_next
-    {iter iter' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter declaration.Constructor)}
-    {o : Option (Usize × declaration.Constructor)}
-    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorVecIntoIter declaration.Constructor) iter = .ok (o, iter')) :
-    (o = none ∧ iter.iter.val = []) ∨
-      ∃ c, o = some (iter.count, c) ∧ iter.iter.val = c :: iter'.iter.val ∧
-        iter'.count.val = iter.count.val + 1 := by
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
-  obtain ⟨⟨o, rem⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases intoIter_next next with ⟨rfl, empty⟩ | ⟨c, rfl, rest⟩
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    exact .inl ⟨rfl, empty⟩
-  · obtain ⟨count, add, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    have sum := UScalar.add_equiv iter.count 1#usize
-    rw [add] at sum
-    simp only [Result.match.ok] at sum
-    have one : (1#usize).val = 1 := rfl
-    refine .inr ⟨c, rfl, rest, ?_⟩
-    change count.val = iter.count.val + 1
-    omega
-
-private theorem add_typed_ctor_rows (input : parse.Input) (np : U32) (names : alloc.vec.Vec U32)
-    (inds : alloc.vec.Vec inductive.Ind) (tail : alloc.vec.into_iter.IntoIter declaration.Inductive)
-    (indices : U32) (unsafeFlag : Bool) (parent : U32) :
-    ∀ iter (ctors out : alloc.vec.Vec inductive.Ctor),
-      inductive.add_typed_loop0_loop0 iter input np names inds ctors tail indices unsafeFlag parent =
-        .ok (.inl out) →
-      ∃ added, out.val = ctors.val ++ added ∧
-        List.Forall₂ (LoweredCtor input np parent) (iter.iter.val.zipIdx iter.count.val) added := by
-  partial_induct inductive.add_typed_loop0_loop0
-  intro loop ih iter ctors out call
-  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  rcases enumerate_ctor_next next with ⟨rfl, empty⟩ | ⟨raw, rfl, order, count⟩
-  · cases Result.ok_injective call
-    exact ⟨[], by simp, by simp [empty]⟩
-  · obtain ⟨r, cast, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨r', hmap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨s, branch, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases r with
-    | Err _ =>
-      unfold core.result.Result.map_err at hmap
-      obtain ⟨_, _, hmap⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmap
-      cases Result.ok_injective hmap
-      obtain ⟨_, _, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases Result.ok_injective branch
-      cases Result.ok_injective call
-    | Ok index =>
-      unfold core.result.Result.map_err at hmap
-      cases Result.ok_injective hmap
-      obtain ⟨checked, lower, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-      cases checked with
-      | Err _ =>
-        cases Result.ok_injective branch
-        cases Result.ok_injective call
-      | Ok d =>
-        obtain ⟨i, hi, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨n, hn, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨f, hf, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        obtain ⟨ctors', push, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
-        cases Result.ok_injective branch
-        obtain ⟨added, addedEq, rows⟩ := ih iter' ctors' out call
-        simp only [lift] at hi hn hf
-        cases Result.ok_injective hi
-        cases Result.ok_injective hn
-        cases Result.ok_injective hf
-        let ctor : inductive.Ctor := {
-          d := d
-          induct := parent
-          index := UScalar.cast .Usize index
-          params := UScalar.cast .Usize np
-          fields := UScalar.cast .Usize raw.fields }
-        refine ⟨ctor :: added, ?_, ?_⟩
-        · rw [addedEq, Layered.Nbe.vec_push push, List.append_assoc]
-          rfl
-        · rw [order, List.zipIdx_cons, ← count]
-          exact .cons ⟨lower, rfl, (cast_usize_val index).trans (try_from_ok cast).1,
-            cast_usize_val np, cast_usize_val raw.fields⟩ rows
-
 /-- One former and its own constructors before the final ordering step. -/
 private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
     (raw : declaration.Inductive) (group : inductive.Ind × List inductive.Ctor) : Prop :=
@@ -19277,31 +19321,20 @@ private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
   group.1.ctors.val = raw.constructors.val.map (·.signature.name) ∧
   List.Forall₂ (LoweredCtor s np raw.signature.name) raw.constructors.val.zipIdx group.2
 
-private theorem block_header_err_state {s s' : parse.Input} {inds : Slice inductive.Ind}
-    {err : error_ast.Error error.Diagnostic}
-    (call : inductive.block_header s inds = .ok (.Err err, s')) : s' = s := by
-  unfold inductive.block_header at call
-  obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  split at call
-  · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
-  · iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    cases (Prod.mk.inj (Result.ok_injective call)).1
-
-private theorem lowered_axiom_bounds {s : parse.Input} {rows : U32 → Option env.Decl}
+/-- A signature `Signature::into_decl` accepts as an axiom gives a row whose handles and names lie in the input's
+arenas, named as the signature, with distinct parameters and no identity. -/
+theorem lowered_axiom_bounds {s : parse.Input}
     {raw : declaration.Signature} {u : Bool} {d : env.Decl}
-    (phys : RepPhysFailed s rows)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
     (call : declaration.Signature.into_decl raw s .Axiom u false = .ok (.Ok d)) :
     DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d ∧ d.name = raw.name ∧
       d.params.val.Nodup ∧ d.identity = none := by
   obtain ⟨same, _, _, kind, _, _, hname, hparams, nodup, hty⟩ := into_decl_ok call
   have identity := (signature_into_decl_ok call).2.2.2.2.2.2.1
-  have nameBound := let ⟨_, cell⟩ := hname; phys.keys.tables.1.some_lt cell
+  have nameBound := let ⟨_, cell⟩ := hname; keys.tables.1.some_lt cell
   have paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names := fun p hp =>
-    let ⟨_, cell⟩ := hparams p hp; phys.keys.tables.1.some_lt cell
-  have typeBound := let ⟨_, cell⟩ := hty; phys.terms.store.terms.store.packed.some_lt cell
+    let ⟨_, cell⟩ := hparams p hp; keys.tables.1.some_lt cell
+  have typeBound := let ⟨_, cell⟩ := hty; terms.store.terms.store.packed.some_lt cell
   refine ⟨⟨typeBound, ?_⟩, ⟨nameBound, paramsBound, ?_⟩, same, nodup, identity⟩ <;> rw [kind] <;> trivial
 
 private theorem lowered_group_names {s : parse.Input} {np : U32} {names : List U32}
@@ -19517,13 +19550,13 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
     intro n hn
     obtain ⟨raw, mem, rfl⟩ := List.mem_map.mp hn
     obtain ⟨g, _, h⟩ := forall₂_mem_left' lowered mem
-    obtain ⟨_, bounds, nameEq, _, _⟩ := lowered_axiom_bounds phys h.1
+    obtain ⟨_, bounds, nameEq, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms h.1
     exact nameEq ▸ bounds.1
   have ctorFacts (g : inductive.Ind × List inductive.Ctor) (mem : g ∈ groups) {c}
       (hc : c ∈ g.2) : CtorHandlesIn s.t c ∧ CtorNamesIn (arenaLen s.env.names) c ∧ c.d.identity = none := by
     obtain ⟨raw, hraw, h⟩ := forall₂_mem_right' lowered mem
     obtain ⟨cb, _, step⟩ := forall₂_mem_right' h.2.2.2.2.2 hc
-    obtain ⟨handles, bounds, _, _, identity⟩ := lowered_axiom_bounds phys step.1
+    obtain ⟨handles, bounds, _, _, identity⟩ := lowered_axiom_bounds phys.keys phys.terms step.1
     refine ⟨handles, ⟨bounds, ?_⟩, identity⟩
     rw [step.2.1]
     exact memberNames _ (List.mem_map.mpr ⟨raw, hraw, rfl⟩)
@@ -19531,7 +19564,7 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
   · intro ind mem
     obtain ⟨g, gmem, rfl⟩ := List.mem_map.mp mem
     obtain ⟨raw, _, lower⟩ := forall₂_mem_right' lowered gmem
-    obtain ⟨handles, bounds, _, _, _⟩ := lowered_axiom_bounds phys lower.1
+    obtain ⟨handles, bounds, _, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms lower.1
     refine ⟨handles, bounds, ?_, ?_⟩
     · intro nm hnm
       rw [lower.2.2.2.2.1] at hnm
@@ -19542,7 +19575,7 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
         exact ⟨p.2, by simpa using hp⟩
       obtain ⟨pos, hpos⟩ := hzip
       obtain ⟨c, _, step⟩ := forall₂_mem_left' lower.2.2.2.2.2 hpos
-      obtain ⟨_, cNames, nameEq, _, _⟩ := lowered_axiom_bounds phys step.1
+      obtain ⟨_, cNames, nameEq, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms step.1
       exact nameEq ▸ cNames.1
     · rw [lower.2.2.2.1]; exact memberNames
   · intro c hc

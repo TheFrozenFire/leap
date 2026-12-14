@@ -514,6 +514,8 @@ private theorem flushInput_congr_blocks {s : parse.Input} {blks : alloc.vec.Vec 
           obtain ⟨text, hn, d, hst, hcell, hsp', hrow, hns, hnp, hdn⟩ := h.caches.stringPackageSafe.1 hs nm hnm
           exact ⟨text, hn, d, hst, hcell, by rw [hsp]; exact hsp', hrow, hns, hnp, hdn⟩,
         h.caches.stringPackageSafe.2⟩
+      natLitVisible := h.caches.natLitVisible.of_transport (ArenaExtends.refl _) (fun _ h => h)
+        (fun _ _ _ hc => hc) (fun _ d hd => ⟨d, hd⟩) (fun _ _ _ hv => hv)
       declsClosed := h.caches.declsClosed
       fingerprints := h.caches.fingerprints.mono hfp
       constant := h.caches.constant }
@@ -854,70 +856,6 @@ private theorem repPacked_congr_other {s s' : parse.Input} {rows : U32 → Optio
     hintBasesUnpacked := by rw [ht]; exact p.hintBasesUnpacked
     depsTail := by rw [hdep]; exact p.depsTail }
 
-private theorem rollback_ok_iff_owner_local {s out : parse.Input} {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hcall : parse.transaction.Input.rollback s cp = .ok (r, out)) :
-    r = .Ok () ↔ s.transaction = some cp.owner := by
-  unfold parse.transaction.Input.rollback at hcall
-  obtain ⟨rOwn, hOwn, hcall⟩ := bind_eq_ok hcall
-  have hOwnIff : rOwn = .Ok () ↔ s.transaction = some cp.owner := by
-    unfold parse.transaction.Input.owns_checkpoint at hOwn
-    obtain ⟨b, hb, hOwn⟩ := bind_eq_ok hOwn
-    have hbEq : b = decide (s.transaction = some cp.owner) := by
-      cases htx : s.transaction with
-      | none =>
-        rw [htx] at hb
-        have := Result.ok_injective hb
-        simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at this
-        simp [← this]
-      | some v =>
-        rw [htx] at hb
-        have := Result.ok_injective hb
-        simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqU64.eq] at this
-        simp [← this]
-    cases hbVal : b with
-    | true =>
-      rw [hbVal] at hbEq hOwn
-      have htx : s.transaction = some cp.owner := of_decide_eq_true hbEq.symm
-      simp only [↓reduceIte] at hOwn
-      exact ⟨fun _ => htx, fun _ => (Result.ok_injective hOwn).symm⟩
-    | false =>
-      rw [hbVal] at hbEq hOwn
-      have htx : s.transaction ≠ some cp.owner := of_decide_eq_false hbEq.symm
-      simp only [Bool.false_eq_true, ↓reduceIte] at hOwn
-      obtain ⟨_, _, hOwn⟩ := bind_eq_ok hOwn
-      have hr := Result.ok_injective hOwn
-      exact ⟨fun h => (by rw [h] at hr; cases hr), fun h => absurd h htx⟩
-  cases rOwn with
-  | Ok u =>
-    cases u
-    have htx : s.transaction = some cp.owner := hOwnIff.mp rfl
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨hr, _⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨fun _ => htx, fun _ => hr.symm⟩
-  | Err e =>
-    have htx : s.transaction ≠ some cp.owner := fun h => by
-      have := hOwnIff.mpr h; cases this
-    obtain ⟨hr, _⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨fun h => (by rw [h] at hr; cases hr), fun h => absurd h htx⟩
-
 private theorem rollback_congr_installed_blocks {s : parse.Input}
     {cp : parse.transaction.Checkpoint} {blks : alloc.vec.Vec (alloc.vec.Vec U32)}
     (hown : s.transaction = some cp.owner) (hblks0 : cp.views.blocks = 0#usize) :
@@ -1136,7 +1074,8 @@ private theorem restore_partial_definitions_unmask_full
     {sFl sFl0 s2_0 : parse.Input} {kFl : Model.KM} {g : RepGhost}
     (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches sFl g) (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (context : ContextWellFormed sFl) (declsClosed : DeclsClosed sFl.t sFl.env)
+    (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
     (localFlat : sFl.views.«local».flat = none)
     (closures : FlatBaseOK GetKind.VecU64.kind.record sFl.views.closures)
     (maskedNodup : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup)
@@ -1175,7 +1114,7 @@ private theorem restore_partial_definitions_unmask_full
     EnvNamesIn rows2 (arenaLen s2_0.env.names) ∧
     QuotKindValid rows2 ∧
     DeclIdentityOK s2_0 kFl.toK.entries rows2 ∧
-    CachedContextOK s2_0 ∧
+    ContextWellFormed s2_0 ∧
     sFl.generations.val ≤ s2_0.generations.val ∧
     ((s2_0.env = sFl.env ∧ s2_0.context = sFl.context ∧ s2_0.generations = sFl.generations) ∨
       (sFl.generations.val < s2_0.context.generation.val ∧ s2_0.context.generation = s2_0.generations)) := by
@@ -1230,23 +1169,18 @@ private theorem restore_partial_definitions_unmask_full
     have hrows2Eq : rows2 = g.rows := by
       funext h; simp [rows2, unmaskedRows, hpdsNil]
     subst hs2Eq
-    have hcached0 : CachedContextOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } := by
-      refine ⟨caches.cached.1, caches.cached.2.1, caches.cached.2.2.1, fun text ht o hs => ?_⟩
-      exact caches.cached.2.2.2 text ht o (by
-        unfold parse.views.Input.spelling parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hs ⊢
-        exact hs)
     refine ⟨rfl, hpdsNil, by show EnvRows sFl.env rows2; rw [hrows2Eq]; exact packed.envRows,
       EnvNonDeclEq.refl _, packed.keys.keys, fun _ h => h, rfl,
       fun m d hd => ⟨d, hd, RowKept.refl d⟩,
       partialShape, by show EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact live,
-      caches.declsClosed,
+      declsClosed,
       by show EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact packed.envHandles,
       by show EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact packed.envNames,
       by show QuotKindValid rows2; rw [hrows2Eq]; exact packed.quotValid,
       by show DeclIdentityOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } kFl.toK.entries rows2
          rw [hrows2Eq]
          exact DeclIdentityOK.of_arenasExtend (s₀ := sFl) (arenasExtend_of_eq rfl rfl rfl).1 identity,
-      hcached0, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
+      context, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
   | true =>
     simp only [hbVal, ↓reduceDIte] at hrun
     obtain ⟨⟨mv1, e1⟩, u1, u2, rfl, hrestRun, hccRun⟩ := BodyRun.bind hrun
@@ -1468,7 +1402,7 @@ private theorem restore_partial_definitions_unmask_full
           exact ⟨d1, by rw [hrows1.map n, hd1]⟩
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := caches.declsClosed.consts m d
+          obtain ⟨d0, hd0⟩ := declsClosed.consts m d
             (by rw [packed.envRows.map m, hrm]) root hroot n hreach
           rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
@@ -1484,7 +1418,7 @@ private theorem restore_partial_definitions_unmask_full
           cases hk : d0.kind <;> rw [hk] at hp <;> simp [declMeta, plainKind, hk] at hp hn
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := caches.declsClosed.blockMeta m d
+          obtain ⟨d0, hd0⟩ := declsClosed.blockMeta m d
             (by rw [packed.envRows.map m, hrm]) n hn
           rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
@@ -1499,7 +1433,7 @@ private theorem restore_partial_definitions_unmask_full
           exact hspelled1 nm ((maskedDeclOK d0 hd0).nat root hroot e k hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (caches.declsClosed.nat m d
+          exact hspelled1 nm (declsClosed.nat m d
             (by rw [packed.envRows.map m, hrm]) root hroot e k hbel hcell nm hnm)
       · intro m d hd root hroot e x hbel hcell nm hnm
         rw [hrows1.map m] at hd
@@ -1510,7 +1444,7 @@ private theorem restore_partial_definitions_unmask_full
           exact hspelled1 nm ((maskedDeclOK d0 hd0).str root hroot e x hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (caches.declsClosed.str m d
+          exact hspelled1 nm (declsClosed.str m d
             (by rw [packed.envRows.map m, hrm]) root hroot e x hbel hcell nm hnm)
     have hhandles1 : EnvHandlesIn sFl.t rows2 := by
       intro n d hd
@@ -1580,7 +1514,7 @@ private theorem restore_partial_definitions_unmask_full
       by rw [hs2Env]; exact hlen1, by rw [hs2Env]; exact hkept,
       by rw [hs2Env]; exact hps1, by rw [hs2Env]; exact hlive1,
       by rw [hs2Env]; exact hdc1, hhandles1, by rw [hs2Env]; exact hnames1,
-      hquot1, hid2, hcached2, by rw [← hgenEq]; omega, .inr ⟨hgenGt, hgenEq⟩⟩
+      hquot1, hid2, .of_cached hcached2, by rw [← hgenEq]; omega, .inr ⟨hgenGt, hgenEq⟩⟩
 
 private theorem repPacked_commit_close
     {sFl s2 sOut : parse.Input} {rows1 rows2 : U32 → Option env.Decl}
@@ -2584,10 +2518,26 @@ private theorem repMarks_commit_close
     rootView := fun i m' mk' _ hmk' hv => by
       rw [htailViewNone i mk' hmk'] at hv; cases hv }
 
+/-- Cache data read between the empty-queue flush and the context refresh at module close. -/
+structure ModuleCloseCaches (s : parse.Input) (g : RepGhost) : Prop where
+  context : ContextWellFormed s
+  declsClosed : DeclsClosed s.t s.env
+  rollback : RepCachesFailed s
+  packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2
+  pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s g.rows st
+  poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
+  entry : EntryPhys s
+  fingerprints : FingerprintsValidFor s s.fingerprints
+
+private theorem ModuleCloseCaches.of_caches {s : parse.Input} {g : RepGhost}
+    (caches : RepCaches s g) : ModuleCloseCaches s g :=
+  ⟨.of_cached caches.cached, caches.declsClosed, ⟨caches.baseHolder, caches.constant⟩,
+    caches.packageHolder, caches.pool, caches.poolPhys, caches.entry, caches.fingerprints⟩
+
 private theorem repCaches_commit_close
     {sFl s2 sOut : parse.Input} {g : RepGhost}
     {rows2 : U32 → Option env.Decl} {marks' : List SavedMark}
-    (packedFl : RepPacked sFl g.rows) (cachesFl : RepCaches sFl g)
+    (packedFl : RepPacked sFl g.rows) (cachesFl : ModuleCloseCaches sFl g)
     (htEq : sOut.t = sFl.t)
     (hnd2 : EnvNonDeclEq s2.env sFl.env)
     (hag5 : EnvAgrees sOut.env s2.env)
@@ -2679,7 +2629,7 @@ private theorem repCaches_commit_close
   refine {
     cached := hcachedOut
     packageHolder := by rw [hfieldsSame.2.1]; exact hHold hc.packageHolder
-    baseHolder := by rw [hfieldsSame.2.2.1]; exact hHold hc.baseHolder
+    baseHolder := by rw [hfieldsSame.2.2.1]; exact hHold hc.rollback.baseHolder
     pool := fun st hst => by
       rw [hfieldsSame.1] at hst
       rcases hc.pool st hst with ⟨hg0, hh, hall⟩ | ⟨tag, hg0, hl0, hle, hh, hnb, hread⟩
@@ -2732,9 +2682,10 @@ private theorem repCaches_commit_close
     stringPackageSafe := ⟨(fun h => by rw [hstrFalse] at h; cases h),
       (fun _ _ hdm _ => by
         simp only [DepMarked, hrecFalse, Bool.false_eq_true, ↓reduceIte, MarkedB, hdepFalse] at hdm)⟩
+    natLitVisible := NatLiteralVisibleOK.of_all_false hrecFalse hdepFalse
     declsClosed := by rw [htEq]; exact hdcOut
     fingerprints := by rw [hfieldsSame.2.2.2.1]; exact FingerprintsValidFor.mono hc.fingerprints hfpAgree
-    constant := ⟨hrecFalse, by rw [hfieldsSame.2.2.2.2.2]; exact hc.constant.2⟩ }
+    constant := ⟨hrecFalse, by rw [hfieldsSame.2.2.2.2.2]; exact hc.rollback.constant.2⟩ }
 
 /-- Helper: `refresh_context` only passes `transaction_failed` through untouched on `.ok` runs. -/
 private theorem refresh_context_congr_failed_ok {s s' : parse.Input} {force : Bool} (b : Bool)
@@ -2944,6 +2895,7 @@ private theorem rollback_prepublish_outer
     (hcheckedOut : ∀ e ∈ k.entries.take mOut.len, e.checked = true)
     (hcall : parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf)) :
     rr = .Ok () ∧
+    ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
     ∃ gf, gf.marks = srest.map EnterViewProof.clearMarkDeps ∧
       RepM sf
         { k with
@@ -3142,7 +3094,7 @@ private theorem rollback_prepublish_outer
     rw [hrep'.marks.transaction, hgMarks]; simp [EnterViewProof.clearMarkDeps, hsmOutCp]
   have hcall' : parse.transaction.Input.rollback { s' with transaction_failed := true } mcp.publication = .ok (rr, sf) :=
     rollback_congr_failed_ok true htx hcall
-  have hrrOk : rr = .Ok () := (rollback_ok_iff_owner_local hcall').mpr htx
+  have hrrOk : rr = .Ok () := (ModuleRollbackProof.rollback_ok_iff_owner hcall').mpr htx
   subst hrrOk
   have hsmOutIdle : (EnterViewProof.clearMarkDeps smOut).cp.views.current = none := by
     have hmv := (hrep'.marks.markViews 0 (EnterViewProof.clearMarkDeps smOut) mOut (by rw [hgMarks]; rfl) rfl).1
@@ -3152,7 +3104,7 @@ private theorem rollback_prepublish_outer
     | some _ => rw [hc] at hmv; cases hmv
   have hctrTail : ∀ m ∈ srest.map EnterViewProof.clearMarkDeps, m.cp.owner.val ≤ ctr := fun m hm =>
     hrep'.marks.owners.2 m (by rw [hgMarks]; exact List.mem_cons_of_mem _ hm)
-  obtain ⟨rowsF, hrepOut, _, _, _⟩ := rollback_session_exact (blake3 := fun _ => default)
+  obtain ⟨rowsF, hrepOut, hExtF, hExtB, _⟩ := rollback_session_exact (blake3 := fun _ => default)
     (sm := EnterViewProof.clearMarkDeps smOut) (srest := srest.map EnterViewProof.clearMarkDeps)
     (rows := g'.rows) (mk := { mOut with kind := .session }) (ms := ms)
     (by simp only [kDummy, ↓reduceIte]; cases g'; cases hgMarks; exact hrepDummy)
@@ -3162,7 +3114,7 @@ private theorem rollback_prepublish_outer
     simp only [rollbackModel, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
     simpa only [Model.KM.artifactsAt] using hdrop
   rw [hkOutEq] at hrepOut
-  exact ⟨rfl, ⟨rowsF, srest.map EnterViewProof.clearMarkDeps⟩, rfl, hrepOut⟩
+  exact ⟨rfl, hExtF, hExtB, ⟨rowsF, srest.map EnterViewProof.clearMarkDeps⟩, rfl, hrepOut⟩
 
 /-! ### Section 7D: Inner module commit and freeze frames -/
 
@@ -3310,7 +3262,7 @@ theorem commit_close_after_flush_core
     {uRest rRest uCt rCt uClose rClose : Cursor pureSignature}
     (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches sFl g) (declIdentity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (caches : ModuleCloseCaches sFl g) (declIdentity : DeclIdentityOK sFl kFl.toK.entries g.rows)
     (marks : RepMarksM sFl kFl g ctr) (closeViews : RepViewsCloseInput sFl kFl M g.rows)
     (hnotFailed : kFl.failed = false)
     (hnoDeferred : deferredIndices kFl.toK.entries = [])
@@ -3375,8 +3327,8 @@ theorem commit_close_after_flush_core
     exact hty
   -- Step A: `restore_partial_definitions_unmask_full`
   obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
-      hdc2, hhandles2, hnames2, hquot2, hid2, hcached2, hgenLe2, hcompat2⟩ :=
-    restore_partial_definitions_unmask_full packed partialShape live caches declIdentity
+      hdc2, hhandles2, hnames2, hquot2, hid2, context2, hgenLe2, hcompat2⟩ :=
+    restore_partial_definitions_unmask_full packed partialShape live caches.context caches.declsClosed declIdentity
       hlocalFlat closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
       maskedFlags rfl hMaskedIdFl hMaskedTy hqRest hrestRun
 
@@ -3474,13 +3426,8 @@ theorem commit_close_after_flush_core
     refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
-    have hlive4 : s4.context.live = false := by rw [hs4Eq]; exact hcached2.2.1
-    have hgen4 : s4.context.generation.val ≤ s4.generations.val := by rw [hs4Eq]; exact hcached2.2.2.1
-    have hkr4 : ∀ ev, KnownResolutions ev s4.context s4.context.known := by
-      intro ev i text o ht hkn
-      rw [EnterViewProof.synthetic_resolve_dead_eq ev s2_0.env hlive4 text]
-      rw [hs4Eq] at hkn ⊢; exact hcached2.1 i text o ht hkn
-    exact refresh_context_cached_of_wf hkr4 hlive4 hgen4 hrcSrc4
+    exact refresh_context_cached_of_wf (by rw [hs4Eq]; exact context2.1)
+      (by rw [hs4Eq]; exact context2.2.1) (by rw [hs4Eq]; exact context2.2.2) hrcSrc4
   -- Define final output state `sOut` (which is definitionally the post-state!)
   let sOut : parse.Input := { s3 with transaction := smIn.cp.parent, transaction_failed := false }
   have hsOutT : sOut.t = sFl.t := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
@@ -3624,9 +3571,9 @@ theorem commit_close_after_flush_core
   exact ⟨hrepOut, hextraFl, hExtFlOut, hsOutEnv ▸ hkeys5Out, hlookArt, hlookCop, hdomSame⟩
 
 /-- Exact double-rollback simulation for a paired `(modInner, modOuter)` module checkpoint on packed
-`RepM`/`RepMFailed`, returning exact `gf.marks = srest` (unlike `rollback_module_artifact_sim` which
-existentially hides `gf.marks`). -/
-private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
+`RepM`/`RepMFailed`, returning exact `gf.marks = srest` and bidirectional `ArenasExtend` against
+`smOut.inpC` (unlike `rollback_module_artifact_sim` which existentially hides `gf.marks`). -/
+theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
     {s s2 sf : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
@@ -3640,6 +3587,7 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     (hinner : parse.transaction.Input.rollback s mcp.module = .ok (.Ok (), s2))
     (houter : parse.transaction.Input.rollback s2 mcp.publication = .ok (rr, sf)) :
     rr = .Ok () ∧
+    ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
     ∃ gf, gf.marks = srest ∧
       RepM sf
         { k with
@@ -3666,7 +3614,7 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
       rw [hgMarks] at hpar
       have htxOut := (rollback_fields hinner).2.2.2.2.2.1
       rw [htxOut, ← hsmInCp, hpar]; simp [hsmOutCp]
-    exact (rollback_ok_iff_owner_local houter).mpr htx2
+    exact (ModuleRollbackProof.rollback_ok_iff_owner houter).mpr htx2
   subst hrrOk
   obtain ⟨kOut, gOut, hok, _⟩ := rollback_module_artifact_sim (blake3 := blake3) hrep hinv
     (fun _ => ⟨mIn, mOut, ms, smIn, smOut, srest, hkMarks, hgMarks, hmInKind, hmOutKind, hsmInCp, hsmOutCp⟩) hcomb
@@ -4142,7 +4090,31 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
       exfalso
       have h1 := (hinv.marksView (i + 2) mk (by rw [hkMarks]; exact hmk0) hv).2 mIn (by rw [hkMarks]; simp)
       rw [hmInKind] at h1; cases h1.1 }
-  exact ⟨rfl, ⟨gOut.rows, srest⟩, rfl,
+  have hnmEq : arenaVals sf.env.names = arenaVals smOut.inpC.env.names :=
+    hag2.2.2.2.2.2.2.1.trans hmk2.agrees.2.2.2.2.2.2.1.symm
+  have hnkEq : arenaVals sf.env.name_keys = arenaVals smOut.inpC.env.name_keys :=
+    hag2.2.2.2.2.2.2.2.trans hmk2.agrees.2.2.2.2.2.2.2.symm
+  have hnpFwd : NamesPrefix smOut.inpC.env sf.env := ⟨hnmEq ▸ List.prefix_refl _, hnkEq ▸ List.prefix_refl _⟩
+  have hnpBwd : NamesPrefix sf.env smOut.inpC.env := ⟨hnmEq ▸ List.prefix_refl _, hnkEq ▸ List.prefix_refl _⟩
+  have htpBwd : TermsPrefix sf.t smOut.inpC.t :=
+    ⟨hteqSf.packed ▸ List.prefix_refl _,
+     hteqSf.extra ▸ List.prefix_refl _,
+     hteqSf.level_args ▸ List.prefix_refl _,
+     hteqSf.wide_masks ▸ List.prefix_refl _,
+     hteqSf.nats ▸ List.prefix_refl _,
+     hteqSf.strs ▸ List.prefix_refl _,
+     hlvlsSf ▸ List.prefix_refl _⟩
+  have hcellsFwd := termsCellsExtend_of_prefix hmk2.packed.terms.phys htfPhys htpOutSf
+  have hcellsBwd := termsCellsExtend_of_prefix htfPhys hmk2.packed.terms.phys htpBwd
+  have hExtFwd : ArenasExtend smOut.inpC sf :=
+    ⟨htpOutSf, hnpFwd, hcellsFwd.1, hcellsFwd.2,
+     fun i v hv => by rwa [arenaCell_eq_vals hwNmSf, hnmEq, ← arenaCell_eq_vals hst2.1],
+     fun i v hv => by rwa [arenaCell_eq_vals hwNkSf, hnkEq, ← arenaCell_eq_vals hst2.2.1]⟩
+  have hExtBwd : ArenasExtend sf smOut.inpC :=
+    ⟨htpBwd, hnpBwd, hcellsBwd.1, hcellsBwd.2,
+     fun i v hv => by rwa [arenaCell_eq_vals hst2.1, ← hnmEq, ← arenaCell_eq_vals hwNmSf],
+     fun i v hv => by rwa [arenaCell_eq_vals hst2.2.1, ← hnkEq, ← arenaCell_eq_vals hwNkSf]⟩
+  exact ⟨rfl, hExtFwd, hExtBwd, ⟨gOut.rows, srest⟩, rfl,
     { notFailed := hrepOut.notFailed
       packed := hrepOut.packed
       partialShape := hrepOut.partialShape
@@ -4195,6 +4167,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         (∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
           parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
           rr = .Ok () ∧
+          ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
           ∃ gf, gf.marks = srest.map EnterViewProof.clearMarkDeps ∧
             RepM sf
               { k with
@@ -4214,6 +4187,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       ∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
         parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
         rr = .Ok () ∧
+        ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
         ∃ gf, gf.marks = srest ∧
           RepM sf
             { k with
@@ -4287,6 +4261,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         ∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
           parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
           rr = .Ok () ∧
+          ArenasExtend smOut.inpC sf ∧ ArenasExtend sf smOut.inpC ∧
           ∃ gf, gf.marks = srest ∧
             RepM sf
               { k with
@@ -4364,7 +4339,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       rw [rollback_congr_installed_blocks (blks := alloc.vec.Vec.new _) htxMid hmInCpBlks0, ← hsame]
       exact hrbSrc0
     -- Show `rRb = .Ok ()` via `owns_checkpoint`
-    have hrRbOk : rRb = .Ok () := (rollback_ok_iff_owner_local hrbSrc).mpr htxMid
+    have hrRbOk : rRb = .Ok () := (ModuleRollbackProof.rollback_ok_iff_owner hrbSrc).mpr htxMid
     subst hrRbOk
     obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective hfin)
     subst hrEq; subst hs'Eq
@@ -4387,9 +4362,9 @@ private theorem commit_module_inner_for_encode_sim_strong
         (hsmInCp ▸ hmInCpCurNone) (hsmOutCp ▸ hmOutCpCurNone) hlocFlatMid
         (hsmInCp.symm ▸ hrbSrc) hqOut hrb2Run
     refine ⟨fun h => (by cases h), fun err _ => ⟨hfail2, hrbOutTwin, fun sf rr houter => ?_⟩⟩
-    have ⟨hrr, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
+    have ⟨hrr, hExtF, hExtB, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
       hrepMid hinvMid (hMidMarks.trans hkMarks) hgMarks hmInKind hmOutKind hsmInCp hsmOutCp hrbSrc houter
-    refine ⟨hrr, gf, hgfMarks, ?_⟩
+    refine ⟨hrr, hExtF, hExtB, gf, hgfMarks, ?_⟩
     simpa only [Model.KM.artifactsAt, hMidEnt, hMidArt, hMidNat, hMidRoot] using hrepSf
   -- Peel `Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint`
   rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at hrun
@@ -4534,7 +4509,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         exact List.eq_nil_of_length_eq_zero h0.symm
       dsimp only at hrestRun hrcRun
       obtain ⟨hrepOut, hextraFl, hExtFlOut, hkeysOut, hlookArt, _, hdomSame⟩ :=
-        commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live hrepFl.caches
+        commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live (.of_caches hrepFl.caches)
           hrepFl.identityOK hrepFl.marks (repViewsCloseInput_of_views hrepFl.views hnative hkv hvMod)
           hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty hrepFl.views.localFlatNone
           hartNoneM hmaskedFind hmaskedFlags (Model.KM.allRows_names_nodup hinvFl) hnative
@@ -4745,9 +4720,9 @@ theorem commit_module_inner_for_encode_sim
               view := mOut.view
               masked := mOut.masked } gf ctr) := by
   obtain ⟨hOk, hErr⟩ := commit_module_inner_for_encode_sim_strong hrep hinv hq hnative hview hmarks hrun
-  refine ⟨fun hr => ?_, fun err herr => let ⟨h1, _, h2⟩ := hErr err herr; ⟨h1, h2⟩⟩
+  refine ⟨fun hr => ?_, fun err herr => let ⟨h1, _, h2⟩ := hErr err herr; ⟨h1, fun sf rr h => let ⟨r1, _, _, gf, r2, r3⟩ := h2 sf rr h; ⟨r1, gf, r2, r3⟩⟩⟩
   obtain ⟨g', a1, a2, a3, a4, a5, a6, a7, a8, a9, _, a11, a12, a13⟩ := hOk hr
-  exact ⟨g', a1, a2, a3, a4, a5, a6, a7, a8, a9, a11, a12, a13⟩
+  exact ⟨g', a1, a2, a3, a4, a5, a6, a7, a8, a9, a11, a12, fun sf rr h => let ⟨r1, _, _, gf, r2, r3⟩ := a13 sf rr h; ⟨r1, gf, r2, r3⟩⟩
 
 /-! ### 8. Target 3 (`commit_encodes`): BLAKE3 hash, `InstalledRows`, outer publish & full simulation -/
 
@@ -5993,7 +5968,7 @@ theorem commit_import_inner_physical
     {smIn smOut : SavedMark} {srest : List SavedMark}
     (packed : RepPacked s g.rows) (partialShape : PartialShape s.env)
     (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches s g) (declIdentity : DeclIdentityOK s k.toK.entries g.rows)
+    (caches : ModuleCloseCaches s g) (declIdentity : DeclIdentityOK s k.toK.entries g.rows)
     (marks : RepMarksM s k g ctr) (closeViews : RepViewsCloseInput s k M g.rows)
     (healthy : s.transaction_failed = false) (modelHealthy : k.failed = false)
     (empty : s.jobs.val = []) (complete : s.clique = none)
@@ -6104,7 +6079,7 @@ theorem commit_import_inner_physical
     rw [parent] at rep extra growth artifact copies
     exact ⟨rep, extra, growth, artifact, copies, domain⟩
 
-private theorem rollback_module_artifact_twin_src {o : Option InputId}
+theorem rollback_module_artifact_twin_src {o : Option InputId}
     {used rest : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
@@ -7030,6 +7005,10 @@ private theorem repCaches_commit_open_transport
           by rw [hspell]; exact hsp', (lookupDeclInMap_agree hagEnv5 hn).trans hrow, hns, hnp,
           by unfold DenotesName at hdn ⊢; dsimp only [sOut]; rw [hkeys5]; exact hdn⟩,
       hc.stringPackageSafe.2⟩
+    natLitVisible := hc.natLitVisible.of_transport (fun i x hx => by dsimp only [sOut]; rw [hkeys5]; exact hx)
+      (fun _ h => h) (fun _ _ _ hc' => hc')
+      (fun h d hd => ⟨d, (lookupDeclInMap_agree hagEnv5 h).trans hd⟩)
+      (fun h _ _ hv => (HvisEq h).trans hv)
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv5) hspelled hps5
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hc.constant.1, by dsimp only [sOut]; rw [he5Eq]; exact hc.constant.2⟩ }
@@ -7587,56 +7566,35 @@ private theorem rollback_empty_blocks_failed_src
 private theorem commit_module_refused_of_rollback_step
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
-    {M : Model.ModuleArg} {prov : Model.Provenance}
     {rRb : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hkind : s.transaction = some mcp.module.owner →
-      ∃ mIn mOut ms smIn smOut srest,
-        k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
-        mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
-        smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
     (htx : s.transaction = some mcp.module.owner)
-    (hkMarks : k.marks = mIn :: mOut :: ms) (hmInK : mIn.kind = .modInner) (hmOutK : mOut.kind = .modOuter)
+    (hkMarks : k.marks = mIn :: mOut :: ms) (hgMarks : g.marks = smIn :: smOut :: srest)
+    (hmInK : mIn.kind = .modInner) (hmOutK : mOut.kind = .modOuter)
+    (hsmInCp : smIn.cp = mcp.module) (hsmOutCp : smOut.cp = mcp.publication)
     (hcall : parse.artifact.Input.rollback_module_artifact s mcp = .ok (rRb, s')) :
-    ∃ k' g',
+    ∃ g',
       rRb = .Ok () ∧
-      Model.KM.Step blake3M6 k (.commitModule M prov) .err k' ∧
-      (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) := by
-  have hrb := rollback_module_artifact_sim (blake3 := blake3M6) hrep hinv hkind hcall
-  obtain ⟨k', g', hOk, hErr⟩ := hrb
-  have hrOk : rRb = .Ok () := by
-    cases rRb with
-    | Ok u => cases u; rfl
-    | Err e =>
-      exfalso
-      obtain ⟨_, hsEq⟩ := hErr e rfl
-      -- `rollback_module_artifact` on an owned `mcp.module` cannot return `.Err`!
-      unfold parse.artifact.Input.rollback_module_artifact at hcall
-      obtain ⟨⟨r1, s1⟩, hrb1, hcall⟩ := bind_eq_ok hcall
-      have hr1 := rollback_returns_ok_of_tx htx hrb1
-      subst hr1
-      obtain ⟨mIn', mOut', ms', smIn', smOut', srest', hk', hg', _, _, hcp1, hcp2⟩ := hkind htx
-      have hpar : mcp.module.parent = some mcp.publication.owner := by
-        have hm : RepMarksM s k g ctr := by
-          cases hf : k.failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at hrep
-          · exact hrep.marks
-          · exact hrep.marks
-        have hp := hm.parents 0 smIn' (by rw [hg']; rfl)
-        rw [hcp1, hg'] at hp; simpa [hcp2] using hp
-      have htx1 : s1.transaction = some mcp.publication.owner :=
-        (rollback_fields hrb1).2.2.2.2.2.1.trans hpar
-      have := rollback_returns_ok_of_tx htx1 hcall
-      cases this
-  obtain ⟨hStep, hrep'⟩ := hOk hrOk
-  cases hStep with
-  | rollbackModule hm hIn hOut =>
-    rw [hkMarks] at hm
-    obtain ⟨rfl, htail⟩ := List.cons.inj hm
-    obtain ⟨rfl, rfl⟩ := List.cons.inj htail
-    exact ⟨_, g', hrOk, Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, by
-      simp only [Bool.false_eq_true, ↓reduceIte]; exact hrep'⟩
+      g'.marks = srest ∧
+      ArenasExtend smOut.inpC s' ∧ ArenasExtend s' smOut.inpC ∧
+      RepM s' { k with
+        entries := k.entries.take mOut.len
+        marks := ms
+        artifacts := k.artifactsAt mOut.artLen
+        failed := false
+        view := mOut.view
+        masked := mOut.masked } g' ctr := by
+  unfold parse.artifact.Input.rollback_module_artifact at hcall
+  obtain ⟨⟨r1, s1⟩, hrb1, hrb2⟩ := bind_eq_ok hcall
+  have hr1 : r1 = .Ok () := rollback_returns_ok_of_tx htx hrb1
+  subst hr1
+  obtain ⟨hrr, hExtF, hExtB, gf, hgfMarks, hrep'⟩ :=
+    rollback_module_artifact_exact (blake3 := blake3M6) hrep hinv hkMarks hgMarks hmInK hmOutK
+      hsmInCp hsmOutCp hrb1 hrb2
+  exact ⟨gf, hrr, hgfMarks, hExtF, hExtB, hrep'⟩
 
 private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
     {cp : parse.transaction.Checkpoint} {u rest : Cursor pureSignature}
@@ -7733,13 +7691,13 @@ theorem commit_encodes
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
     (hq : Leap.Statement.SimpleReplies Leap.Statement.pureSessionProgram.closures o rs used rs')
-    (hmod : DenotesModuleArg s rawMod M)
+    (hmod : k.failed = false → DenotesModuleArg s rawMod M)
     (hkind : s.transaction = some mcp.module.owner →
       ∃ mIn mOut ms smIn smOut srest,
         k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
         mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
         smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
-    (hboot : rawProv ≠ .StockBootstrap →
+    (hboot : k.failed = false → rawProv ≠ .StockBootstrap →
       ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
         ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
@@ -7748,6 +7706,9 @@ theorem commit_encodes
       (∀ sec, r = .Ok sec →
         let bytes := bytesOfU8List sec.bytes.val
         let h := digestOfArray sec.hash
+        s.transaction = some mcp.module.owner ∧
+        (∃ smIn smOut srest, g.marks = smIn :: smOut :: srest ∧
+          g'.marks = srest.map EnterViewProof.clearMarkDeps) ∧
         ∃ σ : Model.ASection,
           Model.SectionOf k.flushed M σ ∧
           Model.Encodes σ bytes ∧
@@ -7756,16 +7717,38 @@ theorem commit_encodes
           ArenasExtend s s' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
-        Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
-        (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)) := by
+        ((s.root = true ∨ s.transaction ≠ some mcp.module.owner) ∧
+          k' = k ∧ g' = g ∧ s' = s ∧
+          Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
+          (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)) ∨
+        (s.root = false ∧ s.transaction = some mcp.module.owner ∧
+          (∃ mIn mOut ms, k.marks = mIn :: mOut :: ms ∧ mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+            k' = { k with
+              entries := k.entries.take mOut.len
+              marks := ms
+              artifacts := k.artifactsAt mOut.artLen
+              failed := false
+              view := mOut.view
+              masked := mOut.masked }) ∧
+          (∃ smIn smOut srest, g.marks = smIn :: smOut :: srest ∧
+            (g'.marks = srest ∨ g'.marks = srest.map EnterViewProof.clearMarkDeps) ∧
+            ArenasExtend smOut.inpC s' ∧ ArenasExtend s' smOut.inpC) ∧
+          Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
+          RepM s' k' g' ctr)) := by
   -- Step 0: Peel `commit_module_artifact.eq_body` (`ensure_publishes`)
   rw [Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact.eq_body] at hrun
   obtain ⟨rPub, hPub, hrun⟩ := BodyRun.lift_bind hrun
   cases rPub with
   | Err errPub =>
+    have hsRootTrue : s.root = true := by
+      unfold parse.Input.ensure_publishes at hPub
+      cases hr : s.root with
+      | true => rfl
+      | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at hPub; cases Result.ok_injective hPub
     obtain ⟨hfin, -⟩ := BodyRun.lift hrun
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-    exact ⟨k, g, (fun _ h => by cases h), (fun _ _ => ⟨.commitModuleUnowned, hrep⟩)⟩
+    exact ⟨k, g, (fun _ h => by cases h),
+      (fun _ _ => .inl ⟨.inl hsRootTrue, rfl, rfl, rfl, .commitModuleUnowned, hrep⟩)⟩
   | Ok uPub =>
     cases uPub
     have hsRootFalse : s.root = false := ensure_publishes_root hPub
@@ -7774,9 +7757,17 @@ theorem commit_encodes
     obtain ⟨rOwn, hOwn, hrun⟩ := BodyRun.lift_bind hrun
     cases rOwn with
     | Err errOwn =>
+      have htxNe : s.transaction ≠ some mcp.module.owner := by
+        intro htx
+        unfold parse.transaction.Input.owns_checkpoint at hOwn
+        rw [htx] at hOwn
+        simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+          core.cmp.impls.PartialEqU64.eq, liftFun2, decide_true, bind_ok, ↓reduceIte] at hOwn
+        cases Result.ok_injective hOwn
       obtain ⟨hfin, -⟩ := BodyRun.lift hrun
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-      exact ⟨k, g, (fun _ h => by cases h), (fun _ _ => ⟨.commitModuleUnowned, hrep⟩)⟩
+      exact ⟨k, g, (fun _ h => by cases h),
+        (fun _ _ => .inl ⟨.inr htxNe, rfl, rfl, rfl, .commitModuleUnowned, hrep⟩)⟩
     | Ok uOwn =>
       cases uOwn
       have htx : s.transaction = some mcp.module.owner := by
@@ -7818,13 +7809,16 @@ theorem commit_encodes
             show (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
               (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).entry (used ++ []) = .ok ((rRb, s1), [])
             rw [List.append_nil]; exact BodyRun.truncate hrbRun)
-        obtain ⟨k', g', hrRbOk, hStep, hrep'⟩ :=
-          commit_module_refused_of_rollback_step (M := M) (prov := provenanceOfRaw rawProv)
-            hrep hinv hkind htx hkMarks hmInK hmOutK hrbSrc
+        obtain ⟨g', hrRbOk, hgfMarks, hExtF, hExtB, hrep'⟩ :=
+          commit_module_refused_of_rollback_step
+            hrep hinv htx hkMarks hgMarks hmInK hmOutK hsmInCp hsmOutCp hrbSrc
         subst hrRbOk
         obtain ⟨e, _, hfin⟩ := bind_eq_ok hfin
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-        exact ⟨k', g', (fun _ h => by cases h), (fun _ _ => ⟨hStep, hrep'⟩)⟩
+        exact ⟨_, g', (fun _ h => by cases h), (fun _ _ =>
+          .inr ⟨hsRootFalse, htx, ⟨mIn, mOut, ms, hkMarks, hmInK, hmOutK, rfl⟩,
+            ⟨smIn, smOut, srest, hgMarks, .inl hgfMarks, hExtF, hExtB⟩,
+            Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, hrep'⟩)⟩
       | false =>
         simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
         -- Step 3: `artifact_commit_imports`
@@ -7841,12 +7835,15 @@ theorem commit_encodes
               show (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).eval
                 (Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact s mcp).entry (uAfterImp ++ []) = .ok ((rRb, s1), [])
               rw [List.append_nil]; exact BodyRun.truncate hrbRun)
-          obtain ⟨k', g', hrRbOk, hStep, hrep'⟩ :=
-            commit_module_refused_of_rollback_step (M := M) (prov := provenanceOfRaw rawProv)
-              hrep hinv hkind htx hkMarks hmInK hmOutK hrbSrc
+          obtain ⟨g', hrRbOk, hgfMarks, hExtF, hExtB, hrep'⟩ :=
+            commit_module_refused_of_rollback_step
+              hrep hinv htx hkMarks hgMarks hmInK hmOutK hsmInCp hsmOutCp hrbSrc
           subst hrRbOk
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-          exact ⟨k', g', (fun _ h => by cases h), (fun _ _ => ⟨hStep, hrep'⟩)⟩
+          exact ⟨_, g', (fun _ h => by cases h), (fun _ _ =>
+            .inr ⟨hsRootFalse, htx, ⟨mIn, mOut, ms, hkMarks, hmInK, hmOutK, rfl⟩,
+              ⟨smIn, smOut, srest, hgMarks, .inl hgfMarks, hExtF, hExtB⟩,
+              Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, hrep'⟩)⟩
         | Ok imports =>
           -- Step 4: `mem.take` `installed_blocks`
           obtain ⟨⟨blocks, emptyBlks⟩, htake, hrun⟩ := BodyRun.lift_bind hrun
@@ -7901,14 +7898,20 @@ theorem commit_encodes
             have hrbModSrc : parse.artifact.Input.rollback_module_artifact s mcp = .ok (rRb2, sFinal) := by
               unfold parse.artifact.Input.rollback_module_artifact
               rw [hrb1Src, bind_ok]; exact hrb2Src
-            obtain ⟨k', g', hrRb2Ok, hStep, hrep'⟩ :=
-              commit_module_refused_of_rollback_step (M := M) (prov := provenanceOfRaw rawProv)
-                (by simp only [hfail, ↓reduceIte]; exact hrep) hinv hkind htx hkMarks hmInK hmOutK hrbModSrc
+            obtain ⟨g', hrRb2Ok, hgfMarks, hExtF, hExtB, hrep'⟩ :=
+              commit_module_refused_of_rollback_step
+                (by simp only [hfail, ↓reduceIte]; exact hrep) hinv htx hkMarks hgMarks hmInK hmOutK
+                hsmInCp hsmOutCp hrbModSrc
             subst hrRb2Ok
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-            exact ⟨k', g', (fun _ h => by cases h), (fun _ _ => ⟨hStep, hrep'⟩)⟩
+            exact ⟨_, g', (fun _ h => by cases h), (fun _ _ =>
+              .inr ⟨hsRootFalse, htx, ⟨mIn, mOut, ms, hkMarks, hmInK, hmOutK, rfl⟩,
+                ⟨smIn, smOut, srest, hgMarks, .inl hgfMarks, hExtF, hExtB⟩,
+                Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, hrep'⟩)⟩
           | false =>
             simp only [hfail, Bool.false_eq_true, ↓reduceIte] at hrep
+            have hmod := hmod hfail
+            have hboot := hboot hfail
             -- `RepM s k g ctr`: use `artifact_commit_imports_sim` + `commit_module_inner_for_encode_sim_strong`!
             obtain ⟨hnative, ⟨v, hkv, hvMod⟩, hdirEq, himpDir, himpForall⟩ :=
               artifact_commit_imports_sim hrep hmod.indexEq hmod.nameEq hmod.toolchainEq hmod.importsEq himpSrc
@@ -7940,11 +7943,13 @@ theorem commit_encodes
                       (Twin.Body.Kernel.parse.transaction.Input.rollback s1 mcp.publication).entry (uAfterIn ++ []) =
                       .ok ((rRb, sFinal), [])
                     rw [List.append_nil]; exact BodyRun.truncate hrbRun)
-              obtain ⟨hrRbOk, gf, _, hrepFinal⟩ := hrbOut sFinal rRb hrbSrc
+              obtain ⟨hrRbOk, hExtF, hExtB, gf, hgfMarks, hrepFinal⟩ := hrbOut sFinal rRb hrbSrc
               subst hrRbOk
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
               exact ⟨_, gf, (fun _ h => by cases h), (fun _ _ =>
-                ⟨Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, by simp only [Bool.false_eq_true, ↓reduceIte]; exact hrepFinal⟩)⟩
+                .inr ⟨hsRootFalse, htx, ⟨mIn, mOut, ms, hkMarks, hmInK, hmOutK, rfl⟩,
+                  ⟨smIn, smOut, srest, hgMarks, .inl hgfMarks, hExtF, hExtB⟩,
+                  Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, hrepFinal⟩)⟩
             | Ok u2 =>
               cases u2
               obtain ⟨g1, hFlushOK, hExt1, _, _, hblkSameRow, hg1Marks, hlookArt1,
@@ -7979,11 +7984,13 @@ theorem commit_encodes
                         (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).entry (uAfterEnc ++ []) =
                         .ok ((rRb, sFinal), [])
                       rw [List.append_nil]; exact BodyRun.truncate hrbRun)
-                obtain ⟨hrRbOk, gf, _, hrepFinal⟩ := hrbOut1 sFinal rRb hrbSrc
+                obtain ⟨hrRbOk, hExtF, hExtB, gf, hgfMarks, hrepFinal⟩ := hrbOut1 sFinal rRb hrbSrc
                 subst hrRbOk
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
                 exact ⟨_, gf, (fun _ h => by cases h), (fun _ _ =>
-                  ⟨Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, by simp only [Bool.false_eq_true, ↓reduceIte]; exact hrepFinal⟩)⟩
+                  .inr ⟨hsRootFalse, htx, ⟨mIn, mOut, ms, hkMarks, hmInK, hmOutK, rfl⟩,
+                    ⟨smIn, smOut, srest, hgMarks, .inr hgfMarks, hExtF, hExtB⟩,
+                    Model.KM.Step.commitModuleRefused hkMarks hmInK hmOutK, hrepFinal⟩)⟩
               | Ok encoded =>
                 obtain ⟨sec, rows, addrs⟩ := encoded
                 have hquot1 : QuotEqNameM6 k1 := by
@@ -8135,7 +8142,8 @@ theorem commit_encodes
                 exact ⟨kFinal, ⟨g1.rows, srest.map EnterViewProof.clearMarkDeps⟩,
                   (fun sec0 hsec0 => by
                     cases core.result.Result.Ok.inj hsec0
-                    exact ⟨σ, hsecFl, henc1, hhash1, hStep, ArenasExtend.trans hExt1 hExtOut, hrepFinal⟩),
+                    exact ⟨htx, ⟨smIn, smOut, srest, hgMarks, rfl⟩,
+                      σ, hsecFl, henc1, hhash1, hStep, ArenasExtend.trans hExt1 hExtOut, hrepFinal⟩),
                   (fun _ h => by cases h)⟩
 
 end

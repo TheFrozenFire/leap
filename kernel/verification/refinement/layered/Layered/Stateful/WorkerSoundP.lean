@@ -661,18 +661,6 @@ private theorem snapshot_declsClosed {t : term.Terms} {ev ev₀ : env.Environmen
     refine ⟨i, hi, ?_, hkc.symm ▸ hinst.1, snap.1.symm ▸ hinst.2⟩
     unfold nameGet; rw [snap.2.1]; exact hcell
 
-private theorem workerDeclsMapAgree {ev : env.Environment} {rows : U32 → Option env.Decl}
-    (table : EnvRows ev rows) : DeclsMapAgree ev := by
-  intro n d
-  rw [env_get_rows table n d]
-  have hmap := table.map n
-  simp only [env.Environment.impl.decls, bind_ok]
-  change lookupDeclInMap ev.decls n = Result.ok (some d) ↔ rows n = some d
-  rw [hmap]
-  constructor
-  · intro h; exact Result.ok_injective h
-  · intro h; rw [h]
-
 private theorem workerNatFreeEq {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (table : EnvRows ev rows) :
@@ -1137,7 +1125,7 @@ private theorem nativeMatch_knownNat {t ev ctx n} (receipt : NativeMatch t ev ct
     (∃ zero, synthetic.resolve ev ctx (toStr "Nat.zero") = Result.ok (some zero)) ∧
     (∃ succ, synthetic.resolve ev ctx (toStr "Nat.succ") = Result.ok (some succ)) := by
   induction receipt with
-  | run _ _ _ envOK known resolve _ _ receipt _ =>
+  | run _ _ _ envOK _ known resolve _ _ receipt _ =>
     obtain ⟨observed, nat, zero, succ, returned, natAt, zeroAt, succAt⟩ :=
       nativeVerify_knownNatP envOK.nameMapFlat receipt.legal receipt.returns
     have same := Result.ok_injective (known.symm.trans returned)
@@ -1450,7 +1438,7 @@ theorem worker_declDerivesCert_sound
         (fun u => (srcLevelsOfWorld_u32 W u).symm)
     have vf : VerifyPhysOK s.t ev job.context job.context.known :=
       ⟨hphysTerms.store, hphysTerms.levels, hphysTerms.inst,
-        ⟨g.rows, hEnvOK⟩, hKnownRes, hDeclsClosed, workerDeclsMapAgree hsnapE.1⟩
+        ⟨g.rows, hEnvOK⟩, hsnapE.2.2.tables.2.1.base, hKnownRes, hDeclsClosed, Layered.Stateful.Native.declsMapAgree_of_envRows hsnapE.1⟩
     rintro ⟨witness, op, cls, opRead, auth⟩
     obtain ⟨⟨hN, rN⟩, ⟨hZ, rZ⟩, ⟨hS, rS⟩⟩ := nativeMatch_knownNat auth.2
     have hknN : job.context.known.nat = some hN :=
@@ -1527,7 +1515,7 @@ theorem worker_declDerivesCert_sound
         (∃ rB ∈ C, rB.name = `Bool) ∧ decodeName b = some `Bool ∧
           job.context.known.bool_false = some ff ∧ job.context.known.bool_true = some tt := by
       intro b ff tt hrun
-      obtain ⟨eqF, eqT, d, np, nf, hget, hkind⟩ := workerBooleanSlots (workerDeclsMapAgree hsnapE.1) hrun
+      obtain ⟨eqF, eqT, d, np, nf, hget, hkind⟩ := workerBooleanSlots (Layered.Stateful.Native.declsMapAgree_of_envRows hsnapE.1) hrun
       have hread : W.decl tt = some (declInfo d) := by
         rw [staticWorld_decl_rows hsnapE.1 tt, (env_get_rows hsnapE.1 _ _).mp hget]; rfl
       have hsf := hc.knownReservedSafe.2.2.2.1 tt _ eqT hread
@@ -1566,7 +1554,7 @@ theorem worker_declDerivesCert_sound
           have hDenB : DenotesHead N b 0 bools.bool :=
             workerHeadAtOfCone (ν := ν) hc (by decide) hrBC (hrBName.symm ▸ hdecB) hrBName pB
           obtain ⟨dT, hrdT, hsfT⟩ : ∃ dT, W.decl tt = some dT ∧ dT.Safe := by
-            obtain ⟨_, _, d, _, _, hget, _⟩ := workerBooleanSlots (workerDeclsMapAgree hsnapE.1) hrun
+            obtain ⟨_, _, d, _, _, hget, _⟩ := workerBooleanSlots (Layered.Stateful.Native.declsMapAgree_of_envRows hsnapE.1) hrun
             have hr : W.decl tt = some (declInfo d) := by
               rw [staticWorld_decl_rows hsnapE.1 tt, (env_get_rows hsnapE.1 _ _).mp hget]; rfl
             exact ⟨declInfo d, hr, hc.knownReservedSafe.2.2.2.1 tt _ eqT hr⟩
@@ -1593,7 +1581,7 @@ theorem worker_declDerivesCert_sound
                 | none => cases Result.ok_injective hrun
                 | some df =>
                   have hgetF : env.Environment.get ev ff = .ok (.Ok df) :=
-                    (workerDeclsMapAgree hsnapE.1 _ _).mp (by rw [dsRead', bind_ok]; exact lookupF)
+                    (Layered.Stateful.Native.declsMapAgree_of_envRows hsnapE.1 _ _).mp (by rw [dsRead', bind_ok]; exact lookupF)
                   have hrF : W.decl ff = some (declInfo df) := by
                     rw [staticWorld_decl_rows hsnapE.1 ff, (env_get_rows hsnapE.1 _ _).mp hgetF]; rfl
                   exact ⟨declInfo df, hrF, hc.knownReservedSafe.2.2.2.2 ff _ eqF hrF⟩
@@ -1644,7 +1632,12 @@ theorem worker_declDerivesCert_sound
       have atHead : DenotesHead N cname 0 hOp := ⟨occ, coord, resC, coC, hden⟩
       refine ⟨hOp, hden, Layered.Stateful.Native.nativeMatch_verifiedClosed
         (S_drop := S_drop) (L := N) (P := Pe) (Bl := Bl)
-        authC.2 vf hKnownNew rfl rfl rfl hsubW hcleanW hSdropC hAgreeMasked
+        authC.2 vf hKnownNew (fun sp hsp m₁ m₂ hden hres => by
+          have hkc := arenaCell_agree hkeysS.tables.2.1 hsnapE.2.2.tables.2.1 hsnapE.2.1.2.2.2
+          rw [hkc] at hden
+          exact hDecodeInj m₁ m₂ sp (workerDecodeName_of hden)
+            (hSpellsDecode sp (Layered.Session.strLit_fixed sp hsp) m₂ hres))
+        rfl rfl rfl hsubW hcleanW hSdropC hAgreeMasked
         (staticWorld_natOp_to_opOfSpelling hkeysS hsnapE.2.1 hsnapE.2.2 opReadC)
         (.ofKey hKeepC) ?_ atHead ?_ ?_⟩
       · intro d' hread'

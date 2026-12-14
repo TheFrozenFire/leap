@@ -51,7 +51,9 @@ theorem native_verify_frameP {t out : term.Terms} {ev : env.Environment} {ctx : 
     {rows : U32 → Option env.Decl} {kn : nbe.Known} {vs after : NativeVerdicts} {n : U32} {accepted : Bool}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
-    (env : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
+    (env : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK Kernel.env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
     (closed : DeclsClosed t ev) (prior : VerdictsOK t ev ctx vs)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := Twin.Body.Kernel.native.verify t ev ctx vs n
@@ -72,7 +74,7 @@ theorem native_verify_frameP {t out : term.Terms} {ev : env.Environment} {ctx : 
       rcases hashmap_insert_mem_u32 hIns m true member with ⟨rfl, yes⟩ | old
       · obtain ⟨used, _, receipt⟩ := NativeVerifierRun.of_run legalStep (yes.symm ▸ verRun)
         exact NativeMatch.of_equal_cells post.arenas hs.terms.store post.store.terms.store post.levelCells
-          (.run hs hl hi he known resolved hc hv receipt)
+          (.run hs hl hi he keysBase known resolved hc hv receipt)
       · exact post.verdicts _ old)
     (tail := fun {u v _ _ _ _ out' _ _} ⟨hs, hl, hi, he, hc, hv⟩ legalTail hTail => by
       obtain ⟨hs', hl', hi', heq, hvals, hpack, hfb⟩ :=
@@ -96,7 +98,9 @@ theorem authorized_verdictsP {t out : term.Terms} {ev : env.Environment} {ctx : 
     {rows : U32 → Option env.Decl} {kn : nbe.Known} {vs after : NativeVerdicts} {n : U32} {accepted : Bool}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
-    (env : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
+    (env : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK Kernel.env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
     (closed : DeclsClosed t ev) (prior : VerdictsOK t ev ctx vs)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := Twin.Body.Kernel.native.authorized t ev ctx vs n
@@ -104,11 +108,11 @@ theorem authorized_verdictsP {t out : term.Terms} {ev : env.Environment} {ctx : 
     NativeRecordPost t out ev ctx rows after ∧ (accepted = true → NativeMatch out ev ctx n) := by
   rcases nativeAuthorized_callsP run with ⟨found, rfl, rfl, _⟩ | ⟨_, next, previous, verified, insert⟩
   · exact ⟨.refl store levels inst env closed prior, fun yes => prior n (yes ▸ hashmap_get_mem_u32 found)⟩
-  · have post := native_verify_frameP store levels inst env known resolved closed prior legal verified
+  · have post := native_verify_frameP store levels inst env keysBase known resolved closed prior legal verified
     have root (yes : accepted = true) : NativeMatch out ev ctx n := by
       obtain ⟨used, _, receipt⟩ := NativeVerifierRun.of_run legal (yes ▸ verified)
       exact NativeMatch.of_equal_cells post.arenas store.terms.store post.store.terms.store post.levelCells
-        (.run store levels inst env known resolved closed prior receipt)
+        (.run store levels inst env keysBase known resolved closed prior receipt)
     refine ⟨{ post with verdicts := ?_ }, root⟩
     intro m member
     rcases hashmap_insert_mem_u32 insert m true member with ⟨rfl, yes⟩ | old
@@ -120,7 +124,9 @@ theorem record_frame_verdictsP {t out : term.Terms} {ev : env.Environment} {ctx 
     {rows : U32 → Option env.Decl} {kn : nbe.Known} {vs after : NativeVerdicts} {ops : Slice U32}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
-    (env : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
+    (env : EnvOK t ev ctx rows)
+    (keysBase : FlatBaseOK Kernel.env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
+    (known : nbe.Known.new ev ctx = .ok kn) (resolved : KnownResolutions ev ctx kn)
     (closed : DeclsClosed t ev) (prior : VerdictsOK t ev ctx vs)
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := Twin.Body.Kernel.native.record t ev ctx vs ops
@@ -128,7 +134,7 @@ theorem record_frame_verdictsP {t out : term.Terms} {ev : env.Environment} {ctx 
     NativeRecordPost t out ev ctx rows after := by
   refine nativeRecord_frameP (P := fun next verdicts => NativeRecordPost t next ev ctx rows verdicts)
     (fun first legal step => ?_) (.refl store levels inst env closed prior) legal run
-  exact first.trans (authorized_verdictsP first.store first.levels first.inst first.env known resolved
+  exact first.trans (authorized_verdictsP first.store first.levels first.inst first.env keysBase known resolved
     first.closed first.verdicts legal step).1
 
 end Layered.Check

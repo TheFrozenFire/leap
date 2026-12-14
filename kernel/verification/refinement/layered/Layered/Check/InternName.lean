@@ -818,6 +818,45 @@ theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U3
 
 #print axioms intern_name_facts
 
+/-- `str_name` without a compact interning table is `intern_name_in` at the structural key. -/
+theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  obtain ⟨a, ha, hin⟩ := bind_eq_ok hin
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
+  cases Result.ok_injective ha
+  rw [hev] at hin
+  exact ⟨buf, buf', hin⟩
+
+/-- `num_name` without a compact interning table is `intern_name_in` at the structural key. -/
+theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  rw [hev] at hin
+  exact ⟨buf, buf', hin⟩
+
 /-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. Without a compact interning table: with one, `str_name` probes only that table and can append a key `name_intern` already holds. -/
 theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
     (hc : ev.compact_name_intern = none)
@@ -825,20 +864,7 @@ theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (h
     NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
       ∃ d, keyDisplay ev (.Str pre part) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  unfold env.Environment.str_name at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold env.Environment.str_name_in core.option.Option.as_mut at run
-  simp only [hc, bind_ok] at run
-  obtain ⟨a, ha, run⟩ := bind_eq_ok run
-  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from,
-    Result.ok.injEq] at ha
-  subst ha
-  have hev : { ev with compact_name_intern := none } = ev := by
-    cases ev
-    simp_all
-  rw [hev] at run
+  obtain ⟨_, _, run⟩ := str_name_intern hc h
   exact intern_name_tables hnt run
 
 #print axioms str_name_tables
@@ -849,18 +875,7 @@ theorem num_name_tables {ev ev' : env.Environment} {pre n : U32} {num : num_bigi
     NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
       ∃ d, keyDisplay ev (.Num pre num) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some (.Num pre num) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  unfold env.Environment.num_name at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  unfold env.Environment.num_name_in core.option.Option.as_mut at run
-  simp only [hc, bind_ok] at run
-  change env.Environment.intern_name_in { ev with compact_name_intern := none } (.Num pre num) _ true =
-    Result.ok (n, ev', b1) at run
-  have hev : { ev with compact_name_intern := none } = ev := by
-    cases ev
-    simp_all
-  rw [hev] at run
+  obtain ⟨_, _, run⟩ := num_name_intern hc h
   exact intern_name_tables hnt run
 
 end Layered.Check

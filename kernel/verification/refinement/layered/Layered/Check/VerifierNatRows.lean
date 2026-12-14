@@ -23,6 +23,8 @@ private inductive SchemaUse (nodes : U32 → Option expr_ast.Node) (n : U32) : U
   | fn {e f a} : nodes e = some (.App f a) → SchemaUse nodes n f → SchemaUse nodes n e
   | arg {e f a} : nodes e = some (.App f a) → SchemaUse nodes n a → SchemaUse nodes n e
   | body {e a b} : nodes e = some (.Lam a b) → SchemaUse nodes n b → SchemaUse nodes n e
+  | piDom {e a b} : nodes e = some (.Pi a b) → SchemaUse nodes n a → SchemaUse nodes n e
+  | piBody {e a b} : nodes e = some (.Pi a b) → SchemaUse nodes n b → SchemaUse nodes n e
 
 private theorem schemaUse_lam_body {node n f a b}
     (lam : node f = some (.Lam a b)) (used : SchemaUse node n f) : SchemaUse node n b := by
@@ -82,6 +84,7 @@ private def RawSchemaUse (n : U32) : RawTerm → Prop
   | .const c _ => c = n
   | .app f a => RawSchemaUse n f ∨ RawSchemaUse n a
   | .lam _ b => RawSchemaUse n b
+  | .pi a b => RawSchemaUse n a ∨ RawSchemaUse n b
   | _ => False
 
 private theorem rawSchemaUse_of_close {n p : U32} {body : RawTerm} {depth : Nat}
@@ -89,6 +92,7 @@ private theorem rawSchemaUse_of_close {n p : U32} {body : RawTerm} {depth : Nat}
   induction body generalizing depth <;> simp only [RawSchemaUse, RawTerm.close] at *
   case app _ _ ihf iha => exact used.imp (fun h => ihf h) (fun h => iha h)
   case lam _ _ _ ih => exact ih used
+  case pi _ _ iha ihb => exact used.imp (fun h => iha h) (fun h => ihb h)
   all_goals assumption
 
 private theorem schemaUse_of_raw {nodes : Nat → Option expr_ast.Node} {n e : U32} {r : RawTerm}
@@ -98,6 +102,7 @@ private theorem schemaUse_of_raw {nodes : Nat → Option expr_ast.Node} {n e : U
   case const cell => cases used; exact .const cell
   case app cell _ _ ihf iha => exact used.elim (fun h => .fn cell (ihf h)) (fun h => .arg cell (iha h))
   case lam cell _ _ _ ihb => exact .body cell (ihb used)
+  case pi cell _ _ iha ihb => exact used.elim (fun h => .piDom cell (iha h)) (fun h => .piBody cell (ihb h))
 
 private theorem holds_loop_schema_use (ctx : Slice (U32 × U32)) (n : U32) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
@@ -173,7 +178,7 @@ private theorem holds_schema_row {rows Δ v out ctx ty lhs rhs n}
 
 
 private def ResolvedNatRows (ev : env.Environment) (ctx : synthetic.Context) : Prop :=
-  ResolvedDecl ev ctx "Nat.zero" ∧ ResolvedDecl ev ctx "Nat.succ"
+  ResolvedDecl ev ctx "Nat" ∧ ResolvedDecl ev ctx "Nat.zero" ∧ ResolvedDecl ev ctx "Nat.succ"
 
 private def SameNatSlots (v w : native.Verifier) : Prop :=
   w.zero = v.zero ∧ w.succ = v.succ
@@ -531,6 +536,174 @@ private theorem verdictLookup_mem_true {vs : NativeVerdicts} {n : U32}
   subst hk hv
   exact hmem
 
+private theorem rawTermDenotes_det {nodes : Nat → Option expr_ast.Node} {e : U32} {r₁ r₂ : RawTerm}
+    (h1 : RawTermDenotes nodes e r₁) (h2 : RawTermDenotes nodes e r₂) : r₁ = r₂ := by
+  induction h1 generalizing r₂ with
+  | bound hc => cases h2 with | bound hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | free hc => cases h2 with | free hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | sort hc => cases h2 with | sort hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | const hc => cases h2 with | const hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | natLit hc => cases h2 with | natLit hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | strLit hc => cases h2 with | strLit hc' => rw [hc] at hc'; cases hc'; rfl | _ => simp_all
+  | app hc _ _ ih1 ih2 => cases h2 with | app hc' a b => rw [hc] at hc'; cases hc'; rw [ih1 a, ih2 b] | _ => simp_all
+  | lam hc _ _ ih1 ih2 => cases h2 with | lam hc' a b => rw [hc] at hc'; cases hc'; rw [ih1 a, ih2 b] | _ => simp_all
+  | pi hc _ _ ih1 ih2 => cases h2 with | pi hc' a b => rw [hc] at hc'; cases hc'; rw [ih1 a, ih2 b] | _ => simp_all
+  | letE hc _ _ _ ih1 ih2 ih3 => cases h2 with | letE hc' a b c => rw [hc] at hc'; cases hc'; rw [ih1 a, ih2 b, ih3 c] | _ => simp_all
+  | proj hc _ ih => cases h2 with | proj hc' a => rw [hc] at hc'; cases hc'; rw [ih a] | _ => simp_all
+
+private theorem holds_loop_pi_schema_use (ctx : Slice (U32 × U32)) (n : U32) :
+    ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
+    native.Verifier.holds_loop ctx v pi l r i = Result.ok out →
+    TermsPrivExt v.en.t v.en.t → InNodes v.en.t l → InNodes v.en.t r →
+    (∀ pair ∈ ctx.val, InNodes v.en.t pair.2) →
+    ((∃ raw, RawTermDenotes (termCell v.en.t.scope) pi raw ∧ RawSchemaUse n raw) ∨
+      (InNodes v.en.t pi ∧ ∃ j, j < i.val ∧ ∃ pr, ctx.val[j]? = some pr ∧
+        ∃ dom, RawTermDenotes (termCell v.en.t.scope) pr.2 dom ∧ RawSchemaUse n dom)) →
+    ∃ raw, RawTermDenotes (termCell out.1.en.t.scope) out.2.1 raw ∧ RawSchemaUse n raw := by
+  partial_induct native.Verifier.holds_loop
+  intro loop ih v pi l r i out h base hl hr hctx hstart
+  dsimp only at h
+  split at h
+  · rename_i hpos
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨p, x⟩, -, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨y, dom⟩, hd, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨pi1, v1⟩, c1, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨l1, v2⟩, c2, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨r1, v3⟩, c3, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have hdm : InNodes v.en.t dom :=
+      hctx (y, dom) (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val hd))
+    obtain ⟨domain, hdomain⟩ := base.1.terms.decodes dom hdm
+    have hpi : InNodes v.en.t pi := by
+      rcases hstart with ⟨raw, hread, _⟩ | ⟨hpi, _⟩
+      · exact rawTermDenotes_lt base.1.terms.store hread
+      · exact hpi
+    obtain ⟨typeRaw, typRead⟩ := base.1.terms.decodes pi hpi
+    obtain ⟨lhsRaw, lhsRead⟩ := base.1.terms.decodes l hl
+    obtain ⟨rhsRaw, rhsRead⟩ := base.1.terms.decodes r hr
+    obtain ⟨_, piBuilt⟩ := verifier_pi_term base hdomain typRead c1
+    have x1 := piBuilt.growth
+    have b1 : TermsPrivExt v1.en.t v1.en.t := TermsPrivExt.of_base x1.1 x1.2.1 x1.2.2.1
+    obtain ⟨_, lhsBuilt⟩ := verifier_lam_term b1 (hdomain.mono x1.nodesExt.cells) (lhsRead.mono x1.nodesExt.cells) c2
+    have x2 := lhsBuilt.growth
+    have b2 : TermsPrivExt v2.en.t v2.en.t := TermsPrivExt.of_base x2.1 x2.2.1 x2.2.2.1
+    have x12 := x1.trans x2
+    obtain ⟨_, rhsBuilt⟩ := verifier_lam_term b2
+      (hdomain.mono x12.nodesExt.cells) (rhsRead.mono x12.nodesExt.cells) c3
+    have x3 := rhsBuilt.growth
+    have b3 : TermsPrivExt v3.en.t v3.en.t := TermsPrivExt.of_base x3.1 x3.2.1 x3.2.2.1
+    have x23 := x2.trans x3
+    have x123 := x12.trans x3
+    have hi1Val : i1.val + 1 = i.val := by
+      have hi1Eq : i1 = Usize.wrapping_sub i 1#usize := (Result.ok_injective hi1).symm
+      have hiPos : (1#usize).bv ≤ i.bv := by
+        change 1 ≤ i.val
+        have : 0 < i.val := hpos
+        omega
+      have hval : i1.val = i.val - 1 := by
+        rw [hi1Eq]
+        simp only [Usize.wrapping_sub, UScalar.wrapping_sub, UScalar.val]
+        exact BitVec.toNat_sub_of_le hiPos
+      have : 0 < i.val := hpos
+      omega
+    have hnext : (∃ raw, RawTermDenotes (termCell v3.en.t.scope) pi1 raw ∧ RawSchemaUse n raw) ∨
+        (InNodes v3.en.t pi1 ∧ ∃ j, j < i1.val ∧ ∃ pr, ctx.val[j]? = some pr ∧
+          ∃ dom', RawTermDenotes (termCell v3.en.t.scope) pr.2 dom' ∧ RawSchemaUse n dom') := by
+      rcases hstart with ⟨raw, hread, huse⟩ | ⟨_, j, hj, pr, hget, dom', hdomRead, hdomUse⟩
+      · have heq := rawTermDenotes_det hread typRead; subst heq
+        exact .inl ⟨_, piBuilt.reads.mono x23.nodesExt.cells, .inr (rawSchemaUse_of_close huse)⟩
+      · by_cases hjEq : j = i1.val
+        · subst hjEq
+          have hpairEq : pr = (y, dom) := Option.some.inj (hget.symm.trans (Layered.Terms.slice_index_usize_val hd))
+          subst hpairEq
+          have heq := rawTermDenotes_det hdomRead hdomain; subst heq
+          exact .inl ⟨_, piBuilt.reads.mono x23.nodesExt.cells, .inl hdomUse⟩
+        · exact .inr ⟨nodes_mono b1.1 x23 piBuilt.bound, j, by omega, pr, hget, dom',
+            hdomRead.mono x123.nodesExt.cells, hdomUse⟩
+    exact ih _ _ _ _ _ _ h b3 (nodes_mono b2.1 x3 lhsBuilt.bound) rhsBuilt.bound
+      (fun pr hp => nodes_mono base.1 x123 (hctx pr hp)) hnext
+  · rename_i hneg
+    cases Result.ok_injective h
+    rcases hstart with h1 | ⟨_, j, hj, _⟩
+    · exact h1
+    · exfalso; have : ¬ (0 < i.val) := hneg; omega
+
+private theorem holds_schema_ty_rowP {rows Δ v out ctx ty lhs rhs n} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (hv : VS rows Δ v) (hl : Live v lhs) (hr : Live v rhs)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (call : (Twin.Body.Kernel.native.Verifier.holds v ctx ty lhs rhs).eval
+      (Twin.Body.Kernel.native.Verifier.holds v ctx ty lhs rhs).entry q = Result.ok ((some (), out), rest))
+    (domains : ∀ pair ∈ ctx.val, Live v pair.2)
+    (used : (∃ raw, RawTermDenotes (termCell v.en.t.scope) ty raw ∧ RawSchemaUse n raw) ∨
+      (Live v ty ∧ ∃ j, j < ctx.val.length ∧ ∃ pr, ctx.val[j]? = some pr ∧
+        ∃ dom, RawTermDenotes (termCell v.en.t.scope) pr.2 dom ∧ RawSchemaUse n dom)) :
+    ∃ d, rows n = some d := by
+  have base := hv.base
+  have ht : Live v ty := by
+    rcases used with ⟨raw, read, _⟩ | ⟨ht, _⟩
+    · exact rawTermDenotes_lt base.1.terms.store read
+    · exact ht
+  obtain ⟨entered, p, l, r, level, checkedType, checkedLhs, afterWrap, afterType, afterLhs,
+    wrapRun, typedRun, _, _, _⟩ := nativeHolds_positive_callsP call
+  have wrap := verifier_holds_loop_srcP hv.store hv.levels legal wrapRun
+  obtain ⟨_, cutWrap⟩ := body_prefix _ _ wrapRun
+  have legalWrap := allReplies_suffix (cutWrap ▸ legal)
+  obtain ⟨hb, ext, _⟩ := holds_loop_frame ctx v ty lhs rhs _ _ wrap base ht hl hr domains
+  have hen : entered.en = {v.en with t := entered.en.t} := congrArg (·.en) hb
+  obtain ⟨G, state⟩ := hv
+  obtain ⟨st, _⟩ := state.terms ext
+  rw [← hen] at st
+  rw [Twin.Body.Kernel.nbe.Engine.check_decl_type.eq_body] at typedRun
+  obtain ⟨⟨rt, ent⟩, _, telRun, verdictRun⟩ := body_bind_ok typedRun
+  obtain ⟨G₁, hp1, htelOut, -⟩ := Layered.Stateful.workerTelescope_soundP st.inv legalWrap telRun
+  have hrt : rt = .Ok level := by
+    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at verdictRun
+    cases rt with
+    | Ok b =>
+      obtain ⟨finish, _⟩ := body_lift_ok verdictRun
+      obtain ⟨eq1, _⟩ := Prod.mk.inj (Result.ok_injective finish)
+      cases eq1; rfl
+    | Err _ =>
+      obtain ⟨_, _, verdictRun⟩ := body_bind_lift_ok verdictRun
+      obtain ⟨wanted, _, verdictRun⟩ := body_bind_lift_ok verdictRun
+      by_cases hw : core.option.Option.is_some wanted = true
+      · replace verdictRun := (body_dite_pos hw).symm.trans verdictRun
+        obtain ⟨finish, _⟩ := body_lift_ok verdictRun
+        obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        cases Result.ok_injective finish
+      · replace verdictRun := (body_dite_neg hw).symm.trans verdictRun
+        obtain ⟨_, _, _, verdictRun⟩ := body_bind_ok verdictRun
+        obtain ⟨localCtx, _, verdictRun⟩ := body_bind_lift_ok verdictRun
+        rcases localCtx with ⟨none | val, back⟩
+        · obtain ⟨_, _, _, verdictRun⟩ := body_bind_ok verdictRun
+          obtain ⟨finish, _⟩ := body_lift_ok verdictRun
+          cases Result.ok_injective finish
+        · obtain ⟨_, _, verdictRun⟩ := body_bind_lift_ok verdictRun
+          obtain ⟨_, _, _, verdictRun⟩ := body_bind_ok verdictRun
+          obtain ⟨finish, _⟩ := body_lift_ok verdictRun
+          cases Result.ok_injective finish
+  obtain ⟨τ, _, _, hinfEv, _⟩ := htelOut level hrt
+  have hallow := evalOrigin_allows_of_env (W := natFree (engineWorld entered.en)) (Δ := Δ)
+    (H := G.handles) (e := p) (by rw [st.inv.cache.substRootsOrigin.1]; trivial)
+  have hinf := ScopedEvidence.replay hp1.inv.frame.scopeEntry hinfEv hallow
+    {Δ with locals := G₁.locals Δ.context} ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hlenEq : (Slice.len ctx).val = ctx.val.length := by simp [Slice.len]
+  obtain ⟨_, wrapped, wrappedUse⟩ := holds_loop_pi_schema_use ctx n _ _ _ _ _ _ wrap base hl hr domains
+    (by simpa [Live, InNodes, hlenEq] using used)
+  have schemaUse := schemaUse_of_raw wrapped wrappedUse
+  obtain ⟨d, row⟩ := schema_decl hinf schemaUse
+  change (engineWorld entered.en).decl n = some d at row
+  rw [engineWorld_decl_rows st.envOK.table] at row
+  cases hrow : rows n with
+  | none => simp [hrow] at row
+  | some d' => exact ⟨d', rfl⟩
+
 private theorem holds_schema_rowP {rows Δ v out ctx ty lhs rhs n} {o : Option InputId}
     {q rest : Cursor pureSignature}
     (hv : VS rows Δ v) (ht : Live v ty) (hr : Live v rhs)
@@ -864,7 +1037,7 @@ private theorem schema_addP {rows Δ v w op} {o : Option InputId} {q rest : Curs
     (state : VS rows Δ v) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (call : (Twin.Body.Kernel.native.Verifier.add v op).eval
       (Twin.Body.Kernel.native.Verifier.add v op).entry q = Result.ok ((some (), w), rest)) :
-    (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
+    (∃ d, rows v.nat = some d) ∧ (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
   rw [Twin.Body.Kernel.native.Verifier.add.eq_body] at call
   obtain ⟨⟨nat, w1⟩, _, buildNat, call⟩ := body_bind_ok call
   obtain ⟨_, cut⟩ := body_prefix _ _ buildNat; have legal1 := allReplies_suffix (cut ▸ legal)
@@ -912,16 +1085,19 @@ private theorem schema_addP {rows Δ v w op} {o : Option InputId} {q rest : Curs
       have throughApps := p5.trans (p6.trans (p7.trans p8))
       have natLive := schema_read_live p8.2.1 ((throughHoles.trans throughApps).read natRead)
       have rhsLive := schema_read_live p8.2.1 rhsRead
+      have lhsLive := schema_read_live p8.2.1 ((p7.trans p8).read lhsRead)
+      have nat_ := holds_schema_ty_rowP p8.2.1 lhsLive rhsLive legal8 check (by vlive_slice)
+        (.inl ⟨_, (throughHoles.trans throughApps).read natRead, rfl⟩)
       have succ_ := holds_schema_rowP p8.2.1 natLive rhsLive legal8 check (by vlive_slice)
         ⟨_, (p7.trans p8).read lhsRead, show RawSchemaUse w4.succ
           (.app (.app (.const op List.nil) (.free px)) (.app (.const w4.succ List.nil) (.free py))) from .inr (.inl rfl)⟩
-      exact ⟨p1.2.2.1 ▸ zero_, (p1.trans throughHoles).2.2.2 ▸ succ_⟩
+      exact ⟨nat_, p1.2.2.1 ▸ zero_, (p1.trans throughHoles).2.2.2 ▸ succ_⟩
 
 private theorem schema_subP {rows Δ v w op closure} {o : Option InputId} {q rest : Cursor pureSignature}
     (state : VS rows Δ v) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (call : (Twin.Body.Kernel.native.Verifier.sub v op closure).eval
       (Twin.Body.Kernel.native.Verifier.sub v op closure).entry q = Result.ok ((some (), w), rest)) :
-    (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
+    (∃ d, rows v.nat = some d) ∧ (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
   rw [Twin.Body.Kernel.native.Verifier.sub.eq_body] at call
   obtain ⟨pred, _, call⟩ := body_bind_lift_ok call
   cases pred with
@@ -974,6 +1150,8 @@ private theorem schema_subP {rows Δ v w op closure} {o : Option InputId} {q res
         have natLive := schema_read_live p4.2.1 ((p2.trans (p3.trans p4)).read natRead)
         have lhsLive := schema_read_live p4.2.1 lhsRead
         have zeroLive := schema_read_live p4.2.1 ((p3.trans p4).read zeroRead)
+        have nat_ := holds_schema_ty_rowP p4.2.1 lhsLive zeroLive legal4 checkZero (by vlive_slice)
+          (.inl ⟨_, (p2.trans (p3.trans p4)).read natRead, rfl⟩)
         have zero_ := holds_schema_rowP p4.2.1 natLive zeroLive legal4 checkZero (by vlive_slice)
           ⟨_, lhsRead, show RawSchemaUse w1.zero (.app (.const pred List.nil) (.const w1.zero List.nil)) from .inr rfl⟩
         have p5 := schema_holdP p4.2.1 natLive lhsLive zeroLive legal4 checkZero (by vlive_slice)
@@ -988,7 +1166,7 @@ private theorem schema_subP {rows Δ v w op closure} {o : Option InputId} {q res
           ⟨_, lhsRead', show RawSchemaUse w6.succ
             (.app (.const pred List.nil) (.app (.const w6.succ List.nil) (.free py))) from .inr (.inl rfl)⟩
         have throughHole := (p1.trans (p2.trans p3)).trans (p4.trans (p5.trans p6))
-        exact ⟨p1.2.2.1 ▸ zero_, throughHole.2.2.2 ▸ succ_⟩
+        exact ⟨nat_, p1.2.2.1 ▸ zero_, throughHole.2.2.2 ▸ succ_⟩
 
 private theorem bool_prefixP {rows Δ v w1 w2 w3 w4 w5 nat ty yes no zero b}
     {o : Option InputId} {q q1 q2 q3 q4 q5 : Cursor pureSignature} (state : VS rows Δ v)
@@ -1004,6 +1182,7 @@ private theorem bool_prefixP {rows Δ v w1 w2 w3 w4 w5 nat ty yes no zero b}
     (buildZero : (Twin.Body.Kernel.native.Verifier.impl.zero w4).eval
       (Twin.Body.Kernel.native.Verifier.impl.zero w4).entry q4 = Result.ok ((zero, w5), q5)) :
     SchemaStep rows Δ v w5 ∧ Live w5 nat ∧ Live w5 ty ∧ Live w5 yes ∧ Live w5 no ∧
+      RawTermDenotes (termCell w5.en.t.scope) nat (.const v.nat List.nil) ∧
       RawTermDenotes (termCell w5.en.t.scope) zero (.const v.zero List.nil) ∧
       AllReplies (LegalReply pureSessionProgram.closures o) q5 := by
   obtain ⟨_, cut1⟩ := body_prefix _ _ buildNat; have legal1 := allReplies_suffix (cut1 ▸ legal)
@@ -1020,7 +1199,7 @@ private theorem bool_prefixP {rows Δ v w1 w2 w3 w4 w5 nat ty yes no zero b}
   have throughBooleans := p1.trans (p2.trans (p3.trans p4))
   exact ⟨throughBooleans.trans p5, schema_read_live p5.2.1 ((p2.trans p345).read natRead),
     schema_read_live p5.2.1 (p345.read tyRead), (p4.trans p5).live yesLive, p5.live noLive,
-    throughBooleans.2.2.1 ▸ zeroRead, legal5⟩
+    (p2.trans p345).read natRead, throughBooleans.2.2.1 ▸ zeroRead, legal5⟩
 
 private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest : Cursor pureSignature}
     (state : VS rows Δ v) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -1028,7 +1207,7 @@ private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest
         (Twin.Body.Kernel.native.Verifier.beq v op).entry q = Result.ok ((some (), w), rest) ∨
       (Twin.Body.Kernel.native.Verifier.ble v op).eval
         (Twin.Body.Kernel.native.Verifier.ble v op).entry q = Result.ok ((some (), w), rest)) :
-    (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
+    (∃ d, rows v.nat = some d) ∧ (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
   rcases call with call | call
   · rw [Twin.Body.Kernel.native.Verifier.beq.eq_body] at call
     obtain ⟨⟨nat, w1⟩, _, buildNat, call⟩ := body_bind_ok call
@@ -1046,7 +1225,7 @@ private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest
         | none => obtain ⟨fin, _⟩ := body_lift_ok call; exact nomatch (Prod.mk.inj (Result.ok_injective fin)).1
         | some no =>
           obtain ⟨⟨zero, w5⟩, _, buildZero, call⟩ := body_bind_ok call
-          obtain ⟨start, natLive, tyLive, yesLive, noLive, zeroRead, legal5⟩ :=
+          obtain ⟨start, natLive, tyLive, yesLive, noLive, natRead, zeroRead, legal5⟩ :=
             bool_prefixP state legal buildNat buildType buildYes buildNo buildZero
           obtain ⟨⟨lhs, w6⟩, _, buildLhs, call⟩ := body_bind_ok call
           obtain ⟨_, cut⟩ := body_prefix _ _ buildLhs; have legal6 := allReplies_suffix (cut ▸ legal5)
@@ -1083,7 +1262,11 @@ private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest
               have natLive' := steps.live natLive
               have tyLive' := steps.live tyLive
               have noLive' := steps.live noLive
-              refine ⟨holds_schema_rowP p10.2.1 tyLive' noLive' legal10 checkSucc (by vlive_slice)
+              have lhsLive' := schema_read_live p10.2.1 lhsRead'
+              have nat_ := holds_schema_ty_rowP p10.2.1 lhsLive' noLive' legal10 checkSucc (by vlive_slice)
+                (.inr ⟨tyLive', 0, by simp [Std.Array.to_slice, Array.make], (py, nat),
+                  by simp [Std.Array.to_slice, Array.make], _, steps.read natRead, rfl⟩)
+              refine ⟨nat_, holds_schema_rowP p10.2.1 tyLive' noLive' legal10 checkSucc (by vlive_slice)
                 ⟨_, lhsRead', .inl (.inr rfl)⟩, ?_⟩
               have succ_ := holds_schema_rowP p10.2.1 tyLive' noLive' legal10 checkSucc (by vlive_slice)
                 ⟨_, lhsRead', show RawSchemaUse w8.succ
@@ -1106,7 +1289,7 @@ private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest
         | none => obtain ⟨fin, _⟩ := body_lift_ok call; exact nomatch (Prod.mk.inj (Result.ok_injective fin)).1
         | some no =>
           obtain ⟨⟨zero, w5⟩, _, buildZero, call⟩ := body_bind_ok call
-          obtain ⟨start, natLive, tyLive, yesLive, noLive, zeroRead, legal5⟩ :=
+          obtain ⟨start, natLive, tyLive, yesLive, noLive, natRead, zeroRead, legal5⟩ :=
             bool_prefixP state legal buildNat buildType buildYes buildNo buildZero
           obtain ⟨⟨⟨py, y⟩, w6⟩, _, holeY, call⟩ := body_bind_ok call
           obtain ⟨_, cut⟩ := body_prefix _ _ holeY; have legal6 := allReplies_suffix (cut ▸ legal5)
@@ -1148,7 +1331,11 @@ private theorem schema_beq_or_bleP {rows Δ v w op} {o : Option InputId} {q rest
               have natLive'' := steps.live natLive
               have tyLive' := steps.live tyLive
               have noLive' := steps.live noLive
-              refine ⟨holds_schema_rowP p11.2.1 tyLive' noLive' legal11 checkSucc (by vlive_slice) ⟨_, lhsRead', .inr rfl⟩, ?_⟩
+              have lhsLive' := schema_read_live p11.2.1 lhsRead'
+              have nat_ := holds_schema_ty_rowP p11.2.1 lhsLive' noLive' legal11 checkSucc (by vlive_slice)
+                (.inr ⟨tyLive', 0, by simp [Std.Array.to_slice, Array.make], (px, nat),
+                  by simp [Std.Array.to_slice, Array.make], _, steps.read natRead, rfl⟩)
+              refine ⟨nat_, holds_schema_rowP p11.2.1 tyLive' noLive' legal11 checkSucc (by vlive_slice) ⟨_, lhsRead', .inr rfl⟩, ?_⟩
               have succ_ := holds_schema_rowP p11.2.1 tyLive' noLive' legal11 checkSucc (by vlive_slice)
                 ⟨_, lhsRead', show RawSchemaUse w9.succ
                   (.app (.app (.const op List.nil) (.app (.const w9.succ List.nil) (.free px))) (.const v.zero List.nil))
@@ -1161,7 +1348,7 @@ private theorem base_checks_nat_rowsP {rows Δ v out opName ev closure op deps}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (call : (Twin.Body.Kernel.native.Verifier.op v op opName ev closure).eval
       (Twin.Body.Kernel.native.Verifier.op v op opName ev closure).entry q = Result.ok ((some (), out), rest)) :
-    (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
+    (∃ d, rows v.nat = some d) ∧ (∃ d, rows v.zero = some d) ∧ (∃ d, rows v.succ = some d) := by
   rw [Twin.Body.Kernel.native.Verifier.op.eq_body] at call
   cases op with
   | Add => exact schema_addP state legal call
@@ -1397,12 +1584,15 @@ theorem nativeVerify_nat_rowsP {t out : term.Terms} {ev : env.Environment}
               verifier_state_newP store levels inst envOK known resolved legal2 engineRun
             obtain ⟨st1, -, -, -, -, -, -⟩ := verifier_oneP st legal3 oneRun
             have hvs : VS rows Δ ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ := ⟨G, st1⟩
-            obtain ⟨⟨dz, hdz⟩, ⟨ds, hds⟩⟩ := base_checks_nat_rowsP hvs depsCall more legal5 opRun
+            obtain ⟨⟨dn, hdn⟩, ⟨dz, hdz⟩, ⟨ds, hds⟩⟩ := base_checks_nat_rowsP hvs depsCall more legal5 opRun
+            have hnRes : synthetic.resolve ev ctx (toStr "Nat") = Result.ok (some nat) :=
+              resolved 0 (toStr "Nat") (some nat) rfl (by simp [knownOptions, hn])
             have hzRes : synthetic.resolve ev ctx (toStr "Nat.zero") = Result.ok (some zero) :=
               resolved 1 (toStr "Nat.zero") (some zero) rfl (by simp [knownOptions, hz])
             have hsRes : synthetic.resolve ev ctx (toStr "Nat.succ") = Result.ok (some succ) :=
               resolved 2 (toStr "Nat.succ") (some succ) rfl (by simp [knownOptions, hs])
-            exact ⟨⟨zero, dz, hzRes, by rw [envOK.table.map zero, hdz]⟩,
+            exact ⟨⟨nat, dn, hnRes, by rw [envOK.table.map nat, hdn]⟩,
+              ⟨zero, dz, hzRes, by rw [envOK.table.map zero, hdz]⟩,
               ⟨succ, ds, hsRes, by rw [envOK.table.map succ, hds]⟩⟩
   | ⟨_ + 3, h⟩ => exact absurd h (by omega)
 
@@ -1410,23 +1600,32 @@ theorem nativeVerify_nat_rowsP {t out : term.Terms} {ev : env.Environment}
 private theorem receipt_nat_rows {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ResolvedNatRows ev ctx := by
   induction receipt with
-  | run store levels inst envOK known resolved _ _ call ih =>
+  | run store levels inst envOK _ known resolved _ _ call ih =>
     exact nativeVerify_nat_rowsP store levels inst envOK known resolved ih call
   | grow =>
     rename_i heads rows receipt ih
-    rcases ih with ⟨⟨z, dz, zHead, zRow⟩, ⟨s, ds, sHead, sRow⟩⟩
+    rcases ih with ⟨⟨na, dn, nHead, nRow⟩, ⟨z, dz, zHead, zRow⟩, ⟨s, ds, sHead, sRow⟩⟩
+    obtain ⟨dn', nRow', _⟩ := rows na dn nRow
     obtain ⟨dz', zRow', _⟩ := rows z dz zRow
     obtain ⟨ds', sRow', _⟩ := rows s ds sRow
-    exact ⟨⟨z, dz', heads _ (by simp [knownTexts]) _ zHead, zRow'⟩,
+    exact ⟨⟨na, dn', heads _ (by simp [knownTexts]) _ nHead, nRow'⟩,
+      ⟨z, dz', heads _ (by simp [knownTexts]) _ zHead, zRow'⟩,
       ⟨s, ds', heads _ (by simp [knownTexts]) _ sHead, sRow'⟩⟩
   | shrink => assumption
+
+/-- A positive native receipt supplies a declaration row for `Nat` in its current context. -/
+theorem NativeMatch.natDecl {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {n : U32} (receipt : NativeMatch t ev ctx n) :
+    ∃ nat d, synthetic.resolve ev ctx (toStr "Nat") = Result.ok (some nat) ∧
+      lookupDeclInMap ev.decls nat = Result.ok (some d) :=
+  (receipt_nat_rows receipt).1
 
 /-- A positive native receipt supplies the two safe Nat constructor rows in its current context. -/
 theorem NativeMatch.natReservedOK {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {rows : U32 → Option env.Decl} {n : U32}
     (receipt : NativeMatch t ev ctx n) (envOK : EnvOK t ev ctx rows) (known : KnownOK ev ctx kn) :
     NatReservedOK (staticWorld t ev ctx kn) := by
-  obtain ⟨zero, succ⟩ := receipt_nat_rows receipt
+  obtain ⟨_, zero, succ⟩ := receipt_nat_rows receipt
   exact ⟨reserved_of_resolved envOK (known kn.nat_zero _ (by simp [knownSlots])) (by simp [reservedTexts]) zero,
     reserved_of_resolved envOK (known kn.nat_succ _ (by simp [knownSlots])) (by simp [reservedTexts]) succ⟩
 

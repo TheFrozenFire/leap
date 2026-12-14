@@ -575,15 +575,21 @@ theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
     cases hc
 
 set_option maxHeartbeats 1500000 in
-/-- Replay declaration universe checking given the fast parameter test. -/
-theorem parse.Input.check_universe_scope_idle_of_params_src
+/-- Replay declaration universe checking given the fast parameter test (any view/backing state). -/
+theorem parse.Input.check_universe_scope_of_params_src
     {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
-    (idle : s.views.current = none)
-    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (paramsSrc : ∀ {q₁ rest₁ : Cursor pureSignature} {b : Bool} {s₁ : parse.Input},
       AllReplies (LegalReply pureSessionProgram.closures o) q₁ →
       (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
@@ -623,10 +629,10 @@ theorem parse.Input.check_universe_scope_idle_of_params_src
     have nextCore := Layered.Check.params_within_fast_install_core scopeSource
     have views : next.views = s.views := nextCore.2.2.2.2.2.2.2.1
     obtain ⟨⟨checked, final⟩, _, exprRun, run⟩ := body_bind_ok run
-    have exprSource := parse.Input.check_uninterpreted_expr_idle_src
+    have exprSource := parse.Input.check_uninterpreted_expr_src
       (nextCore.1.symm ▸ terms) (nextCore.1.symm ▸ levels) (nextCore.2.1.symm ▸ names)
-      (views.symm ▸ idle) (views.symm ▸ empty)
-      (nextCore.2.1.symm ▸ unpackedNames) (nextCore.2.1.symm ▸ unpackedDecls) legal exprRun
+      (nextCore.2.1.symm ▸ nameMap) (nextCore.2.1.symm ▸ declMap)
+      (views.symm ▸ localMap) (views.symm ▸ closures) legal exprRun
     simp only [exprSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
     cases checked <;> dsimp only at run ⊢
     · have failed := (body_lift_ok run).1
@@ -639,5 +645,31 @@ theorem parse.Input.check_universe_scope_idle_of_params_src
       exact (body_lift_ok run).1
   · rw [ite_eq_right polymorphic]
     exact (body_lift_ok ((body_dite_neg polymorphic).symm.trans run)).1
+
+/-- Replay declaration universe checking given the fast parameter test in an idle, unpacked view. -/
+theorem parse.Input.check_universe_scope_idle_of_params_src
+    {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
+    (idle : s.views.current = none)
+    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
+    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (paramsSrc : ∀ {q₁ rest₁ : Cursor pureSignature} {b : Bool} {s₁ : parse.Input},
+      AllReplies (LegalReply pureSessionProgram.closures o) q₁ →
+      (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
+        (Twin.Body.Kernel.parse.Input.params_within_fast s root params).entry q₁ =
+        Result.ok ((b, s₁), rest₁) →
+      s.params_within_fast root params = Result.ok (b, s₁))
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).eval
+      (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).entry q =
+        Result.ok ((r, out), rest)) :
+    s.check_universe_scope root params nm = Result.ok (r, out) := by
+  refine parse.Input.check_universe_scope_of_params_src terms levels names ?_ ?_ ?_ ?_ paramsSrc legal run
+  · intro fm hf; change s.env.name_map.flat = some fm at hf; rw [unpackedNames] at hf; cases hf
+  · intro fm hf; change s.env.decls.flat = some fm at hf; rw [unpackedDecls] at hf; cases hf
+  · intro len lenAt nonempty; exact (nonempty (Result.ok_injective (lenAt.symm.trans empty))).elim
+  · intro current hc; rw [idle] at hc; cases hc
 
 end Leap.Host.Transfer

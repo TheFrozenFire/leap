@@ -7,9 +7,6 @@ import ReleaseAudit.Check
 
 /-! Exact contracts of the named refinement results used in the release description. -/
 
--- Preserve the published binder names in these contracts and in the premise report.
-set_option linter.unusedVariables false
-
 namespace Layered.Check
 
 section
