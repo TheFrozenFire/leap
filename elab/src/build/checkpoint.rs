@@ -1485,9 +1485,16 @@ impl<'a> Zygote<'a> {
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
     pub(super) fn claim(&mut self, lane: usize) -> bool {
+        let prefer_dep_end = if self.defer_workspace_kernel()
+            && self.lane_module.iter().flatten().any(|&k| k >= self.layout.dep_end)
+        {
+            self.layout.dep_end
+        } else {
+            0
+        };
         loop {
             let settled = &self.settled;
-            let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
+            let Some(k) = self.lane.best(&self.stripe, |j| settled[j], prefer_dep_end).0 else { return false };
             // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
             if self.stripe.claim_for(k, lane) {
@@ -1846,7 +1853,7 @@ impl Lane {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
             if super::recovery::in_lane() { return None; }
             self.drain(stripe);
-            match self.best(stripe, |_| true) {
+            match self.best(stripe, |_| true, 0) {
                 (Some(k), _) => match self.admission(stripe) {
                     Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
                     Admission::Wait => self.watch.as_ref().expect("lane watch").wait(Some(ADMISSION_POLL)),
@@ -1865,8 +1872,9 @@ impl Lane {
     }
 
     /// The ready module of highest priority: selected, neither held, published nor claimed, with its imports published and
-    /// `settled`; and whether any selected module this lane does not hold is unpublished.
-    fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool) -> (Option<usize>, bool) {
+    /// `settled`; and whether any selected module this lane does not hold is unpublished. When `prefer_dep_end > 0`,
+    /// ready modules `< prefer_dep_end` are preferred over `>= prefer_dep_end` without leaving lanes idle.
+    fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
         // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
         if self.released {
             self.released = false;
@@ -1883,7 +1891,9 @@ impl Lane {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
-            if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
+            if best.is_none_or(|b| (k < prefer_dep_end, self.priority[k]) > (b < prefer_dep_end, self.priority[b])) {
+                best = Some(k);
+            }
         }
         (best, unfinished)
     }
@@ -2042,6 +2052,39 @@ fn publish_kernel_image_file(
 mod tests {
     use super::*;
     #[test]
+    fn lane_best_prefer_dep_end_respects_critical_path_when_zero_and_prefers_deps_when_set() {
+        let dir = std::env::temp_dir().join(format!("leap-lane-prefer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 2);
+        let layout = Layout {
+            deps: 1,
+            dep_end: 3,
+            names: ["Base", "DepA", "DepB", "WsA", "WsB"].map(String::from).to_vec(),
+            imports: vec![vec![], vec![(0, String::new())], vec![(1, String::new())], vec![(0, String::new())], vec![(3, String::new())]],
+            stock: vec![0; 5],
+            files: vec![PathBuf::new(); 5],
+            module: vec![false; 5],
+            unbuildable: Default::default(),
+            sourceless: vec![false; 5],
+            oleans: vec![None; 5],
+        };
+        let selected = vec![true; 5];
+        let held = vec![true, false, false, false, false];
+        let mut lane = Lane::new(&stripe, &layout, &selected, &held);
+        lane.priority[3] = 10_000;
+        lane.priority[1] = 10;
+        // With prefer_dep_end == 0 (no workspace lane running), highest-priority workspace WsA wins.
+        assert_eq!(lane.best(&stripe, |j| j == 0, 0).0, Some(3));
+        // With prefer_dep_end == 3 (a workspace lane already running), ready dep DepA wins.
+        assert_eq!(lane.best(&stripe, |j| j == 0, 3).0, Some(1));
+        // Once DepA is claimed, WsA is still returned immediately (no idle lane).
+        lane.claimed[1] = true;
+        assert_eq!(lane.best(&stripe, |j| j == 0, 3).0, Some(3));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn validate_dep_sections_checks_exact_boundary() {
         let h0 = [0x10u8; 32];
         let h1 = [0x20u8; 32];
@@ -2160,7 +2203,7 @@ mod tests {
         assert!(again.queue.is_empty(), "the builder takes back no withdrawn module");
         let other = Stripe::lane(dir.clone(), 1, 2);
         let mut lane = Lane::new(&other, &layout, &[true; 2], &[false; 2]);
-        assert_eq!(lane.best(&other, |_| true).0, Some(0));
+        assert_eq!(lane.best(&other, |_| true, 0).0, Some(0));
         assert!(other.claim(0));
         fs::remove_dir_all(&dir).unwrap();
     }
