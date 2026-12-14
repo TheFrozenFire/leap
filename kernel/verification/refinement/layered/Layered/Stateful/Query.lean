@@ -2376,14 +2376,6 @@ private theorem queryAgreeWithCells {W : Layered.Nbe.World} {gen : GenContextC} 
     nativeSound := agree.nativeSound
     propProjMotiveOK := agree.propProjMotiveOK }
 
-private theorem queryDeclsMapAgree {ev : env.Environment} {rows : U32 → Option env.Decl} (table : EnvRows ev rows) :
-    DeclsMapAgree ev := by
-  intro n d
-  rw [env_get_rows table]
-  simp only [env.Environment.impl.decls, bind_ok]
-  change lookupDeclInMap ev.decls n = Result.ok (some d) ↔ _
-  rw [table.map n, Result.ok.injEq]
-
 private theorem queryHeadAt {P : Model.Pred} {W : Layered.Nbe.World} {gen : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W gen decodeName C) {sp : Model.Name}
@@ -2537,7 +2529,7 @@ private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
   have witness {b ff tt : U32} (run : native.boolean en.env en.known = .ok (some (b, ff, tt))) :
       `Bool ∈ P.rows.map (·.name) ∧ queryDecodeName s b = some `Bool ∧
         en.known.bool_false = some ff ∧ en.known.bool_true = some tt := by
-    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (queryDeclsMapAgree table) run
+    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (declsMapAgree_of_envRows table) run
     have read : (engineWorld en).decl tt = some (declInfo d) := by
       rw [engineWorld_decl_rows table, (env_get_rows table _ _).mp get]
       rfl
@@ -2625,7 +2617,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
   have vf : VerifyPhysOK en.t en.env en.context en.known :=
-    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, queryDeclsMapAgree envOK.table⟩
+    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, declsMapAgree_of_envRows envOK.table⟩
   rintro ⟨witness, op, cls, opRead, auth⟩
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
