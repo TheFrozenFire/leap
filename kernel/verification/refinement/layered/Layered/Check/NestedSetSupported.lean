@@ -29,7 +29,6 @@ namespace Layered.Check
 denoted `Metalean.Level`s under every level valuation. -/
 theorem level_eval_eq_of_terms_level_eq {t : term.Terms} {l₁ l₂ : U32} {ul₁ ul₂ : Lvl}
     {ps : List U32} (hnd : ps.Nodup) {lv₁ lv₂ : Level ps.length}
-    (hlw : LevelArenaWF t.u.levels)
     (hEv₁ : LvlEval (arenaCell t.u.levels) l₁ ul₁)
     (hEv₂ : LvlEval (arenaCell t.u.levels) l₂ ul₂)
     (hDen₁ : LvlDenotes ps ul₁ lv₁)
@@ -37,7 +36,7 @@ theorem level_eval_eq_of_terms_level_eq {t : term.Terms} {l₁ l₂ : U32} {ul�
     (hEq : universe.Terms.level_eq t l₁ l₂ = Result.ok true) :
     ∀ ν : Param ps.length → Nat, lv₁.eval ν = lv₂.eval ν := by
   unfold universe.Terms.level_eq term.Universes.level_eq at hEq
-  have hu : ul₁ = ul₂ := verified_universe_equivalent_sound_lvlEval hlw.mem hEv₁ hEv₂ hEq
+  have hu : ul₁ = ul₂ := verified_universe_equivalent_sound_lvlEval hEv₁ hEv₂ hEq
   subst hu
   intro ν
   let φ : U32 → Nat := fun u =>
