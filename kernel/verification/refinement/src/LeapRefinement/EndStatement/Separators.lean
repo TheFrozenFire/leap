@@ -273,9 +273,8 @@ where `x` is present in `ev2.post` and `ev3.post` and absent in `ev0.post`, `ev1
 3. Negative 2: a forged `savedFrame` at `idx = 2` listing `x` at the empty mark refutes `PhysicalAt p`.
 4. Negative 3: a forged `currentState` at `idx = 2` omitting `x` refutes `PhysicalAt p`. -/
 theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
-    (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
+    (inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     (xKey : U32) (dX : Kernel.env.Decl) (subX : SubmittedRecord)
-    (_hpost0 : ev0.post.inputs 0 = some inp0)
     (hpost1 : ev1.post.inputs 0 = some inp1)
     (hpost2 : ev2.post.inputs 0 = some inp2)
     (hpost3 : ev3.post.inputs 0 = some inp3)
@@ -357,10 +356,8 @@ theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
 /-- Negative separator (M2·B3 — dropped-row fresh `declare` followed by input drop):
 even when input `0` is dropped at event 2 (so `(endState p).inputs 0 = none`), `PhysicalAt p`
 on `freshReceipt 1` checks event 1's post-state and refutes an empty `installedDelta = []`! -/
-theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent) (inp1 : Kernel.parse.Input)
-    (aKey : U32) (arenas : CapturedArenas)
-    (_hpost1 : ev1.post.inputs 0 = some inp1)
-    (_hdrop2 : ev2.post.inputs 0 = none) :
+theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent)
+    (aKey : U32) (arenas : CapturedArenas) :
     let p : RustPrefix := [ev0, ev1, ev2]
     let sub : SubmittedRecord := {
       epoch := 0
@@ -895,8 +892,6 @@ private theorem strToUTF8?_mkStr_T : strToUTF8? (mkStr "T" (by decide)) = some "
 private theorem strToUTF8?_mkStr_List : strToUTF8? (mkStr "List" (by decide)) = some "List" := by
   rw [strToUTF8?_mkStr_eq]; decide
 private theorem strToUTF8?_mkStr_Tree : strToUTF8? (mkStr "Tree" (by decide)) = some "Tree" := by
-  rw [strToUTF8?_mkStr_eq]; decide
-private theorem strToUTF8?_mkStr_node : strToUTF8? (mkStr "node" (by decide)) = some "node" := by
   rw [strToUTF8?_mkStr_eq]; decide
 private theorem strToUTF8?_mkStr_x : strToUTF8? (mkStr "x" (by decide)) = some "x" := by
   rw [strToUTF8?_mkStr_eq]; decide
@@ -2584,7 +2579,7 @@ private theorem index_alias_refuted
 
 /-- Pre-conversion index-alias separator on `OrientedRuleRhs`:
 wrapping a middle index argument `k_q(x)` in a definitionally equal `let`-alias
-(`Let (Sort 0) (Sort 0) (Sort 0)` vs `Sort 0`) refutes `OrientedRuleRhs` because
+(`Let (Sort 1) (Sort 0) (Sort 0)` vs `Sort 0`) refutes `OrientedRuleRhs` because
 `OrientedRuleRhs` enforces `ExprTreeEq` (pre-conversion structural equality) on `(ihSpecs q).2`,
 while the canonical raw `Sort 0` index passes `OrientedRuleRhs`. -/
 theorem sep_B5_letIndexAliasRefuted
