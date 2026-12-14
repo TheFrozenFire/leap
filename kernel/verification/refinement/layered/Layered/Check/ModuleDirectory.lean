@@ -554,7 +554,6 @@ private def pushedValue {T : Type} {old new : alloc.vec.Vec T} {value : T}
 
 set_option maxHeartbeats 1200000 in
 -- The extracted member loop represents each early return with nested sums.
-set_option linter.unusedTactic false in
 -- The call guards select a bind without modifying the proof state.
 private theorem directory_members_read (imported : Slice parse.artifact.InstalledRows) :
     ∀ directory input reader rows reserved block provenance group size address start index g s s1 returned,

@@ -98,7 +98,7 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut.eq_body] at h
   unfold nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   obtain ⟨u, v⟩ := c
-  show (do let b ← u.level_allowed args v.deref
+  change (do let b ← u.level_allowed args v.deref
            ok (decide ¬b = true, (u, v))) = ok r
   obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
   have hall' : term.Universes.level_allowed u args v.deref = ok b :=
@@ -120,7 +120,7 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut.eq_body] at h
   unfold nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut
   obtain ⟨u, v⟩ := c
-  show (do let b ← u.level_allowed args v.deref
+  change (do let b ← u.level_allowed args v.deref
            ok (decide ¬b = true, (u, v))) = ok r
   obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
   have hall' : term.Universes.level_allowed u args v.deref = ok b :=
@@ -209,7 +209,7 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
         cases (Prod.mk.inj (Result.ok_injective hd')).1
     cases heng
     first
-      | show Std.bind (nbe.Engine.view self) _ = Result.ok r
+      | change Std.bind (nbe.Engine.view self) _ = Result.ok r
       | show Bind.bind (nbe.Engine.view self) _ = Result.ok r
     obtain ⟨v, h1, h⟩ := body_bind_lift_ok h
     have hvs : v.s = self.s := by
@@ -218,7 +218,7 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
     first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     dsimp only
     first
-      | show Std.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
+      | change Std.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
       | show Bind.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
     obtain ⟨il, mid2, hil, h⟩ := body_bind_ok h
     have hil' : nbe.View.identity_levels v d.params.deref levels = ok il :=

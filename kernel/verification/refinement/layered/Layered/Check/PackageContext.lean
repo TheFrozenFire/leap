@@ -275,7 +275,7 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
       have heq := matching_names (hsame ▸ hs)
       exact ⟨hkr inp.env, hlive, hgen, fun text ht o ho =>
         resolve_from_slots hlive (heq.symm ▸ slots) ht ho⟩
-    · simp only [hsame, ↓reduceIte] at h
+    · simp only [hsame] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, hc, h⟩ := bind_eq_ok h
       cases Result.ok_injective h

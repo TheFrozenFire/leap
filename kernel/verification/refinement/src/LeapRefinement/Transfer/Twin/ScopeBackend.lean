@@ -660,7 +660,7 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     obtain ⟨v, hv, hval⟩ := bind_eq_ok hval
     obtain ⟨b, hb, hval⟩ := bind_eq_ok hval
     cases Result.ok_injective hval
-    simp only [bind_ok] at h ⊢
+    simp only at h ⊢
     simp only [hc', hv, hb, bind_ok]
     exact (body_lift_ok h).1
   · obtain ⟨nv, mid, hdec, h⟩ := body_bind_ok h
@@ -673,7 +673,7 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     obtain ⟨n, hnn, hval⟩ := bind_eq_ok hval
     obtain ⟨i, hi, hval⟩ := bind_eq_ok hval
     cases Result.ok_injective hval
-    simp only [bind_ok] at h ⊢
+    simp only at h ⊢
     simp only [hc', hnn, hi, bind_ok]
     exact (body_lift_ok h).1
   · obtain ⟨nv, mid, hdec, h⟩ := body_bind_ok h
@@ -895,7 +895,7 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
   obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
   rw [hfi, bind_ok]
   by_cases hsat : fi < scope_backend.FREE_SAT
-  · rw [dif_pos hsat] at h
+  · rw [dite_eq_left hsat] at h
     simp only [hsat, ↓reduceIte]
     obtain ⟨fv, hfv, h⟩ := body_bind_lift_ok h
     rw [hfv, bind_ok]
@@ -924,7 +924,7 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
         arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
-  · rw [dif_neg hsat] at h
+  · rw [dite_eq_right hsat] at h
     simp only [hsat, ↓reduceIte]
     obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
     obtain ⟨o1, midA, hl, hexp⟩ := body_bind_ok ho
@@ -979,16 +979,16 @@ theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self 
   obtain ⟨an, han, h⟩ := body_bind_lift_ok h
   rw [han, bind_ok]
   by_cases hz : an = 0#u32
-  · rw [dif_pos hz] at h
+  · rw [dite_eq_left hz] at h
     simp only [hz, ↓reduceIte]
     by_cases hsat : fi < scope_backend.FREE_SAT
-    · rw [dif_pos hsat] at h
+    · rw [dite_eq_left hsat] at h
       simp only [hsat, ↓reduceIte]
       exact (body_lift_ok h).1
-    · rw [dif_neg hsat] at h
+    · rw [dite_eq_right hsat] at h
       simp only [hsat, ↓reduceIte]
       exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
-  · rw [dif_neg hz] at h
+  · rw [dite_eq_right hz] at h
     simp only [hz, ↓reduceIte]
     exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
 

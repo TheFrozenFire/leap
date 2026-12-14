@@ -133,7 +133,7 @@ private theorem env_insert_flat_compact {ev ev' : env.Environment} {d : env.Decl
               subst path
               intro _
               refine ⟨?_, rfl⟩
-              show (back (some m)).flat = ev.decls.flat
+              change (back (some m)).flat = ev.decls.flat
               rw [restore]
               exact map_insert_if_absent_flat insert
             | false =>

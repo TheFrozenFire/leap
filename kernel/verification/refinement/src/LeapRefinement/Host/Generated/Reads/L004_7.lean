@@ -16,7 +16,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.Input.view_declaration_name_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.ModuleViews.release_dependents
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.prop_cheap
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.find_hinted_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.free_at
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.meta_from_packed
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.new
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.param_levels
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_7

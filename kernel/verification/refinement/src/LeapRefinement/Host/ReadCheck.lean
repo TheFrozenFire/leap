@@ -17,7 +17,7 @@ rules `Leap.Host.I.Rule.*` from the module `LeapRefinement.Host.I.Rules`, and it
 * `check_host_reads I` walks every recovery the current module declares. A recovery must be a tree of the
   combinators `lift`, `bind`, `dite`, `fix`, `ofBody`, `call`, the instance's rules (a core reads a site only through
   its rule), the recoveries of the instance's other cores, and
-  `casesOn` with such trees as cases; `of_eq` may rewrite only with `if_pos`, `if_neg`, `dif_pos`, `dif_neg`,
+  `casesOn` with such trees as cases; `of_eq` may rewrite only with `ite_eq_left`, `ite_eq_right`, `dite_eq_left`, `dite_eq_right`, `if_pos`, `if_neg`, `dif_pos`, `dif_neg`,
   `eqRec_const`, `eqRec_const_apply` (dropping a cast whose motive ignores its index), `(bind_ok v k).symm` and the
   unfolding equation of the recovery's own source function. Any other term where a
   combinator is expected is an error.
@@ -112,6 +112,11 @@ def checkEquation (ownEqn : Option Name) (hyps : FVarIdSet) (h : Expr) : MetaM U
       | .fvar x => if hyps.contains x then return
       | _ => pure ()
       throwError "of_eq with {c} at a hypothesis that is not the branch's: {h}"
+  if [``ite_eq_left, ``ite_eq_right, ``dite_eq_left, ``dite_eq_right].contains c && h.getAppNumArgs == 6 then
+    match h.getArg! 2 with
+    | .fvar x => if hyps.contains x then return
+    | _ => pure ()
+    throwError "of_eq with {c} at a hypothesis that is not the branch's: {h}"
   if [``Leap.Host.Occurrence.eqRec_const, ``Leap.Host.Occurrence.eqRec_const_apply].contains c || ownEqn == some c then
     return
   if c == ``Eq.symm && h.appArg!.headBeta.isAppOf ``Aeneas.Std.bind_ok then return
@@ -208,6 +213,11 @@ partial def checkFamily (inst : Name) (e : Expr) : MetaM Unit := do
     checkFamily inst e.getAppArgs[2]!
     checkFamily inst e.getAppArgs[3]!
   else if e.isAppOf ``Fin.elim0 then return
+  else if let .const c [] := e then
+    if (← isRecovery inst c) && c.getPrefix.getString! == "members" then return
+    unless ← isRecovery inst c do
+      throwError "a mutual recovery family member {e} is no recovery of {inst}"
+    return
   else
     let some c := e.getAppFn.constName? | throwError "expected a member's recovery, got {e}"
     unless (← isRecovery inst c) && (c.getPrefix.getString! == "member") do throwError "{c} is not a member's recovery"
@@ -276,8 +286,11 @@ def checkConfined (recovery : Name) : MetaM Unit := do
 def checkRecovery (inst n : Name) : MetaM Unit := do
   checkConfined n
   let .thmInfo t ← getConstInfo n | throwError "{n} is not a theorem"
-  let ownEqn ← ownEquation t.type
   let v := (stripLams t.value).headBeta
+  if n.getPrefix.getString! == "members" then
+    checkFamily inst v
+    return
+  let ownEqn ← ownEquation t.type
   if v.isAppOf ``BodyImplementation.recovers || v.isAppOf ``MBodyImpl.recovers then
     walk inst ownEqn {} (← argNamed v `self)
   else if v.isAppOf ``Body.mutual_recovers then

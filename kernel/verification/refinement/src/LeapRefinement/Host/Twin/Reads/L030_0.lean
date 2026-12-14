@@ -23,7 +23,27 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.inductive.Nested.check_original_ctors
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.inductive.Nested.check_zero_rank_inner
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.inductive.check_recursor_rules
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.inductive.motive_infos
+set_option maxRecDepth 100000 in
+derive_reads_mutual_sites Twin Kernel.native.authorized
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Twin Kernel.native.authorized 0
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Twin Kernel.native.authorized 1
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Twin Kernel.native.authorized 2
+set_option maxRecDepth 100000 in
+derive_reads_mutual_finish Twin Kernel.native.authorized
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.native.authorized Kernel.native.verify_loop Kernel.native.verify
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L030_0 Kernel.parse.artifact.replay
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L030_0

@@ -1783,7 +1783,7 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
         U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
         PairU32U32.Insts.Leap_kernelStoragePageRecord t.scope.hints.previous = .ok (true, th.previous) ∧
       th.min_id = t.scope.hints.min_id ∧ th.private = t.scope.hints.private := by
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+    try simp only at hif
     cases hb3 : b3
     case false => rw [hb3] at hif; simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
     rw [hb3] at hif
@@ -1844,7 +1844,7 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
       by
         have hl : arenaLen a = arenaLen t.scope.packed := (arena_freeze_reads hw1.packed ha).len
         have hb : t.scope.base_len.val ≤ arenaLen t.scope.packed := hok1.freeBounds.baseLen
-        show t.scope.base_len.val ≤ arenaLen a
+        change t.scope.base_len.val ≤ arenaLen a
         omega,
       fun h0 => (h0 htail1).elim⟩
   have hc1 : HintChainsOK { t.scope with free_bounds := fb, free_tail := ft, free_tail_base := ftb } :=

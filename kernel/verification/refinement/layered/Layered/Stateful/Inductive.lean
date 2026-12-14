@@ -148,7 +148,7 @@ theorem RawTerm.substBlock_nameHandles :
       · exact Or.inr h
   | proj n i s ihs =>
     intro args d x hx
-    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_cons, List.mem_append] at hx ⊢
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_cons] at hx ⊢
     rcases hx with rfl | hx
     · exact Or.inl (Or.inl rfl)
     · rcases ihs args d x hx with h | h
@@ -160,7 +160,7 @@ theorem RawTerm.substOne_nameHandles {t val : RawTerm} :
     ∀ a ∈ (t.substOne val 0).nameHandles, a ∈ t.nameHandles ∨ a ∈ val.nameHandles := by
   intro a ha
   have h := RawTerm.substBlock_nameHandles t ([val] : List RawTerm) 0 a
-  simp only [RawTerm.substOne, List.flatMap_cons, List.flatMap_nil, List.append_nil] at h
+  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at h
   exact h ha
 
 theorem RawTerm.close_nameHandles (v : U32) :
@@ -1534,7 +1534,7 @@ private theorem activateSavedDecls {s : parse.Input} {saved : env.SavedDecls}
     simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at call
     cases Result.ok_injective call
     have entry : env.MapLedger.entry s.env.decls_ledger s.env.decls_ledger.label = Result.ok none := by
-      show Kernel.env.MapLedger.entry_loop s.env.decls_ledger s.env.decls_ledger.label 0#usize = _
+      change Kernel.env.MapLedger.entry_loop s.env.decls_ledger s.env.decls_ledger.label 0#usize = _
       rw [Kernel.env.MapLedger.entry_loop.eq_def]
       have len : alloc.vec.Vec.len s.env.decls_ledger.holders = 0#usize := by
         apply UScalar.eq_of_val_eq
@@ -2618,11 +2618,11 @@ theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option 
         by_cases isUnsafe : row.unsafe_ = true
         · simp only [isUnsafe, ↓reduceIte] at hcall
           exact noExposure (Result.ok_injective hcall)
-        simp only [isUnsafe, ↓reduceIte] at hcall
+        simp only [isUnsafe] at hcall
         by_cases partialRow : row.«partial» = true
         · simp only [partialRow, ↓reduceIte] at hcall
           exact noExposure (Result.ok_injective hcall)
-        simp only [partialRow, ↓reduceIte] at hcall
+        simp only [partialRow] at hcall
         obtain ⟨n, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
         split at hcall
         · exact noExposure (Result.ok_injective hcall)
@@ -3928,7 +3928,7 @@ theorem ctor_fields_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
     (fun (next : Slice U32) (ck : check.Checker) => ∀ p ∈ next.val, p.val < termLen ck.en.t.scope)
     (by
       intro next ck i dom body out hP hcl hp' hdom hbody
-      simp only [inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic] at hcl
+      simp only at hcl
       obtain ⟨⟨r, ck1, c⟩, h1, hcl⟩ := bind_eq_ok hcl
       cases Result.ok_injective hcl
       dsimp only
@@ -3960,7 +3960,7 @@ theorem ctor_fields_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
     · obtain ⟨hs2, hr2⟩ := checker_telescope_loop_frame (rows := rows) _ (fun _ _ => True)
         (by
           intro next ck i dom body out _ hcl hp' hdom hbody
-          simp only [inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic] at hcl
+          simp only at hcl
           obtain ⟨⟨r0, ckr, c0⟩, h0, hcl⟩ := bind_eq_ok hcl
           cases Result.ok_injective hcl
           dsimp only
@@ -4928,7 +4928,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
     have hle02 := (terms_prefix_lens ht ht2 hpre02).1
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     have hs1v : s1.val = [info.major] := by
-      simp only [lift, Array.to_slice, bind_ok] at hs1
+      simp only [lift, Array.to_slice] at hs1
       cases Result.ok_injective hs1
       rfl
     have hpw : EnginePhysOK rows { ck.en with t := t1 } := enginePhysOK_withTerms hp ht2 hn2 hpre02
@@ -5028,7 +5028,7 @@ theorem recursors_declarations_spec {recs : inductive.Recursors} {ck ck' : check
   obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
   unfold core.slice.Slice.iter at hi
   cases Result.ok_injective hi
-  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default, bind_ok] at hiter
+  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default] at hiter
   cases Result.ok_injective hiter
   obtain ⟨hpo, hpre, henv, hlen, hd⟩ := declarations_loop_frame (rows := rows) recs inds infos ctors ctorArgs
     (arenaLen ck.en.env.names) (fun ind h => (hinds ind h).2) hctors _ _ _ _ _ _ hcall hp hrecs rfl rfl
@@ -5914,7 +5914,7 @@ theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
   cases r with
   | Err _ =>
     unfold inductive.copy_levels at hcall
-    simp only [letFun] at hcall
+    simp only at hcall
     split at hcall
     · obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
       cases Result.ok_injective finish
@@ -9170,7 +9170,7 @@ private theorem store_names_grow_bound {st : nbe.Store} {a b : verified_arena.Ar
     cases value : slot.val with
     | Neutral head args =>
       cases head <;> simp only [value] at old ⊢ <;> first | exact old | exact old.trans_le len
-    | _ => all_goals simp only [value]
+    | _ => all_goals simp only
 
 /-- A discovery step grows terms and names while preserving the original row map. -/
 private theorem BlockStagePhys.of_input_names {s₀ s s' : parse.Input}
@@ -15900,7 +15900,7 @@ private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
       rw [List.getElem?_eq_getElem (show j.val < b.types.length from (primary j).isLt)]
       exact harity
     · simpa [i, roots, primary, OpenTerm.close_toOpen] using hsig.2.2
-    · rw [memberHeadT, dif_pos (show j.val < b.types.length from (primary j).isLt)]
+    · rw [memberHeadT, dite_eq_left (show j.val < b.types.length from (primary j).isLt)]
       rfl
   · intro j
     have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
@@ -16014,7 +16014,7 @@ private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
       (UScalar.cast .Usize e) = .ok p := arena_index_of_cell packed
   simp only [scope_backend.Storage.view_node.eq_def, lift, bind_ok, read,
     scope_backend.Storage.view_packed.eq_def, scope_backend.PackedNode.decode_view.eq_def]
-  cases kind : p.kind <;> simp only [kind] <;> try exact ⟨_, rfl⟩
+  cases kind : p.kind <;> simp only <;> try exact ⟨_, rfl⟩
   all_goals
     simp only [packedTerm, kind, Bind.bind, Option.bind_eq_some_iff] at hn
     obtain ⟨data, extra, v, hv, b, hb, _⟩ := hn
@@ -16023,8 +16023,7 @@ private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
     have readExtra : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         ArrayU322.Insts.Leap_kernelStoragePageRecord sc.extra
         (UScalar.cast .Usize p.b) = .ok data := arena_index_of_cell extra'
-    simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322,
-      scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
+    simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
       lift, bind_ok, readExtra, Std.Array.index_usize,
       Std.Array.getElem?_Usize_eq, show (0#usize : Usize).val = 0 from rfl,
       show (1#usize : Usize).val = 1 from rfl, hv, hb]
@@ -16071,8 +16070,8 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
     cases hit : rows key with
     | none => exact ⟨_, rfl⟩
     | some row =>
-      simp only [lift, alloc.sync.Arc.deref, bind_ok]
-      cases kind : row.kind <;> simp only [kind] <;> try exact ⟨_, rfl⟩
+      simp only [lift, bind_ok]
+      cases kind : row.kind <;> simp only <;> try exact ⟨_, rfl⟩
       rename_i value hints
       split
       · exact ⟨_, rfl⟩
@@ -16109,7 +16108,7 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
       have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
           level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
           .ok level := arena_index_of_cell (by rwa [cast_usize_val])
-      simp only [lift, bind_ok, levelRead]
+      simp only [bind_ok, levelRead]
       cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
       rename_i p
       simp only [paramRead, bind_ok]
@@ -16123,7 +16122,7 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
         cases last <;> try exact ⟨_, rfl⟩
         rename_i index
         by_cases same : index = core.convert.num.FromU32Bool.from false
-        · exact ⟨some key, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+        · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
         · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
       | true =>
         obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
@@ -16138,7 +16137,7 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
         cases view <;> try exact ⟨_, rfl⟩
         rename_i index
         by_cases same : index = core.convert.num.FromU32Bool.from true
-        · exact ⟨some key, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+        · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
         · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
 
 private def CanonicalGadgetRow (r : Model.Row) (binary : Bool) : Prop :=
@@ -16544,7 +16543,7 @@ private theorem block_flat_k_value {inds : Slice inductive.Ind} {ctors : Slice i
           else Result.ok false
         else Result.ok false) = .ok kFlag := by
   by_cases hi : Slice.len inds = 1#usize
-  · rw [if_pos hi] at h ⊢
+  · rw [ite_eq_left hi] at h ⊢
     obtain ⟨z, hz, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     rw [hz, bind_ok]
     cases z with
@@ -16553,13 +16552,13 @@ private theorem block_flat_k_value {inds : Slice inductive.Ind} {ctors : Slice i
     | true =>
       simp only [↓reduceIte] at h ⊢
       by_cases hc : Slice.len ctors = 1#usize
-      · rw [if_pos hc] at h ⊢
+      · rw [ite_eq_left hc] at h ⊢
         obtain ⟨c, hc', h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
         rw [hc', bind_ok]
         exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
-      · rw [if_neg hc] at h ⊢
+      · rw [ite_eq_right hc] at h ⊢
         exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
-  · rw [if_neg hi] at h ⊢
+  · rw [ite_eq_right hi] at h ⊢
     exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
 
 private theorem denotesRow_functional_of_nonquot {s : parse.Input} {raw : env.Decl} {a b : Model.Row}
@@ -17274,7 +17273,7 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
     · rw [List.getElem?_append_left (by simp [fLen]; omega), List.getElem?_append_left hf]
       have hzip : j.val < (b.types.zip indexLevels).length := by simpa [levelsLen] using hb
       simp only [fs, List.getElem?_map, List.getElem?_eq_getElem hzip, List.getElem_zip,
-        Option.map_some, List.get_eq_getElem]
+        Option.map_some]
       rfl
     · exact List.getElem?_eq_getElem hl
   · have take : (((fs ++ cs ++ gs).drop b.types.length).take (totalCtorsT b)) = cs := by
@@ -17888,8 +17887,8 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
         | rfl
         | (congr 1; funext x
            cases he : trees.exits j c x with
-           | ordinary => simp only [he]
-           | recursive t idx => cases t <;> simp only [he] <;> rfl)
+           | ordinary => simp only
+           | recursive t idx => cases t <;> simp only <;> rfl)
     · convert hGenerator.2 using 1
       congr 1
       funext j c g
@@ -18259,7 +18258,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
         | ordinary =>
           have hBind : OpenTerm.rename ν (OpenTermH.bindRaw false (trees.args j₀ c₀ g₀)
               (trees.tails j₀ c₀ g₀)) = OpenTermH.bindRaw false args tail := by
-            simp only [OpenTerm.rename, openTermH_mapHead_bindRaw, args, tail, OpenBinderT.rename]
+            simp only [OpenTerm.rename, openTermH_mapHead_bindRaw, args, tail]
             rfl
           cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ <;>
             simpa only [shape, he, hf, ← hg, hBind, g₀, xs, Fin.val_cast, List.length_nil, Nat.add_zero] using hOld
@@ -18284,10 +18283,10 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
         | .recursive (.inr a) idx => .recursive (.inr a) idx) := by
         dsimp only [synHost, syn, blockFlatSyn, BlockSyn.rename, BlockSyn.keep]
         cases he : (trees.exits j₀ c₀ g₀).rename ν with
-        | ordinary => simp only [he]
+        | ordinary => simp only
         | recursive t idx =>
           rcases t with t | a
-          · simp only [he]
+          · simp only
           · exact Fin.elim0 a
       let F : FormerEv host.E ps.length ((b.rename ν).types.length + 0) := feHost
       let ev : CtorEv (p := (b.rename ν).types.length) (r := 0) F j := expHost j c
@@ -18317,7 +18316,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
             simpa only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape, Fin.val_cast]
               using hNew
           | recursive arity Δ t' κ _ _ =>
-            simp only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape, Fin.val_cast]
+            simp only [hExit, he, FieldExitT.rename, hIds, hArgs, expAxRoles, hf, shape, Fin.val_cast]
               at hNew ⊢
             let Δ₀ : Metalean.Ctx
                 (Leap.SessionTheory.famAxSigs host.ζ ps.length ((b.rename ν).types.length + 0))
@@ -19397,7 +19396,7 @@ private theorem ctor_position_loop_index (c : inductive.Ctor) :
     · simp [same] at call
       refine ⟨start, call.1.symm, ?_⟩
       simp [same]
-    · simp only [same, decide_false, Bool.false_eq_true, ↓reduceIte] at call
+    · simp only [same, decide_false] at call
       have fits' : start.val + (ns.length + 1) ≤ Usize.max := by simpa [h] using fits
       have inc := Leap.Refinement.Models.usize_wrapping_succ_val start
         (len := start.val + (ns.length + 1)) (by omega) fits'

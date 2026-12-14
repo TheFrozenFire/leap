@@ -185,12 +185,12 @@ theorem nbe.Engine.list_env_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe
           rfl
       | inr p =>
         by_cases h2 : levels.len = 2#usize
-        · rw [if_pos h2] at hs
+        · rw [ite_eq_left h2] at hs
           obtain ⟨i, -, hs⟩ := bind_eq_ok hs
           obtain ⟨i1, -, hs⟩ := bind_eq_ok hs
           obtain ⟨key, -, hs⟩ := bind_eq_ok hs
           by_cases hk : (key != core.num.U64.MAX) = true
-          · rw [if_pos hk] at hs
+          · rw [ite_eq_left hk] at hs
             obtain ⟨o, -, hs⟩ := bind_eq_ok hs
             cases o with
             | none =>
@@ -212,9 +212,9 @@ theorem nbe.Engine.list_env_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe
               dsimp only at h
               obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               rfl
-          · rw [if_neg hk] at hs
+          · rw [ite_eq_right hk] at hs
             cases Result.ok_injective hs
-        · rw [if_neg h2] at hs
+        · rw [ite_eq_right h2] at hs
           cases Result.ok_injective hs
 
 /-- A returning pure run of `Engine::named` on a cursor of legal replies gives the source equation: the

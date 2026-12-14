@@ -5,7 +5,6 @@ frames of the methods it calls. -/
 
 set_option autoImplicit false
 set_option maxErrors 2000
-set_option linter.unusedVariables false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical

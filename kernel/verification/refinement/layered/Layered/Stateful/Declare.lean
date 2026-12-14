@@ -241,13 +241,13 @@ private theorem valid_name_denotes_of_keys {s : parse.Input} {nm : U32}
   obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases o with
   | none =>
-    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    simp only [core.option.Option.is_none] at hcall
     obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases Result.ok_injective hcall
   | some x =>
     have hcell : Leap.EndStatement.arenaCell s.env.names nm.val = some x := by
       rw [← arenaCell_of_try_get ho]
-      simp [U32.cast_Usize_val_eq]
+      simp
     have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
       lt_arenaLen_of_cell keys.tables.1 hcell
     exact denotesName_total_of_wf keys (by rw [← keys.tables.2.2.1]; exact hlenN)
@@ -269,7 +269,7 @@ theorem valid_expr_denotes_of_arenas {s : parse.Input} {e : U32}
   obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases o with
   | none =>
-    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    simp only [core.option.Option.is_none] at hcall
     obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases Result.ok_injective hcall
   | some v =>
@@ -283,7 +283,7 @@ theorem valid_expr_denotes_of_arenas {s : parse.Input} {e : U32}
     | some pn =>
       have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
         rw [← arenaCell_of_try_get hp0]
-        simp [U32.cast_Usize_val_eq]
+        simp
       exact denotesTerm_total_of_arenas hp
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
 
@@ -623,12 +623,12 @@ theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {
       subst sameSig
       obtain ⟨inv, submitted⟩ := redeclSignature hp den created compared
       simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, core.option.Option.as_deref,
-        core.ops.deref.DerefArc, core.option.Option.map, bind_ok] at h
+        bind_ok] at h
       obtain ⟨step, check, h⟩ := bind_eq_ok h
       first
       | have accepted : step = true := by
           by_contra off
-          simp only [Aeneas.Std.uncurry_apply_pair, off, ↓reduceIte] at h
+          simp only [off, ↓reduceIte] at h
           unwind h
           cases Result.ok_injective h
       | obtain ⟨_, same⟩ := step
@@ -641,7 +641,7 @@ theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {
       clear h
       unwind check
       all_goals simp_all only [alloc.sync.Arc.deref, Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, reduceCtorEq,
-        decide_eq_true_eq, not_false_eq_true, and_true, true_and, and_false]
+        decide_eq_true_eq, not_false_eq_true, and_false]
       all_goals try (obtain ⟨sigEq, verdict⟩ := check; cases sigEq; cases verdict)
       all_goals try subst_vars
       all_goals first
@@ -1432,7 +1432,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
       have hrow0 : g.rows h = some d0 := Result.ok_injective ((inputRows.map h).symm.trans hdecl)
       have hrow' : lookupDeclInMap s'.env.decls h = Result.ok (some d0) :=
         (table.map h).trans (congrArg Result.ok (keep h d0 hrow0))
-      refine ⟨text, h, d0, hsp, by show arenaCell s'.env.names h.val = some text; rw [names]; exact hcell,
+      refine ⟨text, h, d0, hsp, by change arenaCell s'.env.names h.val = some text; rw [names]; exact hcell,
         ?_, hrow', hu, hp0, hden.mono grow⟩
       unfold parse.views.Input.spelling at hspell ⊢
       simp only [env.Environment.impl.name_map, bind_ok] at hspell ⊢
@@ -1459,7 +1459,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
               dsimp only
               have hvce : parse.views.Input.visible_constant { s' with jobs := jobs' } m = Result.ok vis := by
                 unfold parse.views.Input.visible_constant at hvis ⊢; rw [hv]; exact hvis
-              rw [hvce, bind_ok, if_pos heq, env.Environment.impl.decls, bind_ok]
+              rw [hvce, bind_ok, ite_eq_left heq, env.Environment.impl.decls, bind_ok]
               have hck : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
                   U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
                   U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
@@ -1471,7 +1471,7 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
                 unfold lookupDeclInMap at hrow''
                 rw [hrow'']
                 simp [bind_ok]
-              rw [hck, bind_ok, if_pos rfl]
+              rw [hck, bind_ok, ite_eq_left rfl]
               have hvis' : parse.views.ModuleViews.visible s'.views m = Result.ok true := by rw [hv]; exact hb2
               rw [hvis', bind_ok]; rfl
           · simp [hb1t, core.bool.Bool.then_some] at hspell3
@@ -1963,7 +1963,7 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
   rename_i unit
   cases unit
   cases value : val
-  all_goals try simp only [value, bind_ok, ↓reduceIte] at call
+  all_goals try simp only [value, bind_ok] at call
   case' some v =>
     peel call as ⟨valueVerdict, valueRun⟩
     cases valueVerdict
@@ -1995,12 +1995,11 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
       cases contra
   all_goals
     simp only [kd, identity, core.option.Option.is_none, core.option.Option.expect,
-      Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at call
+      Option.isNone, ofOption, bind_ok, ↓reduceIte] at call
   all_goals
     repeat' first
     | dsimp only at call
-    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
-        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
+    | simp only [bind_ok, Aeneas.Std.bind_assoc, Std.uncurry_apply_pair,
         ↓reduceIte, Bool.false_eq_true] at call
   all_goals
     first
@@ -2019,8 +2018,7 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
   all_goals
     repeat' first
     | dsimp only at call
-    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
-        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
+    | simp only [bind_ok, Std.uncurry_apply_pair,
         ↓reduceIte, Bool.false_eq_true] at call
     peel call as ⟨ctx, _ctxRun⟩
     peel call as ⟨validated, validRun⟩
@@ -2228,16 +2226,16 @@ theorem fixed_reserved_name {nm : Model.Name} (member : Model.isReservedName nm 
   rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · apply named "Quot" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.mk" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.lift" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "Quot.ind" (by decide) (by decide) (by decide) (by decide)
     left
-    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
+    simp [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq]
   · apply named "False" (by decide) (by decide) (by decide) (by decide)
     right
     simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
@@ -2691,7 +2689,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
   rename_i unit
   cases unit
   cases value : val
-  all_goals try simp only [value, bind_ok, ↓reduceIte] at hcall
+  all_goals try simp only [value, bind_ok] at hcall
   case' some v =>
     peel hcall as ⟨valueVerdict, valueRun⟩
     cases valueVerdict
@@ -2741,8 +2739,8 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     repeat' first
     | dsimp only at hcall
     | simp only [kd, identity, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
-        bind_assoc_eq, core.option.Option.is_none, core.option.Option.expect,
-        Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
+        core.option.Option.is_none, core.option.Option.expect,
+        Option.isNone, ofOption, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
   all_goals
     first
     | guard_hyp value : val = none
@@ -2759,9 +2757,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
   all_goals
     repeat' first
     | dsimp only at hcall
-    | simp only [kd, identity, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc,
-        bind_assoc_eq, core.option.Option.is_none, core.option.Option.expect,
-        Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
+    | simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
   all_goals
     first
     | guard_hyp kd : rawRow.kind = .Opaque
@@ -2769,8 +2765,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
       all_goals
         repeat' first
         | dsimp only at hcall
-        | simp only [used, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, bind_assoc_eq,
-            lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
+        | simp only [used, Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, bind_ok, ↓reduceIte, Bool.false_eq_true] at hcall
       case' true =>
         peel hcall as ⟨fpOut, fpRun⟩
         obtain ⟨fv, afterFp⟩ := fpOut
@@ -2785,7 +2780,7 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     repeat' first
     | dsimp only at hcall
     | simp only [parse.views.Input.context, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
-        Aeneas.Std.uncurry_apply_pair, Aeneas.Std.bind_assoc, bind_assoc_eq, lift, bind_ok] at hcall
+        Aeneas.Std.uncurry_apply_pair, bind_ok] at hcall
     peel hcall as ⟨valOut, validated⟩
     obtain ⟨result, terms⟩ := valOut
     cases result
@@ -2828,12 +2823,12 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
         exact ⟨afterBody, terms, afterInsert, lim, some (alloc.sync.Arc.new (.Body v isThm)),
           bodyGood.1.1, bodyGood.1.2.1, bodyGood.1.2.2.1, bodyGood.1.2.2.2.1, bodyGood.1.2.2.2.2,
           by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          by simp only [used, Bool.false_eq_true, ↓reduceIte], by simpa only [kd] using pushed, finish⟩
+          by simp only [Bool.false_eq_true, ↓reduceIte], by simpa only [kd] using pushed, finish⟩
       | guard_hyp used : fp = true
         exact ⟨afterFp, terms, afterInsert, lim, some (alloc.sync.Arc.new (.Theorem fpValue)),
           fpGood.1, fpGood.2.1, fpGood.2.2.1, fpGood.2.2.2.1, fpGood.2.2.2.2,
           by simpa only [kd] using validated, by simpa only [kd] using inserted,
-          by simp only [used, ↓reduceIte]; exact ⟨_, rfl⟩,
+          by simp only [↓reduceIte]; exact ⟨_, rfl⟩,
           by simpa only [kd] using pushed, finish⟩
 
 set_option maxHeartbeats 3000000 in
@@ -2934,7 +2929,7 @@ private theorem install_deferred_error {s s' : parse.Input} {k : Model.K} {g : R
       cases contra
   all_goals
     simp only [kind, value, identity, core.option.Option.is_none, core.option.Option.expect,
-      Option.isNone, ofOption, lift, alloc.sync.Arc.clone, bind_ok, ↓reduceIte] at hcall
+      Option.isNone, ofOption, bind_ok, ↓reduceIte] at hcall
     unwind hcall
   all_goals try
     first
@@ -3542,7 +3537,7 @@ private theorem expected_choice_raw {ck ck' : check.Checker} {u out : U32}
   dsimp only at run
   simp (config := { maxSteps := 100000 }) (disch := (rw [U32.max_eq]; decide)) only
     [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff, bind_ok, lift,
-      Bool.false_eq_true, decide_eq_false, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
+      decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -3573,8 +3568,8 @@ private theorem expected_choice_raw {ck ck' : check.Checker} {u out : U32}
       rw [eq]; exact levels
     · have read := qb.raws _ (List.Mem.head _)
       unfold choiceRaw
-      simp (disch := omega) only [bindRaw, binderRaw, List.foldr, List.foldl, RawTerm.close,
-        u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd, to_slice_make_val] at read
+      simp (disch := omega) only [bindRaw, binderRaw, List.foldr, RawTerm.close,
+        u32_eq_false, eq_self, ↓reduceIte, Nat.reduceAdd] at read
       exact read
 
 set_option maxHeartbeats 1500000 in
@@ -3603,7 +3598,7 @@ private theorem expected_propext_raw {ck ck' : check.Checker} {u out : U32}
   dsimp only at run
   simp (config := { maxSteps := 100000 }) (disch := (rw [U32.max_eq]; decide)) only
     [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff, bind_ok, lift,
-      Bool.false_eq_true, decide_eq_false, decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
+      decide_eq_true_eq, String.reduceEq, ↓reduceIte] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -3689,7 +3684,7 @@ private theorem expected_quot_sound_raw {ck ck' : check.Checker} {u out : U32}
         decide_true, decide_false] at eq
       subst test
     | dsimp only at run
-    | simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, massert] at run
+    | simp only [Bool.false_eq_true, ↓reduceIte, massert] at run
   peel run as ⟨stepA, mkA⟩
   obtain ⟨a, aCk⟩ := stepA
   obtain ⟨ar, atA, lenA, qa, ga, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t3 } }) q3 (by qmem) mkA
@@ -5825,7 +5820,7 @@ theorem mutual_definition_block_sim_marks {s s' : parse.Input} {k : Model.K} {g 
         obtain ⟨v, _, rfl⟩ := List.mem_map.mp mem
         exact ⟨_, _, _, _, rfl, rfl⟩
       have all : Model.allRows (vals.map (mutualSingleton sf u p)) = entry.rows := by
-        simp only [Model.allRows, List.flatMap_map, mutualSingleton, entry, rows, Function.comp_def]
+        simp only [Model.allRows, List.flatMap_map, mutualSingleton, entry, rows]
         have flatten (xs : List Model.MutualDef) :
             xs.flatMap (fun x => [mutualModelRow u p x]) = xs.map (mutualModelRow u p) := by
           induction xs with
@@ -6145,14 +6140,14 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
       obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
       cases Result.ok_injective build
       exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
-    · simp only [atType, ↓reduceIte] at build
+    · simp only [atType] at build
       obtain ⟨isCtor, hCtor, build⟩ := bind_eq_ok build
       by_cases atCtor : isCtor = true
       · simp only [atCtor, ↓reduceIte] at build
         obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
         cases Result.ok_injective build
         exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
-      · simp only [atCtor, ↓reduceIte] at build
+      · simp only [atCtor] at build
         obtain ⟨isLift, hLift, build⟩ := bind_eq_ok build
         by_cases atLift : isLift = true
         · have kindLift : kind = toStr "lift" := by simpa only [atLift, decide_eq_true_eq] using (str_eq_ok hLift).symm
@@ -6186,7 +6181,7 @@ theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Ch
           obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
           cases Result.ok_injective build
           exact ⟨_, bx.bind (by qmem) (by quot_vars) h, by qmem⟩
-        · simp only [atLift, ↓reduceIte] at build
+        · simp only [atLift] at build
           obtain ⟨isInd, _, build⟩ := bind_eq_ok build
           obtain ⟨_, _, build⟩ := bind_eq_ok build
           obtain ⟨⟨x,ck7⟩, hx, build⟩ := bind_eq_ok build
@@ -6530,7 +6525,7 @@ private theorem safeBlockCtorParams {before : List Model.Entry} {np : Nat} {type
     have no := (flags f mem).1
     rw [safe] at no
     cases no
-  simp only [flagged, ↓reduceIte] at pos
+  simp only [flagged] at pos
   obtain ⟨syn, pos⟩ := pos
   rcases shape.cases mem with ⟨index, sig, rec₀, refl₀, res₀, idx₀, k⟩ |
     ⟨t, hT, ctor, hC, sig, k⟩ | ⟨_, _, _, _, _, _, _, _, k⟩
@@ -7244,12 +7239,12 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
       let (tOut, _) ← check.Checker.into_parts checked
       Result.ok (verdict, { s with t := tOut })) = .ok (r, s') at continuation
     subst chosen
-    simp only [lift, bind_ok] at continuation
+    simp only [lift] at continuation
     obtain ⟨⟨arg, discard⟩, take, cont⟩ := bind_eq_ok continuation
     obtain ⟨st, store, cont⟩ := bind_eq_ok cont
     obtain ⟨ps, clone, cont⟩ := bind_eq_ok cont
     obtain ⟨ck, opened, cont⟩ := bind_eq_ok cont
-    simp only [bind_tc_ok, bind_ok] at cont
+    simp only [bind_tc_ok] at cont
     obtain ⟨⟨ans, ck'⟩, signature, cont⟩ := bind_eq_ok cont
     obtain ⟨⟨tOut, _⟩, parts, cont⟩ := bind_eq_ok cont
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective cont)
@@ -7346,13 +7341,13 @@ theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
         rw [quotMkBytes, quotBytes]
         simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
           core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
-          StdModel.charBoundary, Slice.from_val, Slice.ext_iff]
+          StdModel.charBoundary, Slice.from_val]
   have second : Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr
       (toStr "Quot.mk") { start := 5#usize, «end» := 7#usize } = .ok (toStr "mk") := by
         rw [quotMkBytes, mkBytes]
         simp (disch := decide) [Str.Insts.CoreOpsIndexIndex.index,
           core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index, StdModel.strGet,
-          StdModel.charBoundary, Slice.from_val, Slice.ext_iff]
+          StdModel.charBoundary, Slice.from_val]
   have step0 : Usize.wrapping_add 0#usize 1#usize = 1#usize := by
     apply UScalar.eq_of_val_eq
     exact Leap.Refinement.Models.usize_wrapping_succ_val (0#usize) (len := 8) (by decide) (by scalar_tac)
@@ -7379,39 +7374,39 @@ theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
     exact Leap.Refinement.Models.usize_wrapping_succ_val (7#usize) (len := 8) (by decide) (by scalar_tac)
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at0, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step0] at h
+    lift, ite_eq_left, ite_eq_right, step0] at h
   change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 1#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at1, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step1] at h
+    lift, ite_eq_left, ite_eq_right, step1] at h
   change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 2#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at2, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step2] at h
+    lift, ite_eq_left, ite_eq_right, step2] at h
   change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 3#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at3, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step3] at h
+    lift, ite_eq_left, ite_eq_right, step3] at h
   change env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 4#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at4, first, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step4] at h
-  simp only [Aeneas.Std.bind_assoc, bind_ok, bind_tc_ok] at h
+    lift, ite_eq_left, ite_eq_right, step4] at h
+  simp only [Aeneas.Std.bind_assoc] at h
   obtain ⟨⟨pre, mid⟩, firstName, h⟩ := bind_eq_ok h
   unwind h
   change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 5#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at5, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step5] at h
+    lift, ite_eq_left, ite_eq_right, step5] at h
   change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 6#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, at6, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step6] at h
+    lift, ite_eq_left, ite_eq_right, step6] at h
   change env.Environment.name_loop (toStr "Quot.mk") mid (toStr "Quot.mk") pre 5#usize 7#usize = .ok (n, ev') at h
   erw [env.Environment.name_loop.eq_def] at h
   simp (disch := (first | decide | scalar_tac)) only [len, second, bind_ok,
-    bind_tc_ok, lift, ite_eq_left, ite_eq_right, step7] at h
-  simp only [Aeneas.Std.bind_assoc, bind_ok, bind_tc_ok] at h
+    lift, ite_eq_left, step7] at h
+  simp only [Aeneas.Std.bind_assoc] at h
   obtain ⟨⟨key, after⟩, secondName, h⟩ := bind_eq_ok h
   unwind h
   change env.Environment.name_loop (toStr "Quot.mk") after (toStr "Quot.mk") key 8#usize 8#usize = .ok (n, ev') at h

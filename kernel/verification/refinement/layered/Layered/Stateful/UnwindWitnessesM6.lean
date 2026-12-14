@@ -630,7 +630,7 @@ private theorem m6ReplayPrimSite
             simp only [Resources.activations, s1, s2, m6LaneStack_self, Label.bracket, Saved.start]
             refine .returnSite hnotInit hnotCatch ?_ hleave hup
             rw [hri]
-            show FinishedFrom (siteEntryCode k a).body (.running (siteEntryCode k a).body.entry) ([] : List _) ((siteEntryCode k a).pack v)
+            change FinishedFrom (siteEntryCode k a).body (.running (siteEntryCode k a).body.entry) ([] : List _) ((siteEntryCode k a).pack v)
             rw [hprim]
             exact ⟨(), .stop _, rfl⟩
           otherLanes := fun l hl => m6LaneStack_other _ _ l (howner ▸ hl) } }

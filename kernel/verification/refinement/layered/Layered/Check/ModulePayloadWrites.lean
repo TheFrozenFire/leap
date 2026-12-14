@@ -361,7 +361,7 @@ private theorem strToUTF8_of_as_str {native : String} {text : Str}
     congr 1
     apply ByteArray.ext
     apply Array.ext'
-    simp only [Slice.from_val, Array.toList_map, List.toList_toArray, List.map_map]
+    simp only [Slice.from_val, Array.toList_map, List.map_map]
     rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
     conv_rhs => rw [← List.map_id native.toByteArray.data.toList]
     apply List.map_congr_left

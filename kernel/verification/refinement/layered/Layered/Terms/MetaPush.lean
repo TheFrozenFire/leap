@@ -254,7 +254,7 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
               simp only [core.result.Result.ok] at ho2
               cases Result.ok_injective ho2
               obtain ⟨hv1, -⟩ := try_from_ok hr
-              simp only [wide_bit_eq, lift, bind_ok] at hs2
+              simp only at hs2
               split at hs2
               · cases Result.ok_injective hs2
               · rename_i hlt
@@ -311,7 +311,7 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
       refine ⟨hii, ⟨rfl, fun e _ => rfl, fun hne => ?_, fun hne => .inl ⟨hne, rfl⟩,
         fun hp hne => Nat.le_succ_of_le (hp hne), rfl⟩, rfl, rfl, fun hle => absurd hle hlt'⟩
       have := hbase hne
-      show s.free_tail_base.val ≤ termLen s + 1
+      change s.free_tail_base.val ≤ termLen s + 1
       omega
   obtain ⟨hii, hkept, hp6, hw5, hsat⟩ := post
   rw [hii] at hsat
@@ -426,11 +426,11 @@ theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
         obtain ⟨⟨t, b', heq⟩, hold, hnew, hle, hsh, hend⟩ := record_free_bound_spec hrec
           (fun hne => by rw [hidx]; exact hbase hne) hnz (by rw [hidx]; simp only [termLen]; omega)
         have hp1 : self1.packed = a := by rw [heq]
-        refine ⟨⟨by show self1.free_bounds = _; rw [heq], fun e he => (hold e (by omega)).trans rfl,
+        refine ⟨⟨by change self1.free_bounds = _; rw [heq], fun e he => (hold e (by omega)).trans rfl,
             fun _ => by change self1.free_tail_base.val ≤ termLen s + 1; omega,
             (tailShape_of_record hidx rfl rfl hsh hend).1, (tailShape_of_record hidx rfl rfl hsh hend).2, by rw [heq]⟩,
           by change arenaLen self1.packed = _; rw [hp1, hla]; rfl, by rw [← hii, hidx],
-          by show self1.wide_masks = _; rw [heq], ?_⟩
+          by change self1.wide_masks = _; rw [heq], ?_⟩
         intro p hp
         exact hcell _ (by exact hp1) p hp hii.symm (fun _ => ⟨val, free_slow_of_tail (by rw [← hii]; exact hnew),
           rfl, hge'⟩)

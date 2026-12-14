@@ -87,7 +87,7 @@ theorem synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosti
   obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
   have hg' := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
     (hfm m hm) hq hg
-  show Std.bind (env.Environment.impl.name_map c.1) (fun m =>
+  change Std.bind (env.Environment.impl.name_map c.1) (fun m =>
         Std.bind (Kernel.storage.Map.get (Kernel.alloc.sync.Arc.Insts.CoreHashHash Aeneas.Std.alloc.alloc.Global Kernel.Str.Insts.CoreHashHash) (Kernel.alloc.sync.Arc.Insts.CoreCmpEq Aeneas.Std.alloc.alloc.Global Kernel.Str.Insts.CoreCmpEq) Kernel.alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Kernel.Str.Insts.CoreHashHash Kernel.Str.Insts.CoreCmpEq Kernel.Str.Insts.Leap_kernelStorageStableHash (Aeneas.Std.core.borrow.BorrowArc Aeneas.Std.Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord m c.2) (fun o =>
           match o with
           | none => _

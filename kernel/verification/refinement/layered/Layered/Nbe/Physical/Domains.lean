@@ -559,7 +559,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
         fun _ _ _ => CEnv.Below.root, ?_, ?_, ?_⟩
       · exact evalOrigin_refines_join_d hallowO hallowA hEnvUs hFreeB
           (fun Δ' _ => by rw [heiInd]; trivial)
-      · show (G.handles.env ei).Allows Δ
+      · change (G.handles.env ei).Allows Δ
         rw [heiInd]; trivial
       · intro L' T _ hevT Δ' hcur hΔ'
         have hAg : Agree W b (CEnv.mk σ.substOpt []) (σ.push va) :=

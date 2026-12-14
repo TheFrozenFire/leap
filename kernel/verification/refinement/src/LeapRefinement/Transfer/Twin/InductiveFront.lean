@@ -328,7 +328,7 @@ theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductiv
   unfold inductive.reserve_names
   cases s with
   | inl hs =>
-    simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq]
+    simp [hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq]
     exact Result.ok_injective (body_lift_ok h).1
   | inr p =>
     obtain ⟨i3, n⟩ := p
@@ -340,7 +340,7 @@ theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductiv
     have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
     by_cases hb : taken = true
     · replace h := (body_dite_pos hb).symm.trans h
-      simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb]
+      simp [hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
       obtain ⟨i4, hi4, h⟩ := body_bind_lift_ok h
@@ -348,7 +348,7 @@ theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductiv
       obtain ⟨⟨b1, i4'⟩, hb1, h⟩ := body_bind_lift_ok h
       by_cases hb1' : b1 = true
       · replace h := (body_dite_pos hb1').symm.trans h
-        simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1']
+        simp [hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1']
         exact (body_lift_ok h).1
       · replace h := (body_dite_neg hb1').symm.trans h
         obtain ⟨i5, hi5, h⟩ := body_bind_lift_ok h
@@ -366,11 +366,11 @@ theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductiv
           have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
               alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names i7 = ok args :=
             arena_index_transfer .ArcStr hnames hq2 argsRun
-          simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt', ha, hi7, argsEq]
+          simp [hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt', ha, hi7, argsEq]
           exact (body_lift_ok h).1
         · replace h := (body_dite_neg hgt).symm.trans h
           have hgt' : ¬ 1 < (↑i6 : ℕ) := by simpa using hgt
-          simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt']
+          simp [hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt']
           exact (body_lift_ok h).1
 
 /-- `check_block_closed_loop0` checks that each former and constructor type is closed; a legal twin run is the
@@ -1195,10 +1195,10 @@ theorem inductive.uniform_src {t : term.Terms} {env1 : env.Environment} {e : U32
                 ok lm := by
               by_cases he : emp = true
               · replace lmRun := (evalWith_dite_pos he).symm.trans lmRun
-                rw [if_pos he]
+                rw [ite_eq_left he]
                 exact (MBody.evalWith_lift_ok lmRun).1
               · replace lmRun := (evalWith_dite_neg he).symm.trans lmRun
-                rw [if_neg he]
+                rw [ite_eq_right he]
                 obtain ⟨sc3, hsc3, lmRun⟩ := bind_lift_ok lmRun
                 have sc3Eq : sc3 = t.scope := (Result.ok_injective hsc3).symm
                 subst sc3Eq
@@ -1266,7 +1266,7 @@ theorem inductive.uniform_src {t : term.Terms} {env1 : env.Environment} {e : U32
                   arena_index_transfer .ArcStr hnames.base hqlm argsRun
                 have done := (MBody.evalWith_lift_ok s1Run).1
                 simp only [core.convert.IntoFrom.into] at done ⊢
-                simp [hc, hct, ha3, hleN, lmN, hneN, hlm, hna, hi2, argsEq]
+                simp [hc, hct, ha3, lmN, hneN, hlm, hna, hi2, argsEq]
                 exact done
           · replace s1Run := (evalWith_dite_neg hle).symm.trans s1Run
             have hleN : ¬ a3.val.length ≤ np'.val := by simpa using hle
@@ -1295,7 +1295,7 @@ theorem inductive.uniform_src {t : term.Terms} {env1 : env.Environment} {e : U32
         obtain ⟨s3, mb3, s3Run, hrun⟩ := MBody.evalWith_bind_ok hrun
         obtain ⟨pre4, hpre4⟩ := member_prefix (fun j x a b c hs => (hcall j x a b c hs).1) _ _ s3Run
         have hq4 : AllReplies (LegalReply pureClosures own) mb3 := allReplies_suffix (hpre4 ▸ hqv)
-        simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, view1Eq]
+        simp [view1Eq]
         refine result_bind_ok_of (a := s3) ?_ ?_
         · cases nv1 with
           | App x y =>

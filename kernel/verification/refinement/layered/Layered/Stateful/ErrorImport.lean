@@ -104,7 +104,7 @@ theorem unpack_cellNames {N : Nat} {L : verified_arena.Arena level_ast.Univ}
     rw [h0] at hm
     dsimp only [Option.bind] at hm
     rw [h1] at hm
-    simp only [Option.bind_some] at hm
+    simp only at hm
     cases Option.some.inj hm
     exact hnm
   case Nat | Str =>
@@ -127,7 +127,7 @@ theorem importer_write_level_ok {names : verified_arena.Arena (alloc.sync.Arc St
   have hlev : term.Terms.level self.target nd = .ok (out, { self.target with u }) := by
     unfold term.Terms.level
     rw [h]
-    simp only [bind_ok, Prod.mk.injEq, true_and]
+    simp only [bind_ok]
     rfl
   obtain ⟨ht, hn, hpre, -⟩ := terms_level_phys_frame hi.target hi.targetNames hnd hlev
   exact ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
@@ -179,7 +179,7 @@ theorem importer_level_loop_ok {names : verified_arena.Arena (alloc.sync.Arc Str
         have hlev : term.Terms.level i.target node1 = .ok (out, { i.target with u }) := by
           unfold term.Terms.level
           rw [hlev']
-          simp only [bind_ok, Prod.mk.injEq, true_and]
+          simp only [bind_ok]
           rfl
         obtain ⟨ht, hn, hpre, -⟩ := terms_level_phys_frame hi.target hi.targetNames hunc hlev
         exact ih ret1 _ i' h ⟨hi.source, ht, hn, hi.grows.trans hpre⟩

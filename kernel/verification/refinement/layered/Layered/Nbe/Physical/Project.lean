@@ -165,7 +165,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     ProjectResult W G Δ en en' s n i vs r := by
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨vs, hread, hbel, hallow⟩
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
-  simp only [hv2, bind_ok] at h
+  simp only at h
   obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
   obtain ⟨sl, _, _, hsv⟩ := view_val_spec hv2 hv3
   cases v3 with

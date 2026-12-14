@@ -250,7 +250,7 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
     apply closed_at_growing_nodes _ nodeGrow
     by_cases outside : ∀ saved ∈ call.opened.views.partial_definitions.val, saved.name ≠ key
     · exact types key row ((mask.2 key outside).symm.trans found)
-    · push_neg at outside
+    · push Not at outside
       obtain ⟨saved, member, same⟩ := outside
       obtain ⟨original, _, masked, read, _, _, typeAt⟩ := mask.1 saved member
       rw [same, found] at read
@@ -372,7 +372,7 @@ theorem artifact_commit_compact {before after : parse.Input} {cp : parse.transac
           rfl
         rw [hce, ← envAt]
         exact (restore_partial_loop_compact _ _ _ hloop).trans hfc
-      · simp only [hb, ↓reduceIte] at hres
+      · simp only [hb] at hres
         cases Result.ok_injective hres
         exact hfc
   exact (commit_env_compact committed).trans hrc
