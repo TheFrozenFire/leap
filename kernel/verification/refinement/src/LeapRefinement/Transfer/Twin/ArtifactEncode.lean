@@ -47,18 +47,6 @@ derive_transfer_source Leap.Host.Transfer.env.Environment.get_encode_src
   with "0.0" "0.1.0"
 
 -- Unpacks leaf nodes from the term store when computing deduplication keys.
-derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_nats_L000_9_encode_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2805640494.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_strs_L000_10_encode_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1803398216.LeapRefinement.Host.Twin.Bodies.L000_10
-  with "0.0"
-
-derive_transfer_source Leap.Host.Transfer.verified_arena.Arena.index_packed_L000_9_encode_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Twin.Bodies.L000_9
-  with "0.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.unpack_packed_encode_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed
   with "0.0.0" "0.1.0" "0.2.0" "0.3.0" "0.4.0" "0.5.0"
