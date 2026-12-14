@@ -104,44 +104,32 @@ theorem charge_probe_spec {W G Δ} {en en' : nbe.Engine}
 
 open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
 
-set_option maxRecDepth 100000 in
-/-- `charge_probe_spec` over the twin's pure core: the run hypothesis is the body's run at a
-cursor, and its embedded body `nbe.Engine.heartbeat` (a poll site, so no source equation)
-enters through `heartbeat_specP`. -/
+/-- `Inv.of_heartbeat` over the twin's pure core: `nbe.Engine.heartbeat` moves only `budget`
+and `failure`, so `Inv.of_control` transfers the invariant directly from `heartbeat_specP`. -/
+theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
+    {r : core.result.Result Unit nbe.Fail} {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
+    EnginePost W G Δ en en' G := by
+  have he := (Layered.Nbe.heartbeat_specP h).1
+  exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]; exact hinv.trialEvals)
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+
+/-- `charge_probe_spec` over the twin's pure core: `Layered.Nbe.charge_probe_specP` fixes every
+field outside `budget`, `probe`, `aborted`, and `failure`, so `Inv.of_control` transfers the
+invariant directly without replaying the probe split. -/
 theorem charge_probe_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     {q : Cursor pureSignature}
     (hinv : Inv W G Δ en)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
     EnginePost W G Δ en en' G := by
-  obtain ⟨rest, h⟩ := of_bodyAt h
-  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
-  obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
-  have hp1 : EnginePost W G Δ en self1 G := by
-    have he := (heartbeat_specP (bodyAt_of hhbT)).1
-    exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-      (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-      (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-      (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-  obtain ⟨h, -⟩ := body_lift_ok h
-  cases r1 with
-  | Err e =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hp1
-  | Ok u =>
-    change (match self1.probe with | none => _ | some left => _) = ok (r, en') at h
-    split at h
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact hp1
-    · split at h
-      · obtain ⟨d, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨f, self2⟩, hf, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hp2 : EnginePost W G Δ self1 { self1 with aborted := true } G :=
-          hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
-        exact (hp1.trans hp2).trans (EnginePost.of_fail hp2.inv hf)
-      · obtain ⟨i, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact hp1.trans (hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals)
+  have he := Layered.Nbe.charge_probe_specP h
+  exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]; exact hinv.trialEvals)
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
 
 theorem projection_error_spec {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {msg : Str}
     {f : nbe.Fail} (hinv : Inv W G Δ en)
