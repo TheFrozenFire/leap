@@ -20,8 +20,15 @@ private theorem singletonEvents {A p} (e : Entry A) (who : Activation p) (l : La
     e.events who [l] = bracketInputs e.resourceLeaf who l.activation l.bracket := by
   cases leaf : e.resourceLeaf
   · obtain ⟨emitter, obs⟩ := l
-    by_cases same : emitter = who <;> cases obs <;>
-      simp [Entry.events, leaf, bindEvents, Label.bracket, bracketInputs, same]
+    simp only [Entry.events, leaf, Bool.false_eq_true, ↓reduceIte, bindEvents, List.filterMap_cons,
+      List.filterMap_nil]
+    by_cases same : emitter = who
+    · simp only [same, ↓reduceIte]
+      cases obs <;> try rfl
+      all_goals simp [Label.bracket, bracketInputs]
+    · simp only [same, ↓reduceIte]
+      cases obs <;> try rfl
+      all_goals simp [Label.bracket, bracketInputs, same]
   · simp [Entry.events, leaf]
 
 private theorem skipLane {A p} (e : Entry A) (who : Activation p) (l : Label A p)
