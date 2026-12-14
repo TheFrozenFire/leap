@@ -1034,6 +1034,14 @@ elab "derive_l014_step " key:ident : command => liftTermElabM do
         let eqTy ← whnfR (← instantiateMVars (← inferType eqProof))
         let some (_, _, rhsBody) := eqTy.consumeMData.eq?
           | throwError "derive_l014_step {owner}: bad eq_def (fn={eqTy.getAppFn}, n={eqTy.getAppArgs.size}) {eqTy}"
+        let rhsBody ← match ← Leap.Host.DeriveBodies.openHelperOf? srcName with
+          | none => pure rhsBody
+          | some helper =>
+            unless rhsBody.getAppFn.isConstOf helper do
+              throwError "derive_l014_step {owner}: expected unfolding to call {helper}"
+            let some body := (← getConstInfo helper).value?
+              | throwError "derive_l014_step {owner}: missing open body {helper}"
+            pure (mkAppN body rhsBody.getAppArgs).cleanupAnnotations.headBeta
         let gTyNow ← instantiateMVars (← gMain.getType)
         let newEq ← mkEq rhsBody (gTyNow.getArg! 0 |>.getArg! 2)
         let newGoalTy ← mkAppM ``And #[newEq, gTyNow.getArg! 1]
@@ -1093,6 +1101,7 @@ theorem Step.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env
       Result.ok (wres, withToken tok₀ wen) ∧
     TEUCFrame.holds t₀ env₀ ctx₀ (wres, wen)
   rw [nbe.Engine.conv_lambdas.eq_def]
+  dsimp only [nbe.Engine.conv_lambdas_open]
   change (do
     let (res', c', _, _, call_mut_back) ←
       nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -1150,6 +1159,7 @@ theorem Step.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBo
   refine Eq.trans
     (nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.eq_def
       (v, v1, withToken tok₀ e, i) ()) ?_
+  dsimp only [nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open]
   change (do
     let (r', v2', v3', e1') ←
       nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
@@ -1189,6 +1199,7 @@ theorem Step.Engine.conv_pis (own : Option InputId) (t₀ : term.Terms) (env₀ 
       Result.ok (wres, withToken tok₀ wen) ∧
     TEUCFrame.holds t₀ env₀ ctx₀ (wres, wen)
   rw [nbe.Engine.conv_pis.eq_def]
+  dsimp only [nbe.Engine.conv_pis_open]
   change (do
     let (res', c', _, _, call_mut_back) ←
       nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -1246,6 +1257,7 @@ theorem Step.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFa
   refine Eq.trans
     (nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.eq_def
       (v, v1, withToken tok₀ e, i) ()) ?_
+  dsimp only [nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open]
   change (do
     let (r', v2', v3', e1') ←
       nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
