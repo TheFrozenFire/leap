@@ -625,6 +625,23 @@ def Post.Engine_same_family_instance_loop (W : World) (x : In Engine.same_family
 def Post.Engine_constructor_of_family_loop (W : World) (x : In Engine.constructor_of_family_loop.index) (w : Out Engine.constructor_of_family_loop.index) : Prop :=
   ConstructorOfFamilyLoopSpec W (fun a1 a2 a3 a4 => point x w (show In Engine.constructor_of_family_loop.index from (a1, a2, a3, a4)))
 
+open Lean Elab Meta in
+/-- Select the concrete body from the generated table. Check the owner at the named
+index and let the kernel check reflexivity across the linear Fin.cases chain. -/
+elab "member_eq% " idx:ident : term => do
+  let index ← resolveGlobalConstNoOverload idx
+  let owner := index.getPrefix
+  let some table := (← getConstInfo ``reduction.Engine.scoped_whnf.members).value?
+    | throwError "missing evaluator members"
+  let names ← Layered.Stateful.KeyDispatch.keyMemberNames table
+  let_expr Fin.mk _ pos _ := (← whnf (mkConst index)) | throwError "invalid index {index}"
+  let some i := (← whnf pos).rawNatLit? | throwError "expected a concrete index"
+  let member := owner ++ `member
+  unless index == owner ++ `index && names[i]? == some member do
+    throwError "unexpected evaluator member at {index}"
+  let rhs := mkConst member
+  mkAuxTheorem (← mkEq (mkApp (mkConst ``members) (mkConst index)) rhs) (← mkEqRefl rhs)
+
 open Lean Elab Tactic Meta in
 /-- Derive the dependent family in the order of the generated Twin arms.
 Each case is named for its member and checked at that member's index. -/

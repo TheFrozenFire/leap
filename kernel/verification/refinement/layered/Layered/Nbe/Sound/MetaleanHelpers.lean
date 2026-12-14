@@ -1225,26 +1225,21 @@ theorem denoteCoord_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value
         rfl
   | quotLift η =>
     cases ls with
-    | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+    | nil => cases h
     | cons u rest =>
       cases rest with
-      | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+      | nil => cases h
       | cons v rest2 =>
         cases rest2 with
-        | cons _ _ => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+        | cons _ _ => cases h
         | nil =>
           simp only [denoteCoord, Metalean.Checker.Value.quotHeadSpec, Option.map_some,
             Option.some.injEq, List.map] at h ⊢
           subst h
           rw [← Metalean.Checker.Value.HeadSpec.term_instL]
-          congr 1
-          have hv : (fun i : Fin 1 => Level.inst lsFun (![v] i)) = ![Level.inst lsFun v] := by
-            funext i; match i with | ⟨0, _⟩ => rfl
-          simp only [Metalean.Checker.Value.HeadSpec.instL, InstLevel.inst, Metalean.Ctx.instL,
-            Tele.map, Quot.relType, Quot.compatType, Quot.eqApp, Expr.appList, List.foldl,
-            Expr.instL, Expr.wk, Expr.wkFrom, Expr.rename, Expr.prop, hv,
-            Fin.fun_vecCons, Fin.fun_vecEmpty]
-          rfl
+          refine congrArg Metalean.Checker.Value.HeadSpec.term ?_
+          simp [Metalean.Checker.Value.HeadSpec.instL, Quot.relType, Quot.compatType,
+            Quot.eqApp, Expr.appList, Expr.prop]
   | quotInd η =>
     cases ls with
     | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
@@ -1281,7 +1276,7 @@ private theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Meta
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    exact .ofDefEq (d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 private theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
@@ -1319,7 +1314,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
           have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+            exact ht₂.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
@@ -1329,7 +1324,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
           have ⟨u, hw2⟩ := hget2.right
           have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+            exact hw2.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
           have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
@@ -1345,7 +1340,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
         | last =>
           have ⟨u, ht₁⟩ := ht.left
           have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+            exact ht₁.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
             simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
@@ -1355,7 +1350,7 @@ private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
           have ⟨u, hw1⟩ := hget.left
           have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+            exact hw1.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
             simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
           have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
@@ -1413,7 +1408,7 @@ theorem localTele_letSubst_emb {ζ : Sigs} {ℓ : Nat} :
     | cast w =>
       simp only [localTeleEmb, LocalTele.letSubst, Ren.lift, Fin.val_castSucc]
       rw [dite_eq_left w.isLt, Subst.lift_castSucc, localTele_letSubst_emb Ξ w]
-      simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, w.isLt]
+      simp [Expr.wk, Expr.wkFrom, Ren.wkFrom, w.isLt]
   | _, _, .snocLet Ξ _ _, v => by
     simp only [localTeleEmb, LocalTele.letSubst, Subst.extend_castSucc,
       localTele_letSubst_emb Ξ v]
@@ -1531,110 +1526,8 @@ theorem univDenotes_unique {srcLevels : Nat → Option level_ast.Univ}
   obtain ⟨r₂, hr₂, rfl⟩ := h2
   rw [rawUnivDenotes_unique hr₁ hr₂]
 
-private inductive LocalSubstImage {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat}
-    (Γ₁ : Metalean.Ctx ζ ℓ 0 n) (Γ₂ : Metalean.Ctx ζ ℓ 0 m) (σ : Subst ζ ℓ n m)
-    (v : Var n) : Prop where
-  | typed (h : E[Γ₂] ⊢ σ v : (Γ₁.get v).subst σ)
-  | renamed (w : Var m) (hσ : σ v = .var w)
-      (htype : Γ₂.get w = (Γ₁.get v).subst σ)
-
-private def LocalSubstRen {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat}
-    (Γ₁ : Metalean.Ctx ζ ℓ 0 n) (Γ₂ : Metalean.Ctx ζ ℓ 0 m) (σ : Subst ζ ℓ n m) : Prop :=
-  ∀ v : Var n, LocalSubstImage E Γ₁ Γ₂ σ v
-
-private theorem LocalSubstRen.lift {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
-    {Γ₁ : Metalean.Ctx ζ ℓ 0 n} {Γ₂ : Metalean.Ctx ζ ℓ 0 m} {σ : Subst ζ ℓ n m}
-    {t : Expr ζ ℓ n} (h : LocalSubstRen E Γ₁ Γ₂ σ) :
-    LocalSubstRen E (Γ₁.snoc t) (Γ₂.snoc (t.subst σ)) σ.lift := fun v => by
-  cases v using Fin.lastCases with
-  | last =>
-    exact .renamed (Fin.last m) (Subst.lift_last σ) (by simp)
-  | cast v =>
-    cases h v with
-    | typed d =>
-      refine .typed ?_
-      simpa using d.wk (t.subst σ)
-    | renamed w hw htype =>
-      refine .renamed w.castSucc ?_ ?_
-      · simp [hw, Expr.wk]
-      · simp
-        exact congrArg Expr.wk htype
-
-private theorem localSubstRen {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
-    {n m : Nat} {Γ₁ : Metalean.Ctx ζ ℓ 0 n} {Γ₂ : Metalean.Ctx ζ ℓ 0 m}
-    {e₁ e₂ t : Expr ζ ℓ n} {σ : Subst ζ ℓ n m}
-    (hσ : LocalSubstRen E Γ₁ Γ₂ σ)
-    (h : E[Γ₁] ⊢ e₁ ≡ e₂ : t) :
-    E[Γ₂] ⊢ e₁.subst σ ≡ e₂.subst σ : t.subst σ := by
-  induction h generalizing m Γ₂ with
-    try simp! [Expr.inst_subst, Fin.fun_vecCons, Fin.fun_vecEmpty,
-      Fin.const_fin_one, -Sum.forall] at *
-  | var _ ih =>
-    cases hσ _ with
-    | typed d => exact d
-    | renamed w hw htype =>
-      simpa [hw, ← htype] using DefeqR.var (by simpa [htype] using ih hσ)
-  | symm _ ih => exact .symm (ih hσ)
-  | trans _ _ ih₁ ih₂ => exact .trans (ih₁ hσ) (ih₂ hσ)
-  | sortDF => exact .sortDF
-  | constDF _ _ ihtype => exact .constDF (ihtype hσ)
-  | indDF _ _ _ ihps ihis => exact .indDF (ihps · hσ) (ihis · hσ)
-  | ctorDF _ _ _ _ _ _ _ ihps ihfields ihrecFields ihfieldTypes ihrecFieldTypes ihtype =>
-    exact .ctorDF (ihps · hσ) (ihfields · hσ) (ihrecFields · hσ)
-      (ihfieldTypes · hσ) (ihrecFieldTypes · hσ) (ihtype hσ)
-  | recrDF hallowed _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj ihresult =>
-    exact .recrDF hallowed (ihps · hσ) (ihms · hσ)
-      (ihmins · · hσ) (ihis · hσ) (ihmaj hσ) (ihresult hσ)
-  | appDF _ _ _ _ _ iht iht' ihf ihe ihres =>
-    exact .appDF (iht hσ) (iht' hσ.lift) (ihf hσ) (ihe hσ) (ihres hσ)
-  | lamDF _ _ _ _ _ iht iht' iht₂' ihbody ihbody' =>
-    exact .lamDF (iht hσ) (iht' hσ.lift) (iht₂' hσ.lift) (ihbody hσ.lift) (ihbody' hσ.lift)
-  | forallEDF _ _ _ iht ihbody ihbody' =>
-    exact .forallEDF (iht hσ) (ihbody hσ.lift) (ihbody' hσ.lift)
-  | defeqDF _ _ iht ihe => exact .defeqDF (iht hσ) (ihe hσ)
-  | beta _ _ _ _ _ _ iht iht' ihbody ihe ihres ihresult =>
-    exact .beta (iht hσ) (iht' hσ.lift) (ihbody hσ.lift) (ihe hσ) (ihres hσ) (ihresult hσ)
-  | zeta _ _ _ _ iht ihv ihr ihbody =>
-    exact .zeta (iht hσ) (ihv hσ) (ihr hσ) (ihbody hσ)
-  | @eta n Γ₁ l₁ l₂ e t t' _ _ _ _ _ iht iht' ihtwk ihewk ihe =>
-    have hlift : ((fun w => σ.lift.lift (Ren.wkFrom n w)) :
-        Subst ζ ℓ (n + 1) (m + 2)) = fun v => (σ.lift v).wkFrom m := by
-      funext w
-      cases w using Fin.lastCases with
-      | last => simp
-      | cast w => simp; rfl
-    exact .eta (iht hσ) (iht' hσ.lift)
-      (by simpa using ihtwk hσ.lift)
-      (by
-        have dewk := ihewk hσ.lift
-        simp! [Expr.wkFrom_subst σ.lift.lift] at dewk
-        rwa [hlift, ← Expr.subst_wkFrom σ.lift] at dewk)
-      (ihe hσ)
-  | etaStruct h _ _ _ _ ihps ihmaj ihrebuild =>
-    exact .etaStruct h (fun p => ihps p hσ) (ihmaj hσ) (ihrebuild hσ)
-  | proofIrrel _ _ _ ihp ihh ihh' =>
-    exact .proofIrrel (ihp hσ) (ihh hσ) (ihh' hσ)
-  | iota hallowed _ _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields ihtype ihlhs ihrhs =>
-    exact .iota hallowed (ihps · hσ) (ihms · hσ) (ihmins · · hσ)
-      (ihfields · hσ) (ihrecFields · hσ) (ihtype hσ) (ihlhs hσ) (ihrhs hσ)
-  | auxIota hallowed _ _ _ _ _ _ _ _ _ ihps ihms ihmins ihfields ihrecFields ihtype ihlhs ihrhs =>
-    exact .auxIota hallowed (ihps · hσ) (ihms · hσ) (ihmins · · hσ)
-      (fun f => by simpa [Inductive.auxParams_subst, Fin.append_comp] using ihfields f hσ)
-      (fun f => by simpa [Inductive.auxParams_subst, Fin.append_comp] using ihrecFields f hσ)
-      (ihtype hσ) (ihlhs hσ) (ihrhs hσ)
-  | quotDF _ _ _ iht ihr => exact .quotDF (iht hσ) (ihr hσ)
-  | quotMkDF _ _ _ _ ihα ihr iha => exact .quotMkDF (ihα hσ) (ihr hσ) (iha hσ)
-  | quotLiftDF _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
-    exact .quotLiftDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (ihh hσ) (iha hσ)
-  | quotIndDF _ _ _ _ _ _ _ ihα ihr ihβ ihf iha ihresult =>
-    exact .quotIndDF (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (iha hσ) (ihresult hσ)
-  | quotIota _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha ihlhs ihrhs =>
-    exact .quotIota (ihα hσ) (ihr hσ) (ihβ hσ) (ihf hσ) (ihh hσ)
-      (iha hσ) (ihlhs hσ) (ihrhs hσ)
-  | delta _ _ _ ihtype ihvalue => exact .delta (ihtype hσ) (ihvalue hσ)
-
 /-- Convert the type at position `m` under an arbitrary (not necessarily well-formed!) trailing
-telescope `Δ`, using `LocalSubstRen`. -/
+telescope `Δ`, using `SubstRen`. -/
 theorem defeq_snocConv_append {ζ : Sigs} {E : Env ζ} {ℓ m p : Nat}
     {Γ₀ : Metalean.Ctx ζ ℓ 0 m} {t₁ t₂ : Expr ζ ℓ m} {u : Level ℓ}
     (ht : E[Γ₀] ⊢ t₁ ≡ t₂ : .sort u) (Δ : Metalean.Ctx ζ ℓ (m + 1) p)
@@ -1642,7 +1535,7 @@ theorem defeq_snocConv_append {ζ : Sigs} {E : Env ζ} {ℓ m p : Nat}
     (hd : E[(Γ₀.snoc t₁) ++ Δ] ⊢ e₁ ≡ e₂ : T) :
     E[(Γ₀.snoc t₂) ++ Δ] ⊢ e₁ ≡ e₂ : T := by
   have hle : m + 1 ≤ p := Δ.le
-  have hσ : LocalSubstRen E ((Γ₀.snoc t₁) ++ Δ) ((Γ₀.snoc t₂) ++ Δ) Subst.id := fun v => by
+  have hσ : SubstRen E .all ((Γ₀.snoc t₁) ++ Δ) ((Γ₀.snoc t₂) ++ Δ) Subst.id := fun v => by
     by_cases hv : v.val < m + 1
     · by_cases hvm : v.val = m
       · refine .typed ?_
@@ -1689,7 +1582,7 @@ theorem defeq_snocConv_append {ζ : Sigs} {E : Env ζ} {ℓ m p : Nat}
             simp only [Tele.append_snoc, Ctx.get_snoc _ _ _ hne]
             exact congrArg Expr.wk (ih w₀ hw)
       exact (hsame Δ v hge).symm
-  simpa using localSubstRen hσ hd
+  simpa using DefeqR.substRen hσ hd
 
 /-- Transport `ExprDenotes` across a convertible `snocVar` binder (`d₁` → `d₂`) with identical
 `letSubst` and no well-formedness assumption on nested local binders. -/
@@ -1914,7 +1807,7 @@ private theorem wkClosed_eq_forallE {ζ : Sigs} {ℓ n : Nat}
   | sort _ | const _ _ | app _ _ | lam _ _ | letE _ _ _ | ind _ _ _ _ _ | ctor _ _ _ _ _ _ _
   | recr _ _ _ _ _ _ _ _ | quot _ _ _ | quotMk _ _ _ _ | quotLift _ _ _ _ _ _ _
   | quotInd _ _ _ _ _ _ =>
-    simp [Expr.subst] at h
+    simp at h
 
 theorem exprDenotes_pi_node {ζ : Sigs} {E : Env ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
@@ -2076,24 +1969,7 @@ private theorem applyArgs_subst {ζ : Sigs} {ℓ n m : Nat}
     (applyArgs h args).subst sub = applyArgs (h.subst sub) (args.map (Expr.subst sub)) := by
   induction args generalizing h with
   | nil => rfl
-  | cons a rest ih => simpa [applyArgs, Expr.subst] using ih (.app h a)
-
-private theorem wkClosed_subst_eq {ζ : Sigs} {ℓ n m : Nat}
-    (t : Expr ζ ℓ 0) (sub : Subst ζ ℓ n m) :
-    (t.wkClosed : Expr ζ ℓ n).subst sub = (t.wkClosed : Expr ζ ℓ m) := by
-  rw [← Expr.subst_closed (σ := Fin.elim0) t, Expr.subst_subst, Expr.subst_closed]
-
-private theorem subst_comp_lift_eq {ζ : Sigs} {ℓ k n m : Nat}
-    (sub₀ : Subst ζ ℓ k n) (sub : Subst ζ ℓ n m) :
-    Subst.comp sub₀.lift sub.lift = (Subst.comp sub₀ sub).lift := by
-  funext v
-  cases v using Fin.lastCases with
-  | last => simp [Subst.comp, Subst.lift_last, Expr.subst]
-  | cast w =>
-    simp only [Subst.comp, Subst.lift_castSucc]
-    rw [Expr.wk, Expr.wkFrom, Expr.rename_subst, Expr.wk, Expr.wkFrom, Expr.subst_rename]
-    congr 1; funext u
-    simp [Subst.precomp, Subst.lift_castSucc, Subst.rename, Ren.wkFrom, u.isLt, Expr.wk, Expr.wkFrom]
+  | cons a rest ih => simpa [applyArgs, Expr.subst_app] using ih (.app h a)
 
 private theorem cenv_below_cell {k : Nat} {σ : CEnv} (hσ : σ.Below k) {i : Nat} {v : CVal}
     (hc : σ.cell i = some v) : v.Below k := by
@@ -2118,7 +1994,7 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
     {v : CVal} {e : Expr L.ζ L.ps.length n}
     (hb : v.Below 0) (hr : RepC W L Γ₁ ρ₁ v e) :
     RepC W L Γ₂ ρ₂ v (e.subst sub) := by
-  have hLSR : LocalSubstRen L.E Γ₁ Γ₂ sub := fun w => .typed (hsub w)
+  have hLSR : SubstRen L.E .all Γ₁ Γ₂ sub := fun w => .typed (hsub w)
   have hfm_comp : ∀ {k} {φ : Std.U32 → Option (Var k)} {sub₀ : Subst L.ζ L.ps.length k n},
       FreeMapSound ρ₁.loc φ sub₀ → FreeMapSound ρ₂.loc φ (Subst.comp sub₀ sub) := by
     intro k φ sub₀ hfm fv w hφ
@@ -2134,7 +2010,7 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
     | loc hty =>
       exact .loc (hlocSub idx e₀ hγ) (ih hty) (heT.substitution hsub)
   · intro cname us cls occ rc ls t h1 h2 h3 h4 _
-    rw [wkClosed_subst_eq]
+    rw [Expr.wkClosed_subst]
     exact CHeadRep.const h1 h2 h3 h4
   · intro ι η owner field recv recv' occ sSort c hi ls v_l ps_raw fieldIdx dec
       h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hbh
@@ -2145,11 +2021,11 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
         have hs := h6.substitution hsub
         have hind : (fun i => (hi.elim i : Expr L.ζ L.ps.length n).subst sub) = hi.elim :=
           funext fun i => hi.elim i
-        simpa [Expr.subst, hind] using hs
+        simpa [Expr.subst_ind, hind] using hs
       exact .proj h1 h2 h3 h4 hlt h5 (ih hbr) h6' h7 h8 h9
   · intro u lv h1 _; exact .sort h1
-  · intro k t h1 _; rw [wkClosed_subst_eq]; exact RepC.nat h1
-  · intro e s t h1 h2 _; rw [wkClosed_subst_eq]; exact RepC.str h1 h2
+  · intro k t h1 _; rw [Expr.wkClosed_subst]; exact RepC.nat h1
+  · intro e s t h1 h2 _; rw [Expr.wkClosed_subst]; exact RepC.str h1 h2
   · intro h args h' args' _ hlen _ ihh iha hbv
     cases hbv with
     | neutral hbh hba =>
@@ -2161,7 +2037,7 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
     | lam hσ =>
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
         let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
-      simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
+      simp only [Expr.subst_lam, Expr.subst_subst, Subst.lift_comp]
       exact RepC.lam vals h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
   · intro dom body σ ps₀ hnd₀ k m₀ Ξ φ ls sub₀ d' b vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih hbv
@@ -2169,7 +2045,7 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
     | pi hσ =>
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
         let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
-      simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
+      simp only [Expr.subst_forallE, Expr.subst_subst, Subst.lift_comp]
       exact RepC.pi vals h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
   · intro dom body σ ps₀ hnd₀ k m' Ξ' φ ls sub₀ D₀ b B vals _ h1 h2 hfm hcb h3 _ h5 hp5 h6 ihd ih hbv
@@ -2178,8 +2054,8 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
         let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
       have h6' : L.E[Γ₂.snoc (D₀.subst sub)] ⊢ (b{ls}).subst (Subst.comp sub₀ sub).lift : B.subst sub.lift := by
-        simpa [Expr.subst_subst, subst_comp_lift_eq] using localSubstRen hLSR.lift h6
-      simp only [Expr.subst]
+        simpa [Expr.subst_subst, Subst.lift_comp] using DefeqR.substRen hLSR.lift h6
+      rw [Expr.subst_forallE]
       exact RepC.lamType vals (ihd hd) h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6'
 

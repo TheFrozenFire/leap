@@ -275,13 +275,18 @@ theorem declK_injective {r r' : RowView Nat} {d : Kernel.env.Decl} (e : declK r 
   (declK_some e).symm.trans (declK_some e')
 
 theorem find?_name_of_mem : ∀ {l : List (RowView Nat)} {x : RowView Nat}, l.Pairwise (·.name < ·.name) → x ∈ l →
-    l.find? (·.name = x.name) = some x
-  | a :: l, x, hs, hx => by
+    l.find? (·.name = x.name) = some x := by
+  intro l x
+  induction l with
+  | nil => intro _ hx; exact absurd hx List.not_mem_nil
+  | cons a l ih =>
+    intro hs hx
     rw [List.pairwise_cons] at hs
     rcases List.mem_cons.mp hx with rfl | hx
-    · simp
+    · exact List.find?_cons_of_pos (decide_eq_true rfl)
     · have hne : a.name ≠ x.name := Nat.ne_of_lt (hs.1 x hx)
-      simp [hne, find?_name_of_mem hs.2 hx]
+      rw [List.find?_cons_of_neg (by simpa using hne)]
+      exact ih hs.2 hx
 
 /-- Two lists of rows with strictly increasing names and the same members are equal. -/
 theorem rows_ext : ∀ {l l' : List (RowView Nat)}, l.Pairwise (·.name < ·.name) → l'.Pairwise (·.name < ·.name) →

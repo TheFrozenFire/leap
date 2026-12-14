@@ -715,7 +715,7 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
             (.forallE (.app listT0.wk.wk (.var ⟨0, by omega⟩))
               (.app listT0.wk.wk.wk (.var ⟨0, by omega⟩)))).inst charT =
           .forallE charT (.forallE (.app listT0.wk charT.wk) (.app listT0.wk.wk charT.wk.wk)) := by
-        simp only [Expr.inst, Expr.subst, wk2_s, wk3_s, Expr.wkClosed, Subst.extend, Subst.lift]
+        simp only [Expr.inst, Expr.subst_forallE, Expr.subst_app, Expr.subst_var, wk2_s, wk3_s, Expr.wkClosed, Subst.extend, Subst.lift]
         rfl
       rw [hinst] at h1
       exact h1
@@ -728,7 +728,7 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
         refine ⟨.app nilT0 charT, ?_, ?_⟩
         · simp [litL, hlitNil0, hlitChar]
         · have h1 := Defeq.app_typed hnilTy' hcharTy
-          simp only [Expr.inst, Expr.subst, wk1_s, Expr.wkClosed, Subst.extend] at h1
+          simp only [Expr.inst, Expr.subst_app, Expr.subst_var, wk1_s, Expr.wkClosed, Subst.extend] at h1
           have hsn : Fin.snoc (α := fun _ => Expr L.ζ L.ps.length 0)
               (Subst.id (ζ := L.ζ) (ℓ := L.ps.length) (n := 0)) charT ⟨0, by omega⟩ = charT := by
             simp [Fin.snoc]
@@ -742,11 +742,11 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
         have hstep1 : L.E[.nil] ⊢ .app (.app consT0 charT) (.app ofNatT nt) :
             .forallE (.app listT0 charT) (.app listT0.wk charT.wk) := by
           have h1 := Defeq.app_typed hconsChar hchTy
-          simpa only [Expr.inst, Expr.subst, wk1_s, wk2_s, Expr.wkClosed] using h1
+          simpa only [Expr.inst, Expr.subst_forallE, Expr.subst_app, wk1_s, wk2_s, Expr.wkClosed] using h1
         have hstep2 : L.E[.nil] ⊢ .app (.app (.app consT0 charT) (.app ofNatT nt)) tl :
             .app listT0 charT := by
           have h1 := Defeq.app_typed hstep1 htlTy
-          simpa only [Expr.inst, Expr.subst, wk1_s, Expr.wkClosed] using h1
+          simpa only [Expr.inst, Expr.subst_app, wk1_s, Expr.wkClosed] using h1
         refine ⟨.app (.app (.app consT0 charT) (.app ofNatT nt)) tl, ?_, hstep2⟩
         simp [litL, hlitCons0, hlitChar, hlitOfNat, hlitNt, hlitTl]
     obtain ⟨lT, hlitL, hlTTy⟩ := hlitL_typed s.toList
