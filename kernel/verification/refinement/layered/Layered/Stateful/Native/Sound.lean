@@ -103,7 +103,7 @@ private theorem op_of_prefix_val {suffix : String}
     String.toList_append, List.map_append]
   rfl
 
-private theorem op_of_tail {suffix : String}
+theorem op_of_tail {suffix : String}
     (short : suffix.length ≤ 990)
     (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
     Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr
@@ -159,7 +159,7 @@ private theorem op_of_tail {suffix : String}
   apply Slice.ext
   simp [extracted, Slice.from_val, endVal, startAt, printed]
 
-private theorem op_of_starts {suffix : String}
+theorem op_of_starts {suffix : String}
     (short : suffix.length ≤ 990)
     (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
     core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr ("Nat." ++ suffix))
@@ -168,13 +168,13 @@ private theorem op_of_starts {suffix : String}
     op_of_prefix_val short ascii, List.length_append, Nat.le_add_right, ↓reduceIte]
   simp [List.zip_cons_cons, List.allM, pure, liftFun2, core.cmp.impls.PartialEqU8.eq]
 
-private theorem op_of_prefix_len : core.str.Str.len (toStr "Nat.") = .ok 4#usize := by
+theorem op_of_prefix_len : core.str.Str.len (toStr "Nat.") = .ok 4#usize := by
   apply congrArg Result.ok
   apply UScalar.eq_of_val_eq
   have bytes := Layered.Check.toStr_ascii (s := "Nat.") (Layered.Check.lit_fits _ (by decide)) (by simp)
   simpa [Slice.len] using congrArg List.length bytes
 
-private theorem op_of_str_eq {a b : String}
+theorem op_of_str_eq {a b : String}
     (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
     Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b) = .ok (decide (a = b)) := by
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, Layered.Check.toStr_eq_iff ha hb]
@@ -2592,41 +2592,20 @@ private def knownNameList : List Lean.Name :=
 private theorem arenaExtends_of_indexExtends {α : Type} [Leap.EndStatement.ArenaRecord α]
     {a b : verified_arena.Arena α} (h : Layered.Check.IndexExtends a b) : ArenaExtends a b := by
   intro i v hv
-  unfold arenaCell at hv
-  split at hv
-  · rename_i hi
-    let idx : Usize := Usize.ofNatCore i (by
-      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
-        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
-        have : 0 < 2 ^ System.Platform.numBits := by positivity
-        omega
-      omega)
-    dsimp only at hv
+  have hi : i ≤ Usize.max := by
+    unfold arenaCell at hv
     split at hv
-    · rename_i hex
-      have htry : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a idx = .ok (some v) := by
-        simpa only [idx, hv] using Classical.choose_spec hex
-      have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          Leap.EndStatement.ArenaRecord.record a idx = .ok v := by
-        unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
-        unfold verified_arena.Arena.try_get at htry
-        simp only [lift, bind_ok, alloc.sync.Arc.deref] at htry ⊢
-        rw [htry]
-        simp only [bind_ok, core.option.Option.expect, ofOption]
-      have hcell := Leap.EndStatement.arenaCell_of_index (h idx v hidx)
-      exact hcell
+    · assumption
     · cases hv
-  · cases hv
+  let idx : Usize := Usize.ofNatCore i (by
+    have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+      simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+      have : 0 < 2 ^ System.Platform.numBits := by positivity
+      omega
+    omega)
+  exact Leap.EndStatement.arenaCell_of_index (h idx v (Layered.Terms.arena_index_of_cell (i := idx) hv))
 
-private theorem nameKeyDenotes_mono {a b : verified_arena.Arena env.NameKey}
-    (hx : ArenaExtends a b) {n : U32} {nm : Lean.Name}
-    (h : NameKeyDenotes (arenaCell a) n nm) : NameKeyDenotes (arenaCell b) n nm := by
-  induction h with
-  | root hc => exact .root (hx _ _ hc)
-  | str hc hutf _ ih => exact .str (hx _ _ hc) hutf ih
-  | num hc _ ih => exact .num (hx _ _ hc) ih
-
-private theorem declsMapAgree_of_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem declsMapAgree_of_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
     (table : Layered.Check.EnvRows ev rows) : DeclsMapAgree ev := by
   intro n d
   rw [Layered.Check.env_get_rows table]
@@ -3865,7 +3844,7 @@ private theorem origin_worldAgreesC {t₀ t_c : term.Terms} {ev₀ ev_c : env.En
     intro nm hnm hsp occ hsupL
     obtain ⟨m₁, d₁, _, hden₀, hlook₀⟩ := hsp
     have hdenC : NameKeyDenotes (arenaCell ev_c.name_keys) m₁ nm :=
-      nameKeyDenotes_mono (arenaExtends_of_indexExtends hsim.nameKeys) hden₀
+      Leap.EndStatement.NameKeyDenotes.mono (arenaExtends_of_indexExtends hsim.nameKeys) hden₀
     have hspAg := hAg_c.spellingsAgree nm (Layered.Session.strLit_fixed nm hnm)
     dsimp only [withTerms] at hspAg
     cases hgres : g_c.resolve nm with

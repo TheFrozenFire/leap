@@ -30703,118 +30703,27 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
   · exact hname
   · exact forall₂_translate hdirect
 
-private theorem fixedTest {a b : String}
-    (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
-    Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b) = .ok (decide (a = b)) := by
-  simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff ha hb]
-
-private theorem nativePrintedPrefix {suffix : String}
-    (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    (toStr ("Nat." ++ suffix)).val =
-      [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val := by
-  have fit : ("Nat." ++ suffix).length ≤ 1000 := by
-    rw [String.length_append]
-    change 4 + suffix.length ≤ 1000
-    omega
-  have asciiTail c (hc : c ∈ suffix.toList) : c.toNat < 128 :=
-    of_decide_eq_true (List.all_eq_true.mp ascii c hc)
-  have asciiFull c (hc : c ∈ ("Nat." ++ suffix).toList) : c.toNat < 128 := by
-    rw [String.toList_append] at hc
-    rcases List.mem_append.mp hc with left | right
-    · exact of_decide_eq_true (List.all_eq_true.mp (by decide : "Nat.".toList.all (fun c => decide (c.toNat < 128)) = true) c left)
-    · exact asciiTail c right
-  apply List.map_injective_iff.mpr (fun (a b : U8) h => UScalar.eq_of_val_eq h)
-  rw [List.map_append, toStr_ascii (lit_fits _ fit) asciiFull,
-    toStr_ascii (lit_fits _ (by omega)) asciiTail, String.toList_append, List.map_append]
-  rfl
-
-private theorem nativePrintedTail {suffix : String}
-    (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr
-      (toStr ("Nat." ++ suffix)) { start := 4#usize } = .ok (toStr suffix) := by
-  let full := toStr ("Nat." ++ suffix)
-  have printed : full.val = [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val :=
-    nativePrintedPrefix short ascii
-  change (do
-    let tail ← StdModel.strGet { start := 4#usize, «end» := full.len } full
-    match tail with | none => Result.fail .panic | some value => Result.ok value) = .ok (toStr suffix)
-  have endVal : full.len.val = full.val.length := rfl
-  have startAt : (4#usize : Usize).val = 4 := by decide
-  have charAt : StdModel.charBoundary full 4 = true := by
-    unfold StdModel.charBoundary
-    rw [printed]
-    by_cases empty : (toStr suffix).val = []
-    · simp [empty]
-    · have hlen : 4 ≠ ([78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val).length := by simp [empty]
-      rw [ite_eq_right hlen, List.getElem?_append_right (by decide : [78#u8, 97#u8, 116#u8, 46#u8].length ≤ 4)]
-      simp only [List.length_cons, List.length_nil, Nat.reduceAdd, Nat.sub_self]
-      cases atByte : (toStr suffix).val[0]? with
-      | none =>
-        have outside := List.getElem?_eq_none_iff.mp atByte
-        exact (empty (List.length_eq_zero_iff.mp (by omega))).elim
-      | some b =>
-        have mem : b ∈ (toStr suffix).val := List.mem_of_getElem? atByte
-        have natMem : b.val ∈ ((toStr suffix).val.map (·.val)) := List.mem_map_of_mem mem
-        rw [toStr_ascii (lit_fits _ (by omega))
-          (fun c hc => of_decide_eq_true (List.all_eq_true.mp ascii c hc))] at natMem
-        obtain ⟨c, hc, eq⟩ := List.mem_map.mp natMem
-        exact decide_eq_true (Or.inl (eq ▸ of_decide_eq_true (List.all_eq_true.mp ascii c hc)))
-  have after : StdModel.charBoundary full full.val.length = true := by
-    simp [StdModel.charBoundary]
-  have startLe : 4 ≤ full.val.length := by simp [printed]
-  let extracted : Str :=
-    .from ((full.val.take full.len.val).drop (4#usize : Usize).val) (by
-      have bounded := full.property
-      simp only [List.length_drop, List.length_take]
-      omega)
-  have read : StdModel.strGet { start := 4#usize, «end» := full.len } full = .ok (some extracted) := by
-    unfold StdModel.strGet
-    split
-    · rfl
-    · rename_i invalid
-      exact (invalid (by simp [endVal, startAt, startLe, charAt, after])).elim
-  rw [read, bind_tc_ok]
-  apply congrArg Result.ok
-  apply Slice.ext
-  simp [extracted, Slice.from_val, endVal, startAt, printed]
-
-private theorem nativeCallStart {suffix : String} (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr ("Nat." ++ suffix))
-      (Array.to_slice (Array.make 4#usize ([78#u8, 97#u8, 116#u8, 46#u8]))) = .ok true := by
-  simp only [core.slice.Slice.starts_with, to_slice_make_val, nativePrintedPrefix short ascii,
-    List.length_append, Nat.le_add_right, ↓reduceIte]
-  simp [List.zip_cons_cons, List.allM, pure, liftFun2, core.cmp.impls.PartialEqU8.eq]
-
-private theorem nativePrefixLength : core.str.Str.len (toStr "Nat.") = .ok 4#usize := by
-  apply congrArg Result.ok
-  apply UScalar.eq_of_val_eq
-  have bytes := toStr_ascii (s := "Nat.") (lit_fits _ (by decide)) (by simp)
-  simpa [Slice.len] using congrArg List.length bytes
-
 local macro "fixed_host_cases" : tactic => `(tactic|
   simp (config := { decide := true, maxSteps := 100000 })
     (discharger := first | apply lit_fits; decide | decide) only
     [builtins.fixed_artifact_name, builtins.reserved_shape, builtins.quotient_name,
       term.literal_support_name, nbe.named_reduction, nbe.EAGER_REDUCE_NAME, core.option.Option.is_some,
-      fixedTest, bind_ok, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte])
+      Layered.Stateful.Native.op_of_str_eq, bind_ok, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte])
 
 open Lean.Parser.Tactic in
 local macro "fixed_nat_case " suffix:str op:ident : tactic => `(tactic|
-  (have start := nativeCallStart (suffix := $suffix) (by decide) (by decide)
-   have tail := nativePrintedTail (suffix := $suffix) (by decide) (by decide)
+  (have start := Layered.Stateful.Native.op_of_starts (suffix := $suffix) (by decide) (by decide)
+   have tail := Layered.Stateful.Native.op_of_tail (suffix := $suffix) (by decide) (by decide)
    fixed_host_cases
    change (do let o ← native.Op.of (toStr ("Nat." ++ $suffix)); .ok o.isSome) = .ok true
    have recognized : native.Op.of (toStr ("Nat." ++ $suffix)) = .ok (some $op) := by
      unfold native.Op.of
      rw [core.str.Str.as_bytes]
      erw [bind_ok]
-     simp only [lift, bind_ok, start, nativePrefixLength, tail, ↓reduceIte]
+     simp only [lift, bind_ok, start, Layered.Stateful.Native.op_of_prefix_len, tail, ↓reduceIte]
      simp (config := {decide := true, maxSteps := 100000})
        (discharger := first | apply lit_fits; decide | decide) only
-       [fixedTest, bind_ok, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]
+       [Layered.Stateful.Native.op_of_str_eq, bind_ok, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]
    rw [recognized, bind_tc_ok]
    rfl))
 
