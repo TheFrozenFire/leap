@@ -16,25 +16,95 @@ open Layered.Nbe Layered.Nbe.Physical Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Check
 
+private def nodeNames (node : U32 → Option expr_ast.Node) (n : U32) : expr_ast.Node → Prop
+  | .Const c _ => c = n
+  | .Proj c _ r => c = n ∨ CTermNames node r n
+  | .App f a => CTermNames node f n ∨ CTermNames node a n
+  | .Lam d b | .Pi d b => CTermNames node d n ∨ CTermNames node b n
+  | .Let t v b => CTermNames node t n ∨ CTermNames node v n ∨ CTermNames node b n
+  | _ => False
+
+private theorem names_of_node {node : U32 → Option expr_ast.Node} {e n : U32} {nd : expr_ast.Node}
+    (read : node e = some nd) (occ : CTermNames node e n) : nodeNames node n nd := by
+  cases occ with
+  | const h => cases Option.some.inj (read.symm.trans h); rfl
+  | projOwner h => cases Option.some.inj (read.symm.trans h); exact .inl rfl
+  | projRecv h sub => cases Option.some.inj (read.symm.trans h); exact .inr sub
+  | appL h sub | lamDom h sub | piDom h sub | letTy h sub =>
+    cases Option.some.inj (read.symm.trans h)
+    exact .inl sub
+  | appR h sub | lamBody h sub | piBody h sub =>
+    cases Option.some.inj (read.symm.trans h)
+    exact .inr sub
+  | letVal h sub => cases Option.some.inj (read.symm.trans h); exact .inr (.inl sub)
+  | letBody h sub => cases Option.some.inj (read.symm.trans h); exact .inr (.inr sub)
+
+private def InferFullRows (W : Layered.Nbe.World) (Δ : Ctx) : Form → Prop
+  | .infer .full _ e _ => ∀ n, CTermNames W.node e n →
+      ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe)
+  | _ => True
+
+private theorem infer_full_rows {W : Layered.Nbe.World} {Δ : Ctx} {f : Form}
+    (proof : Derives W Δ f) : InferFullRows W Δ f := by
+  induction proof
+  all_goals try exact True.intro
+  case inferBound read _ _ _ | inferFree read _ _ | inferSort read _ _
+     | inferNat read _ _ | inferStr read _ _ =>
+    cases ‹Grade› with
+    | io => trivial
+    | full => intro n occ; exact False.elim (names_of_node read occ)
+  case inferConst read _ present _ safe _ _ =>
+    cases ‹Grade› with
+    | io => trivial
+    | full =>
+      intro n occ
+      have hn := names_of_node read occ
+      change _ = n at hn
+      exact ⟨_, hn ▸ present, (safe rfl).1⟩
+  case appFullUses read _ _ _ _ _ _ _ _ _ ihFun _ _ ihArg _ _ _ _
+     | appFullAvoids read _ _ _ _ _ _ _ _ _ ihFun _ _ ihArg _ _ _ =>
+    intro n occ
+    exact (names_of_node read occ).elim (ihFun n) (ihArg n)
+  case appFullLamClosed readApp readLam _ _ _ _ _ _ _ _ _ _ ihDom _ _ ihBody ihArg _ _ =>
+    intro n occ
+    rcases names_of_node readApp occ with hf | ha
+    · exact (names_of_node readLam hf).elim (ihDom n) (ihBody n)
+    · exact ihArg n ha
+  case inferAgree _ _ _ ih =>
+    cases ‹Grade› with
+    | io => trivial
+    | full => exact ih
+  case lamFull read _ _ _ _ _ _ _ _ ihDom _ _ ihBody =>
+    intro n occ
+    exact (names_of_node read occ).elim (ihDom n) (ihBody n)
+  case inferPi read _ _ _ _ _ _ _ ihDom _ _ ihBody _ =>
+    cases ‹Grade› with
+    | io => trivial
+    | full =>
+      intro n occ
+      exact (names_of_node read occ).elim (ihDom n) (ihBody n)
+  case letFull read _ _ _ _ _ _ _ _ ihTy _ ihVal _ _ _ _ ihBody =>
+    intro n occ
+    rcases names_of_node read occ with ht | hv | hb
+    · exact ihTy n ht
+    · exact ihVal n hv
+    · exact ihBody n hb
+  case inferProj read _ _ project ihRecv _ _ =>
+    cases ‹Grade› with
+    | io => trivial
+    | full =>
+      intro n occ
+      rcases names_of_node read occ with hn | hr
+      · change _ = n at hn
+        subst n
+        cases project with
+        | projType _ present safe _ _ _ _ _ _ _ _ _ _ _ => exact ⟨_, present, safe rfl⟩
+      · exact ihRecv n hr
+
 theorem full_infer_head_rows {W : Layered.Nbe.World} {Δ : Ctx} {σ : CEnv} {e : U32} {τ : CVal}
     (proof : Derives W Δ (.infer .full σ e τ)) {n : U32} (occurrence : CTermNames W.node e n) :
-    ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) := by
-  suffices general : ∀ {Δ f}, Derives W Δ f → ∀ σ e τ, f = .infer .full σ e τ →
-      ∀ n, CTermNames W.node e n → ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) from
-    general proof σ e τ rfl n occurrence
-  intro Δ f checked
-  induction checked <;> intro σ e τ eq n occurrence <;> cases eq
-  all_goals first
-    | solve_by_elim
-    | (cases occurrence <;> simp_all)
-  case appFullLamClosed.refl.appL =>
-    rename_i sub
-    cases sub <;> simp_all
-  case inferProj.refl.projOwner =>
-    rename_i project _ _
-    cases project
-    rename_i safe present _ _ _ _ _
-    exact ⟨_, present, safe rfl⟩
+    ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) :=
+  infer_full_rows proof n occurrence
 
 /-- A full-inference replay in a safe frame of the engine's world: each constant head and projection
 owner of the term is a row with both flags clear. -/

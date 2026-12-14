@@ -18,29 +18,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.check.Checker.bind_loop1
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.error.Diagnostic.attach_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.error.ErrorDiagnostic.import_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.error.LocalDeclaration.import_exprs
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.inductive.verify_rec
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.native.Verifier.app
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.native.Verifier.base_case
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.native.Verifier.family
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.native.Verifier.lam
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.native.Verifier.pi
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.nbe.Engine.check_telescope_inner_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_0 Kernel.nbe.Engine.check_value_binders_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L015_0

@@ -2981,8 +2981,6 @@ theorem nodup_of_inj_get {α : Type} {xs : List α}
   intro ⟨i, hi⟩ ⟨j, hj⟩ heq
   exact Fin.ext (hinj i j hi hj heq)
 
-/-- Complete assembly of `FreshWriterDecodes` from the 10 decomposed fresh section/table/hints specs
-plus `FreshProof`'s declaration visit (`decls_fresh`, `decls_loop0_writes`, `sorted_sources_agrees`). -/
 theorem attach_map_getElem {n : Nat} {α : Type}
     (f : {i : Nat // i ∈ List.range n} → α) (i : Nat) (hi : i < n) :
     ((List.range n).attach.map f)[i]'(by simp; exact hi) = f ⟨i, List.mem_range.mpr hi⟩ := by
@@ -3052,7 +3050,7 @@ private theorem written_prefix_sections (views : Nat → Nat → List U8) (paylo
   intro j hj
   rw [invariant count le_rfl j, ite_eq_left hj]
 
-theorem written_first_eight_sections
+private theorem written_first_eight_sections
     {v₁ v₂ v₃ v₄ v₅ v₆ v₇ v₈ : Nat → List U8}
     {p₀ p₁ p₂ p₃ p₄ p₅ p₆ p₇ : List U8}
     (write₁ : v₁ 0 = List.nil ++ p₀)
@@ -3388,7 +3386,7 @@ theorem writerPairsRead {B : ByteArray} {dir : Directory} {id : Nat} {ws : List 
   obtain ⟨first, second⟩ := values k hk (by omega) (by omega)
   simp [first, second]
 
-theorem writerArenaRows {T A : Type} [Leap.EndStatement.ArenaRecord T]
+private theorem writerArenaRows {T A : Type} [Leap.EndStatement.ArenaRecord T]
     {arena : verified_arena.Arena T} {n : Nat} {project : Option T → Option A}
     (length : arenaLen arena = n) (value : ∀ i, i < n → A)
     (source : ∀ i (hi : i < n), project (arenaCell arena i) = some (value i hi)) :
@@ -3401,7 +3399,7 @@ theorem writerArenaRows {T A : Type} [Leap.EndStatement.ArenaRecord T]
     attach_map_getElem (fun row => value row.val (List.mem_range.mp row.property)) i within]
   simpa only [arenaList, List.getElem_map, List.getElem_range] using source i within
 
-theorem writerLevelRows (input : parse.Input)
+private theorem writerLevelRows (input : parse.Input)
     (present : ∀ i, i < arenaLen input.t.u.levels → ∃ u, arenaCell input.t.u.levels i = some u) :
     (arenaList input.t.u.levels).map (·.map levelView) =
       ((List.range (arenaLen input.t.u.levels)).attach.map
@@ -3444,7 +3442,7 @@ theorem writerDeclRows {B : ByteArray} {dir : Directory} {es : List (U32 × env.
     simpa [declV] using this.symm
   exact ⟨declPairs.toArray, hdecAllDecls, hdeclSize, hdeclK⟩
 
-theorem writerDeclNames {es : List (U32 × env.Decl)} {decls : Array (RowView Nat)}
+private theorem writerDeclNames {es : List (U32 × env.Decl)} {decls : Array (RowView Nat)}
     (size : decls.size = es.length)
     (rowName : ∀ i (hi : i < es.length),
       (decls[i]'(size.symm ▸ hi)).name = es[i].1.val) :
@@ -4331,6 +4329,8 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
   refine ⟨⟨dir, hload, hkeysNodup, hlookN, hlookD, hlookL, hdeclsAsc, hdeclBound, hdeclIdx,
     hhintIds, hfreePairwise, fnPairs, hfnPairsDec, hfnAgree⟩, hmetaAgree, hbootDec.2⟩
 
+/-- Complete assembly of `FreshWriterDecodes` from the 10 decomposed fresh section/table/hints specs
+plus `FreshProof`'s declaration visit (`decls_fresh`, `decls_loop0_writes`, `sorted_sources_agrees`). -/
 theorem fresh_writer_decodes_of_sections
     (hPacked : WritePackedNodesFreshSpec)
     (hExtra : WriteExtraFreshSpec)
@@ -4344,7 +4344,7 @@ theorem fresh_writer_decodes_of_sections
     (hTable : StorageTableSpec)
     (hHints : WriteHintsFreshSpec) :
     FreshWriterDecodes := by
-  intro hkl hsl W wi si abs input bootstrap source w0 w val fp boot reg hs hfp hok hnew hbody hchk hboot
+  intro hkl W wi si abs input bootstrap source w0 w val fp boot reg hs hfp hok hnew hbody hchk hboot
   have hx0 := writer_new hs hnew
   unfold encodeBody at hbody
   obtain ⟨pool0, hp0, more⟩ := bind_eq_ok hbody
@@ -5247,9 +5247,6 @@ private theorem u32_and_low31_val (x : U32) :
 
 private theorem u32_and_hex_wide_eq (x : U32) :
     (x &&& 0x80000000#u32) = (x &&& 2147483648#u32) := rfl
-
-private theorem u32_and_hex_low_eq (x : U32) :
-    (x &&& 0x7fffffff#u32) = (x &&& 2147483647#u32) := rfl
 
 private theorem inlineFree_val (p : scope_backend.PackedNode) :
     (Layered.Terms.inlineFree p).val = p.flags.val / 2 := by
