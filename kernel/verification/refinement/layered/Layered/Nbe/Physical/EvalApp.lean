@@ -3141,7 +3141,6 @@ abbrev Oracle := ∀ i, In i → Core pureSignature (Out i)
 noncomputable abbrev evalAppMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app.member
 
 section
-set_option maxRecDepth 4096
 variable {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply c o) q →
@@ -3801,7 +3800,6 @@ private theorem eval_app_spineP
 
 end
 
-set_option maxRecDepth 4096 in
 theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply c o) q →
@@ -3881,7 +3879,6 @@ private theorem lam_args_exitP {W : World} {fEua}
 private noncomputable abbrev evalLamArgsLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args_loop0.member
 
-set_option maxRecDepth 4096 in
 -- Large loop tuple and packed-node guard.
 /-- `eval_lam_args_loop_step` over the twin's pure member. -/
 theorem eval_lam_args_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
@@ -4107,7 +4104,6 @@ theorem eval_lam_args_loop_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev evalLamArgsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args.member
 
-set_option maxRecDepth 4096 in
 /-- `eval_lam_args_step` over the twin's pure member. -/
 theorem eval_lam_args_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4137,7 +4133,6 @@ theorem eval_lam_args_stepP {W : World} {cl : PureClosures} {own : Option InputI
 private noncomputable abbrev evalAppLoop0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4194,7 +4189,6 @@ theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4256,7 +4250,6 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop3Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4318,7 +4311,6 @@ theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop4Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4373,7 +4365,6 @@ theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop5Loop0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4431,7 +4422,6 @@ theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4493,7 +4483,6 @@ theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4555,7 +4544,6 @@ theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop3Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4610,7 +4598,6 @@ theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4747,7 +4734,6 @@ private theorem neutral_without_succ {W G Δ} {en : nbe.Engine} {f : nbe.V}
   · exact NeutralApplication.of_nonempty (hinv.spine_nonempty_of_ne_zero hspR hs)
 
 section
-set_option maxRecDepth 4096
 variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -5303,7 +5289,6 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
 
 end
 
-set_option maxRecDepth 4096 in
 -- Outer application loop with neutral, lambda, and fallback dispatch arms.
 theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)

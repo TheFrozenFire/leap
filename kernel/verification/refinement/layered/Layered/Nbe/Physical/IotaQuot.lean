@@ -3389,7 +3389,6 @@ private noncomputable abbrev quotMember :=
   argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (full))))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.rest
   argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (full))))))))))))))))))))))))))))))))) => QuotT.mk
 
-set_option maxRecDepth 1024 in
 /-- The twin conversion of the quotient constructor's type and relation in `quot`'s fast path. -/
 private theorem quot_convP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3544,7 +3543,6 @@ private theorem quot_convP {W : World} {cl : PureClosures} {own : Option InputId
           rw [husEq, hmusEq]
           exact .quotPositive hlPos hPre0 hPre1 hConv01Der
 
-set_option maxRecDepth 1024 in
 /-- The twin fast path of `quot`. -/
 private theorem quot_fastP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3770,7 +3768,6 @@ private theorem quot_fastP {W : World} {cl : PureClosures} {own : Option InputId
       Evidence W G'.locals (LocalOrigin.joinList (vs.map G.handles.val))
         (.step (.neutral (.const n us c) args) b)
 
-set_option maxRecDepth 1024 in
 /-- The twin `quot` after the fast path: the fallback family check, then the application of
 the eliminator's function to the quotient's representative. -/
 private theorem quot_after_fastP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
@@ -4094,7 +4091,6 @@ private theorem quot_after_fastP {W : World} {cl : PureClosures} {own : Option I
           ((hCheckEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
           hfAt hApp1 hAppRest hmcCls
 
-set_option maxRecDepth 1024 in
 /-- `quot_step` over the twin's pure member. -/
 theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
