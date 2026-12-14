@@ -849,7 +849,6 @@ theorem NodeLevelsOK.of_nodeSame {P : U32 → Prop} {old node : expr_ast.Node} (
     (h : NodeLevelsOK P node) : NodeLevelsOK P old := by
   cases old <;> cases node <;> simp only [NodeSame] at hs <;> simp only [NodeLevelsOK] at h ⊢
   all_goals first
-    | trivial
     | (subst hs; exact h)
     | (obtain ⟨rfl, hus⟩ := hs; rw [hus]; exact h)
 
