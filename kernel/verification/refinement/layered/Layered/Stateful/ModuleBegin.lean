@@ -2278,6 +2278,37 @@ theorem refresh_context_packed_src {self out : parse.Input} {force : Bool}
   rw [hsp, bind_ok, hit, bind_ok, hen, bind_ok, hloop', bind_ok]
   exact (body_lift_ok h).1
 
+/-- Helper: `storage.Map.Insts.CoreDefaultDefault.default` has `flat = none`. -/
+private theorem map_default_flat_none {K V : Type} {m : storage.Map K V}
+    (hm : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hm
+  obtain ⟨_, _, hm⟩ := bind_eq_ok hm
+  obtain ⟨_, _, hm⟩ := bind_eq_ok hm
+  cases Result.ok_injective hm; rfl
+
+private theorem clear_view_closures_local {mv cl : parse.views.ModuleViews}
+    (hcl : parse.views.ModuleViews.clear_view mv = .ok cl) :
+    cl.current = mv.current ∧ cl.closures = mv.closures ∧ cl.names = mv.names ∧
+      cl.repeated = mv.repeated ∧ cl.«local».flat = none := by
+  unfold parse.views.ModuleViews.clear_view at hcl
+  obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+  split at hcl
+  · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+    obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+    obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
+    obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+    cases Result.ok_injective hcl; exact ⟨rfl, rfl, rfl, rfl, map_default_flat_none hmLoc⟩
+  · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+    split at hcl
+    · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+      obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+      obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
+      obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+      cases Result.ok_injective hcl; exact ⟨rfl, rfl, rfl, rfl, map_default_flat_none hmLoc⟩
+    · obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
+      obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
+      cases Result.ok_injective hcl; exact ⟨rfl, rfl, rfl, rfl, map_default_flat_none hmLoc⟩
+
 private theorem views_rollback_idle_closures_local
     {views out : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {saved : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
@@ -2295,179 +2326,12 @@ private theorem views_rollback_idle_closures_local
   iterate 5 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨_, _⟩, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨cl, hcl, hcall⟩ := bind_eq_ok hcall
-  have hclInfo : cl.current = none ∧ cl.closures = saved.closures ∧ cl.«local».flat = none := by
-    have hdefFlat : ∀ m, storage.Map.Insts.CoreDefaultDefault.default U32 U32 = .ok m → m.flat = none := by
-      intro m hm
-      unfold storage.Map.Insts.CoreDefaultDefault.default at hm
-      obtain ⟨_, _, hm⟩ := bind_eq_ok hm
-      obtain ⟨_, _, hm⟩ := bind_eq_ok hm
-      cases Result.ok_injective hm; rfl
-    unfold parse.views.ModuleViews.clear_view at hcl
-    obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-    split at hcl
-    · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-      obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-      obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
-      obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-      cases Result.ok_injective hcl; exact ⟨idle, rfl, hdefFlat mLoc hmLoc⟩
-    · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-      split at hcl
-      · obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-        obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-        obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
-        obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-        cases Result.ok_injective hcl; exact ⟨idle, rfl, hdefFlat mLoc hmLoc⟩
-      · obtain ⟨mLoc, hmLoc, hcl⟩ := bind_eq_ok hcl
-        obtain ⟨_, _, hcl⟩ := bind_eq_ok hcl
-        cases Result.ok_injective hcl; exact ⟨idle, rfl, hdefFlat mLoc hmLoc⟩
+  have hclInfo := clear_view_closures_local hcl
   have hno : ¬ core.option.Option.is_some cl.current = true := by
-    simp [hclInfo.1, core.option.Option.is_some]
+    simp [hclInfo.1, idle, core.option.Option.is_some]
   rw [ite_eq_right hno] at hcall
   cases Result.ok_injective hcall
-  exact ⟨hclInfo.2.1, hclInfo.2.2⟩
-
-/-- Packed Twin-to-source transfer for `parse.transaction.Input.rollback` on an idle saved mark
-(`m.cp.views.current = none`). -/
-theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSignature}
-    {s s' : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl} {ctr : Nat}
-    {m : SavedMark} {srest : List SavedMark} {mk : Model.Mark} {ms : List Model.Mark}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPacked s rows)
-    (hm : RepMarksM s k ⟨rows, m :: srest⟩ ctr)
-    (hkm : k.marks = mk :: ms)
-    (hidle : m.cp.views.current = none)
-    (hlocFlat0 : s.views.«local».flat = none)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
-    (hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp) used rest (r, s')) :
-    parse.transaction.Input.rollback s m.cp = .ok (r, s') := by
-  change (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp).eval
-    (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp).entry (used ++ rest) = .ok ((r, s'), rest) at hrun
-  rw [Twin.Body.Kernel.parse.transaction.Input.rollback.eq_body] at hrun
-  unfold parse.transaction.Input.rollback
-  obtain ⟨ro, howns, hrun⟩ := body_bind_lift_ok hrun
-  rw [howns, bind_ok]
-  cases ro with
-  | Err e => exact (body_lift_ok hrun).1
-  | Ok u =>
-    cases u
-    obtain ⟨jobs, jobsClear, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨cleared, cachesClear, hrun⟩ := body_bind_lift_ok hrun
-    have clearedShape : cleared = { s with
-        jobs := jobs, stores := cleared.stores, package_verdicts := cleared.package_verdicts } := by
-      unfold parse.transaction.Input.clear_checking_stores at cachesClear
-      obtain ⟨_, _, out⟩ := bind_eq_ok cachesClear
-      obtain ⟨_, _, out⟩ := bind_eq_ok out
-      cases Result.ok_injective out; rfl
-    have termsEq : cleared.t = s.t := by rw [clearedShape]
-    obtain ⟨frozen, _, freeze, hrun⟩ := body_bind_ok hrun
-    have frozenRun := freeze
-    rw [termsEq] at frozenRun
-    have frozenSource : term.Terms.freeze s.t = .ok frozen := terms_freeze_packed_src hp hq frozenRun
-    have frozenPhysical := (terms_freeze_phys_frame hp.terms.phys hp.termNames frozenSource).1
-    have frozenMapFlat : frozen.u.map.base.flat = s.t.u.map.base.flat :=
-      Layered.Session.terms_freeze_map_flat arcGetMutLaw frozenSource
-    have frozenLevelsOK : ∀ fm, frozen.u.map.base.flat = some fm →
-        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-      fun fm hfm => (hp.levelMapFlat.flatOK fm (frozenMapFlat ▸ hfm)).1
-    have legal := cursor_after hq freeze
-    obtain ⟨rewound, _, rewind, hrun⟩ := body_bind_ok hrun
-    have rewindSource := Leap.Host.Transfer.term.Terms.rewind_src
-      frozenPhysical.store.terms.store
-      frozenPhysical.store.hints.hintBasesUnpacked
-      frozenLevelsOK legal rewind
-    have legal := cursor_after legal rewind
-    obtain ⟨scratch, forgotten, hrun⟩ := body_bind_lift_ok hrun
-    have scratchShape :
-        scratch = { cleared with t := rewound, fingerprints := scratch.fingerprints } := by
-      unfold declaration.identical.Input.forget_fingerprints at forgotten
-      obtain ⟨_, _, out⟩ := bind_eq_ok forgotten
-      cases Result.ok_injective out; rfl
-    have scratchEnv : scratch.env = s.env := by rw [scratchShape, clearedShape]
-    obtain ⟨ev, _, rollEnv, hrun⟩ := body_bind_ok hrun
-    have rollEnvSource : env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names = .ok ev :=
-      environment_rollback_packed_src legal rollEnv
-    have legal := cursor_after legal rollEnv
-    obtain ⟨names, nameIndex, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨levels, levelIndex, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨exprs, nodeIndex, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨⟨undo, undoTail⟩, undoRun, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨depStack, rollDeps, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨deps, trimDeps, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨paramsOk, exprParams, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨streamParamsOk, streamParams, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨streamDepsOk, streamDeps, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨masks, levelMasks, hrun⟩ := body_bind_lift_ok hrun
-    obtain ⟨views, _, rollViews, hrun⟩ := body_bind_ok hrun
-    have viewsSource := rollback_idle_views_src hidle rollViews
-    have legal := cursor_after legal rollViews
-    have hscratchViews : scratch.views = s.views := by rw [scratchShape, clearedShape]
-    have hcloExt : BaseExtends m.inpC.views.closures scratch.views.closures := by
-      rw [hscratchViews]
-      have hpw := hm.viewChain
-      rw [List.pairwise_append] at hpw
-      have hmem : m.inpC.views ∈ (m :: srest).reverse.map (·.inpC.views) :=
-        List.mem_map.mpr ⟨m, List.mem_reverse.mpr List.mem_cons_self, rfl⟩
-      exact (hpw.2.2 _ hmem s.views (by simp)).closures
-    have hcloLen : m.cp.views.closures = m.inpC.views.closures.len :=
-      (hm.mark 0 m rfl).viewsMark.1
-    obtain ⟨hcloEq, hlocFlat⟩ :=
-      views_rollback_idle_closures_local hidle (hscratchViews ▸ hlocFlat0) hcloExt hcloLen viewsSource
-    have hcloOK : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record views.closures := by
-      rw [hcloEq]
-      exact (hm.markViews 0 m mk rfl (by rw [hkm]; rfl)).2.viewsBases.2
-    have hmk0 := hm.mark 0 m rfl
-    have hjEnv0 : EnvJournaled { scratch.env with checking_cache := none }
-        ((srest.reverse.map (·.e0)) ++ [m.e0]) := by
-      have hj1 : EnvJournaled s.env ((srest.reverse.map (·.e0)) ++ [m.e0]) := by
-        simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
-      rw [scratchEnv]
-      exact ⟨hj1.1, hj1.2.1, hj1.2.2.1, hj1.2.2.2.1, hj1.2.2.2.2.1, hj1.2.2.2.2.2.1,
-        by
-          have hpw := hj1.2.2.2.2.2.2
-          rw [List.pairwise_append] at hpw ⊢
-          exact ⟨hpw.1, List.pairwise_singleton _ _, fun a ha b hb => by
-            simp only [List.mem_singleton] at hb; subst hb
-            exact hpw.2.2 a ha s.env (by simp)⟩⟩
-    have hst0 := hmk0.packed.keys.keys.tables
-    have hnmLen0 : m.cp.names.val = (arenaVals m.e0.names).length := by
-      rw [hmk0.names, ← hmk0.agrees.2.2.2.2.2.2.1, arenaVals_length hst0.1]
-    have hnkLen0 : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
-      rw [hmk0.names, hst0.2.2.1, ← hmk0.agrees.2.2.2.2.2.2.2, arenaVals_length hst0.2.1]
-    obtain ⟨_, hag0, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
-      (by rw [scratchEnv]; exact hp.keys.keys.tables.1)
-      (by rw [scratchEnv]; exact hp.keys.keys.tables.2.1)
-      hnmLen0 hnkLen0 rollEnvSource
-    have hdeclsFlat : ev.decls.flat = s.env.decls.flat :=
-      hag0.2.1.trans (hm.journaled.2.1 m.e0 (by simp [List.reverse_cons]))
-    have hnmFlat : ev.name_map.flat = s.env.name_map.flat :=
-      hag0.2.2.2.1.trans (hm.journaled.2.2.2.1 m.e0 (by simp [List.reverse_cons]))
-    have hfmN : ∀ mp, env.Environment.impl.name_map ev = .ok mp → ∀ fm, mp.flat = some fm →
-        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro mp hmp fm hfm
-      unfold env.Environment.impl.name_map at hmp
-      cases Result.ok_injective hmp
-      exact (hp.nameMapFlat.flatOK fm (hnmFlat.symm.trans hfm)).1
-    have hfmD : ∀ mp, env.Environment.impl.decls ev = .ok mp → ∀ fm, mp.flat = some fm →
-        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro mp hmp fm hfm
-      unfold env.Environment.impl.decls at hmp
-      cases Result.ok_injective hmp
-      exact (hp.declsFlat.flatOK fm (hdeclsFlat.symm.trans hfm)).1
-    have hfmL : ∀ fm, views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-      intro fm hfm; rw [hlocFlat] at hfm; cases hfm
-    obtain ⟨refreshed, _, refresh, hrun⟩ := body_bind_ok hrun
-    have refreshedSource := refresh_context_packed_src hfmN hfmL hfmD hcloOK legal refresh
-    have rollEnvSourcePlain : env.Environment.rollback_transaction scratch.env m.cp.names = .ok ev := by
-      have hcc : env.Environment.rollback_transaction scratch.env m.cp.names =
-          env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names := by
-        unfold env.Environment.rollback_transaction; rfl
-      rw [hcc]; exact rollEnvSource
-    have freezeCleared : term.Terms.freeze cleared.t = .ok frozen := by rw [termsEq]; exact frozenSource
-    simp only [Aeneas.Std.uncurry_apply_pair, jobsClear, cachesClear, freezeCleared, rewindSource,
-      forgotten, rollEnvSourcePlain, nameIndex, levelIndex, nodeIndex, undoRun, rollDeps, trimDeps,
-      exprParams, streamParams, streamDeps, levelMasks, viewsSource, refreshedSource, bind_ok]
-    exact (body_lift_ok hrun).1
+  exact ⟨hclInfo.2.1, hclInfo.2.2.2.2⟩
 
 private theorem terms_freeze_packed_src_raw {o : Option InputId} {q rest : Cursor pureSignature}
     {t out : term.Terms}
@@ -3153,7 +3017,6 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
     {s : parse.Input}
     (hm : RepMarksM s k ⟨rows, sm :: srest⟩ ctr)
     (hvEq : views = s.views) (hmEq : mark = sm.cp.views)
-    (hidle : sm.cp.views.current = none)
     (hcall : parse.views.ModuleViews.rollback views t ev mark = .ok out) :
     ViewMapJournaled (·.modules) out srest ∧
     ViewMapJournaled (·.ordinals_by_name) out srest ∧
@@ -3169,7 +3032,10 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
     out.repeated = sm.inpC.views.repeated ∧
     out.installed_blocks = sm.inpC.views.installed_blocks ∧
     out.native_modules = s.views.native_modules ∧
-    out.native_indices = s.views.native_indices := by
+    out.native_indices = s.views.native_indices ∧
+    (sm.inpC.views.current.isSome →
+      out.direct_imports = sm.inpC.views.direct_imports ∧
+      out.partial_definitions = sm.inpC.views.partial_definitions) := by
   subst hvEq hmEq
   unfold parse.views.ModuleViews.rollback at hcall
   obtain ⟨mMod, hmMod, hcall⟩ := bind_eq_ok hcall
@@ -3184,20 +3050,47 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
   obtain ⟨bPar, hbPar, hcall⟩ := bind_eq_ok hcall
   obtain ⟨bRep, hbRep, hcall⟩ := bind_eq_ok hcall
   obtain ⟨vBlk, hvBlk, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨_, _⟩, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨vDir, vPart⟩, hlists, hcall⟩ := bind_eq_ok hcall
   obtain ⟨cl, hcl, hcall⟩ := bind_eq_ok hcall
-  have hclFields : cl.modules = mMod ∧ cl.ordinals_by_name = mOrd ∧ cl.artifacts = mArt ∧
+  have hclFields0 : cl.modules = mMod ∧ cl.ordinals_by_name = mOrd ∧ cl.artifacts = mArt ∧
       cl.owners = mOwn ∧ cl.copies = mCop ∧ cl.copy_of = mCof ∧
       cl.closures = bClo ∧ cl.identities = bId ∧ cl.names = bNm ∧ cl.parents = bPar ∧
-      cl.repeated = bRep ∧ cl.installed_blocks = vBlk ∧ cl.current = none ∧
-      cl.native_modules = s.views.native_modules ∧ cl.native_indices = s.views.native_indices := by
+      cl.repeated = bRep ∧ cl.installed_blocks = vBlk ∧
+      cl.native_modules = s.views.native_modules ∧ cl.native_indices = s.views.native_indices ∧
+      cl.direct_imports = vDir ∧ cl.partial_definitions = vPart := by
     unfold parse.views.ModuleViews.clear_view at hcl
     unwind hcl
-    all_goals cases Result.ok_injective hcl; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hidle, rfl, rfl⟩
-  have hno : ¬ core.option.Option.is_some cl.current = true := by
-    simp [hclFields.2.2.2.2.2.2.2.2.2.2.2.2.1, core.option.Option.is_some]
-  rw [ite_eq_right hno] at hcall
-  cases Result.ok_injective hcall
+    all_goals cases Result.ok_injective hcl; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hclFields : out.modules = mMod ∧ out.ordinals_by_name = mOrd ∧ out.artifacts = mArt ∧
+      out.owners = mOwn ∧ out.copies = mCop ∧ out.copy_of = mCof ∧
+      out.closures = bClo ∧ out.identities = bId ∧ out.names = bNm ∧ out.parents = bPar ∧
+      out.repeated = bRep ∧ out.installed_blocks = vBlk ∧
+      (out.direct_imports = vDir ∧ out.partial_definitions = vPart) ∧
+      out.native_modules = s.views.native_modules ∧ out.native_indices = s.views.native_indices := by
+    by_cases hcur : core.option.Option.is_some cl.current = true
+    · rw [ite_eq_left hcur] at hcall
+      obtain ⟨⟨rSel, outSel⟩, hsel, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, hexp, hout⟩ := bind_eq_ok hcall
+      have houtEq : outSel = out := Result.ok_injective hout
+      subst houtEq
+      have hrOk : rSel = .Ok () := by
+        cases rSel with
+        | Ok u => cases u; rfl
+        | Err e => simp [core.result.Result.expect] at hexp
+      have hshape := (EnterViewProof.select_all_full hsel).2 hrOk |>.1
+      rw [hshape]
+      exact ⟨hclFields0.1, hclFields0.2.1, hclFields0.2.2.1, hclFields0.2.2.2.1, hclFields0.2.2.2.2.1,
+        hclFields0.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.1,
+        hclFields0.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.1,
+        ⟨hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩,
+        hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
+    · rw [ite_eq_right hcur] at hcall
+      cases Result.ok_injective hcall
+      exact ⟨hclFields0.1, hclFields0.2.1, hclFields0.2.2.1, hclFields0.2.2.2.1, hclFields0.2.2.2.2.1,
+        hclFields0.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.1,
+        hclFields0.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.1,
+        ⟨hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩,
+        hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.1, hclFields0.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
   have hlawU32 : LawfulKey core.cmp.EqU32 core.clone.CloneU32 := lawfulKey_u32
   have hlawStr : LawfulKey (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       (core.clone.CloneArc Str) := lawfulKey_arcStr
@@ -3266,7 +3159,16 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
     hclFields.2.2.2.2.2.2.2.2.2.2.1.trans hrepEq,
     hclFields.2.2.2.2.2.2.2.2.2.2.2.1.trans hblkEq,
     hclFields.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    hclFields.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    hclFields.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
+    fun hact => by
+      have hnotNone : ¬ core.option.Option.is_none sm.cp.views.current = true := by
+        rw [hvm.2.2.2.1]
+        cases hc : sm.inpC.views.current <;> simp [hc, core.option.Option.is_none] at hact ⊢
+      rw [ite_eq_right hnotNone] at hlists
+      obtain ⟨hdirEq, hpartEq⟩ := Prod.mk.inj (Result.ok_injective hlists)
+      rw [hclFields.2.2.2.2.2.2.2.2.2.2.2.2.1.1, hclFields.2.2.2.2.2.2.2.2.2.2.2.2.1.2,
+        ← hdirEq, ← hpartEq]
+      exact hvp.active hact⟩
 
 /-- Exact rollback simulation for a `.session` mark on packed `RepM`/`RepMFailed`, restoring
 exact `srest` at any `ctrNew` bounding `srest`'s owners, plus `ArenasExtend sm.inpC out`,
@@ -3277,7 +3179,6 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
     {mk : Model.Mark} {ms : List Model.Mark}
     (hrep : if k.failed then RepMFailed s k ⟨rows, sm :: srest⟩ ctr else RepM s k ⟨rows, sm :: srest⟩ ctr)
     (hinv : Model.KM.Inv k) (hkm : k.marks = mk :: ms) (hkind : mk.kind = .session)
-    (hidle : sm.cp.views.current = none)
     (hctrNew : ∀ m ∈ srest, m.cp.owner.val ≤ ctrNew)
     (hcall : parse.transaction.Input.rollback s sm.cp = .ok (.Ok (), out)) :
     ∃ rows',
@@ -3311,7 +3212,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
   obtain ⟨hEnvJ, _, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen hnkLen henv
   obtain ⟨hModJ, hOrdJ, hArtJ, hCopJ, hCofJ, hOwnJ, hCloEq, hIdEq, hNmEq, hParEq, hRepEq, hBlkEq,
-    hNatMod, hNatIdx⟩ := rollback_views_maps_journaled hm rfl rfl hidle hviewsRb
+    hNatMod, hNatIdx, hDirPart⟩ := rollback_views_maps_journaled hm rfl rfl hviewsRb
   have hlenMs : srest.length = ms.length := by
     have hlen := hm.model.lenEq
     simp only [hkm, List.length_cons] at hlen; omega
@@ -3416,12 +3317,19 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
           have hmk0Act : mk0.view.isSome = true := by rw [← hmv0, hcur0]; exact hact
           have htopAct := (hinv.marksView (j + 1) mk0 hmk0At hmk0Act).2 mk (by rw [hkm]; simp)
           have hmvTop := (hm.markViews 0 sm mk rfl (by rw [hkm]; rfl)).1
-          rw [hidle] at hmvTop
-          have hmkNone : mk.view = none := by cases hv : mk.view <;> simp [hv] at hmvTop ⊢
-          rw [hmkNone] at htopAct
-          cases hv0 : mk0.view with
-          | none => rw [hv0] at hmk0Act; cases hmk0Act
-          | some v0 => rw [hv0] at htopAct; cases htopAct.2
+          have hcurTop := (hm.mark 0 sm rfl).viewsMark.2.2.2.1
+          have hmkTopAct : mk.view.isSome = true := by
+            cases hv0 : mk0.view with
+            | none => rw [hv0] at hmk0Act; cases hmk0Act
+            | some v0 =>
+              rw [hv0] at htopAct
+              cases hv1 : mk.view with
+              | none => rw [hv1] at htopAct; cases htopAct.2
+              | some v1 => rfl
+          have hsmAct : sm.inpC.views.current.isSome = true := by
+            rw [← hcurTop, hmvTop]; exact hmkTopAct
+          have hdp := hDirPart hsmAct
+          exact ⟨hdp.1.trans (h0.active hact).1, hdp.2.trans (h0.active hact).2⟩
       chain := by
         have hpw := hm.chain
         simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil, List.append_assoc,
@@ -4935,6 +4843,302 @@ private theorem select_all_ghost_src
       · rw [ite_eq_right hne] at htail ⊢
         obtain ⟨hr, hout⟩ := Prod.mk.inj (Result.ok_injective htail)
         rw [← hr, ← hout]
+
+private theorem rollback_views_packed_src {own : Option InputId} {q rest : Cursor pureSignature}
+    {views out saved : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
+    {mark : parse.views.ViewsMark}
+    (hp : ViewPrefixes saved views)
+    (hmClo : mark.closures = saved.closures.len)
+    (hmRep : mark.repeated = saved.repeated.len)
+    (hwP : ArenaWF t.scope.packed) (hwE : ArenaWF t.scope.extra)
+    (hwLA : ArenaWF t.scope.level_args) (hwN : ArenaWF t.scope.nats) (hwS : ArenaWF t.scope.strs)
+    (hfmD : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : ArenaWF ev.names)
+    (hn : FlatBaseOK GetKind.ArcStr.kind.record saved.names)
+    (hc : FlatBaseOK GetKind.VecU64.kind.record saved.closures)
+    (hrepFlat : FlatBaseOK GetKind.U32.kind.record saved.repeated)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (run : let b := Twin.Body.Kernel.parse.views.ModuleViews.rollback views t ev mark
+      b.eval b.entry q = .ok (out, rest)) :
+    parse.views.ModuleViews.rollback views t ev mark = .ok out ∧
+    out.closures = saved.closures ∧ out.«local».flat = none := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.rollback.eq_body] at run
+  unfold parse.views.ModuleViews.rollback
+  obtain ⟨m, hm, run⟩ := body_bind_lift_ok run; rw [hm, bind_ok]
+  obtain ⟨m1, hm1, run⟩ := body_bind_lift_ok run; rw [hm1, bind_ok]
+  obtain ⟨m2, hm2, run⟩ := body_bind_lift_ok run; rw [hm2, bind_ok]
+  obtain ⟨om, hom, run⟩ := body_bind_lift_ok run; rw [hom, bind_ok]
+  obtain ⟨m3, hm3, run⟩ := body_bind_lift_ok run; rw [hm3, bind_ok]
+  obtain ⟨m4, hm4, run⟩ := body_bind_lift_ok run; rw [hm4, bind_ok]
+  obtain ⟨b, hb, run⟩ := body_bind_lift_ok run; rw [hb, bind_ok]
+  obtain ⟨b1, hb1, run⟩ := body_bind_lift_ok run; rw [hb1, bind_ok]
+  obtain ⟨b2, hb2, run⟩ := body_bind_lift_ok run; rw [hb2, bind_ok]
+  obtain ⟨b3, hb3, run⟩ := body_bind_lift_ok run; rw [hb3, bind_ok]
+  obtain ⟨b4, hb4, run⟩ := body_bind_lift_ok run; rw [hb4, bind_ok]
+  obtain ⟨v, hv, run⟩ := body_bind_lift_ok run; rw [hv, bind_ok]
+  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
+  rw [clear, bind_ok]
+  have hbEq : b = saved.closures := base_truncate_restore hp.closures (hmClo ▸ hb)
+  have hb2Eq : b2 = saved.names := base_truncate_restore hp.names ((hmClo.trans hp.lengths.1.symm) ▸ hb2)
+  have hb4Eq : b4 = saved.repeated := base_truncate_restore hp.repeated (hmRep ▸ hb4)
+  have hclInfo := clear_view_closures_local clear
+  have hclClo : cleared.closures = saved.closures := hclInfo.2.1.trans hbEq
+  have hclNam : cleared.names = saved.names := hclInfo.2.2.1.trans hb2Eq
+  have hclRep : cleared.repeated = saved.repeated := hclInfo.2.2.2.1.trans hb4Eq
+  have hclLoc : cleared.«local».flat = none := hclInfo.2.2.2.2
+  by_cases hcur : core.option.Option.is_some cleared.current = true
+  · rw [ite_eq_left hcur]
+    have run' := (body_dite_pos hcur).symm.trans run
+    obtain ⟨⟨rSel, outSel⟩, _, hselRun, run'⟩ := body_bind_ok run'
+    have hselSpec := select_all_ghost_src (ordG := cleared.ordinals_by_name)
+      hwP hwE hwLA hwN hwS hfmD hnames (hclNam ▸ hn) (hclClo ▸ hc) (hclRep ▸ hrepFlat) hq hselRun
+    have hselSrc : parse.views.ModuleViews.select_all cleared t ev = .ok (rSel, outSel) := by
+      have hclEq : { cleared with ordinals_by_name := cleared.ordinals_by_name } = cleared := by
+        cases cleared; rfl
+      have houtEq1 : { outSel with ordinals_by_name := cleared.ordinals_by_name } = outSel := by
+        cases outSel; dsimp only at hselSpec ⊢; rw [hselSpec.1]
+      have h := hselSpec.2.2
+      rw [hclEq, houtEq1] at h
+      exact h
+    obtain ⟨_, hexp, hout⟩ := bind_eq_ok (body_lift_ok run').1
+    have houtEq : outSel = out := Result.ok_injective hout
+    subst houtEq
+    have hrOk : rSel = .Ok () := by
+      cases rSel with
+      | Ok u => cases u; rfl
+      | Err e => simp [core.result.Result.expect] at hexp
+    obtain ⟨houtShape, houtLoc⟩ := (EnterViewProof.select_all_full hselSrc).2 hrOk
+    refine ⟨?_, by rw [houtShape]; exact hclClo, houtLoc.1⟩
+    simp only [hselSrc, bind_ok, Aeneas.Std.uncurry_apply_pair, hexp]
+  · rw [ite_eq_right hcur]
+    have hout : cleared = out := Result.ok_injective (body_lift_ok ((body_dite_neg hcur).symm.trans run)).1
+    subst hout
+    exact ⟨rfl, hclClo, hclLoc⟩
+
+/-- Packed Twin-to-source transfer for `parse.transaction.Input.rollback` on any saved mark
+(both idle and active views). -/
+theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl} {ctr : Nat}
+    {m : SavedMark} {srest : List SavedMark} {mk : Model.Mark} {ms : List Model.Mark}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepPacked s rows)
+    (hm : RepMarksM s k ⟨rows, m :: srest⟩ ctr)
+    (hkm : k.marks = mk :: ms)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
+    (hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp) used rest (r, s')) :
+    parse.transaction.Input.rollback s m.cp = .ok (r, s') := by
+  change (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp).eval
+    (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp).entry (used ++ rest) = .ok ((r, s'), rest) at hrun
+  rw [Twin.Body.Kernel.parse.transaction.Input.rollback.eq_body] at hrun
+  unfold parse.transaction.Input.rollback
+  obtain ⟨ro, howns, hrun⟩ := body_bind_lift_ok hrun
+  rw [howns, bind_ok]
+  cases ro with
+  | Err e => exact (body_lift_ok hrun).1
+  | Ok u =>
+    cases u
+    obtain ⟨jobs, jobsClear, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨cleared, cachesClear, hrun⟩ := body_bind_lift_ok hrun
+    have clearedShape : cleared = { s with
+        jobs := jobs, stores := cleared.stores, package_verdicts := cleared.package_verdicts } := by
+      unfold parse.transaction.Input.clear_checking_stores at cachesClear
+      obtain ⟨_, _, out⟩ := bind_eq_ok cachesClear
+      obtain ⟨_, _, out⟩ := bind_eq_ok out
+      cases Result.ok_injective out; rfl
+    have termsEq : cleared.t = s.t := by rw [clearedShape]
+    obtain ⟨frozen, _, freeze, hrun⟩ := body_bind_ok hrun
+    have frozenRun := freeze
+    rw [termsEq] at frozenRun
+    have frozenSource : term.Terms.freeze s.t = .ok frozen := terms_freeze_packed_src hp hq frozenRun
+    obtain ⟨frozenPhysical, _, hfrozenPre⟩ := terms_freeze_phys_frame hp.terms.phys hp.termNames frozenSource
+    have frozenMapFlat : frozen.u.map.base.flat = s.t.u.map.base.flat :=
+      Layered.Session.terms_freeze_map_flat arcGetMutLaw frozenSource
+    have frozenLevelsOK : ∀ fm, frozen.u.map.base.flat = some fm →
+        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+      fun fm hfm => (hp.levelMapFlat.flatOK fm (frozenMapFlat ▸ hfm)).1
+    have legal := cursor_after hq freeze
+    obtain ⟨rewound, _, rewind, hrun⟩ := body_bind_ok hrun
+    have rewindSource := Leap.Host.Transfer.term.Terms.rewind_src
+      frozenPhysical.store.terms.store
+      frozenPhysical.store.hints.hintBasesUnpacked
+      frozenLevelsOK legal rewind
+    have legal := cursor_after legal rewind
+    have hmk0 := hm.mark 0 m rfl
+    have hpreMF : TermsPrefix m.inpC.t frozen := by
+      have hpw := hm.chain
+      rw [List.pairwise_append] at hpw
+      have hmem : m.inpC.t ∈ (m :: srest).reverse.map (·.inpC.t) :=
+        List.mem_map.mpr ⟨m, List.mem_reverse.mpr List.mem_cons_self, rfl⟩
+      exact (hpw.2.2 _ hmem s.t (by simp)).trans
+        (TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl s.t) hfrozenPre.1 hfrozenPre.2.1)
+    have hbaseFrozen : frozen.scope.base_len = s.t.scope.base_len := by
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, len, _⟩ := terms_freeze_backing frozenSource
+      exact len
+    have hbl : frozen.scope.base_len.val ≤ termLen m.inpC.t.scope := by
+      rw [hbaseFrozen]
+      exact (hm.savedBaseLen m List.mem_cons_self).symm ▸ hmk0.packed.terms.phys.store.terms.freeBounds.baseLen
+    have hrewoundPhys : TermsPhysOK rewound :=
+      (terms_rewind_store_frame hmk0.packed.terms.phys frozenPhysical hpreMF hbl hmk0.terms rewindSource).1
+    obtain ⟨scratch, forgotten, hrun⟩ := body_bind_lift_ok hrun
+    have scratchShape :
+        scratch = { cleared with t := rewound, fingerprints := scratch.fingerprints } := by
+      unfold declaration.identical.Input.forget_fingerprints at forgotten
+      obtain ⟨_, _, out⟩ := bind_eq_ok forgotten
+      cases Result.ok_injective out; rfl
+    have scratchEnv : scratch.env = s.env := by rw [scratchShape, clearedShape]
+    obtain ⟨ev, _, rollEnv, hrun⟩ := body_bind_ok hrun
+    have rollEnvSource : env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names = .ok ev :=
+      environment_rollback_packed_src legal rollEnv
+    have legal := cursor_after legal rollEnv
+    have hjEnv0 : EnvJournaled { scratch.env with checking_cache := none }
+        ((srest.reverse.map (·.e0)) ++ [m.e0]) := by
+      have hj1 : EnvJournaled s.env ((srest.reverse.map (·.e0)) ++ [m.e0]) := by
+        simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+      rw [scratchEnv]
+      exact ⟨hj1.1, hj1.2.1, hj1.2.2.1, hj1.2.2.2.1, hj1.2.2.2.2.1, hj1.2.2.2.2.2.1,
+        by
+          have hpw := hj1.2.2.2.2.2.2
+          rw [List.pairwise_append] at hpw ⊢
+          exact ⟨hpw.1, List.pairwise_singleton _ _, fun a ha b hb => by
+            simp only [List.mem_singleton] at hb; subst hb
+            exact hpw.2.2 a ha s.env (by simp)⟩⟩
+    have hst0 := hmk0.packed.keys.keys.tables
+    have hnmLen0 : m.cp.names.val = (arenaVals m.e0.names).length := by
+      rw [hmk0.names, ← hmk0.agrees.2.2.2.2.2.2.1, arenaVals_length hst0.1]
+    have hnkLen0 : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+      rw [hmk0.names, hst0.2.2.1, ← hmk0.agrees.2.2.2.2.2.2.2, arenaVals_length hst0.2.1]
+    obtain ⟨_, hag0, hwfNamesEv, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
+      (by rw [scratchEnv]; exact hp.keys.keys.tables.1)
+      (by rw [scratchEnv]; exact hp.keys.keys.tables.2.1)
+      hnmLen0 hnkLen0 rollEnvSource
+    have hdeclsFlat : ev.decls.flat = s.env.decls.flat :=
+      hag0.2.1.trans (hm.journaled.2.1 m.e0 (by simp [List.reverse_cons]))
+    have hnmFlat : ev.name_map.flat = s.env.name_map.flat :=
+      hag0.2.2.2.1.trans (hm.journaled.2.2.2.1 m.e0 (by simp [List.reverse_cons]))
+    have hfmN : ∀ mp, env.Environment.impl.name_map ev = .ok mp → ∀ fm, mp.flat = some fm →
+        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      intro mp hmp fm hfm
+      unfold env.Environment.impl.name_map at hmp
+      cases Result.ok_injective hmp
+      exact (hp.nameMapFlat.flatOK fm (hnmFlat.symm.trans hfm)).1
+    have hfmD : ∀ mp, env.Environment.impl.decls ev = .ok mp → ∀ fm, mp.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      intro mp hmp fm hfm
+      unfold env.Environment.impl.decls at hmp
+      cases Result.ok_injective hmp
+      exact (hp.declsFlat.flatOK fm (hdeclsFlat.symm.trans hfm)).1
+    obtain ⟨names, nameIndex, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨levels, levelIndex, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨exprs, nodeIndex, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨⟨undo, undoTail⟩, undoRun, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨depStack, rollDeps, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨deps, trimDeps, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨paramsOk, exprParams, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨streamParamsOk, streamParams, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨streamDepsOk, streamDeps, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨masks, levelMasks, hrun⟩ := body_bind_lift_ok hrun
+    obtain ⟨views, _, rollViews, hrun⟩ := body_bind_ok hrun
+    have hscratchViews : scratch.views = s.views := by rw [scratchShape, clearedShape]
+    have hscratchT : scratch.t = rewound := by rw [scratchShape]
+    have hvp : ViewPrefixes m.inpC.views scratch.views := by
+      rw [hscratchViews]
+      have hpw := hm.viewChain
+      rw [List.pairwise_append] at hpw
+      have hmem : m.inpC.views ∈ (m :: srest).reverse.map (·.inpC.views) :=
+        List.mem_map.mpr ⟨m, List.mem_reverse.mpr List.mem_cons_self, rfl⟩
+      exact hpw.2.2 _ hmem s.views (by simp)
+    have hmv0 := (hm.markViews 0 m mk rfl (by rw [hkm]; rfl)).2
+    have hts := hrewoundPhys.store.terms.store
+    obtain ⟨viewsSource, hcloEq, hlocFlat⟩ :=
+      rollback_views_packed_src hvp hmk0.viewsMark.1 hmk0.viewsMark.2.2.1
+        (hscratchT ▸ hts.packed) (hscratchT ▸ hts.extra) (hscratchT ▸ hts.level_args)
+        (hscratchT ▸ hts.nats) (hscratchT ▸ hts.strs)
+        (fun fm hfm => hfmD _ rfl fm hfm) hwfNamesEv
+        hmv0.viewsBases.1 hmv0.viewsBases.2 hmv0.repeatedFlatOK legal rollViews
+    have legal := cursor_after legal rollViews
+    have hcloOK : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record views.closures := by
+      rw [hcloEq]; exact hmv0.viewsBases.2
+    have hfmL : ∀ fm, views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      intro fm hfm; rw [hlocFlat] at hfm; cases hfm
+    obtain ⟨refreshed, _, refresh, hrun⟩ := body_bind_ok hrun
+    have refreshedSource := refresh_context_packed_src hfmN hfmL hfmD hcloOK legal refresh
+    have rollEnvSourcePlain : env.Environment.rollback_transaction scratch.env m.cp.names = .ok ev := by
+      have hcc : env.Environment.rollback_transaction scratch.env m.cp.names =
+          env.Environment.rollback_transaction { scratch.env with checking_cache := none } m.cp.names := by
+        unfold env.Environment.rollback_transaction; rfl
+      rw [hcc]; exact rollEnvSource
+    have freezeCleared : term.Terms.freeze cleared.t = .ok frozen := by rw [termsEq]; exact frozenSource
+    simp only [Aeneas.Std.uncurry_apply_pair, jobsClear, cachesClear, freezeCleared, rewindSource,
+      forgotten, rollEnvSourcePlain, nameIndex, levelIndex, nodeIndex, undoRun, rollDeps, trimDeps,
+      exprParams, streamParams, streamDeps, levelMasks, viewsSource, refreshedSource, bind_ok]
+    exact (body_lift_ok hrun).1
+
+/-- Packed Twin-to-source transfer for `parse.transaction.Input.rollback` on an arbitrary checkpoint
+token `cp`: on `Err` from `owns_transaction` it returns directly; on `Ok` it discharges the top
+saved mark via `hkind` and `rollback_body_packed_src`. -/
+theorem rollback_session_twin_src {o : Option InputId} {used rest : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {cp : parse.transaction.Checkpoint}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hkind : s.transaction = some cp.owner →
+      ∃ m ms sm srest, k.marks = m :: ms ∧ g.marks = sm :: srest ∧
+        m.kind = .session ∧ sm.cp = cp)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
+    (hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used rest (r, s')) :
+    parse.transaction.Input.rollback s cp = .ok (r, s') := by
+  have hrun0 := hrun
+  change (Twin.Body.Kernel.parse.transaction.Input.rollback s cp).eval
+    (Twin.Body.Kernel.parse.transaction.Input.rollback s cp).entry (used ++ rest) = .ok ((r, s'), rest) at hrun
+  rw [Twin.Body.Kernel.parse.transaction.Input.rollback.eq_body] at hrun
+  obtain ⟨ro, howns, hrun⟩ := body_bind_lift_ok hrun
+  cases ro with
+  | Err e =>
+    unfold parse.transaction.Input.rollback
+    rw [howns, bind_ok]
+    exact (body_lift_ok hrun).1
+  | Ok u =>
+    cases u
+    have htx : s.transaction = some cp.owner := by
+      unfold parse.transaction.Input.owns_checkpoint at howns
+      obtain ⟨b, hb, howns⟩ := bind_eq_ok howns
+      have hbt : b = true := by
+        split at howns
+        · assumption
+        · obtain ⟨_, _, howns⟩ := bind_eq_ok howns
+          cases Result.ok_injective howns
+      subst hbt
+      cases ht : s.transaction with
+      | none =>
+        rw [ht] at hb
+        simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+        cases Result.ok_injective hb
+      | some own =>
+        rw [ht] at hb
+        simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq, liftFun2,
+          core.cmp.impls.PartialEqU64.eq] at hb
+        have heq : own = cp.owner := by
+          have := Result.ok_injective hb
+          simpa using this
+        rw [heq]
+    obtain ⟨m, ms, sm, srest, hkm, hgm, _, hsmCp⟩ := hkind htx
+    have hp : RepPacked s g.rows := by
+      cases hf : k.failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at hrep
+      · exact hrep.packed
+      · exact hrep.packed
+    have hm : RepMarksM s k ⟨g.rows, sm :: srest⟩ ctr := by
+      have hm0 : RepMarksM s k g ctr := by
+        cases hf : k.failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at hrep
+        · exact hrep.marks
+        · exact hrep.marks
+      cases g; dsimp only at hgm; subst hgm; exact hm0
+    rw [← hsmCp] at hrun0 ⊢
+    exact rollback_body_packed_src hp hm hkm hq hrun0
 private theorem replace_view_declaration_packed_src {ev ev' : env.Environment}
     {d : alloc.sync.Arc env.Decl} {own : Option InputId} {q rest : Cursor pureSignature}
     (hfmD : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
@@ -7891,7 +8095,7 @@ private theorem rollback_module_artifact_body_packed_src
     have hmarks1 : RepMarksM s k ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; dsimp only at hgm; subst hgm; exact hrep.marks
     have hrb1' : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s smIn.cp) u1 mid1 (r1, s1) := by
       unfold BodyRun; rw [← hu1]; exact hrb1
-    exact rollback_body_packed_src hrep.packed hmarks1 hkm hIdleIn hrep.views.localFlatNone (hu1 ▸ hq) hrb1'
+    exact rollback_body_packed_src hrep.packed hmarks1 hkm (hu1 ▸ hq) hrb1'
   have hq1 := cursor_after hq hrb1
   have htx1 : s.transaction = some mcp.module.owner := by
     simp [hrep.marks.transaction, hgm, hsmInCp]
@@ -7902,7 +8106,7 @@ private theorem rollback_module_artifact_body_packed_src
     simp only [hrep.notFailed.2, Bool.false_eq_true, ↓reduceIte]
     cases g; dsimp only at hgm; subst hgm; exact hrep
   obtain ⟨rows1, hrep1, _, _, _⟩ := rollback_session_exact (blake3 := fun _ => default)
-    hrep_g hinv hkm hmInK hIdleIn
+    hrep_g hinv hkm hmInK
     (fun m hm => hrep.marks.owners.2 m (by rw [hgm]; exact List.mem_cons_of_mem _ hm))
     (hsmInCp ▸ hrb1Src)
   obtain ⟨u2, hu2⟩ := body_prefix _ _ hrun
@@ -7910,7 +8114,7 @@ private theorem rollback_module_artifact_body_packed_src
     rw [← hsmOutCp] at hrun ⊢
     have hrb2' : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s1 smOut.cp) u2 rest (r, s') := by
       unfold BodyRun; rw [← hu2]; exact hrun
-    exact rollback_body_packed_src hrep1.packed hrep1.marks rfl hIdleOut hrep1.views.localFlatNone (hu2 ▸ hq1) hrb2'
+    exact rollback_body_packed_src hrep1.packed hrep1.marks rfl (hu2 ▸ hq1) hrb2'
   have htx2 : s1.transaction = some mcp.publication.owner := by
     simp [hrep1.marks.transaction, hsmOutCp]
   have hrOk : r = .Ok () := rollback_returns_ok_of_tx htx2 hrb2Src
@@ -7935,7 +8139,7 @@ private theorem rollback_module_artifact_body_packed_src
     exact Model.KM.inv_step hinv hstep
   obtain ⟨rows2, hrep2, hExt2, _, _⟩ := rollback_session_exact (blake3 := fun _ => default)
     (by simp only [rollbackModel, Bool.false_eq_true, ↓reduceIte]; exact hrep1)
-    hinv1 rfl hmOutK hIdleOut
+    hinv1 rfl hmOutK
     (fun m hm => hrep.marks.owners.2 m (by rw [hgm]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm)))
     (hsmOutCp ▸ hrb2Src)
   have hmLe : mOut.len ≤ mIn.len := by
@@ -8219,14 +8423,14 @@ theorem open_module_artifact_checked
                   have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
                     have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
                     cases g2; dsimp only at hgm2; subst hgm2; exact hf2.marks
-                  exact rollback_body_packed_src hf2.packed hm2 hk2Marks.1 hIdleOut hf2.localFlatNone
+                  exact rollback_body_packed_src hf2.packed hm2 hk2Marks.1
                     (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
                 | false =>
                   have ho2 := hok2 hkf2
                   have hm2 : RepMarksM s2 k2 ⟨g2.rows, smOut :: g.marks⟩ ctr2 := by
                     have hgm2 : g2.marks = smOut :: g.marks := hg2Marks.trans hg1Marks
                     cases g2; dsimp only at hgm2; subst hgm2; exact ho2.marks
-                  exact rollback_body_packed_src ho2.packed hm2 hk2Marks.1 hIdleOut ho2.views.localFlatNone
+                  exact rollback_body_packed_src ho2.packed hm2 hk2Marks.1
                     (by simpa using SimpleReplies.allLegal hqRb) hrbTrunc
               have htx2 : s2.transaction = some cpOut.owner := by
                 cases hkf2 : k2.failed with
@@ -8245,7 +8449,7 @@ theorem open_module_artifact_checked
                 · have ho2 := hok2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact ho2
                 · have hf2 := hfail2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact hf2
               obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := blake3M6)
-                hrep2_g hinv2 hk2Marks.1 rfl hIdleOut hrep.marks.owners.2 (hsmOutCp ▸ hrbSrc)
+                hrep2_g hinv2 hk2Marks.1 rfl hrep.marks.owners.2 (hsmOutCp ▸ hrbSrc)
               have hk3Eq :
                   { k2 with
                     entries := k2.entries.take k.entries.length

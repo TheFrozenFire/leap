@@ -533,7 +533,7 @@ private theorem import_rollback_pair_source
       (run : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used rest (r,s')) :
       BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s cp) used ([] : Cursor pureSignature) (r, s') := by
     simpa only [BodyRun, List.append_nil] using run.truncate
-  have sourceIn := rollback_body_packed_src packed marked stack hIdleIn localFlat
+  have sourceIn := rollback_body_packed_src packed marked stack
     (by simpa only [List.append_nil] using inReplies) (truncate (innerToken.symm ▸ inRun))
   have owner : before.transaction = some smIn.cp.owner := by
     rw [marked.transaction]

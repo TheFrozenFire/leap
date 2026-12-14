@@ -3108,7 +3108,7 @@ private theorem rollback_prepublish_outer
     (sm := EnterViewProof.clearMarkDeps smOut) (srest := srest.map EnterViewProof.clearMarkDeps)
     (rows := g'.rows) (mk := { mOut with kind := .session }) (ms := ms)
     (by simp only [kDummy, ↓reduceIte]; cases g'; cases hgMarks; exact hrepDummy)
-    hinvDummy rfl rfl hsmOutIdle hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
+    hinvDummy rfl rfl hctrTail (by rw [EnterViewProof.clearMarkDeps, hsmOutCp]; exact hcall')
   have hkOutEq : rollbackModel kDummy { mOut with kind := .session } ms = kBase := by
     have hdrop := Model.KM.artifactsAt_drop_of_le (k := k) hmOutArtLen (Nat.le_refl _)
     simp only [rollbackModel, kBase, kDummy, List.take_take, Nat.min_self, Model.KM.mk.injEq, true_and, and_true]
@@ -3665,7 +3665,7 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
   obtain ⟨hEnvJ1, hag1, hwNm2, hwNk2, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen1 hnkLen1 henv1
   obtain ⟨hModJ1, hOrdJ1, hArtJ1, hCopJ1, hCofJ1, hOwnJ1, hClo1, hId1, hNm1, hPar1, hRep1, hBlk1,
-    hNatMod1, hNatIdx1⟩ := rollback_views_maps_journaled hm' rfl rfl hidleIn hviewsRb1
+    hNatMod1, hNatIdx1, _⟩ := rollback_views_maps_journaled hm' rfl rfl hviewsRb1
   -- Step 2 (`s2 → sf` at `smOut`)
   obtain ⟨⟨tf2, hfz2, hrw2⟩, henv2, ⟨iter2, nm2, hdrain2, hloop2, htrunc2⟩,
     _, _, htx2, _, _, _, _, _, hbase2, hroot2, hthreads2, _, _, _, hviewsRb2, _, _, _⟩ :=
@@ -4323,8 +4323,8 @@ private theorem commit_module_inner_for_encode_sim_strong
       rw [hMidViews]; exact hlocMid
     have hlegal2 := SimpleReplies.allLegal hq2
     have hrbSrc0 : parse.transaction.Input.rollback sMid0 mcp.module = .ok (rRb, s2) :=
-      hsmInCp ▸ rollback_body_packed_src hMid0Packed hMid0Marks (hMidMarks.trans hkMarks) (hsmInCp ▸ hmInCpCurNone)
-        hlocFlat0 (used := u2) (rest := []) (by rw [List.append_nil]; exact hlegal2)
+      hsmInCp ▸ rollback_body_packed_src hMid0Packed hMid0Marks (hMidMarks.trans hkMarks)
+        (used := u2) (rest := []) (by rw [List.append_nil]; exact hlegal2)
         (by
           rw [hsmInCp]
           show (Twin.Body.Kernel.parse.transaction.Input.rollback sMid0 mcp.module).eval
@@ -6124,7 +6124,7 @@ theorem rollback_module_artifact_twin_src {o : Option InputId}
       obtain ⟨u1, hu1⟩ := body_prefix _ _ hrb1
       have hrb1Src : parse.transaction.Input.rollback s mcp.module = .ok (r1, s1) := by
         rw [← hsmInCp] at hrb1 ⊢
-        exact rollback_body_packed_src hp hm1 hkMarks hIdleIn hlocFlat (hu1 ▸ hq)
+        exact rollback_body_packed_src hp hm1 hkMarks (hu1 ▸ hq)
           (by unfold BodyRun; rw [← hu1]; exact hrb1)
       have hr1Ok : r1 = .Ok () := rollback_returns_ok_of_tx htx hrb1Src
       subst hr1Ok
@@ -7558,7 +7558,7 @@ private theorem rollback_empty_blocks_failed_src
     rw [hsmInCp, hblksNil, List.length_nil] at hvm
     exact UScalar.eq_of_val_eq hvm
   have hrb0 : parse.transaction.Input.rollback s0 mcp.module = .ok (rRb, s2) :=
-    hsmInCp ▸ rollback_body_packed_src hp0 hm0 hkMarks hIdleIn hrep.localFlatNone hq (hsmInCp.symm ▸ hrbRun)
+    hsmInCp ▸ rollback_body_packed_src hp0 hm0 hkMarks hq (hsmInCp.symm ▸ hrbRun)
   have htx : s.transaction = some mcp.module.owner := by
     rw [hrep.marks.transaction, hgMarks]; simp [hsmInCp]
   exact (rollback_congr_installed_blocks (blks := alloc.vec.Vec.new _) htx hmInBlks0).trans hrb0
@@ -7977,7 +7977,6 @@ theorem commit_encodes
                     simpa [EnterViewProof.clearMarkDeps] using hsmOutCp
                   rw [← hcpEq] at hrbRun ⊢
                   exact rollback_body_packed_src hrep1.packed hm1' rfl
-                    (by simpa [EnterViewProof.clearMarkDeps] using hIdleOut) hrep1.views.localFlatNone
                     (used := uAfterEnc) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterEnc)
                     (by
                       show (Twin.Body.Kernel.parse.transaction.Input.rollback s1 (EnterViewProof.clearMarkDeps smOut).cp).eval

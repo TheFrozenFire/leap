@@ -1079,8 +1079,8 @@ private theorem intern_name_in_prefix_lt {ev ev' : env.Environment} {key : env.N
         exact hk.tables.1.some_lt hcell
 
 
-private theorem input_level_univNamesIn {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {u : level_ast.Univ} {res : U32} (hp : RepPhysFailed s rows)
+theorem input_level_univNamesIn {s s' : parse.Input}
+    {u : level_ast.Univ} {res : U32} (hp : DenotationArenasOK s)
     (hcall : parse.Input.level s u = Result.ok (res, s')) :
     UnivNamesIn (arenaLen s.env.names) u ∧
     term.Terms.level s.t u = Result.ok (res, s'.t) ∧
@@ -1107,8 +1107,8 @@ private theorem input_level_univNamesIn {s s' : parse.Input} {rows : U32 → Opt
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
     exact ⟨trivial, htl, rfl⟩
 
-private theorem input_node_nodeNamesIn {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {nd : expr_ast.Node} {res : U32} (hp : RepPhysFailed s rows)
+theorem input_node_nodeNamesIn {s s' : parse.Input}
+    {nd : expr_ast.Node} {res : U32} (hp : DenotationArenasOK s)
     (hcall : parse.Input.node s nd = Result.ok (res, s')) :
     NodeNamesIn (arenaLen s.env.names) nd ∧
     term.Terms.node s.t nd = Result.ok (res, s'.t) ∧
@@ -1177,9 +1177,9 @@ private theorem level_fits_children {u : level_ast.Univ} {len : Usize}
       exact ⟨by simpa [U32.cast_Usize_val_eq] using ha, by simpa [U32.cast_Usize_val_eq] using hb⟩
     · cases Result.ok_injective h
 
-private theorem terms_level_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem terms_level_builder_agrees {s s' : parse.Input}
     {u : level_ast.Univ} {res : U32}
-    (hp : RepPhysFailed s rows) (hext : ArenasExtend s s')
+    (hp : DenotationArenasOK s) (hext : ArenasExtend s s')
     (hu : UnivNamesIn (arenaLen s.env.names) u)
     (hl : term.Terms.level s.t u = Result.ok (res, s'.t)) :
     ∃ l, (meaningOfInput s).readUniv u = some l ∧ (meaningOfInput s').level res = some l := by
@@ -1215,17 +1215,17 @@ private theorem terms_level_builder_agrees {s s' : parse.Input} {rows : U32 → 
     exact ⟨.param p, meaningOfInput_readUniv_iff.mpr ⟨p, hpn, rfl⟩,
       meaningOfInput_level_iff.mpr (.param hcell (DenotesName.mono hext hpn))⟩
   | Succ a =>
-    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_arenas hp hch
     exact ⟨.succ la, meaningOfInput_readUniv_iff.mpr ⟨la, hla, rfl⟩,
       meaningOfInput_level_iff.mpr (.succ hcell (DenotesLevel.mono hext hla))⟩
   | Max a b =>
-    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
-    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_arenas hp hch.1
+    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_arenas hp hch.2
     exact ⟨.max la lb, meaningOfInput_readUniv_iff.mpr ⟨la, lb, hla, hlb, rfl⟩,
       meaningOfInput_level_iff.mpr (.max hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
   | IMax a b =>
-    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
-    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_arenas hp hch.1
+    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_arenas hp hch.2
     exact ⟨.imax la lb, meaningOfInput_readUniv_iff.mpr ⟨la, lb, hla, hlb, rfl⟩,
       meaningOfInput_level_iff.mpr (.imax hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
 
@@ -1266,9 +1266,9 @@ private theorem children_before_true {nd : expr_ast.Node} {len : Usize}
     simpa [U32.cast_Usize_val_eq] using ha
   | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat _ | Str _ => trivial
 
-private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
+theorem terms_node_builder_agrees {s s' : parse.Input}
     {nd : expr_ast.Node} {res : U32}
-    (hp : RepPhysFailed s rows) (hext : ArenasExtend s s')
+    (hp : DenotationArenasOK s) (hext : ArenasExtend s s')
     (hnd : NodeNamesIn (arenaLen s.env.names) nd)
     (hn : term.Terms.node s.t nd = Result.ok (res, s'.t)) :
     ∃ t, (meaningOfInput s).readNode nd = some t ∧ (meaningOfInput s').term res = some t := by
@@ -1318,14 +1318,14 @@ private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → O
     exact ⟨.free _, meaningOfInput_readNode_iff.mpr rfl,
       meaningOfInput_term_iff.mpr (.free hcell)⟩
   · subst hsame
-    obtain ⟨u, hu⟩ := denotesLevel_total_of_wf hp hlv
+    obtain ⟨u, hu⟩ := denotesLevel_total_of_arenas hp hlv
     exact ⟨.sort u, meaningOfInput_readNode_iff.mpr ⟨u, hu, rfl⟩,
       meaningOfInput_term_iff.mpr (.sort hcell (DenotesLevel.mono hext hu))⟩
   · obtain ⟨rfl, hus⟩ := hsame
     rename_i ndUs nm oldUs
     obtain ⟨nmM, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
     have hall : ∀ l ∈ UniverseArgs.toList ndUs, ∃ u, DenotesLevel s l u := fun l hl =>
-      denotesLevel_total_of_wf hp (hlv l hl)
+      denotesLevel_total_of_arenas hp (hlv l hl)
     have hfor : ∃ ls, List.Forall₂ (DenotesLevel s) (UniverseArgs.toList ndUs) ls := by
       generalize UniverseArgs.toList ndUs = xs at hall ⊢
       induction xs with
@@ -1341,30 +1341,30 @@ private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → O
     exact ⟨.const nmM ls, meaningOfInput_readNode_iff.mpr ⟨nmM, ls, hnm, hls, rfl⟩,
       meaningOfInput_term_iff.mpr (.const hcell (DenotesName.mono hext hnm) hls')⟩
   · obtain ⟨rfl, rfl⟩ := hsame
-    obtain ⟨tf, htf⟩ := denotesTerm_total_of_wf hp hch.1
-    obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch.2
+    obtain ⟨tf, htf⟩ := denotesTerm_total_of_arenas hp hch.1
+    obtain ⟨ta, hta⟩ := denotesTerm_total_of_arenas hp hch.2
     exact ⟨.app tf ta, meaningOfInput_readNode_iff.mpr ⟨tf, ta, htf, hta, rfl⟩,
       meaningOfInput_term_iff.mpr (.app hcell (DenotesTerm.mono hext htf) (DenotesTerm.mono hext hta))⟩
   · obtain ⟨rfl, rfl⟩ := hsame
-    obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
-    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
+    obtain ⟨td, htd⟩ := denotesTerm_total_of_arenas hp hch.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas hp hch.2
     exact ⟨.lam td tb, meaningOfInput_readNode_iff.mpr ⟨td, tb, htd, htb, rfl⟩,
       meaningOfInput_term_iff.mpr (.lam hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl⟩ := hsame
-    obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
-    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
+    obtain ⟨td, htd⟩ := denotesTerm_total_of_arenas hp hch.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas hp hch.2
     exact ⟨.pi td tb, meaningOfInput_readNode_iff.mpr ⟨td, tb, htd, htb, rfl⟩,
       meaningOfInput_term_iff.mpr (.pi hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl, rfl⟩ := hsame
-    obtain ⟨tty, htty⟩ := denotesTerm_total_of_wf hp hch.1
-    obtain ⟨tv, htv⟩ := denotesTerm_total_of_wf hp hch.2.1
-    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2.2
+    obtain ⟨tty, htty⟩ := denotesTerm_total_of_arenas hp hch.1
+    obtain ⟨tv, htv⟩ := denotesTerm_total_of_arenas hp hch.2.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas hp hch.2.2
     exact ⟨.letE tty tv tb, meaningOfInput_readNode_iff.mpr ⟨tty, tv, tb, htty, htv, htb, rfl⟩,
       meaningOfInput_term_iff.mpr (.letE hcell (DenotesTerm.mono hext htty)
         (DenotesTerm.mono hext htv) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl, rfl⟩ := hsame
     obtain ⟨nm, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
-    obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch
+    obtain ⟨ta, hta⟩ := denotesTerm_total_of_arenas hp hch
     exact ⟨.proj nm _ ta, meaningOfInput_readNode_iff.mpr ⟨nm, ta, hnm, hta, rfl⟩,
       meaningOfInput_term_iff.mpr (.proj hcell (DenotesName.mono hext hnm) (DenotesTerm.mono hext hta))⟩
   · exact ⟨.natLit _, meaningOfInput_readNode_iff.mpr rfl,
@@ -1520,7 +1520,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
       split at hlive
       · exact hlive.2.2.1
       · exact hlive.2.2.1.core
-    obtain ⟨hu, htl, hshape⟩ := input_level_univNamesIn hp hop
+    obtain ⟨hu, htl, hshape⟩ := input_level_univNamesIn ⟨hp.keys, hp.terms, hp.termNames⟩ hop
     obtain ⟨hpf', hext, -, -, -⟩ := rep_phys_level hp hu hop
     have hrep := rep_after_term_builder (k := k iid) (g := g iid) (ctr := ctr iid)
       (s := inp) (t' := inp'.t) (by rw [← hshape]; exact hpf') (by rw [← hshape]; exact hext)
@@ -1536,7 +1536,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact terms_level_builder_agrees hp hext hu htl
+      exact terms_level_builder_agrees ⟨hp.keys, hp.terms, hp.termNames⟩ hext hu htl
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
       hext hlive' hbuilt
   | node iid nd =>
@@ -1547,7 +1547,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
       split at hlive
       · exact hlive.2.2.1
       · exact hlive.2.2.1.core
-    obtain ⟨hnd, htn, hshape⟩ := input_node_nodeNamesIn hp hop
+    obtain ⟨hnd, htn, hshape⟩ := input_node_nodeNamesIn ⟨hp.keys, hp.terms, hp.termNames⟩ hop
     obtain ⟨hpf', hext, -, -, -⟩ := rep_phys_node hp hnd hop
     have hrep := rep_after_term_builder (k := k iid) (g := g iid) (ctr := ctr iid)
       (s := inp) (t' := inp'.t) (by rw [← hshape]; exact hpf') (by rw [← hshape]; exact hext)
@@ -1563,7 +1563,7 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact terms_node_builder_agrees hp hext hnd htn
+      exact terms_node_builder_agrees ⟨hp.keys, hp.terms, hp.termNames⟩ hext hnd htn
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
       hext hlive' hbuilt
   | _ => exact hcall.elim
