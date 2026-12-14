@@ -1078,13 +1078,11 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       exact ⟨hp1, pre1, (fun _ eq => by cases eq)⟩
     | Ok value =>
       obtain ⟨locals, bodies⟩ := value
-      have bodiesIn := (bounds locals bodies rfl).2.2.2
       peel hcall as ⟨a', readA⟩
       peel hcall as ⟨b', readB⟩
       peel hcall as ⟨answer, defeq⟩
       obtain ⟨answer, ck2⟩ := answer
-      obtain ⟨hp2, pre2, _⟩ :=
-        checker_defeq_phys_frame hp1 (bodiesIn _ (ofIndex readA)) (bodiesIn _ (ofIndex readB)) defeq
+      obtain ⟨hp2, pre2, _⟩ := checker_defeq_phys_frame hp1 defeq
       cases answer <;>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
         exact ⟨hp2, pre1.trans pre2, (fun _ eq => by cases eq)⟩
@@ -1107,11 +1105,10 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       peel hcall as ⟨body, readBody⟩
       peel hcall as ⟨answer, answerRun⟩
       obtain ⟨answer, ck2⟩ := answer
-      have bodyIn := bodiesIn _ (ofIndex readBody)
       have framed := by
         first
-        | exact checker_reduce_phys_frame hp1 bodyIn answerRun
-        | exact checker_infer_phys_frame hp1 bodyIn answerRun
+        | exact checker_reduce_phys_frame hp1 (bodiesIn _ (ofIndex readBody)) answerRun
+        | exact checker_infer_phys_frame hp1 answerRun
       obtain ⟨hp2, pre2, answerIn, _⟩ := framed
       have pre12 := pre1.trans pre2
       cases answer with

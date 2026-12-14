@@ -98,7 +98,7 @@ theorem sound_app {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e f a : 
             · exact .inr (.inl hy)
             · exact .inr (.inr (.appR hnd hy)))
       obtain ⟨T₀, hT₀⟩ := hty
-      simp only [Expr.instL_app, Expr.subst] at hT₀
+      simp only [Expr.instL_app, Expr.subst_app] at hT₀
       obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hT₀
       have hσF : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W f i) :=
         hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
@@ -112,7 +112,7 @@ theorem sound_app {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e f a : 
         Defeq.app_typed_congr hFeq' hAeq'
       obtain ⟨hRB, R', hRrep, hReq⟩ := ihR.2 L hLR d Γ ρ F' A' hΓ hρ hloc hFB hAB hFrep hArep ⟨_, happEq.right⟩
       refine ⟨hRB, R', hRrep, fun T hT => ?_⟩
-      simp only [Expr.instL_app, Expr.subst] at hT ⊢
+      simp only [Expr.instL_app, Expr.subst_app] at hT ⊢
       have h1 := Defeq.retype L.hE hΓ happEq hT
       exact h1.trans (hReq T h1.right)
     | _ => simp_all
@@ -453,7 +453,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
       | app hnd'' hfpt hapt =>
         rw [hLnd] at hnd''; cases hnd''
         obtain ⟨U₀, hU₀⟩ := hty
-        simp only [Expr.instL_app, Expr.subst] at hU₀
+        simp only [Expr.instL_app, Expr.subst_app] at hU₀
         obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hU₀
         have hLF : WorldAgreesC W g (Form.inputNames W Δ (.infer .io σ f T)) L :=
           hL.of_sub (fun y hy => by
@@ -499,7 +499,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
         have hinstEq : L.E[Γ] ⊢ B₀.inst ((a'{ls}).subst sub) ≡ B₀.inst A' : .sort _ :=
           hB₀u.inst_congr haAEq'
         refine ⟨hτB, R, hRRep, ?_⟩
-        simp only [Expr.instL_app, Expr.subst]
+        simp only [Expr.instL_app, Expr.subst_app]
         exact Defeq.defeqDF (hinstEq.trans hBR') happ1
       | _ => simp_all
     | _ => simp_all
@@ -578,7 +578,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     have haEq := Defeq.defeqDF hD₀taEq.symm (haAlt _ ha₂)
     have hcongr := Defeq.app_typed_congr hfEq haEq
     exact Defeq.defeqDF (hinstEq.trans hBR') hcongr
-  | _ => simp_all
+  | _ => simp only [hLnd, Option.some.injEq, reduceCtorEq] at *
 
 /-! ### 8. `ioOfFull` (`Derives.ioOfFull` → `MotiveInferIO`) -/
 
