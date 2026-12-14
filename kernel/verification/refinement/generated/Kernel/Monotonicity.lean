@@ -1,5 +1,6 @@
 module
 public import Lean.Elab.Tactic.Monotonicity
+public import Aeneas.Std.Primitives
 public meta import Lean
 
 @[expose] public section
@@ -7,6 +8,15 @@ public meta import Lean
 open Lean Meta Elab Tactic
 
 namespace Kernel.Monotonicity
+
+/-- A tuple pattern in a loop tail elaborates to nested applications of
+`uncurry`. Expose the projected arguments for the pointwise order proof. -/
+private meta partial def projectTuple (e : Expr) : Expr :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``Aeneas.Std.uncurry 5 then
+    let pair := e.appArg!
+    projectTuple (e.appFn!.appArg!.beta #[mkProj ``Prod 0 pair, mkProj ``Prod 1 pair])
+  else e
 
 /-- The projection and fixed arguments of a recursive function application. -/
 private meta partial def recursiveCall (expression : Expr) : Option (Array Nat × Array Expr) := do
@@ -43,7 +53,7 @@ private meta def solveCall (goal : MVarId) : MetaM Bool := goal.withContext do
   let function := function.headBeta
   if !function.isLambda then return false
   let expression := function.bindingBody!
-  if let some (projections, arguments) := recursiveCall expression then
+  if let some (projections, arguments) := recursiveCall (projectTuple expression) then
     let proof ← forallBoundedTelescope type (some 3) fun parameters _ => do
       let mut proof := parameters[2]!
       for projection in projections do
