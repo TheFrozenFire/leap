@@ -12,7 +12,7 @@ set_option maxRecDepth 2048
 Covers pure operations beyond `KernelModel.Std` (`NonZeroUsize`, `core.mem.drop`,
 `Shared0U64.bitand`, `String.{new,ne}`, `Option.{is_none,is_some,map_or_else,unwrap_or_default}`,
 `Vec.{reserve,extend_from_within}`, `Range.{start_bound,end_bound}`,
-`SharedABoxSlice.into_iter`, `Vec.into_iter.next_back`, `TakeWhile`, `Rev`, and `Iterator.count`).
+`SharedABoxSlice.into_iter`, `TakeWhile`, `Rev`, and `Iterator.count`).
 -/
 
 /-! ### `NonZero` and `NonZeroUsizeInner` -/
@@ -137,17 +137,6 @@ def alloc.vec.Vec.extend_from_within
 def SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
   {T : Type _} (_ : Type _) : Slice T → Result (core.slice.iter.Iter T) :=
   core.slice.Slice.iter
-
-@[rust_fun "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back"]
-def alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
-  {T : Type _} {_ : Type _} :
-  alloc.vec.into_iter.IntoIter T → Result ((Option T) × alloc.vec.into_iter.IntoIter T) :=
-  fun iter =>
-    if h : 0 < iter.val.length then
-      let n := iter.val.length - 1
-      let last := iter.val[n]'(by omega)
-      ok (some last, .from (iter.val.take n) (by have := iter.property; simp; omega))
-    else ok (none, iter)
 
 /-! ### `Iterator.count`, `Iterator.take_while`, `TakeWhile`, and `Rev` -/
 
