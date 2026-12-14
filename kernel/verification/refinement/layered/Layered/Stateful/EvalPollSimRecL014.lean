@@ -1441,11 +1441,21 @@ private meta def solveRecGeneralBind (recurse : RecContinuation) (ctx : RecCtx)
   let (hrun2, subK) ← splitProdAndClean aFV hrun2 subK
   return ← recurse hrun2 hleg2 subK
 
+private meta def deferFrame (parts : ProofParts) (ctx : RecCtx) (hrun hleg : FVarId)
+    (goal : MVarId) : TermElabM Unit := do
+  let mut names := #[(ctx.t₀.fvarId!, `frameTerms), (ctx.env₀.fvarId!, `frameEnv),
+    (ctx.ctx₀.fvarId!, `frameCtx), (ctx.hst.fvarId!, `frameStatic), (ctx.hcc.fvarId!, `frameCalls),
+    (hrun, `frameRun), (hleg, `frameLegal)]
+  if let some strict := ctx.strict then
+    names := names.push (strict.fvarId!, `frameStrict)
+  parts.defer names goal
+
 /-- Walk the returning `MBody` run, applying the call hypothesis on the legal cursor
 at each recursive call. In recorded mode a call inside a probe can use the weakened
 hypothesis at `strict = false`. -/
-meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
+private meta partial def solveMBodyRec (parts : ProofParts) (fuel : Nat) (ctx : RecCtx)
     (hrun hleg : FVarId) (goal : MVarId) : Elab.Term.TermElabM Unit := goal.withContext do
+  unless ← parts.takeStep do return ← deferFrame parts ctx hrun hleg goal
   if fuel == 0 then
     throwError "solveMBodyRec: out of fuel\n  run: {← hrun.getType}\n  goal: {← goal.getType}"
   let fuel := fuel - 1
@@ -1488,20 +1498,20 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
       let lem := if m.isAppOf ``Eq.ndrec then ``eq_ndrec_const_eq else ``eq_ndrec_symm_const_eq
       if let some eq ← (try some <$> mkAppM lem #[inner, pf] catch _ => pure none) then
         let (hrun', goal') ← rewriteMBodyInRun goal hrun eq
-        return ← solveMBodyRec fuel ctx hrun' hleg goal'
+        return ← solveMBodyRec parts fuel ctx hrun' hleg goal'
 
   -- 0b. `let`
   if m.isLet then
     let m' := m.letBody!.instantiate1 m.letValue!
     let (hrun', goal') ← replaceMBodyInRun goal hrun m'
-    return ← solveMBodyRec fuel ctx hrun' hleg goal'
+    return ← solveMBodyRec parts fuel ctx hrun' hleg goal'
 
   -- 0c. `Aeneas.Std.uncurry`
   if m.isAppOf ``Aeneas.Std.uncurry then
     let args := m.getAppArgs
     let m' := (mkApp2 args[3]! (← mkAppM ``Prod.fst #[args[4]!]) (← mkAppM ``Prod.snd #[args[4]!])).headBeta
     let (hrun', goal') ← replaceMBodyInRun goal hrun m'
-    return ← solveMBodyRec fuel ctx hrun' hleg goal'
+    return ← solveMBodyRec parts fuel ctx hrun' hleg goal'
 
   -- 0d. Unfold `guarded`, `under`, or `FnOnce.call_once`
   if let some fnName := m.getAppFn.constName? then
@@ -1509,7 +1519,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
        fnName == ``core.ops.function.FnOnce.call_once then
       if let some m' ← unfoldDefinition? m then
         let (hrun', goal') ← replaceMBodyInRun goal hrun m'.cleanupAnnotations.headBeta
-        return ← solveMBodyRec fuel ctx hrun' hleg goal'
+        return ← solveMBodyRec parts fuel ctx hrun' hleg goal'
 
   -- 1. `MBody.lift`
   if m.isAppOf ``MBody.lift then
@@ -1588,7 +1598,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
   if m.isAppOf ``MBody.bind then
     let args := m.getAppArgs
     let b := args[args.size - 2]!.cleanupAnnotations.headBeta
-    let recurse := solveMBodyRec fuel ctx
+    let recurse := solveMBodyRec parts fuel ctx
     if b.isAppOf ``MBody.lift then
       if ← solveRecLiftedBind recurse ctx hrun hleg goal b then return
     if let some strict := ctx.strict then
@@ -1605,7 +1615,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (hrun', sub) ← sub.intro1P
-      solveMBodyRec fuel ctx hrun' hleg sub
+      solveMBodyRec parts fuel ctx hrun' hleg sub
     return
 
   if m.isAppOfArity ``dite 5 then
@@ -1615,13 +1625,13 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
         let [sub] ← applyWithHyps goal ``mbody_sim_dite_rfl #[mkFVar hrun]
           | throwError "solveMBodyRec: mbody_sim_dite_rfl failed"
         let (hrun', sub) ← sub.intro1P
-        return ← solveMBodyRec fuel ctx hrun' hleg sub
+        return ← solveMBodyRec parts fuel ctx hrun' hleg sub
     let [subT, subE] ← applyWithHyps goal ``mbody_rec_dite #[mkFVar hrun]
       | throwError "solveMBodyRec: mbody_rec_dite failed"
     for sub in [subT, subE] do
       let (_, sub) ← sub.intro1P
       let (hrun', sub) ← sub.intro1P
-      solveMBodyRec fuel ctx hrun' hleg sub
+      solveMBodyRec parts fuel ctx hrun' hleg sub
     return
 
   -- 6. Matcher / `casesOn`
@@ -1644,7 +1654,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
           let ht ← instantiateMVars (← hrunNew.getType)
           let ht' ← Core.betaReduce (← reduceMatchers (← dsimpClean ht))
           changeHyp sub hrunNew ht'
-        solveMBodyRec fuel ctx hrunNew' hlegNew sub
+        solveMBodyRec parts fuel ctx hrunNew' hlegNew sub
       return
 
   -- 6b. Recursor (`.rec`)
@@ -1669,7 +1679,7 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
             let ht ← instantiateMVars (← hrunNew.getType)
             let ht' ← Core.betaReduce (← reduceMatchers (← dsimpClean ht))
             changeHyp sub hrunNew ht'
-          solveMBodyRec fuel ctx hrunNew' hlegNew sub
+          solveMBodyRec parts fuel ctx hrunNew' hlegNew sub
         return
 
   -- 7. Unfold matcher head
@@ -1677,11 +1687,11 @@ meta partial def solveMBodyRec (fuel : Nat) (ctx : RecCtx)
     if (← isMatcher fnName) then
       let some m' ← unfoldDefinition? m | throwError "cannot unfold matcher {fnName}"
       let (hrun', goal') ← replaceMBodyInRun goal hrun m'.cleanupAnnotations.headBeta
-      return ← solveMBodyRec fuel ctx hrun' hleg goal'
+      return ← solveMBodyRec parts fuel ctx hrun' hleg goal'
 
   throwError "solveMBodyRec: stuck on\n  m: {m}\n  goal: {← goal.getType}"
 
-private meta def deriveL014Frame (owner : Name) (recorded : Bool) : TermElabM Unit := do
+private meta def startFrame (parts : ProofParts) (owner : Name) (recorded : Bool) : TermElabM (Expr × Expr) := do
   let specName := if recorded then ``L014RecSpec else ``Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec
   let memName := owner ++ `member
   let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
@@ -1764,26 +1774,45 @@ private meta def deriveL014Frame (owner : Name) (recorded : Bool) : TermElabM Un
         let recTy ← unfoldRecStrict (← instantiateMVars (← hrecFV.getType))
         (·.2) <$> changeHyp gMain hrecFV recTy
     let ctx : RecCtx := { t₀, env₀, ctx₀, strict := mode.map (mkFVar ∘ Prod.fst), hst, hpre, hcc }
-    solveMBodyRec 400 ctx hrun1 hlegFV gMain
+    solveMBodyRec parts 400 ctx hrun1 hlegFV gMain
 
-  let proof ← instantiateMVars mvar
-  if ← hasAssignableMVar proof then
-    throwError "derive_l014_rec {owner}: proof has unassigned mvars"
-  addDecl (.thmDecl {
-    «name» := (if recorded then `Layered.Stateful.EvalPollSim.RecL014.Rec
-      else `Layered.Stateful.EvalPollSim.ArbL014.Teuc) ++ l014MemberKey owner
-    levelParams := []
-    type := thmTy
-    value := proof
-  })
+  return (thmTy, ← instantiateMVars mvar)
+
+private meta def frameName (owner : Name) (recorded : Bool) : Name :=
+  (if recorded then `Layered.Stateful.EvalPollSim.RecL014.Rec
+    else `Layered.Stateful.EvalPollSim.ArbL014.Teuc) ++ l014MemberKey owner
+
+private meta def resumeFrame (parts : ProofParts) (recorded : Bool) (ty : Expr) : TermElabM Expr := do
+  let proof ← mkFreshExprMVar ty
+  let (_, g) ← proof.mvarId!.introNP ty.getForallArity
+  g.withContext do
+    let arg : Name → TermElabM Expr := fun nm => do pure (← getLocalDeclFromUserName nm).toExpr
+    let hcc ← arg `frameCalls
+    let hpre ← forallTelescope (← inferType hcc) fun args _ =>
+      mkLambdaFVars args (mkProj ``And 0 (mkAppN hcc args))
+    let strict ← if recorded then some <$> arg `frameStrict else pure none
+    let ctx : RecCtx := {
+      t₀ := ← arg `frameTerms, env₀ := ← arg `frameEnv, ctx₀ := ← arg `frameCtx,
+      strict, hst := ← arg `frameStatic, hcc, hpre }
+    solveMBodyRec parts 400 ctx (← arg `frameRun).fvarId! (← arg `frameLegal).fvarId! g
+  return ← instantiateMVars proof
+
+private meta def deriveL014Frame (owner : Name) (recorded : Bool) (steps : Option Nat) : TermElabM Unit := do
+  assembleProofParts (frameName owner recorded) steps (startFrame · owner recorded) (resumeFrame · recorded)
+
+elab "split_l014_rec " key:ident steps:num : command => liftTermElabM do
+  deriveL014Frame (← l014MemberOwner key) true (some steps.getNat)
+
+elab "split_l014_teuc " key:ident steps:num : command => liftTermElabM do
+  deriveL014Frame (← l014MemberOwner key) false (some steps.getNat)
 
 /-- Derive the frame and mode induction step for the selected recorded member. -/
 elab "derive_l014_rec " key:ident : command => liftTermElabM do
-  deriveL014Frame (← l014MemberOwner key) true
+  deriveL014Frame (← l014MemberOwner key) true none
 
 /-- Derive the frame induction step for the selected member on any legal cursor. -/
 elab "derive_l014_teuc " key:ident : command => liftTermElabM do
-  deriveL014Frame (← l014MemberOwner key) false
+  deriveL014Frame (← l014MemberOwner key) false none
 
 /-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
 
