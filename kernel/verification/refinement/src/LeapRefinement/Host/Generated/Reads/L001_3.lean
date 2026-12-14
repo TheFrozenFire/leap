@@ -12,7 +12,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nbe.string_schema.ground_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.nested_key.same_levels_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.check_closed
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.declaration_scope_error
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.dispatch_batch.closure_2.Insts.CoreOpsFunctionFnOnceTupleUsizeMutexPairUsizeUsize.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.join_abandoned
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_3 Kernel.parse.Input.name_key
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_3

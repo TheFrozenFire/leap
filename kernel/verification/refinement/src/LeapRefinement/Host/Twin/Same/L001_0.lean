@@ -14,7 +14,29 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.builtins.ctors_match
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.check.declaration_error
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.declare.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Equal.level
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Fingerprints.constant
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Fingerprints.name_loop
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0MutualDefinitionBool.call_once
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.append_after_loop0
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.append_after_loop1
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.has_root
 set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_0

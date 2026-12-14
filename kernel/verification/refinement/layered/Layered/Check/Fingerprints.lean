@@ -825,7 +825,6 @@ private theorem fp_try_view {s : scope_backend.Storage} {e : U32} {nv : scope_ba
   | none => cases Result.ok_injective h
   | some p =>
     simp only [core.option.Option.map,
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView,
       scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -1004,7 +1003,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
           | Const nm empty =>
             cases empty with
             | true =>
-              simp only [↓reduceIte, lift, bind_ok] at call
+              simp only [↓reduceIte] at call
               peel call as ⟨computed, hc⟩
               obtain ⟨verdict, fm⟩ := computed
               obtain ⟨okFm, soundC⟩ := fingerprints_constant_expr_sound inv hc

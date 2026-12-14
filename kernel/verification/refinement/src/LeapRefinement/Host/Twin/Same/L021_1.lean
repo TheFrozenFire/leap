@@ -23,7 +23,23 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.eval_term
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.infer_term
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.is_sort_zero
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.level_of_sort
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.read_back
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.types_agree
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.weak_head
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.parse.Input.install
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.parse.Input.mutual_definitions
 set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L021_1

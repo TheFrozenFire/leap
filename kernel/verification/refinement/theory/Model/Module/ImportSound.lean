@@ -963,9 +963,9 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
     have hrAll := (List.mem_filter.mp hrLog).1
     have hrSafe := (List.mem_filter.mp hrLog).2
     have hru : r.unsafeFlag = false := by
-      simp [Row.safe] at hrSafe; exact hrSafe.1
+      simp at hrSafe; exact hrSafe.1
     have hrp : r.partialFlag = false := by
-      simp [Row.safe] at hrSafe; exact hrSafe.2
+      simp at hrSafe; exact hrSafe.2
     obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrAll
     obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
     obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp
@@ -977,7 +977,7 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
     have hfix : φ.f nm = nm := φ.fixed nm hnmFix
     have hpreLog : logical pre = logical kR.flushed.toK.entries ++
         logical ((new.take i).map (·.toEntry)) := by
-      simp [pre, logical, allRows, List.flatMap_append, List.filter_append, KM.toK]
+      simp [pre, logical, List.flatMap_append, List.filter_append, KM.toK]
     have hnewOwn : ∀ e' ∈ new, e'.owner = some M_R.index := by
       intro e' he'
       obtain ⟨_, _, rfl⟩ := List.mem_map.mp he'

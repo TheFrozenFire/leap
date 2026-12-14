@@ -20,7 +20,29 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.check.Checker.bind
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop0
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop1
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.Nested.instantiate_params_loop
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop0
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop1_loop0
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.expose_head
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.verify_recs_loop0
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.app2
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.decidable
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.dite
+set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.eager
 set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L016_0

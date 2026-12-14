@@ -20,8 +20,6 @@ namespace EngineVerdictProof
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Lean Elab Meta Command Tactic
 set_option maxRecDepth 20000
-set_option linter.unusedTactic false
-set_option linter.dupNamespace false
 
 /-- The verdict table and the key identifying its context. -/
 abbrev verdictFields (s : nbe.Store) := (s.native, s.verdict_known)
@@ -752,8 +750,6 @@ private theorem under_keeps_verdicts {α β : Type}
 /- Read the flattened evaluator bodies from the same fixpoint metadata as
 the induction principle, keeping each recursive call opaque. Each step unwinds
 a whole component body. -/
--- the generated names extend the extracted closures' names, which repeat `closure`
-set_option linter.dupNamespace false in
 run_cmd do
   let components ← liftTermElabM do return ← evaluatorComponents
   for component in components do

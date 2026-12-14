@@ -3,8 +3,6 @@ public import KernelModel.Std
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
-set_option linter.dupNamespace false
-set_option linter.unusedVariables false
 set_option maxRecDepth 2048
 
 /-!

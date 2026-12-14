@@ -70,7 +70,7 @@ theorem
   rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut.eq_body] at h
   unfold parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
   obtain ⟨i, job⟩ := args
-  show (do let c1 ← lift (alloc.sync.Arc.deref job.context)
+  change (do let c1 ← lift (alloc.sync.Arc.deref job.context)
            let d ← lift (alloc.sync.Arc.deref job.decl)
            let i1 ← lift (UScalar.cast .Usize d.name)
            let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
@@ -200,9 +200,7 @@ theorem parse.ns_lex_order_src {jobs : Slice parse.Job} {env1 : env.Environment}
     parse.ns_lex_order jobs env1 = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.eq_body] at h
   unfold parse.ns_lex_order
-  simp only [core.iter.traits.iterator.Iterator.collect.default, core.iter.traits.collect.FromIteratorVec,
-    alloc.vec.FromIteratorVec.from_iter, core.iter.traits.collect.IntoIterator.Blanket,
-    core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok]
+  simp only [core.iter.traits.iterator.Iterator.collect.default, alloc.vec.FromIteratorVec.from_iter, core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok]
   obtain ⟨names, hnames, run⟩ := body_bind_lift_ok h
   obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
   obtain ⟨enumIter, henum, run⟩ := body_bind_lift_ok run
@@ -224,9 +222,8 @@ theorem parse.ns_lex_order_src {jobs : Slice parse.Job} {env1 : env.Environment}
   simp only [core.iter.traits.iterator.Iterator.collect.default, alloc.vec.FromIteratorVec.from_iter,
     core.iter.traits.collect.IntoIterator.Blanket.into_iter, core.iter.traits.iterator.Iterator.map.default,
     bind_ok] at htail
-  simp only [core.iter.traits.iterator.Iterator.collect.default, alloc.vec.FromIteratorVec.from_iter,
-    core.iter.traits.collect.IntoIterator.Blanket.into_iter, core.iter.traits.iterator.Iterator.map.default,
-    NsLexIterInst, hnames, hiter, henum, hkeys, hvec, bind_ok]
+  simp only [core.iter.traits.iterator.Iterator.map.default,
+    hnames, hiter, henum, hkeys, hvec, bind_ok]
   exact htail
 
 end Leap.Host.Transfer

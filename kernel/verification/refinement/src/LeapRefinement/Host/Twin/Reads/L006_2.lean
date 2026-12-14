@@ -16,7 +16,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.inductive.uniform
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.inductive.zero_rank_scan_field
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.native.fix_functional
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.is_level_zero
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.levels_eq_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.sparse_key
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.subst_list_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.Engine.without_native
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_2 Kernel.parse.Input.insert_decl
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L006_2

@@ -91,7 +91,7 @@ theorem decoded_bytes_total {T : Type} (fp : snapshot.pages.Footprint T) (s : Sl
   simp [snapshot.pages.decoded_bytes.eq_source, snapshot.pages.decoded_bytes.source, core.mem.size_of_val.eq_source, core.mem.size_of_val.source, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default,
     core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
-    Usize.Insts.CoreIterTraitsAccumSumUsize, Usize.Insts.CoreIterTraitsAccumSumUsize.sum, hn]
+    Usize.Insts.CoreIterTraitsAccumSumUsize.sum, hn]
 
 private theorem bind_total {α β : Type} {m : Result α} {f : α → Result β} (hm : ∃ a, m = Result.ok a)
     (hf : ∀ a, m = Result.ok a → ∃ b, f a = Result.ok b) : ∃ b, Std.bind m f = Result.ok b := by

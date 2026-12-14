@@ -367,7 +367,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
                 have : s3.val.length = np.val := by simpa using hlenEq
                 rw [← hlen, ← hs3v]; exact this
               by_cases hmatch : levelsMatch = true
-              · simp only [hmatch, ↓reduceIte, lift, bind_ok] at hs1
+              · simp only [hmatch, ↓reduceIte] at hs1
                 have hlv : UniverseArgs.toList us = levels.val := by
                   rw [hus]
                   rw [hmatch] at hlevelsMatch
@@ -377,7 +377,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
                     have hlen : levels.val.length = 0 := by
                       simpa [Slice.length] using Result.ok_injective hlevelsMatch
                     exact (List.length_eq_zero_iff.mp hlen).symm
-                  · simp only [he, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hlevelsMatch
+                  · simp only [he] at hlevelsMatch
                     obtain ⟨source, hsource, hcmp⟩ := with_const_universe_args_spec hw hPacked hLevels hlevelsMatch
                     rw [← hsource]
                     apply slice_u32_ne_false
@@ -459,7 +459,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       refine ⟨hp, ?_⟩
       rw [hq2]
       exact seenOK_close hnew hr hp
-    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    simp only at h
     obtain ⟨ne, hne, h⟩ := bind_eq_ok h
     obtain ⟨cell, hc⟩ : ∃ cell, termCell t.scope e.val = some cell := by
       cases hr <;> exact ⟨_, ‹_›⟩

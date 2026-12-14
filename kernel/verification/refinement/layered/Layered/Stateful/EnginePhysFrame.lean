@@ -193,21 +193,21 @@ theorem packedChildrenIn_of_cell {L : verified_arena.Arena level_ast.Univ} {s : 
   all_goals
     cases hraw with
     | app hn hf ha =>
-      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, Option.bind_eq_some_iff, and_false, exists_false] at hn
       all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
     | lam hn hf ha =>
-      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.Lam.injEq, Option.bind_eq_some_iff, and_false, exists_false] at hn
       all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
     | pi hn hf ha =>
-      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.Pi.injEq, Option.bind_eq_some_iff, and_false, exists_false] at hn
       all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
     | letE hn ht _ _ =>
-      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.Let.injEq, Option.bind_eq_some_iff, and_false, exists_false] at hn
       all_goals (obtain ⟨_, _, _, _, _, _, rfl, _⟩ := hn; exact raw_child_lt hw ht)
     | proj hn hs =>
-      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, exists_false] at hn
       all_goals (obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := hn; exact raw_child_lt hw hs)
-    | _ => (rename_i hn; simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn)
+    | _ => (rename_i hn; simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, Option.bind_eq_some_iff, and_false, exists_false] at hn)
 
 /-- The evaluator-state half of the name-blind engine invariant, relative to the term store `t`. -/
 def EngineCore (t : term.Terms) (en : nbe.Engine) : Prop :=
@@ -275,7 +275,7 @@ instance {α : Type} [KeepsPhys α] : KeepsPhys (Option α) :=
 private theorem diagnostic_from_string_storage {m : String} {d : error.Diagnostic}
     (h : (core.convert.IntoFrom error.Diagnostic.Insts.CoreConvertFromString).into m = .ok d) :
     d.storage = none := by
-  simp only [core.convert.IntoFrom, error.Diagnostic.Insts.CoreConvertFromString] at h
+  simp only [error.Diagnostic.Insts.CoreConvertFromString] at h
   unfold error.Diagnostic.Insts.CoreConvertFromString.from at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   unfold error.Diagnostic.new at h
@@ -285,7 +285,7 @@ private theorem diagnostic_from_string_storage {m : String} {d : error.Diagnosti
 private theorem diagnostic_from_str_storage {m : Str} {d : error.Diagnostic}
     (h : (core.convert.IntoFrom error.Diagnostic.Insts.CoreConvertFromShared0Str).into m = .ok d) :
     d.storage = none := by
-  simp only [core.convert.IntoFrom, error.Diagnostic.Insts.CoreConvertFromShared0Str] at h
+  simp only [error.Diagnostic.Insts.CoreConvertFromShared0Str] at h
   unfold error.Diagnostic.Insts.CoreConvertFromShared0Str.from at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact diagnostic_from_string_storage h
@@ -303,62 +303,62 @@ theorem diagnostic_string_fact (t : term.Terms) {m : String} {d : error.Diagnost
 theorem error_str_fact (t : term.Terms) {m : Str} {e : error_ast.Error error.Diagnostic}
     (h : (core.convert.IntoFrom error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str).into m = .ok e) :
     KeepsPhys.keeps t e := by
-  simp only [core.convert.IntoFrom, error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str] at h
+  simp only [error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str] at h
   unfold error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from at h
   obtain ⟨d, hd, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  show errorStorage (.Invalid d) = none
+  change errorStorage (.Invalid d) = none
   exact diagnostic_from_str_storage hd
 
 theorem error_string_fact (t : term.Terms) {m : String} {e : error_ast.Error error.Diagnostic}
     (h : (core.convert.IntoFrom error_ast.ErrorDiagnostic.Insts.CoreConvertFromString).into m = .ok e) :
     KeepsPhys.keeps t e := by
-  simp only [core.convert.IntoFrom, error_ast.ErrorDiagnostic.Insts.CoreConvertFromString] at h
+  simp only [error_ast.ErrorDiagnostic.Insts.CoreConvertFromString] at h
   unfold error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from at h
   obtain ⟨d, hd, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  show errorStorage (.Invalid d) = none
+  change errorStorage (.Invalid d) = none
   exact diagnostic_from_string_storage hd
 
 theorem failure_str_fact (t : term.Terms) {m : Str} {f : nbe.Failure}
     (h : (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromShared0Str).into m = .ok f) :
     KeepsPhys.keeps t f := by
-  simp only [core.convert.IntoFrom, nbe.Failure.Insts.CoreConvertFromShared0Str] at h
+  simp only [nbe.Failure.Insts.CoreConvertFromShared0Str] at h
   unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at h
   obtain ⟨e, he, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  simp only [core.convert.IntoFrom, error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str] at he
+  simp only [error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str] at he
   unfold error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.from at he
   obtain ⟨d, hd, he⟩ := bind_eq_ok he
   cases Result.ok_injective he
-  show errorStorage (.Invalid d) = none
+  change errorStorage (.Invalid d) = none
   exact diagnostic_from_str_storage hd
 
 theorem failure_string_fact (t : term.Terms) {m : String} {f : nbe.Failure}
     (h : (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromString).into m = .ok f) :
     KeepsPhys.keeps t f := by
-  simp only [core.convert.IntoFrom, nbe.Failure.Insts.CoreConvertFromString] at h
+  simp only [nbe.Failure.Insts.CoreConvertFromString] at h
   unfold nbe.Failure.Insts.CoreConvertFromString.from at h
   obtain ⟨e, he, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  simp only [core.convert.IntoFrom, error_ast.ErrorDiagnostic.Insts.CoreConvertFromString] at he
+  simp only [error_ast.ErrorDiagnostic.Insts.CoreConvertFromString] at he
   unfold error_ast.ErrorDiagnostic.Insts.CoreConvertFromString.from at he
   obtain ⟨d, hd, he⟩ := bind_eq_ok he
   cases Result.ok_injective he
-  show errorStorage (.Invalid d) = none
+  change errorStorage (.Invalid d) = none
   exact diagnostic_from_string_storage hd
 
 theorem failure_same_fact (t : term.Terms) {f f' : nbe.Failure}
     (h : (core.convert.IntoFrom (core.convert.FromSame nbe.Failure)).into f = .ok f')
     (hf : KeepsPhys.keeps t f) : KeepsPhys.keeps t f' := by
-  simp only [core.convert.IntoFrom, core.convert.FromSame] at h
+  simp only [core.convert.FromSame] at h
   cases Result.ok_injective h
   exact hf
 
 theorem failure_error_fact (t : term.Terms) {e : error_ast.Error error.Diagnostic} {f : nbe.Failure}
     (h : (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic).into e = .ok f)
     (he : KeepsPhys.keeps t e) : KeepsPhys.keeps t f := by
-  simp only [core.convert.IntoFrom, nbe.Failure.Insts.CoreConvertFromErrorDiagnostic] at h
+  simp only [nbe.Failure.Insts.CoreConvertFromErrorDiagnostic] at h
   unfold nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from at h
   cases Result.ok_injective h
   exact he
@@ -424,11 +424,11 @@ theorem VecTermsIn.update {v : alloc.vec.Vec nbe.Slot} {sc : scope_backend.Stora
   by_cases hji : i.val = j
   · subst hji
     have hlt := (List.getElem?_eq_some_iff.mp hr).1
-    simp only [List.getElem?_set, hlt, if_true, Option.some.injEq] at hj
+    simp only [List.getElem?_set, hlt, ite_true, Option.some.injEq] at hj
     subst hj
     rw [hy]
     exact hv _ x hr
-  · simp only [List.getElem?_set, hji, if_false] at hj
+  · simp only [List.getElem?_set, hji, ite_false] at hj
     exact hv j slot hj
 
 theorem mapM_with_length_id {α : Type} :

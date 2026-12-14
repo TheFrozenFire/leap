@@ -1073,7 +1073,7 @@ private theorem arenaCell_after_push {T : Type} [ArenaRecord T]
           rw [new, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
           rfl
         simp only [pos] at tailHit
-        simp only [baseRead, bind_ok, tailHit] at lookup
+        simp only [baseRead, tailHit] at lookup
         exact (Option.some.inj (Result.ok_injective lookup)).symm
     · left
       suffices equal : arenaCell { a with tail } i = arenaCell a i by rw [← equal]; exact read
@@ -1138,7 +1138,7 @@ private theorem storageNodeKeepsStrings {s sc : scope_backend.Storage} {node : e
     steps_with inline
     steps_with slow
     try dsimp only at *
-    try simp only [foundStore, stepStore] at *
+    try simp only at *
   all_goals first
     | assumption
     | solve_by_elim (maxDepth := 4)

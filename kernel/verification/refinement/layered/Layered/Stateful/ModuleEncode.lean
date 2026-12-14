@@ -2,7 +2,6 @@ import Layered.Stateful.Module
 
 section ModuleEncodeSection
 set_option autoImplicit false
-set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 
 namespace Layered.Stateful
@@ -499,7 +498,7 @@ private theorem append_references_seeded (members : Slice U32) :
               apply UScalar.eq_of_val_eq
               have hlen : idx.val = names.val.length := by
                 simpa only [alloc.vec.Vec.len_val] using hidxVal
-              show idx.val = (BitVec.ofNat 32 names.val.length).toNat
+              change idx.val = (BitVec.ofNat 32 names.val.length).toNat
               rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (hlen ▸ idx.bv.isLt), hlen]
             rw [hidxEq]
       exact ih refs1 names1 (index.wrapping_add 1#usize) refsOut namesOut call horder hnd hseed1
@@ -2046,7 +2045,7 @@ private theorem resolve_decl_final
     rw [hdref]
     obtain ⟨_, _, _, _, _, _, _, _, hdepDen⟩ := hencF.importedValid ref.slot.val art hartF
     have hidxVal : (⟨BitVec.ofNat System.Platform.numBits ref.index.val⟩ : Usize).val = ref.index.val := by
-      show (BitVec.ofNat System.Platform.numBits ref.index.val).toNat = ref.index.val
+      change (BitVec.ofNat System.Platform.numBits ref.index.val).toNat = ref.index.val
       have hlt : ref.index.val < 2 ^ System.Platform.numBits := by scalar_tac
       rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
     refine ⟨?_, ⟨art, h, ⟨BitVec.ofNat System.Platform.numBits ref.index.val⟩, hartF, hidxVal, hdecl⟩⟩
@@ -4292,7 +4291,7 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
       exact ⟨UInt32.ofNat idx32.val, mArt, hclos, hmArt, hnmEq, hdgEq, htcEq⟩
   -- Relate `DRefAllocated finalEnc ownNames` to `RefsInBounds k σ` and `depRowOf k σ`
   have hRowCountEq : σ.rowCount = ownRows.length := by
-    show sBlocks.flatten.length = ownRows.length
+    change sBlocks.flatten.length = ownRows.length
     have h1 : sBlocks.flatten.length = (sBlocks.map (·.length)).sum := List.length_flatten
     have h2 : ownRows.length = (ownEntries.map (·.wireRows.length)).sum := List.length_flatMap
     have h3 : ownEntries.map (·.wireRows.length) = ownEntries.map (·.rows.length) :=

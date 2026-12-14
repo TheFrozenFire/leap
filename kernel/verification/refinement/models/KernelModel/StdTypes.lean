@@ -2,7 +2,6 @@ module
 public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std
-set_option linter.dupNamespace false
 
 /-- The unconsumed elements of an owning array iterator. -/
 @[rust_type "core::array::iter::IntoIter"]

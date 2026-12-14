@@ -46,11 +46,11 @@ theorem HeapAtStart.empty {p : Nat} : HeapAtStart (Heap.empty : WorkerHeap p) :=
 theorem HeapAtStart.createLane {p : Nat} {h : WorkerHeap p} (hs : HeapAtStart h) :
     HeapAtStart h.createLane.2 := by
   refine ⟨fun k other hk => ?_, fun other => ?_, Heap.allocate_fresh hs.2.2 _ _ _⟩
-  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry k other = none
+  · change (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry k other = none
     simp only [Heap.allocate]
     rw [Heap.setEntry_away _ _ _ _ _ _ (.inl (Ne.symm hk))]
     exact hs.1 k other hk
-  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other = none ∨
+  · change (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other = none ∨
       (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other =
         some ⟨.threadLocal, ThreadLocal.initial p⟩
     simp only [Heap.allocate]

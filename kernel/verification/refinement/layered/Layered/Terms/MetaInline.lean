@@ -63,7 +63,7 @@ theorem inlineFree_bool (a b u : U32) (kind : scope_backend.PackedKind) (rng : U
       (inlineFree ⟨a, b, u, kind, core.convert.num.FromU8Bool.from leaf, rng⟩).val = 0 := by
   unfold inlineFree
   rw [free_shift_val, free_sat_val]
-  show UScalar.wrapping_shr_UScalar (core.convert.num.FromU8Bool.from leaf) 1#u8 < 127#u8 ∧
+  change UScalar.wrapping_shr_UScalar (core.convert.num.FromU8Bool.from leaf) 1#u8 < 127#u8 ∧
     (UScalar.wrapping_shr_UScalar (core.convert.num.FromU8Bool.from leaf) 1#u8).val = 0
   cases leaf <;> decide
 
@@ -189,7 +189,7 @@ theorem wide_zero_iff (x : U32) : (x &&& 2147483648#u32) = 0#u32 ↔ x.val < 2 ^
     have hc' : x.val.testBit 31 = true := by simpa using hc
     have h31 : Nat.testBit (2 ^ 31) 31 = true := by decide
     have h2147 : Nat.testBit 2147483648 31 = true := by decide
-    simp [hc', h31, h2147] at this
+    simp [hc', h2147] at this
   · exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) (by omega)))
 
 theorem from64_or (x y : U32) :
@@ -295,10 +295,10 @@ theorem flags_inline {x f : U8} (hx : x.val < 127) :
   obtain ⟨k1, k2⟩ := flag_bits_inline x.bv f.bv hxb
   refine ⟨u8_ext' ?_, fun h => u8_ext' ?_⟩
   · simp only [UScalar.wrapping_shr_UScalar_bv_eq, UScalar.bv_or, UScalar.bv_and,
-      UScalar.wrapping_shl_UScalar_bv_eq, h1, hone]
+      UScalar.wrapping_shl_UScalar_bv_eq, hone]
     exact k1
   · have hb := congrArg UScalar.bv h
-    simp only [UScalar.bv_and, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, h1, hone, hzero] at hb
+    simp only [UScalar.bv_and, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, hone, hzero] at hb
     simp only [UScalar.bv_and, hone, hzero]
     exact k2 hb
 
@@ -318,11 +318,11 @@ theorem flags_sat (f : U8) :
       (UScalar.wrapping_shl_UScalar 127#u8 1#u8 ||| (f &&& 1#u8)) 1#u8 = 127#u8 := by
     apply u8_ext'
     simp only [UScalar.wrapping_shr_UScalar_bv_eq, UScalar.bv_or, UScalar.bv_and,
-      UScalar.wrapping_shl_UScalar_bv_eq, h1, hone, h127]
+      UScalar.wrapping_shl_UScalar_bv_eq, hone, h127]
     exact k1
   refine ⟨by rw [hshr]; decide, fun h => u8_ext' ?_⟩
   have hb := congrArg UScalar.bv h
-  simp only [UScalar.bv_and, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, h1, hone, hzero, h127] at hb
+  simp only [UScalar.bv_and, UScalar.bv_or, UScalar.wrapping_shl_UScalar_bv_eq, hone, hzero, h127] at hb
   simp only [UScalar.bv_and, hone, hzero]
   exact k2 hb
 
@@ -542,7 +542,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
     have key : pn = pa ∧ pn1 = pb ∧ pa.rng ≠ core.num.U16.MAX ∧ pb.rng ≠ core.num.U16.MAX ∧
         MaskEnc s u raw := by
       by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
-      · rw [if_pos hz] at hst
+      · rw [ite_eq_left hz] at hst
         obtain ⟨hza, hzb⟩ := wide_zero_of_or hz
         obtain ⟨hra', hma⟩ := cma.inline_mask hza
         obtain ⟨hrb', hmb⟩ := cmb.inline_mask hzb
@@ -556,11 +556,11 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
           obtain ⟨hs0, hs1⟩ := inline_shr hzb hmb
           obtain ⟨h0, h1⟩ := inline_or hza hs0 hma hs1
           exact ⟨rfl, rfl, hra', hrb', .inr (.inl ⟨h0, h1.congr (fun k => by rw [ho]; simp)⟩)⟩
-      · rw [if_neg hz] at hst
+      · rw [ite_eq_right hz] at hst
         by_cases hra' : pa.rng < core.num.U16.MAX
-        · rw [if_pos hra'] at hst
+        · rw [ite_eq_left hra'] at hst
           by_cases hrb' : pb.rng < core.num.U16.MAX
-          · rw [if_pos hrb'] at hst
+          · rw [ite_eq_left hrb'] at hst
             obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
             cases s1 with
             | inr q => cases Result.ok_injective hst'
@@ -573,7 +573,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                 split at hs1
                 · cases Result.ok_injective hs1; exact .inl rfl
                 · rename_i hpbu
-                  simp only [wide_bit_eq, lift, bind_ok, not_wide_mask] at hs1
+                  simp only [not_wide_mask] at hs1
                   obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
                   obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
                   obtain ⟨hna, hpa', hwa⟩ := child_mask cma (u16_lt_max_ne hra') hpau hma
@@ -626,13 +626,13 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                           simp only at hs6
                           unwind hs6
                           all_goals cases Result.ok_injective hs6
-          · rw [if_neg hrb'] at hst
+          · rw [ite_eq_right hrb'] at hst
             cases Result.ok_injective hst
-        · rw [if_neg hra'] at hst
+        · rw [ite_eq_right hra'] at hst
           cases Result.ok_injective hst
     obtain ⟨hpn, hpn1, hra', hrb', hmask⟩ := key
     subst pn pn1
-    simp only [inline_free_eq, flag_poly_eq, lift, bind_ok] at h3
+    simp only [inline_free_eq, flag_poly_eq, bind_ok] at h3
     obtain ⟨len, hlen, h4⟩ := bind_eq_ok h3
     have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
     obtain ⟨o, hno, h5⟩ := bind_eq_ok h4
@@ -734,14 +734,14 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
     have hq := Result.ok_injective h3
     subst hq
     by_cases hz : ((pa.u ||| pb.u) &&& 2147483648#u32) = 0#u32
-    · rw [if_pos hz] at hst
+    · rw [ite_eq_left hz] at hst
       cases binder <;> simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hst <;>
         cases Result.ok_injective hst
-    · rw [if_neg hz] at hst
+    · rw [ite_eq_right hz] at hst
       by_cases hra' : pa.rng < core.num.U16.MAX
-      · rw [if_pos hra'] at hst
+      · rw [ite_eq_left hra'] at hst
         by_cases hrb' : pb.rng < core.num.U16.MAX
-        · rw [if_pos hrb'] at hst
+        · rw [ite_eq_left hrb'] at hst
           obtain ⟨s1, hs1, hst'⟩ := bind_eq_ok hst
           cases s1 with
           | inl u1 => cases Result.ok_injective hst'
@@ -755,7 +755,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
             split at hs1
             · cases Result.ok_injective hs1
             · rename_i hpbu
-              simp only [wide_bit_eq, lift, bind_ok, not_wide_mask] at hs1
+              simp only [not_wide_mask] at hs1
               obtain ⟨ma, hma, hs2⟩ := bind_eq_ok hs1
               obtain ⟨mb, hmb, hs3⟩ := bind_eq_ok hs2
               obtain ⟨hna, hpa', -⟩ := child_mask cma hra'' hpau hma
@@ -785,7 +785,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                   cases s3 with
                   | inr w => cases Result.ok_injective hs6
                   | inl _ =>
-                  simp only [inline_free_eq, flag_poly_eq, wide_bit_eq, lift, bind_ok] at hs6
+                  simp only [inline_free_eq, flag_poly_eq, bind_ok] at hs6
                   obtain ⟨len, hlen, hs7⟩ := bind_eq_ok hs6
                   have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
                   obtain ⟨o, hno, hs8⟩ := bind_eq_ok hs7
@@ -899,9 +899,9 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                         obtain ⟨self1, hrec, hs16⟩ := bind_eq_ok hs15
                         cases Result.ok_injective hs16
                         exact hcommit frb hfbv hfbs a2 _ ha2 hrec
-        · rw [if_neg hrb'] at hst
+        · rw [ite_eq_right hrb'] at hst
           cases Result.ok_injective hst
-      · rw [if_neg hra'] at hst
+      · rw [ite_eq_right hra'] at hst
         cases Result.ok_injective hst
 
 theorem inlineFree_le (p : scope_backend.PackedNode) : (inlineFree p).val ≤ 127 := by
@@ -1010,7 +1010,7 @@ theorem range_contains_u32 {lo hi x : U32}
     (h : core.ops.range.Range.contains core.cmp.PartialOrdU32 core.cmp.PartialOrdU32 core.cmp.PartialOrdU32
       { start := lo, «end» := hi } x = ok true) : lo.val ≤ x.val ∧ x.val < hi.val := by
   unfold core.ops.range.Range.contains at h
-  simp only [core.cmp.PartialOrdU32, liftFun2, core.cmp.impls.PartialOrdU32.le,
+  simp only [liftFun2, core.cmp.impls.PartialOrdU32.le,
     core.cmp.impls.PartialOrdU32.lt, bind_ok] at h
   by_cases h1 : lo.val ≤ x.val
   · simp only [h1, decide_true, ↓reduceIte, Result.ok.injEq, decide_eq_true_eq] at h
@@ -1169,7 +1169,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
             | Err _ => cases Result.ok_injective hs5
             | Ok widx =>
             obtain ⟨hwidx, -⟩ := try_from_ok hr
-            simp only [wide_bit_eq, lift, bind_ok] at hs5
+            simp only [wide_bit_eq, bind_ok] at hs5
             have hwb : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by
               rw [U32.wrapping_sub_val_eq, UScalar.size_def]; rfl
             split at hs5
@@ -1256,7 +1256,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
       split at hst1
       · cases Result.ok_injective hst1
       · rename_i hrmax
-        simp only [wide_bit_eq, lift, bind_ok] at hst1
+        simp only [wide_bit_eq, bind_ok] at hst1
         obtain ⟨s2, hs2, hst2⟩ := bind_eq_ok hst1
         cases s2 with
         | inr q2 =>
@@ -1390,7 +1390,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
           · cases Result.ok_injective hs1
       obtain ⟨hpn, hpn1, hpn2, hrt', hrv', hrb', hmask⟩ := key
       subst pn pn1 pn2
-      simp only [inline_free_eq, flag_poly_eq, lift, bind_ok] at hst4
+      simp only [inline_free_eq, flag_poly_eq, bind_ok] at hst4
       obtain ⟨len, hlen, h5⟩ := bind_eq_ok hst4
       have hlenv := arena_len_of_bounded hwf.packed.bounded hlen
       obtain ⟨o, hno, h6⟩ := bind_eq_ok h5
@@ -1440,7 +1440,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
           by_contra hc
           rcases not_or.mp hc with ⟨hc1, hc23⟩
           rcases not_or.mp hc23 with ⟨hc2, hc3⟩
-          simp only [not_not.mp hc1, not_not.mp hc2, not_not.mp hc3, ↓reduceIte, bind_ok] at hs2
+          simp only [not_not.mp hc1, not_not.mp hc2, not_not.mp hc3, ↓reduceIte] at hs2
           obtain ⟨w, hw, hs2'⟩ := bind_eq_ok hs2
           obtain ⟨_, _, hw1⟩ := bind_eq_ok hw
           obtain ⟨_, _, hw2⟩ := bind_eq_ok hw1

@@ -455,7 +455,6 @@ theorem reservedOK_of_not_reserved {rows : List Row} {r : Row}
   trivial
 
 -- One closing tactic serves all 23 reserved names, each using a different subset of the facts.
-set_option linter.unusedSimpArgs false in
 /-- A former, constructor or recursor row keeps `ReservedOK` under a renaming, against any rows. -/
 private theorem reservedOK_rename {rows₁ rows₂ : List Row} {r : Row}
     (hk : (∃ np ni cs rec refl nst all res idx, r.kind = .former np ni cs rec refl nst all res idx) ∨

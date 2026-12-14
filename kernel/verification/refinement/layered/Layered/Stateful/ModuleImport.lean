@@ -1178,7 +1178,7 @@ private theorem import_closure_src {owner : Option InputId}
         simp only [distinct, ↓reduceIte]
         exact import_includes_src later ran
       · rw [dite_eq_right distinct] at ran
-        simp only [distinct, ↓reduceIte]
+        simp only [distinct]
         exact (body_lift_ok ran).1
 
 end ImportAccess
@@ -1346,7 +1346,7 @@ private theorem read_references_loop_src {owner : Option InputId} {s : parse.Inp
                   obtain ⟨_, _, impossible⟩ := bind_eq_ok (last.trans (congrArg Result.ok hb))
                   cases (Result.ok_injective impossible)
               · replace readRun := (evalWith_dite_neg included).symm.trans readRun
-                simp only [included, ↓reduceIte]
+                simp only [included]
                 have last := (MBody.evalWith_lift_ok readRun).1
                 refine ⟨last, ?_⟩
                 intro b hb
@@ -3913,7 +3913,7 @@ private theorem declarationKeys_length (blocks : List DirectoryBlockRead) :
 
 private theorem displayKeys_length (blocks : List DirectoryBlockRead) :
     (displayKeys blocks).length = (declarationKeys blocks).length := by
-  simp [displayKeys, declarationKeys, List.length_flatMap, List.map_map]
+  simp [displayKeys, declarationKeys, List.length_flatMap]
 
 private def blockOffset (blocks : List DirectoryBlockRead) (index : Nat) : Nat :=
   (declarationKeys (blocks.take index)).length
@@ -10629,7 +10629,7 @@ private theorem register_owner_entry_outside {views next : parse.views.ModuleVie
     obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
     obtain ⟨owners, inserted, run⟩ := bind_eq_ok run
     have read := owner_entry_insert inserted key
-    rw [if_neg other] at read
+    rw [ite_eq_right other] at read
     unwind run
     all_goals
       cases Result.ok_injective run

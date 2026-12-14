@@ -182,7 +182,7 @@ private theorem independent_loop_ok {L : verified_arena.Arena level_ast.Univ} :
       · exact .inr h1
     · exact .inl hx
   dsimp only at h
-  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   have finish : ∀ (todo2 : alloc.vec.Vec U32)
       (seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
@@ -238,7 +238,7 @@ private theorem independent_loop_ok {L : verified_arena.Arena level_ast.Univ} :
   have hsub1 : ∀ x, SetMem seen x → SetMem seen1 x := fun x hx => (hmem x).mpr (.inr hx)
   simp only [Aeneas.Std.uncurry_apply_pair] at h
   by_cases hb : b = true
-  · simp only [hb, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  · simp only [hb, ↓reduceIte] at h
     peel h as ⟨nv, hview⟩
     have hbnd : e1.val < termLen t.scope := by
       unfold scope_backend.Storage.free_at at hm
@@ -348,7 +348,7 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
       (f := inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32) slice_pops
       (g := fieldIndex) (fun c x y c' hc => by
         simp only [inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32.call_mut,
-          term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at hc
+          term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hc
         obtain ⟨n, hn, hc⟩ := bind_eq_ok hc
         cases n with
         | Free i1 =>

@@ -76,7 +76,7 @@ theorem OuterOKIn.of_post {A : Bool} {rows : U32 → Option env.Decl} {W : World
     by rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known, ?_⟩, worldIn_congr A hW⟩
   cases A
   · trivial
-  · show ∀ n, (engineWorld en').authorized n → NatReservedOK (engineWorld en')
+  · change ∀ n, (engineWorld en').authorized n → NatReservedOK (engineWorld en')
     rw [hW]; exact ho.nat
 
 theorem OuterOKIn.with_depths {A : Bool} {rows : U32 → Option env.Decl} {en : nbe.Engine}
@@ -139,7 +139,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W W' : World} {G : Gh
       by_contra hge
       rw [List.getElem?_eq_none (by omega)] at hget
       cases hget
-    show lv.val[l.index]? = _
+    change lv.val[l.index]? = _
     rw [hlv, List.getElem?_append_left hlt]
     exact hget
   exact { h with
@@ -162,7 +162,7 @@ theorem worldIn_natOp_step {A : Bool} {en : nbe.Engine} {t' : term.Terms}
       nbe.View.name (engineView en) :=
     funext fun _ => view_name_env (show (engineView _).env = (engineView en).env from rfl)
   cases A <;>
-    (show (engineWorld { en with t := t', locals := lv, local_binders := lb }).natOp = (engineWorld en).natOp
+    (change (engineWorld { en with t := t', locals := lv, local_binders := lb }).natOp = (engineWorld en).natOp
      unfold engineWorld
      rw [hname])
 

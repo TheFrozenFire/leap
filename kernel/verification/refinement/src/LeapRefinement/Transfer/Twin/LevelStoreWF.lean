@@ -89,16 +89,16 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
       | inl _ =>
         simp only at h
         by_cases hm : length = core.num.Usize.MAX
-        · rw [if_pos hm] at h
+        · rw [ite_eq_left hm] at h
           cases Result.ok_injective h
           exact ⟨hw, hfm⟩
-        · rw [if_neg hm] at h
+        · rw [ite_eq_right hm] at h
           obtain ⟨i, hi, h⟩ := bind_eq_ok h
           by_cases hg : length > i
-          · rw [if_pos hg] at h
+          · rw [ite_eq_left hg] at h
             cases Result.ok_injective h
             exact ⟨hw, hfm⟩
-          · rw [if_neg hg] at h
+          · rw [ite_eq_right hg] at h
             obtain ⟨index, hidx, h⟩ := bind_eq_ok h
             obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
             obtain ⟨hints1, hins, h⟩ := bind_eq_ok h
@@ -175,16 +175,16 @@ theorem verified_level_store.intern_wf {source : verified_arena.Arena level_ast.
       | inl _ =>
         simp only at h
         by_cases hm : length = core.num.Usize.MAX
-        · rw [if_pos hm] at h
+        · rw [ite_eq_left hm] at h
           cases Result.ok_injective h
           exact ⟨hw, hfm⟩
-        · rw [if_neg hm] at h
+        · rw [ite_eq_right hm] at h
           obtain ⟨i, hi, h⟩ := bind_eq_ok h
           by_cases hg : length > i
-          · rw [if_pos hg] at h
+          · rw [ite_eq_left hg] at h
             cases Result.ok_injective h
             exact ⟨hw, hfm⟩
-          · rw [if_neg hg] at h
+          · rw [ite_eq_right hg] at h
             obtain ⟨index, hidx, h⟩ := bind_eq_ok h
             obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
             obtain ⟨hints1, hins, h⟩ := bind_eq_ok h

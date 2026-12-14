@@ -981,7 +981,7 @@ theorem projection_type_loop0_loop0_stepP {W : World} {cl : PureClosures} {own :
   obtain ⟨rest, hcall⟩ := of_atCursor hcall
   dsimp only [projectionFieldLoopMember] at hcall
   rw [Twin.Body.Kernel.nbe.Engine.projection_type_loop0_loop0.member.eq_body] at hcall
-  simp only [Prod.fst] at hcall
+  simp only at hcall
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
   obtain ⟨⟨o1, iter1⟩, hnext, hcall⟩ := bind_lift_ok hcall
   obtain ⟨hnextSome, hnextNone⟩ := range_next_u32_spec hnext
@@ -1366,7 +1366,7 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
   obtain ⟨rest, hcall⟩ := of_atCursor hcall
   dsimp only [projectionTypeMember] at hcall
   rw [Twin.Body.Kernel.nbe.Engine.projection_type.member.eq_body] at hcall
-  simp only [Prod.fst] at hcall
+  simp only at hcall
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsA⟩
   obtain ⟨⟨r0, self1⟩, qWh, hwh, afterWhnf⟩ := bind_call_ok hcall
   have legalWh : AllReplies (LegalReply cl own) qWh := by
@@ -1796,7 +1796,7 @@ theorem projection_type_loop0_stepP {W : World} {cl : PureClosures} {own : Optio
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
   dsimp only [projectionParamLoopMember] at hcall
   rw [Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member.eq_body] at hcall
-  simp only [Prod.fst, Prod.snd] at hcall
+  simp only at hcall
   have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
   obtain ⟨⟨o1, iter1⟩, hnext, hcall⟩ := bind_lift_ok hcall
   obtain ⟨hnextSome, hnextNone⟩ := range_next_usize_spec hnext

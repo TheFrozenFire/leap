@@ -3,8 +3,9 @@
 # commit with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
 # `Generated.stamp`.
 #
-# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time). Charon runs with the Rust
-# toolchain of the caller's environment (`nightly-2026-09-17`, see REPRODUCE.md).
+# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time). Charon runs cargo
+# through rustup with the toolchain it pins (`nightly-2026-09-17`, see REPRODUCE.md); the script clears
+# `CHARON_TOOLCHAIN_IS_IN_PATH` so the caller's environment cannot substitute another one.
 #
 # Usage:
 #   CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh
@@ -33,6 +34,7 @@ src_digest=$(
   } | sha256sum | cut -d' ' -f1
 )
 
+unset CHARON_TOOLCHAIN_IS_IN_PATH
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/leap-extract-target}"
 out="$work/out"
 
@@ -58,7 +60,6 @@ python3 "$refinement/scripts/check_external_templates.py"
   echo "translate $(cd "$here" && sha256sum translate.sh | cut -d' ' -f1)"
   echo "generated $("$here/generated-digest.sh" "$gen_dir")"
   echo "charon $("$CHARON" version)"
-  echo "rustc $(rustc --version)"
   echo "aeneas $("$AENEAS" -version | awk '{print $2}')"
   echo "lean $(cat "$refinement/lean-toolchain")"
 } > "$gen_dir/Generated.stamp"

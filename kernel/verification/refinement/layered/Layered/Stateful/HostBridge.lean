@@ -1604,7 +1604,7 @@ theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
     have hφ : ∀ i : Fin psN.length, φ psN[i] = ν i := by
       intro i
       have hex : ∃ j : Fin psN.length, psN[j] = psN[i] := ⟨i, rfl⟩
-      simp only [φ, dif_pos hex]
+      simp only [φ, dite_eq_left hex]
       congr 1
       exact Fin.ext ((List.Nodup.getElem_inj_iff hndN).mp hex.choose_spec)
     rw [← hL ν φ hφ, ← hR ν φ hφ]
@@ -2622,7 +2622,7 @@ theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
   have hψ : ∀ p nm, decodeName p = some nm → φ p = ψ nm := by
     intro p nm hd
     have hx : ∃ p, decodeName p = some nm := ⟨p, hd⟩
-    simp only [ψ, dif_pos hx]
+    simp only [ψ, dite_eq_left hx]
     rw [hinj _ _ _ hx.choose_spec hd]
   rw [hlink φ ψ hψ, level_eval_cast]
   apply h

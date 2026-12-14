@@ -1187,7 +1187,7 @@ theorem Inv.safe_of_nat_bool {k : K} (hinv : Inv k) {r : Row} (hr : r ∈ allRow
   rcases hnm with h | h | h | h | h | h <;>
     (rw [h] at hres
      simp only [step_mkStr1_eq_mkStr1, step_mkStr1_eq_mkStr2, step_mkStr2_eq_mkStr1,
-       step_mkStr2_eq_mkStr2, String.reduceEq, and_false, false_and, and_self, ↓reduceIte] at hres
+       step_mkStr2_eq_mkStr2, String.reduceEq, and_false, and_self, ↓reduceIte] at hres
      exact ⟨hres.1, hres.2.1⟩)
 
 /-- In any `Model.Inv k`, an entry containing `` `Nat `` also contains safe rows for
@@ -1200,8 +1200,7 @@ theorem Inv.nat_ctors_same_entry {k : K} (hinv : Inv k) {i : Nat} {e : Entry}
   obtain ⟨_, hres⟩ := rowsOf_reservedOK_any hrows r hr
   unfold ReservedOK at hres
   rw [hnm] at hres
-  simp only [step_mkStr1_eq_mkStr1, step_mkStr1_eq_mkStr2, step_mkStr2_eq_mkStr1,
-    step_mkStr2_eq_mkStr2, String.reduceEq, and_false, false_and, and_self, ↓reduceIte] at hres
+  simp only [step_mkStr1_eq_mkStr1, step_mkStr1_eq_mkStr2, String.reduceEq, ↓reduceIte] at hres
   obtain ⟨hu, _, _, ⟨rec, refl, res, idx, hk⟩, _⟩ := hres
   have hct := rowsOf_former_ctors_mem hrows hr hu hk
   obtain ⟨rz, hrz, hzn, hzu, hzp⟩ := hct `Nat.zero (by simp)
@@ -1218,8 +1217,7 @@ theorem Inv.bool_ctors_same_entry {k : K} (hinv : Inv k) {i : Nat} {e : Entry}
   obtain ⟨_, hres⟩ := rowsOf_reservedOK_any hrows r hr
   unfold ReservedOK at hres
   rw [hnm] at hres
-  simp only [step_mkStr1_eq_mkStr1, step_mkStr1_eq_mkStr2, step_mkStr2_eq_mkStr1,
-    step_mkStr2_eq_mkStr2, String.reduceEq, and_false, false_and, and_self, ↓reduceIte] at hres
+  simp only [step_mkStr1_eq_mkStr1, step_mkStr1_eq_mkStr2, String.reduceEq, ↓reduceIte] at hres
   obtain ⟨hu, _, _, ⟨rec, refl, res, idx, hk⟩, _⟩ := hres
   have hct := rowsOf_former_ctors_mem hrows hr hu hk
   obtain ⟨rt, hrt, htn, htu, htp⟩ := hct `Bool.true (by simp)

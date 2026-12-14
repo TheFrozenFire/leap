@@ -453,10 +453,10 @@ private theorem mutual_scan_src {s : parse.Input}
             have packed := midReads.terms.packed
             have mappedSource := parse.Input.declaration_scope_error_src packed legal enrich
             cases Result.ok_injective (MBody.evalWith_lift_ok mappedTail).1
-            simp only [core.result.Result.map_err, Aeneas.Std.uncurry_apply_pair, bind_ok]
+            simp only [core.result.Result.map_err]
             try dsimp only [Aeneas.Std.uncurry, Function.uncurry]
             simp only [parse.Input.mutual_definitions.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once.eq_def,
-              Aeneas.Std.uncurry_apply_pair, mappedSource, bind_ok]
+              Aeneas.Std.uncurry_apply_pair, mappedSource]
             simpa only [bind_ok, Aeneas.Std.bind_tc_ok] using rejected mapped mid (Result.ok_injective (MBody.evalWith_lift_ok run).1).symm
           | Ok unit =>
             cases unit
@@ -464,7 +464,7 @@ private theorem mutual_scan_src {s : parse.Input}
             obtain ⟨next, eq, run⟩ := bind_lift_ok run
             cases Result.ok_injective eq
             try dsimp only [Aeneas.Std.uncurry, Function.uncurry]
-            simp only [core.result.Result.map_err, Aeneas.Std.uncurry_apply_pair, bind_ok]
+            simp only [core.result.Result.map_err, bind_ok]
             obtain ⟨⟨checked, final⟩, _, checkedRun, run⟩ := bind_body_ok run
             obtain ⟨checkedSource, finalReads, finalView⟩ := mutual_uninterpreted_src midReads legal checkedRun
             erw [checkedSource, bind_ok]
@@ -480,9 +480,8 @@ private theorem mutual_scan_src {s : parse.Input}
               have mappedSource := parse.Input.declaration_scope_error_src packed legal enrich
               cases Result.ok_injective (MBody.evalWith_lift_ok mappedTail).1
               try dsimp only [Aeneas.Std.uncurry, Function.uncurry]
-              simp only [core.result.Result.map_err,
-                parse.Input.mutual_definitions.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once.eq_def,
-                Aeneas.Std.uncurry_apply_pair, mappedSource, bind_ok]
+              simp only [parse.Input.mutual_definitions.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once.eq_def,
+                Aeneas.Std.uncurry_apply_pair, mappedSource]
               simpa only [bind_ok, Aeneas.Std.bind_tc_ok] using rejected mapped final (Result.ok_injective (MBody.evalWith_lift_ok run).1).symm
             | Ok unit =>
               cases unit
@@ -490,7 +489,7 @@ private theorem mutual_scan_src {s : parse.Input}
               obtain ⟨next, eq, run⟩ := bind_lift_ok run
               cases Result.ok_injective eq
               try dsimp only [Aeneas.Std.uncurry, Function.uncurry]
-              simp only [core.result.Result.map_err, Aeneas.Std.uncurry_apply_pair, bind_ok]
+              simp only [bind_ok]
               obtain ⟨context, contextRun, run⟩ := bind_lift_ok run
               rw [contextRun, bind_ok]
               obtain ⟨captured, derefRun, run⟩ := bind_lift_ok run

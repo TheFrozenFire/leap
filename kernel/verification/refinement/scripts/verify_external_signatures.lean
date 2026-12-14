@@ -5,7 +5,6 @@ import Kernel.TypesExternal
 import Kernel.FunsExternal
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
-set_option linter.unusedVariables false
 
 namespace TemplateSignatureCheck
 

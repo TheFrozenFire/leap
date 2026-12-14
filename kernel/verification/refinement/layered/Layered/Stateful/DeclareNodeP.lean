@@ -279,7 +279,6 @@ theorem term.Terms.constant_src {t : term.Terms} {nm : U32} {us : Slice U32}
   rw [args, bind_ok]
   exact term.Terms.node_src terms levels bases legal run
 
-set_option linter.unusedVariables false in
 theorem scope_backend.Storage.node_unpacked_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
@@ -290,7 +289,6 @@ theorem scope_backend.Storage.node_unpacked_src
     s.node node leaf true = Result.ok out :=
   scope_backend.Storage.node_src wf bases legal run
 
-set_option linter.unusedVariables false in
 theorem term.Terms.node_unpacked_src {t : term.Terms} {node : expr_ast.Node}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
@@ -301,7 +299,6 @@ theorem term.Terms.node_unpacked_src {t : term.Terms} {node : expr_ast.Node}
     t.node node = Result.ok out :=
   term.Terms.node_src terms levels bases legal run
 
-set_option linter.unusedVariables false in
 theorem term.Terms.constant_unpacked_src {t : term.Terms} {nm : U32} {us : Slice U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
@@ -958,7 +955,7 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
             · simp only [different, ↓reduceIte] at finish ⊢
               cases Result.ok_injective finish
               exact ⟨rfl, pre⟩
-            · simp only [different, ↓reduceIte] at finish ⊢
+            · simp only [different] at finish ⊢
               cases Result.ok_injective finish
               exact ⟨rfl, pre⟩
           | App _ _ =>

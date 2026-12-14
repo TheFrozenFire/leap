@@ -18,7 +18,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.new_root
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.release_checking_memory
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.arena.Encoder.address_literal_support
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.term
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.validate_rules
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.reorder_jobs_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.check_quotient_members_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.quotient_member
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.register_installed_loop2
+set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.restore_partial_definitions
 set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L006_3

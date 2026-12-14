@@ -887,7 +887,6 @@ theorem error_import_terms_frameP
     cases (Prod.mk.inj (Result.ok_injective done)).2
     exact ⟨frame.1.target, frame.1.targetNames, frame.1.grows, frame.2⟩
 
-set_option linter.unusedVariables false in
 /-- Importing a diagnostic preserves the caller’s physical frame and backing. -/
 theorem error_import_phys_frameP
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {base out : term.Terms}

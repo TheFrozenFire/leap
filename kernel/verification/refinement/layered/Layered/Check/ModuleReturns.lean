@@ -831,7 +831,6 @@ theorem WriterEntryReady.check_queued {before after : parse.Input} {budgets : Us
     simp only [Bool.false_eq_true, ↓reduceIte] at call
     delta parse.Input.guarded at call
     simp only [core.mem.replace,
-      parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic,
       parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once] at call
     obtain ⟨⟨_, inp1⟩, hbody, hret⟩ := bind_eq_ok call
     cases (Prod.mk.inj (Result.ok_injective hret)).2

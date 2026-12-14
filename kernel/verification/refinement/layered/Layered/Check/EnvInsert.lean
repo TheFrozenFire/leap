@@ -355,7 +355,7 @@ theorem env_insert_decls_flat_ok {ev ev' : env.Environment} {d : env.Decl}
               have eq := Result.ok_injective select
               subst path
               intro _
-              show (back (some m)).flat = ev.decls.flat
+              change (back (some m)).flat = ev.decls.flat
               rw [restore]
               exact map_insert_if_absent_flat_decl insert
             | false =>

@@ -785,7 +785,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G, σ_h, eHead, EnginePost.refl hinv, hrepH, hpk, hσHBel, hHUs,
         by rw [hargs1Val, List.length_take]; omega, htt ▸ hchain, hhfH, htt ▸ hhfArgs, hbridge⟩
   by_cases hposU : args_len > 0#usize
-  · rw [if_pos hposU] at hs
+  · rw [ite_eq_left hposU] at hs
     obtain ⟨pk, hpkk, hs⟩ := bind_eq_ok hs
     have hpkEq : pk = hp.kind := (Result.ok_injective hpkk).symm
     obtain ⟨bk, hbk, hs⟩ := bind_eq_ok hs
@@ -958,7 +958,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
           cases Result.ok_injective hcall
           exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp1.trans hp2, (by receipt)⟩,
                  fun _ _ _ _ _ _ heq => (nomatch heq)⟩
-  · rw [if_neg hposU] at hs
+  · rw [ite_eq_right hposU] at hs
     exact handleStop (Result.ok_injective hs).symm
 
 /-- Batch D step theorem for `nbe.Engine.infer_compound_loop1` on `Proof.Core`. -/
@@ -975,7 +975,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
     evalOrigin_env_usable hallow
   by_cases hpos : idx > 0#usize
   swap
-  · rw [if_neg hpos] at hcall
+  · rw [ite_eq_right hpos] at hcall
     have hidx0 : idx.val = 0 := by have : ¬ (0 < idx.val) := hpos; omega
     rw [hidx0, List.take_zero, List.reverse_nil] at hchain
     have heEq : eCur = e := hchain.nil_eq
@@ -997,7 +997,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
       | true =>
         simp only [↓reduceIte]
         exact ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry, fun _ _ _ _ _ _ _ h => h⟩
-  rw [if_pos hpos] at hcall
+  rw [ite_eq_left hpos] at hcall
   have hidxPos : 0 < idx.val := hpos
   obtain ⟨⟨r0, self1⟩, htypi, hcall⟩ := bind_eq_ok hcall
   simp only [Aeneas.Std.uncurry_apply_pair] at hcall
@@ -1141,7 +1141,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
               (Evidence W G3.locals (evalOrigin W Δ G.handles env1 e) (.eval σ a X) ∨
                (X = .unused ∧ PiAvoids W (.pi d σ_pi b))) := by
         by_cases hsb0 : sb = 0#u16
-        · rw [if_pos hsb0] at hbody
+        · rw [ite_eq_left hsb0] at hbody
           obtain ⟨vw1, hvw1, hbody⟩ := bind_eq_ok hbody
           obtain ⟨ei, hei, hbody⟩ := bind_eq_ok hbody
           have havoid : ∀ i, Avoids W b i :=
@@ -1174,7 +1174,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
               .inr ⟨rfl, havoid 0⟩⟩
             intro Δ' hcur hΔ'
             exact .instPi (Derives.eval_agree (hevτ Δ' hcur (huOrig Δ' hΔ')) rfl hAgree hRestr)
-        · rw [if_neg hsb0] at hbody
+        · rw [ite_eq_right hsb0] at hbody
           obtain ⟨vw1, hvw1, hbody⟩ := bind_eq_ok hbody
           obtain ⟨bits, hmask, hbody⟩ := bind_eq_ok hbody
           obtain ⟨i3, hi3, hbody⟩ := bind_eq_ok hbody
@@ -1491,7 +1491,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
               (Evidence W G3.locals (evalOrigin W Δ G.handles env1 e) (.eval σ a X) ∨
                (X = .unused ∧ PiAvoids W (.pi d σ_pi b))) := by
         by_cases hsb0 : sb = 0#u16
-        · rw [if_pos hsb0] at hbody
+        · rw [ite_eq_left hsb0] at hbody
           obtain ⟨vw1, hvw1, hbody⟩ := bind_eq_ok hbody
           obtain ⟨ei, hei, hbody⟩ := bind_eq_ok hbody
           have havoid : ∀ i, Avoids W b i :=
@@ -1524,7 +1524,7 @@ theorem infer_compound_loop1_step {W : World} {fs : Proof.Core.Functions}
               .inr ⟨rfl, havoid 0⟩⟩
             intro Δ' hcur hΔ'
             exact .instPi (Derives.eval_agree (hevτ Δ' hcur (huOrig Δ' hΔ')) rfl hAgree hRestr)
-        · rw [if_neg hsb0] at hbody
+        · rw [ite_eq_right hsb0] at hbody
           obtain ⟨vw1, hvw1, hbody⟩ := bind_eq_ok hbody
           obtain ⟨bits, hmask, hbody⟩ := bind_eq_ok hbody
           obtain ⟨i3, hi3, hbody⟩ := bind_eq_ok hbody
@@ -4125,7 +4125,7 @@ private theorem array_update_take_sp {α : Type} {N : Usize} {xs ys : Std.Array 
     have hset : (Array.from (xs.val.set i.val x) (by have := xs.property; simp [*]) : Std.Array α N).val =
         xs.val.set i.val x := Array.from_val _ _
     refine ⟨hi, ?_, by rw [hset, List.length_set]⟩
-    rw [hset, List.take_succ, List.take_set, List.set_eq_of_length_le (by simp),
+    rw [hset, List.take_add_one, List.take_set, List.set_eq_of_length_le (by simp),
       List.getElem?_set_self hi]
     rfl
 
@@ -4666,7 +4666,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
           (∃ G1 err en1, s10 = .inr (.Err err, en1) ∧ EnginePost W G Δ en en1 G1 ∧
             FailureIn W G1 Δ en1 err) := by
         by_cases hn0 : n = 0#usize
-        · rw [if_pos hn0] at hs10
+        · rw [ite_eq_left hn0] at hs10
           subst hn0
           have hpv0 : preVals = [] := forall₂_take_zero_sp h0v hpre
           subst hpv0
@@ -4687,7 +4687,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
               by rw [hp1.ghost.envOrigin hpeRep]; exact hpeUs,
               by rw [h0v, List.take_zero]; exact fun _ h => (nomatch h),
               hDR, hscD _ hσpiBel, huD.trans hRef, evidence_mono_origin hRef hevD⟩
-        · rw [if_neg hn0] at hs10
+        · rw [ite_eq_right hn0] at hs10
           obtain ⟨sl, hsl, hs10⟩ := bind_eq_ok hs10
           have hslVal : sl.val = pushed.val := by
             simp only [lift] at hsl; rw [← Result.ok_injective hsl]; simp [Array.to_slice]
@@ -4816,12 +4816,12 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G4, hp4, hfeRep, hfeUs⟩ := eval_under_args_mut_loop_spec_sp
               (o := evalOrigin W Δ G.handles env1 e) (as_ := pv2) hpRest.inv (hrep2.mono hp1R.ext)
               (by
-                show List.Forall₂ _ (sl12.val.drop 0) pv2
+                change List.Forall₂ _ (sl12.val.drop 0) pv2
                 rw [List.drop_zero, hsl12Val]
                 exact hpv2.imp (fun _ _ h => h.mono hp1R.ext))
               hoA (by rw [hp1R.ghost.envOrigin hrep2]; exact hu2)
               (by
-                show ∀ u ∈ sl12.val.drop 0, _
+                change ∀ u ∈ sl12.val.drop 0, _
                 rw [List.drop_zero, hsl12Val]
                 exact usable_vals_post_sp hp1R hpv2 hpu2)
               (loop1_loop1_loop0_eq hloop)
@@ -4886,7 +4886,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
       (∃ G3 err en3, s11 = .inr (.Err err, en3) ∧ EnginePost W G2 Δ en2 en3 G3 ∧
         FailureIn W G3 Δ en3 err) := by
     by_cases hsb0 : sb = 0#u16
-    · rw [if_pos hsb0] at hs11
+    · rw [ite_eq_left hsb0] at hs11
       obtain ⟨vw1, hvw1, hs11⟩ := bind_eq_ok hs11
       obtain ⟨root, hroot, hs11⟩ := bind_eq_ok hs11
       cases Result.ok_injective hs11
@@ -4905,7 +4905,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
         exact Derives.eval_agree hev rfl
           ⟨by unfold CEnv.subst; rw [← hsubEq]; rfl, fun i hna => absurd (havoid i) hna⟩
           ⟨hsubEq, fun i a ha => by cases ha⟩
-    · rw [if_neg hsb0] at hs11
+    · rw [ite_eq_right hsb0] at hs11
       obtain ⟨vw1, hvw1, hs11⟩ := bind_eq_ok hs11
       obtain ⟨bits, hmask, hs11⟩ := bind_eq_ok hs11
       obtain ⟨i4, hi4, hs11⟩ := bind_eq_ok hs11
@@ -4960,7 +4960,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
           UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.env penv3) ∧
           (∀ u ∈ pushed.val.take n3'.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.val u)) := by
         by_cases hsp : n2 = nbe.SPINE
-        · rw [if_pos hsp] at hfl
+        · rw [ite_eq_left hsp] at hfl
           obtain ⟨iter, hiter, hfl⟩ := bind_eq_ok hfl
           obtain ⟨⟨e8, penv4⟩, hloop, hfl⟩ := bind_eq_ok hfl
           obtain ⟨rfl, hpe, rfl⟩ : e8 = e7 ∧ penv4 = penv3 ∧ (0#usize) = n3' := by
@@ -4990,7 +4990,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
           refine ⟨G4, pushArgs σ2 pv2, [], hp4, by rw [h0v]; omega, hrep4,
             by rw [h0v, List.take_zero]; exact .nil, hpvEq, hu4,
             by rw [h0v, List.take_zero]; exact fun _ h => nomatch h⟩
-        · rw [if_neg hsp] at hfl
+        · rw [ite_eq_right hsp] at hfl
           obtain ⟨rfl, rfl, rfl⟩ : en3 = e7 ∧ penv2 = penv3 ∧ n2 = n3' := by
             have := Result.ok_injective hfl
             simp only [Prod.mk.injEq] at this
@@ -5051,7 +5051,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
   · -- Recurse on the Pi body `b1 = Pi nd nb`.
     obtain ⟨hidx1Pos, hkPi⟩ := hrec
     have hndPi : W.node b1 = some (.Pi bp.a bp.b) := (hPk hkPi) ▸ hndB0
-    rw [if_pos (show idx1 > 0#usize from hidx1Pos)] at hs13
+    rw [ite_eq_left (show idx1 > 0#usize from hidx1Pos)] at hs13
     obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
     have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
     subst hpkEq
@@ -5086,7 +5086,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
   · -- The walk stops here: the type is `b1` under the pushed arguments.
     have hs13' : s13 = .inl () := by
       by_cases hpos : idx1 > 0#usize
-      · rw [if_pos hpos] at hs13
+      · rw [ite_eq_left hpos] at hs13
         obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
         have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
         subst hpkEq
@@ -5099,7 +5099,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
         subst hb2F
         simp only [Bool.false_eq_true, ↓reduceIte] at hs13
         exact (Result.ok_injective hs13).symm
-      · rw [if_neg hpos] at hs13
+      · rw [ite_eq_right hpos] at hs13
         exact (Result.ok_injective hs13).symm
     subst hs13'
     have hσ3B : ∀ k, σ.Below k → σ3.Below k := fun k hk => (pushArgs_below_inv_sp (hbel3 k hk)).1
@@ -5118,7 +5118,7 @@ theorem infer_compound_loop1_1_step {W : World} {fs : Proof.Core.Functions}
       intro L' T1 hgL hT1
       exact spineBridge_sp hndNext hP0 hchk3 hkind hgL
         (fun Δ' hcur hΔ' => .instPi (htrans Δ' T1 (hT1 Δ' hcur hΔ')))
-    · rw [if_neg hn30] at hs12
+    · rw [ite_eq_right hn30] at hs12
       obtain ⟨sl14, hsl14, hs12⟩ := bind_eq_ok hs12
       have hsl14Val : sl14.val = pushed3.val.take n3.val := array_index_range_to_val_sp hsl14
       obtain ⟨⟨r6, en4⟩, heua, hs12⟩ := bind_eq_ok hs12
@@ -5229,7 +5229,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
           (∃ G1 err en1, s10 = .inr (.Err err, en1) ∧ EnginePost W G Δ en en1 G1 ∧
             FailureIn W G1 Δ en1 err) := by
         by_cases hn0 : n = 0#usize
-        · rw [if_pos hn0] at hs10
+        · rw [ite_eq_left hn0] at hs10
           subst hn0
           have hpv0 : preVals = [] := forall₂_take_zero_sp h0v hpre
           subst hpv0
@@ -5238,7 +5238,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨-, hp1R, hp1U⟩ := hcurNone hcpe
             rw [hcpe] at hs10
             have hisNone : core.option.Option.is_none (none : Option U32) = true := rfl
-            rw [hisNone, if_pos rfl] at hs10
+            rw [hisNone, ite_eq_left rfl] at hs10
             obtain ⟨⟨r1, en1⟩, hld, hs10⟩ := bind_eq_ok hs10
             have hPBel : (CVal.pi d0 σ_pi body).Below en.d.val := hQBel'
             obtain ⟨G1, hp1, hldOut⟩ := hc.lam_domain hinv hp1R (.inr trivial) hPBel (hp1U Δ hoA) hld
@@ -5259,7 +5259,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
             subst hdomE
             rw [hcpe] at hs10
             have hisNone : core.option.Option.is_none (some pe) = false := rfl
-            rw [hisNone, if_neg (by simp)] at hs10
+            rw [hisNone, ite_eq_right (by simp)] at hs10
             obtain ⟨⟨r1, en1⟩, hev, hs10⟩ := bind_eq_ok hs10
             obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hpeRep hσpiBel (hpeUs Δ hoA) hev
             have hRef : UsableBy (evalOrigin W Δ G.handles env1 e) (evalOrigin W Δ G1.handles pi_env dom) := by
@@ -5278,7 +5278,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
                 by rw [h0v, List.take_zero]; exact fun _ h => (nomatch h),
                 hDR, hscD _ hσpiBel, huD.trans hRef,
                 fun Δ' hcur hΔ' => .domPi (evidence_mono_origin hRef hevD Δ' hcur hΔ')⟩
-        · rw [if_neg hn0] at hs10
+        · rw [ite_eq_right hn0] at hs10
           have hdomE : dom = d0 := hdomEq (by
             cases hcpe : cur_pi_expr with
             | none => exact absurd (hcurNone hcpe).1 hn0
@@ -5413,12 +5413,12 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G4, hp4, hfeRep, hfeUs⟩ := eval_under_args_mut_loop_spec_sp
               (o := evalOrigin W Δ G.handles env1 e) (as_ := pv2) hpRest.inv (hrep2.mono hp1R.ext)
               (by
-                show List.Forall₂ _ (sl12.val.drop 0) pv2
+                change List.Forall₂ _ (sl12.val.drop 0) pv2
                 rw [List.drop_zero, hsl12Val]
                 exact hpv2.imp (fun _ _ h => h.mono hp1R.ext))
               hoA (by rw [hp1R.ghost.envOrigin hrep2]; exact hu2)
               (by
-                show ∀ u ∈ sl12.val.drop 0, _
+                change ∀ u ∈ sl12.val.drop 0, _
                 rw [List.drop_zero, hsl12Val]
                 exact usable_vals_post_sp hp1R hpv2 hpu2)
               (loop1_loop2_loop0_eq hloop)
@@ -5483,7 +5483,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
       (∃ G3 err en3, s11 = .inr (.Err err, en3) ∧ EnginePost W G2 Δ en2 en3 G3 ∧
         FailureIn W G3 Δ en3 err) := by
     by_cases hsb0 : sb = 0#u16
-    · rw [if_pos hsb0] at hs11
+    · rw [ite_eq_left hsb0] at hs11
       obtain ⟨vw1, hvw1, hs11⟩ := bind_eq_ok hs11
       obtain ⟨root, hroot, hs11⟩ := bind_eq_ok hs11
       cases Result.ok_injective hs11
@@ -5502,7 +5502,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
         exact Derives.eval_agree hev rfl
           ⟨by unfold CEnv.subst; rw [← hsubEq]; rfl, fun i hna => absurd (havoid i) hna⟩
           ⟨hsubEq, fun i a ha => by cases ha⟩
-    · rw [if_neg hsb0] at hs11
+    · rw [ite_eq_right hsb0] at hs11
       obtain ⟨vw1, hvw1, hs11⟩ := bind_eq_ok hs11
       obtain ⟨bits, hmask, hs11⟩ := bind_eq_ok hs11
       obtain ⟨i4, hi4, hs11⟩ := bind_eq_ok hs11
@@ -5557,7 +5557,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
           UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.env penv3) ∧
           (∀ u ∈ pushed.val.take n3'.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.val u)) := by
         by_cases hsp : n2 = nbe.SPINE
-        · rw [if_pos hsp] at hfl
+        · rw [ite_eq_left hsp] at hfl
           obtain ⟨iter, hiter, hfl⟩ := bind_eq_ok hfl
           obtain ⟨⟨e8, penv4⟩, hloop, hfl⟩ := bind_eq_ok hfl
           obtain ⟨rfl, hpe, rfl⟩ : e8 = e7 ∧ penv4 = penv3 ∧ (0#usize) = n3' := by
@@ -5587,7 +5587,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
           refine ⟨G4, pushArgs σ2 pv2, [], hp4, by rw [h0v]; omega, hrep4,
             by rw [h0v, List.take_zero]; exact .nil, hpvEq, hu4,
             by rw [h0v, List.take_zero]; exact fun _ h => nomatch h⟩
-        · rw [if_neg hsp] at hfl
+        · rw [ite_eq_right hsp] at hfl
           obtain ⟨rfl, rfl, rfl⟩ : en3 = e7 ∧ penv2 = penv3 ∧ n2 = n3' := by
             have := Result.ok_injective hfl
             simp only [Prod.mk.injEq] at this
@@ -5648,7 +5648,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
   · -- Recurse on the Pi body `body = Pi nd nb`.
     obtain ⟨hidx1Pos, hkPi⟩ := hrec
     have hndPi : W.node body = some (.Pi bp.a bp.b) := (hPk hkPi) ▸ hndB0
-    rw [if_pos (show idx1 > 0#usize from hidx1Pos)] at hs13
+    rw [ite_eq_left (show idx1 > 0#usize from hidx1Pos)] at hs13
     obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
     have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
     subst hpkEq
@@ -5684,7 +5684,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
   · -- The walk stops here: the type is `body` under the pushed arguments.
     have hs13' : s13 = .inl () := by
       by_cases hpos : idx1 > 0#usize
-      · rw [if_pos hpos] at hs13
+      · rw [ite_eq_left hpos] at hs13
         obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
         have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
         subst hpkEq
@@ -5697,7 +5697,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
         subst hb2F
         simp only [Bool.false_eq_true, ↓reduceIte] at hs13
         exact (Result.ok_injective hs13).symm
-      · rw [if_neg hpos] at hs13
+      · rw [ite_eq_right hpos] at hs13
         exact (Result.ok_injective hs13).symm
     subst hs13'
     have hσ3B : ∀ k, σ.Below k → σ3.Below k := fun k hk => (pushArgs_below_inv_sp (hbel3 k hk)).1
@@ -5716,7 +5716,7 @@ theorem infer_compound_loop1_2_step {W : World} {fs : Proof.Core.Functions}
       intro L' T1 hgL hT1
       exact spineBridge_sp hndNext hP0 hchk3 hkind hgL
         (fun Δ' hcur hΔ' => .instPi (htrans Δ' T1 (hT1 Δ' hcur hΔ')))
-    · rw [if_neg hn30] at hs12
+    · rw [ite_eq_right hn30] at hs12
       obtain ⟨sl14, hsl14, hs12⟩ := bind_eq_ok hs12
       have hsl14Val : sl14.val = pushed3.val.take n3.val := array_index_range_to_val_sp hsl14
       obtain ⟨⟨r6, en4⟩, heua, hs12⟩ := bind_eq_ok hs12
@@ -10291,12 +10291,12 @@ theorem infer_compound_loop1_1_stepP {W : World}
             obtain ⟨G4, hp4, hfeRep, hfeUs⟩ := eval_under_args_mut_loop_spec_sp
               (o := evalOrigin W Δ G.handles env1 e) (as_ := pv2) hpRest.inv (hrep2.mono hp1R.ext)
               (by
-                show List.Forall₂ _ (sl12.val.drop 0) pv2
+                change List.Forall₂ _ (sl12.val.drop 0) pv2
                 rw [List.drop_zero, hsl12Val]
                 exact hpv2.imp (fun _ _ h => h.mono hp1R.ext))
               hoA (by rw [hp1R.ghost.envOrigin hrep2]; exact hu2)
               (by
-                show ∀ u ∈ sl12.val.drop 0, _
+                change ∀ u ∈ sl12.val.drop 0, _
                 rw [List.drop_zero, hsl12Val]
                 exact usable_vals_post_sp hp1R hpv2 hpu2)
               (loop1_loop1_loop0_eq hloop)
@@ -10460,7 +10460,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
           UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.env penv3) ∧
           (∀ u ∈ pushed.val.take n3'.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.val u)) := by
         by_cases hsp : n2 = nbe.SPINE
-        · rw [if_pos hsp] at hfl
+        · rw [ite_eq_left hsp] at hfl
           obtain ⟨iter, hiter, hfl⟩ := bind_eq_ok hfl
           obtain ⟨⟨e8, penv4⟩, hloop, hfl⟩ := bind_eq_ok hfl
           obtain ⟨rfl, hpe, rfl⟩ : e8 = e7 ∧ penv4 = penv3 ∧ (0#usize) = n3' := by
@@ -10490,7 +10490,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
           refine ⟨G4, pushArgs σ2 pv2, [], hp4, by rw [h0v]; omega, hrep4,
             by rw [h0v, List.take_zero]; exact .nil, hpvEq, hu4,
             by rw [h0v, List.take_zero]; exact fun _ h => nomatch h⟩
-        · rw [if_neg hsp] at hfl
+        · rw [ite_eq_right hsp] at hfl
           obtain ⟨rfl, rfl, rfl⟩ : en3 = e7 ∧ penv2 = penv3 ∧ n2 = n3' := by
             have := Result.ok_injective hfl
             simp only [Prod.mk.injEq] at this
@@ -10555,7 +10555,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
   · -- Recurse on the Pi body `b1 = Pi nd nb`.
     obtain ⟨hidx1Pos, hkPi⟩ := hrec
     have hndPi : W.node b1 = some (.Pi bp.a bp.b) := (hPk hkPi) ▸ hndB0
-    rw [if_pos (show idx1 > 0#usize from hidx1Pos)] at hs13
+    rw [ite_eq_left (show idx1 > 0#usize from hidx1Pos)] at hs13
     obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
     have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
     subst hpkEq
@@ -10593,7 +10593,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
   · -- The walk stops here: the type is `b1` under the pushed arguments.
     have hs13' : s13 = .inl () := by
       by_cases hpos : idx1 > 0#usize
-      · rw [if_pos hpos] at hs13
+      · rw [ite_eq_left hpos] at hs13
         obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
         have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
         subst hpkEq
@@ -10606,7 +10606,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
         subst hb2F
         simp only [Bool.false_eq_true, ↓reduceIte] at hs13
         exact (Result.ok_injective hs13).symm
-      · rw [if_neg hpos] at hs13
+      · rw [ite_eq_right hpos] at hs13
         exact (Result.ok_injective hs13).symm
     subst hs13'
     have hσ3B : ∀ k, σ.Below k → σ3.Below k := fun k hk => (pushArgs_below_inv_sp (hbel3 k hk)).1
@@ -10997,12 +10997,12 @@ theorem infer_compound_loop1_2_stepP {W : World}
             obtain ⟨G4, hp4, hfeRep, hfeUs⟩ := eval_under_args_mut_loop_spec_sp
               (o := evalOrigin W Δ G.handles env1 e) (as_ := pv2) hpRest.inv (hrep2.mono hp1R.ext)
               (by
-                show List.Forall₂ _ (sl12.val.drop 0) pv2
+                change List.Forall₂ _ (sl12.val.drop 0) pv2
                 rw [List.drop_zero, hsl12Val]
                 exact hpv2.imp (fun _ _ h => h.mono hp1R.ext))
               hoA (by rw [hp1R.ghost.envOrigin hrep2]; exact hu2)
               (by
-                show ∀ u ∈ sl12.val.drop 0, _
+                change ∀ u ∈ sl12.val.drop 0, _
                 rw [List.drop_zero, hsl12Val]
                 exact usable_vals_post_sp hp1R hpv2 hpu2)
               (loop1_loop2_loop0_eq hloop)
@@ -11166,7 +11166,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
           UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.env penv3) ∧
           (∀ u ∈ pushed.val.take n3'.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G4.handles.val u)) := by
         by_cases hsp : n2 = nbe.SPINE
-        · rw [if_pos hsp] at hfl
+        · rw [ite_eq_left hsp] at hfl
           obtain ⟨iter, hiter, hfl⟩ := bind_eq_ok hfl
           obtain ⟨⟨e8, penv4⟩, hloop, hfl⟩ := bind_eq_ok hfl
           obtain ⟨rfl, hpe, rfl⟩ : e8 = e7 ∧ penv4 = penv3 ∧ (0#usize) = n3' := by
@@ -11196,7 +11196,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
           refine ⟨G4, pushArgs σ2 pv2, [], hp4, by rw [h0v]; omega, hrep4,
             by rw [h0v, List.take_zero]; exact .nil, hpvEq, hu4,
             by rw [h0v, List.take_zero]; exact fun _ h => nomatch h⟩
-        · rw [if_neg hsp] at hfl
+        · rw [ite_eq_right hsp] at hfl
           obtain ⟨rfl, rfl, rfl⟩ : en3 = e7 ∧ penv2 = penv3 ∧ n2 = n3' := by
             have := Result.ok_injective hfl
             simp only [Prod.mk.injEq] at this
@@ -11261,7 +11261,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
   · -- Recurse on the Pi body `body = Pi nd nb`.
     obtain ⟨hidx1Pos, hkPi⟩ := hrec
     have hndPi : W.node body = some (.Pi bp.a bp.b) := (hPk hkPi) ▸ hndB0
-    rw [if_pos (show idx1 > 0#usize from hidx1Pos)] at hs13
+    rw [ite_eq_left (show idx1 > 0#usize from hidx1Pos)] at hs13
     obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
     have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
     subst hpkEq
@@ -11300,7 +11300,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
   · -- The walk stops here: the type is `body` under the pushed arguments.
     have hs13' : s13 = .inl () := by
       by_cases hpos : idx1 > 0#usize
-      · rw [if_pos hpos] at hs13
+      · rw [ite_eq_left hpos] at hs13
         obtain ⟨pk, hpk, hs13⟩ := bind_eq_ok hs13
         have hpkEq : pk = bp.kind := (Result.ok_injective hpk).symm
         subst hpkEq
@@ -11313,7 +11313,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
         subst hb2F
         simp only [Bool.false_eq_true, ↓reduceIte] at hs13
         exact (Result.ok_injective hs13).symm
-      · rw [if_neg hpos] at hs13
+      · rw [ite_eq_right hpos] at hs13
         exact (Result.ok_injective hs13).symm
     subst hs13'
     have hσ3B : ∀ k, σ.Below k → σ3.Below k := fun k hk => (pushArgs_below_inv_sp (hbel3 k hk)).1
