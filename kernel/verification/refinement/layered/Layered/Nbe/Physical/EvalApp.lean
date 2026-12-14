@@ -24,17 +24,6 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. Local List, Slice, Array, SmallVec, and PeelApps Helpers -/
 
-private theorem slice_index_usize_eq_a {α : Type} {s : Slice α} {i : Usize} {x : α}
-    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
-  have hlt : i.val < s.val.length := by
-    unfold Slice.index_usize at h
-    cases hg : s.val[i.val]? with
-    | none => simp [hg] at h
-    | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
-  have hsp := Slice.index_usize_spec s i hlt
-  rw [h, WP.spec_ok] at hsp
-  rw [List.getElem?_eq_getElem hlt, ← hsp]
-
 private theorem usize_sub_one_val {i i' : Usize}
     (h : lift (i.wrapping_sub 1#usize) = ok i') (hpos : 0 < i.val) :
     i'.val + 1 = i.val := by
@@ -459,7 +448,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
   obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
   obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
   have hi2Mem : i2 ∈ args.val.take i.val := by
     rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]
     exact List.mem_cons_self ..
@@ -771,7 +760,7 @@ theorem eval_app_loop0_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -808,7 +797,7 @@ theorem eval_app_loop2_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -849,7 +838,7 @@ theorem eval_app_loop3_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -890,7 +879,7 @@ theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -924,7 +913,7 @@ theorem eval_app_loop5_loop0_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -961,7 +950,7 @@ theorem eval_app_loop5_loop1_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -1002,7 +991,7 @@ theorem eval_app_loop5_loop2_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -1043,7 +1032,7 @@ theorem eval_app_loop5_loop3_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
@@ -1079,7 +1068,7 @@ theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
@@ -1829,7 +1818,7 @@ private theorem eval_app_loop5_neutral
             obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
             obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
             have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-            have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+            have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
             obtain ⟨⟨r0, self1⟩, hev, hs3⟩ := bind_eq_ok hs3
             obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hrep hbel hallow hev
             obtain ⟨s4, hs4, hs3Match⟩ := bind_eq_ok hs3
@@ -1927,7 +1916,7 @@ private theorem eval_app_loop5_lam
   obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
   obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
   obtain ⟨⟨r0, self1⟩, hev0, hs⟩ := bind_eq_ok hs
   obtain ⟨G1, hp1, hev0Out⟩ := hc.eval hinv hrep hbel hallow hev0
   cases r0 with
@@ -2015,7 +2004,7 @@ private theorem eval_app_loop5_other {vf : CVal} (hreadF : ReadsVal (EngineRd en
     obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
     obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
     have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-    have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+    have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
     obtain ⟨⟨r0, self1⟩, hev0, hs⟩ := bind_eq_ok hs
     obtain ⟨G1, hp1, hev0Out⟩ := hc.eval hinv hrep hbel hallow hev0
     cases r0 with
@@ -2934,7 +2923,7 @@ private theorem eval_app_spine
           refine withLift (bind_eq_ok hs3) ?_
           intro i2 hi2 hs3
           have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt
-          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
           have hi2Mem : i2 ∈ args.val := List.mem_of_getElem? hgetArg
           refine withPairLift (bind_eq_ok hs3) ?_
           intro r0 self2 hev0 hs3
@@ -3065,10 +3054,9 @@ section
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 
 /-- The diagnostic body returns an error when evaluation failed. -/
-theorem _root_.Layered.Check.verdict_errP {cl : PureClosures} {o : Option InputId}
+theorem _root_.Layered.Check.verdict_errP
     {q rest : Cursor pureSignature} {en en' : nbe.Engine} {f : nbe.Fail}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
-    (_hq : AllReplies (LegalReply cl o) q)
     (h : (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).eval
       (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).entry q = ok ((r, en'), rest)) :
     ∃ e, r = .Err e := by
@@ -3126,10 +3114,7 @@ theorem eval_term_specP {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
     obtain ⟨a, read, bounded, usable, ev⟩ := evalPost
     exact ⟨G1, a, hp1, read, fun k => bounded k CEnv.Below.root, usable, ev⟩
   | Err f =>
-    have legalMid : AllReplies (LegalReply cl o) mid := by
-      obtain ⟨_, rfl⟩ := body_prefix _ _ evalRun
-      exact allReplies_suffix hq
-    obtain ⟨_, impossible⟩ := Layered.Check.verdict_errP legalMid verdictRun
+    obtain ⟨_, impossible⟩ := Layered.Check.verdict_errP verdictRun
     cases impossible
 
 end
@@ -3156,7 +3141,6 @@ abbrev Oracle := ∀ i, In i → Core pureSignature (Out i)
 noncomputable abbrev evalAppMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app.member
 
 section
-set_option maxRecDepth 4096
 variable {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply c o) q →
@@ -3799,7 +3783,7 @@ private theorem eval_app_spineP
           refine withLift (bind_lift_ok hs3) ?_
           intro i2 hi2 hs3
           have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt
-          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
           obtain ⟨r1, e1, rfl, result⟩ := succ_spineP hpre hEval hL0 hL1
             (first_f := first_f) (first_a := first_a) (fp := fp) (hp := hp) (args := args)
             hrep hbel hallow hpeel hp1 hheadEv hlvls1 hfit hns hi1Val hgetArg hleg4 hs3
@@ -3816,7 +3800,6 @@ private theorem eval_app_spineP
 
 end
 
-set_option maxRecDepth 4096 in
 theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply c o) q →
@@ -3896,7 +3879,6 @@ private theorem lam_args_exitP {W : World} {fEua}
 private noncomputable abbrev evalLamArgsLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args_loop0.member
 
-set_option maxRecDepth 4096 in
 -- Large loop tuple and packed-node guard.
 /-- `eval_lam_args_loop_step` over the twin's pure member. -/
 theorem eval_lam_args_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
@@ -3987,7 +3969,7 @@ theorem eval_lam_args_loop_stepP {W : World} {cl : PureClosures} {own : Option I
   obtain ⟨i1, hi1, hs⟩ := bind_lift_ok hs
   obtain ⟨i2, hi2, hs⟩ := bind_lift_ok hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
   have hi2Mem : i2 ∈ args.val.take i.val := by
     rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]
     exact List.mem_cons_self ..
@@ -4122,7 +4104,6 @@ theorem eval_lam_args_loop_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev evalLamArgsMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args.member
 
-set_option maxRecDepth 4096 in
 /-- `eval_lam_args_step` over the twin's pure member. -/
 theorem eval_lam_args_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4152,7 +4133,6 @@ theorem eval_lam_args_stepP {W : World} {cl : PureClosures} {own : Option InputI
 private noncomputable abbrev evalAppLoop0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4179,7 +4159,7 @@ theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option Input
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4209,7 +4189,6 @@ theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4236,7 +4215,7 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4271,7 +4250,6 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop3Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4298,7 +4276,7 @@ theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option Input
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4333,7 +4311,6 @@ theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop4Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4360,7 +4337,7 @@ theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option Input
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4388,7 +4365,6 @@ theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option Input
 private noncomputable abbrev evalAppLoop5Loop0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4415,7 +4391,7 @@ theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4446,7 +4422,6 @@ theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4473,7 +4448,7 @@ theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4508,7 +4483,6 @@ theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4535,7 +4509,7 @@ theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4570,7 +4544,6 @@ theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop5Loop3Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4597,7 +4570,7 @@ theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
@@ -4625,7 +4598,6 @@ theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev evalAppLoop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.member
 
-set_option maxRecDepth 4096 in
 theorem eval_app_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4653,7 +4625,7 @@ theorem eval_app_loop1_stepP {W : World} {cl : PureClosures} {own : Option Input
     obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
     obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
     have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
     obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
@@ -4762,7 +4734,6 @@ private theorem neutral_without_succ {W G Δ} {en : nbe.Engine} {f : nbe.V}
   · exact NeutralApplication.of_nonempty (hinv.spine_nonempty_of_ne_zero hspR hs)
 
 section
-set_option maxRecDepth 4096
 variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
@@ -4884,7 +4855,7 @@ private theorem eval_app_loop5_succP
     refine withLift (bind_lift_ok hs3) ?_
     intro i2 hi2 hs3
     have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-    have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+    have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
     refine withPairRun (bind_call_ok hs3) ?_
     intro r0 self1 qEv hev hs3
     have hqEv : AllReplies (LegalReply cl own) qEv := by
@@ -5112,7 +5083,7 @@ private theorem eval_app_loop5_lamP
   refine withLift (bind_lift_ok hs) ?_
   intro i2 hi2 hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
   refine withPairRun (bind_call_ok hs) ?_
   intro r0 self1 qEv hev0 hs
   have hqEv : AllReplies (LegalReply cl own) qEv := by
@@ -5273,7 +5244,7 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
   refine withLift (bind_lift_ok hs) ?_
   intro i2 hi2 hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
+  have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
   refine withPairRun (bind_call_ok hs) ?_
   intro r0 self1 qEv hev0 hs
   have hqEv : AllReplies (LegalReply cl own) qEv := by
@@ -5318,7 +5289,6 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
 
 end
 
-set_option maxRecDepth 4096 in
 -- Outer application loop with neutral, lambda, and fallback dispatch arms.
 theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)

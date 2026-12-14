@@ -298,7 +298,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev evalLeafMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_leaf.member
 
-set_option maxRecDepth 100000 in
 theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}

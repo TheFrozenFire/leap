@@ -250,6 +250,43 @@ private theorem scoped_evidence_mono_be {W G1 G2} {o1 o2 : LocalOrigin} {sc : Na
 
 /-! ### 1. `conv_pis_loop` -/
 
+private theorem convPi_finish {W : World} {Δ' : Ctx} {ax ay dx dy va bx by' : CVal} {k : Nat}
+    (hvaCase : (va = .unused ∧ PiAvoids W ax ∧ PiAvoids W ay) ∨ va = .rigidVar k dx)
+    (hpiX : IsPi ax) (hpiY : IsPi ay)
+    (haxB : ax.Below k) (hayB : ay.Below k) (hdxB0 : dx.Below k) (hdyB0 : dy.Below k)
+    (hdomX' : Derives W Δ' (.dom ax dx)) (hdomY' : Derives W Δ' (.dom ay dy))
+    (hinstX' : Derives W Δ' (.inst ax va bx)) (hinstY' : Derives W Δ' (.inst ay va by'))
+    (hdomC' : Derives W Δ' (.conv dx dy) ∨ Derives W Δ' (.conv dy dx))
+    (hbodyC' : Derives W Δ' (.conv bx by') ∨ Derives W Δ' (.conv by' bx)) :
+    Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax) := by
+  rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
+  · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
+    · exact .inl (.convPiUnused (dirD := true) (dirB := true)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPiUnused (dirD := true) (dirB := false)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+    · exact .inl (.convPiUnused (dirD := false) (dirB := true)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPiUnused (dirD := false) (dirB := false)
+        hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+  · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
+    · exact .inl (.convPi (dirD := true) (dirB := true)
+        hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPi (dirD := true) (dirB := false)
+        hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+    · exact .inl (.convPi (dirD := false) (dirB := true)
+        hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
+    · exact .inl (.convPi (dirD := false) (dirB := false)
+        hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
+        haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+
 private theorem convLam_finish {W : World} {Δ : Ctx} {σ₁ σ₂ : CEnv} {d₁ d₂ b₁ b₂ : U32}
     {dx dy bx by' : CVal} {k : Nat}
     (domX : Derives W Δ (.dom (.lam d₁ σ₁ b₁) dx)) (domY : Derives W Δ (.dom (.lam d₂ σ₂ b₂) dy))
@@ -645,35 +682,8 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
                       have hinstY' := (Evidence.mono_locals hp8.ghost.locals hbyEv)
                         Δ' hcur (LocalOrigin.join_allows_refines (huV1 Δ' hal') (hv2Us Δ' hal')).1
                       have hbodyC' := hBodyConv (by rw [hbRes]) Δ' hcur hal'
-                      rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
-                      · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                        · exact .inl (.convPiUnused (dirD := true) (dirB := true)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPiUnused (dirD := true) (dirB := false)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                        · exact .inl (.convPiUnused (dirD := false) (dirB := true)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPiUnused (dirD := false) (dirB := false)
-                            hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                      · have hdxB0 : dx.Below en.d.val := hdxSc en.d.val haxB
-                        have hdyB0 : dy.Below en.d.val := hdySc en.d.val hayB
-                        rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                        · exact .inl (.convPi (dirD := true) (dirB := true)
-                            hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPi (dirD := true) (dirB := false)
-                            hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-                        · exact .inl (.convPi (dirD := false) (dirB := true)
-                            hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-                        · exact .inl (.convPi (dirD := false) (dirB := false)
-                            hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-                            haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+                      exact convPi_finish hvaCase hpiX hpiY haxB hayB (hdxSc en.d.val haxB)
+                        (hdySc en.d.val hayB) hdomX' hdomY' hinstX' hinstY' hdomC' hbodyC'
 
 /-! ### 2. `conv_pis.closure` -/
 
@@ -1358,7 +1368,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
         cases r2 with
         | Err eErr =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hld1Post⟩
         | Ok dlV =>
           obtain ⟨dl, hdlR, hdlSc, hdlUs, hdlEv⟩ := hld1Post
           rw [hG2lam] at hdlUs hdlEv
@@ -1372,7 +1382,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
           cases r3 with
           | Err eErr =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G4, hp14, (by receipt)⟩
+            exact ⟨G4, hp14, hld2Post⟩
           | Ok dtV =>
             obtain ⟨dt, hdtR, hdtSc, hdtUs, hdtEv⟩ := hld2Post
             rw [hG3pv] at hdtUs hdtEv
@@ -1388,7 +1398,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
             cases r4 with
             | Err eErr =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G5, hp15, (by receipt)⟩
+              exact ⟨G5, hp15, hcvDPost⟩
             | Ok b4 =>
               cases b4 with
               | false =>
@@ -2332,42 +2342,14 @@ private theorem instantiatePiBodies_postP {W : World} {cl : PureClosures} {own :
         have hinstY' := (Evidence.mono_locals hp8.ghost.locals hbyEv)
           Δ' hcur (LocalOrigin.join_allows_refines (huV1 Δ' hal') (hv2Us Δ' hal')).1
         have hbodyC' := hBodyConv (by rw [hbRes]) Δ' hcur hal'
-        rcases hvaCase with ⟨rfl, hAvX, hAvY⟩ | rfl
-        · rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-          · exact .inl (.convPiUnused (dirD := true) (dirB := true)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPiUnused (dirD := true) (dirB := false)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-          · exact .inl (.convPiUnused (dirD := false) (dirB := true)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPiUnused (dirD := false) (dirB := false)
-              hpiX hpiY hAvX hAvY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-        · have hdxB0 : dx.Below en.d.val := hdxSc en.d.val haxB
-          have hdyB0 : dy.Below en.d.val := hdySc en.d.val hayB
-          rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-          · exact .inl (.convPi (dirD := true) (dirB := true)
-              hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPi (dirD := true) (dirB := false)
-              hpiX hpiY hdomX' hdomY' (fun _ => hD) (fun hc => by cases hc)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
-          · exact .inl (.convPi (dirD := false) (dirB := true)
-              hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun _ => hB) (fun hc => by cases hc))
-          · exact .inl (.convPi (dirD := false) (dirB := false)
-              hpiX hpiY hdomX' hdomY' (fun hc => by cases hc) (fun _ => hD)
-              haxB hayB hdxB0 hdyB0 hinstX' hinstY' (fun hc => by cases hc) (fun _ => hB))
+        exact convPi_finish hvaCase hpiX hpiY haxB hayB (hdxSc en.d.val haxB)
+          (hdySc en.d.val hayB) hdomX' hdomY' hinstX' hinstY' hdomC' hbodyC'
 
 /-! #### 1. `conv_pis.closure.call_mut_loop` -/
 
 private noncomputable abbrev convPisLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_loop_step` over the twin's pure member. -/
 theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2602,7 +2584,6 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
 private noncomputable abbrev convPisClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_closure_step` over the twin's pure member. -/
 theorem conv_pis_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2628,7 +2609,6 @@ theorem conv_pis_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convPisMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_pis_step` over the twin's pure member. -/
 theorem conv_pis_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hClos : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2656,7 +2636,6 @@ theorem conv_pis_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
 private noncomputable abbrev bodyTypeMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.member
 
-set_option maxRecDepth 100000 in
 /-- `body_type_step` over the twin's pure member. -/
 theorem body_type_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hInfer : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3137,7 +3116,6 @@ private theorem applyLambdaBodies_postP {W : World} {cl : PureClosures} {own : O
 private noncomputable abbrev convLambdasLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_loop_step` over the twin's pure member. -/
 theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3285,7 +3263,6 @@ theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev convLambdasClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_closure_step` over the twin's pure member. -/
 theorem conv_lambdas_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3311,7 +3288,6 @@ theorem conv_lambdas_closure_stepP {W : World} {cl : PureClosures} {own : Option
 private noncomputable abbrev convLambdasMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_lambdas_step` over the twin's pure member. -/
 theorem conv_lambdas_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hClos : ∀ q, AllReplies (LegalReply cl own) q →
@@ -3339,7 +3315,6 @@ theorem conv_lambdas_stepP {W : World} {cl : PureClosures} {own : Option InputId
 private noncomputable abbrev convEtaClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_eta_closure_step` over the twin's pure member. -/
 theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3514,7 +3489,6 @@ theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convEtaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_eta_step` over the twin's pure member. -/
 theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3756,7 +3730,6 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
 private noncomputable abbrev convStructureEtaLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_structure_eta_loop_step` over the twin's pure member. -/
 theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -3915,7 +3888,6 @@ theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Opt
 private noncomputable abbrev convStructureEtaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_structure_eta_step` over the twin's pure member. -/
 theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -4152,7 +4124,6 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev convUnitMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_unit.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_unit_step` over the twin's pure member. -/
 theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)

@@ -17,7 +17,6 @@ Invokes `core_component_body` once for each Batch D component:
   `check_argument`
 -/
 
-set_option maxRecDepth 20000
 
 core_component_body Proof.Core.spine_type_loop
 core_component_body Proof.Core.spine_type

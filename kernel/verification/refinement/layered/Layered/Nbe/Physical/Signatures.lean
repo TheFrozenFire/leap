@@ -343,7 +343,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, htl0Post⟩
     | Ok l0 =>
       obtain ⟨u0, hu0R, _⟩ := htl0Post
       obtain ⟨⟨b0, self2⟩, hleq0, h⟩ := bind_eq_ok h
@@ -385,7 +385,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G4, hp14, (by receipt)⟩
+        exact ⟨G4, hp14, hwhPost⟩
       | Ok val1 =>
         obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
         have hG1t : G1.handles.val t = G.handles.val t := hp12.ghost.valOrigin htR
@@ -406,7 +406,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
           cases r2 with
           | Err e2 =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G5, hp15, (by receipt)⟩
+            exact ⟨G5, hp15, hdomPost⟩
           | Ok val2 =>
             obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
             have hDUt : UsableBy (G.handles.val t) (G5.handles.val val2) := hDU.trans hPU
@@ -417,7 +417,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
             cases r3 with
             | Err e3 =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨G6, hp16, (by receipt)⟩
+              exact ⟨G6, hp16, htlDPost⟩
             | Ok val3 =>
               obtain ⟨uD, huDR, huDEv⟩ := htlDPost
               obtain ⟨⟨b2, self7⟩, hleqD, h⟩ := bind_eq_ok h
@@ -1533,7 +1533,6 @@ private noncomputable abbrev Oracle :=
 private noncomputable abbrev telescopeSignatureClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `telescope_signature_closure_step` over the twin's pure member. -/
 theorem telescope_signature_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1589,7 +1588,6 @@ theorem telescope_signature_closure_stepP {W : World} {cl : PureClosures} {own :
 private noncomputable abbrev telescopeSignatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.telescope_signature.member
 
-set_option maxRecDepth 100000 in
 /-- `telescope_signature_step` over the twin's pure member. -/
 theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1836,7 +1834,6 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
 private noncomputable abbrev declaredSignatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.declared_signature.member
 
-set_option maxRecDepth 100000 in
 /-- `declared_signature_step` over the twin's pure member. -/
 theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -1926,7 +1923,6 @@ theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option I
 private noncomputable abbrev signatureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.signature.member
 
-set_option maxRecDepth 100000 in
 /-- `signature_step` over the twin's pure member. -/
 theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2007,7 +2003,6 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
 private noncomputable abbrev staticProofMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.static_proof.member
 
-set_option maxRecDepth 100000 in
 /-- `static_proof_step` over the twin's pure member. -/
 theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hSig : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2074,7 +2069,6 @@ theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId
 private noncomputable abbrev proofIrrelevantMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.proof_irrelevant.member
 
-set_option maxRecDepth 100000 in
 /-- `proof_irrelevant_step` over the twin's pure member. -/
 theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2259,7 +2253,6 @@ theorem proof_irrelevant_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convSpinesLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_spines_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_spines_loop_step` over the twin's pure member. -/
 theorem conv_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2476,7 +2469,6 @@ theorem conv_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev convSpinesMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_spines.member
 
-set_option maxRecDepth 100000 in
 /-- `conv_spines_step` over the twin's pure member. -/
 theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2654,7 +2646,6 @@ theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId}
 private noncomputable abbrev probeSpinesLoopMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines_loop.member
 
-set_option maxRecDepth 100000 in
 /-- `probe_spines_loop_step` over the twin's pure member. -/
 theorem probe_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2942,7 +2933,6 @@ theorem probe_spines_loop_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev probeSpinesMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines.member
 
-set_option maxRecDepth 100000 in
 /-- `probe_spines_step` over the twin's pure member. -/
 theorem probe_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)

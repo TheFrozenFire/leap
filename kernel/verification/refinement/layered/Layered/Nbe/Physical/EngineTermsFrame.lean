@@ -19,7 +19,6 @@ engine. Each component's proof follows the extracted binds.
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Lean Elab Meta Command Tactic
-set_option maxRecDepth 20000
 
 /-- Returned engines and bare term stores, including those inside a product
 or sum, retain the input terms. A returned closure preserves the same

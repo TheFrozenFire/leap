@@ -300,7 +300,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev applyMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.member
 
-set_option maxRecDepth 100000 in
 /-- `apply_step` over the twin's pure member. -/
 theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →

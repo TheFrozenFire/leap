@@ -318,8 +318,7 @@ private theorem slice_contains_u32_true {s : Slice U32} {x : U32}
   exact haux s.val h
 
 theorem verified_level_scope_allowed_sound {W : World}
-    {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hw : ArenaWF source) :
+    {source : verified_arena.Arena level_ast.Univ} {params : Slice U32} :
     ∀ {idx : U32},
       verified_level_scope.allowed source idx params = ok true →
       (∀ u, LvlEval (arenaCell source) idx u → Lvl.AllowedIn params.val u) ∧
@@ -454,7 +453,7 @@ theorem Inv.of_level_allowed {W G Δ} {en : nbe.Engine} {l : U32} {u : Lvl}
     (h : term.Universes.level_allowed en.s.u l en.params.deref = ok true) :
     Δ.Allows u ∧ (∀ srcL, LvlMatchesSrc W en.s.u.levels l srcL → W.LevelUsesOnly srcL Δ.params) := by
   unfold term.Universes.level_allowed at h
-  obtain ⟨hU, hS⟩ := verified_level_scope_allowed_sound (W := W) hinv.levels.mem h
+  obtain ⟨hU, hS⟩ := verified_level_scope_allowed_sound (W := W) h
   have hps : en.params.deref.val = Δ.params := by
     simp only [alloc.vec.Vec.deref, Slice.from_val]; exact hinv.frame.params
   refine ⟨?_, fun srcL hsrc => hps ▸ hS srcL hsrc⟩

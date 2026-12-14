@@ -1814,7 +1814,6 @@ private theorem compare_spines_spec
     | Err _ => exact hfalse.2 _ rfl
     | Ok b => intro hb; exact absurd (hfalse.1 b rfl) (by rw [hb]; decide)
 
-set_option maxRecDepth 1024 in
 include hpre hCongruent hLoop hSameHead in
 private theorem congruent_neutralP_branch
     {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {budget budget' : U32} {ax ay : CVal}
