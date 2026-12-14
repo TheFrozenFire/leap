@@ -1139,7 +1139,7 @@ theorem simple_flush_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
     by_cases hfail : (k iid).failed = true
     · exact failedFlushSimPost (by simpa [hfail] using hrep) hrun
     · exact flush_simP (by simpa [hfail] using hrep) (hsim.allInv iid).1
-        rfl replies hrun
+        replies hrun
   obtain ⟨nextK, nextG, hmodel, hext, hok, herr⟩ := postSim
   have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
     ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
@@ -1440,7 +1440,7 @@ theorem simple_checkpoint_step {draws draws' : Draws} {pre post : SimpleState} {
       obtain ⟨_, _, _, hm, _⟩ := hok cp rfl
       cases hm with
       | checkpoint hk _ => simp [hfail] at hk
-    · exact checkpoint_simP (by simpa [hfail] using hrep) (hsim.allInv iid).1 (hdraw.2 iid) rfl replies hrun
+    · exact checkpoint_simP (by simpa [hfail] using hrep) (hsim.allInv iid).1 (hdraw.2 iid) replies hrun
   obtain ⟨⟨nextK, nextG, hgrow, hok, herr⟩, hdrawn⟩ := postSim
   cases raw <;> cases ret
   case Ok.Ok cp token =>
@@ -1724,7 +1724,7 @@ theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev :
       rw [← hmarks]
     have postSim : CommitSimPost inp (k iid) m rest (g iid).rows (ctr iid) cut krest ret out :=
       commit_checkpoint_owned_simP (by simpa only [kEq, gEq] using hp) (by simpa only [kEq] using (hsim.allInv iid).1)
-        rfl replies (hc ▸ hrun)
+        replies (hc ▸ hrun)
     obtain ⟨nextK, nextG, hext, hok, herr⟩ := postSim
     cases ret with
     | Ok u =>
