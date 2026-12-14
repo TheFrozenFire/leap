@@ -93,7 +93,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       cases r0 with
       | Err e0 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hctOut⟩
       | Ok val =>
         obtain ⟨st, hstR, hscSt, huSt, hevSt⟩ := hctOut
         have hsOrig1 : G1.handles.val s = G.handles.val s := hp1.ghost.valOrigin hsR
@@ -104,7 +104,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
         have hp12 := hp1.trans hp2
         refine ⟨G2, hp12, ?_⟩
         cases r with
-        | Err _ => receipt
+        | Err _ => exact hptOut
         | Ok t =>
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hptOut
           simp only [↓reduceIte] at hevτ
@@ -139,7 +139,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
-        | Err _ => receipt
+        | Err _ => exact hhtOut
         | Ok t =>
           obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
           refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -153,7 +153,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.rigid htyR) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hhtOut
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -166,7 +166,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.loc hinfo htyR) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hhtOut
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -194,7 +194,7 @@ theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
     (hp1.sameD ▸ CEnv.Below.push hσBel hxBel) hallowInner hcall
   refine ⟨G2, hp1.trans hp2, ?_⟩
   cases r with
-  | Err _ => receipt
+  | Err _ => exact hinfOut
   | Ok t =>
     obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hinfOut
     simp only [↓reduceIte] at hevτ
@@ -238,7 +238,7 @@ theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
   cases r1 with
   | Err e1 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G2, hp12, (by receipt)⟩
+    exact ⟨G2, hp12, hinfOut⟩
   | Ok val =>
     obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hinfOut
     simp only [↓reduceIte] at hevBt
@@ -259,7 +259,7 @@ theorem checked_type_cc1_step {W : World} {fs : Proof.Core.Functions}
       (infer_out_node (check := true) (hevOrigRef Δ hoA) hevBt) hcall
     refine ⟨G3, hp12.trans hp3, ?_⟩
     cases r with
-    | Err _ => receipt
+    | Err _ => exact hsslOut
     | Ok l =>
       obtain ⟨u, hl, hwh⟩ := hsslOut
       obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -282,7 +282,7 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
   cases r0 with
   | Err e0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨G1, hp1, (by receipt)⟩
+    exact ⟨G1, hp1, hinstOut⟩
   | Ok valB =>
     obtain ⟨B, hBR, hscB, huB, hevB⟩ := hinstOut
     have hjoinA : ((G.handles.val p).join (G.handles.val x)).Allows Δ :=
@@ -294,7 +294,7 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
     cases r1 with
     | Err e1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G2, hp12, (by receipt)⟩
+      exact ⟨G2, hp12, hctOut⟩
     | Ok valBt =>
       obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hctOut
       have huBtJoin : UsableBy ((G.handles.val p).join (G.handles.val x)) (G2.handles.val valBt) :=
@@ -304,7 +304,7 @@ theorem checked_type_cc2_step {W : World} {fs : Proof.Core.Functions}
         (ValAt.post hp2 ⟨B, hBR, hp1.sameD ▸ hscB en.d.val ⟨hpBel, hxBel⟩, huB Δ hjoinA⟩) hcall
       refine ⟨G3, hp12.trans hp3, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hvslOut
       | Ok l =>
         obtain ⟨u, hl, hwh⟩ := hvslOut
         obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -360,7 +360,7 @@ private theorem checked_type_closure_step_lam {W : World} {fs : Proof.Core.Funct
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hinfDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
       simp only [↓reduceIte] at hevDt
@@ -374,7 +374,7 @@ private theorem checked_type_closure_step_lam {W : World} {fs : Proof.Core.Funct
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hsslOut⟩
       | Ok l1 =>
         obtain ⟨u1, _, hwhDt⟩ := hsslOut
         obtain ⟨⟨r2, en3⟩, hldom, hcall⟩ := bind_eq_ok hcall
@@ -385,7 +385,7 @@ private theorem checked_type_closure_step_lam {W : World} {fs : Proof.Core.Funct
         cases r2 with
         | Err e2 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hldomOut⟩
         | Ok valD =>
           obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
           have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
@@ -498,7 +498,7 @@ private theorem checked_type_closure_step_pi {W : World} {fs : Proof.Core.Functi
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hinfDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
       simp only [↓reduceIte] at hevDt
@@ -512,7 +512,7 @@ private theorem checked_type_closure_step_pi {W : World} {fs : Proof.Core.Functi
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hsslOut⟩
       | Ok l1 =>
         obtain ⟨u1, hl1, hwhDt⟩ := hsslOut
         obtain ⟨⟨r2, en3⟩, hldom, hcall⟩ := bind_eq_ok hcall
@@ -523,7 +523,7 @@ private theorem checked_type_closure_step_pi {W : World} {fs : Proof.Core.Functi
         cases r2 with
         | Err e2 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hldomOut⟩
         | Ok valD =>
           obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
           have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
@@ -625,7 +625,7 @@ private theorem checked_type_closure_step_lamtype {W : World} {fs : Proof.Core.F
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hctDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hctDOut
       have huDtV : UsableBy (G.handles.val v) (G1.handles.val valDt) := huDt.trans hDomUs
@@ -637,7 +637,7 @@ private theorem checked_type_closure_step_lamtype {W : World} {fs : Proof.Core.F
       cases r1 with
       | Err e1 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hvslOut⟩
       | Ok l1 =>
         obtain ⟨u1, hl1, hwhDt⟩ := hvslOut
         have hDomUs2 : UsableBy (G.handles.val v) (G2.handles.val dom) := by
@@ -735,7 +735,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         hsp hbvs hbel hallow hheadUs hargUs hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hspOut
       | Ok t =>
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hspOut
         simp only [↓reduceIte] at hevτ
@@ -767,7 +767,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨G1, hp1, hvtOut⟩ := hc.value_type hinv (.sort hsv hl) hbel hallow hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
-        | Err _ => receipt
+        | Err _ => exact hvtOut
         | Ok t =>
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
           refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -783,7 +783,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hvtOut⟩ := hc.value_type hinv (.nat hsv hnat) hbel hallow hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hvtOut
       | Ok t =>
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
         refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -798,7 +798,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨G1, hp1, hstOut⟩ := string_type_step hinv hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hstOut
       | Ok t =>
         obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstOut
         obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
@@ -861,7 +861,7 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r0 with
-        | Err _ => receipt
+        | Err _ => exact hccOut
         | Ok val => exact hccOut
     obtain ⟨G1, hp1, hok1⟩ := hres
     cases r0 with
@@ -928,7 +928,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
       | Err e0 =>
         obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        exact ⟨G1, hp1, (by receipt)⟩
+        exact ⟨G1, hp1, hctOut⟩
       | Ok val =>
         obtain ⟨st, hstR, hscSt, huSt, hevSt⟩ := hctOut
         have hsOrig1 : G1.handles.val s = G.handles.val s := hp1.ghost.valOrigin hsR
@@ -939,7 +939,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
         have hp12 := hp1.trans hp2
         refine ⟨G2, hp12, ?_⟩
         cases r with
-        | Err _ => receipt
+        | Err _ => exact hptOut
         | Ok t =>
           obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hptOut
           simp only [↓reduceIte] at hevτ
@@ -979,7 +979,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
           (atCursor_of (MBody.evalWith_call_ok hcall))
         refine ⟨G1, hp1, ?_⟩
         cases r with
-        | Err _ => receipt
+        | Err _ => exact hhtOut
         | Ok t =>
           obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
           refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -994,7 +994,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hhtOut
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -1008,7 +1008,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hhtOut
       | Ok t =>
         obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
         refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -1047,7 +1047,7 @@ theorem checked_type_cc0_stepP {W : World} {cl : PureClosures} {own : Option Inp
     (atCursor_of (MBody.evalWith_call_ok hcall))
   refine ⟨G2, hp1.trans hp2, ?_⟩
   cases r with
-  | Err _ => receipt
+  | Err _ => exact hinfOut
   | Ok t =>
     obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hinfOut
     simp only [↓reduceIte] at hevτ
@@ -1108,7 +1108,7 @@ theorem checked_type_cc1_stepP {W : World} {cl : PureClosures} {own : Option Inp
   | Err e1 =>
     obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-    exact ⟨G2, hp12, (by receipt)⟩
+    exact ⟨G2, hp12, hinfOut⟩
   | Ok val =>
     obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hinfOut
     simp only [↓reduceIte] at hevBt
@@ -1130,7 +1130,7 @@ theorem checked_type_cc1_stepP {W : World} {cl : PureClosures} {own : Option Inp
       (atCursor_of (MBody.evalWith_call_ok hcall))
     refine ⟨G3, hp12.trans hp3, ?_⟩
     cases r with
-    | Err _ => receipt
+    | Err _ => exact hsslOut
     | Ok l =>
       obtain ⟨u, hl, hwh⟩ := hsslOut
       obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -1173,7 +1173,7 @@ theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option Inp
   | Err e0 =>
     obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-    exact ⟨G1, hp1, (by receipt)⟩
+    exact ⟨G1, hp1, hinstOut⟩
   | Ok valB =>
     obtain ⟨B, hBR, hscB, huB, hevB⟩ := hinstOut
     have hjoinA : ((G.handles.val p).join (G.handles.val x)).Allows Δ :=
@@ -1188,7 +1188,7 @@ theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option Inp
     | Err e1 =>
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G2, hp12, (by receipt)⟩
+      exact ⟨G2, hp12, hctOut⟩
     | Ok valBt =>
       obtain ⟨bt, hbtR, hscBt, huBt, hevBt⟩ := hctOut
       have huBtJoin : UsableBy ((G.handles.val p).join (G.handles.val x)) (G2.handles.val valBt) :=
@@ -1199,7 +1199,7 @@ theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option Inp
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G3, hp12.trans hp3, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hvslOut
       | Ok l =>
         obtain ⟨u, hl, hwh⟩ := hvslOut
         obtain ⟨info, hinfo, hderBt⟩ := hevBt.mono hp3.ghost.locals hp3.ghost.scopes
@@ -1212,6 +1212,7 @@ theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev checkedTypeClosureMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member
 
+set_option maxRecDepth 100000 in
 /-- The `Neutral` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1255,7 +1256,7 @@ private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosure
       hsp hbvs hbel hallow hheadUs hargUs (atCursor_of (MBody.evalWith_call_ok hcall))
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => receipt
+    | Err _ => exact hspOut
     | Ok t =>
       obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hspOut
       simp only [↓reduceIte] at hevτ
@@ -1263,6 +1264,7 @@ private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosure
   | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Lam` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1328,7 +1330,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
     | Err e0 =>
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hinfDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
       simp only [↓reduceIte] at hevDt
@@ -1345,7 +1347,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
       | Err e1 =>
         obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hsslOut⟩
       | Ok l1 =>
         obtain ⟨u1, _, hwhDt⟩ := hsslOut
         obtain ⟨⟨r2, en3⟩, q3, hldom, hcall⟩ := bind_call_ok hcall
@@ -1359,7 +1361,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
         | Err e2 =>
           obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hldomOut⟩
         | Ok valD =>
           obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
           have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
@@ -1434,6 +1436,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Pi` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1502,7 +1505,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
     | Err e0 =>
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hinfDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hinfDOut
       simp only [↓reduceIte] at hevDt
@@ -1519,7 +1522,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
       | Err e1 =>
         obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hsslOut⟩
       | Ok l1 =>
         obtain ⟨u1, hl1, hwhDt⟩ := hsslOut
         obtain ⟨⟨r2, en3⟩, q3, hldom, hcall⟩ := bind_call_ok hcall
@@ -1533,7 +1536,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
         | Err e2 =>
           obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-          exact ⟨G3, hp13, (by receipt)⟩
+          exact ⟨G3, hp13, hldomOut⟩
         | Ok valD =>
           obtain ⟨D, hDR, hscD, huD, hevD⟩ := hldomOut
           have huDV : UsableBy (G.handles.val v) (G3.handles.val valD) := hvOrig2 ▸ huD
@@ -1611,6 +1614,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
   | neutral hsv' _ _ | lam hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `LamType` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1666,7 +1670,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
     | Err e0 =>
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-      exact ⟨G1, hp1, (by receipt)⟩
+      exact ⟨G1, hp1, hctDOut⟩
     | Ok valDt =>
       obtain ⟨dt, hdtR, hscDt, huDt, hevDt⟩ := hctDOut
       have huDtV : UsableBy (G.handles.val v) (G1.handles.val valDt) := huDt.trans hDomUs
@@ -1681,7 +1685,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
       | Err e1 =>
         obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-        exact ⟨G2, hp12, (by receipt)⟩
+        exact ⟨G2, hp12, hvslOut⟩
       | Ok l1 =>
         obtain ⟨u1, hl1, hwhDt⟩ := hvslOut
         have hDomUs2 : UsableBy (G.handles.val v) (G2.handles.val dom) := by
@@ -1764,6 +1768,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Sort` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_sort {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1820,7 +1825,7 @@ private theorem checked_type_closure_stepP_sort {W : World} {cl : PureClosures} 
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G1, hp1, ?_⟩
       cases r with
-      | Err _ => receipt
+      | Err _ => exact hvtOut
       | Ok t =>
         obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
         refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -1829,6 +1834,7 @@ private theorem checked_type_closure_stepP_sort {W : World} {cl : PureClosures} 
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | nat hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Nat` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_nat {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1867,7 +1873,7 @@ private theorem checked_type_closure_stepP_nat {W : World} {cl : PureClosures} {
       (atCursor_of (MBody.evalWith_call_ok hcall))
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => receipt
+    | Err _ => exact hvtOut
     | Ok t =>
       obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
       refine ⟨τ, htR, hscτ, huτ, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
@@ -1876,6 +1882,7 @@ private theorem checked_type_closure_stepP_nat {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | str hsv' | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Str` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_str {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1912,7 +1919,7 @@ private theorem checked_type_closure_stepP_str {W : World} {cl : PureClosures} {
     obtain ⟨G1, hp1, hstOut⟩ := string_type_step hinv hstSrc
     refine ⟨G1, hp1, ?_⟩
     cases r with
-    | Err _ => receipt
+    | Err _ => exact hstOut
     | Ok t =>
       obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstOut
       obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
@@ -1922,6 +1929,7 @@ private theorem checked_type_closure_stepP_str {W : World} {cl : PureClosures} {
   | neutral hsv' _ _ | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | unused hsv' =>
     clear hcall; rw [hsv] at hsv'; cases hsv'
 
+set_option maxRecDepth 100000 in
 /-- The `Unused` case of the Twin `checked_type.closure` replay. -/
 private theorem checked_type_closure_stepP_unused {W : World}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -2093,7 +2101,7 @@ theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
         cases r0 with
-        | Err _ => receipt
+        | Err _ => exact hccOut
         | Ok val => exact hccOut
     obtain ⟨G1, hp1, hok1⟩ := hres
     obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
