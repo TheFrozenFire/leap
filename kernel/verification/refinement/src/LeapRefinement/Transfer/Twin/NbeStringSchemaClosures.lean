@@ -19,7 +19,7 @@ namespace Leap.Host.Transfer
 
 /-- Pure delegation: `closure_2.closure.closure` is defeq to `Syntax` (= `term.Terms`) and its body is
 `Syntax.zero`, so this is `Syntax.zero_src` applied to the run. -/
-theorem nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.zero_level_src
     {c : nbe.string_schema.matches_schema.closure_2.closure.closure} {tupled_args : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF c.u.levels)
@@ -32,7 +32,7 @@ theorem nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOps
 
 /-- `closure_5.closure.closure`: the captured pair is destructed (after a transparent unfold at `h`) so the
 source's pair-`let` sees a constructor; then the normal transfer chain. -/
-theorem nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.successor_level_src
     {c : nbe.string_schema.matches_schema.closure_5.closure.closure} {tupled_args : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF c.1.u.levels)
@@ -90,7 +90,7 @@ theorem nbe.string_schema.Syntax.succ.matches_schema_closure_2_closure_closure_s
     dsimp only at h ⊢
     obtain ⟨b, mid2, hb, h⟩ := body_bind_ok h
     have hb' : nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once f a = ok b :=
-      nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src hf hq1 hb
+      nbe.string_schema.matches_schema.zero_level_src hf hq1 hb
     rw [hb', bind_ok]
     exact (body_lift_ok h).1
   | Max _ _ => exact (body_lift_ok h).1
@@ -129,7 +129,7 @@ theorem nbe.string_schema.Syntax.succ.matches_schema_closure_5_closure_closure_s
     dsimp only at h ⊢
     obtain ⟨b, mid2, hb, h⟩ := body_bind_ok h
     have hb' : nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once f a = ok b :=
-      nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src hf hq1 hb
+      nbe.string_schema.matches_schema.successor_level_src hf hq1 hb
     rw [hb', bind_ok]
     exact (body_lift_ok h).1
   | Max _ _ => exact (body_lift_ok h).1
@@ -276,7 +276,7 @@ theorem nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunction
 /-- A returning pure run of `matches_schema::closure_3::closure::closure` on a cursor of legal replies
 gives the source equation: the slice length test, the element read, the cast, one `Arena::index` of the
 level arena, and the `Univ` match. -/
-theorem nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.universe_parameter_arg_src
     {c : nbe.string_schema.matches_schema.closure_3.closure.closure} {tupled_args : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF c.1.u.levels)
@@ -320,7 +320,7 @@ theorem nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOps
 
 /-- A returning pure run of `matches_schema::closure_6::closure::closure` on a cursor of legal replies
 gives the source equation: the slice length test, the element read, then `Syntax::zero`. -/
-theorem nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src
+theorem nbe.string_schema.matches_schema.zero_universe_arg_src
     {c : nbe.string_schema.matches_schema.closure_6.closure.closure} {tupled_args : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF c.u.levels)
@@ -395,7 +395,7 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_3_closure_closu
         rw [hsv', bind_ok]
         obtain ⟨s2, hs2, h⟩ := body_bind_lift_ok h
         rw [hs2, bind_ok]
-        exact nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src hf hq2 h
+        exact nbe.string_schema.matches_schema.universe_parameter_arg_src hf hq2 h
       · replace h := (body_dite_neg hmn).symm.trans h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
@@ -406,7 +406,7 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_3_closure_closu
         simp only [hmn, ↓reduceIte]
         obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
         rw [hs1, bind_ok]
-        exact nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src hf hq1 h
+        exact nbe.string_schema.matches_schema.universe_parameter_arg_src hf hq1 h
       · replace h := (body_dite_neg hmn).symm.trans h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
@@ -563,7 +563,7 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_6_closure_closu
         rw [hsv', bind_ok]
         obtain ⟨s2, hs2, h⟩ := body_bind_lift_ok h
         rw [hs2, bind_ok]
-        exact nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src hf hq2 h
+        exact nbe.string_schema.matches_schema.zero_universe_arg_src hf hq2 h
       · replace h := (body_dite_neg hmn).symm.trans h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
@@ -574,7 +574,7 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_6_closure_closu
         simp only [hmn, ↓reduceIte]
         obtain ⟨s1, hs1, h⟩ := body_bind_lift_ok h
         rw [hs1, bind_ok]
-        exact nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src hf hq1 h
+        exact nbe.string_schema.matches_schema.zero_universe_arg_src hf hq1 h
       · replace h := (body_dite_neg hmn).symm.trans h
         simp only [hmn, ↓reduceIte]
         exact (body_lift_ok h).1
@@ -659,7 +659,6 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_6_closure_1_clo
   | Nat => exact (body_lift_ok h).1
   | Str => exact (body_lift_ok h).1
 
-set_option maxHeartbeats 1000000 in
 theorem nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {c : nbe.string_schema.matches_schema.closure_6.closure} {tupled_args : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}

@@ -86,7 +86,6 @@ private noncomputable abbrev typeLoopBody (p : TypeLoopArgs) :=
   Twin.Body.Kernel.declaration.identical.Input.identical_type_loop s eq i blockParams old m params indices
     ctors all unsafety index declName v ty kind u partial_ id it b b'
 
-set_option maxHeartbeats 1500000 in
 -- The loop carries the extracted metadata fields through each constructor comparison.
 private theorem identical_type_loop_src {p : TypeLoopArgs}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : TypeLoopResult}
@@ -361,7 +360,6 @@ private theorem identical_scan_ctors_src {iter : CtorIter} {s : parse.Input}
       rw [← Result.ok_injective done] at h
       cases h
 
-set_option maxHeartbeats 1500000 in
 -- The loop replays both the name scan and the equality check of an occupied block.
 private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
     {ib : declaration.InductiveBlock} {names : alloc.vec.Vec U32} {used : UsedNames} {occupied missing : Bool}
