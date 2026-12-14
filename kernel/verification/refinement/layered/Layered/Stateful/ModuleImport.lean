@@ -12724,7 +12724,7 @@ theorem mutual_definitions_refused_repM {s s' : parse.Input}
     (wellFormed : ∀ pair ∈ defs.val, PackedDeclOK s pair.1)
     (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
     (call : s.mutual_definitions defs = .ok (.Err err, s')) :
-    ∃ g', ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true }
+    ∃ g', g'.marks = g.marks ∧ ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true }
       { k with failed := true } g' ctr := by
   have checked := recheckRowsPacked rep.packed wellFormed definitions call
   obtain ⟨rows, packed, keep, _, _⟩ := checked.packed
@@ -12732,7 +12732,7 @@ theorem mutual_definitions_refused_repM {s s' : parse.Input}
     replayRecheckMarks rep.marks rep.packed.keys.keys.tables rep.caches.constant.2 definitions call
   have caches := replayCaches_kept ⟨rep.caches.baseHolder, rep.caches.constant⟩ checked.grows verdicts recording
     (replayRowsKept rep.packed packed keep) written
-  exact ⟨{ g with rows }, checked.grows, poisonAfterDeclaration rep checked.grows packed keep views marks caches⟩
+  exact ⟨{ g with rows }, rfl, checked.grows, poisonAfterDeclaration rep checked.grows packed keep views marks caches⟩
 
 /-- Appended entries leave the model prefixes saved by existing marks unchanged. -/
 theorem RepMarksM.append_entries {s : parse.Input} {k : Model.KM} {g : RepGhost}

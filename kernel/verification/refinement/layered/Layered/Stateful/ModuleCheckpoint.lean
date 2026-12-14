@@ -3917,12 +3917,16 @@ theorem commit_checkpoint_repM_sim
     ∃ k' g',
       ArenasExtend s s' ∧
       (r = .Ok () →
+        s.transaction = some cp.owner ∧
+        g'.marks = g.marks.tail ∧
+        k' = { k.flushed with marks := k.marks.tail } ∧
         Model.KM.Step blake3 k (.session .commit) .ok k' ∧
         RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
+        g'.marks = g.marks ∧
         Model.KM.Step blake3 k (.session .commit) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
+        (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
+        (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) := by
   rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hrun
   obtain ⟨rOwn, hOwn, hrun⟩ := BodyRun.lift_bind hrun
   cases rOwn with
@@ -3931,7 +3935,7 @@ theorem commit_checkpoint_repM_sim
     have hfin' := Prod.mk.inj (Result.ok_injective hfin)
     rw [← hfin'.1, ← hfin'.2]
     refine ⟨k, g, ArenasExtend.refl _, (fun h => by cases h), fun _ _ =>
-      ⟨.sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => hrep,
+      ⟨rfl, .sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => ⟨rfl, hrep⟩,
         fun hf => by rw [hrep.notFailed.2] at hf; cases hf⟩⟩
   | Ok uOwn =>
     cases uOwn
@@ -4010,7 +4014,7 @@ theorem commit_checkpoint_repM_sim
       have hfin' := Prod.mk.inj (Result.ok_injective hfin)
       rw [← hfin'.1, ← hfin'.2]
       exact ⟨k, g, ArenasExtend.refl _, (fun h => by cases h), fun _ _ =>
-        ⟨.sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => hrep,
+        ⟨rfl, .sessionRefusedBefore (.inr (.inr (.inr (.inl rfl)))), fun _ => ⟨rfl, hrep⟩,
           fun hf => by rw [hrep.notFailed.2] at hf; cases hf⟩⟩
     | false =>
       have hnoClose : cp.views.current.isSome ∨ s.views.current = none := by
@@ -4043,8 +4047,8 @@ theorem commit_checkpoint_repM_sim
         obtain ⟨hkFl, hfailFl⟩ := hErrFl errFl rfl
         subst hkFl
         exact ⟨{ k with failed := true }, g, hExtFl, (fun h => by cases h),
-          fun _ _ => ⟨.sessionRefusedInFlush (.inr (.inr rfl)),
-            (fun hf => by cases hf), fun _ => hfailFl⟩⟩
+          fun _ _ => ⟨rfl, .sessionRefusedInFlush (.inr (.inr rfl)),
+            (fun hf => by cases hf), fun _ => ⟨rfl, hfailFl⟩⟩⟩
       | Ok uFl =>
         cases uFl
         obtain ⟨hkFl, _, hJobsEmpty, hrepFl⟩ := hOkFl rfl
@@ -4171,8 +4175,84 @@ theorem commit_checkpoint_repM_sim
             heF _ _ hrepFl.live,
             hviews', hmarks', hcaches', hjobs', hId', hrepFl.prefixSafeRowRefs⟩
         exact ⟨k', g', hExtFl.trans hExt2,
-          fun _ => ⟨.commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
+          fun _ => ⟨htx, by simp [g', hgMarks], by simp [k', hkMarks],
+            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
           fun _ h => by cases h⟩
+
+/-- Failed-input refusal for `Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint`:
+when `s.transaction_failed = true`, every exit returns `.Err _` with `s' = s` (either at
+`owns_checkpoint`, at the root-view guard, or inside `flush`). -/
+theorem failedCommitCheckpointRun {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {used rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hfail : s.transaction_failed = true)
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp)
+      used rest (r, s')) :
+    (∃ err, r = .Err err) ∧ s' = s := by
+  have hflushFail : ∀ {q₁ r₁ : Cursor pureSignature} {ret₁ : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      {out₁ : parse.Input},
+      BodyRun (Twin.Body.Kernel.parse.Input.flush s) q₁ r₁ (ret₁, out₁) →
+      ∃ err, ret₁ = .Err err ∧ out₁ = s := by
+    intro q₁ r₁ ret₁ out₁ hfl
+    change (Twin.Body.Kernel.parse.Input.flush s).eval (Twin.Body.Kernel.parse.Input.flush s).entry (q₁ ++ r₁) =
+      .ok ((ret₁, out₁), r₁) at hfl
+    simp only [Twin.Body.Kernel.parse.Input.flush, Twin.Body.Kernel.parse.Input.flush_with_order] at hfl
+    obtain ⟨ready, hready, hfl⟩ := body_bind_lift_ok hfl
+    unfold parse.transaction.Input.transaction_ready at hready
+    simp only [hfail, ↓reduceIte] at hready
+    obtain ⟨err, _, hready⟩ := bind_eq_ok hready
+    have hrErr : ready = .Err err := (Result.ok_injective hready).symm
+    subst hrErr
+    obtain ⟨hret, hout⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hfl).1)
+    exact ⟨err, hret.symm, hout.symm⟩
+  rw [Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hrun
+  obtain ⟨rOwn, _, hrun⟩ := BodyRun.lift_bind hrun
+  cases rOwn with
+  | Err err =>
+    obtain ⟨hfin, -⟩ := BodyRun.lift hrun
+    obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+    exact ⟨⟨err, hr.symm⟩, hs.symm⟩
+  | Ok u =>
+    cases u
+    obtain ⟨closes, _, hrun⟩ := BodyRun.lift_bind hrun
+    cases closes with
+    | true =>
+      simp only [↓reduceDIte] at hrun
+      obtain ⟨sel, _, _, _, hsel, hrun⟩ := BodyRun.bind hrun
+      obtain ⟨b1, _, _, _, _, hsel⟩ := BodyRun.bind hsel
+      cases b1 with
+      | true =>
+        obtain ⟨hselOk, -⟩ := BodyRun.lift hsel
+        simp only [↓reduceIte] at hselOk
+        obtain ⟨eErr, _, hselOk⟩ := bind_eq_ok hselOk
+        cases Result.ok_injective hselOk
+        obtain ⟨hfin, -⟩ := BodyRun.lift hrun
+        obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+        exact ⟨⟨eErr, hr.symm⟩, hs.symm⟩
+      | false =>
+        obtain ⟨hselOk, -⟩ := BodyRun.lift hsel
+        simp only [Bool.false_eq_true, ↓reduceIte] at hselOk
+        cases Result.ok_injective hselOk
+        dsimp only at hrun
+        obtain ⟨⟨r1, sFl⟩, _, _, _, hfl, hrun2⟩ := BodyRun.bind hrun
+        obtain ⟨err, hr1, hsFl⟩ := hflushFail hfl
+        rw [hr1, hsFl] at hrun2
+        dsimp only at hrun2
+        obtain ⟨hfin, -⟩ := BodyRun.lift hrun2
+        obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+        exact ⟨⟨err, hr.symm⟩, hs.symm⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
+      obtain ⟨sel, hsel, hrun1⟩ := BodyRun.lift_bind hrun
+      cases Result.ok_injective hsel
+      dsimp only at hrun1
+      obtain ⟨⟨r1, sFl⟩, _, _, _, hfl, hrun2⟩ := BodyRun.bind hrun1
+      obtain ⟨err, hr1, hsFl⟩ := hflushFail hfl
+      rw [hr1, hsFl] at hrun2
+      dsimp only at hrun2
+      obtain ⟨hfin, -⟩ := BodyRun.lift hrun2
+      obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective hfin)
+      exact ⟨⟨err, hr.symm⟩, hs.symm⟩
 
 /-! ### 4. Artifact-commit helpers and Target 3: `commit_artifact_checkpoint_sim` -/
 

@@ -736,7 +736,7 @@ private theorem mapGet_panic_PairU32VecU32 {own : Option InputId}
     baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
     getEq Twin.Body.Kernel.storage.Map.get.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body
 
-private theorem mapContainsKey_panic_PairU32U32 {own : Option InputId}
+theorem mapContainsKey_panic_PairU32U32 {own : Option InputId}
     {m : storage.Map U32 U32} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
@@ -809,7 +809,7 @@ theorem mapInsert_panic_PairU32ArcInstalled {own : Option InputId}
     rw [hi', bind_ok]
     exact (body_lift_ok h).1
 
-private theorem mapInsert_panic_PairU32U32 {own : Option InputId}
+theorem mapInsert_panic_PairU32U32 {own : Option InputId}
     {m m' : storage.Map U32 U32} {key val : U32} {q rest : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Twin.Body.Kernel.storage.Map.insert.i3266835177.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).eval
@@ -838,6 +838,77 @@ private theorem mapInsert_panic_PairU32U32 {own : Option InputId}
         simp only [hfl, ↓reduceIte]
         obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
         rw [mapContainsKey_panic_PairU32U32 hq hb2, bind_ok]
+        exact (body_lift_ok hi).1
+      · replace hi := (body_dite_neg hfl).symm.trans hi
+        simp only [hfl]
+        exact (body_lift_ok hi).1
+    dsimp only
+    rw [hi', bind_ok]
+    exact (body_lift_ok h).1
+
+theorem mapGet_panic_PairU32VecU32_L000_7 {own : Option InputId}
+    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32}
+    {q rest : Cursor pureSignature} {o : Option (alloc.vec.Vec U32)}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m key).entry q =
+      .ok (o, rest)) :
+    lookupCopiesMap m key = .ok o := by
+  unfold lookupCopiesMap
+  prove_mapGet_panic .PairU32VecU32 with decode_panic_PairU32VecU32
+    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7
+    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    baseFn Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7
+    baseEq Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    getEq Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+
+theorem mapContainsKey_panic_PairU32VecU32_L000_7 {own : Option InputId}
+    {m : storage.Map U32 (alloc.vec.Vec U32)} {key : U32} {q rest : Cursor pureSignature} {b : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7 m key).eval
+      (Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7 m key).entry q =
+      .ok (b, rest)) :
+    storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key = .ok b := by
+  rw [Twin.Body.Kernel.storage.Map.contains_key.i2242172520.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
+  unfold storage.Map.contains_key
+  obtain ⟨o, _, hg, h⟩ := body_bind_ok h
+  have hg' := mapGet_panic_PairU32VecU32_L000_7 hq hg
+  unfold lookupCopiesMap at hg'
+  rw [hg', bind_ok]
+  exact (body_lift_ok h).1
+
+theorem mapInsert_panic_PairU32VecU32_L000_7 {own : Option InputId}
+    {m m' : storage.Map U32 (alloc.vec.Vec U32)} {key : U32} {val : alloc.vec.Vec U32}
+    {q rest : Cursor pureSignature}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).eval
+      (Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7 m key val).entry q =
+      .ok (m', rest)) :
+    storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      core.clone.CloneU32 PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key val = .ok m' := by
+  rw [Twin.Body.Kernel.storage.Map.insert.i1433144149.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body] at h
+  unfold storage.Map.insert
+  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+  simp only [hs, bind_ok]
+  cases s with
+  | inr res => exact (body_lift_ok h).1
+  | inl u =>
+    cases u
+    obtain ⟨i, mid, hi, h⟩ := body_bind_ok h
+    have hi' : (if core.option.Option.is_some m.flat = true then do
+        let b2 ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+          PairU32VecU32.Insts.Leap_kernelStoragePageRecord m key
+        if b2 = true then Result.ok m.len else Result.ok (Usize.wrapping_add m.len 1#usize)
+      else Result.ok m.len) = .ok i := by
+      by_cases hfl : core.option.Option.is_some m.flat = true
+      · replace hi := (body_dite_pos hfl).symm.trans hi
+        simp only [hfl, ↓reduceIte]
+        obtain ⟨b2, _, hb2, hi⟩ := body_bind_ok hi
+        rw [mapContainsKey_panic_PairU32VecU32_L000_7 hq hb2, bind_ok]
         exact (body_lift_ok hi).1
       · replace hi := (body_dite_neg hfl).symm.trans hi
         simp only [hfl]
@@ -5154,7 +5225,7 @@ private theorem add_module_loop_packed_src
 
 open Layered.Stateful.EnterViewProof
 
-private theorem baseIndex_panic_OptionArcStr {own : Option InputId}
+theorem baseIndex_panic_OptionArcStr {own : Option InputId}
     {b : storage.Base (Option (alloc.sync.Arc Str))} {i : Usize}
     {q rest : Cursor pureSignature} {v : Option (alloc.sync.Arc Str)}
     (hq : AllReplies (LegalReply pureClosures own) q)

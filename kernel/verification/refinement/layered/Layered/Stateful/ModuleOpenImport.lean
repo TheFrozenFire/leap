@@ -2034,7 +2034,7 @@ private theorem import_replay_close_views
     exact eq ▸ (realized.2.2.1 i.val i.isLt).2.1
   obtain ⟨owners, ⟨ownerCount, ownerRead, countBound⟩, ownerSupport⟩ :=
     append_active_block_owners (entries := installed) rep.views view (keyOrder.symm ▸ registered)
-      (congrArg (·.2.1) prepared.1.views) (congrArg (·.2.2.1) prepared.1.owners)
+      (List.Perm.refl _) (congrArg (·.2.1) prepared.1.views) (congrArg (·.2.2.1) prepared.1.owners)
       rfl modules growth (keyOrder.symm ▸ distinct)
       (fun raw member => vacant raw.name (keyOrder ▸ List.mem_map_of_mem member))
       ordered (fun _ => (Model.flatMap_wireRows_perm installed).mem_iff) freshRow lookup

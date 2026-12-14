@@ -248,44 +248,6 @@ private theorem InstallPrefix.root {s a : parse.Input} {k : Model.K} {g : RepGho
   · exact .inl ((declared_congr (inp := s) (inp' := a) h.views h.environment).mp declared)
   · exact .inr selfName
 
-private theorem nodeBelow_consP {cells : Nat → Option expr_ast.Node}
-    {a b c : U32} {nd : expr_ast.Node}
-    (ha : cells a.val = some nd) (hb : b ∈ nodeChildren nd) (hbc : NodeBelow cells b c) :
-    NodeBelow cells a c := by
-  induction hbc with
-  | root => exact .child .root ha hb
-  | child _ hc hd ih => exact .child ih hc hd
-
-private theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
-    (hden : DenotesTerm s e tm) (hstr : Model.TermHasStrTree tm) :
-    ∃ u x, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Str x) := by
-  induction hden with
-  | strLit hc => exact ⟨_, _, .root, hc⟩
-  | app hc hf ha ihf iha =>
-    rcases hstr with h1 | h2
-    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-    · obtain ⟨u, x, hnb, hu⟩ := iha h2
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-  | lam hc hf ha ihf iha | pi hc hf ha ihf iha =>
-    rcases hstr with h1 | h2
-    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-    · obtain ⟨u, x, hnb, hu⟩ := iha h2
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-  | letE hc ht hv hb iht ihv ihb =>
-    rcases hstr with h1 | h2 | h3
-    · obtain ⟨u, x, hnb, hu⟩ := iht h1
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-    · obtain ⟨u, x, hnb, hu⟩ := ihv h2
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-    · obtain ⟨u, x, hnb, hu⟩ := ihb h3
-      exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-  | proj hc _ hs ihs =>
-    obtain ⟨u, x, hnb, hu⟩ := ihs hstr
-    exact ⟨u, x, nodeBelow_consP hc (by simp [nodeChildren]) hnb, hu⟩
-  | bound _ | free _ | sort _ _ | const _ _ _ | natLit _ => cases hstr
-
 private def MentionsInstalled (s : parse.Input) (e : U32) (k : Model.K) : Prop :=
   ∀ tm, DenotesTerm s e tm →
     (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧

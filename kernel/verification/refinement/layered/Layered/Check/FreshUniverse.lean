@@ -260,7 +260,16 @@ theorem digitText_append {D E : String} (hD : DigitText D) (hE : DigitText E) : 
 
 /-- The digit table `env::push_decimal` indexes (`env.rs:707-710`). -/
 theorem digit_table : (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57] := by
-  sorry
+  have hsz : "0123456789".toByteArray.size = 10 := rfl
+  have hfit : "0123456789".toByteArray.size ≤ U32.max := by rw [hsz, U32.max_eq]; omega
+  have hlist : "0123456789".toList = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] := rfl
+  have hascii : ∀ c ∈ "0123456789".toList, c.toNat < 128 := by
+    rw [hlist]
+    intro c hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  rw [toStr_ascii hfit hascii, hlist]
+  rfl
 
 /-- The decimal digit writer (`env.rs:707-710`) appends one decimal digit. -/
 theorem push_digit_digit {text out : String} {digit : Usize} (bound : digit.val < 10)

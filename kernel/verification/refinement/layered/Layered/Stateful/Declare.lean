@@ -728,7 +728,7 @@ private theorem nodeBelow_cons {cell : Nat → Option expr_ast.Node} {u c w : U3
   | root => exact .child .root hcu hmem
   | child _ hc hm ih => exact .child ih hc hm
 
-private theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
     (hden : DenotesTerm s e tm) (hnat : Model.TermHasNatTree tm) :
     ∃ u k, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Nat k) := by
   induction hden with
@@ -758,7 +758,7 @@ private theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : M
     exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
   | bound _ | free _ | sort _ _ | const _ _ _ | strLit _ => cases hnat
 
-private theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
     (hden : DenotesTerm s e tm) (hstr : Model.TermHasStrTree tm) :
     ∃ u x, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Str x) := by
   induction hden with
@@ -1269,7 +1269,7 @@ private theorem declaration_identity_insert
             Result.ok (some di) by simpa only [row] using read)
 
 
-private theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
+theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
     (hok : StoreOK a.t.u.levels a.t.scope) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hlt : root.val < termLen a.t.scope) (he : b.env = a.env) (hv : b.views = a.views)
     (h : RootOK a self root) : RootOK b self root := by
@@ -1318,7 +1318,7 @@ private theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
       · exact .inr ⟨⟨s, hcell _ hc⟩, hm⟩
     exact he ▸ h.2 nm ⟨e, hb', needs'⟩
 
-private theorem declsClosed_insert_rootOK {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+theorem declsClosed_insert_rootOK {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (hdc : DeclsClosed s.t s.env) (hrows : EnvRows s.env rows)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
     (part : d.«partial» = true → plainKind d.kind) (hmeta : declMeta d = [])
@@ -1574,6 +1574,21 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     (NameMapTotal.of_unpacked phys.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
     hc out.live grow call jobs' covered
 
+/-- Inserting a row and appending jobs covered by existing or captured contexts preserves caches. -/
+theorem insert_decl_caches_jobs_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (inputStore : StoreOK s.t.u.levels s.t.scope)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
+    (jobs' : alloc.vec.Vec parse.Job)
+    (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context)
+    (closed : DeclsClosed s'.t s'.env) :
+    RepCaches { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } :=
+  (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
+    hc.toOpen live grow call jobs' covered).toRepCaches closed
+
 /-- Inserting a row preserves the caches using the actual name and spelling routes. -/
 theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
     (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
@@ -1584,8 +1599,8 @@ theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : en
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) (closed : DeclsClosed s'.t s'.env) :
     RepCaches s' { g with rows := Function.update g.rows d.name (some d) } := by
   have kept : s'.jobs = s.jobs := congrArg (·.jobs) (insert_decl_frame call).1
-  exact (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
-    hc.toOpen live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem))).toRepCaches closed
+  exact insert_decl_caches_jobs_of_routes inputRows inputKeys inputStore route nameMapTotal
+    hc live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem)) closed
 
 private theorem install_caches_jobs_frame {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
     (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCaches s g)
@@ -2943,7 +2958,7 @@ private theorem install_deferred_error {s s' : parse.Input} {k : Model.K} {g : R
          | (apply closeArc; assumption)
          | (apply validate; assumption))
 
-private theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} (den : DenotesInstallInput s raw value isThm d)
     (deferred : ¬ Model.Immediate d) :
     (raw.unsafe_ = false ∧ raw.«partial» = false) ∧ raw.identity = none ∧
@@ -2996,7 +3011,7 @@ private theorem deferred_install_inputs {s : parse.Input} {raw : env.Decl} {valu
     · exact (deferred trivial).elim
   | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact den.elim
 
-private theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} {job : parse.Job}
     (den : DenotesInstallInput s raw value isThm d) (deferred : ¬ Model.Immediate d)
     (jobValue : job.value = value) (jobThm : job.«theorem» = isThm) :
@@ -3021,7 +3036,7 @@ private theorem deferred_job_body {s : parse.Input} {raw : env.Decl} {value : Op
     · exact (deferred trivial).elim
   | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact den.elim
 
-private theorem deferred_model_row {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem deferred_model_row {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm fp : Bool} {d : Model.Decl} (keys : NameKeysOK s.env)
     (den : DenotesInstallInput s raw value isThm d) (deferred : ¬ Model.Immediate d)
     (fpThm : fp = true → isThm = true) :
@@ -3131,7 +3146,7 @@ private theorem deferred_index_bound {es : List Model.Entry} {n : Nat}
   · cases Option.some.inj hi
     exact idx.isLt
 
-private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec parse.Job}
+theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec parse.Job}
     {k : Model.K} {g : RepGhost} {e : Model.Entry} {job : parse.Job}
     (old : RepJobs out { k with entries := k.entries ++ [{ e with checked := true }] } g)
     (unchecked : e.checked = false) (append : jobs.val = out.jobs.val ++ [job])
@@ -3934,7 +3949,7 @@ private theorem fixedSpellings_registry :
   rw [spellings_val]
   exact List.Perm.map toStr (by decide)
 
-private theorem fixed_text_name {text : Str} (fixed : SpellingText text) :
+theorem fixed_text_name {text : Str} (fixed : SpellingText text) :
     ∃ nm ∈ fixedSpellings, bv text = joinBytes nm := by
   obtain ⟨i, atText⟩ := fixed
   have member : text ∈ synthetic.SPELLINGS.val := List.mem_of_getElem? atText
@@ -4074,29 +4089,27 @@ private theorem reserved_read_name {s : parse.Input} {nameKey : U32} {nm : Model
   apply arena_index_of_cell
   simpa only [cast_usize_val] using atName
 
-private theorem reserved_resolved_name {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {n : U32} {nm : Model.Name} (pre : Rep s k g ctr)
+private theorem reserved_resolved_name {s : parse.Input} {entries : List Model.Entry}
+    {n : U32} {nm : Model.Name} (keys : NameKeysOK s.env)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
     (text : String) (slot : SpellingText (toStr text)) (plain : plainNameB nm = true)
     (bytes : joinBytes nm = text.toList.map Char.toNat)
     (short : text.length ≤ 1000) (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true)
     (resolved : synthetic.resolve s.env s.context (toStr text) = .ok (some n)) :
-    DenotesName s n nm ∧ nm ∈ (Model.allRows k.entries).map (·.name) := by
-  have phys := pre.2.2.1.core
-  have table := pre.2.2.2.1
-  have marks := pre.2.2.2.2.1
-  have caches := pre.2.2.2.2.2.1
-  have namesTotal := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
-  have spec := cached_context_rows table phys.keys caches.cached namesTotal marks.views
-  obtain ⟨observed, den, atName, member⟩ := (spec _ slot n).mp resolved
+    DenotesName s n nm ∧ nm ∈ (Model.allRows entries).map (·.name) := by
+  obtain ⟨observed, den, atName, member⟩ := hresolve _ slot n resolved
   obtain ⟨pl, nz⟩ := plainName_of plain
-  have den' := display_denotes phys.keys.tables pl nz atName (by
+  have den' := display_denotes keys.tables pl nz atName (by
     rw [bytes, bv, toStr_ascii (lit_fits _ short)]
     simpa only [List.all_eq_true, decide_eq_true_eq] using ascii)
   exact ⟨den', DenotesName.functional den den' ▸ member⟩
 
-private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_axiom_valid {s : parse.Input}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms} {arity : Usize} {text : Str}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row)
+    (terms : TermsPhysOK s.t) (den : DenotesRow s d row)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok text)
     (quot : builtins.quotient_name text = .ok false)
@@ -4112,11 +4125,10 @@ private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGho
       term.Terms.same_structure out.en.t d.ty root = .ok true := by
   obtain ⟨kind, len, t₁, ck, out, root, u, level, ht, he, hc, empty, build, same⟩ :=
     reserved_axiom_pass atName quot shaped flags run
-  have phys := pre.2.2.1.core.terms
   have level' : (if arity = 1#usize then
         ∃ p, d.params.val[0]? = some p ∧ term.Terms.level s.t (.Param p) = .ok (u, ck.en.t)
       else ck.en.t = s.t ∧ u = 0#u32) := by rw [ht]; exact level
-  obtain ⟨start, param⟩ := reserved_start phys den len empty level'
+  obtain ⟨start, param⟩ := reserved_start terms den len empty level'
   have endExt := (builtins_expected_type_priv_ext start build).1
   have modelKind : row.kind = .axiom := by
     have read := den.kind
@@ -4125,40 +4137,50 @@ private theorem reserved_axiom_valid {s : parse.Input} {k : Model.K} {g : RepGho
   exact ⟨modelKind, den.params.length_eq.symm.trans len, ck, out, root, u, param, he, hc, empty,
     start.1, endExt, build, same⟩
 
-private theorem reserved_trust_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_trust_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Lean.trustCompiler"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 0 ∧ `True ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 0 ∧ `True ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Lean.trustCompiler row.params := by
   obtain ⟨kind, length, ck, finish, root, u, _, ev, ctx, _, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 0#usize) pre den atName
+    reserved_axiom_valid (arity := 0#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       flags run
   obtain ⟨_, _, key, resolve, raw⟩ := expected_trust_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at resolve
-  obtain ⟨trueName, member⟩ := reserved_resolved_name (nm := `True) pre "True"
+  obtain ⟨trueName, member⟩ := reserved_resolved_name (nm := `True) keys hresolve "True"
     ⟨19, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) resolve
   have params : row.params = List.nil := List.length_eq_zero_iff.mp length
-  refine ⟨kind, length, member, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, member, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   exact reserved_const trueName .nil
 
-private theorem reserved_choice_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_choice_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Classical.choice"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 1 ∧ `Nonempty ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 1 ∧ `Nonempty ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Classical.choice row.params := by
   obtain ⟨kind, length, ck, finish, root, u, param, ev, ctx, empty, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 1#usize) pre den atName
+    reserved_axiom_valid (arity := 1#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       flags run
@@ -4170,39 +4192,44 @@ private theorem reserved_choice_model {s : parse.Input} {k : Model.K} {g : RepGh
       (builtins_expected_type_priv_ext (t₀ := ck.en.t)
         ⟨TermsPrivExt.of_base start.1 start.2.1 start.2.2.1, by simp [empty]⟩ expected).1
   rw [ev, ctx] at resolve
-  obtain ⟨nonemptyName, member⟩ := reserved_resolved_name (nm := `Nonempty) pre "Nonempty"
+  obtain ⟨nonemptyName, member⟩ := reserved_resolved_name (nm := `Nonempty) keys hresolve "Nonempty"
     ⟨14, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) resolve
-  refine ⟨kind, length, member, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, member, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold choiceRaw Model.expectedType
   have uDen' := uDen.mono move
   exact reserved_pi (reserved_sort uDen') (reserved_pi
     (reserved_app (reserved_const nonemptyName (.cons uDen' .nil)) reserved_bound) reserved_bound)
 
-private theorem reserved_propext_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_propext_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "propext"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 0 ∧ `Iff ∈ (Model.allRows k.entries).map (·.name) ∧
-      `Eq ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 0 ∧ `Iff ∈ (Model.allRows entries).map (·.name) ∧
+      `Eq ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `propext row.params := by
   obtain ⟨kind, length, ck, finish, root, u, _, ev, ctx, _, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 0#usize) pre den atName
+    reserved_axiom_valid (arity := 0#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       flags run
   obtain ⟨_, _, iffKey, eqKey, one, iffFound, eqFound, oneCell, zeroCell, raw⟩ :=
     expected_propext_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at iffFound eqFound
-  obtain ⟨iffDen, iffMember⟩ := reserved_resolved_name (nm := `Iff) pre "Iff"
+  obtain ⟨iffDen, iffMember⟩ := reserved_resolved_name (nm := `Iff) keys hresolve "Iff"
     ⟨7, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) iffFound
-  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) pre "Eq"
+  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) keys hresolve "Eq"
     ⟨6, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) eqFound
   have params : row.params = List.nil := List.length_eq_zero_iff.mp length
-  refine ⟨kind, length, iffMember, eqMember, reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+  refine ⟨kind, length, iffMember, eqMember, reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold propextRaw Model.expectedType
   have z : DenotesLevel { s with t := finish.en.t } 0#u32 .zero := .zero zeroCell
@@ -4215,18 +4242,23 @@ private theorem reserved_propext_model {s : parse.Input} {k : Model.K} {g : RepG
     | apply reserved_pi
     | apply reserved_app
 
-private theorem reserved_quot_sound_model {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem reserved_quot_sound_model {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (closed : TermClosed s.t d.ty)
     (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
       (UScalar.cast .Usize d.name) = .ok (toStr "Quot.sound"))
     (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    row.kind = .axiom ∧ row.params.length = 1 ∧ `Eq ∈ (Model.allRows k.entries).map (·.name) ∧
-      `Quot ∈ (Model.allRows k.entries).map (·.name) ∧ `Quot.mk ∈ (Model.allRows k.entries).map (·.name) ∧
+    row.kind = .axiom ∧ row.params.length = 1 ∧ `Eq ∈ (Model.allRows entries).map (·.name) ∧
+      `Quot ∈ (Model.allRows entries).map (·.name) ∧ `Quot.mk ∈ (Model.allRows entries).map (·.name) ∧
       row.type = Model.expectedType `Quot.sound row.params := by
   obtain ⟨kind, length, ck, finish, root, u, param, ev, ctx, empty, start, last, expected, same⟩ :=
-    reserved_axiom_valid (arity := 1#usize) pre den atName
+    reserved_axiom_valid (arity := 1#usize) terms den atName
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.quotient_name, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, bind_ok, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])
       flags run
@@ -4234,14 +4266,14 @@ private theorem reserved_quot_sound_model {s : parse.Input} {k : Model.K} {g : R
   obtain ⟨_, _, _, zeroCell, quotKey, mkKey, eqKey, quotFound, mkFound, eqFound, raw⟩ :=
     expected_quot_sound_raw ⟨start.1, start.2.1, start.2.2.1⟩ expected
   rw [ev, ctx] at quotFound mkFound eqFound
-  obtain ⟨quotDen, quotMember⟩ := reserved_resolved_name (nm := `Quot) pre "Quot"
+  obtain ⟨quotDen, quotMember⟩ := reserved_resolved_name (nm := `Quot) keys hresolve "Quot"
     ⟨15, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) quotFound
-  obtain ⟨mkDen, mkMember⟩ := reserved_resolved_name (nm := `Quot.mk) pre "Quot.mk"
+  obtain ⟨mkDen, mkMember⟩ := reserved_resolved_name (nm := `Quot.mk) keys hresolve "Quot.mk"
     ⟨16, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) mkFound
-  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) pre "Eq"
+  obtain ⟨eqDen, eqMember⟩ := reserved_resolved_name (nm := `Eq) keys hresolve "Eq"
     ⟨6, by rw [synthetic.SPELLINGS, Array.make_val]; rfl⟩ (by decide) (by decide) (by decide) (by decide) eqFound
   refine ⟨kind, length, eqMember, quotMember, mkMember,
-    reserved_type_eq pre.2.2.1.core.terms last den.type closed same raw ?_⟩
+    reserved_type_eq terms last den.type closed same raw ?_⟩
   rw [params]
   unfold quotSoundRaw Model.expectedType
   have phys : TermsPhysOK ck.en.t := ⟨start.1, start.2.1, start.2.2.1⟩
@@ -4260,18 +4292,23 @@ private theorem reserved_quot_sound_model {s : parse.Input} {k : Model.K} {g : R
     | apply reserved_app
 
 set_option maxHeartbeats 1500000 in
-private theorem deferred_model_reserved {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem deferred_model_reserved {s : parse.Input} {entries : List Model.Entry}
     {d : env.Decl} {row : Model.Row} {t' : term.Terms}
-    (pre : Rep s k g ctr) (den : DenotesRow s d row) (ordinary : plainKind d.kind)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (hresolve : ∀ text, SpellingText text → ∀ h,
+      synthetic.resolve s.env s.context text = Result.ok (some h) →
+        ∃ observed, DenotesName s h observed ∧ arenaCell s.env.names h.val = some text ∧
+          observed ∈ (Model.allRows entries).map (·.name))
+    (den : DenotesRow s d row) (ordinary : plainKind d.kind)
     (closed : TermClosed s.t d.ty) (flags : d.unsafe_ = false ∧ d.«partial» = false)
     (run : builtins.validate s.t s.env s.context d = .ok (.Ok (), t')) :
-    Model.ReservedOK (Model.allRows k.entries) row := by
+    Model.ReservedOK (Model.allRows entries) row := by
   have named {nm : Model.Name} (eq : row.name = nm) (text : String)
       (plain : plainNameB nm = true) (bytes : joinBytes nm = text.toList.map Char.toNat)
       (short : text.length ≤ 1000) (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true) :
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
         (UScalar.cast .Usize d.name) = .ok (toStr text) :=
-    reserved_read_name pre.2.2.1.core.keys.tables (eq ▸ den.name) text plain bytes short ascii
+    reserved_read_name keys.tables (eq ▸ den.name) text plain bytes short ascii
   have noInd {text : Str} {arity np ni : Usize} {ctors : builtins.Ctors}
       (atName : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record s.env.names
         (UScalar.cast .Usize d.name) = .ok text)
@@ -4349,19 +4386,19 @@ private theorem deferred_model_reserved {s : parse.Input} {k : Model.K} {g : Rep
       exact (noCtor (arity := 0#usize) (parent := toStr "Iff") (np := 2#usize) (nf := 2#usize)
         atName (by simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape, Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff])).elim
     · have atName := named nm "propext" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_propext_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_propext_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Classical.choice" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_choice_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_choice_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Quot.sound" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_quot_sound_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_quot_sound_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
     · have atName := named nm "Lean.trustCompiler" (by decide) (by decide) (by decide) (by decide)
-      obtain ⟨kind, length, schema⟩ := reserved_trust_model pre den closed atName flags run
+      obtain ⟨kind, length, schema⟩ := reserved_trust_model keys terms hresolve den closed atName flags run
       simpa [Model.ReservedOK, nm, ← den.unsafeEq, ← den.partialEq, flags.1, flags.2] using
         And.intro length (And.intro kind schema)
 
@@ -4405,7 +4442,12 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
   have fresh := install_fresh_name phys repT.2.2.2.1.complete hinv denPrep.name (insert_decl_env ins)
   have closedAtValidation : TermClosed a.t rowRaw.ty :=
     termClosed_mono (check_closed_ok hrep.2.2.1.core.terms.store typeCall) growA.2.2.1
-  have reserved := deferred_model_reserved repA ((rowDen o).mono growA) ordinary closedAtValidation flags validated
+  have reserved := deferred_model_reserved (entries := k.entries) repA.2.2.1.core.keys repA.2.2.1.core.terms
+    (fun text slot n resolved =>
+      (cached_context_rows repA.2.2.2.1 repA.2.2.1.core.keys repA.2.2.2.2.2.1.cached
+        (NameMapTotal.of_unpacked repA.2.2.1.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
+        repA.2.2.2.2.1.views text slot n).mp resolved)
+    ((rowDen o).mono growA) ordinary closedAtValidation flags validated
   let job : parse.Job := ⟨alloc.sync.Arc.new rowRaw, val, isThm, lim, a.context⟩
   have body : JobBodyMatches s job d := deferred_job_body hden hnotImm rfl rfl
   have bodyPrep : JobBodyMatches prepared job d := by
