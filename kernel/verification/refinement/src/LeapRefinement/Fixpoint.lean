@@ -37,6 +37,19 @@ theorem bind_eq_ok {α β : Type} {x : Result α} {f : α → Result β} {y : β
     change Aeneas.Std.bind Result.div f = ok y at h
     exact (div_not_ok ((bind_div f).symm.trans h)).elim
 
+/-- A returning first step of a nested bind passes its value to the inner continuation. -/
+theorem bind_bind_ok_of {A B C : Type} {step : Result A} {a : A}
+    {first : A → Result B} {second : B → Result C} (source : step = ok a) :
+    Aeneas.Std.bind (Aeneas.Std.bind step first) second = Aeneas.Std.bind (first a) second := by
+  rw [source, bind_ok]
+
+/-- A returning first step of a doubly nested bind passes its value to the innermost continuation. -/
+theorem bind_bind_bind_ok_of {A B C D : Type} {step : Result A} {a : A}
+    {first : A → Result B} {second : B → Result C} {third : C → Result D} (source : step = ok a) :
+    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
+      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
+  rw [source, bind_ok]
+
 /-- Partial-correctness specifications remain admissible under dependent universal quantification over inputs and outputs. -/
 theorem ok_imp_admissible {ι : Type} {α : ι → Type} (P : ∀ i, α i → Prop) :
     admissible (fun (f : ∀ i, Result (α i)) => ∀ i out, f i = ok out → P i out) := by
