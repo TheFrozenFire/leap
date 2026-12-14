@@ -20,19 +20,11 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.declaration.Input.declare
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifact.Input.commit_artifact_checkpoint
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.artifact.Input.open_module_artifact
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L045_0 Kernel.parse.query.Input.query'
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L045_0

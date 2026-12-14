@@ -19,15 +19,9 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.nbe.diagnostic.diagnostic_expr
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.nbe.diagnostic.exception_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_dependencies_monotonic
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_universe_scope
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.query.open_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L016_2

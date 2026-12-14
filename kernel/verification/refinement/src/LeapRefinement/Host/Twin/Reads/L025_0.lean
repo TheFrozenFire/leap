@@ -31,29 +31,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.check.Checker.ensure_sort
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.check.Checker.pi
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.Nested.new_inner
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.check_ctor_param_domains_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.check_restored
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.ctor_fields
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.index_locals_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.minor_premise_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.recursive_argument_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.type_former_telescope_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.inductive.whnf_fields_loop
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_0 Kernel.native.Verifier.add
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L025_0

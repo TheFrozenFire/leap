@@ -18,11 +18,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.intern_bound_loop0
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.node
-set_option maxRecDepth 100000 in
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.snapshot.load_bootstrap_mapped
-set_option maxRecDepth 100000 in
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L009_1

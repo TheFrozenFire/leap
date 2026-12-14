@@ -16,29 +16,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.check.Checker.free
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.declaration.Input.root_declaration
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.declaration.identical.Fingerprints.level_loop
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.env.Environment.num_name
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.env.Environment.str_name
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.error.Importer.level
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.LevelCopy.mk_max
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.Nested.check_container_levels_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.Nested.group_order_loop0_loop1_loop2
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1
-set_option maxRecDepth 100000 in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_0 Kernel.inductive.Nested.zero_rank_ordinary_family_loop0_loop0
-set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_0
