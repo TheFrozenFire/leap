@@ -294,7 +294,7 @@ theorem view_class_with_rows {ev : env.Environment} {rows : U32 → Option env.D
       rw [← classEq]
       unfold codeClass
       generalize m.class = tag
-      split <;> split <;> simp_all
+      split <;> split <;> first | rfl | contradiction
 
 /-- A view with empty metadata reads the class directly from the declaration map. -/
 theorem view_class_rows_env (h : EnvRows ev rows) {vw : nbe.View} {n : U32} {c : nbe.Class}
