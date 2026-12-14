@@ -24,7 +24,29 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.builtins.expected_type
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.error.LocalContext.import_exprs
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.inductive.Nested.bind
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.inductive.Nested.instantiate_params
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.inductive.Recursors.rule_loop
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.inductive.check_block_literals_loop1
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.inductive.verify_recs
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.native.Verifier.cdite
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.native.Verifier.eq_nat
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.native.Verifier.euclid_call
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.native.Verifier.le
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L017_0 Kernel.native.Verifier.measure
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L017_0

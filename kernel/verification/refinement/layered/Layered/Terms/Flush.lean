@@ -343,7 +343,7 @@ theorem flush_free_tail_spec {L : verified_arena.Arena level_ast.Univ} {s s1 : s
   · by_cases hi : i < arenaLen s.free_bounds
     · exact hfb.inStore i a (hold i a hi ha)
     · have h1 := (hnew i a (by omega) ha).2.1
-      show boundId a < termLen s
+      change boundId a < termLen s
       omega
 
 /-- Flushing keeps materialized rows and only appends rows for saturated packed nodes. -/

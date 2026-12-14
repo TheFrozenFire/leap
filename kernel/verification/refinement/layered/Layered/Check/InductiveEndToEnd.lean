@@ -1647,10 +1647,10 @@ private theorem staticWorld_decl_of_envOK {t : term.Terms} {ev : env.Environment
   unfold staticWorld at hd
   dsimp only at hd
   by_cases hex : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d)
-  · rw [dif_pos hex] at hd
+  · rw [dite_eq_left hex] at hd
     have hc : rows n = some hex.choose := Result.ok_injective (hg.symm.trans hex.choose_spec)
     exact ⟨hex.choose, hc, (Option.some.inj hd).symm⟩
-  · rw [dif_neg hex] at hd
+  · rw [dite_eq_right hex] at hd
     cases hd
 
 private theorem staticWorld_decl_of_row {t : term.Terms} {ev : env.Environment}
@@ -1662,7 +1662,7 @@ private theorem staticWorld_decl_of_row {t : term.Terms} {ev : env.Environment}
   dsimp only
   have hd : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d) :=
     ⟨dRaw, by rw [env_get_opt_rows hE.table n, hr]⟩
-  rw [dif_pos hd]
+  rw [dite_eq_left hd]
   have hc : hd.choose = dRaw := by
     have hs : rows n = some hd.choose :=
       Result.ok_injective ((env_get_opt_rows hE.table n).symm.trans hd.choose_spec)

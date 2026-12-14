@@ -697,6 +697,7 @@ namespace Leap.Host.Generated.Rule""")
     for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*), (\(\)|\([\w, ]+\)|\w+) => (.+)$", calls, re.M):
         ctor, _, pattern, rhs = m.groups()
         params = binders[ctor]
+        head = f"def {ctor} {params}".rstrip()
         kinds = " ".join(re.findall(r"\((\w+) :", params))
         site_expr = f"(Site.{ctor} {kinds})" if kinds else f"Site.{ctor}"
         if pattern in kinds.split():
@@ -705,17 +706,17 @@ namespace Leap.Host.Generated.Rule""")
         if ctor == "onceLockGetMutBack":
             # The write-back applies the back function the `onceLockGetMut` reply handed out.
             value = "Option (OnceLockLevel.super.Value k)"
-            print(f"\ndef {ctor} {params} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
+            print(f"\n{head} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
                   f" (v : {value}) :\n    BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} (back, v)")
         elif pattern == "()":
-            print(f"\ndef {ctor} {params} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
+            print(f"\n{head} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
-            print(f"\ndef {ctor} {params} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  fun {vs} => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
         else:
-            print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
@@ -794,10 +795,110 @@ def computes(body):
 
 # The Aeneas library's `partial_fixpoint`s a body derives through (`Vec::from_iter`'s `iterToList`) are not exposed by
 # their module: the derivation modules import its private scope to unfold them and realize their equations.
-# The heartbeat bound of each derivation and read check in a generated module: four times the most any one of them
-# measures (the evaluator component's recoveries, under 5000000), so a derivation that blows up fails within minutes.
-HEARTBEAT_CAP = "set_option maxHeartbeats 20000000 in"
 LIBRARY_FIXPOINTS = "import all Aeneas.Std.Alloc.Vec.IntoIter"
+
+
+def funs_mutual_blocks():
+    """Map each member of a Lean `mutual ... end` block in `Funs.lean` to `(first_member, members)` in order."""
+    text = (GEN / "Funs.lean").read_text()
+    blocks = re.findall(r"^mutual\n(.*?)^end\b", text, re.M | re.S)
+    by_member = {}
+    for b in blocks:
+        defs = re.findall(r"^(?:def|partial def|noncomputable def|private def)\s+([^\s(:{]+)", b, re.M)
+        if len(defs) > 1:
+            for d in defs:
+                by_member[d] = (defs[0], defs)
+    return by_member
+
+
+def emit_derive_cmds(inst, refused, funcs, recovers, mutuals):
+    """Emit per-function and per-mutual-member derivation commands, each in its own command budget."""
+    cmd = "derive_host_recovers" if recovers else "derive_host_bodies"
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            lines.append(f"set_option maxRecDepth 100000 in")
+            lines.append(f"derive_host_mutual_setup {inst} Kernel.{f0}")
+            for j in range(n):
+                lines.append(f"set_option maxRecDepth 100000 in")
+                lines.append(f"derive_host_mutual_member {inst} {refused} Kernel.{f0} {j}")
+            lines.append(f"set_option maxRecDepth 100000 in")
+            lines.append(f"derive_host_mutual_members {inst} Kernel.{f0}")
+            for i in range(0, n, 12):
+                js = " ".join(str(j) for j in range(i, min(i + 12, n)))
+                lines.append(f"set_option maxRecDepth 100000 in")
+                lines.append(f"derive_host_mutual_wrap {inst} Kernel.{f0} {js}")
+        else:
+            lines.append(f"set_option maxRecDepth 100000 in")
+            lines.append(f"{cmd} {inst} {refused} {f}")
+    return lines
+
+
+def emit_reads_cmds(inst, mod, funcs, mutuals):
+    """Emit per-function and per-mutual-member read-site derivation commands (no heartbeat resets)."""
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            lines.append("set_option maxRecDepth 100000 in")
+            lines.append(f"derive_reads_mutual_sites {inst} Kernel.{f0}")
+            for j in range(n):
+                lines.append("set_option maxRecDepth 100000 in")
+                lines.append(f"derive_reads_mutual_member {inst} Kernel.{f0} {j}")
+            lines.append("set_option maxRecDepth 100000 in")
+            lines.append(f"derive_reads_mutual_finish {inst} Kernel.{f0}")
+            for i in range(0, n, 12):
+                fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
+                lines.append("set_option maxRecDepth 100000 in")
+                lines.append(f"derive_reads_for {inst} {mod} {fs}")
+        else:
+            lines.append("set_option maxRecDepth 100000 in")
+            lines.append(f"derive_reads_for {inst} {mod} {f}")
+    lines.append("set_option maxRecDepth 100000 in")
+    lines.append(f"derive_reads_within {inst} {mod}")
+    return lines
+
+
+def emit_same_cmds(mod, funcs, mutuals):
+    """Emit per-function and per-mutual-member twin-vs-fine comparison commands (no heartbeat resets)."""
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            for j in range(n):
+                lines.append("set_option maxRecDepth 100000 in")
+                lines.append(f"derive_same_mutual_member Kernel.{f0} {j}")
+            lines.append("set_option maxRecDepth 100000 in")
+            lines.append(f"derive_same_mutual_finish Kernel.{f0}")
+            for i in range(0, n, 12):
+                fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
+                lines.append("set_option maxRecDepth 100000 in")
+                lines.append(f"derive_same_for {mod} {fs}")
+        else:
+            lines.append("set_option maxRecDepth 100000 in")
+            lines.append(f"derive_same_for {mod} {f}")
+    lines.append("set_option maxRecDepth 100000 in")
+    lines.append(f"derive_same_histories {mod}")
+    return lines
 
 
 def plan_modules(bodies, reaching, graph):
@@ -883,35 +984,29 @@ def emit_bodies(out):
             old.unlink()
     refused = "[" + ", ".join(sorted(REFUSED)) + "]"
     header = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""]
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP,
-               "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
+    mutuals = funs_mutual_blocks()
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
     for name, gs in modules:
         imports = sorted({module_of[d] for g in gs for d in deps_of[g]} - {name})
-        functions = "  " + " ".join(f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g]))
+        func_list = [f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g])]
         core = header + ["public import LeapRefinement.Host.Generated.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
         core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.Refused"]
-        core += options + [f"derive_host_bodies Generated {refused}", functions]
+        core += section_hdr + emit_derive_cmds("Generated", refused, func_list, False, mutuals)
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
-                           "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
-                           "check_host_reads Generated"]
+        spec += section_hdr + emit_derive_cmds("Generated", refused, func_list, True, mutuals) + ["", "check_host_reads Generated"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
         rb = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}",
                        "public import LeapRefinement.Host.ReadsWithin"]
         rb += [f"public import LeapRefinement.Host.Generated.Reads.{m}" for m in imports]
-        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each core in the module once.",
-               "set_option maxRecDepth 100000 in",
-               f"derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.{name}"]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+        rb += emit_reads_cmds("Generated", f"LeapRefinement.Host.Generated.Bodies.{name}", func_list, mutuals)
         (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies", "",
@@ -922,7 +1017,7 @@ def emit_bodies(out):
             [f"public import LeapRefinement.Host.Generated.{what}.{name}" for name, _ in modules]) + "\n")
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
           f"{max(layer.values()) + 1} layers", file=sys.stderr)
-    emit_site_code(header, options, refused)
+    emit_site_code(header, section_hdr, refused)
     emit_unreached(header, bodies)
 
 
@@ -1052,7 +1147,6 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
-        "set_option maxHeartbeats 0 in", "-- The closure runs through the whole multi-module dispatch.",
         f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
 
 
@@ -1098,26 +1192,23 @@ def emit_site_code(header, options, refused):
                         f"  ({closures[l]} {records[k]}).call_once f ()"]
     sources += ["", "end SiteSource"]
     (ROOT / "src/LeapRefinement/Host/SiteSources.lean").write_text("\n".join(sources) + "\n")
-    functions = "  " + " ".join(f"SiteSource.{w}" for w in wrappers)
+    func_list = [f"SiteSource.{w}" for w in wrappers]
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.SiteSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Generated {refused}", functions]
+    core += options + emit_derive_cmds("Generated", refused, func_list, False, {})
     out = ROOT / "src/LeapRefinement/Host/Generated"
     (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
                      "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
-                       "-- The walk is linear in the module's recoveries.", "check_host_reads Generated"]
+    spec += options + emit_derive_cmds("Generated", refused, func_list, True, {}) + ["", "check_host_reads Generated"]
     (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                    "public import LeapRefinement.Host.Generated.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each site-closure core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.Sites"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Generated", "LeapRefinement.Host.Generated.Bodies.Sites", func_list, {})
     (out / "Reads/Sites.lean").write_text("\n".join(rb) + "\n")
     body = "Leap.Host.Generated.Body.SiteSource"
     init = "\n".join(f"  | .{k}, .{l}, f => {body}.onceLockInit_{k}_{l} f" for k in kinds for l in levels)
@@ -1207,9 +1298,14 @@ def emit_boundary():
     pair_ty = f"{input_ty} × {input_ty}"
     # The functions with a derived core: every site-reaching monomorphic function the body modules list.
     derived = set()
+    mutuals = funs_mutual_blocks()
     for module in sorted((ROOT / "src/LeapRefinement/Host/Generated/Bodies").glob("L*.lean")):
-        listed = re.search(r"^derive_host_bodies Generated \[.*?\]\n(.*?)\n", module.read_text(), re.M | re.S)
-        derived |= set(listed[1].split())
+        text = module.read_text()
+        for m in re.finditer(r"^derive_host_bodies Generated \[.*?\]\s+([^\n]+)", text, re.M):
+            derived |= set(m[1].split())
+        for m in re.finditer(r"^derive_host_mutual_setup Generated Kernel\.(\S+)", text, re.M):
+            if m[1] in mutuals:
+                derived |= {f"Kernel.{fn}" for fn in mutuals[m[1]][1]}
     # An arm calling `op.run` takes one equation per operation, so each operation's function gets its own core.
     operations = {}
     for kind in ("InspectOp", "ViewCallOp"):
@@ -1514,44 +1610,37 @@ def emit_pure():
     gates = ("\nrefuse_in_cores [" + ", ".join(present) + "] with []"
              "\n\ncheck_core_sites Twin within @id Leap.Host.Twin.Site")
     header = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""]
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP,
-               "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
+    mutuals = funs_mutual_blocks()
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
     for name, gs in modules:
         imports = sorted({module_of[d] for g in gs for d in deps_of[g]} - {name})
-        functions = "  " + " ".join(f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g]))
+        func_list = [f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g])]
         core = header + ["public import LeapRefinement.Host.Twin.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Twin.Bodies.{m}" for m in imports]
         core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.Refused"]
-        core += options + [f"derive_host_bodies Twin {refused}", functions]
+        core += section_hdr + emit_derive_cmds("Twin", refused, func_list, False, mutuals)
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + gates + "\n")
         spec = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Twin.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
-                           "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
+        spec += section_hdr + emit_derive_cmds("Twin", refused, func_list, True, mutuals) + ["", "check_host_reads Twin"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
         # The comparisons of the module's cores with the fine host's (`Host/SameCores.lean`).
         compare = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
                             "public import LeapRefinement.Host.Generated.Bodies",
                             "public import LeapRefinement.Host.SameHistoriesCongr"]
         compare += [f"public import LeapRefinement.Host.Twin.Same.{m}" for m in imports]
-        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section",
-                    "", HEARTBEAT_CAP, "-- Comparing a module's cores against the fine host's unfolds each core once.",
-                    "set_option maxRecDepth 100000 in",
-                    f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
+        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section", ""]
+        compare += emit_same_cmds(f"LeapRefinement.Host.Twin.Bodies.{name}", func_list, mutuals)
         (same / f"{name}.lean").write_text("\n".join(compare) + "\n")
         rb = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
                        "public import LeapRefinement.Host.ReadsWithin"]
         rb += [f"public import LeapRefinement.Host.Twin.Reads.{m}" for m in imports]
-        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin core in the module once.",
-               "set_option maxRecDepth 100000 in",
-               f"derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.{name}"]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+        rb += emit_reads_cmds("Twin", f"LeapRefinement.Host.Twin.Bodies.{name}", func_list, mutuals)
         (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     # The closures' monomorphic wrappers: the worker loops' closures at each ranges instance and a page cache's decode
     # at each kind, derived in a module of their own.
@@ -1577,25 +1666,22 @@ def emit_pure():
                     f"  storage.page_cache.Pages.decode_uncached {instances[k]} p i"]
     sources += ["", "end PureSource"]
     (ROOT / "src/LeapRefinement/Host/PureSources.lean").write_text("\n".join(sources) + "\n")
-    functions = "  " + " ".join(f"PureSource.{w}" for w in wrappers)
+    func_list = [f"PureSource.{w}" for w in wrappers]
     core = header + ["public import LeapRefinement.Host.Twin.Bodies", "public import LeapRefinement.Host.PureSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Twin {refused}", functions]
+    core += section_hdr + emit_derive_cmds("Twin", refused, func_list, False, {})
     (out / "Sites.lean").write_text("\n".join(core) + "\n" + gates + "\n")
     spec = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites", "public import LeapRefinement.Host.Twin.Recovers",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
-                       "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
+    spec += section_hdr + emit_derive_cmds("Twin", refused, func_list, True, {}) + ["", "check_host_reads Twin"]
     (recovers / "Sites.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites",
                    "public import LeapRefinement.Host.Twin.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin site-wrapper core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.Sites"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Twin", "LeapRefinement.Host.Twin.Bodies.Sites", func_list, {})
     (reads / "Sites.lean").write_text("\n".join(rb) + "\n")
     for d, what in ((out, "Bodies"), (recovers, "Recovers"), (same, "Same"), (reads, "Reads")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
@@ -1691,27 +1777,23 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
         arms_rec += [f"  {lhs} => Leap.Host.Generated.Body.TwinLower.{name}.recovers {args}".rstrip()]
     sources += ["", "end TwinLower"]
     (ROOT / "src/LeapRefinement/Host/Twin/LowerSources.lean").write_text("\n".join(sources) + "\n")
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP, "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
-    functions = "  " + " ".join(f"TwinLower.{n}" for n in names)
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
+    func_list = [f"TwinLower.{n}" for n in names]
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.Twin.LowerSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Generated {refused}", functions]
+    core += section_hdr + emit_derive_cmds("Generated", refused, func_list, False, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Bodies/TwinLower.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
                      "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Generated {refused}", functions]
+    spec += section_hdr + emit_derive_cmds("Generated", refused, func_list, True, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Recovers/TwinLower.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
                    "public import LeapRefinement.Host.Generated.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each cut-key lowering core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.TwinLower"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Generated", "LeapRefinement.Host.Generated.Bodies.TwinLower", func_list, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Reads/TwinLower.lean").write_text("\n".join(rb) + "\n")
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",
                     "public import LeapRefinement.Host.BodyExpand", "public import LeapRefinement.Host.Recorded",
@@ -1823,8 +1905,6 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
 
-{HEARTBEAT_CAP}
--- An arm's pure run is the body's run once the pure program's entry unfolds.
 def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
   cases c with
 """ + "\n".join(arms) + """

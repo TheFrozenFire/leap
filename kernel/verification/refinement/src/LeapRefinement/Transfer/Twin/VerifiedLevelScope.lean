@@ -57,7 +57,7 @@ theorem verified_level_scope.allowed_src
         dsimp only at hrun ⊢
         obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
         cases Result.ok_injective hs
-        simp only [hi, hu', bind_ok] at ⊢
+        simp only [hu', bind_ok] at ⊢
         try dsimp only at ⊢
         exact (MBody.evalWith_lift_ok hrun).1
       | Param nm =>
@@ -65,13 +65,13 @@ theorem verified_level_scope.allowed_src
         obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
         obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
-        simp only [hi, hu', bind_ok, hb] at ⊢
+        simp only [hu', bind_ok, hb] at ⊢
         try dsimp only at ⊢
         exact (MBody.evalWith_lift_ok hrun).1
       | Succ child =>
         dsimp only at hrun ⊢
         by_cases hc : child < i0
-        · rw [dif_pos hc] at hrun
+        · rw [dite_eq_left hc] at hrun
           obtain ⟨s, midX, hbr, hrun⟩ := MBody.evalWith_bind_ok hrun
           obtain ⟨b1, mid2, hc1, hbr⟩ := bind_call_ok hbr
           have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -82,29 +82,29 @@ theorem verified_level_scope.allowed_src
           cases Result.ok_injective hv
           subst hmid
           dsimp only at hrun ⊢
-          simpa only [hi, hu', bind_ok, if_pos hc, (hcA.2 hw' hq1)]
+          simpa only [hi, hu', bind_ok, ite_eq_left hc, (hcA.2 hw' hq1)]
             using (MBody.evalWith_lift_ok hrun).1
-        · rw [dif_neg hc] at hrun
+        · rw [dite_eq_right hc] at hrun
           obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
           cases Result.ok_injective hs
           dsimp only at hrun ⊢
-          simpa only [hi, hu', bind_ok, if_neg hc] using (MBody.evalWith_lift_ok hrun).1
+          simpa only [hi, hu', bind_ok, ite_eq_right hc] using (MBody.evalWith_lift_ok hrun).1
       | Max p1 p2 =>
         dsimp only at hrun ⊢
         obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
         cases Result.ok_injective hs
         dsimp only at hrun ⊢
-        simp only [hi, hu', bind_ok] at ⊢
+        simp only [hu', bind_ok] at ⊢
         try dsimp only at ⊢
-        show (if p1 < i0 then (if p2 < i0 then
+        change (if p1 < i0 then (if p2 < i0 then
             Std.bind (Kernel.verified_level_scope.allowed src p1 ps)
               (fun b1 => if b1 = true then Kernel.verified_level_scope.allowed src p2 ps else ok false)
             else ok false) else ok false) = ok w'
         by_cases h1 : p1 < i0
-        · rw [dif_pos h1] at hrun
+        · rw [dite_eq_left h1] at hrun
           try dsimp only at hrun
           by_cases h2 : p2 < i0
-          · rw [dif_pos h2] at hrun
+          · rw [dite_eq_left h2] at hrun
             try dsimp only at hrun
             obtain ⟨b1, mid2, hc1, hrun⟩ := bind_call_ok hrun
             have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -115,47 +115,47 @@ theorem verified_level_scope.allowed_src
             have hb1 : Kernel.verified_level_scope.allowed src p1 ps = ok b1 := hcA' hw' hq1
             have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
             by_cases hbt : b1 = true
-            · rw [dif_pos hbt] at hrun
+            · rw [dite_eq_left hbt] at hrun
               try dsimp only at hrun
               have hc2 : callCore () (src, p2, ps) mid2 = ok (w', mid') := MBody.evalWith_call_ok hrun
               have hcB : (∃ used, mid2 = used ++ mid') ∧
                   (ArenaWF src → AllReplies (LegalReply pureClosures own) mid2 →
                     Kernel.verified_level_scope.allowed src p2 ps = ok w') :=
                 hcall () (src, p2, ps) _ _ _ hc2
-              rw [if_pos h1, if_pos h2, hb1]
+              rw [ite_eq_left h1, ite_eq_left h2, hb1]
               first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
-              rw [if_pos hbt]
+              rw [ite_eq_left hbt]
               exact hcB.2 hw' hq2
-            · rw [dif_neg hbt] at hrun
+            · rw [dite_eq_right hbt] at hrun
               try dsimp only at hrun
-              rw [if_pos h1, if_pos h2, hb1]
+              rw [ite_eq_left h1, ite_eq_left h2, hb1]
               first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
-              rw [if_neg hbt]
+              rw [ite_eq_right hbt]
               exact (MBody.evalWith_lift_ok hrun).1
-          · rw [dif_neg h2] at hrun
+          · rw [dite_eq_right h2] at hrun
             try dsimp only at hrun
-            rw [if_pos h1, if_neg h2]
+            rw [ite_eq_left h1, ite_eq_right h2]
             exact (MBody.evalWith_lift_ok hrun).1
-        · rw [dif_neg h1] at hrun
+        · rw [dite_eq_right h1] at hrun
           try dsimp only at hrun
-          rw [if_neg h1]
+          rw [ite_eq_right h1]
           exact (MBody.evalWith_lift_ok hrun).1
       | IMax q1 q2 =>
         dsimp only at hrun ⊢
         obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
         cases Result.ok_injective hs
         dsimp only at hrun ⊢
-        simp only [hi, hu', bind_ok] at ⊢
+        simp only [hu', bind_ok] at ⊢
         try dsimp only at ⊢
-        show (if q1 < i0 then (if q2 < i0 then
+        change (if q1 < i0 then (if q2 < i0 then
             Std.bind (Kernel.verified_level_scope.allowed src q1 ps)
               (fun b1 => if b1 = true then Kernel.verified_level_scope.allowed src q2 ps else ok false)
             else ok false) else ok false) = ok w'
         by_cases h1 : q1 < i0
-        · rw [dif_pos h1] at hrun
+        · rw [dite_eq_left h1] at hrun
           try dsimp only at hrun
           by_cases h2 : q2 < i0
-          · rw [dif_pos h2] at hrun
+          · rw [dite_eq_left h2] at hrun
             try dsimp only at hrun
             obtain ⟨b1, mid2, hc1, hrun⟩ := bind_call_ok hrun
             have hcA : (∃ used, mid1 = used ++ mid2) ∧
@@ -166,30 +166,30 @@ theorem verified_level_scope.allowed_src
             have hb1 : Kernel.verified_level_scope.allowed src q1 ps = ok b1 := hcA' hw' hq1
             have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
             by_cases hbt : b1 = true
-            · rw [dif_pos hbt] at hrun
+            · rw [dite_eq_left hbt] at hrun
               try dsimp only at hrun
               have hc2 : callCore () (src, q2, ps) mid2 = ok (w', mid') := MBody.evalWith_call_ok hrun
               have hcB : (∃ used, mid2 = used ++ mid') ∧
                   (ArenaWF src → AllReplies (LegalReply pureClosures own) mid2 →
                     Kernel.verified_level_scope.allowed src q2 ps = ok w') :=
                 hcall () (src, q2, ps) _ _ _ hc2
-              rw [if_pos h1, if_pos h2, hb1]
+              rw [ite_eq_left h1, ite_eq_left h2, hb1]
               first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
-              rw [if_pos hbt]
+              rw [ite_eq_left hbt]
               exact hcB.2 hw' hq2
-            · rw [dif_neg hbt] at hrun
+            · rw [dite_eq_right hbt] at hrun
               try dsimp only at hrun
-              rw [if_pos h1, if_pos h2, hb1]
+              rw [ite_eq_left h1, ite_eq_left h2, hb1]
               first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
-              rw [if_neg hbt]
+              rw [ite_eq_right hbt]
               exact (MBody.evalWith_lift_ok hrun).1
-          · rw [dif_neg h2] at hrun
+          · rw [dite_eq_right h2] at hrun
             try dsimp only at hrun
-            rw [if_pos h1, if_neg h2]
+            rw [ite_eq_left h1, ite_eq_right h2]
             exact (MBody.evalWith_lift_ok hrun).1
-        · rw [dif_neg h1] at hrun
+        · rw [dite_eq_right h1] at hrun
           try dsimp only at hrun
-          rw [if_neg h1]
+          rw [ite_eq_right h1]
           exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hw hq
 

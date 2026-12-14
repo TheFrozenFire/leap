@@ -1343,7 +1343,7 @@ private theorem complete_env_loop0_spec {W G Δ} {self : nbe.Engine}
                   cases bDense with
                   | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3
                   | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at hs3
+                    simp only [Bool.false_eq_true, ↓reduceIte] at hs3
                     obtain ⟨pn, _, hs3⟩ := bind_eq_ok hs3
                     let width := U32.wrapping_sub node.len pn.len
                     by_cases hw : width > 64#u32
@@ -2213,7 +2213,7 @@ private theorem prune_sparse_loop0_spec {W G0 Δ} {en0 : nbe.Engine} {env1 : nbe
           simp only [Option.map_some, hkb]
         refine ⟨(values.val[k]'(by omega)).2, ?_, k, hfk, hkE, by omega, rfl⟩
         unfold frameValue
-        simp only [hmaskEq, hstartEq, hnotPow j, ↓reduceIte, htb]
+        simp only [hmaskEq, hstartEq, hnotPow j, ↓reduceIte]
         rw [he2Eq, hfv2, hpop, hstartLen, List.getElem?_append_right (Nat.le_add_right _ _),
           Nat.add_sub_cancel_left, List.getElem?_map, List.getElem?_take_of_lt (by omega),
           List.getElem?_drop, show first.val + (k - first.val) = k by omega,
@@ -3172,7 +3172,7 @@ private theorem sparse_key_loop1_loop1_spec {en : nbe.Engine}
       have hi5Val := usize_succ_val_ke hi5 hi1Lt vars.slice.property
       have hmap1 : values1.val.map Prod.fst = vars.val.take i5.val := by
         rw [hpushVal, List.map_append, hmapFst, List.map_singleton, hi5Val,
-          List.take_succ, List.getElem?_eq_getElem hi1Lt, hidxEq]; simp
+          List.take_add_one, List.getElem?_eq_getElem hi1Lt, hidxEq]; simp
       have hcells1 : ∀ p ∈ values1.val, EnvHasCell (EngineRd en) env1 p.1.val p.2 := by
         intro p hp
         rw [hpushVal, List.mem_append, List.mem_singleton] at hp
@@ -3379,7 +3379,7 @@ private theorem sparse_key_loop1_spec {en : nbe.Engine} {env1 e1 : U32} {cache_k
                     · rw [ite_eq_left_of_eq_true _ _ (eq_true hpeq)] at hval
                       cases Result.ok_injective hval
                       unfold frameValue
-                      simp [Rd.EnvCore.ofNode, Rd.EnvCore.region, hpeq, hbitVal, htb]
+                      simp [Rd.EnvCore.ofNode, Rd.EnvCore.region, hpeq, hbitVal]
                     · rw [ite_eq_right_of_eq_false _ _ (eq_false hpeq)] at hval
                       obtain ⟨bm1, hbm1, hval⟩ := bind_eq_ok hval
                       obtain ⟨below, hbelow, hval⟩ := bind_eq_ok hval
@@ -3401,11 +3401,11 @@ private theorem sparse_key_loop1_spec {en : nbe.Engine} {env1 e1 : U32} {cache_k
                           have hnd1' : isDenseFrameWord (frameWord node1.link) = false := hnotDense1
                           unfold frameWord at hfs1' hnd1' ⊢
                           by_cases hlt : node1.link.val < 2 ^ 30
-                          · rw [if_pos hlt] at hfs1'; exact absurd rfl hfs1'
-                          · rw [if_neg hlt] at hnd1' ⊢
+                          · rw [ite_eq_left hlt] at hfs1'; exact absurd rfl hfs1'
+                          · rw [ite_eq_right hlt] at hnd1' ⊢
                             by_cases hd : (node1.link &&& DENSE_FRAME_MASK) ≠ 0#u32
                             · exfalso
-                              rw [if_pos hd] at hnd1'
+                              rw [ite_eq_left hd] at hnd1'
                               unfold isDenseFrameWord at hnd1'
                               have h1 : ((DENSE_FRAME_MASK ||| (node1.link &&& 0x3fffffff#u32)) &&& DENSE_FRAME_MASK) ≠ 0#u32 := by
                                 intro h0; have hv := congrArg UScalar.val h0
@@ -3424,7 +3424,7 @@ private theorem sparse_key_loop1_spec {en : nbe.Engine} {env1 e1 : U32} {cache_k
                                 rw [hv] at hb; have h3' : nbe.NONE.val.testBit 30 = true := by unfold nbe.NONE; decide
                                 rw [h3'] at hb; cases hb
                               simp [bne_iff_ne, h1, h2] at hnd1'
-                            · rw [if_neg hd]
+                            · rw [ite_eq_right hd]
                               have hle : (node1.link &&& 0x3fffffff#u32).val ≤ (0x3fffffff#u32).val := by
                                 rw [UScalar.val_and]; exact Nat.and_le_right
                               have : (0x3fffffff#u32).val < 2 ^ 30 := by decide
@@ -3438,7 +3438,7 @@ private theorem sparse_key_loop1_spec {en : nbe.Engine} {env1 e1 : U32} {cache_k
                       have hi8Val : i8.val = i7.val := by
                         simp only [lift] at hi8; rw [← Result.ok_injective hi8]; exact cast_u32_usize_val i7
                       unfold frameValue
-                      simp only [Rd.EnvCore.ofNode, Rd.EnvCore.region, hnotPt, ↓reduceIte, htb]
+                      simp only [Rd.EnvCore.ofNode, Rd.EnvCore.region, hnotPt, ↓reduceIte]
                       rwa [hi8Val, hi7Val] at hfvGet
                   have hc := hlift1 rel.val val (.frame hcur1At hfs1 hnotDense1 hrelLt64 (by change rel.val < node1.len.val; omega) htb hfv)
                   exact ⟨rfl, usize_succ_val_ke hi4' hi1Lt vars.slice.property, val,
@@ -3922,7 +3922,7 @@ private theorem pushArgs_cell (σ : CEnv) : ∀ (as_ : List CVal) (idx : Nat),
         have hlt : as_.length < (a :: as_).length := by simp
         simp only [lt_irrefl, ↓reduceDIte, hlt, Nat.sub_self, CEnv.push, CEnv.cell, CEnv.cells]
         have h0 : (a :: as_).length - 1 - as_.length = 0 := by simp
-        simp [h0]
+        simp
       · have hgt : ¬ (idx < (a :: as_).length) := by simp; omega
         simp only [h1, hgt, ↓reduceDIte]
         have hsub : idx - as_.length = (idx - (a :: as_).length) + 1 := by simp; omega
@@ -4370,7 +4370,7 @@ private theorem trailingZeros_two_pow : ∀ (w k : Nat), k < w → StdModel.trai
     unfold StdModel.trailingZeros
     have hmod : 2 ^ (k + 1) % 2 = 0 := by rw [Nat.pow_succ]; omega
     have hdiv : 2 ^ (k + 1) / 2 = 2 ^ k := by rw [Nat.pow_succ]; omega
-    rw [if_pos hmod, hdiv, trailingZeros_two_pow w k (by omega)]
+    rw [ite_eq_left hmod, hdiv, trailingZeros_two_pow w k (by omega)]
     omega
 
 theorem prune_pushed_spec {W G Δ} {en en' : nbe.Engine} {base : nbe.EnvId}

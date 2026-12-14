@@ -146,7 +146,7 @@ theorem verified_interner.Interner.insert_src
             e1.1 key value = ok e2 :=
           mapInsert_Univ_U32_PairUnivU32 hfm' hq1 hins
         rw [hex', bind_ok]
-        show Std.bind (Kernel.storage.Map.insert level_ast.Univ.Insts.CoreHashHash
+        change Std.bind (Kernel.storage.Map.insert level_ast.Univ.Insts.CoreHashHash
               level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
               level_ast.Univ.Insts.CoreCloneClone PairUnivU32.Insts.Leap_kernelStoragePageRecord
               e1.1 key value)
@@ -209,7 +209,7 @@ theorem verified_interner.Interner.insert_U32_src
             PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value = ok e2 :=
           mapInsert_U32_EqU32_CloneU32_PairU32U32 hfm' hq1 hins
         rw [hex', bind_ok]
-        show Std.bind (Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+        change Std.bind (Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
               U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
               PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value)
             (fun m1 => ok ({ base := e1.2 m1, tail := self.tail, «private» := false, leases := self.leases } : verified_interner.Interner U32 U32)) = ok r
@@ -425,7 +425,7 @@ theorem verified_level_store.make_imax_src
           simp only [h4, ↓reduceIte]
           exact verified_level_store.make_max_src hw hfm hq1 h
         · replace h := (body_dite_neg h4).symm.trans h
-          simp only [h4, ↓reduceIte]
+          simp only [h4]
           exact verified_level_store.intern_src hw hfm hq1 h
 
 /-- A returning pure run of `term::Universes::imax` on a cursor of legal replies gives the source equation.

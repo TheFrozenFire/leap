@@ -28,7 +28,39 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.check.Checker.bind_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.check.Checker.named_const
+set_option maxRecDepth 100000 in
+derive_reads_mutual_sites Generated Kernel.declaration.identical.Input.identical_redeclaration
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Generated Kernel.declaration.identical.Input.identical_redeclaration 0
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Generated Kernel.declaration.identical.Input.identical_redeclaration 1
+set_option maxRecDepth 100000 in
+derive_reads_mutual_member Generated Kernel.declaration.identical.Input.identical_redeclaration 2
+set_option maxRecDepth 100000 in
+derive_reads_mutual_finish Generated Kernel.declaration.identical.Input.identical_redeclaration
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.declaration.identical.Input.identical_redeclaration Kernel.declaration.identical.Input.identical_mutual_definitions_loop Kernel.declaration.identical.Input.identical_mutual_definitions
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.error.Importer.expr_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.inductive.verify_rec_loop0_loop0
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.native.Verifier.c
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.native.Verifier.c1
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.nbe.Engine.string_type
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.parse.Input.string_literal_support
+set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L013_0 Kernel.parse.artifact.Input.rollback_module_artifact
 set_option maxRecDepth 100000 in
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L013_0

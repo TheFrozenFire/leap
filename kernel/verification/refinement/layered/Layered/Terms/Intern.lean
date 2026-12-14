@@ -92,9 +92,9 @@ private theorem bound_candidates_found (s : scope_backend.Storage) (i : U32) (ha
     | some p =>
       obtain ⟨b, hb, h⟩ := bind_eq_ok h
       cases b with
-      | false => rw [if_neg Bool.false_ne_true] at h; exact ih _ _ h id s' hout
+      | false => rw [ite_eq_right Bool.false_ne_true] at h; exact ih _ _ h id s' hout
       | true =>
-        rw [if_pos rfl] at h
+        rw [ite_eq_left rfl] at h
         split at h
         · rename_i hpa
           cases Result.ok_injective h
@@ -188,11 +188,11 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · rename_i hpa
             cases Result.ok_injective hs2
@@ -236,9 +236,9 @@ private theorem binary_candidates_found (s : scope_backend.Storage) (kind : scop
     | some p =>
       obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
       cases b1 with
-      | false => rw [if_neg Bool.false_ne_true] at h; exact ih _ _ h id s' hout
+      | false => rw [ite_eq_right Bool.false_ne_true] at h; exact ih _ _ h id s' hout
       | true =>
-        rw [if_pos rfl] at h
+        rw [ite_eq_left rfl] at h
         split at h
         · rename_i hpa
           split at h
@@ -366,11 +366,11 @@ theorem intern_binary_loop0_spec (s : scope_backend.Storage) (kind : scope_backe
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · rename_i hpa
@@ -618,11 +618,11 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · cases Result.ok_injective hs2
             cases Result.ok_injective hs1
@@ -811,11 +811,11 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · split at hs4
@@ -1016,11 +1016,11 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
         obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
         cases b with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs2
+          rw [ite_eq_right Bool.false_ne_true] at hs2
           cases Result.ok_injective hs2
           cases Result.ok_injective hs1
         | true =>
-          rw [if_pos rfl] at hs2
+          rw [ite_eq_left rfl] at hs2
           split at hs2
           · cases Result.ok_injective hs2
             cases Result.ok_injective hs1
@@ -1181,11 +1181,11 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
         obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
         cases b1 with
         | false =>
-          rw [if_neg Bool.false_ne_true] at hs3
+          rw [ite_eq_right Bool.false_ne_true] at hs3
           cases Result.ok_injective hs3
           cases Result.ok_injective hs2
         | true =>
-          rw [if_pos rfl] at hs3
+          rw [ite_eq_left rfl] at hs3
           obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
           split at hs4
           · split at hs4

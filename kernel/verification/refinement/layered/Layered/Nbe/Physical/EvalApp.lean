@@ -516,7 +516,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
       UsableBy o (G2.handles.env lenv1) ∧
       (∀ u ∈ pushed.val.take n1.val, UsableBy o (G2.handles.val u)) := by
     by_cases hsp : n = nbe.SPINE
-    · rw [if_pos hsp] at hfl
+    · rw [ite_eq_left hsp] at hfl
       obtain ⟨iter, hiter, hfl⟩ := bind_eq_ok hfl
       obtain ⟨⟨e8, lenv2⟩, hloop, hfl⟩ := bind_eq_ok hfl
       obtain ⟨rfl, hle, rfl⟩ : e8 = self2 ∧ lenv2 = lenv1 ∧ (0#usize) = n1 := by
@@ -545,7 +545,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G2, pushArgs σ_base preVals, [], hp2, by rw [h0v]; omega, hrep2,
         by rw [h0v, List.take_zero]; exact .nil, rfl, hu2,
         by rw [h0v, List.take_zero]; exact fun _ h => (nomatch h)⟩
-    · rw [if_neg hsp] at hfl
+    · rw [ite_eq_right hsp] at hfl
       obtain ⟨rfl, rfl, rfl⟩ : self1 = self2 ∧ lenv = lenv1 ∧ n = n1 := by
         have := Result.ok_injective hfl
         simp only [Prod.mk.injEq] at this
@@ -2907,7 +2907,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
   cases b with
   | true =>
     -- `first_f` is not an application: one argument.
-    rw [dif_pos rfl] at h
+    rw [dite_eq_left rfl] at h
     have hpeel1 : PeelApps W e first_f [first_a] := .step hne (.refl _)
     have hfreeA : HasFree W first_a → HasFree W e := fun hf => .appR hne hf
     have hfreeF : HasFree W first_f → HasFree W e := fun hf => .appL hne hf
@@ -2917,7 +2917,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
     obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
     cases b1 with
     | true =>
-      rw [dif_pos rfl] at h
+      rw [dite_eq_left rfl] at h
       have hkC : fp.kind = .Const := packedKind_eq_true_ea hb1
       obtain ⟨⟨hd, self1⟩, q3, hchT, h⟩ := bind_body_ok h
       have hch := hconst hinv hchT hleg
@@ -3221,7 +3221,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact hfinish (.Ok p.1) (hrec.2 p.1 p.2 rfl)
     | true =>
-      rw [dif_pos rfl] at h
+      rw [dite_eq_left rfl] at h
       have hkC : hp.kind = .Const := packedKind_eq_true_ea hb1
       obtain ⟨⟨hd, self1⟩, q4, hchT, h⟩ := bind_body_ok h
       have hch := hconst hinv hchT hleg3
@@ -3296,7 +3296,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
           unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq nbe.Class.read_discriminant at hb2c
           cases Result.ok_injective hb2c; simp
         subst hb2T
-        rw [dif_pos rfl] at hs2
+        rw [dite_eq_left rfl] at hs2
         obtain ⟨b3, hb3, hs2⟩ := bind_lift_ok hs2
         have hb3Iff := option_u32_eq_iff_a hb3
         obtain ⟨s3, q6, hs3, hs2⟩ := MBody.evalWith_bind_ok hs2
@@ -3317,7 +3317,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
             ⟨(fun ⟨_, _, _, hns', hhd, _, _⟩ => by cases hhd; exact hnsNe hns'),
              (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)⟩)
         | true =>
-          rw [dif_pos rfl] at hs3
+          rw [dite_eq_left rfl] at hs3
           have hns : W.known.nat_succ = some n1 := by
             rw [← hp1.inv.world.known]; exact (hb3Iff.mp rfl).symm
           by_cases hgt : Slice.len args > 0#usize
@@ -3327,7 +3327,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
             cases Result.ok_injective hs3
             exact hneutTail (Result.ok_injective hs2).symm (fun _ hpos => by
               have : ¬ (0 < (Slice.len args).val) := hgt; omega)
-          rw [dif_pos hgt] at hs3
+          rw [dite_eq_left hgt] at hs3
           obtain ⟨i1, hi1, hs3⟩ := bind_lift_ok hs3
           obtain ⟨i2, hi2, hs3⟩ := bind_lift_ok hs3
           have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt

@@ -4,7 +4,6 @@ import Layered.Stateful.EngineNamesHelpers
 
 set_option autoImplicit false
 set_option maxRecDepth 20000
-set_option linter.unusedTactic false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Check Layered.Stateful
@@ -543,8 +542,6 @@ elab "core_names_close " call:ident " from " frames:ident : tactic => do
     if (← getEnv).contains (info.name ++ `names_kept) then return false
     canUnfoldDefault cfg info) (runCoreNames call framesE 500)
 
--- the generated names extend the extracted closures' names, which repeat `closure`
-set_option linter.dupNamespace false in
 elab "names_core_steps " ns:ident* : command => do
   for n in ns do
     let component := n.getId

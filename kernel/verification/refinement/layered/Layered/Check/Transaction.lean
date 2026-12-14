@@ -54,7 +54,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a 
       have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
         rw [← ha']; simp [hsub]
       have hlen : arenaLen a' = min n.val (arenaLen a) := by
-        show a'.base.len.val + a'.tail.val.length = _
+        change a'.base.len.val + a'.tail.val.length = _
         rw [hbase, ht, List.length_take]
         omega
       obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
@@ -105,7 +105,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a 
             rw [← hbase'] at hl' hshape
             obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
             have hlen : arenaLen a' = n.val := by
-              show a'.base.len.val + a'.tail.val.length = _
+              change a'.base.len.val + a'.tail.val.length = _
               rw [hl', ht']; rfl
             obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
             exact ⟨hw', by rw [hv', hlen]⟩

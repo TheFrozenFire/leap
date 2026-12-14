@@ -96,7 +96,7 @@ theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
       all_goals (cases Result.ok_injective h; exact hf)
     · cases Result.ok_injective h
       exact ⟨rfl, rfl, rfl⟩
-  · simp only [hstream, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  · simp only [hstream, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     obtain ⟨len, _, h⟩ := bind_eq_ok h
     obtain ⟨memo, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨hit, marked⟩, hmarked, h⟩ := bind_eq_ok h

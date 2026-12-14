@@ -20,7 +20,7 @@ private theorem pair_index_rw {a : Std.Array U32 2#usize} {i : Usize} (hi : i.va
   have hl : a.val.length = 2 := a.property
   unfold Std.Array.index_usize
   have hx : a[i]? = some (a.val[i.val]'(by omega)) := by
-    show a.val[i.val]? = _
+    change a.val[i.val]? = _
     exact List.getElem?_eq_getElem (by omega)
   rw [hx]
   simp [List.getD, List.getElem?_eq_getElem (show i.val < a.val.length by omega)]
@@ -50,7 +50,7 @@ theorem arena_drain_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : 
       have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
         rw [← ha']; simp [hsub]
       have hlen : arenaLen a' = min n.val (arenaLen a) := by
-        show a'.base.len.val + a'.tail.val.length = _
+        change a'.base.len.val + a'.tail.val.length = _
         rw [hbase, ht, List.length_take]
         omega
       obtain ⟨hw', hv'⟩ := Layered.Check.arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
@@ -101,7 +101,7 @@ theorem arena_drain_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : 
             rw [← hbase'] at hl' hshape
             obtain ⟨hb', hc⟩ := Layered.Check.arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
             have hlen : arenaLen a' = n.val := by
-              show a'.base.len.val + a'.tail.val.length = _
+              change a'.base.len.val + a'.tail.val.length = _
               rw [hl', ht']; rfl
             obtain ⟨hw', hv'⟩ := Layered.Check.arena_wf_of_cells hwf hb' (by omega) hc
             exact ⟨hw', by rw [hv', hlen]⟩
@@ -145,7 +145,7 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_
         rw [hmid]; exact hb), bind_ok]
       rw [pair_index_rw (show (0#usize : Usize).val < 2 by decide), bind_ok]
       by_cases hc : UScalar.cast .Usize (b.val.getD (0#usize : Usize).val 0#u32) < limit
-      · rw [if_pos hc]
+      · rw [ite_eq_left hc]
         have hcv : boundId b < limit.val := by
           have h1 : (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val := (UScalar.lt_equiv _ _).mp hc
           rw [cast_usize_val] at h1
@@ -161,7 +161,7 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_
             · rcases Nat.lt_or_eq_of_le (show i ≤ lo.val + (hi.val - lo.val) / 2 by omega) with h2 | h2
               · have := hsorted _ _ _ _ h2 ha hb; omega
               · subst h2; rw [hb] at ha; cases ha; exact hcv) hhi'
-      · rw [if_neg hc]
+      · rw [ite_eq_right hc]
         have hcv : limit.val ≤ boundId b := by
           have h1 : ¬ (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val :=
             fun h => hc ((UScalar.lt_equiv _ _).mpr h)
@@ -420,7 +420,7 @@ private theorem clear_all_if_above_false {th th' : scope_backend.TermHints} {cp 
   by_cases hp : th.private = true
   · simp only [hp, ↓reduceIte] at h
     exact (Prod.mk.inj (Result.ok_injective h)).2.symm
-  · simp only [hp, ↓reduceIte] at h
+  · simp only [hp] at h
     obtain ⟨b1, -, h⟩ := bind_eq_ok h
     cases b1 with
     | true =>
@@ -444,7 +444,7 @@ private theorem clear_all_if_above_false {th th' : scope_backend.TermHints} {cp 
             obtain ⟨_, -, h⟩ := bind_eq_ok h
             obtain ⟨_, -, h⟩ := bind_eq_ok h
             cases (Prod.mk.inj (Result.ok_injective h)).1
-          · simp only [hne, ↓reduceIte] at h
+          · simp only [hne] at h
             cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- A successful `Storage::rewind` preserves `HintChainsOK` whenever the rewound store `s'`

@@ -206,7 +206,7 @@ theorem storage.Map.insert_if_absent_src {self : storage.Map (alloc.sync.Arc Str
       simp only [hb, ↓reduceIte]
       exact (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
-      simp only [hb, ↓reduceIte]
+      simp only [hb]
       obtain ⟨self1, mid2, hins, h⟩ := body_bind_ok h
       have hins' : storage.Map.insert
           (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)

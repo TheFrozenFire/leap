@@ -19,7 +19,7 @@ namespace ReleaseAudit.DagStatementAudit
 open Leap.Statement Leap.EndStatement Layered.Stateful
 
 #audit_export Layered.Stateful.kernel_sound_dag :
-    ∀ (b : BuildIdentity) (host : ExtractionAndHostPremises b),
+    ∀ (b : BuildIdentity), auditArg% host (ExtractionAndHostPremises b) →
       KernelSoundDagConclusion b
 
 #audit_reached_declarations "audit/contracts/dag-statement-declarations.tsv"

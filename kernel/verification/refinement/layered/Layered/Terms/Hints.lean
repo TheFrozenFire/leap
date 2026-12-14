@@ -119,7 +119,7 @@ private theorem map_insert_unflat {m m' : storage.Map U32 U32} {k v : U32}
     m'.flat = none ∧ m'.undo = none ∧
     ∀ x, m'.local.contents.lookup x = if x = k then some v else m.local.contents.lookup x := by
   unfold storage.Map.insert at h
-  simp only [hflat, hundo, core.option.Option.is_none, ↓reduceIte] at h
+  simp only [hflat, hundo, core.option.Option.is_none] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨⟨old, hm⟩, hins, hs⟩ := bind_eq_ok hs
   cases Result.ok_injective hs
@@ -133,7 +133,7 @@ private theorem map_remove_unflat {m m' : storage.Map U32 U32} {k : U32} {b : Bo
     m'.flat = none ∧ m'.undo = none ∧
     ∀ x, m'.local.contents.lookup x = if x = k then none else m.local.contents.lookup x := by
   unfold storage.Map.remove at h
-  simp only [hflat, hundo, core.option.Option.is_none, ↓reduceIte] at h
+  simp only [hflat, hundo, core.option.Option.is_none] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨⟨old, hm⟩, hrem, hs⟩ := bind_eq_ok hs
   cases Result.ok_injective hs
@@ -218,7 +218,7 @@ theorem interner_insert_spec {m m' : verified_interner.Interner U32 U32} {k v : 
         unfold internerLookup
         simp only [hback, KernelModel.FiniteMap.lookup, hnil, List.find?_nil, Option.map_none]
         exact hlu1 x
-    · simp only [hemp, ↓reduceIte] at h
+    · simp only [hemp] at h
       obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       have hlu := hm_insert_u32 hins
@@ -268,10 +268,10 @@ theorem interner_remove_exact_spec {m m' : verified_interner.Interner U32 U32} {
     rw [map_get_unflat hflat k, bind_ok] at h
     cases hbk : m.base.local.contents.lookup k with
     | some v =>
-      simp only [hbk, core.option.Option.is_some, ↓reduceIte] at h
+      simp only [hbk, core.option.Option.is_some] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
     | none =>
-      simp only [hbk, core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at h
+      simp only [hbk, core.option.Option.is_some] at h
       obtain ⟨⟨old, hm⟩, hrem, h⟩ := bind_eq_ok h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hluT := (hm_remove_u32 hrem).1
@@ -409,7 +409,7 @@ theorem interner_freeze_spec {m m' : verified_interner.Interner U32 U32}
   · simp only [hemp, ↓reduceIte] at h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hflat, hundo, rfl, List.isEmpty_iff.mp hemp, fun _ => rfl, fun _ => rfl⟩
-  · simp only [hemp, ↓reduceIte] at h
+  · simp only [hemp] at h
     by_cases hpriv : m.private = true
     · simp only [hpriv, ↓reduceIte] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -498,7 +498,7 @@ private theorem entries_cloned_loop1_val :
   | cons p rest =>
     rw [hrem] at hnext
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [core.clone.CloneU32, bind_ok] at h
+    simp only [bind_ok] at h
     obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
     have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
     rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
@@ -560,7 +560,7 @@ private theorem interner_entries_loop1_val :
   | cons p rest =>
     rw [hrem] at hnext
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [core.clone.CloneU32, bind_ok] at h
+    simp only [bind_ok] at h
     obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
     have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
     rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
@@ -674,7 +674,7 @@ theorem interner_fork_leased_spec {m mFork mOwn : verified_interner.Interner U32
     · obtain ⟨_, hm, _⟩ := bind_eq_ok h
       exact absurd (massert_ok hm) hemp
   obtain ⟨hemp, hpf⟩ := h1
-  simp only [hemp, hpf, Bool.not_false, massert, ↓reduceIte, bind_ok] at h
+  simp only [hemp, hpf, massert, ↓reduceIte, bind_ok] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨i1, -, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.clone, bind_ok] at h
@@ -724,7 +724,7 @@ private theorem usize_wrapping_add_val (a b : Usize) (h : a.val + b.val ≤ Usiz
       have : Usize.max = 2 ^ 64 - 1 := by scalar_tac
       omega
   have : (a.wrapping_add b).val = (a.val + b.val) % 2 ^ System.Platform.numBits := by
-    show (a.bv + b.bv).toNat = _; simp [BitVec.toNat_add]
+    change (a.bv + b.bv).toNat = _; simp [BitVec.toNat_add]
   rw [this, Nat.mod_eq_of_lt hlt]
 
 private theorem usize_max_ge_pow31 : 2 ^ 31 ≤ Usize.max := by
@@ -930,7 +930,7 @@ private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls :
       cases System.Platform.numBits_eq <;> simp [*] <;> omega
     simpa [nLen, UScalar.val, UScalarTy.numBits] using Nat.mod_eq_of_lt hlt
   have hlenSl : (Slice.len sl).val = ls.length := by
-    show sl.val.length = ls.length; rw [hsl]
+    change sl.val.length = ls.length; rw [hsl]
   by_cases hlt : i.val < ls.length
   · have hlt1 : i < Slice.len sl := by rw [UScalar.lt_equiv, hlenSl]; exact hlt
     have hlt2 : i < nLen := by rw [UScalar.lt_equiv, hlenv]; exact hlt
@@ -966,9 +966,9 @@ private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls :
   · have hlt1 : ¬ i < Slice.len sl := by rw [UScalar.lt_equiv, hlenSl]; exact hlt
     have hlt2 : ¬ i < nLen := by rw [UScalar.lt_equiv, hlenv]; exact hlt
     dsimp only at h
-    rw [if_neg hlt1] at h
+    rw [ite_eq_right hlt1] at h
     change (if i < nLen then _ else _) = ok res
-    rw [if_neg hlt2]
+    rw [ite_eq_right hlt2]
     exact h
 
 private theorem fp_loop1_eq_node (digits : alloc.vec.Vec U32) :
@@ -1023,7 +1023,7 @@ private theorem mapM_range_len_cells {α : Type} {f : Nat → Option α} {n : Na
     | none => simp [hr] at h
     | some pre =>
       rw [hr] at h
-      simp only [Option.bind_some, List.mapM_cons, List.mapM_nil] at h
+      simp only [List.mapM_cons, List.mapM_nil] at h
       cases fk : f k with
       | none => simp [fk] at h
       | some v =>
@@ -1118,21 +1118,21 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
             subst hcl
             simp only [h1, ↓reduceIte, bind_ok]
             rw [verified_node_eq.fingerprint_loop0] at hfp
-            have hlen0 : (Slice.len sl).val = 0 := by show sl.val.length = 0; rw [hslVal]; rfl
+            have hlen0 : (Slice.len sl).val = 0 := by change sl.val.length = 0; rw [hslVal]; rfl
             have hnot : ¬ (0#usize < Slice.len sl) := by rw [UScalar.lt_equiv, hlen0]; omega
             simpa [hnot] using hfp
-          · rw [if_neg h1] at hcl ⊢
+          · rw [ite_eq_right h1] at hcl ⊢
             rw [wide_bit_val, bind_ok]
             simp only [lift, bind_ok]
             by_cases h2 : (p.b &&& 0x80000000#u32) ≠ 0#u32
-            · rw [if_pos h2] at hcl
+            · rw [ite_eq_left h2] at hcl
               cases hcl
               have h2b : ((p.b &&& 0x80000000#u32) != 0#u32) = true := by
                 simp only [bne_iff_ne, ne_eq]; exact h2
-              rw [if_pos h2b]
-              simp only [not_wide_bit_eq, lift, bind_ok]
+              rw [ite_eq_left h2b]
+              simp only [not_wide_bit_eq, bind_ok]
               rw [verified_node_eq.fingerprint_loop0] at hfp
-              have hlen1 : (Slice.len sl).val = 1 := by show sl.val.length = 1; rw [hslVal]; rfl
+              have hlen1 : (Slice.len sl).val = 1 := by change sl.val.length = 1; rw [hslVal]; rfl
               have h0v : (0#usize).val = 0 := rfl
               have h1v' : (1#usize).val = 1 := rfl
               have h0lt : 0#usize < Slice.len sl := by rw [UScalar.lt_equiv, hlen1, h0v]; omega
@@ -1154,14 +1154,14 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
               rw [ite_eq_right h1not] at hfp
               cases Result.ok_injective hfp
               rw [← cast_u64_eq_from]; exact hh1'
-            · rw [if_neg h2] at hcl
+            · rw [ite_eq_right h2] at hcl
               have h2b : ((p.b &&& 0x80000000#u32) != 0#u32) = false := by
                 simp only [bne_eq_false_iff_eq]; exact Classical.not_not.mp h2
-              rw [if_neg (by simp [h2b])]
-              simp only [lift, bind_ok]
+              rw [ite_eq_right (by simp [h2b])]
+              simp only [bind_ok]
               have hpbPos : 1 ≤ p.b.val := by
                 by_contra h0
-                exact h1 (UScalar.eq_of_val_eq (by show p.b.val = 0; omega))
+                exact h1 (UScalar.eq_of_val_eq (by change p.b.val = 0; omega))
               have hoffVal : (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)).val = p.b.val - 1 := by
                 rw [cast_usize_u32_val]
                 have := Leap.Refinement.Models.uscalar_wrapping_sub_val p.b 1#u32 (by
@@ -1232,9 +1232,9 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
           arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
-          unfold Array.index_usize; simp [h0p]
+          unfold Array.index_usize; simp
         have hi1 : Array.index_usize pair 1#usize = ok (pair.val[1]'(by omega)) := by
-          unfold Array.index_usize; simp [h1p]
+          unfold Array.index_usize; simp
         rw [hi0, bind_ok, hi1, bind_ok]
         simpa [verified_node_eq.fingerprint, lift, bind_ok, cast_u64_eq_from] using hfp
     · cases he : arenaCell s.extra p.b.val with
@@ -1254,9 +1254,9 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
           arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
-          unfold Array.index_usize; simp [h0p]
+          unfold Array.index_usize; simp
         have hi1 : Array.index_usize pair 1#usize = ok (pair.val[1]'(by omega)) := by
-          unfold Array.index_usize; simp [h1p]
+          unfold Array.index_usize; simp
         rw [hi0, bind_ok, hi1, bind_ok]
         simpa [verified_node_eq.fingerprint, lift, bind_ok, cast_u64_eq_from] using hfp
     · cases hn : arenaCell s.nats p.a.val with
@@ -1357,7 +1357,7 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
               subst hclt
               simp only [h2, ↓reduceIte] at hcl
               have hpbPos : 1 ≤ p.b.val := by
-                by_contra h0; exact h1 (UScalar.eq_of_val_eq (by show p.b.val = 0; omega))
+                by_contra h0; exact h1 (UScalar.eq_of_val_eq (by change p.b.val = 0; omega))
               have hoffVal : (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)).val = p.b.val - 1 := by
                 rw [cast_usize_u32_val]
                 have := Leap.Refinement.Models.uscalar_wrapping_sub_val p.b 1#u32 (by
@@ -1779,7 +1779,7 @@ theorem HintMapsOK.pop {fp : U32 → U64 → Prop} {minId : U32}
   by_cases hHit : heads tag = some id
   · cases hPrev : prev id with
     | none =>
-      simp only [hHit, ↓reduceIte, hPrev]
+      simp only [hHit, ↓reduceIte]
       refine ⟨?_, h.prevDown, ?_, h.prevInj, ?_, ?_, ?_, h.prevTag, ?_, ?_, h.prevMin, h.prevValMin⟩
       · intro k n hn
         split at hn
@@ -1820,7 +1820,7 @@ theorem HintMapsOK.pop {fp : U32 → U64 → Prop} {minId : U32}
         · cases hn
         · exact h.headsMin k n hn
     | some older =>
-      simp only [hHit, ↓reduceIte, hPrev]
+      simp only [hHit, ↓reduceIte]
       have holderLt : older.val < id.val := h.prevDown id older hPrev
       have htagOlder : ∃ w, fp older w ∧ UScalar.cast .U32 w = tag := by
         obtain ⟨wn, wp, hfn, hfp', heq⟩ := h.prevTag id older hPrev
@@ -2150,7 +2150,7 @@ theorem HintChainsOK.of_fork_leased {s fork owner : scope_backend.Storage}
   unfold scope_backend.TermHints.fork_leased at hfork
   obtain ⟨⟨⟨hF, _⟩, hO⟩, hh, hfork⟩ := bind_eq_ok hfork
   obtain ⟨⟨⟨pF, _⟩, pO⟩, hp, hfork⟩ := bind_eq_ok hfork
-  simp only [lift, core.option.Option.Insts.CoreCloneClone.clone, bind_ok] at hfork
+  simp only [core.option.Option.Insts.CoreCloneClone.clone, bind_ok] at hfork
   obtain ⟨oPk, -, hfork⟩ := bind_eq_ok hfork
   obtain ⟨hpair, hOwnEq⟩ := Prod.mk.inj (Result.ok_injective hfork)
   obtain ⟨hForkEq, -⟩ := Prod.mk.inj hpair
@@ -2430,7 +2430,7 @@ theorem rewind_loop_hints_spec (sc : scope_backend.StorageCheckpoint) (keep : Us
         exact hmaps1.mono le_rfl (fun x w _ hf => (fingerprint_packed_with_hints_iff s th x w).mpr hf) le_rfl
       obtain ⟨hfH2, huH2, hfP2, huP2, hmin2, hpr2, hprH2, hprP2, hbaseH2, hbaseP2, hmaps2⟩ :=
         ih { s with hints := th } (id.wrapping_sub 1#usize) s'
-          (by show (id.wrapping_sub 1#usize).val ≤ termLen s; omega)
+          (by change (id.wrapping_sub 1#usize).val ≤ termLen s; omega)
           hbound hfH1 huH1 hfP1 huP1 hmaps1' h
       have hminEq : min (id.wrapping_sub 1#usize).val sc.packed.val = min id.val sc.packed.val := by omega
       refine ⟨hfH2, huH2, hfP2, huP2, hmin2.trans hmin1, hpr2.trans hpr1, hprH2.trans hprH1,

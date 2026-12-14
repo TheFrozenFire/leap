@@ -321,9 +321,9 @@ private theorem register_artifact_decl_env_eq {a b : parse.Input} {n d : U32}
   unfold parse.views.Input.register_artifact_declaration at h
   obtain ⟨⟨flag, mv⟩, -, h⟩ := bind_eq_ok h
   by_cases hf : flag = true
-  · simp only [hf, ↓reduceIte] at h
+  · simp only [hf] at h
     exact refresh_context_env_eq (a := { a with views := mv }) h
-  · simp only [hf, ↓reduceIte] at h
+  · simp only [hf] at h
     cases Result.ok_injective h; rfl
 
 private theorem read_block_loop0_loop1_compact (d : parse.artifact.decls.Directory)

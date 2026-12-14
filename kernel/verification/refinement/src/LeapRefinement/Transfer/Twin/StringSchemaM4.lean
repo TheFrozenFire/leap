@@ -248,7 +248,6 @@ theorem nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTu
   exact nbe.string_schema.Syntax.app.matches_schema_closure_6_closure_matches_schema_closure_6_closure_1_src
     packed extra packed extra args levels packed extra args legal run
 
-set_option linter.dupNamespace false in
 /-- The string schema's declaration lookup reads the captured environment's declaration map. -/
 theorem nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
     {ev : env.Environment} {key : U32}
@@ -457,7 +456,6 @@ theorem nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunct
   exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
     packed extra args levels legal run
 
-set_option linter.dupNamespace false in
 /-- Check the list type with the corresponding bound index. -/
 theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
@@ -475,7 +473,6 @@ theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.
   exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
     packed extra args levels legal run
 
-set_option linter.dupNamespace false in
 /-- Check the list type with the corresponding bound index. -/
 theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
@@ -493,7 +490,6 @@ theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_
   exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
     packed extra args levels legal run
 
-set_option linter.dupNamespace false in
 /-- Check the zero bound index in the first constructor argument. -/
 theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {t : term.Terms} {e : U32}
@@ -659,7 +655,6 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
     exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
       bsPacked bsExtra bsArgs blWF legal run
 
-set_option linter.dupNamespace false in
 /-- Replay the last two cons constructor type checks. -/
 theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {t ls ll : term.Terms} {listDecl : env.Decl} {u e : U32}

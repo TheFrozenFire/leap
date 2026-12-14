@@ -85,7 +85,7 @@ private theorem insert_if_absent_eq {K V : Type} (hash : core.hash.Hash K) (eq :
 
 private theorem eqSpec_arc_str : EqSpec (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq) := by
   intro a b
-  simp only [alloc.sync.Arc.Insts.CoreCmpEq, core.cmp.PartialEqArc]
+  simp only
   unfold alloc.sync.Arc.eq
   exact Leap.Refinement.Models.eqSpec_str a b
 
@@ -169,7 +169,7 @@ theorem env.Environment.record_new_name_src {self : env.Environment} {n : U32} {
             a7.1 display n = ok a8 :=
           Leap.Host.Accessors.mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32 hfm' hqv hins
         -- the pattern-let over `a7`, stated as the bind it is (definitional by structure eta)
-        show Std.bind (storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        change Std.bind (storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
             (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
             alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
             PairArcStrU32.Insts.Leap_kernelStoragePageRecord
@@ -182,7 +182,7 @@ theorem env.Environment.record_new_name_src {self : env.Environment} {n : U32} {
       rw [alloc.sync.Arc.get_mut.eq_source]
       unfold alloc.sync.Arc.get_mut.source
       simp only [bind_ok]
-      show Std.bind (storage.Map.insert_if_absent
+      change Std.bind (storage.Map.insert_if_absent
           (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
           (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
           alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
@@ -270,7 +270,7 @@ theorem env.Environment.record_new_name_src {self : env.Environment} {n : U32} {
           obtain rfl := (Result.ok_injective hmm).symm
           obtain rfl := Result.ok_injective c7
           first
-            | show Std.bind (env.fresh_label self.last_label) _ = Result.ok _
+            | change Std.bind (env.fresh_label self.last_label) _ = Result.ok _
             | show Bind.bind (env.fresh_label self.last_label) _ = Result.ok _
           rw [hfl]
           first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]

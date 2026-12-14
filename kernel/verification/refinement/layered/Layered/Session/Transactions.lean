@@ -112,7 +112,7 @@ theorem interner_freeze_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.E
   obtain ⟨base1, hb1, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  show (back base1).flat = _
+  change (back base1).flat = _
   rw [hback]
   exact interner_freeze_loop_flat _ _ _ _ _ _ _ hb1
 
@@ -356,21 +356,21 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   obtain ⟨l0, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   cases l0
   case true =>
-    rw [if_pos rfl] at hsc
+    rw [ite_eq_left rfl] at hsc
     cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
+  rw [ite_eq_right Bool.false_ne_true] at hsc
   obtain ⟨l1, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   cases l1
   case true =>
-    rw [if_pos rfl] at hsc
+    rw [ite_eq_left rfl] at hsc
     cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
+  rw [ite_eq_right Bool.false_ne_true] at hsc
   obtain ⟨l2, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   cases l2
   case true =>
-    rw [if_pos rfl] at hsc
+    rw [ite_eq_left rfl] at hsc
     cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
+  rw [ite_eq_right Bool.false_ne_true] at hsc
   obtain ⟨s1, hs1, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   obtain ⟨⟨b3, pk⟩, hpk, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   obtain ⟨⟨a1, a2, a3, a4, a5, a6, th, ok1⟩, hrest, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
@@ -383,9 +383,9 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   obtain ⟨⟨c1, x1⟩, h1, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
   cases c1
   case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    try simp only at hrest
     exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
+  try simp only at hrest
   obtain ⟨⟨c2, x2⟩, h2, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
   cases c2
   case false =>
@@ -593,7 +593,7 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
     ⟨copyMaps.1, (Leap.Image.map_begin_flat hm4).trans copyMaps.2⟩,
     localFlat, (Leap.Image.map_begin_flat hm3).trans copiesFlat, closuresUp⟩
-  show match om.undo with
+  change match om.undo with
     | none => k + 1 = 0
     | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
   rw [hu]
@@ -787,7 +787,7 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
     ⟨copyMaps.1, (Leap.Image.map_commit_flat hm4).trans copyMaps.2⟩,
     localFlat, (Leap.Image.map_commit_flat hm3).trans copiesFlat, closuresUp⟩
-  show match om.undo with
+  change match om.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
   rw [hu] at v13

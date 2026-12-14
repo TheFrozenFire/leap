@@ -34,9 +34,9 @@ theorem sessionLeaveState_toSimple {st st' : HostState} {c : Call} {a : SessionA
       some st'.toSimple := by
   cases c <;> simp only [sessionLeaveState] at h <;> (repeat' split at h) <;>
     simp_all [simpleLeaveState, HostState.toSimple, SimpleState.updateInput, SimpleState.allocInput,
-      SimpleState.allocToken, SimpleState.dropToken, setKey, SessionArgs.toSimple, SessionWriteback.toSimple]
+      SimpleState.allocToken, SimpleState.dropToken, SessionArgs.toSimple, SessionWriteback.toSimple]
   all_goals subst_vars
-  all_goals try simp only [setKey, and_self, and_true, true_and]
+  all_goals try simp only [and_self, and_true, true_and]
   all_goals try rfl
   all_goals (repeat' apply And.intro)
   all_goals rfl
@@ -216,7 +216,7 @@ theorem projectLeaveReturns_length {p : Nat} (log : List (Label sessionABI p)) :
     rw [List.filterMap_append, List.length_append]
     congr 1
     obtain ⟨act, obs⟩ := x
-    cases obs <;> simp [isLeave, List.filter_cons]
+    cases obs <;> simp [isLeave]
 
 theorem Run.transcript_length (r : Run b H) : r.transcript.length = r.leaves.length := by
   unfold Run.transcript Run.leaves
