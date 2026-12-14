@@ -250,7 +250,7 @@ theorem positive_loop_ok (rows : U32 → Option env.Decl)
         cases ri with
         | Err _ => simp [core.result.Result.is_ok] at hbb
         | Ok u =>
-          have havoid := has_occ_false hok.terms.store hr hocc
+          have havoid := has_occ_false hr hocc
           rw [hev] at havoid
           have hind := independent_sound hok.terms hr hri
           refine ⟨⟨G, QuotePost.refl hinv ho⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, TermArenasExtend.refl _,
@@ -370,7 +370,7 @@ theorem positive_loop_ok (rows : U32 → Option env.Decl)
               have hx13 : TermArenasExtend ck1.en.t.scope t3.scope := hx2.trans hx3
               have hl13 : ArenaExtends ck1.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
               have hE3 : EnvOK t3 ev cx rows := hE1.grow hx13 hlw1.mem hlw3.mem hl13
-              have havoidA := has_occ_false hok1.terms.store hra hb1
+              have havoidA := has_occ_false hra hb1
               rw [henv1, hev] at havoidA
               have hindA := independent_sound hok1.terms hra hri
               have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
@@ -398,14 +398,14 @@ theorem positive_loop_ok (rows : U32 → Option env.Decl)
                 ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
                 hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),
                 hskn.trans (hkn2.trans hkn1),
-                fun hg => hsG ((gadgets_after (by rw [henv1, hev]; exact hE1.table) hok1.terms.store hlw1.mem
+                fun hg => hsG ((gadgets_after (by rw [henv1, hev]; exact hE1.table)
                   (hg.of_eq hgad1 hx1 hl1) hsomeg hnoneg).of_eq hgad2 hx13 hl13 : GadgetsInv t3 rows ck2.gadgets),
                 _, hlocs⟩,
                 raw', (x, A1) :: ps, .peel havoidA (fun y hy i hi => hindA y hy i (hx01.cells _ _ hi)) ⟨_, _, hUn⟩ hsteps,
                 fun k hk => ?_, hnone, fun e' xs' hs => ?_, fun hg => ?_⟩
               rotate_left 2
               · have hgI3 : GadgetsInv t3 rows ck2.gadgets :=
-                  (gadgets_after (by rw [henv1, hev]; exact hE1.table) hok1.terms.store hlw1.mem
+                  (gadgets_after (by rw [henv1, hev]; exact hE1.table)
                     (hg.of_eq hgad1 hx1 hl1) hsomeg hnoneg).of_eq hgad2 hx13 hl13
                 obtain ⟨ef, hw, hef⟩ := hwalk hgI3
                 exact ⟨ef, .peel ((hx13.trans hsx).cells _ _ hcell) (hra.mono (hx13.trans hsx).cells) (hrb.mono (hx13.trans hsx).cells)
