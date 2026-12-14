@@ -3,7 +3,7 @@ Batch 2 of the Route L logical-half closure (`Derives → Metalean`):
 all 41 remaining `conv*`, `etaConv*`, `spines*`, and `cong*` rules, zero `sorry`:
 - `sound_convArgsNil`, `sound_convArgsCons`
 - `sound_convRefl`, `sound_convCong`, `sound_convWhnfL`, `sound_convWhnfR`
-- `sound_convLam`, `sound_convLamNested`, `sound_convPi`, `sound_convPiUnused`
+- `sound_convLam` (both lambda rules), `sound_convPi`, `sound_convPiUnused`
 - `sound_convNeutral`, `sound_convProj`
 - `sound_convStrEq`, `sound_convNatZero`, `sound_convNatPred`
 - `sound_convNatL`, `sound_convNatR`, `sound_convStrL`, `sound_convStrR`
@@ -379,7 +379,7 @@ private theorem conv_lam_core {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom (.lam d₂ σ₂ b₂) dy))
     (ihCD1 : dirD = true → MotiveConv W g Δ dx dy)
     (ihCD2 : dirD = false → MotiveConv W g Δ dy dx)
-    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k) (_hdyk : dy.Below k)
+    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k)
     (ihApp1 : SoundnessMotive W g Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx))
     (ihApp2 : SoundnessMotive W g Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by'))
     (ihCB1 : dirB = true → MotiveConv W g Δ bx by')
@@ -511,7 +511,7 @@ private theorem conv_pi_core {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom y dy))
     (ihCD1 : dirD = true → MotiveConv W g Δ dx dy)
     (ihCD2 : dirD = false → MotiveConv W g Δ dy dx)
-    (hxk : x.Below k) (hyk : y.Below k) (hdxk : dx.Below k) (_hdyk : dy.Below k)
+    (hxk : x.Below k) (hyk : y.Below k) (hdxk : dx.Below k)
     (ihInst1 : SoundnessMotive W g Δ (.inst x (.rigidVar k dx) bx))
     (ihInst2 : SoundnessMotive W g Δ (.inst y (.rigidVar k dx) by'))
     (ihCB1 : dirB = true → MotiveConv W g Δ bx by')
@@ -906,30 +906,13 @@ theorem sound_convLam {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom (.lam d₂ σ₂ b₂) dy))
     (ihCD1 : dirD = true → SoundnessMotive W g Δ (.conv dx dy))
     (ihCD2 : dirD = false → SoundnessMotive W g Δ (.conv dy dx))
-    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k) (hdyk : dy.Below k)
+    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k)
     (ihApp1 : SoundnessMotive W g Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx))
     (ihApp2 : SoundnessMotive W g Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by'))
-    (_ihBT : SoundnessMotive W g Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx))
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.conv bx by'))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.conv by' bx)) :
     SoundnessMotive W g Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂)) :=
-  conv_lam_core ihDom1 ihDom2 ihCD1 ihCD2 hσ1k hσ2k hdxk hdyk ihApp1 ihApp2 ihCB1 ihCB2
-
-theorem sound_convLamNested {W : World} {g : GenContextC} {Δ : Ctx}
-    {d₁ : Std.U32} {σ₁ : CEnv} {b₁ d₂ : Std.U32} {σ₂ : CEnv} {b₂ : Std.U32}
-    {dx dy : CVal} {k : Nat} {bx by' : CVal} {dirD dirB : Bool}
-    (ihDom1 : SoundnessMotive W g Δ (.dom (.lam d₁ σ₁ b₁) dx))
-    (ihDom2 : SoundnessMotive W g Δ (.dom (.lam d₂ σ₂ b₂) dy))
-    (ihCD1 : dirD = true → SoundnessMotive W g Δ (.conv dx dy))
-    (ihCD2 : dirD = false → SoundnessMotive W g Δ (.conv dy dx))
-    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k) (hdyk : dy.Below k)
-    (ihApp1 : SoundnessMotive W g Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx))
-    (ihApp2 : SoundnessMotive W g Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by'))
-    (_hlam1 : IsLam bx) (_hlam2 : IsLam by')
-    (ihCB1 : dirB = true → SoundnessMotive W g Δ (.conv bx by'))
-    (ihCB2 : dirB = false → SoundnessMotive W g Δ (.conv by' bx)) :
-    SoundnessMotive W g Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂)) :=
-  conv_lam_core ihDom1 ihDom2 ihCD1 ihCD2 hσ1k hσ2k hdxk hdyk ihApp1 ihApp2 ihCB1 ihCB2
+  conv_lam_core ihDom1 ihDom2 ihCD1 ihCD2 hσ1k hσ2k hdxk ihApp1 ihApp2 ihCB1 ihCB2
 
 theorem sound_convPi {W : World} {g : GenContextC} {Δ : Ctx}
     {x y dx dy : CVal} {k : Nat} {bx by' : CVal} {dirD dirB : Bool}
@@ -938,13 +921,13 @@ theorem sound_convPi {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom y dy))
     (ihCD1 : dirD = true → SoundnessMotive W g Δ (.conv dx dy))
     (ihCD2 : dirD = false → SoundnessMotive W g Δ (.conv dy dx))
-    (hxk : x.Below k) (hyk : y.Below k) (hdxk : dx.Below k) (hdyk : dy.Below k)
+    (hxk : x.Below k) (hyk : y.Below k) (hdxk : dx.Below k)
     (ihInst1 : SoundnessMotive W g Δ (.inst x (.rigidVar k dx) bx))
     (ihInst2 : SoundnessMotive W g Δ (.inst y (.rigidVar k dx) by'))
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.conv bx by'))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.conv by' bx)) :
     SoundnessMotive W g Δ (.conv x y) :=
-  conv_pi_core hxPi hyPi ihDom1 ihDom2 ihCD1 ihCD2 hxk hyk hdxk hdyk ihInst1 ihInst2 ihCB1 ihCB2
+  conv_pi_core hxPi hyPi ihDom1 ihDom2 ihCD1 ihCD2 hxk hyk hdxk ihInst1 ihInst2 ihCB1 ihCB2
 
 theorem sound_convPiUnused {W : World} {g : GenContextC} {Δ : Ctx}
     {x y dx dy bx by' : CVal} {dirD dirB : Bool}
@@ -1331,7 +1314,6 @@ theorem sound_convUnit {W : World} {g : GenContextC} {Δ : Ctx}
     {x y t : CVal} {ind : Std.U32} {is : List Lvl} {targs : List CVal}
     {d : DeclInfo} {np ni ctors rec refl nst all res idx} {ctor : Std.U32}
     {cd : DeclInfo} {cparent cparams} {ty : CVal} {dir : Bool}
-    (_hxNT : ¬ IsTypeV x) (_hyNT : ¬ IsTypeV y)
     (ihVTx : SoundnessMotive W g Δ (.vtype .io x t))
     (ihW : SoundnessMotive W g Δ (.whnf t (.neutral (.const ind is .Inductive) targs)))
     (hnonrec : NonrecStructure W ind)
@@ -1478,7 +1460,6 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
     {x : CVal} {c : Std.U32} {cus : List Lvl} {yargs : List CVal}
     {cd : DeclInfo} {induct : Std.U32} {params fields : Std.Usize}
     {tx ty : CVal} {dir : Bool}
-    (_hxNT : ¬ IsTypeV x)
     (hdeclC : W.decl c = some cd)
     (hkindC : cd.kind = .Constructor induct params fields)
     (hnonrec : NonrecStructure W induct)
@@ -1917,13 +1898,13 @@ theorem sound_congPi {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom (.pi d₂ σ₂ b₂) dy))
     (ihCD1 : dirD = true → SoundnessMotive W g Δ (.cong dx dy))
     (ihCD2 : dirD = false → SoundnessMotive W g Δ (.cong dy dx))
-    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k) (hdyk : dy.Below k)
+    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k)
     (ihInst1 : SoundnessMotive W g Δ (.inst (.pi d₁ σ₁ b₁) (.rigidVar k dx) bx))
     (ihInst2 : SoundnessMotive W g Δ (.inst (.pi d₂ σ₂ b₂) (.rigidVar k dx) by'))
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.cong bx by'))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.cong by' bx)) :
     SoundnessMotive W g Δ (.cong (.pi d₁ σ₁ b₁) (.pi d₂ σ₂ b₂)) :=
-  conv_pi_core trivial trivial ihDom1 ihDom2 ihCD1 ihCD2 (.pi hσ1k) (.pi hσ2k) hdxk hdyk ihInst1 ihInst2 ihCB1 ihCB2
+  conv_pi_core trivial trivial ihDom1 ihDom2 ihCD1 ihCD2 (.pi hσ1k) (.pi hσ2k) hdxk ihInst1 ihInst2 ihCB1 ihCB2
 
 theorem sound_congArgsNil {W : World} {g : GenContextC} {Δ : Ctx} :
     SoundnessMotive W g Δ (.congArgs List.nil List.nil) :=
@@ -2008,13 +1989,13 @@ theorem sound_congBodyLam {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom2 : SoundnessMotive W g Δ (.dom (.lam d₂ σ₂ b₂) dy))
     (ihCD1 : dirD = true → SoundnessMotive W g Δ (.cong dx dy))
     (ihCD2 : dirD = false → SoundnessMotive W g Δ (.cong dy dx))
-    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k) (hdyk : dy.Below k)
+    (hσ1k : σ₁.Below k) (hσ2k : σ₂.Below k) (hdxk : dx.Below k)
     (ihApp1 : SoundnessMotive W g Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx))
     (ihApp2 : SoundnessMotive W g Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by'))
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.congBody bx by'))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.congBody by' bx)) :
     SoundnessMotive W g Δ (.congBody (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂)) :=
-  conv_lam_core ihDom1 ihDom2 ihCD1 ihCD2 hσ1k hσ2k hdxk hdyk ihApp1 ihApp2 ihCB1 ihCB2
+  conv_lam_core ihDom1 ihDom2 ihCD1 ihCD2 hσ1k hσ2k hdxk ihApp1 ihApp2 ihCB1 ihCB2
 
 theorem sound_congBodyPi {W : World} {g : GenContextC} {Δ : Ctx}
     {d₁ : Std.U32} {σ₁ : CEnv} {b₁ d₂ : Std.U32} {σ₂ : CEnv} {b₂ : Std.U32}

@@ -1593,8 +1593,7 @@ theorem sound_vSortIO {W : World} {g : GenContextC} {Δ : Ctx} {u : Lvl} :
   cases hr with
   | @sort _ lv hlv => exact ⟨.sort, .sort lv.succ, .sort hlv.succ, .sortDF⟩
 
-theorem sound_vSortFull {W : World} {g : GenContextC} {Δ : Ctx} {u : Lvl}
-    (_hallow : Δ.Allows u) :
+theorem sound_vSortFull {W : World} {g : GenContextC} {Δ : Ctx} {u : Lvl} :
     SoundnessMotive W g Δ (.vtype .full (.sort u) (.sort u.succ)) := by
   refine ⟨sound_vSortIO, fun _ _ _ _ _ _ _ _ _ _ _ _ _ hs => ?_⟩
   cases hs with
@@ -1810,13 +1809,12 @@ theorem sound_vLamFull {W : World} {g : GenContextC} {Δ : Ctx}
         hlamRep, hltRep, hlamTy⟩
 
 theorem sound_vPiIO {W : World} {g : GenContextC} {Δ : Ctx} {v : CVal} {u : Lvl}
-    (_hpi : IsPi v)
+    (hpi : IsPi v)
     (ihLv : SoundnessMotive W g Δ (.level v u)) :
     SoundnessMotive W g Δ (.vtype .io v (.sort u)) := by
   refine ⟨(fun _ hc => by cases hc), fun L hL d n Γ ρ e hΓ hρ hloc hvB hr hty => ?_⟩
   obtain ⟨T₀, hT₀⟩ := hty
-  obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, e = .forallE D₀ B₀ := by
-    cases v <;> simp [IsPi] at _hpi <;> cases hr <;> exact ⟨_, _, rfl⟩
+  obtain ⟨D₀, B₀, rfl⟩ := repC_forall_of_isPi hpi hr
   obtain ⟨⟨uD, hD⟩, ⟨uB, hB⟩⟩ := Defeq.forallE_inv hT₀
   obtain ⟨lv, hlv, hPiLv⟩ := ihLv L hL d Γ ρ (.forallE D₀ B₀) hΓ hρ hloc hvB hr ⟨uD.imax uB, .forallEDF hD hB hB⟩
   exact ⟨.sort, .sort lv, .sort hlv, hPiLv⟩
