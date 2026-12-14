@@ -1196,7 +1196,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  SortUnstableByKeyLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
