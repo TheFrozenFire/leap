@@ -167,7 +167,7 @@ theorem TermReaderStop.eq_of_wf {before after : parse.Input} (stop : TermReaderS
   change scope = before.t.scope at same
   rw [same]
 
-private noncomputable def readTermConstant (imports : Imports) (blocks : Slice U32) (arities : Slice Usize)
+noncomputable def readTermConstant (imports : Imports) (blocks : Slice U32) (arities : Slice Usize)
     (input : parse.Input) (afterTag : Reader) (rows : Rows) (literals required : Needs) :
     Result (TermField ⊕ TermStop) := do
   let (r1, reader2) ← parse.artifact.wire.Reader.row afterTag
@@ -372,7 +372,7 @@ private noncomputable def readTermProjection (imports : Imports) (blocks : Slice
     Result.ok (Sum.inr (r2, input, reader3))
   | Sum.inr t => Result.ok (Sum.inl t)
 
-private noncomputable def readTermBinary (imports : Imports) (input : parse.Input) (afterTag : Reader) (rows : Rows)
+noncomputable def readTermBinary (imports : Imports) (input : parse.Input) (afterTag : Reader) (rows : Rows)
     (needs : alloc.vec.Vec Needs) (literals required : Needs) (tag : U8) :
     Result (TermField ⊕ TermStop) := do
   let s2 ←
@@ -428,7 +428,7 @@ private noncomputable def readTermBinary (imports : Imports) (input : parse.Inpu
     Result.ok (Sum.inr (core.result.Result.Err e, input, reader2))
   | Sum.inr s3 => Result.ok s3
 
-private noncomputable def readTermFields (imports : Imports) (blocks : Slice U32) (arities : Slice Usize)
+noncomputable def readTermFields (imports : Imports) (blocks : Slice U32) (arities : Slice Usize)
     (input : parse.Input) (afterTag : Reader) (rows : Rows) (needs : alloc.vec.Vec Needs)
     (literals required : Needs) (tag : U8) : Result (TermField ⊕ TermStop) := do
   match tag with
@@ -707,7 +707,7 @@ private theorem read_term_binary_fields
     obtain ⟨_, _, decoded⟩ := bind_eq_ok decoded
     term_rejected decoded
 
-private theorem read_term_fields
+theorem read_term_fields
     {imports : Imports} {blocks : Slice U32} {arities : Slice Usize}
     {input : parse.Input} {reader afterTag : Reader} {rows : Rows} {needs : alloc.vec.Vec Needs}
     {literals required : Needs} {tag : U8} {candidate : TermField ⊕ TermStop}
