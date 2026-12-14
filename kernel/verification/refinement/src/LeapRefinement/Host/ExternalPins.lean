@@ -45,7 +45,7 @@ check_definition_pinned limits.Limits.declaring := do
 
 -- `std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())`: the closure owns
 -- `f` and `state`, borrows `out`, and calls `f` once.
-check_definition_pinned parse.catch_worker := @fun S _O _R F inst state out f =>
+check_definition_pinned parse.catch_worker := @fun S _ _ F inst state out f =>
   std.panic.catch_unwind ⟨fun (c : F × S) o => inst.call_once c.1 (c.2, o)⟩ (f, state) out
 
 /-- A poll whose body reads no flag. -/
