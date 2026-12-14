@@ -1290,7 +1290,7 @@ private meta def solveRecLiftedBind (recurse : RecContinuation) (ctx : RecCtx)
     let [sub] ← applyWithHyps goal ``mbody_rec_bind_lift_skip #[mkFVar hrun]
       | throwError "solveMBodyRec: mbody_rec_bind_lift_skip failed"
     let (aFV, sub) ← sub.intro1P
-    let (_haFV, sub) ← sub.intro1P
+    let (_, sub) ← sub.intro1P
     let (hrun2, sub) ← sub.intro1P
     -- Split Prod-typed `aFV` if it's a `core.mem.take` result or nested pair
     let (hrun2, sub) ← splitProdAndClean aFV hrun2 sub
