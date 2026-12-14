@@ -600,7 +600,6 @@ private noncomputable abbrev isPropTypeCMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.member
 private noncomputable abbrev isPropTypeMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.is_prop_type.member
 
-set_option maxRecDepth 100000 in
 theorem sort_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -635,7 +634,6 @@ theorem sort_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G1, hp1.trans (EnginePost.of_fail_str hp1.inv hf), FailureIn.of_plain (fail_str_plain hf)⟩
 
-set_option maxRecDepth 100000 in
 theorem value_sort_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -670,7 +668,6 @@ theorem value_sort_level_stepP {W : World} {cl : PureClosures} {own : Option Inp
       · exact ⟨G1, hp12, hslOut⟩
       · exact ⟨G1, hp12, fun _ hf => by cases hf⟩
 
-set_option maxRecDepth 100000 in
 theorem source_sort_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -706,7 +703,6 @@ theorem source_sort_level_stepP {W : World} {cl : PureClosures} {own : Option In
       · exact ⟨G1, hp12, hslOut⟩
       · exact ⟨G1, hp12, fun _ hf => by cases hf⟩
 
-set_option maxRecDepth 100000 in
 theorem type_level_inner_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -748,7 +744,6 @@ theorem type_level_inner_closure_stepP {W : World} {cl : PureClosures} {own : Op
       exact ⟨B, u, Evidence.mono_locals hp2.ghost.locals hevInst, hl,
         fun Δ' hcur hΔ' => hevLv Δ' hcur (huB Δ' hΔ')⟩
 
-set_option maxRecDepth 100000 in
 private theorem type_level_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -890,7 +885,6 @@ private theorem type_level_pi_stepP {W : World} {cl : PureClosures} {own : Optio
           (hevInst Δ' hcur (hjoinRef Δ' hΔ'))
           (hevLv2 Δ' hcur (hjoinRef Δ' hΔ'))
 
-set_option maxRecDepth 100000 in
 theorem type_level_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -1004,7 +998,6 @@ theorem type_level_closure_stepP {W : World} {cl : PureClosures} {own : Option I
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G1, hp1.trans (value_type_expected_spec hp1.inv hvte), value_type_expected_failureIn W hvalV hvte⟩
 
-set_option maxRecDepth 100000 in
 theorem type_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -1030,7 +1023,6 @@ theorem type_level_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     | Err _ => receipt
     | Ok _ => exact hcallOut
 
-set_option maxRecDepth 100000 in
 theorem is_prop_type_inner_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -1071,7 +1063,6 @@ theorem is_prop_type_inner_closure_stepP {W : World} {cl : PureClosures} {own : 
       exact ⟨B, Evidence.mono_locals hp2.ghost.locals hevInst,
         fun Δ' hcur hΔ' => hipOut Δ' hcur (huB Δ' hΔ')⟩
 
-set_option maxRecDepth 100000 in
 theorem is_prop_type_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
@@ -1246,7 +1237,6 @@ theorem is_prop_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, value_type_expected_spec hinv hvte, value_type_expected_failureIn W hcV hvte⟩
 
-set_option maxRecDepth 100000 in
 theorem is_prop_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}

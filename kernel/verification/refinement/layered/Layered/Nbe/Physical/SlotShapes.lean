@@ -1,5 +1,7 @@
 import Layered.Nbe.Reads
 
+set_option autoImplicit false
+
 open Kernel
 
 namespace Layered.Nbe
