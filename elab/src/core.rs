@@ -251,6 +251,7 @@ pub trait Core: 'static {
     /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
     /// Select the layers whose records the caller's environment sees.
+    fn would_select_record_layers(&self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool;
     fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool;
     /// The records taken so far are the module's.
     fn settle_record_layers(&mut self);
@@ -274,6 +275,7 @@ pub trait Core: 'static {
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
     fn set_reducibility_scope(&mut self, scope: &crate::info::RedScope);
     fn note_aux_reducibility(&mut self, name: Name, red_before: u64);
+    fn reconcile_aux_reducibility(&mut self, red_before: u64, changed: &[Name]);
     fn stash_xcache(&mut self) -> crate::meta::xcache::XCache;
     fn restore_xcache(&mut self, xcache: crate::meta::xcache::XCache);
 
@@ -1159,6 +1161,9 @@ impl Core for Meta {
     fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
         Meta::leave_record_layer(self, outer)
     }
+    fn would_select_record_layers(&self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool {
+        Meta::would_select_record_layers(self, visibility)
+    }
     fn select_record_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) -> bool {
         Meta::select_record_layers(self, visibility)
     }
@@ -1215,6 +1220,15 @@ impl Core for Meta {
         if self.xcache.red_version == red_before {
             let cut = self.env.index_of(name).unwrap_or_else(|| self.env.len());
             self.xcache.keep_older_than(cut);
+            self.xcache.red_version = self.info.red.version();
+        }
+    }
+    fn reconcile_aux_reducibility(&mut self, red_before: u64, changed: &[Name]) {
+        if self.xcache.red_version == red_before {
+            for &name in changed {
+                let cut = self.env.index_of(name).unwrap_or_else(|| self.env.len());
+                self.xcache.keep_older_than(cut);
+            }
             self.xcache.red_version = self.info.red.version();
         }
     }

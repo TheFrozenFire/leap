@@ -14,7 +14,7 @@
 - IR-compatibility gates Lean core only until the self-hosting milestone passes (the self-built toolchain passing the Lean test suite, the core checks and the three projects). Then it stops being a gate and the comparator's IR rules are deleted: our compiler is free to emit different and better code than stock's.
 - Settle finished threads (retired workers, finished review delegates); the stall watcher skips settled threads.
 
-- Kernel changes are gated by the kernel-proof coordinator (thread `150cff60-70e5-4c5a-bc88-7107551809b4`); workers message it directly. It coordinates its own proposed kernel changes (removing checks the proof shows unnecessary) with me before they land.
+- Kernel changes are gated by the kernel-proof coordinator (thread `150cff60-70e5-4c5a-bc88-7107551809b4`); workers message it directly. It coordinates its own proposed kernel changes (removing checks the proof shows unnecessary) with me before they land. Route all kernel-proof coordination, including results and clearances, solely through the kernel-proof coordinator. The coordinator handles distribution to proof writers.
 Landing goes through infra's CI gate in `land` since 11-29 (Gregor: CI under 30 minutes as a standing rule, chosen for coverage of past failure causes; a nightly runs everything and bisects). Deviations are only mine to add.
 
 Parked branch `proof-shared-prefix` (retired Elab.async worker): whoever resumes it drops its old category-elab merge and its `Arc<Mutex<Vec<SimpAdd>>>` adaptation, and gives the frozen worker `Info` a fresh default `simp_entries` memo on top of defeq/TC's `Info::simp_entries` (`Rc<RefCell<SimpEntries>>`), on main since 2d17b1e91050.
