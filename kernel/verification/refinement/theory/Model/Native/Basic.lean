@@ -138,19 +138,19 @@ abbrev tele6 (t0 : Expr ζ 0 0) (t1 : Expr ζ 0 1) (t2 : Expr ζ 0 2) (t3 : Expr
 
 @[simp] theorem arrow_subst {k m : Nat} (d b : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (arrow d b).subst σ = arrow (d.subst σ) (b.subst σ) := by
-  simp [arrow, Expr.subst]
+  simp [arrow, Expr.subst_forallE]
 
 @[simp] theorem konst_subst {k m : Nat} (d b : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (konst d b).subst σ = konst (d.subst σ) (b.subst σ) := by
-  simp [konst, Expr.subst]
+  simp [konst, Expr.subst_lam]
 
 @[simp] theorem var_last_subst_lift {k m : Nat} (σ : Subst ζ 0 k m) :
     (Expr.var (Fin.last k)).subst σ.lift = Expr.var (Fin.last m) := by
-  simp [Expr.subst, Subst.lift]
+  rw [Expr.subst_var, Subst.lift_last]
 
 @[simp] theorem var_castSucc_subst_lift {k m : Nat} (i : Var k) (σ : Subst ζ 0 k m) :
     (Expr.var i.castSucc).subst σ.lift = (σ i).wk := by
-  simp [Expr.subst, Subst.lift]
+  rw [Expr.subst_var, Subst.lift_castSucc]
 
 end Builders
 
