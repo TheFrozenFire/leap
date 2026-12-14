@@ -194,7 +194,6 @@ theorem shape_safe {q : RecordView Nat} (shape : ModuleRecordShape id q) :
   cases hs : q.submittedSafe <;> cases hsub : q.submitted <;> simp only [hs, hsub] at shape
   all_goals (try split at shape) <;> first
     | contradiction
-    | exact shape.elim
     | simp [shape p hp]
     | (obtain ⟨r, hrows, -, -, -, hsafe, -⟩ := shape
        rw [hrows] at hp
