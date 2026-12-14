@@ -8,8 +8,6 @@ open Lean Meta Elab Tactic
 
 namespace Kernel.Monotonicity
 
-set_option maxHeartbeats 20000
-
 /-- The projection and fixed arguments of a recursive function application. -/
 private meta partial def recursiveCall (expression : Expr) : Option (Array Nat × Array Expr) := do
   if expression == .bvar 0 then return (#[], #[])
@@ -96,6 +94,53 @@ private meta partial def solve (goal : MVarId) : MetaM Unit := do
     return
   let goals ← Lean.Meta.Monotonicity.solveMonoStep (goal := goal)
   goals.forM solve
+
+private meta partial def pointOrder (ty : Expr) : MetaM Expr := do
+  if !ty.isForall then return ← synthInstance (← mkAppM ``Lean.Order.PartialOrder #[ty])
+  withLocalDeclD ty.bindingName! ty.bindingDomain! fun x => do
+    let body := ty.bindingBody!.instantiate1 x
+    let inst ← pointOrder body
+    mkAppOptM ``Lean.Order.instOrderPi #[ty.bindingDomain!, ← mkLambdaFVars #[x] body,
+      ← mkLambdaFVars #[x] inst]
+
+/-- Derive the monotonicity of an open body in its first `arity` arguments.
+Each callee is a monotone map from the same ordered domain. Introduce the
+ordinary arguments together using the pointwise order on functions. -/
+elab "derive_open_mono " fn:ident arity:num : command => Command.liftTermElabM do
+  let name ← realizeGlobalConstNoOverloadWithInfo fn
+  let ci ← getConstInfo name
+  unless ci.levelParams.isEmpty && ci.isDefinition do
+    throwError "{name} must be a monomorphic definition"
+  withLocalDecl `D .implicit (mkSort 1) fun d => do
+    withLocalDecl `order .instImplicit (← mkAppM ``Lean.Order.PartialOrder #[d]) fun order => do
+      let rec build (n : Nat) (ty : Expr) (params calls : Array Expr) : MetaM Unit := do
+        if n > 0 then
+          unless ty.isForall && !ty.bindingBody!.hasLooseBVars do
+            throwError "expected {arity.getNat} nondependent callee arguments in {name}"
+          let t := ty.bindingDomain!
+          withLocalDeclD ty.bindingName! (← mkArrow d t) fun call => do
+            let mono ← mkAppOptM ``Lean.Order.monotone #[d, order, t, ← pointOrder t, call]
+            withLocalDeclD `h mono fun h =>
+              build (n - 1) ty.bindingBody! (params.push call |>.push h) (calls.push call)
+        else
+          let f ← withLocalDeclD `r d fun r =>
+            mkLambdaFVars #[r] (mkAppN (mkConst name) (calls.map (mkApp · r)))
+          let target ← mkAppOptM ``Lean.Order.monotone #[d, order, ty, ← pointOrder ty, f]
+          let proof ← forallBoundedTelescope target (some 3) fun rel _ => do
+            forallTelescope ty fun args result => do
+              let g ← withLocalDeclD `r d fun r => do
+                let v := ci.value!.beta ((calls.map (mkApp · r)) ++ args)
+                mkLambdaFVars #[r] v
+              let t ← mkAppOptM ``Lean.Order.monotone #[d, order, result, ← pointOrder result, g]
+              let m ← mkFreshExprSyntheticOpaqueMVar t
+              solve m.mvarId!
+              mkLambdaFVars (rel ++ args) (mkAppN (← instantiateMVars m) rel)
+          addDecl (.thmDecl {
+            name := name.appendAfter "_mono"
+            levelParams := []
+            type := ← mkForallFVars params target
+            value := ← mkLambdaFVars params proof })
+      build arity.getNat ci.type #[d, order] #[]
 
 /-- Compositional monotonicity with direct tuple-order projection proofs. -/
 elab "kernel_monotonicity" : tactic => liftMetaTactic fun goal => do
