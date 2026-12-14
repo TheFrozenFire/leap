@@ -5,6 +5,18 @@ meta import Layered.Check.Unwind
 
 /-! Source replay for the dependency walks used in declaration validation. -/
 
+open Lean Elab Tactic Meta Leap.Refinement.Fixpoint in
+/-- Bind memo and worklist operations without splitting their internal branches. -/
+local elab "deps_read_step " h:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName h.getId
+  let type ← instantiateMVars decl.type
+  let some (_, lhs, _) := type.eq? | throwError "expected a dependency step equation"
+  if lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind then
+    let value := mkIdent (← mkFreshUserName `value)
+    evalTactic (← `(tactic| obtain ⟨$value, -, $h:ident⟩ := bind_eq_ok $h:ident))
+  else
+    evalTactic (← `(tactic| unwind_step $h:ident))
+
 @[expose] public section
 
 namespace Leap.Host.Transfer
@@ -49,28 +61,354 @@ private theorem string_support_reads {s t : parse.Input} {r : DepsResult}
     cases Result.ok_injective run
     exact wf.congr rfl rfl rfl
 
+private theorem deps_body_suffix {α : Type} {body : Body pureSignature α}
+    {own : Option InputId} {cursor tail : Cursor pureSignature} {out : α}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures own) cursor)
+    (run : body.eval body.entry cursor = .ok (out, tail)) :
+    AllReplies (LegalReply pureSessionProgram.closures own) tail := by
+  obtain ⟨consumed, eq⟩ := body_prefix _ _ run
+  exact allReplies_suffix (eq ▸ legal)
+
+private theorem string_support_replay {s next : parse.Input} {out : DepsResult}
+    {own : Option InputId} {cursor tail : Cursor pureSignature}
+    (wf : DepsReads s) (legal : AllReplies (LegalReply pureSessionProgram.closures own) cursor)
+    (run : (Twin.Body.Kernel.parse.Input.string_literal_support s).eval
+      (Twin.Body.Kernel.parse.Input.string_literal_support s).entry cursor = .ok ((out, next), tail)) :
+    s.string_literal_support = .ok (out, next) ∧ DepsReads next := by
+  have source := parse.Input.string_literal_support_src wf.packed wf.extra wf.levelArgs wf.levels
+    wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal run
+  exact ⟨source, string_support_reads wf source⟩
+
+private abbrev DepsOut := DepsResult × parse.Input × DepsTodo
+private abbrev DepsJump := (parse.Input × DepsTodo) ⊕ DepsOut
+private abbrev DepsPhase := (DepsTodo × U32 × U32) ⊕ DepsJump
+private abbrev DepsBody (α : Type) :=
+  MBody pureSignature Unit (fun _ => DepsTodo × parse.Input) (fun _ => DepsOut) α
+
+open Lean Meta in
+private meta partial def depsSourceHead (e : Expr) : MetaM Expr := do
+  let e := e.consumeMData.headBeta
+  if e.isLet then
+    return ← depsSourceHead (e.letBody!.instantiate1 e.letValue!)
+  if e.isAppOfArity ``Aeneas.Std.uncurry 5 then
+    let pair := e.appArg!
+    return ← depsSourceHead (mkApp2 (e.getArg! 3) (.proj ``Prod 0 pair) (.proj ``Prod 1 pair))
+  if let .reduced next ← reduceMatcher? e then
+    return ← depsSourceHead next
+  if e.isAppOf ``Option.casesOn || e.isAppOf ``Option.rec ||
+      e.isAppOf ``Prod.casesOn || e.isAppOf ``Prod.rec || e.isProj then
+    let value ← whnfR e
+    if value != e then return ← depsSourceHead value
+  return e
+
+open Lean Elab Term Meta in
+/-- Extract the continuation after popping the worklist and reading a node. -/
+local elab "deps_node_step% " loop:ident input:ident todo:ident node:ident kind:ident : term => do
+  let sourceFn ← realizeGlobalConstNoOverloadWithInfo loop
+  let s ← elabTerm input none
+  let stack ← elabTerm todo none
+  let node ← elabTerm node none
+  let eqSuffix := if kind.getId == `twin then `eq_body else `eq_def
+  let equation ← mkAppM (sourceFn ++ eqSuffix) #[stack, s]
+  let some (_, _, rhs) := (← inferType equation).eq? | throwError "expected the loop equation"
+  let body ← if kind.getId == `twin then
+      depsSourceHead (mkApp2 (rhs.getArg! 4) (mkConst ``Unit.unit) (← mkAppM ``Prod.mk #[stack, s]))
+    else pure rhs
+  let e ← elabTerm (← `(0#u32)) none
+  let pair ← mkAppM ``Prod.mk #[← mkAppM ``Option.some #[e], stack]
+  let afterPop ← depsSourceHead (mkApp body.appArg! pair)
+  let store := mkProj ``term.Terms 0 (mkProj ``parse.Input 0 s)
+  let afterDeref ← depsSourceHead (mkApp afterPop.appArg! store)
+  depsSourceHead (mkApp afterDeref.appArg! node)
+
+private noncomputable def ordinaryDepsSource (s : parse.Input) (todo : DepsTodo) (node : scope_backend.NodeView) :
+    Result DepsOut :=
+  deps_node_step% parse.Input.check_dependencies_loop_loop s todo node source
+
+private noncomputable def ordinaryDepsTwin (s : parse.Input) (todo : DepsTodo) (node : scope_backend.NodeView) :
+    DepsBody DepsOut :=
+  deps_node_step% Twin.Body.Kernel.parse.Input.check_dependencies_loop_loop s todo node twin
+
+private noncomputable def monotonicDepsSource (s : parse.Input) (todo : DepsTodo) (node : scope_backend.NodeView) :
+    Result DepsOut :=
+  deps_node_step% parse.Input.check_dependencies_monotonic_loop_loop s todo node source
+
+private noncomputable def monotonicDepsTwin (s : parse.Input) (todo : DepsTodo) (node : scope_backend.NodeView) :
+    DepsBody DepsOut :=
+  deps_node_step% Twin.Body.Kernel.parse.Input.check_dependencies_monotonic_loop_loop s todo node twin
+
 set_option hygiene false in
-local macro "deps_continue " loop:ident reads:term : tactic => `(tactic| (
+local macro "deps_continue " reads:term : tactic => `(tactic| (
   obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok actionRun
-  have pureStep : Result.ok _ = Result.ok first := stepEq
-  change (Aeneas.Std.bind (.ok _) _) = .ok out
-  rw [pureStep, bind_ok]
+  have firstValue : Result.ok _ = Result.ok first := stepEq
+  have firstEq := Result.ok_injective firstValue
+  subst first
   obtain ⟨action, finish, run⟩ := bind_lift_ok run
-  change (Aeneas.Std.bind _ _) = .ok out
-  erw [finish, bind_ok]
-  cases action with
-  | inr out => exact (MBody.evalWith_lift_ok run).1
-  | inl pair =>
-    obtain ⟨next, todo⟩ := pair
-    change $loop todo next = .ok out
-    apply (ih () (todo, next) _ _ _ (MBody.evalWith_call_ok run)).2 _ legal
-    clear run
-    have firstEq := Result.ok_injective pureStep
-    subst first
-    cases Result.ok_injective finish <;> exact $reads
+  have actionValue : Result.ok _ = Result.ok action := finish
+  have actionEq := Result.ok_injective actionValue
+  subst action
+  change (Aeneas.Std.bind (.ok _) _) = .ok out
+  rw [bind_ok]
+  change (Aeneas.Std.bind (.ok _) _) = .ok out
+  rw [bind_ok]
+  first
+  | exact (MBody.evalWith_lift_ok run).1
+  | exact (ih () _ _ _ _ (MBody.evalWith_call_ok run)).2 $reads legal
 ))
 
-set_option maxHeartbeats 1500000 in
+private abbrev DepsNodeSpec
+    (loop : DepsTodo → parse.Input → Result DepsOut)
+    (source : parse.Input → DepsTodo → scope_backend.NodeView → Result DepsOut)
+    (twin : parse.Input → DepsTodo → scope_backend.NodeView → DepsBody DepsOut)
+    (node : scope_backend.NodeView) : Prop :=
+  ∀ {s todo own call mid out tail},
+    DepsReads s → AllReplies (LegalReply pureSessionProgram.closures own) mid →
+    (∀ i (p : DepsTodo × parse.Input) cursor value rest, call i p cursor = .ok (value, rest) →
+      (∃ pre, cursor = pre ++ rest) ∧ (DepsReads p.2 →
+        AllReplies (LegalReply pureSessionProgram.closures own) cursor → loop p.1 p.2 = .ok value)) →
+    (twin s todo node).evalWith call (twin s todo node).entry mid = .ok (out, tail) →
+    source s todo node = .ok out
+
+set_option hygiene false in
+local macro "open_deps_node " source:ident twin:ident : tactic => `(tactic| (
+  intro s todo own cc mid out tail wf legal ih run
+  unfold $twin at run
+  unfold $source
+  dsimp only at run ⊢
+))
+
+private theorem ordinaryDepsConst (n : U32) (empty : Bool) :
+    DepsNodeSpec parse.Input.check_dependencies_loop_loop ordinaryDepsSource ordinaryDepsTwin (.Const n empty) := by
+  open_deps_node ordinaryDepsSource ordinaryDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue wf
+
+private theorem ordinaryDepsNat :
+    DepsNodeSpec parse.Input.check_dependencies_loop_loop ordinaryDepsSource ordinaryDepsTwin .Nat := by
+  open_deps_node ordinaryDepsSource ordinaryDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨names, spellings, actionRun⟩ := peeledRun
+  rw [spellings, bind_ok]
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue wf
+
+private theorem ordinaryDepsStr :
+    DepsNodeSpec parse.Input.check_dependencies_loop_loop ordinaryDepsSource ordinaryDepsTwin .Str := by
+  open_deps_node ordinaryDepsSource ordinaryDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨⟨res, next⟩, readTail, inspect, actionRun⟩ := peeledRun
+  obtain ⟨source, after⟩ := @string_support_replay s next res own mid readTail wf legal inspect
+  rw [source, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue after
+
+private theorem ordinaryDepsProj (n i a : U32) :
+    DepsNodeSpec parse.Input.check_dependencies_loop_loop ordinaryDepsSource ordinaryDepsTwin (.Proj n i a) := by
+  open_deps_node ordinaryDepsSource ordinaryDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨idx, cast, actionRun⟩ := peeledRun
+  rw [cast, bind_ok]
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨⟨seen, updatedMemo⟩, replaceRun, actionRun⟩ := peeledRun
+  rw [replaceRun, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨⟨deps, undo, nextTodo⟩, update, actionRun⟩ := peeledRun
+  dsimp only at update
+  rw [cast] at update
+  erw [update, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.views.Input.get_dependency_src
+    (s := { s with dependencies := deps, dependency_undo := undo })
+    wf.declMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue (wf.congr rfl rfl rfl)
+
+private theorem ordinaryDepsNode (node : scope_backend.NodeView) :
+    DepsNodeSpec parse.Input.check_dependencies_loop_loop ordinaryDepsSource ordinaryDepsTwin node := by
+  cases node
+  case Const n empty => exact ordinaryDepsConst n empty
+  case Nat => exact ordinaryDepsNat
+  case Str => exact ordinaryDepsStr
+  case Proj n i a => exact ordinaryDepsProj n i a
+  all_goals open_deps_node ordinaryDepsSource ordinaryDepsTwin
+  case Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ =>
+    obtain ⟨first, liftRun, run⟩ := bind_lift_ok run
+    rw [liftRun, bind_ok]
+    obtain ⟨action, finish, run⟩ := bind_lift_ok run
+    change (Aeneas.Std.bind _ _) = .ok out
+    erw [finish, bind_ok]
+    cases action with
+    | inr out => exact (MBody.evalWith_lift_ok run).1
+    | inl pair =>
+      obtain ⟨next, todo⟩ := pair
+      change parse.Input.check_dependencies_loop_loop todo next = .ok out
+      apply (ih () (todo, next) _ _ _ (MBody.evalWith_call_ok run)).2 _ legal
+      clear run
+      cases first with
+      | inl three =>
+        obtain ⟨todo, a, b⟩ := three
+        repeat' deps_read_step finish
+        all_goals
+          cases Result.ok_injective finish
+          exact wf.congr rfl rfl rfl
+      | inr step =>
+        have eq := Result.ok_injective finish
+        subst step
+        -- A local memo edit keeps all three read stores.
+        repeat' deps_read_step liftRun
+        all_goals
+          cases Result.ok_injective liftRun
+          all_goals exact wf.congr rfl rfl rfl
+
+private theorem monotonicDepsConst (n : U32) (empty : Bool) :
+    DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin (.Const n empty) := by
+  open_deps_node monotonicDepsSource monotonicDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue wf
+
+private theorem monotonicDepsNat :
+    DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin .Nat := by
+  open_deps_node monotonicDepsSource monotonicDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨names, spellings, actionRun⟩ := peeledRun
+  rw [spellings, bind_ok]
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue wf
+
+private theorem monotonicDepsStr :
+    DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin .Str := by
+  open_deps_node monotonicDepsSource monotonicDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨⟨res, next⟩, readTail, inspect, actionRun⟩ := peeledRun
+  obtain ⟨source, after⟩ := @string_support_replay s next res own mid readTail wf legal inspect
+  rw [source, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue after
+
+private theorem monotonicDepsProj (n i a : U32) :
+    DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin (.Proj n i a) := by
+  open_deps_node monotonicDepsSource monotonicDepsTwin
+  have splitRun := MBody.evalWith_bind_ok run
+  clear run
+  obtain ⟨first, afterAction, actionRun, run⟩ := splitRun
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨⟨seen, memo⟩, memoRun, actionRun⟩ := peeledRun
+  rw [memoRun, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  have peeledRun := bind_lift_ok actionRun
+  clear actionRun
+  obtain ⟨nextTodo, todoRun, actionRun⟩ := peeledRun
+  rw [todoRun, bind_ok]
+  have peeledRun := bind_body_ok actionRun
+  clear actionRun
+  obtain ⟨res, mid, inspect, actionRun⟩ := peeledRun
+  have source := parse.views.Input.get_dependency_src (s := { s with stream_memo := memo })
+    wf.declMap wf.closures wf.names legal inspect
+  rw [source, bind_ok]
+  replace legal := deps_body_suffix legal inspect
+  cases res <;> deps_continue (wf.congr rfl rfl rfl)
+
+private theorem monotonicDepsNode (node : scope_backend.NodeView) :
+    DepsNodeSpec parse.Input.check_dependencies_monotonic_loop_loop monotonicDepsSource monotonicDepsTwin node := by
+  cases node
+  case Const n empty => exact monotonicDepsConst n empty
+  case Nat => exact monotonicDepsNat
+  case Str => exact monotonicDepsStr
+  case Proj n i a => exact monotonicDepsProj n i a
+  all_goals open_deps_node monotonicDepsSource monotonicDepsTwin
+  case Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ =>
+    obtain ⟨first, liftRun, run⟩ := bind_lift_ok run
+    rw [liftRun, bind_ok]
+    obtain ⟨action, finish, run⟩ := bind_lift_ok run
+    change (Aeneas.Std.bind _ _) = .ok out
+    erw [finish, bind_ok]
+    cases action with
+    | inr out => exact (MBody.evalWith_lift_ok run).1
+    | inl pair =>
+      obtain ⟨next, todo⟩ := pair
+      change parse.Input.check_dependencies_monotonic_loop_loop todo next = .ok out
+      apply (ih () (todo, next) _ _ _ (MBody.evalWith_call_ok run)).2 _ legal
+      clear run
+      cases first with
+      | inl three =>
+        obtain ⟨todo, a, b⟩ := three
+        repeat' deps_read_step finish
+        all_goals
+          cases Result.ok_injective finish
+          exact wf.congr rfl rfl rfl
+      | inr step =>
+        have eq := Result.ok_injective finish
+        subst step
+        -- A local memo edit keeps all three read stores.
+        repeat' deps_read_step liftRun
+        all_goals
+          cases Result.ok_injective liftRun
+          all_goals exact wf.congr rfl rfl rfl
+
+open Lean Elab Tactic Meta in
+/-- Apply the node replay after fixing its local arguments. -/
+local elab "close_deps_node " proofName:ident " with " "[" args:ident,* "]" : tactic => withMainContext do
+  let lemmaName ← realizeGlobalConstNoOverloadWithInfo proofName
+  let arguments ← args.getElems.mapM fun arg => return (← getLocalDeclFromUserName arg.getId).toExpr
+  (← getMainGoal).assign (mkAppN (mkConst lemmaName) arguments)
+  replaceMainGoal []
+
 -- The emitted dependency round contains nested branches for memo and journal updates.
 theorem parse.Input.check_dependencies_loop_loop_src {s : parse.Input} {todo : alloc.vec.Vec U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -101,103 +439,31 @@ theorem parse.Input.check_dependencies_loop_loop_src {s : parse.Input} {todo : a
       (DepsReads p.2 → AllReplies (LegalReply pureSessionProgram.closures o) q →
         parse.Input.check_dependencies_loop_loop p.1 p.2 = .ok out)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (todo, s) q out rest run).2 wf legal
-  intro _ ⟨todo, s⟩ cc ih cursor out tail run
-  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
+  clear run
+  intro _ ⟨todo, s⟩ cc ih cursor out tail bodyRun
+  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ bodyRun, ?_⟩
   intro wf legal
   rw [parse.Input.check_dependencies_loop_loop.eq_def]
-  obtain ⟨⟨next, todo⟩, pop, run⟩ := bind_lift_ok run
+  have peeledRun := bind_lift_ok bodyRun
+  clear bodyRun
+  obtain ⟨⟨next, todo⟩, pop, popRun⟩ := peeledRun
   rw [pop, bind_ok]
+  clear pop
   simp only [Aeneas.Std.uncurry_apply_pair]
   cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
+  | none => exact (MBody.evalWith_lift_ok popRun).1
   | some e =>
-    obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
+    obtain ⟨store, derefRun, viewRun⟩ := bind_lift_ok popRun
+    clear popRun
     have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
     subst store
-    obtain ⟨node, mid, inspect, run⟩ := bind_body_ok run
+    obtain ⟨node, mid, inspect, run⟩ := bind_body_ok viewRun
+    clear viewRun
     dsimp only
     rw [derefRun, bind_ok, scope_backend.Storage.view_node_src wf.packed wf.extra legal inspect, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-    replace legal := allReplies_suffix (pre ▸ legal)
-    cases node
-    all_goals dsimp only at run ⊢
-    case Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ =>
-      obtain ⟨first, liftRun, run⟩ := bind_lift_ok run
-      rw [liftRun, bind_ok]
-      obtain ⟨action, finish, run⟩ := bind_lift_ok run
-      change (Aeneas.Std.bind _ _) = .ok out
-      erw [finish, bind_ok]
-      cases action with
-      | inr out => exact (MBody.evalWith_lift_ok run).1
-      | inl pair =>
-        obtain ⟨next, todo⟩ := pair
-        change parse.Input.check_dependencies_loop_loop todo next = .ok out
-        apply (ih () (todo, next) _ _ _ (MBody.evalWith_call_ok run)).2 _ legal
-        clear run
-        cases first with
-        | inl three =>
-          obtain ⟨todo, a, b⟩ := three
-          unwind finish
-          all_goals
-            cases Result.ok_injective finish
-            exact wf.congr rfl rfl rfl
-        | inr step =>
-          have eq := Result.ok_injective finish
-          subst step
-          -- A local memo edit keeps all three read stores.
-          unwind liftRun
-          all_goals
-            cases Result.ok_injective liftRun
-            all_goals exact wf.congr rfl rfl rfl
-    case Const n _ =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_loop_loop wf
-    case Nat =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨_, spellings, actionRun⟩ := bind_lift_ok actionRun
-      rw [spellings, bind_ok]
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_loop_loop wf
-    case Str =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨⟨res, next⟩, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.string_literal_support_src wf.packed wf.extra wf.levelArgs wf.levels
-        wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal inspect
-      have after := string_support_reads wf source
-      rw [source, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_loop_loop after
-    case Proj n i a =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨_, cast, actionRun⟩ := bind_lift_ok actionRun
-      rw [cast, bind_ok]
-      obtain ⟨⟨_, _⟩, replaceRun, actionRun⟩ := bind_lift_ok actionRun
-      rw [replaceRun, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨⟨deps, undo, _⟩, update, actionRun⟩ := bind_lift_ok actionRun
-      dsimp only at update
-      rw [cast] at update
-      erw [update, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_src
-        (s := { s with dependencies := deps, dependency_undo := undo })
-        wf.declMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_loop_loop (wf.congr rfl rfl rfl)
+    replace legal := deps_body_suffix legal inspect
+    clear derefRun inspect
+    close_deps_node ordinaryDepsNode with [node, s, todo, o, cc, mid, out, tail, wf, legal, ih, run]
 
 /-- The wrapper returns the same dependency memo, traversal stack and verdict as the source. -/
 theorem parse.Input.check_dependencies_loop_src {s : parse.Input} {todo : alloc.vec.Vec U32}
@@ -234,7 +500,6 @@ private theorem dependency_mark_reads {s t : parse.Input} {e : U32} {old : Bool}
     cases Result.ok_injective run
     exact wf.congr rfl rfl rfl
 
-set_option maxHeartbeats 1500000 in
 -- The recording round updates the stream memo and preserves the term and declaration reads.
 theorem parse.Input.check_dependencies_monotonic_loop_loop_src {s : parse.Input} {todo : alloc.vec.Vec U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -265,97 +530,32 @@ theorem parse.Input.check_dependencies_monotonic_loop_loop_src {s : parse.Input}
       (DepsReads p.2 → AllReplies (LegalReply pureSessionProgram.closures o) q →
         parse.Input.check_dependencies_monotonic_loop_loop p.1 p.2 = .ok out)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (todo, s) q out rest run).2 wf legal
-  intro _ ⟨todo, s⟩ cc ih cursor out tail run
-  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
+  clear run
+  intro _ ⟨todo, s⟩ cc ih cursor out tail bodyRun
+  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ bodyRun, ?_⟩
   intro wf legal
   rw [parse.Input.check_dependencies_monotonic_loop_loop.eq_def]
-  obtain ⟨⟨next, todo⟩, pop, run⟩ := bind_lift_ok run
+  have peeledRun := bind_lift_ok bodyRun
+  clear bodyRun
+  obtain ⟨⟨next, todo⟩, pop, popRun⟩ := peeledRun
   rw [pop, bind_ok]
+  clear pop
   simp only [Aeneas.Std.uncurry_apply_pair]
   cases next with
-  | none => exact (MBody.evalWith_lift_ok run).1
+  | none => exact (MBody.evalWith_lift_ok popRun).1
   | some e =>
-    obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
+    obtain ⟨store, derefRun, viewRun⟩ := bind_lift_ok popRun
+    clear popRun
     have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
     subst store
-    obtain ⟨node, mid, inspect, run⟩ := bind_body_ok run
+    obtain ⟨node, mid, inspect, run⟩ := bind_body_ok viewRun
+    clear viewRun
     dsimp only
     rw [derefRun, bind_ok, scope_backend.Storage.view_node_src wf.packed wf.extra legal inspect, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-    replace legal := allReplies_suffix (pre ▸ legal)
-    cases node
-    all_goals dsimp only at run ⊢
-    case Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ =>
-      obtain ⟨first, liftRun, run⟩ := bind_lift_ok run
-      rw [liftRun, bind_ok]
-      obtain ⟨action, finish, run⟩ := bind_lift_ok run
-      change (Aeneas.Std.bind _ _) = .ok out
-      erw [finish, bind_ok]
-      cases action with
-      | inr out => exact (MBody.evalWith_lift_ok run).1
-      | inl pair =>
-        obtain ⟨next, todo⟩ := pair
-        change parse.Input.check_dependencies_monotonic_loop_loop todo next = .ok out
-        apply (ih () (todo, next) _ _ _ (MBody.evalWith_call_ok run)).2 _ legal
-        clear run
-        cases first with
-        | inl three =>
-          obtain ⟨todo, a, b⟩ := three
-          unwind finish
-          all_goals
-            cases Result.ok_injective finish
-            exact wf.congr rfl rfl rfl
-        | inr step =>
-          have eq := Result.ok_injective finish
-          subst step
-          -- A local memo edit keeps all three read stores.
-          unwind liftRun
-          all_goals
-            cases Result.ok_injective liftRun
-            all_goals exact wf.congr rfl rfl rfl
-    case Const n _ =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_monotonic_loop_loop wf
-    case Nat =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨_, spellings, actionRun⟩ := bind_lift_ok actionRun
-      rw [spellings, bind_ok]
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_monotonic_loop_loop wf
-    case Str =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨⟨res, next⟩, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.string_literal_support_src wf.packed wf.extra wf.levelArgs wf.levels
-        wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal inspect
-      have after := string_support_reads wf source
-      rw [source, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_monotonic_loop_loop after
-    case Proj n i a =>
-      obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
-      obtain ⟨⟨seen, memo⟩, memoRun, actionRun⟩ := bind_lift_ok actionRun
-      rw [memoRun, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, todoRun, actionRun⟩ := bind_lift_ok actionRun
-      rw [todoRun, bind_ok]
-      obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_src (s := { s with stream_memo := memo })
-        wf.declMap wf.closures wf.names legal inspect
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-      replace legal := allReplies_suffix (pre ▸ legal)
-      cases res <;> deps_continue parse.Input.check_dependencies_monotonic_loop_loop (wf.congr rfl rfl rfl)
+    replace legal := deps_body_suffix legal inspect
+    clear derefRun inspect
+    exact monotonicDepsNode node (s := s) (todo := todo) (own := o) (call := cc)
+      (mid := mid) (out := out) (tail := tail) wf legal ih run
 
 /-- The wrapper returns the same dependency memo, traversal stack and verdict as the source. -/
 theorem parse.Input.check_dependencies_monotonic_loop_src {s : parse.Input} {todo : alloc.vec.Vec U32}
