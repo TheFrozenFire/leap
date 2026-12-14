@@ -38,7 +38,7 @@ namespace Leap.Host.Refused
 /-- The constants an expression names, with the structure of every primitive projection. -/
 def exprConsts (e : Expr) : MetaM NameSet := do
   let found ← IO.mkRef ({} : NameSet)
-  forEachExpr e fun sub => match sub with
+  e.forEach fun sub => match sub with
     | .const n _ => found.modify (·.insert n)
     | .proj s _ _ => found.modify (·.insert s)
     | _ => pure ()
@@ -186,7 +186,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
     let found ← IO.mkRef (#[] : Array Expr)
     let arity := (← getConstInfo `Leap.EndStatement.ArmEquation.mk).type.getForallBinderNames.length
     -- Each full application; its spine's partial applications are visited too.
-    forEachExpr value fun e => do
+    value.forEach fun e => do
       if e.isAppOfArity `Leap.EndStatement.ArmEquation.mk arity then found.modify (·.push e)
     let found ← found.get
     if found.isEmpty then throwError "{armsName} has no arm equation"
