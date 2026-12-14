@@ -281,23 +281,6 @@ def shiftSimps (category : Expr) : MetaM (Option Simp.Context) := do
 
 partial def proveLaw (goal : MVarId) (category source target : Expr) (law : Name) (ihs : Array Expr) (simps : Option Simp.Context) : MetaM Unit := goal.withContext do
   if (← observing? goal.refl).isSome then return
-  for ih in ihs do
-    if (← observing? do
-      let [] ← goal.apply ih | failure).isSome then return
-  let some (type, lhs, rhs) := (← goal.getType).eq? |
-    throwError "derive_functor: expected an equality"
-  if type.isForall then
-    let [goal] ← goal.apply (← mkConstWithFreshMVarLevels ``funext) | failure
-    let (_, goal) ← goal.intro1P
-    proveLaw goal category source target law ihs simps
-    return
-  let lhsW ← whnf lhs
-  let rhsW ← whnf rhs
-  if lhsW.getAppFn == rhsW.getAppFn && (← isConstructorApp lhsW) then
-    let goal ← goal.change (← mkEq lhsW rhsW)
-    for goal in ← goal.congrN 1 do
-      proveLaw goal category source target law ihs simps
-    return
   let goal? ← if let some simps := simps then do
     pure ((← simpGoal goal simps).1.map Prod.snd)
   else pure (some goal)
