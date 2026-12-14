@@ -651,8 +651,19 @@ fn build_with(
             cx.e.m.root_kernels.close();
         }
         crate::elab::lean_meta::freeze_import_layers();
+        let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && layout.dep_end > layout.deps
+            && cx.e.m.kernel.is_some()
+            && (layout.deps..layout.dep_end).all(|k| selected[k]))
+            .then(|| super::checkpoint::DepKernelCache {
+                base_hashes: set.modules[..layout.deps].iter().map(|m| m.hash).collect(),
+                cache_source: cache_source.to_path_buf(),
+                dep_end: layout.dep_end,
+            });
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
-        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
             zygote.build_image_caches();

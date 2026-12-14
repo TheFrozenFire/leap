@@ -57,7 +57,7 @@ impl Stripe {
         local[k] = true;
         Lane { selected: Vec::new(), priority: Vec::new(), importers: Vec::new(), unpublished_imports: Vec::new(),
             newly_published: Vec::new(), newly_ready: Vec::new(), changes: 0, owned, local, queue: [k].into(), deps: layout.deps,
-            imports: Vec::new(), published: Vec::new(), claimed: Vec::new(), watch: None,
+            prefer_dep_end: 0, imports: Vec::new(), published: Vec::new(), claimed: Vec::new(), watch: None,
             gone: Vec::new(), released: false, held: false, starved: None }
     }
 
@@ -120,10 +120,11 @@ impl Stripe {
     }
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, cache_store: Option<&Path>) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
         let store = cache_store.map(Path::to_path_buf).unwrap_or_else(|| cx.artifacts.dir.clone());
-        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some()) else { return false };
+        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some(), defer_kernel) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -150,7 +151,7 @@ pub(super) fn restore_artifact_from(
     verify: bool,
     load_entries: bool,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, store, k, module, hash, verify, load_entries, false)
+    restore_artifact_with_trust(cx, store, k, module, hash, verify, load_entries, false, false)
 }
 
 pub(super) fn restore_artifact_from_cache(
@@ -160,7 +161,7 @@ pub(super) fn restore_artifact_from_cache(
     module: &str,
     hash: &crate::artifact::Hash,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, true, true)
+    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, true, true, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -173,6 +174,7 @@ fn restore_artifact_with_trust(
     verify: bool,
     load_entries: bool,
     from_user_cache: bool,
+    defer_kernel: bool,
 ) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -240,8 +242,12 @@ fn restore_artifact_with_trust(
             forms.insert(crate::info::name(&mut meta.st.names, n), form);
         }
     }
+    let is_zygote = !super::recovery::in_lane();
+    let already_in_kernel = is_zygote && meta.kernel_preinstalled.remove(&(k as u32));
     let prev_partial_axioms = cx.artifacts.partial_axioms().len();
-    cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
+    if !already_in_kernel {
+        cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
+    }
     for (const_idx, name, lparams) in const_entries {
         let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
         if meta.loaded_copy(name).is_some() {
@@ -257,29 +263,36 @@ fn restore_artifact_with_trust(
     let t1 = crate::instr::count_with_workers();
     // The kernel installs the module from its section, as the lane that built it committed it.
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-    let modules = meta.modules.as_ref().expect("the build's modules");
-    let native = cx.artifacts.native(k, modules);
-    let is_zygote = !super::recovery::in_lane();
-    meta.with_live_kernel(|kernel| {
-        match (is_zygote, from_user_cache) {
-            (true, false) => kernel.import_section_async(native.clone(), at.clone()),
-            (false, false) => kernel.import_section(native.clone(), at.clone()),
-            (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
-            (false, true) => kernel.import_cached_section(native.clone(), at.clone()),
-        }
-    }).expect("checkpoint imports use the kernel")
-        .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
-    if is_zygote {
-        meta.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
-    }
-    meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
-    if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
-        meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
+    if already_in_kernel {
+        assert_eq!(cx.artifacts.kernel_hash(k), Some(kernel_hash), "{module}: preinstalled kernel section hash mismatch");
     } else {
-        meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+        let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+        let modules = meta.modules.as_ref().expect("the build's modules");
+        let native = cx.artifacts.native(k, modules);
+        if is_zygote && defer_kernel {
+            meta.kernel_deferred.push((native.clone(), at.clone(), from_user_cache));
+        } else {
+            meta.with_live_kernel(|kernel| {
+                match (is_zygote, from_user_cache) {
+                    (true, false) => kernel.import_section_async(native.clone(), at.clone()),
+                    (false, false) => kernel.import_section(native.clone(), at.clone()),
+                    (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
+                    (false, true) => kernel.import_cached_section(native.clone(), at.clone()),
+                }
+            }).expect("checkpoint imports use the kernel")
+                .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+            if is_zygote {
+                meta.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
+            }
+        }
+        meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
+            meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
+        } else {
+            meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+        }
+        cx.artifacts.set_kernel(k, kernel_hash);
     }
-    cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();
     let t2 = crate::instr::count_with_workers();
@@ -316,16 +329,16 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
-        self.install_checked(cx, layout, k, row, held, true, None)
+        self.install_checked(cx, layout, k, row, held, true, None, false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, cache_store: Option<&Path>) -> Install {
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row, verify, cache_store) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify, cache_store, defer_kernel) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
             || row["olean"] == true;
@@ -461,6 +474,16 @@ pub(super) struct Zygote<'a> {
     pending_simp_restage: Option<PendingFileRestage>,
     /// In-flight asynchronous `inst-restage` helper child.
     pending_inst_restage: Option<PendingFileRestage>,
+    /// Target for publishing the exact `0..dep_end` dependency kernel image once all dependencies publish.
+    dep_kernel_cache: Option<DepKernelCache>,
+    /// Whether the `0..dep_end` dependency boundary has already been captured (or permanently skipped).
+    dep_kernel_boundary_done: bool,
+}
+
+pub(super) struct DepKernelCache {
+    pub(super) base_hashes: Vec<crate::artifact::Hash>,
+    pub(super) cache_source: std::path::PathBuf,
+    pub(super) dep_end: usize,
 }
 
 struct PendingKernelRestage {
@@ -471,6 +494,7 @@ struct PendingKernelRestage {
     snapshot_sections: Vec<(u32, crate::artifact::Hash)>,
     snapshot_replayed_len: usize,
     start: (u64, u64),
+    dep_cache: Option<(std::path::PathBuf, String)>,
 }
 
 struct PendingFileRestage {
@@ -504,7 +528,7 @@ impl<'a> Zygote<'a> {
     }
 
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
-                      held: &'a mut Held, cache: Option<CacheInputs<'a>>) -> Self {
+                      held: &'a mut Held, cache: Option<CacheInputs<'a>>, dep_kernel_cache: Option<DepKernelCache>) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
@@ -550,7 +574,8 @@ impl<'a> Zygote<'a> {
             uncached: vec![false; n], unrecorded, module_keys, published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify,
             cached_from_user: vec![false; n], info_dirty: true,
-            pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None };
+            pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None,
+            dep_kernel_cache, dep_kernel_boundary_done: false };
         zygote.restage_inst_sync();
         zygote
     }
@@ -713,7 +738,8 @@ impl<'a> Zygote<'a> {
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
             let cache_store = self.cached_from_user[k].then(|| self.cache.as_ref().expect("user cache").cache.store());
-            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], cache_store);
+            let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], cache_store, defer_kernel);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);
@@ -745,6 +771,9 @@ impl<'a> Zygote<'a> {
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         let mut restaged_heap = self.poll_restages();
+        if !paused {
+            self.try_capture_dep_boundary();
+        }
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
             self.restage_kernel(remaining);
@@ -810,6 +839,15 @@ impl<'a> Zygote<'a> {
                 eprintln!("kernel restage {} skipped: {msg}", pending.number);
             } else if pending.image.exists() {
                 let pending = self.pending_kernel_restage.take().unwrap();
+                if let Some((ref cache_source, ref cache_key)) = pending.dep_cache {
+                    if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
+                        if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                            eprintln!("dependency kernel image skipped: {e}");
+                        }
+                    } else {
+                        eprintln!("dependency kernel image skipped: boundary snapshot did not match 0..{}", self.layout.dep_end);
+                    }
+                }
                 let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
                 let res = self.cx.e.m.kernel.as_mut()
                     .expect("live kernel worker during restage")
@@ -881,6 +919,7 @@ impl<'a> Zygote<'a> {
                 eprintln!("inst restage {} skipped: helper exited with status {status:#x}", pending.number);
             }
         }
+        self.try_capture_dep_boundary();
         reclaimed
     }
 
@@ -997,6 +1036,7 @@ impl<'a> Zygote<'a> {
     /// and no earlier retired kernel worker is still alive (keeping peak kernel memory bounded).
     fn restage_kernel(&mut self, remaining: usize) {
         if self.any_restage_in_flight() { return; }
+        if self.defer_workspace_kernel() && self.all_deps_published() { return; }
         let Some(threshold) = restage_threshold(remaining) else { return };
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
         if kernel.has_retired_alive() { return; }
@@ -1018,6 +1058,7 @@ impl<'a> Zygote<'a> {
                     snapshot_sections,
                     snapshot_replayed_len,
                     start,
+                    dep_cache: None,
                 });
             }
             Err(e) => eprintln!("kernel restage {number} skipped: {e}"),
@@ -1088,15 +1129,247 @@ impl<'a> Zygote<'a> {
         }
     }
 
+    fn defer_workspace_kernel(&self) -> bool {
+        self.dep_kernel_cache.is_some() && !self.dep_kernel_boundary_done
+    }
+
+    fn all_deps_published(&self) -> bool {
+        let Some(cfg) = &self.dep_kernel_cache else { return false };
+        (self.layout.deps..cfg.dep_end).all(|k| self.lane.is_published(k))
+    }
+
+    fn flush_deferred_workspace_kernel(&mut self) {
+        let deferred = std::mem::take(&mut self.cx.e.m.kernel_deferred);
+        for (native, at, from_cache) in deferred {
+            if let Some(res) = self.cx.e.m.with_live_kernel(|kernel| {
+                if from_cache {
+                    kernel.import_cached_section_async(native.clone(), at.clone())
+                } else {
+                    kernel.import_section_async(native.clone(), at.clone())
+                }
+            }) {
+                res.unwrap_or_else(|e| panic!("{}: installing deferred kernel section: {e}", native.name));
+                self.cx.e.m.kernel_replayed.push((native, at, from_cache));
+            }
+        }
+    }
+
+    /// Install any dependency modules in `layout.deps..dep_end` not yet present in the zygote's kernel worker
+    /// (verified against the build's headers/manifests when `needs_verify` is set), keeping the zygote kernel
+    /// purely within `0..dep_end`.
+    fn install_missing_dep_sections(
+        &mut self,
+        dep_end: usize,
+        dep_hashes: &[crate::artifact::Hash],
+        async_import: bool,
+    ) -> Result<(), String> {
+        let installed: rustc_hash::FxHashSet<u32> = self.cx.e.m.kernel.as_ref()
+            .expect("zygote kernel").installed_sections().iter().map(|&(k, _)| k).collect();
+        if installed.iter().any(|&idx| (idx as usize) >= dep_end) {
+            return Err("workspace kernel section already installed before dependency boundary".into());
+        }
+        #[derive(serde::Deserialize)]
+        struct LeafModuleMeta {
+            #[serde(default)]
+            partial_axioms: Vec<serde_json::Value>,
+            #[serde(default)]
+            visibility: serde_json::Value,
+        }
+        let store = self.stripe.artifacts();
+        for k in self.layout.deps..dep_end {
+            if installed.contains(&(k as u32)) { continue; }
+            let m = &self.layout.names[k];
+            let hash = &dep_hashes[k - self.layout.deps];
+            let from_cache = self.cached_from_user[k] && self.cache.is_some();
+            let art_store = if from_cache {
+                self.cache.as_ref().unwrap().cache.store().to_path_buf()
+            } else {
+                store.clone()
+            };
+            let artifact = Artifact::open(&art_store, hash).map_err(|e| format!("{m}: {e}"))?;
+            if self.needs_verify[k] && !self.settled[k] {
+                artifact.verify().map_err(|e| format!("{m}: {e}"))?;
+                if artifact.header != self.cx.artifacts.header(k, artifact.header.origin) {
+                    return Err(format!("{m}: stale artifact header"));
+                }
+                let manifest = artifact.manifest().map_err(|e| format!("{m}: {e}"))?;
+                if manifest != self.cx.artifacts.manifest(k) {
+                    return Err(format!("{m}: stale artifact manifest"));
+                }
+            }
+            let mod_sec = artifact.section(Section::Module).map_err(|e| format!("{m}: {e}"))?;
+            let meta: LeafModuleMeta = crate::json::from_slice_deep(mod_sec).map_err(|e| format!("{m}: {e}"))?;
+            if meta.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
+                return Err(format!("{m}: unknown visibility entries"));
+            }
+            if self.cx.artifacts.artifact(k).is_none() {
+                self.cx.artifacts.set(k, *hash, artifact.header.origin);
+            }
+            if self.cx.artifacts.kernel_hash(k).is_none() {
+                let prev_pa = self.cx.artifacts.partial_axioms().len();
+                self.cx.artifacts.record_partial_axioms_json(k, &mut self.cx.e.m.st.names, &meta.partial_axioms);
+                if self.cx.e.m.root_kernels.sources.partial_axioms.len() == prev_pa {
+                    self.cx.e.m.root_kernels.sources.partial_axioms
+                        .extend_from_slice(&self.cx.artifacts.partial_axioms()[prev_pa..]);
+                } else {
+                    self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
+                }
+            }
+            let (offset, len, kernel_hash) = artifact.place(Section::Kernel).map_err(|e| format!("{m}: {e}"))?;
+            let at = crate::kernel::worker::SectionAt {
+                path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash,
+            };
+            let modules = self.cx.e.m.modules.as_ref().expect("the build's modules");
+            let native = self.cx.artifacts.native(k, modules);
+            self.cx.e.m.with_live_kernel(|kernel| {
+                match (async_import, from_cache) {
+                    (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
+                    (true, false) => kernel.import_section_async(native.clone(), at.clone()),
+                    (false, true) => kernel.import_cached_section(native.clone(), at.clone()),
+                    (false, false) => kernel.import_section(native.clone(), at.clone()),
+                }
+            })
+                .expect("zygote kernel")
+                .map_err(|e| format!("{m}: {e}"))?;
+            self.cx.e.m.kernel_replayed.push((native.clone(), at.clone(), from_cache));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+            if !self.settled[k] {
+                self.cx.e.m.kernel_preinstalled.insert(k as u32);
+            }
+            self.cx.artifacts.set_kernel(k, kernel_hash);
+        }
+        Ok(())
+    }
+
+    /// Once every dependency in `layout.deps..dep_end` is published while workspace targets remain,
+    /// asynchronously restage the exact `0..dep_end` dependency kernel image for cache publication
+    /// and flush any deferred workspace sections into the zygote kernel immediately after the snapshot point.
+    fn try_capture_dep_boundary(&mut self) {
+        if self.dep_kernel_boundary_done || self.dep_kernel_cache.is_none() || self.cx.e.m.kernel.is_none() {
+            return;
+        }
+        // Pure dependency builds (nothing left to build once deps finish) use the synchronous shutdown path.
+        if self.remaining_unpublished() == 0 {
+            return;
+        }
+        if self.any_restage_in_flight() {
+            return;
+        }
+        if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
+            return;
+        }
+        let dep_end = self.dep_kernel_cache.as_ref().unwrap().dep_end;
+        if !(self.layout.deps..dep_end).all(|k| self.lane.is_published(k)) {
+            return;
+        }
+        let mut dep_hashes = Vec::with_capacity(dep_end - self.layout.deps);
+        for k in self.layout.deps..dep_end {
+            let Some(hash) = self.published_artifact(k) else {
+                self.dep_kernel_boundary_done = true;
+                self.flush_deferred_workspace_kernel();
+                return;
+            };
+            dep_hashes.push(hash);
+        }
+        let (cache_source, cache_key) = {
+            let cfg = self.dep_kernel_cache.as_ref().unwrap();
+            let set_key = super::deps::DependencySet::key_of(cfg.base_hashes.iter().chain(dep_hashes.iter()));
+            let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+            (cfg.cache_source.clone(), format!("{}-image-{abi}", crate::artifact::hex(&set_key)))
+        };
+        if super::cache::snapshot_complete(&super::cache::cache_root(&cache_source).join(&cache_key), &cache_key) {
+            self.dep_kernel_boundary_done = true;
+            self.flush_deferred_workspace_kernel();
+            return;
+        }
+        if let Err(e) = self.install_missing_dep_sections(dep_end, &dep_hashes, true) {
+            eprintln!("dependency kernel image boundary skipped: {e}");
+            self.dep_kernel_boundary_done = true;
+            self.flush_deferred_workspace_kernel();
+            return;
+        }
+        let valid = self.cx.e.m.kernel.as_ref()
+            .is_some_and(|k| validate_dep_sections(k.installed_sections(), dep_end, &self.cx.artifacts));
+        if !valid {
+            eprintln!("dependency kernel image boundary skipped: installed sections do not match 0..{dep_end}");
+            self.dep_kernel_boundary_done = true;
+            self.flush_deferred_workspace_kernel();
+            return;
+        }
+        let replayed = self.cx.e.m.kernel.as_ref().unwrap().replayed_since_image();
+        let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
+            self.dep_kernel_boundary_done = true;
+            self.flush_deferred_workspace_kernel();
+            return;
+        };
+        self.restages += 1;
+        let number = self.restages;
+        let image = self.root.join(format!("kernel-{number}.image"));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
+        match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
+            Ok(snapshot_sections) => {
+                self.pending_kernel_restage = Some(PendingKernelRestage {
+                    number,
+                    worker_pid,
+                    image,
+                    replayed_bytes: replayed,
+                    snapshot_sections,
+                    snapshot_replayed_len,
+                    start,
+                    dep_cache: Some((cache_source, cache_key)),
+                });
+            }
+            Err(e) => eprintln!("dependency kernel image boundary restage skipped: {e}"),
+        }
+        self.dep_kernel_boundary_done = true;
+        self.flush_deferred_workspace_kernel();
+    }
+
+    /// Wait for an in-flight dependency-boundary `StartWriteImage` at build shutdown and publish it directly
+    /// without spawning a replacement kernel worker.
+    fn finish_pending_dep_kernel_restage(&mut self) -> bool {
+        if !self.pending_kernel_restage.as_ref().is_some_and(|p| p.dep_cache.is_some()) {
+            return false;
+        }
+        while let Some(pending) = &self.pending_kernel_restage {
+            let err_path = pending.image.with_extension("err");
+            let alive = self.cx.e.m.kernel.as_mut()
+                .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
+            if pending.image.exists() || err_path.exists() || !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let pending = self.pending_kernel_restage.take().unwrap();
+        let err_path = pending.image.with_extension("err");
+        if pending.image.exists() {
+            if let Some((ref cache_source, ref cache_key)) = pending.dep_cache {
+                if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
+                    if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                        eprintln!("dependency kernel image skipped: {e}");
+                    }
+                }
+            }
+            let _ = fs::remove_file(&pending.image);
+        } else if err_path.exists() {
+            let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
+            eprintln!("dependency kernel image skipped: {msg}");
+            let _ = fs::remove_file(&err_path);
+        }
+        let _ = fs::remove_file(pending.image.with_extension("tmp"));
+        true
+    }
+
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
-    /// finish installing any remaining leaf modules into the zygote's already-checked kernel and publish
-    /// its `kernel.image` + `sections.bin` under the resulting dependency set's cache key so the subsequent
-    /// project phase maps it directly instead of replaying every dependency section from scratch.
+    /// finish any in-flight boundary capture or synchronously publish its `kernel.image` + `sections.bin`
+    /// under the resulting dependency set's cache key so subsequent builds map it directly.
     pub(super) fn save_dependency_kernel_image(&mut self, set: &super::deps::DependencySet, cache_source: &Path, dep_end: usize) {
+        if self.finish_pending_dep_kernel_restage() || self.dep_kernel_boundary_done {
+            return;
+        }
         if dep_end <= self.layout.deps || self.cx.e.m.kernel.is_none() { return; }
-        if !(self.layout.deps..dep_end).all(|k| self.lane.selected[k])
-            || !(dep_end..self.layout.names.len()).all(|k| !self.lane.selected[k])
-        {
+        if !(self.layout.deps..dep_end).all(|k| self.lane.selected[k]) {
             return;
         }
         let mut dep_hashes = Vec::with_capacity(dep_end - self.layout.deps);
@@ -1110,70 +1383,21 @@ impl<'a> Zygote<'a> {
         );
         let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
         let key = format!("{}-image-{abi}", crate::artifact::hex(&set_key));
+        if super::cache::snapshot_complete(&super::cache::cache_root(cache_source).join(&key), &key) {
+            return;
+        }
+        if let Err(e) = self.install_missing_dep_sections(dep_end, &dep_hashes, false) {
+            eprintln!("dependency kernel image skipped: {e}");
+            return;
+        }
+        if !validate_dep_sections(self.cx.e.m.kernel.as_ref().unwrap().installed_sections(), dep_end, &self.cx.artifacts) {
+            eprintln!("dependency kernel image skipped: installed sections do not match 0..{dep_end}");
+            return;
+        }
         let mut lease = super::cache::Lease::acquire(cache_source, &key);
-        let store = self.stripe.artifacts();
         let mut failed: Option<String> = None;
         let res = lease.prepare_snapshot(|staging| {
-            let installed: rustc_hash::FxHashSet<u32> = self.cx.e.m.kernel.as_ref()
-                .expect("zygote kernel").installed_sections().iter().map(|&(k, _)| k).collect();
-            #[derive(serde::Deserialize)]
-            struct PartialAxiomsOnly {
-                #[serde(default)]
-                partial_axioms: Vec<serde_json::Value>,
-            }
-            for k in self.layout.deps..dep_end {
-                if installed.contains(&(k as u32)) { continue; }
-                let m = &self.layout.names[k];
-                let hash = &dep_hashes[k - self.layout.deps];
-                let artifact = match Artifact::open(&store, hash) {
-                    Ok(a) => a,
-                    Err(e) => { failed = Some(format!("{m}: {e}")); return; }
-                };
-                if self.cx.artifacts.kernel_hash(k).is_none() {
-                    let mod_sec = match artifact.section(Section::Module) {
-                        Ok(b) => b,
-                        Err(e) => { failed = Some(format!("{m}: {e}")); return; }
-                    };
-                    let pa: PartialAxiomsOnly = match crate::json::from_slice_deep(mod_sec) {
-                        Ok(pa) => pa,
-                        Err(e) => { failed = Some(format!("{m}: {e}")); return; }
-                    };
-                    self.cx.artifacts.record_partial_axioms_json(k, &mut self.cx.e.m.st.names, &pa.partial_axioms);
-                }
-                let (offset, len, kernel_hash) = match artifact.place(Section::Kernel) {
-                    Ok(p) => p,
-                    Err(e) => { failed = Some(format!("{m}: {e}")); return; }
-                };
-                let from_cache = self.cached_from_user[k] && self.cache.is_some();
-                let sec_path = if from_cache {
-                    crate::artifact::path(self.cache.as_ref().unwrap().cache.store(), hash)
-                } else {
-                    artifact.path.clone()
-                };
-                let at = crate::kernel::worker::SectionAt {
-                    path: sec_path, offset: offset as u64, len: len as u64, hash: kernel_hash,
-                };
-                let modules = self.cx.e.m.modules.as_ref().expect("the build's modules");
-                let native = self.cx.artifacts.native(k, modules);
-                if let Err(e) = self.cx.e.m.with_live_kernel(|kernel| {
-                    if from_cache {
-                        kernel.import_cached_section(native.clone(), at.clone())
-                    } else {
-                        kernel.import_section(native.clone(), at.clone())
-                    }
-                })
-                    .expect("zygote kernel")
-                {
-                    failed = Some(format!("{m}: {e}"));
-                    return;
-                }
-                self.cx.artifacts.set_kernel(k, kernel_hash);
-            }
             let kernel = self.cx.e.m.kernel.as_mut().expect("zygote kernel");
-            if kernel.installed_sections().len() != dep_end {
-                failed = Some(format!("expected {dep_end} installed kernel sections, found {}", kernel.installed_sections().len()));
-                return;
-            }
             let section_bytes = super::driver::encode_kernel_sections_pairs(kernel.installed_sections());
             if let Err(e) = kernel.write_image(&staging.join("kernel.image")) {
                 failed = Some(e);
@@ -1292,26 +1516,31 @@ impl<'a> Zygote<'a> {
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
         let (session, frozen_count) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name))?
             .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
-        if frozen_count < self.cx.e.m.kernel_replayed.len()
+        let tail = &self.cx.e.m.kernel_replayed[frozen_count.min(self.cx.e.m.kernel_replayed.len())..];
+        let deferred = &self.cx.e.m.kernel_deferred;
+        if (!tail.is_empty() || !deferred.is_empty())
             && let Some(module_k) = self.lane_module[lane]
         {
-            // Because `kernel_replayed[..frozen_count]` is downward-closed under imports, every transitive import of
-            // `module_k` in `kernel_replayed[frozen_count..]` is reachable from `module_k` within that tail alone.
-            let tail = &self.cx.e.m.kernel_replayed[frozen_count..];
-            let tail_set: rustc_hash::FxHashSet<usize> = tail.iter().map(|(n, _, _)| n.index as usize).collect();
+            // `kernel_replayed[..frozen_count]` is downward-closed under imports (all `< dep_end` while `deferred`
+            // is non-empty), so every transitive import of `module_k` outside the forked kernel lies in `tail ∪ deferred`
+            // and is reachable from `module_k` within `tail ∪ deferred` alone. Iterating `tail` before `deferred`
+            // preserves topological import order.
+            let extra_set: rustc_hash::FxHashSet<usize> = tail.iter().chain(deferred.iter())
+                .map(|(n, _, _)| n.index as usize)
+                .collect();
             let mut needed = rustc_hash::FxHashSet::default();
-            let mut stack: Vec<usize> = self.lane.imports[module_k].iter().copied().filter(|j| tail_set.contains(j)).collect();
+            let mut stack: Vec<usize> = self.lane.imports[module_k].iter().copied().filter(|j| extra_set.contains(j)).collect();
             while let Some(j) = stack.pop() {
                 if needed.insert(j as u32) {
                     for &dep in &self.lane.imports[j] {
-                        if tail_set.contains(&dep) && !needed.contains(&(dep as u32)) {
+                        if extra_set.contains(&dep) && !needed.contains(&(dep as u32)) {
                             stack.push(dep);
                         }
                     }
                 }
             }
             if !needed.is_empty() {
-                for (native, at, from_cache) in tail {
+                for (native, at, from_cache) in tail.iter().chain(deferred.iter()) {
                     if needed.contains(&native.index) {
                         self.cx.e.m.kernel_lane_extra.push((native.clone(), at.clone(), *from_cache));
                     }
@@ -1496,6 +1725,9 @@ pub(super) struct Lane {
     local: Vec<bool>,
     queue: std::collections::VecDeque<usize>,
     deps: usize,
+    /// When all dependencies in `deps..dep_end` are selected, prefer ready `< dep_end` modules so the
+    /// dependency boundary completes early while still dispatching ready workspace modules whenever no dep is ready.
+    prefer_dep_end: usize,
     imports: Vec<Vec<usize>>,
     /// Modules known published or claimed: both only ever become true.
     published: Vec<bool>,
@@ -1571,9 +1803,14 @@ impl Lane {
             priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
         }
         let unpublished_imports = imports.iter().map(|is| is.len() as u32).collect();
+        let prefer_dep_end = if layout.dep_end > layout.deps && (layout.deps..layout.dep_end).all(|k| selected[k]) {
+            layout.dep_end
+        } else {
+            0
+        };
         let mut lane = Lane { selected: selected.to_vec(), priority, importers, unpublished_imports, newly_published: Vec::new(),
             newly_ready: Vec::new(), changes: 0, owned: vec![false; n], local: held.to_vec(),
-            queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
+            queue: Default::default(), deps: layout.deps, prefer_dep_end, imports, published: vec![false; n], claimed: vec![false; n],
             watch: Some(Watch::new(&stripe.dir)), gone: vec![false; stripe.count], released: false, held: false, starved: None };
         lane.scan(stripe);
         lane.newly_ready = (layout.deps..n).filter(|&k| lane.unpublished_imports[k] == 0).collect();
@@ -1646,7 +1883,9 @@ impl Lane {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
-            if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
+            if best.is_none_or(|b| (k < self.prefer_dep_end, self.priority[k]) > (b < self.prefer_dep_end, self.priority[b])) {
+                best = Some(k);
+            }
         }
         (best, unfinished)
     }
@@ -1742,9 +1981,117 @@ impl Lane {
     fn is_claimed(&self, k: usize) -> bool { self.claimed[k] }
 }
 
+fn validate_dep_sections(
+    sections: &[(u32, crate::artifact::Hash)],
+    dep_end: usize,
+    artifacts: &super::artifacts::Artifacts,
+) -> bool {
+    if sections.len() != dep_end {
+        return false;
+    }
+    let mut seen = vec![false; dep_end];
+    for &(idx, hash) in sections {
+        let i = idx as usize;
+        if i >= dep_end || std::mem::replace(&mut seen[i], true) {
+            return false;
+        }
+        if artifacts.kernel_hash(i) != Some(hash) {
+            return false;
+        }
+    }
+    true
+}
+
+fn publish_kernel_image_file(
+    cache_source: &Path,
+    cache_key: &str,
+    image: &Path,
+    sections: &[(u32, crate::artifact::Hash)],
+) -> Result<(), String> {
+    let mut lease = super::cache::Lease::acquire(cache_source, cache_key);
+    let mut failed: Option<String> = None;
+    let res = lease.prepare_snapshot(|staging| {
+        let dst = staging.join("kernel.image");
+        if fs::hard_link(image, &dst).is_err() {
+            if let Err(e) = fs::copy(image, &dst) {
+                failed = Some(format!("copy {}: {e}", image.display()));
+                return;
+            }
+        }
+        let section_bytes = super::driver::encode_kernel_sections_pairs(sections);
+        if let Err(e) = fs::write(staging.join(super::driver::KERNEL_SECTIONS_FILE), &section_bytes) {
+            failed = Some(e.to_string());
+        }
+    });
+    if let Some(err) = failed {
+        let _ = fs::remove_dir_all(&lease.path);
+        return Err(err);
+    }
+    res.map_err(|e| e.to_string())?;
+    lease.published();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lane_best_prefers_deps_when_all_selected_and_falls_back_to_workspace() {
+        let dir = std::env::temp_dir().join(format!("leap-lane-prefer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 2);
+        let layout = Layout {
+            deps: 1,
+            dep_end: 3,
+            names: ["Base", "DepA", "DepB", "WsA", "WsB"].map(String::from).to_vec(),
+            imports: vec![vec![], vec![(0, String::new())], vec![(1, String::new())], vec![(0, String::new())], vec![(3, String::new())]],
+            stock: vec![0; 5],
+            files: vec![PathBuf::new(); 5],
+            module: vec![false; 5],
+            unbuildable: Default::default(),
+            sourceless: vec![false; 5],
+            oleans: vec![None; 5],
+        };
+        let selected = vec![true; 5];
+        let held = vec![true, false, false, false, false];
+        let mut lane = Lane::new(&stripe, &layout, &selected, &held);
+        lane.priority[3] = 10_000;
+        lane.priority[1] = 10;
+        assert_eq!(lane.best(&stripe, |j| j == 0).0, Some(1));
+        lane.claimed[1] = true;
+        assert_eq!(lane.best(&stripe, |j| j == 0).0, Some(3));
+        let partial = vec![true, true, false, true, false];
+        let mut partial_lane = Lane::new(&stripe, &layout, &partial, &held);
+        partial_lane.priority[3] = 10_000;
+        partial_lane.priority[1] = 10;
+        assert_eq!(partial_lane.best(&stripe, |j| j == 0).0, Some(3));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_kernel_image_file_publishes_complete_snapshot_via_hard_link() {
+        let dir = std::env::temp_dir().join(format!("leap-pub-kimg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let export_src = dir.join("export");
+        fs::create_dir_all(&export_src).unwrap();
+        let src_img = dir.join("kernel-1.image");
+        fs::write(&src_img, b"fake-kernel-image-bytes").unwrap();
+        let sections = vec![(0u32, [0x11u8; 32]), (1u32, [0x22u8; 32])];
+        let key = "0123456789abcdef-image-testabi";
+        let root = super::super::cache::cache_root(&export_src);
+        let _ = fs::remove_dir_all(&root);
+        publish_kernel_image_file(&export_src, key, &src_img, &sections).unwrap();
+        fs::remove_file(&src_img).unwrap();
+        let snap_dir = root.join(key);
+        assert!(super::super::cache::snapshot_complete(&snap_dir, key));
+        assert_eq!(fs::read(snap_dir.join("kernel.image")).unwrap(), b"fake-kernel-image-bytes");
+        assert_eq!(fs::read(snap_dir.join(super::super::driver::KERNEL_SECTIONS_FILE)).unwrap(), super::super::driver::encode_kernel_sections_pairs(&sections));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
 
     /// Two publishers of one module at once: both return, and one checkpoint stays, with no staging left.
     #[test]
