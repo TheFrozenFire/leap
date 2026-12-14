@@ -80,13 +80,10 @@ theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32
     DeclsKept ev ev' := by
   unfold env.Environment.intern_name_in at h
   simp only [lift, bind_ok] at h
-  unfold env.Environment.record_new_name at h
-  simp only [lift, bind_ok] at h
   unwind h
   all_goals (cases Result.ok_injective h; first
-    | exact ⟨rfl, .inr rfl⟩
     | exact ⟨rfl, .inl rfl⟩
-    | (obtain ⟨hd, hc⟩ := name_map_mut_kept (by assumption) (by assumption); exact ⟨hd, .inr hc⟩))
+    | (obtain ⟨decls, cache⟩ := record_name_decls_kept (by assumption); exact ⟨decls, cache⟩))
 
 private theorem str_name_in_loop_decls_kept (part : Str)
     (as_mut_back : Option env.CompactNameIntern → Option env.CompactNameIntern) :
