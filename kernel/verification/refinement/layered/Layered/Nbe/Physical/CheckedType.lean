@@ -174,7 +174,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
         cases hevT Δ' hcur hΔ' with
         | headLoc => exact .headLoc
 
-/-- Batch D step theorem for `checked_type.closure.closure` on `Proof.Core`. -/
+/-- Batch D step theorem for `checked_type.closure.closure'` on `Proof.Core`. -/
 theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnderInferFullClosureSpec W

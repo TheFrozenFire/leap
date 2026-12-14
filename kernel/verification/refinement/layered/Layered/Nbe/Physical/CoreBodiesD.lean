@@ -6,7 +6,7 @@ import Layered.CoreBlock
 Invokes `core_component_body` once for each of the 25 Batch D components:
 - `spine_type` (2): `spine_type_loop`, `spine_type`
 - `checked_type` (6): `checked_head_type`, `checked_type`, `checked_type.closure`,
-  `checked_type.closure.closure`, `checked_type.closure.closure_1`,
+  `checked_type.closure.closure'`, `checked_type.closure.closure_1`,
   `checked_type.closure.closure_2`
 - `projection_type` (3): `projection_type_loop0`, `projection_type_loop0_loop0`,
   `projection_type`

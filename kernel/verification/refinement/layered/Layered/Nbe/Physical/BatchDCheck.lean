@@ -10,7 +10,7 @@ import Layered.Nbe.Physical.Infer
 Verifies all 22 Batch D `Proof.Core` step theorems (reaching 143/178 components, with only the
 35 conversion components of Batch E remaining):
 - `SpineType` (2): `spine_type_loop`, `spine_type`
-- `CheckedType` (6): `checked_head_type`, `checked_type.closure.closure`,
+- `CheckedType` (6): `checked_head_type`, `checked_type.closure.closure'`,
   `checked_type.closure.closure_1`, `checked_type.closure.closure_2`, `checked_type.closure`,
   `checked_type`
 - `ProjectionType` (3): `projection_type_loop0_loop0`, `projection_type_loop0`, `projection_type`

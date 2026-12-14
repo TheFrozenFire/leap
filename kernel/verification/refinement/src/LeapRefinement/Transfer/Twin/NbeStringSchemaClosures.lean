@@ -17,7 +17,7 @@ open Leap.Host.Accessors
 
 namespace Leap.Host.Transfer
 
-/-- Pure delegation: `closure_2.closure.closure` is defeq to `Syntax` (= `term.Terms`) and its body is
+/-- Pure delegation: `closure_2.closure.closure'` is defeq to `Syntax` (= `term.Terms`) and its body is
 `Syntax.zero`, so this is `Syntax.zero_src` applied to the run. -/
 theorem nbe.string_schema.matches_schema.zero_level_src
     {c : nbe.string_schema.matches_schema.closure_2.closure.closure'} {tupled_args : U32}
@@ -30,7 +30,7 @@ theorem nbe.string_schema.matches_schema.zero_level_src
   rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at h
   exact nbe.string_schema.Syntax.zero_src hw hq h
 
-/-- `closure_5.closure.closure`: the captured pair is destructed (after a transparent unfold at `h`) so the
+/-- `closure_5.closure.closure'`: the captured pair is destructed (after a transparent unfold at `h`) so the
 source's pair-`let` sees a constructor; then the normal transfer chain. -/
 theorem nbe.string_schema.matches_schema.successor_level_src
     {c : nbe.string_schema.matches_schema.closure_5.closure.closure'} {tupled_args : U32}
@@ -248,7 +248,7 @@ theorem nbe.string_schema.Syntax.sort.matches_schema_closure_5_closure_src
 
 
 /-- Pure delegation: `closure_2.closure` is defeq to `Syntax` and its body is `Syntax.succ` at the
-`closure_2.closure.closure` instance, so this is that instance's transfer applied to the run. -/
+`closure_2.closure.closure'` instance, so this is that instance's transfer applied to the run. -/
 theorem nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {c : nbe.string_schema.matches_schema.closure_2.closure} {tupled_args : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
@@ -261,7 +261,7 @@ theorem nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunction
   exact nbe.string_schema.Syntax.succ.matches_schema_closure_2_closure_closure_src hw hw hq h
 
 /-- Pure delegation: `closure_5.closure` is defeq to `Syntax × Syntax × U32` and its body is
-`Syntax.succ` at the `closure_5.closure.closure` instance, on the second and third components. -/
+`Syntax.succ` at the `closure_5.closure.closure'` instance, on the second and third components. -/
 theorem nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
     {c : nbe.string_schema.matches_schema.closure_5.closure} {tupled_args : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
