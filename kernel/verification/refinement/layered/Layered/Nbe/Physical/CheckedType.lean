@@ -887,7 +887,7 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev checkedHeadTypeMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_head_type.member
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- `checked_head_type_step` over the twin's pure member. -/
 theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1019,7 +1019,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
 private noncomputable abbrev checkedTypeCC0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- `checked_type_cc0_step` over the twin's pure member. -/
 theorem checked_type_cc0_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1071,7 +1071,7 @@ theorem checked_type_cc0_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev checkedTypeCC1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.member
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- `checked_type_cc1_step` over the twin's pure member. -/
 theorem checked_type_cc1_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -1142,7 +1142,6 @@ theorem checked_type_cc1_stepP {W : World} {cl : PureClosures} {own : Option Inp
 private noncomputable abbrev checkedTypeCC2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member
 
-set_option maxRecDepth 100000 in
 /-- `checked_type_cc2_step` over the twin's pure member. -/
 theorem checked_type_cc2_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
@@ -2033,7 +2032,6 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
   | unused hsv =>
     exact checked_type_closure_stepP_unused q hinv hcall0 hsv
 
-set_option maxRecDepth 100000 in
 /-- `checked_type_step` over the twin's pure member. -/
 theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
