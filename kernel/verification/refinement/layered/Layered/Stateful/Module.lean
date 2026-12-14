@@ -21269,8 +21269,8 @@ private theorem fresh_registration_fingerprints {s out : parse.Input} {key : U32
     (owners : ∀ h, h ≠ key → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h) :
     FingerprintsAgree s out :=
   fresh_block_fingerprints (keys := [key]) terms keys base identities
-    (fun h mem => (List.mem_singleton.mp mem).symm ▸ absent)
-    (fun h mem => (List.mem_singleton.mp mem).symm ▸ ownerAbsent)
+    (List.forall_mem_singleton.mpr absent)
+    (List.forall_mem_singleton.mpr ownerAbsent)
     (fun h old => decls h (fun same => old (List.mem_singleton.mpr same)))
     (fun h old => owners h (fun same => old (List.mem_singleton.mpr same)))
 
