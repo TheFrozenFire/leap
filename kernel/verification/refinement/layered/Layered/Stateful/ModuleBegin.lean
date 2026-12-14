@@ -2313,7 +2313,6 @@ private theorem views_rollback_idle_closures_local
     {views out : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {saved : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
     (idle : mark.current = none)
-    (_hlocNone : views.«local».flat = none)
     (hext : BaseExtends saved.closures views.closures)
     (hlen : mark.closures = saved.closures.len)
     (hcall : parse.views.ModuleViews.rollback views t ev mark = .ok out) :
@@ -2375,7 +2374,6 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
     (hCloExt : BaseExtends m.inpC.views.closures s.views.closures)
     (hCloOK : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record m.inpC.views.closures)
     (hidle : m.cp.views.current = none)
-    (hlocFlat0 : s.views.«local».flat = none)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
     (hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp) used rest (r, s')) :
     parse.transaction.Input.rollback s m.cp = .ok (r, s') := by
@@ -2443,7 +2441,7 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
     have hscratchViews : scratch.views = s.views := by rw [scratchShape, clearedShape]
     have hcloLen : m.cp.views.closures = m.inpC.views.closures.len := hmk0.viewsMark.1
     obtain ⟨hcloEq, hlocFlat⟩ :=
-      views_rollback_idle_closures_local hidle (hscratchViews ▸ hlocFlat0) (hscratchViews.symm ▸ hCloExt) hcloLen viewsSource
+      views_rollback_idle_closures_local hidle (hscratchViews.symm ▸ hCloExt) hcloLen viewsSource
     have hcloOK' : FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record views.closures := by
       rw [hcloEq]; exact hCloOK
     have hjEnv0 : EnvJournaled { scratch.env with checking_cache := none }
@@ -2506,7 +2504,6 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     (hkm : k.marks = mIn :: mOut :: ms)
     (hIdleIn : smIn.cp.views.current = none)
     (hIdleOut : smOut.cp.views.current = none)
-    (hlocFlat0 : s.views.«local».flat = none)
     (hrb1 : parse.transaction.Input.rollback s smIn.cp = .ok (.Ok (), s1))
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest))
     (hrun2 : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback s1 smOut.cp) used rest (r2, s2)) :
@@ -2562,7 +2559,7 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     exact (hpw.2.2 smIn.inpC.views (List.mem_map.mpr ⟨smIn, List.mem_reverse.mpr List.mem_cons_self, rfl⟩)
       s.views (by simp)).closures
   obtain ⟨hCloEq1, hlocFlat1⟩ :=
-    views_rollback_idle_closures_local hIdleIn hlocFlat0 hCloExtIn hmkIn.viewsMark.1 hmv
+    views_rollback_idle_closures_local hIdleIn hCloExtIn hmkIn.viewsMark.1 hmv
   have hCloExtOut : BaseExtends smOut.inpC.views.closures s1.views.closures := by
     rw [hCloEq1]
     have hpw := hm.viewChain
@@ -2577,7 +2574,7 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     terms1 hTermNames1 (fun fm hfm => (hp.levelMapFlat.flatOK fm (hLevelMap1 ▸ hfm)).1)
     hNamesWF1 hKeysWF1 (fun fm hfm => (hp.declsFlat.flatOK fm (hDeclsFlat1 ▸ hfm)).1)
     (fun fm hfm => (hp.nameMapFlat.flatOK fm (hNameMapFlat1 ▸ hfm)).1)
-    hjOut hmkOut hCloExtOut hCloOKOut hIdleOut hlocFlat1 hq hrun2
+    hjOut hmkOut hCloExtOut hCloOKOut hIdleOut hq hrun2
 
 
 private theorem repMFailed_rekind_marks {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}

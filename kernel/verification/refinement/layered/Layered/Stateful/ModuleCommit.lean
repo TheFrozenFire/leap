@@ -4368,7 +4368,7 @@ private theorem commit_module_inner_for_encode_sim_strong
       have hmMid' : RepMarksM sMid kMid ⟨g.rows, smIn :: smOut :: srest⟩ ctr := by cases g; cases hgMarks; exact hmMid
       rw [← hsmOutCp] at hrb2Run ⊢
       exact rollback_body_packed_src_after_one hpMid hmMid' (hMidMarks.trans hkMarks)
-        (hsmInCp ▸ hmInCpCurNone) (hsmOutCp ▸ hmOutCpCurNone) hlocFlatMid
+        (hsmInCp ▸ hmInCpCurNone) (hsmOutCp ▸ hmOutCpCurNone)
         (hsmInCp.symm ▸ hrbSrc) hqOut hrb2Run
     refine ⟨fun h => (by cases h), fun err _ => ⟨hfail2, hrbOutTwin, fun sf rr houter => ?_⟩⟩
     have ⟨hrr, hExtF, hExtB, gf, hgfMarks, hrepSf⟩ := rollback_module_artifact_exact (blake3 := fun _ => default)
@@ -6142,7 +6142,7 @@ theorem rollback_module_artifact_twin_src {o : Option InputId}
       obtain ⟨u2, hu2⟩ := body_prefix _ _ hrun
       have hrb2Src : parse.transaction.Input.rollback s1 mcp.publication = .ok (r, s') := by
         rw [← hsmOutCp] at hrun ⊢
-        exact rollback_body_packed_src_after_one hp hm1 hkMarks hIdleIn hIdleOut hlocFlat
+        exact rollback_body_packed_src_after_one hp hm1 hkMarks hIdleIn hIdleOut
           (hsmInCp.symm ▸ hrb1Src) (hu2 ▸ hq1)
           (by unfold BodyRun; rw [← hu2]; exact hrun)
       exact hrb2Src
@@ -7900,7 +7900,7 @@ theorem commit_encodes
               exact (hm1.mark 1 smOut rfl).viewsMark.2.2.2.1.trans hcur
             have hrb2Src : parse.transaction.Input.rollback sMid1 mcp.publication = .ok (rRb2, sFinal) :=
               hsmOutCp ▸ rollback_body_packed_src_after_one hrep.packed hm1 hkMarks hIdleIn hIdleOut
-                hrep.localFlatNone (hsmInCp.symm ▸ hrb1Src) (used := uAfterIn) (rest := [])
+                (hsmInCp.symm ▸ hrb1Src) (used := uAfterIn) (rest := [])
                 (by rw [List.append_nil]; exact SimpleReplies.allLegal hqAfterIn)
                 (by
                   rw [hsmOutCp]
