@@ -494,7 +494,7 @@ theorem level_eq_zero_of_terms_level_eq {t : term.Terms} {res : U32} {ul : Lvl}
   unfold universe.Terms.level_eq term.Universes.level_eq at hEq
   have h0Ev : LvlEval (arenaCell t.u.levels) 0#u32 Lvl.zero := .zero hlw.zeroAt0
   have hu0 : ul = Lvl.zero :=
-    verified_universe_equivalent_sound_lvlEval hlw.mem hEv h0Ev hEq
+    verified_universe_equivalent_sound_lvlEval hEv h0Ev hEq
   subst hu0
   intro ν
   obtain ⟨φ, hφ⟩ := exists_u32_valuation hnd ν
