@@ -289,13 +289,13 @@ private theorem stringDisplayParent {ev : env.Environment} {pre : U32}
 
 private theorem numDisplayParent {ev : env.Environment} {pre : U32}
     {digit : num_bigint.biguint.BigUint} {d : alloc.sync.Arc Str}
-    (hwf : ArenaWF ev.names) (hne : pre ≠ 0#u32)
+    (hne : pre ≠ 0#u32)
     (h : keyDisplay ev (.Num pre digit) = .ok (some d)) :
     ∃ p, arenaCell ev.names pre.val = some p ∧ bv p <+: bv d := by
   unfold keyDisplay at h
   obtain ⟨⟨display, _⟩, hformat, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨_, _, read⟩ := num_display_bytes hwf hformat
+  obtain ⟨_, _, read⟩ := num_display_bytes hformat
   obtain ⟨p, cell, bytes⟩ := read hne
   exact ⟨p, cell, bytes.symm ▸ List.prefix_append ..⟩
 
@@ -399,7 +399,7 @@ private theorem numNameOrdinary {ev ev' : env.Environment} {pre n : U32} {dig : 
   exact ⟨buf, buf', by simpa only [← hc] using step⟩
 
 private theorem nestedChildDisplay {ev : env.Environment} {pre : U32} {key : env.NameKey} {d : alloc.sync.Arc Str}
-    (ht : ArenaWF ev.names) (parent : NestedName ev pre)
+    (parent : NestedName ev pre)
     (shape : (∃ part, key = .Str pre part) ∨ ∃ digit, key = .Num pre digit)
     (h : keyDisplay ev key = Result.ok (some d)) : NestedText d := by
   obtain ⟨hne, text, cell, named⟩ := parent
@@ -407,7 +407,7 @@ private theorem nestedChildDisplay {ev : env.Environment} {pre : U32} {key : env
     rcases shape with ⟨part, rfl⟩ | ⟨digit, rfl⟩
     · obtain ⟨p, read, tail, same⟩ := stringDisplayParent hne h
       exact ⟨p, read, same.symm ▸ (List.prefix_append ..)⟩
-    · exact numDisplayParent ht hne h
+    · exact numDisplayParent hne h
   obtain ⟨p, read, pfx⟩ := inherited
   rw [cell] at read
   cases Option.some.inj read
@@ -420,7 +420,7 @@ private theorem nestedChildIntern {ev ev' : env.Environment} {n pre : U32} {key 
     (h : env.Environment.intern_name_in ev key buf true = .ok (n, ev', buf')) :
     NestedNameFrame ev ev' ∧ NestedName ev' n := by
   obtain ⟨frame, keyAt⟩ := nestedInternFrame ht (by rcases shape with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> intro eq <;> cases eq) hc
-    (fun d hd => (nestedChildDisplay ht.1 parent shape hd).not_spelling) h
+    (fun d hd => (nestedChildDisplay parent shape hd).not_spelling) h
   have pos : 0 < n.val := by
     by_contra hn
     have hz : n.val = 0 := by omega
@@ -428,7 +428,7 @@ private theorem nestedChildIntern {ev ev' : env.Environment} {n pre : U32} {key 
     rcases shape with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases keyAt
   obtain ⟨d, display, cell⟩ := frame.tables.2.2.2.2.2.2.2.2 n.val key pos keyAt
   exact ⟨frame, (fun he => by subst n; simp at pos), d, cell,
-    nestedChildDisplay frame.tables.1 (parent.mono frame.names) shape display⟩
+    nestedChildDisplay (parent.mono frame.names) shape display⟩
 
 private theorem replacePrefixNested (ev : env.Environment) (old new : U32) :
     ∀ (n : U32) (out : Option U32 × env.Environment),
@@ -623,7 +623,7 @@ private theorem nestedNameNumericParent {ev : env.Environment} {n pre : U32}
   unfold keyDisplay at display
   obtain ⟨⟨value, _⟩, hformat, display⟩ := bind_eq_ok display
   cases Result.ok_injective display
-  obtain ⟨_, hroot, hstep⟩ := num_display_bytes tables.1 hformat
+  obtain ⟨_, hroot, hstep⟩ := num_display_bytes hformat
   by_cases hne : pre = 0#u32
   · have head := nestedText_head htext
     rw [hroot hne] at head
@@ -826,12 +826,12 @@ private theorem appendAfterNested {ev ev' : env.Environment} {n out : U32} {suff
       obtain ⟨⟨n', ev'⟩, step, hAppend⟩ := bind_eq_ok hAppend
       cases Result.ok_injective hAppend
       exact nestedStrName tables compact
-        (fun _ _ wf extend hd => nestedChildDisplay wf (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
+        (fun _ _ wf extend hd => nestedChildDisplay (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
     | Num pre digit =>
       obtain ⟨⟨n', ev'⟩, step, hAppend⟩ := bind_eq_ok hAppend
       cases Result.ok_injective hAppend
       exact nestedStrName tables compact
-        (fun _ _ wf extend hd => nestedChildDisplay wf (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
+        (fun _ _ wf extend hd => nestedChildDisplay (baseNamed.mono extend) (.inl ⟨suffix, rfl⟩) hd) step
     | Str pre component =>
       simp only [lift, bind_ok, alloc.sync.Arc.deref,
         alloc.string.String.push_str, Aeneas.Std.bind_assoc] at hAppend
@@ -861,7 +861,7 @@ private theorem appendAfterNested {ev ev' : env.Environment} {n out : U32} {suff
           (fun _ _ _ _ hd => nestedRootDisplay hd (bytes.trans grown)) step
       · have pn := nestedNameStringParent tables baseNamed readBase root
         exact nestedStrName tables compact
-          (fun _ _ wf extend hd => nestedChildDisplay wf (pn.mono extend) (.inl ⟨part, rfl⟩) hd) step
+          (fun _ _ wf extend hd => nestedChildDisplay (pn.mono extend) (.inl ⟨part, rfl⟩) hd) step
   obtain ⟨frame, named'⟩ := update
   split at h
   · cases Result.ok_injective h
@@ -1054,7 +1054,7 @@ private theorem nestedRecNamesLoop (inds : Slice inductive.Ind) (nst : inductive
   partial_induct inductive.Nested.recursor_names_loop
   intro loop ih it inp names map out h tailNames tailMap success ht hc goodNames goodMap
   obtain ⟨⟨next, nextIt⟩, hNext, h⟩ := bind_eq_ok h
-  rcases enumerate_next_cases' hNext with ⟨finished, rfl⟩ | ⟨more, rfl, sliceEq, indexEq, _⟩
+  rcases enumerate_next_cases hNext with ⟨finished, rfl⟩ | ⟨more, rfl, sliceEq, indexEq, _⟩
   · cases Result.ok_injective h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj success)
     exact ⟨rfl, .refl ht hc, by omega, goodNames, goodMap⟩
@@ -1858,14 +1858,14 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
-      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hg hu
+      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store hg hu
       obtain ⟨ra', ha', hun⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok v =>
         obtain ⟨x, hx, hloc, -, hxN, -, hxcell, -, -, -, hgL, G1, hq1, -⟩ :=
-          checked_local_ok nativeAuthorizedFrame (ck := { ck with gadgets := some g }) hi ho hl
+          checked_local_ok (ck := { ck with gadgets := some g }) hi ho hl
         have post : QuotePost rows G Δ ck.en ckL.en G1 := hq1
         obtain ⟨p, hpush, h⟩ := bind_eq_ok h
         obtain ⟨⟨body, t⟩, hsubst, h⟩ := bind_eq_ok h

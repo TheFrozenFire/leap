@@ -244,7 +244,7 @@ private theorem ruleSubstPost {en : nbe.Engine} {t : term.Terms} {body result : 
     rwa [vec_deref_val]
   obtain ⟨_, hargs⟩ := sliceHandles.forall₂
   obtain ⟨scopeOnly, store, grow, hresult⟩ := terms_subst_many_ok outer.store denotes hargs run
-  exact ⟨scope_write_post nativeAuthorizedFrame inv outer scopeOnly store grow, _, hresult⟩
+  exact ⟨scope_write_post inv outer scopeOnly store grow, _, hresult⟩
 
 private def ComputationBinderStep {α : Type}
     (f : core.ops.function.FnMut α (check.Checker × Usize × U32 × U32)
@@ -508,7 +508,7 @@ private theorem ruleAppsPost {en : nbe.Engine} {t : term.Terms} {fn result : U32
       ∃ ras : List RawTerm, RawTermDenotes (termCell t.scope) result (ras.foldl .app raw) := by
   obtain ⟨ras, hargs⟩ := handles.forall₂
   obtain ⟨store, grow, _, hresult⟩ := apps_store_ok outer.store denotes hargs run
-  exact ⟨scope_write_post nativeAuthorizedFrame inv outer (apps_scope run) store grow, ras, hresult⟩
+  exact ⟨scope_write_post inv outer (apps_scope run) store grow, ras, hresult⟩
 
 /-- A check-mode inference in a safe frame gives safe heads for the inferred term. -/
 private theorem computationInferHeads {ck ck' : check.Checker} {e w : U32}
@@ -592,7 +592,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
       obtain ⟨xN, xL, store, levelWF, instOK, read⟩ :=
         instantiate_levels_ok outer.store outer.levels levelsOK outer.inst instantiate
       obtain ⟨raw, den, _⟩ := read tyRaw tyDen
-      obtain ⟨inv1, outer1, world⟩ := inv.term_step nativeAuthorizedFrame outer
+      obtain ⟨inv1, outer1, world⟩ := inv.term_step outer
         (lv := ck.en.locals) (lb := ck.en.local_binders) (xs := []) (by simp) store levelWF instOK xN xL
       have p1 := QuotePost.of_terms inv1 outer1 xN xL world
       obtain ⟨⟨status, ck1⟩, opened, run⟩ := bind_eq_ok run
@@ -623,7 +623,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
           · obtain ⟨_, _, run⟩ := bind_eq_ok run
             cases (Prod.mk.inj (Result.ok_injective run)).1
           obtain ⟨⟨cf, t1⟩, constant, run⟩ := bind_eq_ok run
-          obtain ⟨p4, denCf⟩ := constant_post nativeAuthorizedFrame post.inv post.outer constant
+          obtain ⟨p4, denCf⟩ := constant_post post.inv post.outer constant
           obtain ⟨args, argsRead, run⟩ := bind_eq_ok run
           have hargs : RuleHandles t1.scope args.val := by
             intro x hx
@@ -638,7 +638,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
           obtain ⟨p6, rawCv1, denCv1⟩ := ruleAppsPost p5.inv p5.outer denCv fieldsOK3 apps
           have throughCtor := ((post.trans p4).trans p5).trans p6
           obtain ⟨⟨rf, t4⟩, constant, run⟩ := bind_eq_ok run
-          obtain ⟨p7, denRf⟩ := constant_post nativeAuthorizedFrame throughCtor.inv throughCtor.outer constant
+          obtain ⟨p7, denRf⟩ := constant_post throughCtor.inv throughCtor.outer constant
           obtain ⟨⟨lhs, t5⟩, apps, run⟩ := bind_eq_ok run
           obtain ⟨p8, rawLhs, denLhs⟩ := ruleAppsPost p7.inv p7.outer denRf
             (prefixOK.mono (throughCtor.xN.trans p7.xN)) apps
@@ -652,7 +652,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
           obtain ⟨⟨lhs1, t6⟩, apps, run⟩ := bind_eq_ok run
           obtain ⟨p9, rawLhs1, denLhs1⟩ := ruleAppsPost p8.inv p8.outer denLhs hindices apps
           obtain ⟨⟨lhs2, t7⟩, appCall, run⟩ := bind_eq_ok run
-          obtain ⟨p10, _⟩ := app_post nativeAuthorizedFrame p9.inv p9.outer denLhs1
+          obtain ⟨p10, _⟩ := app_post p9.inv p9.outer denLhs1
             (denCv1.mono ((p7.xN.trans p8.xN).trans p9.xN).cells) appCall
           have lhsPost := (((throughCtor.trans p7).trans p8).trans p9).trans p10
           obtain ⟨⟨status, ck3⟩, infer, run⟩ := bind_eq_ok run
@@ -796,13 +796,13 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
     obtain ⟨⟨levelHandles, t⟩, paramLevels, run⟩ := bind_eq_ok run
     obtain ⟨scopeEq, _, levelWF, instOK, levelGrow⟩ :=
       (terms_param_levels_steps paramLevels).ok outer.store outer.levels outer.inst
-    obtain ⟨inv1, outer1, world⟩ := inv.levels_step nativeAuthorizedFrame outer scopeEq levelWF levelGrow instOK
+    obtain ⟨inv1, outer1, world⟩ := inv.levels_step outer scopeEq levelWF levelGrow instOK
     have p1 := QuotePost.of_terms inv1 outer1 (by rw [scopeEq]; exact TermArenasExtend.refl _) levelGrow world
     obtain ⟨⟨status, ck1⟩, infer, run⟩ := bind_eq_ok run
     cases status with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
     | Ok _ =>
-      obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ := infer_sort_post nativeAuthorizedFrame p1.inv p1.outer infer
+      obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ := infer_sort_post p1.inv p1.outer infer
       have tyHeads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty := fun safe =>
         (tyReplay.safeHeads p2.outer.env.table safe).shrink (p1.trans p2).xN.cells
       iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
@@ -827,7 +827,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
         | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
         | Ok pi =>
           obtain ⟨arrow, majorTy, _⟩ := pi
-          obtain ⟨G4, p4, _, cell, _, _⟩ := checker_pi_ok nativeAuthorizedFrame p3.inv p3.outer
+          obtain ⟨G4, p4, _, cell, _, _⟩ := checker_pi_ok p3.inv p3.outer
             (rawTermDenotes_lt p3.outer.store.terms.store hrest) piRun
           have post := ((p1.trans p2).trans p3).trans p4
           have hArrow := termCell_some_lt p4.outer.store.terms.store.packed cell

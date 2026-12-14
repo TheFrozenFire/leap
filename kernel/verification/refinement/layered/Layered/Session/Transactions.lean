@@ -93,7 +93,7 @@ theorem interner_freeze_loop_flat {K V : Type} {H : core.hash.Hash K} {E : core.
     cases Result.ok_injective h
     rfl
 
-theorem interner_freeze_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
+theorem interner_freeze_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {CK : core.marker.Copy K} {CV : core.clone.Clone V} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {b : Bool}
     (h : verified_interner.Interner.freeze H E S CK CV P m = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
@@ -106,7 +106,7 @@ theorem interner_freeze_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.H
   split at h
   · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
   obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => hArc x o gb hg) hex
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => arcGetMutLaw x o gb hg) hex
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨base1, hb1, h⟩ := bind_eq_ok h
@@ -116,7 +116,7 @@ theorem interner_freeze_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.H
   rw [hback]
   exact interner_freeze_loop_flat _ _ _ _ _ _ _ hb1
 
-theorem terms_freeze_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : term.Terms.freeze t = Result.ok t') :
+theorem terms_freeze_map_flat {t t' : term.Terms} (h : term.Terms.freeze t = Result.ok t') :
     t'.u.map.base.flat = t.u.map.base.flat := by
   unfold term.Terms.freeze at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -129,7 +129,7 @@ theorem terms_freeze_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : ter
   obtain ⟨⟨b1, i⟩, hi, hu⟩ := bind_eq_ok hu
   obtain ⟨_, -, hu⟩ := bind_eq_ok hu
   cases Result.ok_injective hu
-  exact interner_freeze_flat hArc hi
+  exact interner_freeze_flat hi
 
 end Layered.Session
 
@@ -351,7 +351,7 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   cases Result.ok_injective hu
   obtain ⟨hlL, hlF⟩ := arena_freeze_backing ha
   have hmL := interner_freeze_leases hi
-  have hmF := interner_freeze_flat Layered.Check.arcGetMutLaw hi
+  have hmF := interner_freeze_flat hi
   unfold scope_backend.Storage.freeze at hsc
   obtain ⟨l0, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
   cases l0
@@ -436,8 +436,8 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   have f2' : fb.base.flat.isNone = t.scope.free_bounds.base.flat.isNone := by rw [f2]
   refine ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2', e7, e8, rfl, rfl,
     hlL, hlF, hmL, by rw [hmF], ?_⟩
-  have hh := interner_freeze_flat Layered.Check.arcGetMutLaw h7
-  have hp := interner_freeze_flat Layered.Check.arcGetMutLaw h8
+  have hh := interner_freeze_flat h7
+  have hp := interner_freeze_flat h8
   exact HintBasesUnpacked.of_isNone (congrArg Option.isNone hh) (congrArg Option.isNone hp)
 
 
@@ -448,7 +448,7 @@ namespace Layered.Session
 open Layered.Stateful
 
 /-- Freezing the term arenas keeps the core. -/
-theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+theorem InputCore.freeze {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {t' : term.Terms} (hc : InputCore inp rows k) (h : term.Terms.freeze inp.t = Result.ok t') :
     InputCore { inp with t := t' } rows k := by
   obtain ⟨hok, hlw, hinst, hcellN, hcellL, -, -, -, -, -⟩ := terms_freeze_ok hc.store hc.levels hc.inst h
@@ -519,9 +519,9 @@ theorem env_begin_agrees {ev ev' : env.Environment} {n : Usize}
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨hn, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   rw [hb m1, hb1 m3, map_begin_frame hm1, map_begin_frame hm3, map_begin_frame hm4]
-  obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwN ha
-  obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwK ha1
-  obtain ⟨-, lenN, -⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw hwN ha
+  obtain ⟨wfN', valsN⟩ := arena_freeze_vals hwN ha
+  obtain ⟨wfK', valsK⟩ := arena_freeze_vals hwK ha1
+  obtain ⟨-, lenN, -⟩ := arena_freeze_wf hwN ha
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩, wfN', wfK', ?_, (arena_freeze_backing ha).2,
     (arena_freeze_backing ha1).2⟩
   cases hn
@@ -647,7 +647,7 @@ theorem envAgrees_cache (ev : env.Environment) : EnvAgrees { ev with checking_ca
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Opening a checkpoint after its flush keeps the core, with one more open frame on success. -/
-theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem InputCore.checkpointAfterFlush {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {k : Nat} {snaps : List env.Environment} {owner : Option U64}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
     (hc : InputCore inp rows k) (hj : EnvJournaled inp.env snaps)
@@ -664,7 +664,7 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
   | Ok o =>
     try simp only at h
     obtain ⟨t, ht, h⟩ := bind_eq_ok h
-    have hf := hc.freeze hArc ht
+    have hf := hc.freeze ht
     obtain ⟨⟨r1, e⟩, hbeg, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r1 with
@@ -686,7 +686,7 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
       obtain ⟨tc, -, h⟩ := bind_eq_ok h
       obtain ⟨deps, -, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨-, hag, -, hwN, hwK, hcc⟩ := env_begin_journaled hArc hj hc.keys.tables.1 hc.keys.tables.2.1 hbeg
+      obtain ⟨-, hag, -, hwN, hwK, hcc⟩ := env_begin_journaled hj hc.keys.tables.1 hc.keys.tables.2.1 hbeg
       obtain ⟨-, -, -, -, hfN, hfK⟩ :=
         Layered.Stateful.env_begin_agrees hbeg hc.keys.tables.1 hc.keys.tables.2.1
       have hcomp : e.compact_name_intern = inp.env.compact_name_intern := by
@@ -800,11 +800,11 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     exact ⟨Nat.pos_of_ne_zero fun h0 => hne (by rw [h0]; rfl), he, hv⟩
 
 /-- Committing the environment journal keeps the core. -/
-theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+theorem InputCore.envCommit {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {snaps : List env.Environment} {e0 ev' : env.Environment} (hc : InputCore inp rows k)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
     InputCore { inp with env := ev' } rows k := by
-  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hArc hj h
+  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hj h
   have hcomp : ev'.compact_name_intern = inp.env.compact_name_intern := by
     unfold env.Environment.commit_transaction at h
     iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h

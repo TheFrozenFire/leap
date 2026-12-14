@@ -440,7 +440,7 @@ private theorem equal_level_memos {t : term.Terms} {eq eq' : declaration.identic
 /-- `Equal.level` returning `true` extends `EqualInv` (monotonically on `eq.levels` while keeping
 `eq.exprs` unchanged) and certifies `a = b ∨ SetMem eq'.levels (a, b)`. -/
 theorem equal_level_sound {t : term.Terms} {eq eq' : declaration.identical.Equal} {a b : U32}
-    (hwf : ArenaWF t.u.levels) (hinv : EqualInv t eq)
+    (hinv : EqualInv t eq)
     (hcall : declaration.identical.Equal.level eq t a b = .ok (true, eq')) :
     EqualInv t eq' ∧ eq'.exprs = eq.exprs ∧
     (∀ x y, SetMem eq.levels (x, y) → SetMem eq'.levels (x, y)) ∧
@@ -740,7 +740,7 @@ private theorem equal_expr_loop_checked :
 /-- `Equal.expr` returning `true` extends `EqualInv` monotonically and certifies
 `a = b ∨ SetMem eq'.exprs (a, b)`. -/
 theorem equal_expr_sound {t : term.Terms} {eq eq' : declaration.identical.Equal} {a b : U32}
-    (hwfL : ArenaWF t.u.levels) (hwfS : TermStoreWF t.scope) (hinv : EqualInv t eq)
+    (hwfS : TermStoreWF t.scope) (hinv : EqualInv t eq)
     (hcall : declaration.identical.Equal.expr eq t a b = .ok (true, eq')) :
     EqualInv t eq' ∧
     (∀ x y, SetMem eq.levels (x, y) → SetMem eq'.levels (x, y)) ∧
@@ -806,7 +806,7 @@ theorem equal_signature_sound_of_arenas {s : parse.Input}
     | true =>
       simp only [↓reduceIte] at hcall
       obtain ⟨hinv', -, -, hpair⟩ :=
-        equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store hinv hcall
+        equal_expr_sound hp.terms.store.terms.store hinv hcall
       have hpar : rawSig.params.val = old.params.val := vec_u32_eq_true hb
       refine ⟨hinv', hnm, hpar, fun sig hsig => ?_⟩
       exact ⟨hnm ▸ hsig.1, hpar ▸ hsig.2.1, hinv'.denotesTerm hsig.2.2 _ hpair⟩
@@ -1693,7 +1693,7 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
     obtain ⟨value, hints, other, same, kind, unsafeEq, partialEq, hintEq, compare⟩ := success
     obtain ⟨r, found, den⟩ := equal_model_row hrows hp.keys slot
     obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp (equal_default_inv fresh) (same ▸ signature)
-    obtain ⟨valid', _, _, pair⟩ := equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store valid compare
+    obtain ⟨valid', _, _, pair⟩ := equal_expr_sound hp.terms.store.terms.store valid compare
     have dkind := den.kind
     rw [kind] at dkind
     cases hk : r.kind <;> simp only [hk, DenotesKind] at dkind

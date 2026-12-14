@@ -178,7 +178,6 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = Result.ok (some n)) : GadgetOK t rows binary n := by
   delta inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
@@ -299,7 +298,6 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
 /-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
 theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find t e ctx = Result.ok g) : GadgetsOK t rows g := by
   unfold inductive.Gadgets.find at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -310,12 +308,12 @@ theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : ter
   refine ⟨fun n hn => ?_, fun n hn => ?_⟩
   · have hm : some n = o ∨ some n = o1 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho; exact gadget_find_call_ok hrows hwn hwl ho
-    · rw [← hm] at ho1; exact gadget_find_call_ok hrows hwn hwl ho1
+    · rw [← hm] at ho; exact gadget_find_call_ok hrows ho
+    · rw [← hm] at ho1; exact gadget_find_call_ok hrows ho1
   · have hm : some n = o2 ∨ some n = o3 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho2; exact gadget_find_call_ok hrows hwn hwl ho2
-    · rw [← hm] at ho3; exact gadget_find_call_ok hrows hwn hwl ho3
+    · rw [← hm] at ho2; exact gadget_find_call_ok hrows ho2
+    · rw [← hm] at ho3; exact gadget_find_call_ok hrows ho3
 
 #print axioms gadgets_find_ok
 
@@ -342,21 +340,21 @@ theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {g
 /-- The gadget set `inductive::unannotated` uses is canonical: the cached one, or the one `Gadgets::find`
 returns over the checker's rows. -/
 theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
-    (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hrows : EnvRows ck.en.env rows)
+    (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
     (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = Result.ok g) :
     GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
   cases Option.some.inj hg'
   cases hgs : ck.gadgets with
-  | none => exact gadgets_find_ok hrows hwn hwl (hnone hgs)
+  | none => exact gadgets_find_ok hrows (hnone hgs)
   | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
 
 /-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
 missing one is found by `Gadgets::find` over the checker's rows. -/
 theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
     (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.unannotated ck ty = Result.ok (e, ck')) :
     ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       GadgetsInv ck.en.t rows (some g) ∧
@@ -364,7 +362,7 @@ theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 �
         ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
-  exact ⟨g, rfl, hsome, gadgets_after hrows hwn hwl hg hsome hnone, hun⟩
+  exact ⟨g, rfl, hsome, gadgets_after hrows hg hsome hnone, hun⟩
 
 #print axioms unannotated_gadgets
 

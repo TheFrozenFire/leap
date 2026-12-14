@@ -1138,13 +1138,13 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
   have hE'' : EnvAgrees ev'' ev := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   refine ⟨⟨rfl, rfl, hlN, hlK, hfN, hfK, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_, fun hr => ?_,
     fun hps n d hd => hps n d ((lookupDeclInMap_agree hE'' n).symm.trans hd), fun t ctx he => ?_⟩
-  · obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.1 ha
-    obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.2.1 ha1
+  · obtain ⟨wfN', valsN⟩ := arena_freeze_vals hk.tables.1 ha
+    obtain ⟨wfK', valsK⟩ := arena_freeze_vals hk.tables.2.1 ha1
     exact Layered.Session.NameKeysOK.agree hk ⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩ wfN' wfK'
   · have hr'' : EnvRows ev'' rows := EnvRows.agree hr hE'' (.inl rfl)
     exact ⟨hr''.1, hr''.2, hr''.3, hr''.4, hr''.5, hr''.6, hr''.7⟩
   · have he'' : EnvOK t ev'' ctx rows := EnvOK.agree he rfl rfl hE'' (.inl rfl) he.namesWF
-    obtain ⟨wfN', lenN, cellN⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw he.namesWF ha
+    obtain ⟨wfN', lenN, cellN⟩ := arena_freeze_wf he.namesWF ha
     refine ⟨⟨he''.table.1, he''.table.2, he''.table.3, he''.table.4, he''.table.5, he''.table.6, he''.table.7⟩,
       he''.tyClosed, he''.valueClosed, he''.rhsClosed, he''.resLevel, he''.ctorFields,
       fun n d text hd hc ht => he''.reservedSafe n d text hd ?_ ht, fun text n ht hres => ?_,

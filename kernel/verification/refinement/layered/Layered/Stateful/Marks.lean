@@ -713,7 +713,7 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
       have hu : InputUnpacked i := by
         have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hp.core.unpacked
         exact h0
-      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hu hs1).symm
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked hu hs1).symm
       have hp0 : RepPhys { i with stores := s.stores } g.rows := by rw [hfr]; exact hp
       have hc0 : RepCaches { i with stores := s.stores } g := by rw [hfr]; exact hc
       have hFpa : FingerprintsAgree { i with stores := s.stores } i :=
@@ -1154,7 +1154,6 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {G : Layered.Nbe.Physical.Ghost}
     {st : nbe.Store}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
-    (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
     (hterms : TermArenasEq t'.scope t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
@@ -1206,7 +1205,7 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     have h1 := contains_decl_rows hrows' hb'
     have h2 := contains_decl_rows hrows hb
     cases b <;> cases b' <;> simp_all
-  rw [staticWorld_agree hok hok' hlw hlw' hterms hcL hE hc hrows hwN hwN' hwK hwK']
+  rw [staticWorld_agree hok hok' hterms hcL hE hc hrows hwN hwN' hwK hwK']
   refine Layered.Nbe.Physical.StoreInv.transport (W := staticWorld t ev ctx kn) (G := G) (G' := G)
     (s := st) (s' := st) (env := ev) (env' := ev') h h.clearable (fun _ _ hh => hh) rfl rfl
     (fun _ _ hh => hh) h.cache.scopes h.scopesValid h.scopesBound h.lastScopeValid
@@ -1274,7 +1273,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
   refine ⟨hcc, hph, hbh, fun st hst => ?_, hpp, ⟨⟨⟨(indexMap_begin_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h,
       (indexMap_begin_ok hbl hT.2.1).mono fun _ ⟨u, hcu⟩ => ⟨u, hxL _ _ hcu⟩,
       (indexMap_begin_ok hbx hT.2.2).mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN.cells, h0⟩⟩,
-    hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hp.core.terms.store hxN (fun m hm =>
+    hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN (fun m hm =>
       (declared_iff_get (hcur.trans hv.current) m).mpr
         (let ⟨d, hd⟩ := (declared_iff_get hv.current m).mp hm
         ⟨d, (env_get_rows hrowsE m d).mpr ((env_get_rows hp.core.envRows m d).mp hd)⟩)) rfl rfl rfl⟩,
@@ -1293,7 +1292,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
         obtain ⟨htag', jobRows, G, hjr, hkn, henv, hsi, hlocs⟩ := hread s.env s.context .captured htag
         obtain rfl := hjr rfl
         refine ⟨htag', g.rows, G, fun _ => rfl, fun slot text hmem => ?_, hEnvT _ _ henv,
-          storeInv_staticWorld_agree hp.core.terms.store htP.store hp.core.terms.levels htP.levels hTE hcL hag
+          storeInv_staticWorld_agree hp.core.terms.store htP.store hTE hcL hag
             (.inl hcache) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
   · have hspelled : ∀ nm, Spelled s.env nm → Spelled e nm := fun nm ⟨k, d, h1, h2, h3⟩ =>
@@ -1392,7 +1391,7 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hj : EnvJournaled s1.env (rest.reverse.map (·.e0) ++ [m.e0]) := by
     have := hm.journaled
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using this
-  obtain ⟨hjour, -, hnames, hkeys, -⟩ := env_commit_journaled Layered.Check.arcGetMutLaw hj hcom
+  obtain ⟨hjour, -, hnames, hkeys, -⟩ := env_commit_journaled hj hcom
   have hmark : m.cp.views.current = none := hm.savedIdle m (List.mem_cons_self ..)
   have hpar : m.cp.parent = rest.head?.map (·.cp.owner) := by
     have := hm.parents 0 m rfl
@@ -1473,7 +1472,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     checkpoint_after_flush_steps hcall
   obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
   obtain ⟨hjour, hag, -, -, -, -⟩ :=
-    env_begin_journaled Layered.Check.arcGetMutLaw hm.journaled hp.core.keys.tables.1 hp.core.keys.tables.2.1 hbeg
+    env_begin_journaled hm.journaled hp.core.keys.tables.1 hp.core.keys.tables.2.1 hbeg
   have hpreT : TermsPrefix s.t t :=
     ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
       by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
@@ -1562,7 +1561,7 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hj : EnvJournaled s1.env (rest.reverse.map (·.e0) ++ [m.e0]) := by
     have := hm.journaled
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using this
-  obtain ⟨-, -, hnames, hkeys, -⟩ := env_commit_journaled Layered.Check.arcGetMutLaw hj hcom
+  obtain ⟨-, -, hnames, hkeys, -⟩ := env_commit_journaled hj hcom
   obtain ⟨hbk, -, hkF, hrF, hpsF, heF⟩ := env_commit_frame (rows := rows) hcom
   have hTB : TermsBackingKept s1.t s1.t := by simp [TermsBackingKept]
   have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
@@ -1660,7 +1659,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
   have hj : EnvJournaled s1.env (rest.reverse.map (·.e0) ++ [m.e0]) := by
     have := hm.journaled
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using this
-  obtain ⟨-, hag, hnames, hkeys, hcc⟩ := env_commit_journaled Layered.Check.arcGetMutLaw hj hcom
+  obtain ⟨-, hag, hnames, hkeys, hcc⟩ := env_commit_journaled hj hcom
   obtain ⟨hbk, -, -, hrF, -, -⟩ := env_commit_frame (rows := rows) hcom
   have hmark : m.cp.views.current = none := hm.savedIdle m (List.mem_cons_self ..)
   obtain ⟨hloc, hcur, hcl⟩ := views_commit_fields hm.views.current hmark hvc
@@ -1692,7 +1691,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       exact ⟨hin, by show StoreNamesOK st e.names; rw [hnames]; exact hnm⟩,
     ⟨⟨⟨(indexMap_commit_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h, indexMap_commit_ok hbl hT.2.1,
       indexMap_commit_ok hbx hT.2.2⟩,
-    hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hp.core.terms.store hxN (fun n hn =>
+    hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN (fun n hn =>
       (declared_iff_get (hcur.trans hm.views.current) n).mpr
         (let ⟨d, hd⟩ := (declared_iff_get hm.views.current n).mp hn
         ⟨d, (env_get_rows hrowsE n d).mpr ((env_get_rows hp.core.envRows n d).mp hd)⟩)) rfl rfl rfl⟩,
@@ -1727,8 +1726,8 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
         obtain rfl := hjr rfl
         refine ⟨htag', jobRows, G, fun _ => rfl, fun slot text hmem => ?_,
           (env_commit_frame (rows := jobRows) hcom).2.2.2.2.2 _ _ henv,
-          storeInv_staticWorld_agree hp.core.terms.store hp.core.terms.store hp.core.terms.levels
-            hp.core.terms.levels (TermArenasEq.refl _) rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
+          storeInv_staticWorld_agree hp.core.terms.store hp.core.terms.store
+            (TermArenasEq.refl _) rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
   · have hcore : InputCore s1 rows (rest.length + 1) := ⟨hp.core.envRows, hp.partialShape, hp.core.keys,
       hp.core.compactNone, hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩
@@ -1845,7 +1844,7 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
   have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
     rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
-  obtain ⟨-, hag', hwN, hwK, hcc⟩ := env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ := env_rollback_journaled hj hTs.1 hTs.2.1 hlenN hlenK hcall
   have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
   have hlen : arenaLen e'.names = arenaLen m.inpC.env.names := by
     rw [← arenaVals_length hwN, ← arenaVals_length hT.1, hA.2.2.2.2.2.2.1]
@@ -1873,7 +1872,7 @@ theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
   have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
     rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
   obtain ⟨-, hag', hwN, hwK, hcc⟩ :=
-    env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+    env_rollback_journaled hj hTs.1 hTs.2.1 hlenN hlenK hcall
   have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
   exact ⟨hA, hcc, hwN, hwK⟩
 
@@ -2070,7 +2069,6 @@ theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
     (hdesc : m'.cp.dependency_undo.val ≤ m.cp.dependency_undo.val)
     (hmLen : m.cp.dependencies.val = m.inpC.dependencies.len.val)
     (hmTail : MemoTailClear m.inpC.dependencies)
-    (hmTail' : MemoTailClear m'.inpC.dependencies)
     (htail : MemoTailClear s.dependencies)
     (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
       (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
@@ -2777,7 +2775,7 @@ theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
     rw [hmk.names, hmk.phys.core.keys.tables.2.2.1, ← hmk.agrees.2.2.2.2.2.2.2,
       arenaVals_length hmk.phys.core.keys.tables.2.1]
-  have hjour := (env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK henv).1
+  have hjour := (env_rollback_journaled hj hTs.1 hTs.2.1 hlenN hlenK henv).1
   have hchain : (rest.reverse.map (·.inpC.t) ++ [m.inpC.t] ++ [s.t]).Pairwise TermsPrefix := by
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil, List.append_assoc,
       List.singleton_append] using hm.chain
@@ -2813,7 +2811,7 @@ theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     have hmk' := hm.mark (j + 1) m' hj'
     exact depUndoAt_rollback_outer (deps' := s'.dependencies) (undo' := s'.dependency_undo)
       (hm.depUndo m' (List.mem_cons_of_mem _ hm')) (hm.depUndo m (List.mem_cons_self ..))
-      (hdesc m' hm') hmk.memoLen hmk.phys.core.depsTail hmk'.phys.core.depsTail hp.depsTail
+      (hdesc m' hm') hmk.memoLen hmk.phys.core.depsTail hp.depsTail
       hdr hlp htr
   · -- `outermost`: with no outer marks left, `m` is the last mark and its undo point is `0`
     subst hnil

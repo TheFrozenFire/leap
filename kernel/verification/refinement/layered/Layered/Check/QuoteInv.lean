@@ -211,14 +211,14 @@ theorem OuterOK.cell {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
   exact rawTermDenotes_cell hraw
 
 /-- `Terms::node` as a quoting step. -/
-theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+theorem QuotePost.node {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope n i := by
-  obtain ⟨hinv', ho', hX, hxN, hxL, hraw⟩ := hinv.node_step hF ho hr h
+  obtain ⟨hinv', ho', hX, hxN, hxL, hraw⟩ := hinv.node_step ho hr h
   have hfd := (terms_node_spec ho.store.terms.store h).2.2.2.1
   refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
   exact rawTermDenotes_lt ho'.store.terms.store hraw
@@ -478,17 +478,17 @@ theorem of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOKI
   · unfold Layered.Session.MapKeep; rw [hp.sameT]
 
 /-- A private term write extends the engine world and preserves its readback invariant. -/
-theorem of_write (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
+theorem of_write {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hg : PrivGrow en.t t')
     (hm : ArcGetMutLaw → Layered.Session.MapKeep en.t t') :
     ReadbackPostIn A rows G Δ en { en with t := t' } G := by
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_stepIn (fun _ => hF) ho (lv := en.locals) (lb := en.local_binders)
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_stepIn (fun _ => nativeAuthorizedFrame) ho (lv := en.locals) (lb := en.local_binders)
     (xs := []) (by simp) hg.1 hg.2.1 hg.2.2.1 (TermsPrivExt.nodesExt hg) (TermsPrivExt.levelsExt hg)
   exact ⟨hinv', ho', .refl _, .refl _ _, TermsPrivExt.nodesExt hg, TermsPrivExt.levelsExt hg,
     rfl, rfl, rfl, rfl, rfl, hX, rfl, rfl, rfl, hg, hm⟩
 
 /-- `Terms::node`. -/
-theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
+theorem node {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
     {t' : term.Terms} {r : RawTerm} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = Result.ok (i, t')) :
@@ -496,14 +496,14 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
       Found t'.scope n i := by
   have hfd := (terms_node_spec ho.store.terms.store h).2.2.2.1
   have hg := (terms_node_priv_ext (TermsPrivExt.of_base ho.store ho.levels ho.inst) h hr).1
-  have hp := of_write hF hinv ho hg fun _ => Layered.Session.terms_node_mapKeep h
+  have hp := of_write hinv ho hg fun _ => Layered.Session.terms_node_mapKeep h
   exact ⟨hp, termCell_some_lt hp.outer.store.terms.store.packed hfd.choose_spec.1, hfd⟩
 
 /-- Interning levels. -/
-theorem of_levels (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
+theorem of_levels {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hls : LevelSteps en.t t') :
     ReadbackPostIn A rows G Δ en { en with t := t' } G :=
-  of_write hF hinv ho (hls.privGrow ho.store ho.levels ho.inst) fun hA => Layered.Session.LevelSteps.mapKeep hA hls
+  of_write hinv ho (hls.privGrow ho.store ho.levels ho.inst) fun _ => Layered.Session.LevelSteps.mapKeep hls
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
@@ -734,7 +734,7 @@ theorem QuoteContractIn_admissible (A : Bool) : Lean.Order.admissible (QuoteCont
 
 /-! ### Steps -/
 
-variable (hF : NativeAuthorizedFrame) {A : Bool}
+variable {A : Bool}
 
 theorem quote_fn_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs) :
     QuoteSpecIn A rows (Proof.Quote.quote (Proof.Quote.body fs)) := by
@@ -802,7 +802,7 @@ theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
       have hval := hout1 val rfl
       obtain ⟨rf, hrf⟩ := hp1.outer.decodes he1'
       obtain ⟨ra, hra⟩ := hp1.outer.decodes hval
-      obtain ⟨hp2, he2, hfd2⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .App e val) ⟨rf, ra, rfl, hrf, hra⟩
+      obtain ⟨hp2, he2, hfd2⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .App e val) ⟨rf, ra, rfl, hrf, hra⟩
         (fun _ hv => by cases hv) happ
       have hp12 := hp1.trans hp2
       have hrec := hc.loop hp12.inv hp12.outer he2 (G := G1) (iter := iter1) (start := start) ?_ h
@@ -905,7 +905,6 @@ private theorem quote_fail_str_post {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : 
   trivial
 
 set_option maxHeartbeats 600000 in
-include hF in
 theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs) :
     QuoteCallSpecIn A rows
       (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
@@ -943,7 +942,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
           obtain ⟨i1, _, hs⟩ := bind_eq_ok hs
           obtain ⟨⟨e, t⟩, hn, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
-          obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hF hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
+          obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
             (fun _ hv => by cases hv) hn
           exact .inl ⟨G, _, _, _, rfl, hp, hlt, (fun W T S F hX _ _ _ e he => by
             cases he; exact clean_foundIn hfd hX (by exact trivial)), fun W T F hX _ _ _ _ e he => by
@@ -959,7 +958,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
         have hli' : en.s.locals.val[id.val]? = some li := by rw [← hiv]; exact vec_index hli
         obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
         have hne := hinv.locals_ne_of_local hsv hsph hli' ha
-        obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hF hinv ho (n := .Free li.index) (r := .free li.index) rfl
+        obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Free li.index) (r := .free li.index) rfl
           (fun _ _ => hne) hn
         refine .inl ⟨G, _, _, _, rfl, hp, hlt, fun W T S F hX _ _ hP e he => ?_, fun W T F hX _ _ _ hP e he => ?_⟩
         · cases he
@@ -999,7 +998,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
           obtain ⟨⟨e, t⟩, hn, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
           obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
-          obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hF hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
+          obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
             (fun _ hv => by cases hv) hn
           refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt, fun W T S F hX hT hW hP e he => ?_,
             fun W T F hX hT hW hL hP e he => ?_⟩
@@ -1020,10 +1019,10 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
         obtain ⟨t1, ht1, hls⟩ := quote_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl0
         simp only at ht1
         subst ht1
-        have hp1 : ReadbackPostIn A rows G Δ en { en with t := t1 } G := ReadbackPostIn.of_levels hF hinv ho hls
+        have hp1 : ReadbackPostIn A rows G Δ en { en with t := t1 } G := ReadbackPostIn.of_levels hinv ho hls
         unfold term.Terms.constant at hcst
         obtain ⟨ua, _, hcst⟩ := bind_eq_ok hcst
-        obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hF hp1.inv hp1.outer (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
+        obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
         refine .inl ⟨G, _, _, _, rfl, hp1.trans hp2, hlt, fun W T S F hX _ _ hP e he => ?_,
           fun W T F hX _ _ _ _ e he => by cases he; exact lit_foundIn hfd hX (by exact trivial)⟩
         cases he
@@ -1089,8 +1088,8 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
     obtain ⟨t1, ht1, hls⟩ := export_level_frame _ _ _ hex
     simp only at ht1
     subst ht1
-    have hp1 : ReadbackPostIn A rows G Δ en { en with t := t1 } G := ReadbackPostIn.of_levels hF hinv ho hls
-    obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hF hp1.inv hp1.outer (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
+    have hp1 : ReadbackPostIn A rows G Δ en { en with t := t1 } G := ReadbackPostIn.of_levels hinv ho hls
+    obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
     exact ⟨G, hp1.trans hp2, (fun e he => by cases he; exact hlt), (fun W T S F hX _ _ _ e he => by
       cases he; exact clean_foundIn hfd hX (by exact trivial)), (fun W T F hX _ _ _ _ e he => by
       cases he; exact lit_foundIn hfd hX (by exact trivial)), (fun _ he => by cases he)⟩
@@ -1100,7 +1099,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
     obtain ⟨a1, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hF hinv ho (n := .Nat a1) rfl (fun _ hv => by cases hv) hn
+    obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Nat a1) rfl (fun _ hv => by cases hv) hn
     exact ⟨G, hp, (fun e he => by cases he; exact hlt), (fun W T S F hX _ _ _ e he => by
       cases he; exact clean_foundIn hfd hX (by exact trivial)), (fun W T F hX _ _ _ _ e he => by
       cases he; exact lit_foundIn hfd hX (by exact trivial)), (fun _ he => by cases he)⟩
@@ -1210,7 +1209,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
           split at h
           · obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hF hseg.inv hseg.outer (n := .Lam val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Lam val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
             refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_,
               fun W T F hX hT hW hL hP e he => ?_, (fun _ he => by cases he)⟩
@@ -1224,7 +1223,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
               exact lit_foundIn hfd hX (by exact ⟨hd1, hd2 body rfl⟩)
           · obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hF hseg.inv hseg.outer (n := .Pi val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Pi val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
             refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_,
               fun W T F hX hT hW hL hP e he => ?_, (fun _ he => by cases he)⟩
@@ -1311,18 +1310,17 @@ theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
       · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
         exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL hP)
 
-include hF in
 
 /-- The `quote` block satisfies its contract, under either mode. -/
 theorem quote_contractIn (A : Bool) : QuoteContractIn A rows Proof.Quote.functions := by
   exact Proof.Quote.induct _ (QuoteContractIn_admissible A) fun fs hc =>
-    ⟨quote_fn_step fs hc, quote_call_step hF fs hc, quote_body_step fs hc, quote_loop_step fs hc⟩
+    ⟨quote_fn_step fs hc, quote_call_step fs hc, quote_body_step fs hc, quote_loop_step fs hc⟩
 
 /-- `Engine::quote` on a value that reads in the current frame keeps `Inv` in the engine's world under the mode and
 what that world needs to match the engine, grows the term arenas privately, and returns a term of the written store
 or a refusal that reads back against it. -/
 theorem quote_invIn (A : Bool) : QuoteSpecIn A rows nbe.Engine.quote := by
-  exact Proof.Quote.quote.eq_functions ▸ (quote_contractIn nativeAuthorizedFrame A).quote
+  exact Proof.Quote.quote.eq_functions ▸ (quote_contractIn A).quote
 
 /-- `Engine::quote` on a value that reads in the current frame keeps `Inv` in the engine's own world and
 `OuterOK`, and returns a term of the written store. -/
@@ -1404,7 +1402,6 @@ theorem checker_defeq_true (W : World) {G : Ghost} {Δ : Ctx}
         hev1.mono (WorldExtends.refl _) hp23.ghost.locals, hev2.mono (WorldExtends.refl _) hp3.ghost.locals,
         hconv⟩
 
-include hF in
 /-- `Checker::infer_sort` as a quoting step: an engine call, then interning the sort's level. -/
 theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
@@ -1416,7 +1413,7 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
   obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) hinv h
   have hq1 := QuotePost.of_engine ho hp1
-  obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hF hq1.outer hls1
+  obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hq1.outer hls1
   have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact TermArenasExtend.refl _) hxL1 hX1)
   have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ :=
     evalOrigin_allows_of_env hrootA
@@ -1442,14 +1439,14 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok l1 =>
-      obtain ⟨G1, hq1, hck1, τe, ue, -, hre1, hre2⟩ := infer_sort_post nativeAuthorizedFrame hinv ho hs1
+      obtain ⟨G1, hq1, hck1, τe, ue, -, hre1, hre2⟩ := infer_sort_post hinv ho hs1
       obtain ⟨⟨r1, ck2⟩, hs2, h⟩ := bind_eq_ok h
       cases r1 with
       | Err _ =>
         have := (Prod.mk.inj (Result.ok_injective h)).1
         cases this
       | Ok l2 =>
-        obtain ⟨G2, hq2, hck2, τw, uw, -, hrw1, hrw2⟩ := infer_sort_post nativeAuthorizedFrame hq1.inv hq1.outer hs2
+        obtain ⟨G2, hq2, hck2, τw, uw, -, hrw1, hrw2⟩ := infer_sort_post hq1.inv hq1.outer hs2
         obtain ⟨⟨r2, ck3⟩, hd, h⟩ := bind_eq_ok h
         cases r2 with
         | Err _ =>

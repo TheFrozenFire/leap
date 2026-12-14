@@ -9679,7 +9679,7 @@ private theorem dag_step_local_session_level {F : List TranscriptM6} {W : DagWir
       obtain ⟨⟨_, u'⟩, hmade, htl0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok htl0
       have hu' : out.t.u = u' := congrArg (·.2.u) (Result.ok_injective htl0).symm
       rw [hu']
-      exact Layered.Session.universes_level_flat Layered.Check.arcGetMutLaw hmade
+      exact Layered.Session.universes_level_flat hmade
     have hbases : Layered.Session.TermsFlatBasesKept s.t out.t :=
       ⟨by rw [hscopeEq], by rw [hscopeEq], by rw [hscopeEq], by rw [hscopeEq],
        by rw [hscopeEq], by rw [hscopeEq], by rw [hscopeEq],

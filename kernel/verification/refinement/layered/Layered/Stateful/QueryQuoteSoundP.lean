@@ -300,7 +300,7 @@ private theorem workerQuoteSound_member3 {o : Option InputId} {rows : U32 → Op
       have hval := hout1 val rfl
       obtain ⟨rf, hrf⟩ := hp1.outer.decodes he1'
       obtain ⟨ra, hra⟩ := hp1.outer.decodes hval
-      obtain ⟨hp2, he2, hfd2⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .App e val)
+      obtain ⟨hp2, he2, hfd2⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .App e val)
         ⟨rf, ra, rfl, hrf, hra⟩ (fun _ hv => by cases hv) happSource
       have hp12 := hp1.trans hp2
       have hc2 : (engineWorld { en1 with t := t }).node e2 = some (.App e val) := Found.app hfd2
@@ -432,7 +432,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
             rw [← Result.ok_injective hi1]
             change (UScalar.wrapping_sub i level).val = _
             rw [Leap.Refinement.Models.uscalar_wrapping_sub_val i level (by omega), hiv]
-          obtain ⟨hp, hlt', hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hinv ho (n := .Bound i1)
+          obtain ⟨hp, hlt', hfd⟩ := ReadbackPostIn.node hinv ho (n := .Bound i1)
             (r := .bound i1.val) rfl (fun _ hv => by cases hv) hn
           refine .inl ⟨G, _, _, _, rfl, hp, hlt', fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
           have hcW := hX.node _ _ (Found.bound hfd)
@@ -454,7 +454,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
         have hli' : en.s.locals.val[id.val]? = some li := by rw [← hiv]; exact vec_index hli
         obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
         have hne := hinv.locals_ne_of_local hsv hsph hli' ha
-        obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hinv ho (n := .Free li.index)
+        obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Free li.index)
           (r := .free li.index) rfl (fun _ _ => hne) hn
         refine .inl ⟨G, _, _, _, rfl, hp, hlt, fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
         have hcW := hX.node _ _ (Found.free hfd)
@@ -493,7 +493,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
           obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
           cases Result.ok_injective finish
           obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
-          obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .Proj n i val)
+          obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Proj n i val)
             ⟨rs, rfl, hrs'⟩ (fun _ hv => by cases hv) hn
           refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt,
             fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
@@ -517,7 +517,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
         have eq : exported = {en with t := t1} := shape
         subst exported
         have hp1 : ReadbackPostIn true rows G Δ en { en with t := t1 } G :=
-          ReadbackPostIn.of_levels nativeAuthorizedFrame hinv ho hls
+          ReadbackPostIn.of_levels hinv ho hls
         obtain ⟨⟨e1, t⟩, _, constRun, hs⟩ := bind_body_ok hs
         have hcst := Leap.Host.Transfer.term.Terms.constant_src hp1.outer.store.terms.store wf
           hp1.outer.store.hints.hintBasesUnpacked afterLegal constRun
@@ -539,7 +539,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
             simp only [hlv]; exact this.2 j (by rw [← hlv]; exact hj) hu⟩)
         unfold term.Terms.constant at hcst
         obtain ⟨ua, hua, hcst⟩ := bind_eq_ok hcst
-        obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .Const n ua) rfl
+        obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .Const n ua) rfl
           (fun _ hv => by cases hv) hcst
         refine .inl ⟨G, _, _, _, rfl, hp1.trans hp2, hlt,
           fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
@@ -627,7 +627,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
     have eq : en1 = {en with t := t1} := shape
     subst en1
     have hp1 : ReadbackPostIn true rows G Δ en { en with t := t1 } G :=
-      ReadbackPostIn.of_levels nativeAuthorizedFrame hinv ho hls
+      ReadbackPostIn.of_levels hinv ho hls
     obtain ⟨⟨i, t⟩, _, nodeRun, h⟩ := bind_body_ok h
     have hn := Leap.Host.Transfer.term.Terms.node_src hp1.outer.store.terms.store wf
       hp1.outer.store.hints.hintBasesUnpacked afterLegal nodeRun
@@ -639,7 +639,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
       | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | nat hv _ | str hv | unused hv =>
         rw [hsv] at hv; cases hv
     obtain ⟨-, -, -, hev⟩ := export_level_eval _ _ _ hex u ho.levels hinv.levels.mem hlu
-    obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .«Sort» l1) rfl
+    obtain ⟨hp2, hlt, hfd⟩ := ReadbackPostIn.node hp1.inv hp1.outer (n := .«Sort» l1) rfl
       (fun _ hv => by cases hv) hn
     refine ⟨G, hp1.trans hp2, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
     cases he
@@ -665,7 +665,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
     cases ha0'
     simp only [lift, alloc.sync.Arc.clone] at ha1
     cases Result.ok_injective ha1
-    obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hinv ho (n := .Nat a0) rfl
+    obtain ⟨hp, hlt, hfd⟩ := ReadbackPostIn.node hinv ho (n := .Nat a0) rfl
       (fun _ hv => by cases hv) hn
     refine ⟨G, hp, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
     cases he
@@ -885,7 +885,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
               hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
             obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hseg.inv hseg.outer (n := .Lam val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Lam val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
             refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
             cases he
@@ -897,7 +897,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
               hseg.outer.store.hints.hintBasesUnpacked legal nodeRun
             obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node nativeAuthorizedFrame hseg.inv hseg.outer (n := .Pi val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := ReadbackPostIn.node hseg.inv hseg.outer (n := .Pi val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
             refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
             cases he

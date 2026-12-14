@@ -44,7 +44,7 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
 
 /-- In well-formed arenas, index lookups that carry over carry every cell over. -/
 theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : ArenaWF a)
-    (hb : ArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
+    (h : IndexExtends a b) : ArenaExtends a b := by
   intro i x hx
   have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
     simp only [Usize.max, UScalarTy.numBits, Usize.numBits]

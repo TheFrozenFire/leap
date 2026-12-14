@@ -21,7 +21,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
+variable {rows : U32 → Option env.Decl}
 
 
 /-- A continuing checker caches no gadgets. -/
@@ -35,7 +35,6 @@ theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx 
   cases Result.ok_injective h
   rfl
 
-include hF in
 /-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected store
 `s`, checks the constructors, which are declared. -/
@@ -114,7 +113,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
         phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
       exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
-  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hF hcc
+  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hcc
     (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
@@ -142,7 +141,6 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
 
 #print axioms generate_phase2
 
-include hF in
 /-- The third phase of `generate_inner` (`inductive.rs:1036-1048`): a checker continuing from the second
 phase's locals over the environment with the constructors, at the captured context `ctx` and the selected
 store `s`, decides whether the family eliminates only
@@ -411,10 +409,9 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 without their rules, the computation rules are checked, and the rules are installed, resetting the
 checking store but its verdict map and key, whose positive entries come from the store handed to the phase or
 the input's base verdicts. -/
-theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
+theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
     {t9 : term.Terms} {e : env.Environment} {decls : Slice env.Decl}
     {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
-    (hok9 : StoreOK t9.u.levels t9.scope) (hlw9 : LevelArenaWF t9.u.levels) (hinst9 : InstOK t9)
     (hE9 : EnvOK t9 e ctx rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
     (hwr : inductive.without_rules decls = Result.ok v2)
     (htD : inpD.t = t9) (heD : inpD.env = e)
@@ -452,7 +449,7 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
   have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
     simpa only [RowOK, ht3, hn3, heD] using hrows
   obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
-    hccr _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
+    computationRulesFrame _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
   have he4 : inp4.env = inp3.env := by simpa only using congrArg parse.Input.env h4
   have hE4 : EnvOK inp4.t inp4.env ctx
       ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) := by
@@ -569,12 +566,11 @@ private theorem generation_context_eq {before after : parse.Input}
   · rw [← same] at fresh
     exact (Nat.not_lt_of_ge issued fresh).elim
 
-include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
 the recursor declaration postcondition, with receipts transported from the entry and base holders along
 the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
 branch transports the retained store over the rule-free rows. -/
-theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
+theorem generate_inner_ok {ctx : synthetic.Context}
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
@@ -807,7 +803,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hpar1, huns1, hpart1, hxN1, hxL1, hrl,
     hlv, hlvC, hall, hallC, hgI1, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hplen, hrecF, hrecord2,
     hn2, hmap2, hkeys2, hint2, hres1, hils, hcs, hds, hsub1, hE2Live, hgen1, hnat1, hvk1, hxLt1⟩ :=
-    generate_phase1 hF hokI hlwI hinstI hEL envCtx1 hK1 hKO1 hW1 hst1 nat1 htys hctys hfs hi0 hpl hws native1
+    generate_phase1 hokI hlwI hinstI hEL envCtx1 hK1 hKO1 hW1 hst1 nat1 htys hctys hfs hi0 hpl hws native1
       hfd hrec hdci
   -- The second stage reads the context captured after declaring the formers.
   let entered2 : parse.Input := { inp with t := ck1.en.t }
@@ -864,7 +860,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
   obtain ⟨G3, Δ3, hinv3, ho3, hX13, hev3, hctx3, hk3, hpar3, huns3, hpart3,
     hxN3, hxL3, hloc3, hcerts, hrecord3, progress3, hn3, hmap3, hkeys3, hint3,
     hsub2, _, hE3Live, _, hgen3, hnat3, hvk3⟩ :=
-    generate_phase2 hF hinv1 ho1 hE2Live hE2Ctx hsub1
+    generate_phase2 hinv1 ho1 hE2Live hE2Ctx hsub1
       (by rw [hn2, hev1]; exact .refl _) hK2 hKO2 reuse2 p2.selectStore hc2 native2 nativeOld2 hNat2
       (fun c hc => hflags c hc i0 (List.mem_of_getElem? hi0))
       (fun c hc => (hctys c hc).trans_le
@@ -923,7 +919,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
   have hxL13 := hxL1.trans hxL3
   obtain ⟨G5, Δ5, hinv5, ho5, hX35, hev5, hctx5, hk5, hpar5, huns5, hpart5, hxN5, hxL5,
     hb, hgen5, hnat5, hvk5⟩ :=
-    generate_phase3 hF hinv3 ho3 hE3Ctx hsub2 (by rw [hn3, hev3]; exact .refl _)
+    generate_phase3 hinv3 ho3 hE3Ctx hsub2 (by rw [hn3, hev3]; exact .refl _)
       hK3 hKO3 reuse3 p3.selectStore hc4 native3 nativeOld3 hNat3 heo
       (fun c hc => (hctys c hc).trans_le
         (arenaLen_le_of_extends hokI.terms.store.packed ho3.store.terms.store.packed hxN13.packed))
@@ -1016,7 +1012,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       obtain ⟨rfl, rfl, rfl, rfl⟩ := outEq
       obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
         elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu hlev
-      obtain ⟨hknE, hnps, hntE, _⟩ := fresh_universe_ok (ctx := ctx) hauth hnt3 compact3 hfu
+      obtain ⟨hknE, hnps, hntE⟩ := fresh_universe_ok (ctx := ctx) hnt3 compact3 hfu
       exact ⟨hok', hlw', hinst', hsc, by rw [(terms_level_ok ho5.store ho5.levels ho5.inst hlev).1],
         hxL, hE', hnm, hntE, hknE, (fun h => by cases h),
         (fun _ => ⟨n, hcell, vec_insert_zero hins, by simpa only [vec_deref_val] using hnps⟩),
@@ -1089,9 +1085,9 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
   have hg7 : GadgetsInv ck7.en.t rows3 ck7.gadgets := by rw [with_safety_gadgets hws7]; exact gadgetsInv_none
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, _, _, hsn, _, _, _, _, _, _, _, _, hcertsM, hIs, _, _, _,
     hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR⟩ :=
-    recursor_declarations_ok hF hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+    recursor_declarations_ok hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
       (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
-  have hcounts := recursor_declarations_counts hF hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+  have hcounts := recursor_declarations_counts hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
       (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
   have hcl := recursor_rows_closed hTPR hcertsM hIs hMiv hcertsMin hR
     (by rw [← hcrs7.length_eq, hMiv.length_eq, hMivLen, List.length_zip, ← hlen, Nat.min_self])
@@ -1228,7 +1224,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       exact generation_context_eq progressD tracked4.cached.2.2.1 genEq
     exact ⟨G8, ck8.en.s.native, by rw [hDt, contextEq]; exact hstD⟩
   obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfromO, hrecO, hprogO⟩ :=
-    generate_phase5 hccr hq8.outer.store hq8.outer.levels hq8.outer.inst hE9 hrows hwr rfl rfl hdcl entryD hcr hir
+    generate_phase5 hE9 hrows hwr rfl rfl hdcl entryD hcr hir
   have hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind := by
     intro d hd
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd

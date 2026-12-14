@@ -93,18 +93,18 @@ private theorem ModuleInputAt.of_new {input : parse.Input} {event : Nat}
     obtain ⟨_, _, impossible⟩ := initial.placed i e slot key found selected
     exact (Nat.not_lt_zero _ impossible).elim
 
-theorem ModuleInputAt.new_input (arc : ArcGetMutLaw)
+theorem ModuleInputAt.new_input
     {threads : NonZeroUsize} {input : parse.Input} {event : Nat}
     (call : parse.Input.new threads = Result.ok input) : ModuleInputAt input event := by
-  obtain ⟨ready, partials⟩ := input_new_writer_ready arc call
+  obtain ⟨ready, partials⟩ := input_new_writer_ready call
   apply of_new ready partials (input_new_artifact_facts call)
   intro key row found
-  cases ((env_get_rows (input_new_core arc call).rows key row).mp found)
+  cases ((env_get_rows (input_new_core call).rows key row).mp found)
 
-theorem ModuleInputAt.new_root (arc : ArcGetMutLaw)
+theorem ModuleInputAt.new_root
     {threads : NonZeroUsize} {input : parse.Input} {event : Nat}
     (call : parse.Input.new_root threads = Result.ok input) : ModuleInputAt input event := by
-  have rooted := input_new_root_writer_ready arc call
+  have rooted := input_new_root_writer_ready call
   have fresh := input_new_root_artifact_facts call
   apply of_new rooted.1 rooted.2 fresh
   intro key row found
@@ -112,7 +112,7 @@ theorem ModuleInputAt.new_root (arc : ArcGetMutLaw)
   obtain ⟨before, created, call⟩ := bind_eq_ok call
   unfold parse.Input.into_root at call
   cases Result.ok_injective call
-  cases ((env_get_rows (input_new_core arc created).rows key row).mp found)
+  cases ((env_get_rows (input_new_core created).rows key row).mp found)
 
 /-- A returned state with the same logical view reads and physical rows
 carries the saved history forward, even when its journals have changed. -/
@@ -211,10 +211,10 @@ theorem ModuleInputAt.take_release {before after : parse.Input} {event : Nat} {f
 
 theorem ModuleInputAt.release_mem {before after : parse.Input} {event : Nat}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (unpacked : InputUnpacked before)
+    (entry : ModuleInputAt before event) (unpacked : InputUnpacked before)
     (call : parse.Input.release_checking_memory before = Result.ok (status, after)) :
     ModuleInputAt after (event + 1) := by
-  have frame := release_checking_memory_frame arc unpacked call
+  have frame := release_checking_memory_frame unpacked call
   have views := congrArg parse.Input.views frame
   have envAt := congrArg parse.Input.env frame
   have termAt := congrArg parse.Input.t frame
@@ -708,7 +708,7 @@ theorem ModuleInputAt.checkpoint {before after : parse.Input} {event : Nat} {cp 
   obtain ⟨history, recorded, live⟩ := entry.history
   obtain ⟨history', sameHistory⟩ := history.transport (Nat.le_refl _) registry
   refine ⟨⟨⟨_, afterRows⟩, names, artifacts, store, levels, inst,
-      (checkpoint_compact call arc mapErr mapErrOk entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names).trans entry.ready.compact⟩,
+      (checkpoint_compact call mapErr mapErrOk entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names).trans entry.ready.compact⟩,
     fun key row found flag => entry.partials key row (old key row found) flag,
     ?_, entry.universes.frame registry growL entry.ready.levels levels, entry.ownership.of_frame ownerFrame registry,
     entry.closureOrder.of_closures_eq ownerFrame.1, ⟨history', ?_, ?_⟩, ?_,
@@ -755,8 +755,6 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
     {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
     (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
     (call : declaration.Input.declare before decl = Result.ok (.Ok (), after)) :
     ∃ checked, declaration.Input.declare_inner before decl = Result.ok (.Ok (), checked) ∧
       checked.views = before.views ∧
@@ -772,8 +770,8 @@ theorem declare_native_registration {before after : parse.Input} {decl : declara
         (types.val = [] → installed.val = names.val)) := by
   obtain ⟨checked, _, admitted, returned | ⟨names, types, declared, _, absent, registration⟩⟩ :=
     declare_success_registration call
-  · exact ⟨checked, admitted, (declare_inner_views_frame okSource admitted).1, .inl returned⟩
-  · have views := (declare_inner_views_frame okSource admitted).1
+  · exact ⟨checked, admitted, (declare_inner_views_frame admitted).1, .inl returned⟩
+  · have views := (declare_inner_views_frame admitted).1
     have activeAt : checked.views.current = some current := by rwa [views]
     have nativeAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord checked.views.identities
         (UScalar.cast .Usize current) = Result.ok (some identity) := by rwa [views]
@@ -1228,14 +1226,14 @@ theorem ModuleInputAt.checkpoint_saved {before after : parse.Input} {event : Nat
 
 theorem ModuleInputAt.flush {before after : parse.Input} {event : Nat}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (entry : ModuleInputAt before event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (entry : ModuleInputAt before event) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.flush before = Result.ok (verdict, after)) :
     ModuleInputAt after (event + 1) := by
-  obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame call
+  obtain ⟨ready, views, retained, nodes, levels⟩ := entry.ready.flush okFrame errFrame call
   exact entry.keep_rows ready (congrArg (fun v => (moduleViewFields v, decodeOwnerFields v)) views) retained nodes levels (Nat.le_succ _)
 
 private theorem checkpoint_after_flush_error_shape {before after : parse.Input}
@@ -1296,7 +1294,7 @@ theorem ModuleInputAt.checkpoint_error {before after : parse.Input} {event : Nat
     ModuleInputAt after (event + 1) := by
   unfold parse.transaction.Input.checkpoint at call
   obtain ⟨⟨verdict, flushed⟩, flush, call⟩ := bind_eq_ok call
-  have reached := entry.flush arc okFrame errFrame flush
+  have reached := entry.flush okFrame errFrame flush
   cases verdict with
   | Err _ =>
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
@@ -1324,11 +1322,11 @@ theorem ModuleInputAt.commit_checkpoint {before after : parse.Input} {event : Na
   | Err _ =>
     rcases checkpoint_commit_refusal call with rfl | flush
     · exact entry.keep_rows entry.ready rfl (fun _ _ => Iff.rfl) (fun _ _ h => h) (.refl _) (Nat.le_succ _)
-    · exact entry.flush arc okFrame errFrame flush
+    · exact entry.flush okFrame errFrame flush
   | Ok _ =>
     obtain ⟨flushed, flush, terms, agree, displays, keys, cache, owners, registry, views, rowIndex⟩ :=
       checkpoint_commit_retains_view arc call okSource (keepView rfl)
-    obtain ⟨physical, _, _, nodes, levels⟩ := entry.ready.flush arc okFrame errFrame flush
+    obtain ⟨physical, _, _, nodes, levels⟩ := entry.ready.flush okFrame errFrame flush
     obtain ⟨prior, table⟩ := entry.ready.rows
     have rows := (table.kept (flush_rows_views okSource flush).1).agree agree (.inr cache)
     have names := Layered.Session.NameKeysOK.agree physical.names agree (displays.symm ▸ physical.names.tables.1)
@@ -1366,8 +1364,7 @@ theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
     {envSnaps : List env.Environment} {envSaved : env.Environment}
     {ownerSnaps : List OwnerSnapshot} {moduleSnaps : List (MapSnap U32 U32)}
     {registrySnaps : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
-    (entry : ModuleInputAt before event) (savedAt : ModuleInputAt saved oldEvent) (arc : ArcGetMutLaw)
-    (mapErr : MapErrOkLaw)
+    (entry : ModuleInputAt before event) (savedAt : ModuleInputAt saved oldEvent)
     (call : parse.transaction.Input.rollback before cp = Result.ok (.Ok (), after))
     (envJournal : EnvJournaled before.env (envSnaps ++ [envSaved])) (envAt : EnvAgrees saved.env envSaved)
     (ownerJournal : OwnerJournaled before.views.owners (ownerSnaps ++ [ownerSnapshot saved.views.owners]))
@@ -1398,7 +1395,7 @@ theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
   · cases impossible
   obtain ⟨rows, table⟩ := savedAt.ready.rows
   obtain ⟨restored, names, envUndo, store, univs, inst, nodeCells, levelCells, compact⟩ :=
-    restored_checkpoint_physical arc mapErr entry.ready savedAt.ready table envAt envJournal checkpoint nameExtent
+    restored_checkpoint_physical entry.ready savedAt.ready table envAt envJournal checkpoint nameExtent
       pre baseBound call
   obtain ⟨ownerUndo, ownerReads, active, rowIndex, _⟩ := rollback_owner_views views ownerJournal ownerBacking
   obtain ⟨closureValues, identityValues, namesAt, indicesAt, modules, moduleUndo⟩ :=
@@ -1522,10 +1519,10 @@ theorem ModuleJournalsAt.take_release {before after : parse.Input} {stack : List
 
 theorem ModuleJournalsAt.release_mem {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (journal : ModuleJournalsAt before stack) (arc : ArcGetMutLaw) (unpacked : InputUnpacked before)
+    (journal : ModuleJournalsAt before stack) (unpacked : InputUnpacked before)
     (call : parse.Input.release_checking_memory before = Result.ok (status, after)) :
     ModuleJournalsAt after stack := by
-  have frame := release_checking_memory_frame arc unpacked call
+  have frame := release_checking_memory_frame unpacked call
   obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journal
   exact ⟨(congrArg parse.Input.env frame).symm ▸ environment,
     (congrArg (·.views.owners) frame).symm ▸ owners,
@@ -1579,7 +1576,7 @@ theorem ModuleJournalsAt.checkpoint_after_flush {before after : parse.Input} {st
   obtain ⟨_, _, began, terms, views, parent, transaction, _⟩ := checkpoint_after_flush_frame call
   have display := entry.ready.names.tables.1
   obtain ⟨envAt, agrees, length, wf, _⟩ :=
-    env_begin_journaled arc journals.environment display entry.ready.names.tables.2.1 began
+    env_begin_journaled journals.environment display entry.ready.names.tables.2.1 began
   have size : arenaLen after.env.names = arenaLen before.env.names := by
     rw [← arenaVals_length wf, agrees.2.2.2.2.2.2.1, arenaVals_length display]
   obtain ⟨reads, row, _, ownerAt, current, blocks, _, _⟩ := checkpoint_views_begin_frame views
@@ -1636,7 +1633,7 @@ theorem ModuleJournalsAt.enter_root {before after : parse.Input} {stack : List M
 four journals after settlement and any restoration of masked rows. -/
 private theorem ModuleJournalsAt.commit_checkpoint_of_flush {before after : parse.Input}
     {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint}
-    (journals : ModuleJournalsAt before (mark :: stack)) (arc : ArcGetMutLaw)
+    (journals : ModuleJournalsAt before (mark :: stack))
     (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (flushJournal : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
@@ -1646,7 +1643,7 @@ private theorem ModuleJournalsAt.commit_checkpoint_of_flush {before after : pars
   obtain ⟨_, owners, modules, artifacts, transaction⟩ := journals
   simp only [List.reverse_cons, List.map_append, List.map_singleton] at flushJournal owners modules artifacts
   obtain ⟨envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
-    checkpoint_commit_saved_journals arc okSource flushJournal owners modules artifacts call
+    checkpoint_commit_saved_journals okSource flushJournal owners modules artifacts call
   exact ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩
 
 theorem ModuleJournalsAt.commit_checkpoint {before after : parse.Input}
@@ -1657,7 +1654,7 @@ theorem ModuleJournalsAt.commit_checkpoint {before after : parse.Input}
       Result.ok (.Ok (), t') → r = .Ok ())
     (call : parse.transaction.Input.commit_checkpoint before mark.checkpoint = Result.ok (.Ok (), after)) :
     ModuleJournalsAt after stack :=
-  journals.commit_checkpoint_of_flush arc okSource
+  journals.commit_checkpoint_of_flush okSource
     (fun _ flush => (flush_environment_keeps_journal arc mapErr okSource entry.ready.store entry.ready.levels
       entry.ready.inst entry.ready.names.tables.flush journals.environment flush).1) call
 
@@ -1679,7 +1676,7 @@ theorem ModuleJournalsAt.after_writer {H : Type} {inst : parse.artifact.SectionH
   have movedJournals : ModuleJournalsAt moved (opening :: publication :: stack) :=
     ⟨journals.environment, journals.owners, journals.modules, journals.artifacts, journals.transaction⟩
   have closed : ModuleJournalsAt call.closed (publication :: stack) :=
-    movedJournals.commit_checkpoint_of_flush arc okSource
+    movedJournals.commit_checkpoint_of_flush okSource
       (fun _ flush => (flush_environment_keeps_journal (before := moved) arc mapErr okSource
         entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names.tables.flush
         movedJournals.environment flush).1)
@@ -1689,8 +1686,8 @@ theorem ModuleJournalsAt.after_writer {H : Type} {inst : parse.artifact.SectionH
   have publishJournals : ModuleJournalsAt publishing (publication :: stack) :=
     ⟨closed.environment, closed.owners, closed.modules, inserted, closed.transaction⟩
   obtain ⟨jobs, _⟩ := call.inner_idle okSource inactiveMark
-  exact publishJournals.commit_checkpoint_of_flush arc okSource (fun _ flush => by
-    have envAt := (flush_idle mapErr (inp := publishing) jobs flush).2.1
+  exact publishJournals.commit_checkpoint_of_flush okSource (fun _ flush => by
+    have envAt := (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ publishJournals.environment)
     (by rw [pubMark]; exact artifact_commit_success call.publish.close)
 
@@ -1699,7 +1696,6 @@ allocation equalities on rollback. The returned stack is the older one. -/
 theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
     {mark : ModuleSavedCheckpoint} {stack : List ModuleSavedCheckpoint} {event : Nat}
     (journals : ModuleJournalsAt before (mark :: stack)) (entry : ModuleInputAt before event)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (call : parse.transaction.Input.rollback before mark.checkpoint = Result.ok (.Ok (), after))
     (ownerBacking : before.views.owners.base = mark.input.views.owners.base)
     (moduleBacking : before.views.modules.flat = mark.input.views.modules.flat)
@@ -1718,7 +1714,7 @@ theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
   obtain ⟨environment, owners, modules, artifacts, transaction⟩ := journals
   simp only [List.reverse_cons, List.map_append, List.map_singleton] at environment owners modules artifacts
   obtain ⟨ready, envAt, ownerAt, moduleAt, artifactAt, parent⟩ :=
-    entry.rollback_saved mark.reached arc mapErr call environment mark.agrees owners modules artifacts
+    entry.rollback_saved mark.reached call environment mark.agrees owners modules artifacts
       ownerBacking moduleBacking registryBacking mark.terms mark.names mark.closures mark.blocks mark.current
       mark.nextRow pre baseBound closures identities blocks mask nativeModules nativeIndices elapsed
   exact ⟨ready, ⟨envAt, ownerAt, moduleAt, artifactAt, parent.symm ▸ transaction.2⟩⟩
@@ -1814,7 +1810,7 @@ theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHash
   obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, source⟩ := call.inner_rows arc mapErrOk entryRows
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
-  have exit := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have exit := call.publish.committed arc mapErrOk jobs inactive
   have finalTable := exit.2.2.2.2 closedRows closedTable
   have readsAfter key row : env.Environment.get after.env key = Result.ok (.Ok row) ↔
       env.Environment.get call.closed.env key = Result.ok (.Ok row) :=
@@ -1849,10 +1845,10 @@ theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHash
     rfl
   have frame := call.owner_registry mapErrOk
   obtain ⟨history, recorded, live⟩ := entry.history
-  obtain ⟨nextHistory, retainedHistory⟩ := history.after_writer call arc mapErr mapErrOk mark
+  obtain ⟨nextHistory, retainedHistory⟩ := history.after_writer call arc mapErrOk mark
     (fun key member row read => recorded key member ⟨row, source key row read⟩)
   refine ⟨ready, ?_, ?_, call.after_registry_universes arc mapErr mapErrOk mark entry.ready entry.universes,
-    entry.ownership.after_writer call arc mapErr mapErrOk mark entry.pendingOwners,
+    entry.ownership.after_writer call arc mapErrOk mark entry.pendingOwners,
     entry.closureOrder.of_closures_eq frame.1, ⟨nextHistory, by simp [finalBlocks], ?_⟩,
     fun _ => ⟨finalMask, finalBlocks, finalCount⟩, entry.ordinals.congr (congrArg storage.Base.len frame.1)
       frame.2.2.2.2.1, frame.2.1.symm ▸ entry.identities, ?_, PendingOwnerRows.empty finalCount finalBlocks,
@@ -1876,7 +1872,7 @@ theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHash
   · intro i e slot key found selected
     by_cases same : i = arg.index
     · subst i
-      obtain ⟨_, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+      obtain ⟨_, registered, packed⟩ := call.tables_at arc mapErrOk mark
       have entryAt := Option.some.inj (Result.ok_injective (registered.symm.trans found))
       subst e
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
@@ -1884,7 +1880,7 @@ theorem ModuleInputAt.after_writer {H : Type} {inst : parse.artifact.SectionHash
       rw [call.section_assembly.1] at member
       obtain ⟨row, live⟩ := call.member_live (List.mem_of_getElem? member)
       exact ⟨row, (readsAfter key row).mpr live⟩
-    · rw [call.registry_lookup arc mapErr mapErrOk mark i, ite_eq_right same] at found
+    · rw [call.registry_lookup arc mapErrOk mark i, ite_eq_right same] at found
       exact retained key (entry.registryRows i e slot key found selected)
 
 /-- Advance the physical prefix to the actual imported receiver. New
@@ -1932,7 +1928,7 @@ theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
   obtain ⟨ready, universes, returnedTypes⟩ := l.bind.after_entry_ready
     arc mapErr mapErrOk entry.ready unmasked entry.universes l.preRows types (module_arg_name_decodes l.argument)
   obtain ⟨ownership, ordinals, order, identities, identityLength⟩ := entry.ownership.after_import l
-    arc mapErr mapErrOk unmasked zero entry.identities entry.identityLength entry.ordinals entry.closureOrder
+    arc mapErrOk unmasked zero entry.identities entry.identityLength entry.ordinals entry.closureOrder
     (fun i e slot key found selected => oldLive key (entry.registryRows i e slot key found selected))
   obtain ⟨history, _, recordedLive⟩ := entry.history
   obtain ⟨nextHistory, occurrences⟩ := history.after_import l arc mapErrOk unmasked
@@ -1965,7 +1961,7 @@ theorem ModuleInputAt.after_import {LaterOp : Type → Type} {b : BuildIdentity}
     simp [closedInactive, closedCount] at count
     rw [count]
     rfl
-  refine ⟨ready, l.bind.after_partial_definitions arc mapErr mapErrOk l.preRows unmasked entry.partials,
+  refine ⟨ready, l.bind.after_partial_definitions arc mapErrOk l.preRows unmasked entry.partials,
     returnedTypes, universes, ownership, order, ⟨nextHistory, by simp [finalBlocks], ?_⟩,
     fun _ => ⟨finalMask, finalBlocks, finalCount⟩, ordinals, identities, identityLength,
     PendingOwnerRows.empty finalCount finalBlocks, by simp [finalMask], ?_⟩
@@ -2093,11 +2089,11 @@ private theorem ModuleInputsAt.returned {pre post : EndHostState} {event : Nat}
 
 theorem ModuleInputsAt.new_input_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {threads : NonZeroUsize} {obs : EndHostObs} {ret : CallReturn (.newInput threads)}
-    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw)
+    (entry : ModuleInputsAt pre event)
     (graph : sessionGraphAt b state event (.newInput threads) ret pre post obs) :
     ModuleInputsAt post (event + 1) := by
   obtain ⟨input, call, _, frame, _⟩ := graph.1.2.2
-  exact entry.returned (ModuleInputAt.new_input arc call) (funext frame)
+  exact entry.returned (ModuleInputAt.new_input call) (funext frame)
 
 theorem ModuleInputsAt.str_name_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {parent : U32} {text : String} {obs : EndHostObs} {ret : U32}
@@ -2152,12 +2148,12 @@ theorem ModuleInputsAt.take_release_return {b : BuildIdentity} {state pre post :
 
 theorem ModuleInputsAt.release_mem_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.releaseMem id)}
-    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw)
+    (entry : ModuleInputsAt pre event)
     (unpacked : ∀ input, pre.inputs id = some input → InputUnpacked input)
     (graph : sessionGraphAt b state event (.releaseMem id) ret pre post obs) :
     ModuleInputsAt post (event + 1) := by
   obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
-  exact entry.returned ((entry id before read).release_mem arc (unpacked _ read) call) (funext frame.1)
+  exact entry.returned ((entry id before read).release_mem (unpacked _ read) call) (funext frame.1)
 
 theorem ModuleInputsAt.view_op_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {op : ViewCallOp} {obs : EndHostObs} {ret : U32}
@@ -2186,7 +2182,7 @@ theorem ModuleInputsAt.name_native_return {pre post : EndHostState} {event : Nat
 
 theorem ModuleInputsAt.flush_return {b : BuildIdentity} {state pre post : EndHostState}
     {event : Nat} {id : InputId} {obs : EndHostObs} {ret : CallReturn (.flush id)}
-    (entry : ModuleInputsAt pre event) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
+    (entry : ModuleInputsAt pre event) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
@@ -2194,14 +2190,14 @@ theorem ModuleInputsAt.flush_return {b : BuildIdentity} {state pre post : EndHos
     (graph : sessionGraphAt b state event (.flush id) ret pre post obs) :
     ModuleInputsAt post (event + 1) := by
   obtain ⟨before, after, read, call, frame⟩ := graph.1.2.2
-  exact entry.returned ((entry id before read).flush arc okFrame errFrame call) (funext frame.1)
+  exact entry.returned ((entry id before read).flush okFrame errFrame call) (funext frame.1)
 
 theorem ModuleInputsAt.new_root_return {pre post : EndHostState} {event : Nat}
     {threads : NonZeroUsize} {input : parse.Input} (entry : ModuleInputsAt pre event)
-    (arc : ArcGetMutLaw) (call : parse.Input.new_root threads = Result.ok input)
+    (call : parse.Input.new_root threads = Result.ok input)
     (frame : post = pre.setInput event input List.nil) : ModuleInputsAt post (event + 1) := by
   subst post
-  exact entry.set_input (ModuleInputAt.new_root arc call) (Nat.le_succ _) List.nil
+  exact entry.set_input (ModuleInputAt.new_root call) (Nat.le_succ _) List.nil
 
 theorem ModuleInputsAt.enter_root_return_ok {pre post : EndHostState} {event : Nat}
     {id : InputId} {module : U32} {text : Str} {imports : Slice U32} {mask : Slice (U32 × U32)}
@@ -2343,7 +2339,7 @@ theorem ModuleInputsAt.receiver_return {LaterOp : Type → Type} {b : BuildIdent
     · rfl
     · simp [current, core.option.Option.is_some] at read
   have unmasked := (entry.before_event run a.event pre).idle inactive |>.1
-  obtain ⟨witness⟩ := receiver_at_return_of_history run a arc mapErr mapErrOk (fun input read => by
+  obtain ⟨witness⟩ := receiver_at_return_of_history run a arc mapErrOk (fun input read => by
     cases Option.some.inj (read.symm.trans pre)
     have reached := entry.before_event run a.event pre
     exact ⟨reached.ready.rows, unmasked, reached.closureOrder, reached.ownership⟩)

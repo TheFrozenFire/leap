@@ -319,7 +319,7 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
   refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
   intro accepted self onlySelf
-  obtain ⟨_, _, constants, literals⟩ := uninterp_ok phys.keys.tables phys.terms.store.terms.store
+  obtain ⟨_, _, constants, literals⟩ := uninterp_ok phys.keys.tables
     hrep.2.2.2.2.2.1.literals.cached (accepted ▸ call)
   refine ⟨fun n reach => ?_, literals⟩
   rcases constants n reach with declared | ⟨p, mem, named⟩

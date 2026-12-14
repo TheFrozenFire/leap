@@ -1752,7 +1752,7 @@ private theorem release_checking_memory_ok_shape {s s' : parse.Input}
       have hui : InputUnpacked i := by
         have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hu
         exact h0
-      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hui hs1).symm
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked hui hs1).symm
       exact ⟨htf, by rw [← hfr]⟩
     · obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).1

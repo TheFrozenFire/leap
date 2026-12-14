@@ -261,7 +261,7 @@ theorem declarations_loop_flags (self : inductive.Recursors) (inds : Slice induc
   intro loop ih iter ck generated minor_idx out h hsl hg
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases enumerate_next_cases' hnext with ⟨-, rfl⟩ | ⟨hlt, rfl, hsl1, -, -⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨-, rfl⟩ | ⟨hlt, rfl, hsl1, -, -⟩
   · cases Result.ok_injective h
     exact hg
   · dsimp only at h

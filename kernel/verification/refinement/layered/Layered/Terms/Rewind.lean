@@ -70,7 +70,7 @@ theorem arena_drain_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : 
         split at h
         · cases Result.ok_injective h
         · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw.base hex
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw hex
           obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
           split at h
           · rename_i hb2t

@@ -27,7 +27,6 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
     {q rest : Cursor pureSignature} {r : nbe.Fail × nbe.Engine}
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hw : ArenaWF self.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected self n levels args).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected self n levels args).entry q =
@@ -66,7 +65,7 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
     simp only [hb, ↓reduceIte]
     obtain ⟨a, mid2, hconst, h⟩ := body_bind_ok h
     have hconst' : nbe.Engine.constant self n levels = ok a :=
-      nbe.Engine.constant_src hfm hw hq1 hconst
+      nbe.Engine.constant_src hfm hq1 hconst
     rw [hconst']
     first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     exact (body_lift_ok h).1
@@ -243,7 +242,7 @@ theorem nbe.Engine.named_src {self : nbe.Engine} {n : U32} {levels : Slice U32}
     exact hw
   rw [hlist]
   first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-  exact nbe.Engine.constant_src hfm' hw' hq h
+  exact nbe.Engine.constant_src hfm' hq h
 
 /-- Replay closure equality, including both masks read before comparing the captured environments. -/
 theorem nbe.Engine.same_closure_src {self : nbe.Engine} {x y : nbe.V}

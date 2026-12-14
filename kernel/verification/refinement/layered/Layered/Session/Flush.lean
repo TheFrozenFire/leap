@@ -140,7 +140,7 @@ theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b
   sorry
 
 /-- Rechecking a reordered batch on a forked copy of the frozen terms is a settlement step. -/
-theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.Batch} {seen : Slice Bool}
+theorem recheck_frame {a b : parse.Input} {batch : parse.Batch} {seen : Slice Bool}
     {before : Usize} {o : Option (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.recheck a batch seen before = Result.ok (o, b)) :
@@ -148,7 +148,7 @@ theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.B
   sorry
 
 /-- Every returned settlement is a settlement step followed by the import of its verdict's diagnostic into the settled terms. -/
-theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
+theorem settle_batch_pre {a out : parse.Input}
     {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
@@ -193,7 +193,7 @@ theorem dispatch_loop_frame {T1 : Type}
   sorry
 
 /-- Dispatching the queued jobs as a batch is a settlement step on either verdict. -/
-theorem dispatch_batch_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
+theorem dispatch_batch_frame {a b : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched × parse.Batch) (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.dispatch_batch a budgets useNsLex = Result.ok (r, b)) :
@@ -204,19 +204,19 @@ theorem dispatch_batch_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {budgets 
 
 /-- The core after every returned check of the queued jobs: dispatch and settlement are settlement steps, and the
 settlement's verdict imports its diagnostic into the settled terms. -/
-theorem InputCore.check_queued (hArc : ArcGetMutLaw) {a out : parse.Input} {budgets : Usize × Usize}
+theorem InputCore.check_queued {a out : parse.Input} {budgets : Usize × Usize}
     {useNsLex : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.check_queued_with_order a budgets useNsLex = Result.ok (r, out)) : InputCore out rows k := by
   sorry
 
 /-- The core after every returned flush. -/
-theorem InputCore.flush (hArc : ArcGetMutLaw) {a out : parse.Input}
+theorem InputCore.flush {a out : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k :=
   input_flush_preserves (fun s => InputCore s rows k)
-    (fun ha hq => ha.check_queued hArc hq)
+    (fun ha hq => ha.check_queued hq)
     (fun ha _ => ha.congr rfl rfl rfl rfl rfl) hc h
 
 end Layered.Session

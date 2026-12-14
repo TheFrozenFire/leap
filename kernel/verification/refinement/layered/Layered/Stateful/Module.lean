@@ -15634,7 +15634,7 @@ private theorem viewNameState_repCaches {s s' : parse.Input} {g : RepGhost} {n r
       exact hent.1.1.2.1
     · rw [show s'.exprs = s.exprs from congrArg (·.exprs) shape, ht]
       exact hent.1.1.2.2
-    · exact DepClosed.grow hent.1.2.2 hp.terms.phys.store grow.2.2.1 hdeclared
+    · exact DepClosed.grow hent.1.2.2 grow.2.2.1 hdeclared
         (congrArg (·.recording_deps) shape) (congrArg (·.stream_memo) shape)
         (congrArg (·.dependencies) shape)
 
@@ -21427,8 +21427,8 @@ private theorem fresh_registration_fingerprints {s out : parse.Input} {key : U32
     (owners : ∀ h, h ≠ key → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h) :
     FingerprintsAgree s out :=
   fresh_block_fingerprints (keys := [key]) terms keys base identities
-    (fun h mem => (List.mem_singleton.mp mem).symm ▸ absent)
-    (fun h mem => (List.mem_singleton.mp mem).symm ▸ ownerAbsent)
+    (List.forall_mem_singleton.mpr absent)
+    (List.forall_mem_singleton.mpr ownerAbsent)
     (fun h old => decls h (fun same => old (List.mem_singleton.mpr same)))
     (fun h old => owners h (fun same => old (List.mem_singleton.mpr same)))
 
@@ -21625,7 +21625,7 @@ theorem screen_copy_singleton {s : parse.Input} {names : Slice U32} {key : U32}
 set_option maxHeartbeats 1500000 in
 private theorem flagged_install_success {s s' : parse.Input}
     {d : env.Decl} {val : Option U32} {isThm : Bool}
-    (names : NameTablesOK s.env) (store : TermStoreWF s.t.scope)
+    (names : NameTablesOK s.env)
     (mode : s.recording_deps = false) (literals : LiteralAdmission s)
     (flagged : d.unsafe_ = true ∨ d.«partial» = true)
     (identity : d.identity = none) (ordinary : plainKind d.kind)
@@ -21660,7 +21660,7 @@ private theorem flagged_install_success {s s' : parse.Input}
     have terms : a.t = s.t := congrArg (·.t) shape
     have env : a.env = s.env := congrArg (·.env) shape
     have views : a.views = s.views := congrArg (·.views) shape
-    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (terms.symm ▸ store) (prior.2.lit mode literals).cached call
+    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (prior.2.lit mode literals).cached call
     refine ⟨fun n reach => ?_, fun nm appears => env ▸ literal nm (terms.symm ▸ appears)⟩
     rcases reaches n (terms.symm ▸ reach) with declared | ⟨p, mem, named⟩
     · exact .inl ((declared_congr (inp := s) (inp' := a) views env).mp declared)
@@ -21983,7 +21983,7 @@ theorem checked_single_install_frame {s checked inserted out : parse.Input}
     ce.symm ▸ (fun text => rep.packed.nameMapFlat.total text trivial)
   have caches := insert_decl_caches_of_routes
     (ce.symm ▸ rep.packed.envRows) (ce.symm ▸ rep.packed.keys.keys.tables)
-    (ct.symm ▸ rep.packed.terms.phys.store) checkedRoute namesTotal
+    checkedRoute namesTotal
     (rep.caches.of_repStep checkedRepStep) liveIns insertGrow put (termsInserted.symm ▸ decls)
   have jobShape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by
     simp [k', Model.KM.toK]
@@ -23947,7 +23947,7 @@ theorem flagged_declaration_inner_success_repM {blake3 : List UInt8 → Model.Di
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
   let g' : RepGhost := { g with rows := Function.update g.rows rawRow.name (some rawRow) }
   obtain ⟨typeClosed, valueClosed, tyRoot, valRoot, checked, inserted, scope, checkedStep, validated, put, counted⟩ :=
-    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+    flagged_install_success rep.packed.keys.keys.tables
       rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
   have kindPlain : plainKind rawRow.kind := ordinary
   have rowFlags : rawRow.unsafe_ = true ∨ rawRow.«partial» = true := flags
@@ -24167,7 +24167,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     immediate_install_model rep.packed.keys.keys installDen immediate
   let rawRow := immediateRow lowered val false
   obtain ⟨_, _, _, _, checked, inserted, scope, _, _, put, _⟩ :=
-    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+    flagged_install_success rep.packed.keys.keys.tables
       rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
   have ⟨_, checkedShape⟩ := scope
   have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
@@ -24608,7 +24608,7 @@ private theorem arenaFreezePages {T : Type} [ArenaRecord T] {a a' : verified_are
   split at call
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
   obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
   change basePages (back next) = basePages a.base
@@ -24637,7 +24637,7 @@ private theorem arenaTruncatePages {T : Type} {a a' : verified_arena.Arena T} {n
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨_, cut, call⟩ := bind_eq_ok call
@@ -24666,7 +24666,7 @@ private theorem arenaDrainPages {T : Type} {a a' : verified_arena.Arena T} {n : 
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨⟨_, _⟩, cut, call⟩ := bind_eq_ok call
@@ -24868,7 +24868,7 @@ private theorem packedRollbackCore {s out : parse.Input} {k : Model.KM} {ctr : N
   have oldNames := journal.2.2.2.1 m.e0 inJournal
   have oldIntern := journal.2.2.2.2.2.1 m.e0 inJournal
   obtain ⟨journal, snapshot, namesWF, keysWF, noCache⟩ :=
-    env_rollback_journaled arcGetMutLaw journal liveTables.1 liveTables.2.1 hNames hKeys rollbackEnv
+    env_rollback_journaled journal liveTables.1 liveTables.2.1 hNames hKeys rollbackEnv
   have envAgree := snapshot.trans saved.agrees.symm
   have levelLength : arenaLen out.t.u.levels = arenaLen m.inpC.t.u.levels :=
     arenaLen_agree old.levels.mem terms.levels.mem levels
@@ -24897,8 +24897,8 @@ private theorem rollbackPackedImage {s out : parse.Input} {k : Model.KM} {ctr : 
   have termPages := (termsFreezePages packed.terms.phys freeze).trans (termsRewindPages phys rewind)
   obtain ⟨namesPages, keysPages⟩ :=
     envRollbackPages packed.keys.keys.tables.1 packed.keys.keys.tables.2.1 envAt
-  have levelMap := (Layered.Session.terms_rewind_map_flat arcGetMutLaw rewind).trans
-    (Layered.Session.terms_freeze_map_flat arcGetMutLaw freeze)
+  have levelMap := (Layered.Session.terms_rewind_map_flat rewind).trans
+    (Layered.Session.terms_freeze_map_flat freeze)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, frozenHints, _⟩ :=
     terms_freeze_backing freeze
   have hintsAt := (terms_rewind_backing rewind).2.1.trans frozenHints
@@ -24948,8 +24948,8 @@ private theorem rollbackPackedInvariant {s out : parse.Input} {k : Model.KM} {ct
   have kept := frozenKept.trans rewoundKept
   have hintsAt := (terms_rewind_backing rewind).2.1.trans frozenHints
   have envKept := env_rollback_backing envAt
-  have levelMap := (Layered.Session.terms_rewind_map_flat arcGetMutLaw rewind).trans
-    (Layered.Session.terms_freeze_map_flat arcGetMutLaw freeze)
+  have levelMap := (Layered.Session.terms_rewind_map_flat rewind).trans
+    (Layered.Session.terms_freeze_map_flat freeze)
   have wf := core.terms.store.terms.store
   have savedWF := saved.terms.phys.store.terms.store
   have nameReads := arenaReadsOfValues saved.keys.keys.tables.1 core.namesWF core.envAgree.2.2.2.2.2.2.1
@@ -26115,7 +26115,7 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
     obtain ⟨j, h⟩ := List.mem_iff_getElem?.mp hn
     exact depUndoAt_rollback_outer (marks.depUndo n (List.mem_cons_of_mem _ hn)) (marks.depUndo m top)
       (declaredTail n hn) saved.memoLen saved.packed.depsTail
-      (marks.mark (j + 1) n h).packed.depsTail packed.depsTail drain replay truncate
+      packed.depsTail drain replay truncate
   · intro nil
     change rest = [] at nil
     subst rest
@@ -30934,118 +30934,27 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
   · exact hname
   · exact forall₂_translate hdirect
 
-private theorem fixedTest {a b : String}
-    (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
-    Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b) = .ok (decide (a = b)) := by
-  simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff ha hb]
-
-private theorem nativePrintedPrefix {suffix : String}
-    (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    (toStr ("Nat." ++ suffix)).val =
-      [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val := by
-  have fit : ("Nat." ++ suffix).length ≤ 1000 := by
-    rw [String.length_append]
-    change 4 + suffix.length ≤ 1000
-    omega
-  have asciiTail c (hc : c ∈ suffix.toList) : c.toNat < 128 :=
-    of_decide_eq_true (List.all_eq_true.mp ascii c hc)
-  have asciiFull c (hc : c ∈ ("Nat." ++ suffix).toList) : c.toNat < 128 := by
-    rw [String.toList_append] at hc
-    rcases List.mem_append.mp hc with left | right
-    · exact of_decide_eq_true (List.all_eq_true.mp (by decide : "Nat.".toList.all (fun c => decide (c.toNat < 128)) = true) c left)
-    · exact asciiTail c right
-  apply List.map_injective_iff.mpr (fun (a b : U8) h => UScalar.eq_of_val_eq h)
-  rw [List.map_append, toStr_ascii (lit_fits _ fit) asciiFull,
-    toStr_ascii (lit_fits _ (by omega)) asciiTail, String.toList_append, List.map_append]
-  rfl
-
-private theorem nativePrintedTail {suffix : String}
-    (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr
-      (toStr ("Nat." ++ suffix)) { start := 4#usize } = .ok (toStr suffix) := by
-  let full := toStr ("Nat." ++ suffix)
-  have printed : full.val = [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val :=
-    nativePrintedPrefix short ascii
-  change (do
-    let tail ← StdModel.strGet { start := 4#usize, «end» := full.len } full
-    match tail with | none => Result.fail .panic | some value => Result.ok value) = .ok (toStr suffix)
-  have endVal : full.len.val = full.val.length := rfl
-  have startAt : (4#usize : Usize).val = 4 := by decide
-  have charAt : StdModel.charBoundary full 4 = true := by
-    unfold StdModel.charBoundary
-    rw [printed]
-    by_cases empty : (toStr suffix).val = []
-    · simp [empty]
-    · have hlen : 4 ≠ ([78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val).length := by simp [empty]
-      rw [ite_eq_right hlen, List.getElem?_append_right (by decide : [78#u8, 97#u8, 116#u8, 46#u8].length ≤ 4)]
-      simp only [List.length_cons, List.length_nil, Nat.reduceAdd, Nat.sub_self]
-      cases atByte : (toStr suffix).val[0]? with
-      | none =>
-        have outside := List.getElem?_eq_none_iff.mp atByte
-        exact (empty (List.length_eq_zero_iff.mp (by omega))).elim
-      | some b =>
-        have mem : b ∈ (toStr suffix).val := List.mem_of_getElem? atByte
-        have natMem : b.val ∈ ((toStr suffix).val.map (·.val)) := List.mem_map_of_mem mem
-        rw [toStr_ascii (lit_fits _ (by omega))
-          (fun c hc => of_decide_eq_true (List.all_eq_true.mp ascii c hc))] at natMem
-        obtain ⟨c, hc, eq⟩ := List.mem_map.mp natMem
-        exact decide_eq_true (Or.inl (eq ▸ of_decide_eq_true (List.all_eq_true.mp ascii c hc)))
-  have after : StdModel.charBoundary full full.val.length = true := by
-    simp [StdModel.charBoundary]
-  have startLe : 4 ≤ full.val.length := by simp [printed]
-  let extracted : Str :=
-    .from ((full.val.take full.len.val).drop (4#usize : Usize).val) (by
-      have bounded := full.property
-      simp only [List.length_drop, List.length_take]
-      omega)
-  have read : StdModel.strGet { start := 4#usize, «end» := full.len } full = .ok (some extracted) := by
-    unfold StdModel.strGet
-    split
-    · rfl
-    · rename_i invalid
-      exact (invalid (by simp [endVal, startAt, startLe, charAt, after])).elim
-  rw [read, bind_tc_ok]
-  apply congrArg Result.ok
-  apply Slice.ext
-  simp [extracted, Slice.from_val, endVal, startAt, printed]
-
-private theorem nativeCallStart {suffix : String} (short : suffix.length ≤ 990)
-    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
-    core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr ("Nat." ++ suffix))
-      (Array.to_slice (Array.make 4#usize ([78#u8, 97#u8, 116#u8, 46#u8]))) = .ok true := by
-  simp only [core.slice.Slice.starts_with, to_slice_make_val, nativePrintedPrefix short ascii,
-    List.length_append, Nat.le_add_right, ↓reduceIte]
-  simp [List.zip_cons_cons, List.allM, pure, liftFun2, core.cmp.impls.PartialEqU8.eq]
-
-private theorem nativePrefixLength : core.str.Str.len (toStr "Nat.") = .ok 4#usize := by
-  apply congrArg Result.ok
-  apply UScalar.eq_of_val_eq
-  have bytes := toStr_ascii (s := "Nat.") (lit_fits _ (by decide)) (by simp)
-  simpa [Slice.len] using congrArg List.length bytes
-
 local macro "fixed_host_cases" : tactic => `(tactic|
   simp (config := { decide := true, maxSteps := 100000 })
     (discharger := first | apply lit_fits; decide | decide) only
     [builtins.fixed_artifact_name, builtins.reserved_shape, builtins.quotient_name,
       term.literal_support_name, nbe.named_reduction, nbe.EAGER_REDUCE_NAME, core.option.Option.is_some,
-      fixedTest, bind_ok, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte])
+      Layered.Stateful.Native.op_of_str_eq, bind_ok, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte])
 
 open Lean.Parser.Tactic in
 local macro "fixed_nat_case " suffix:str op:ident : tactic => `(tactic|
-  (have start := nativeCallStart (suffix := $suffix) (by decide) (by decide)
-   have tail := nativePrintedTail (suffix := $suffix) (by decide) (by decide)
+  (have start := Layered.Stateful.Native.op_of_starts (suffix := $suffix) (by decide) (by decide)
+   have tail := Layered.Stateful.Native.op_of_tail (suffix := $suffix) (by decide) (by decide)
    fixed_host_cases
    change (do let o ← native.Op.of (toStr ("Nat." ++ $suffix)); .ok o.isSome) = .ok true
    have recognized : native.Op.of (toStr ("Nat." ++ $suffix)) = .ok (some $op) := by
      unfold native.Op.of
      rw [core.str.Str.as_bytes]
      erw [bind_ok]
-     simp only [lift, bind_ok, start, nativePrefixLength, tail, ↓reduceIte]
+     simp only [lift, bind_ok, start, Layered.Stateful.Native.op_of_prefix_len, tail, ↓reduceIte]
      simp (config := {decide := true, maxSteps := 100000})
        (discharger := first | apply lit_fits; decide | decide) only
-       [fixedTest, bind_ok, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]
+       [Layered.Stateful.Native.op_of_str_eq, bind_ok, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]
    rw [recognized, bind_tc_ok]
    rfl))
 
@@ -34279,7 +34188,7 @@ private theorem sealArenaFrame {T : Type} [ArenaRecord T] {a out : verified_aren
   rcases sealArenaParts call with ⟨impossible, _⟩ | ⟨mid, sealed, shared, froze, sealedCall, share, got, rfl, _⟩
   · cases impossible
   cases Option.some.inj got
-  obtain ⟨midWF, len, cells⟩ := arena_freeze_wf arcGetMutLaw wf froze
+  obtain ⟨midWF, len, cells⟩ := arena_freeze_wf wf froze
   obtain ⟨emptyMid, lease, midPages⟩ := arenaFreezeBase wf froze
   obtain ⟨_, _, _, ⟨f, flat, _, _, _⟩, _⟩ :=
     seal_get_with_prefix ArenaRecord.record (freezeBaseLayout midWF.base) sealedCall
@@ -35787,7 +35696,7 @@ private theorem frozenLevelMapOK {m m' : verified_interner.Interner level_ast.Un
     obtain ⟨shape, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     have eq := Option.some.inj shape
     subst f
-    exact ⟨freezeLevelInterner prior freeze, interner_freeze_flat arcGetMutLaw freeze, rfl, interner_freeze_leases freeze⟩
+    exact ⟨freezeLevelInterner prior freeze, interner_freeze_flat freeze, rfl, interner_freeze_leases freeze⟩
 
 private theorem freezeLevelMapRefused {m m' : verified_interner.Interner level_ast.Univ U32}
     (call : verified_interner.Interner.frozen_map
@@ -37175,7 +37084,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
           · rw [ctx]
             exact envOK _ _ env
           · rw [ctx]
-            exact storeInv_staticWorld_agree old.store frame.phys.store old.levels frame.phys.levels exactTerms
+            exact storeInv_staticWorld_agree old.store frame.phys.store exactTerms
               frame.levels.reads.cell agree (.inr cache) packed.envRows oldNames newNames oldKeys newKeys inv
           · exact locals
     · intro st mem
@@ -37199,7 +37108,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
         exact entry.1.1.2.1.mono fun _ ⟨u, h⟩ => ⟨u, hL _ _ h⟩
       · rw [show out.exprs = s.exprs from by rw [frame.shape]]
         exact entry.1.1.2.2.mono fun _ ⟨x, h, bound⟩ => ⟨x, h.mono hN.cells, bound⟩
-      · exact DepClosed.grow entry.1.2.2 old.store hN preserved
+      · exact DepClosed.grow entry.1.2.2 hN preserved
           (by rw [frame.shape]) (by rw [frame.shape]) (by rw [frame.shape])
     · intro rootNode nm marked literalRead
       have same : DepMarked out rootNode ↔ DepMarked s rootNode := by

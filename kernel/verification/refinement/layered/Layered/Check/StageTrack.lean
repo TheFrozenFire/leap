@@ -365,7 +365,7 @@ private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slic
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
   subst hs0'
   obtain ⟨out, hout, h⟩ := bind_eq_ok h
-  obtain ⟨hU, -⟩ := fresh_universe_loop_ok ps ev hnt.1 _ _ _ hout (.inl rfl)
+  obtain ⟨hU, -⟩ := fresh_universe_loop_ok ps ev _ _ _ hout (.inl rfl)
   obtain ⟨enc, henc, h⟩ := bind_eq_ok h
   simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
   obtain ⟨hhead, hchars⟩ := universeText_chars hU
@@ -399,7 +399,7 @@ private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slic
     have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl (fun x hx => (hb x hx).1)
       hpos).2 (Nat.zero_le _) rfl rfl
     obtain ⟨hnt', hgets, -, hxk⟩ := str_name_tables hnt hc hstr
-    have hflat := (str_name_flat hnt hstr).2
+    have hflat := (str_name_flat hstr).2
     have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
       fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
     refine ⟨hnt', (fun K hK => ?_), hflat, hxk, ?_, str_name_compact hc hstr⟩

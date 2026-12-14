@@ -79,8 +79,8 @@ private theorem format_num_display_extend {a b : verified_arena.Arena (alloc.syn
     rw [if_neg h0]
     exact h
 
-theorem keyDisplay_extend {ev ev' : env.Environment} (hw : ArenaWF ev.names)
-    (hw' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
+theorem keyDisplay_extend {ev ev' : env.Environment}
+    (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
     {d : alloc.sync.Arc Str} (h : keyDisplay ev k = Result.ok (some d)) : keyDisplay ev' k = Result.ok (some d) := by
   cases k with
   | Root => simp [keyDisplay] at h
@@ -143,11 +143,11 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
     · subst hi
       rw [cK] at hc
       cases hc
-      refine ⟨display, keyDisplay_extend h1 (by rw [hn']; exact wN) (by rw [hn']; exact xN) hkd, ?_⟩
+      refine ⟨display, keyDisplay_extend (by rw [hn']; exact xN) hkd, ?_⟩
       rw [hn', ← h3, cN]
     · rw [oK i hi] at hc
       obtain ⟨d, hd, hcd⟩ := h9 i k hi0 hc
-      exact ⟨d, keyDisplay_extend h1 (by rw [hn']; exact wN) (by rw [hn']; exact xN) hd,
+      exact ⟨d, keyDisplay_extend (by rw [hn']; exact xN) hd,
         by rw [hn']; exact xN _ _ hcd⟩
   · exact (hng q).imp_right fun ⟨eq, hm⟩ => ⟨display, hkd, eq, hm⟩
 
@@ -533,10 +533,9 @@ theorem env_name_flat_unconditional {ev ev' : env.Environment} {s : Str} {n : U3
     rfl
 
 /-- Interning a string name preserves both flat tables in either interning mode. -/
-theorem str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+theorem str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
-  clear hnt
   exact strNameFlat h
 
 /-- Interning a string name in the legacy table keeps the compact table disabled. -/
@@ -551,7 +550,8 @@ theorem str_name_compact {ev ev' : env.Environment} {pre n : U32} {part : Str} (
   obtain ⟨_, -, run⟩ := bind_eq_ok run
   exact (ordinaryNameTables (by intro h; cases h) run).2
 
-private theorem reservedRecursorNamesLoopFlat :
+/-- The recursor-name loop keeps the name map's flat table. -/
+theorem reserved_recursor_names_loop_fixed :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
       inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
@@ -565,15 +565,6 @@ private theorem reservedRecursorNamesLoopFlat :
     obtain ⟨⟨_, ev⟩, hname, h⟩ := bind_eq_ok h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     exact (ih _ _ _ _ h).trans (strNameFlat hname).2
-
-/-- The recursor-name loop keeps the name map's flat table, on consistent name tables. -/
-theorem reserved_recursor_names_loop_fixed :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      out.2.env.name_map.flat = inp.env.name_map.flat := by
-  intro iter inp names out h _
-  exact reservedRecursorNamesLoopFlat iter inp names out h
 
 /-- `Environment::num_name` without a compact interning table leaves none. Route: as `str_name_compact`, through
 `num_name_in`'s `none` arm. -/

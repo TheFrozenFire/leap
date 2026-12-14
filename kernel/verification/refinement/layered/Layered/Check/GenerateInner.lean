@@ -19,11 +19,10 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
+variable {rows : U32 → Option env.Decl}
 
 /-! ### `check_ctor_param_domains` -/
 
-include hF in
 /-- The closure of `inductive.rs:check_ctor_param_domains`: below `np` binders it returns the next
 parameter after typing the binder's domain and converting it with the parameter's type; at `np` it
 stops the walk. -/
@@ -64,7 +63,7 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
           | Err _ => cases Result.ok_injective hs1'
           | Ok _ =>
             cases Result.ok_injective hs1'
-            obtain ⟨G0, hq0, hckI, -⟩ := infer_sort_post hF hinv ho hinf
+            obtain ⟨G0, hq0, hckI, -⟩ := infer_sort_post hinv ho hinf
             exact ⟨G0, hq0, (congrArg check.Checker.gadgets hckI).trans rfl⟩
         · cases Result.ok_injective hs1
           exact ⟨G, QuotePost.refl hinv ho, rfl⟩
@@ -91,7 +90,6 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
 
 #print axioms param_domains_closure_ok
 
-include hF in
 /-- `Checker::telescope` with the closure of `check_ctor_param_domains`: an accepted walk over a
 constructor type keeps the checker invariant. -/
 theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : inductive.Ctor) :
@@ -133,7 +131,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
     obtain ⟨ra, rb1, rfl, hra, hrb1⟩ := raw_inv hcell hrb
     obtain ⟨⟨d, t⟩, hsm, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨hqS, -⟩ := subst_many_post nativeAuthorizedFrame hinv ho hloc hra hargs hsm
+    obtain ⟨hqS, -⟩ := subst_many_post hinv ho hloc hra hargs hsm
     obtain ⟨⟨⟨r, self1⟩, next1⟩, hcm, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨⟨r3, ck3, s3⟩, ho3c, hcm⟩ := bind_eq_ok hcm
@@ -143,7 +141,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
     cases r3 with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok o =>
-      obtain ⟨rfl, hg3, G1, hq1, hnone, hsome⟩ := param_domains_closure_ok nativeAuthorizedFrame ho3c hqS.inv hqS.outer
+      obtain ⟨rfl, hg3, G1, hq1, hnone, hsome⟩ := param_domains_closure_ok ho3c hqS.inv hqS.outer
       cases o with
       | none =>
         simp only at h
@@ -153,7 +151,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
         simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
         obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
         have hq01 := hqS.trans hq1
-        obtain ⟨hqS2, -⟩ := subst_many_post nativeAuthorizedFrame hq1.inv hq1.outer
+        obtain ⟨hqS2, -⟩ := subst_many_post hq1.inv hq1.outer
           (fun hne => by obtain ⟨ad, had⟩ := hq01.locals; rw [had]; simp [hloc hne])
           (hrb.mono hq01.xN.cells) (hargs.imp fun _ _ h => h.mono hq01.xN.cells) hsm2
         exact ⟨hg3, G1, hq01.trans hqS2⟩
@@ -179,7 +177,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       have h' := Result.ok_injective h
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
-      obtain ⟨hqS, -⟩ := subst_many_post nativeAuthorizedFrame hinv ho hloc hrb hargs hsm
+      obtain ⟨hqS, -⟩ := subst_many_post hinv ho hloc hrb hargs hsm
       exact ⟨rfl, G, hqS⟩
 
 /-- `inductive::check_ctor_param_domains` loop (`inductive.rs:1131-1150`): every constructor's walk
@@ -219,7 +217,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
         | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
       obtain ⟨rc, hrc⟩ := ho.decodes (htys c hc)
       erw [check.Checker.telescope.eq_def] at htel
-      obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok nativeAuthorizedFrame np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
+      obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
         rc hrc pqs hps 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
       obtain ⟨hg', G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer
         (fun c' hc' => lt_of_lt_of_le (htys c' (by rw [hrest] at hc'; exact List.mem_of_mem_tail hc'))
@@ -245,7 +243,6 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
 #print axioms param_domains_tele_loop_ok
 #print axioms check_ctor_param_domains_ok
 
-include hF in
 /-- `inductive::check_formers_and_domains` (`inductive.rs:979-989`): the type formers are certified
 as `check_type_formers_ok` states, read after the constructors' parameter domains are checked. -/
 theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds : Slice inductive.Ind}
@@ -295,7 +292,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     | Ok _ =>
       cases Result.ok_injective h
       obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
-        check_type_formers_ok nativeAuthorizedFrame hinv ho htys hcls hparams hgI htf res ils hout
+        check_type_formers_ok hinv ho htys hcls hparams hgI htf res ils hout
       have hq01 := hq1
       obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hpd hq1.inv hq1.outer
         (fun c hc => lt_of_lt_of_le (hctys c hc)
@@ -433,7 +430,7 @@ theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     obtain ⟨seen, hs, h⟩ := bind_eq_ok h
     obtain ⟨⟨b, todo', seen'⟩, hwalk, h⟩ := bind_eq_ok h
     have hb : b = false := Result.ok_injective h
-    exact has_occ_walk_false hw hs hwalk hb den he hre
+    exact has_occ_walk_false hs hwalk hb den he hre
   · have hn : todo.val = [] := by
       unfold alloc.vec.Vec.is_empty at hempty
       simpa using Result.ok_injective hempty
@@ -1034,7 +1031,7 @@ theorem has_unfixed_data_field_loop_ok (ra : small_args.Arguments) (hra : ArgsOK
     obtain ⟨ft, hft, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok ho.store.terms.store hft
+    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok hft
     cases r with
     | Err _ => cases Result.ok_injective h
     | Ok val =>
@@ -1137,7 +1134,6 @@ def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) 
           (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2 ∧ f ∈ argsVal args) ∨
       PropField W T Δ en f
 
-include hF in
 /-- `inductive::has_unfixed_data_field` (`inductive.rs:1379-1390`): when the constructor has no unfixed
 data field, each of its fields is an argument of its return type or a proposition. -/
 theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
@@ -1163,7 +1159,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     cases Result.ok_injective hiter
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
     obtain ⟨G1, rbP, fqs, rbF, hq1, -, -, hpeel, -, hrun, hfresh, hfp, hnpi, hret⟩ :=
-      ctor_fields_ok hF hcf hinv ho hrc hps
+      ctor_fields_ok hcf hinv ho hrc hps
     obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hret hsp
     cases sres with
     | inr p =>
@@ -1225,7 +1221,7 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
           match hcs : ctors.val, hcl, hc0v with
           | [x], _, hx => simp at hx; rw [hx]
         obtain ⟨rc, hrc⟩ := ho.decodes (hctys c0 (by rw [hctors]; simp))
-        obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok nativeAuthorizedFrame h hinv ho hrc hps
+        obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok h hinv ho hrc hps
         exact ⟨G', hq', fun hb => .inr (.inr ⟨hil, c0, rc, hctors, hrc, hfix hb⟩)⟩
       · rename_i hc1
         have h' := Result.ok_injective h

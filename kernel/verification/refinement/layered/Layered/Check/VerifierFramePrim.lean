@@ -605,7 +605,7 @@ theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over :
   subst hx
   obtain ⟨dm, f⟩ := x
   obtain ⟨ctx, hE⟩ := he
-  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hE hv.store.terms.store call
+  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hE call
   refine ⟨rawTermDenotes_lt hv.store.terms.store hf, fun y hy => ?_⟩
   rcases arm with ⟨-, hn, -⟩ | ⟨-, dom, rd, hd, hrd, -⟩
   · rw [hn] at hy; cases hy

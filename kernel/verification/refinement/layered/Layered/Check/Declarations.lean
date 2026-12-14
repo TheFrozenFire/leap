@@ -347,7 +347,7 @@ theorem declarations_loop_ok (self : inductive.Recursors) (inds : Slice inductiv
   subst hloc
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, hc⟩
+  rcases enumerate_next_cases hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, hc⟩
   · simp only at h
     cases Result.ok_injective h
     have : sliceRest iter.iter = [] := by simp [sliceRest]; omega

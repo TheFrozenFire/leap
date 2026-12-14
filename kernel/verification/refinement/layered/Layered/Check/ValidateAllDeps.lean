@@ -1,3 +1,4 @@
+import Layered.Check.ValidateFrameProof
 import Layered.Check.NdjsonDeps
 import Layered.Check.NameScoping
 import Layered.Check.CheckBlockBasics
@@ -257,7 +258,7 @@ theorem constReach_back {nb na : scope_backend.Storage} (hx : TermArenasExtend n
 
 /-- The dependency table in use stays closed when the node arena grows and every declared constant stays
 declared. -/
-theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.u.levels b.t.scope)
+theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b)
     (hx : TermArenasExtend b.t.scope a.t.scope) (hdecl : ∀ n, Declared b n → Declared a n)
     (hr : a.recording_deps = b.recording_deps) (ho : a.stream_memo = b.stream_memo)
     (hd : a.dependencies = b.dependencies) : DepClosed a := by
@@ -293,7 +294,7 @@ theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b
 
 /-- `inductive::validate_all`'s loop (`inductive.rs:820-836`): the type of every name it revisits, and every
 rule right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
-theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :
+theorem validate_all_loop_deps {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
@@ -402,9 +403,9 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
     | Ok _ =>
     try dsimp only at h
     obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
-      hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
+      builtinsValidateFrame _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hdc3 : DepClosed { input2 with t := t2 } :=
-      DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
+      DepClosed.grow hdc2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
     have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
@@ -431,7 +432,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`): the type of every name of `used`, and every rule
 right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
-theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_deps {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -444,13 +445,13 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
   intro n hn
-  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
+  exact (validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
     ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
 only nodes below the length of an arena in which the types and rule right-hand sides of the names of
 `used` decode. -/
-theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_dep_marks {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -463,7 +464,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
     (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
@@ -472,7 +473,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, the recording mode,
 and outside it the dependency graph. -/
-theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_frame {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -482,7 +483,7 @@ theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', hr, hg⟩
 
 #print axioms validate_all_frame

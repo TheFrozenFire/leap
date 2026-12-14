@@ -2,7 +2,6 @@
 ArcBaseGetMutLaw
 ArcGetMutLaw
 AuthorizedEnvCongr
-AuthorizedMono
 AuthorizedNatReserved
 BuiltinsValidateFrame
 ComputationRulesFrame
@@ -16,7 +15,6 @@ NestedPrefixFrame
 OccurrencesFrame
 OriginalCtorsFrame
 PackedDecodeRoundTripSpec
-PagesTrimLaw
 QuotientPrimitiveSound
 RecursorNamesAuthFrame
 RecursorNamesFrame
@@ -50,4 +48,3 @@ WriteStrsExtendingSpec
 WriteStrsFreshSpec
 WriteWideMasksExtendingSpec
 WriteWideMasksFreshSpec
-WriterDecodesAny

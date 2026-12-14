@@ -46,7 +46,7 @@ theorem InputCore.ofTerms {inp : parse.Input} {t' : term.Terms} {rows : U32 → 
       fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) }
 
 /-- The term-level level builder keeps the physical core of an input. -/
-theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+theorem InputCore.termsLevel {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
     (hl : term.Terms.level inp.t lv = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
     InputCore inp' rows k := by
@@ -59,7 +59,7 @@ theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {row
     rw [← h2]
     exact hu
   have hmap : inp'.t.u.map.base.flat = none := by
-    rw [universes_level_flat hArc hu]
+    rw [universes_level_flat hu]
     exact hc.unpacked.2.2.2.2.2.2.2.2.1
   rw [hinp']
   exact hc.ofTerms hok' hlw' hinst' (fun i y hy => by rw [ht']; exact hy) hxL
@@ -87,11 +87,11 @@ theorem input_level_call {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U
     exact ⟨ht', rfl⟩
 
 /-- The level builder keeps the physical core of an input. -/
-theorem InputCore.level (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
+theorem InputCore.level {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
     (h : parse.Input.level inp lv = Result.ok (idx, inp')) : InputCore inp' rows k := by
   obtain ⟨hl, hinp'⟩ := input_level_call h
-  exact hc.termsLevel hArc hl hinp'
+  exact hc.termsLevel hl hinp'
 
 /-- A node with live children decodes over the existing cells. -/
 theorem rawOfNode_live {t : term.Terms} (hok : StoreOK t.u.levels t.scope) {nc lc : Nat} {nd : expr_ast.Node}
@@ -127,8 +127,7 @@ theorem rawOfNode_live {t : term.Terms} (hok : StoreOK t.u.levels t.scope) {nc l
 
 /-- The term-level node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
-    {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k) {nc lc : Nat}
-    (hlive : NodeHandlesLive nc lc (termLen inp.t.scope) nd)
+    {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
     (hn : term.Terms.node inp.t nd = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
     InputCore inp' rows k := by
   obtain ⟨hok', hxN, huEq, -⟩ := terms_node_store_ok hc.store hn
@@ -167,9 +166,8 @@ theorem input_node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32
 /-- The node builder keeps the physical core of an input when its handles are live. -/
 theorem InputCore.node {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {nd : expr_ast.Node} {idx : U32} (hc : InputCore inp rows k)
-    (hlive : NodeHandlesLive (arenaLen inp.env.name_keys) (arenaLen inp.t.u.levels) (termLen inp.t.scope) nd)
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) : InputCore inp' rows k := by
   obtain ⟨hn, hinp'⟩ := input_node_call h
-  exact hc.termsNode hlive hn hinp'
+  exact hc.termsNode hn hinp'
 
 end Layered.Session

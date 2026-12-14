@@ -608,7 +608,7 @@ private theorem rewind_levels_loop_src {s out : LevelInterner} {removed : alloc.
   obtain ⟨⟨_, next⟩, _, remove, run⟩ := bind_body_ok run
   have source := remove_level_src flat legal remove
   refine (bind_ok_of source).trans ?_
-  have sameFlat := Layered.Session.interner_remove_flat Layered.Check.arcGetMutLaw source
+  have sameFlat := Layered.Session.interner_remove_flat source
   have stillOK : LevelMapBackingOK next.base := fun fm hit => flat fm (sameFlat ▸ hit)
   obtain ⟨_, front⟩ := body_prefix _ _ remove
   exact ih () (_, _) _ _ _ (MBody.evalWith_call_ok run) stillOK

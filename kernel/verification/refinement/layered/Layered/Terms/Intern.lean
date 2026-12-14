@@ -76,8 +76,7 @@ theorem try_from_result_ok {n : Usize} {r : core.result.Result U32 core.num.erro
 /-! ### `NodeSpec` of the two writes -/
 
 private theorem bound_candidates_found (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
-    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex)
-    (hwf : TermStoreWF s) :
+    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex) :
     ∀ iter out, scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi = ok out →
       ∀ id s', out = .inr (id, s') → s' = s ∧ Found s (.Bound i) id := by
   partial_induct scope_backend.Storage.intern_bound_loop0_loop0
@@ -133,7 +132,7 @@ theorem intern_bound_loop0_spec (s : scope_backend.Storage) (i : U32) (hash : U6
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, hf⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, hf⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact nodeSpec_reuse hwf hf
     | inl _ =>
       simp only at h
@@ -220,7 +219,7 @@ theorem intern_bound_spec {s : scope_backend.Storage} {i : U32} {r : Option U32 
 private theorem binary_candidates_found (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
     (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool)
     (ph : alloc.sync.Arc hint_index.HintIndex) (node : expr_ast.Node) (hi : hint_index.HintIndex)
-    (hbk : BinKind kind) (hwf : TermStoreWF s) :
+    (hbk : BinKind kind) :
     ∀ iter out, scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
         ph node hi = ok out →
       ∀ id s', out = .inr (id, s') → s' = s ∧ Found s (binNode kind a b) id := by
@@ -286,7 +285,7 @@ theorem intern_binary_loop0_spec (s : scope_backend.Storage) (kind : scope_backe
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, hf⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact nodeSpec_reuse hwf hf
       · cases Result.ok_injective hs2
     | inl kind1 =>
@@ -510,7 +509,7 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact internOK_same hok _
     | inl _ =>
       simp only at h
@@ -720,7 +719,7 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, -⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact internOK_same hok _
       · cases Result.ok_injective hs2
     | inl kind1 =>
@@ -900,7 +899,7 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
         | inr q =>
           obtain ⟨i1, s3⟩ := q
           cases Result.ok_injective hs1
-          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ hwf _ _ hs2 i1 s3 rfl
+          obtain ⟨rfl, -⟩ := bound_candidates_found s i hash tag ph i _ _ _ hs2 i1 s3 rfl
           exact hc
     | inl _ =>
       simp only at h
@@ -1085,7 +1084,7 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
             obtain ⟨i, s4⟩ := q
             cases Result.ok_injective hs2
             obtain ⟨rfl, -⟩ := binary_candidates_found s kind binder tw a b len hash tag ib ph nd _ hbk
-              hwf _ _ hs3 i s4 rfl
+              _ _ hs3 i s4 rfl
             exact hc
       · cases Result.ok_injective hs2
     | inl kind1 =>

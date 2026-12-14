@@ -48,7 +48,7 @@ Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Se
 | `checkpointErr` | as above | the refusals after a successful flush (identity exhaustion, `begin_transaction`) | W4 | 2 |
 | `commitOk`, `commitErrOwned` | `Transaction.lean` commit lemmas, `nested_transaction_trace` (`Transaction.lean:1142`) | the owned refusal is the flush's | W4 | 2 |
 | `rollbackOk` | `input_rollback_world` (`Transaction.lean:989`) | the busy case (`finish` before rewinding); PhysInv's per-frame snapshot agreement (`EnvJournaled`) with the checkpoint event | W4 | 2 |
-| `whnfOk`, `inferOk`, `defEqOk` | `whnf_under_sound` (`QueryRead.lean:574`), `infer_under_sound` (`QueryRead.lean:775`), `is_def_eq_under_sound` (`Query.lean:1251`) | drained, `MapSame` and `ArenasKeep` read off them | W4 | 2 |
+| `whnfOk`, `inferOk`, `defEqOk` | `whnf_pass_sound`, `infer_pass_sound` (`QueryRead.lean`), `defeq_pass_sound` (`QueryReclose.lean`) | drained, `MapSame` and `ArenasKeep` read off them | W4 | 2 |
 | `whnfErr`, `inferErr`, `defEqErr` | the queries' opening flush | the split into drained-after-flush and poisoned | W4 | 2 |
 
 ## Semantic fields (23)

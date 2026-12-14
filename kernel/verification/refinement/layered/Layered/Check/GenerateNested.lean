@@ -213,14 +213,14 @@ private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
-      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hg hu
+      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store hg hu
       obtain ⟨ra', ha', -⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok v =>
         obtain ⟨x, hx, hloc, -, hxN, -, hxcell, -, -, -, hgL, G1, hq1, -⟩ :=
-          checked_local_ok nativeAuthorizedFrame (ck := { ck with gadgets := some g }) hi ho hl
+          checked_local_ok (ck := { ck with gadgets := some g }) hi ho hl
         have post : QuotePost rows G Δ ck.en ckL.en G1 := hq1
         obtain ⟨p, hpush, h⟩ := bind_eq_ok h
         obtain ⟨⟨body, t⟩, hsubst, h⟩ := bind_eq_ok h
@@ -356,7 +356,7 @@ theorem originalCtorsFrame : OriginalCtorsFrame := by
         intro c hc
         obtain ⟨safe, raw, hraw⟩ := ctorDen c hc
         exact ⟨safe.trans hsafe.symm, raw, (ht.symm ▸ hraw).mono post1.xN.cells⟩
-      obtain ⟨G2, post2, -, -⟩ := check_ctors_ok nativeAuthorizedFrame hcheck ctor1 post1.inv post1.outer level1 (by simpa only [vec_deref_val] using params1) values1 gadgets1
+      obtain ⟨G2, post2, -, -⟩ := check_ctors_ok hcheck ctor1 post1.inv post1.outer level1 (by simpa only [vec_deref_val] using params1) values1 gadgets1
       have post := post1.trans post2
       have hxN : TermArenasExtend inp.t.scope ck2.en.t.scope := ht ▸ post.xN
       have hxL : ArenaExtends inp.t.u.levels ck2.en.t.u.levels := ht ▸ post.xL
@@ -447,7 +447,7 @@ theorem occurrencesFrame : OccurrencesFrame := by
     checker_with_safety_ok hck entry.storeOK entry.levelWF entry.instOK entry.envOK hknown
       entry.resolutions.knownOK (worldOf_static _ _ _ _) (fun n hn => entry.natReserved ⟨n, hn⟩) hstore
   have appendLocals : locals.val = ck.en.locals.val ++ locals.val := by rw [hempty]; rfl
-  obtain ⟨inv1, outer1, -⟩ := inv0.term_step (lv := locals) (lb := binders) nativeAuthorizedFrame outer0
+  obtain ⟨inv1, outer1, -⟩ := inv0.term_step (lv := locals) (lb := binders) outer0
     appendLocals outer0.store outer0.levels outer0.inst (TermArenasExtend.refl _) (.refl _)
   obtain ⟨rfl, G2, post⟩ := occurrencesLoopPost _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop
     _ _ rfl G0 Δ inv1 outer1
@@ -512,7 +512,7 @@ private theorem restoredTypesPost {rows : U32 → Option env.Decl} {ck ck' : che
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok level =>
-    obtain ⟨G1, step, -, -⟩ := infer_sort_post nativeAuthorizedFrame inv outer hsort
+    obtain ⟨G1, step, -, -⟩ := infer_sort_post inv outer hsort
     cases hk : d.kind <;> simp only [hk] at h
     all_goals first
       | (cases Result.ok_injective h; exact ⟨G1, step⟩)
@@ -657,8 +657,8 @@ generation and the zero-rank check leave, the original types are declared with t
 generated metadata, their constructors are checked and declared, and the restored recursors are
 declared without rules, checked, and given their rules. The output's environment holds exactly the
 input's rows, the metadata rows, the constructors' rows and the restored recursors. -/
-theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
-    (hccr : ComputationRulesFrame) {rows : U32 → Option env.Decl} {input4 input5 input6 input7 input8
+theorem generate_nested_tail_ok
+    {rows : U32 → Option env.Decl} {input4 input5 input6 input7 input8
       input9 input10 input11 input12 : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {result : U32} {ils : alloc.vec.Vec U32}
     {restored v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
@@ -734,8 +734,8 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     intro c hm
     obtain ⟨raw, hr, _⟩ := (hcfs c hm).1.1
     exact ⟨hSafe c hm, raw, ht5.symm ▸ hr⟩
-  obtain ⟨h6, hg6, _, hEntry6, _⟩ := hOC _ _ _ _ _ _ _ _ _ hoc hEntry5 hFormer hCtors (ht5.symm ▸ hres)
-  obtain ⟨h7, hg7, hGen7, hEntry7, _⟩ := hOcc _ _ _ _ _ _ hocc hEntry6
+  obtain ⟨h6, hg6, _, hEntry6, _⟩ := originalCtorsFrame _ _ _ _ _ _ _ _ _ hoc hEntry5 hFormer hCtors (ht5.symm ▸ hres)
+  obtain ⟨h7, hg7, hGen7, hEntry7, _⟩ := occurrencesFrame _ _ _ _ _ _ hocc hEntry6
   have hg7' : TermsGrow input4.t input7.t := ht5 ▸ hg6.trans hg7
   obtain ⟨_, hlw7, _, hN7, hL7⟩ := hg7' hok4 hlw4 hinst4
   have he6 : input6.env = input5.env := by simpa only using congrArg parse.Input.env h6
@@ -783,7 +783,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     ht9.symm ▸ hE9own (hE8own hEntry7.envOK hE7) hE8
   have hEntry9 := hEntry7.afterDeclare hEnv9 (ht9.symm ▸ hE9) hSub9 ht9 (hn9.trans hn8) (hk9.trans hk8) hb9 hCache9 hNat9
     (hEntry7.retained_afterDeclare hEnv9 hSub9 ht9 (hn9.trans hn8) (hk9.trans hk8) (hp9.trans hp8) hGen7)
-  obtain ⟨h10, hg10, hEntry10, _⟩ := hRS _ _ _ _ _ _ hcar hEntry9
+  obtain ⟨h10, hg10, hEntry10, _⟩ := restoredFrame _ _ _ _ _ _ hcar hEntry9
   obtain ⟨_, hlw10, _, hN10, hL10⟩ := hg10 hEntry9.storeOK hEntry9.levelWF hEntry9.instOK
   have he10 : input10.env = input9.env := by simpa only using congrArg parse.Input.env h10
   have hRows10 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input10.t input10.env d := by
@@ -792,7 +792,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     exact hd9.mono hN10 hEntry9.levelWF.mem hlw10.mem hL10
       ((congrArg env.Environment.names he10).trans (hn9.trans hn8))
   obtain ⟨h11, hs11, hlw11, hi11', hN11, hL11, _, hEntry11⟩ :=
-    hccr _ _ _ _ _ _ hcr hEntry10 (fun d hd => (hRows10 d hd).computationHandles hEntry10.storeOK.terms.store)
+    computationRulesFrame _ _ _ _ _ _ hcr hEntry10 (fun d hd => (hRows10 d hd).computationHandles hEntry10.storeOK.terms.store)
   have he11 : input11.env = input10.env := by simpa only using congrArg parse.Input.env h11
   have hRows11 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input11.t input11.env d :=
     fun d hd => (hRows10 d hd).mono hN11 hlw10.mem hlw11.mem hL11 (congrArg env.Environment.names he11)
@@ -1105,8 +1105,8 @@ the auxiliary run grows the terms and the consistent name tables and restores re
 admissible; with the saved declarations back, the original types, their constructors and the restored
 recursors are declared. The output's environment holds exactly the input's rows, the metadata rows, the
 constructors' rows and the restored recursors, over grown terms and the auxiliary run's name tables. -/
-theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
-    (hccr : ComputationRulesFrame) {rows : U32 → Option env.Decl} {input3 inpC input4 input4z input5 input6 input7
+theorem generate_nested_restored_ok {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} {input3 inpC input4 input4z input5 input6 input7
       input8 input9 input10 input11 out : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
     {decls v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
@@ -1126,7 +1126,6 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
     (hn4 : input4.env.names = inpC.env.names) (hm4 : input4.env.name_map = inpC.env.name_map)
     (hk4 : input4.env.name_keys = inpC.env.name_keys) (hi4 : input4.env.name_intern = inpC.env.name_intern)
     (ht4 : input4.t = inpC.t)
-    (hzr : inductive.Nested.check_zero_rank nst input4 res = Result.ok (.Ok (), input4z))
     (hzrFields : input4z = { input4 with t := input4z.t }) (hzrGrow : TermsGrow input4.t input4z.t)
     (hEntry4z : GenerationCheckInput input4z checks4 rows)
     (hReset4 : ∃ before, nbe.Store.reset_keeping_verdicts before = Result.ok checks4)
@@ -1189,7 +1188,7 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
     fun d hd => (hrowsC d hd).mono hNZ hlC.mem hlZ.mem hLZ hn4z
   have hResZ := Nat.lt_of_lt_of_le hresC (arenaLen_le_of_extends hlC.mem hlZ.mem hLZ)
   obtain ⟨ds, hds, hgOut, hnOut, hmOut, hkOut, hiOut, hstore, hsub, hEOut, hEOutOwn⟩ :=
-    generate_nested_tail_ok hOC hOcc hRS hccr hsZ hlZ hiZ hE4z hEntry4z hReset4 hCache5 hCache9 hNat5 hNat9
+    generate_nested_tail_ok hsZ hlZ hiZ hE4z hEntry4z hReset4 hCache5 hCache9 hNat5 hNat9
       hSafe hResZ hi0 (fun i hi => hGrowFacts _ (hfs i hi))
       (fun c hc => ⟨hGrowFacts _ (hcfs c hc).1, (hcfs c hc).2⟩) hdi hoc hocc hdc hwr hdcl hcar hcr hir hRestored
   obtain ⟨_, hlOut, _, _, hLOut⟩ := hgOut hsZ hlZ hiZ

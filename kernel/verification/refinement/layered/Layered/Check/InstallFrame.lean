@@ -596,7 +596,6 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
       (d.kind = .Axiom ∧ ∀ s, arenaCell ev.names d.name.val = some s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
-    (hNWF : ArenaWF ev.names)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t := by
   apply builtins_validate_plain_eq _ h

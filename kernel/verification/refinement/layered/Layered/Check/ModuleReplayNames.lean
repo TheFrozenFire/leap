@@ -627,7 +627,7 @@ theorem begin_env_compact {e1 e2 : env.Environment} {n : Usize}
 
 theorem checkpoint_compact {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope)
@@ -635,7 +635,7 @@ theorem checkpoint_compact {before after : parse.Input} {cp : parse.transaction.
     (memo : InstOK before.t) (names : NameKeysOK before.env) :
     after.env.compact_name_intern = before.env.compact_name_intern := by
   obtain ⟨_, flush, _, began, _⟩ := Layered.Check.input_checkpoint_frame call
-  have frame := flush_success_frame arc mapErr mapErrOk store levels memo names.tables.flush flush
+  have frame := flush_success_frame mapErr mapErrOk store levels memo names.tables.flush flush
   exact (begin_env_compact began).trans frame.compact
 
 /-- Both name-table frames refer to the same actual precheck state. -/
@@ -702,10 +702,10 @@ theorem ReaderBinds.replayed_name_keys {H : Type} {inst : parse.artifact.Section
   obtain ⟨store, levels, memo, names, _, _⟩ :=
     checkpoint_physical entry.publication arc mapErr mapErrOk ready.store ready.levels ready.inst ready.names
   have pubComp : entry.promoted.env.compact_name_intern = none :=
-    (checkpoint_compact entry.publication arc mapErr mapErrOk ready.store ready.levels ready.inst ready.names).trans ready.compact
+    (checkpoint_compact entry.publication mapErr mapErrOk ready.store ready.levels ready.inst ready.names).trans ready.compact
   obtain ⟨_, _, _, markedNames, _, _⟩ := checkpoint_physical entry.moduleMark arc mapErr mapErrOk store levels memo names
   have markedComp : entry.marked.env.compact_name_intern = none :=
-    (checkpoint_compact entry.moduleMark arc mapErr mapErrOk store levels memo names).trans pubComp
+    (checkpoint_compact entry.moduleMark mapErr mapErrOk store levels memo names).trans pubComp
   obtain ⟨pubRows, pubMask, _, _, _⟩ := checkpoint_rows arc mapErrOk table entry.publication
   obtain ⟨markedRows, markedMask, _, _, _⟩ := checkpoint_rows arc mapErrOk pubRows entry.moduleMark
   have empty : entry.marked.views.partial_definitions.val = [] := by rw [markedMask, pubMask, unmasked]

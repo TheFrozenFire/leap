@@ -416,12 +416,12 @@ theorem append_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base
 
 /-- `arc_exclusive_mut` of a base under the `Arc::get_mut` contract lends the base and writes back
 what it is given. -/
-theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Base T}
+theorem arc_exclusive_base {T : Type} {x b : storage.Base T}
     {back : storage.Base T → alloc.sync.Arc (storage.Base T)}
     (h : verified_exclusive.arc_exclusive_mut x = Result.ok (b, back)) : b = x ∧ ∀ y, back y = y := by
   unfold verified_exclusive.arc_exclusive_mut at h
   obtain ⟨⟨o, gback⟩, hgm, h1⟩ := bind_eq_ok h
-  rcases arc x o gback hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+  rcases arcBaseGetMutLaw x o gback hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
   · obtain ⟨_, hexp, _⟩ := bind_eq_ok h1
     simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
   · obtain ⟨⟨t0, expBack⟩, hexp, h2⟩ := bind_eq_ok h1
@@ -432,7 +432,7 @@ theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Ba
 
 /-- A returning `freeze` moves the arena's tail into its base: the base keeps the layout and the
 cache, and reads every cell of the arena. -/
-theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a)
+theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} (hl : ArenaLayout a)
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     BaseLayout a'.base ∧
       (∀ fl, a'.base.flat = some fl → ∃ f, a.base.flat = some f ∧ fl.pages = f.pages) ∧
@@ -443,7 +443,7 @@ theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verifi
 contract, sealed and shared. It keeps the layout and the cache family, and reads every cell of the
 arena. -/
 theorem seal_shared_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b1 : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
+    (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
     BaseLayout b1 ∧ CacheFamily Leap.EndStatement.ArenaRecord.record b1 ∧
       ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
@@ -492,7 +492,7 @@ theorem BaseKeeps.share {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verifi
   sorry
 
 theorem BaseKeeps.seal_shared {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
+    (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b, a')) : BaseKeeps a b := by
   sorry
 
@@ -537,7 +537,7 @@ structure FrozenKeeps (s : scope_backend.Storage) (fs : scope_backend.FrozenStor
   strs : BaseKeeps s.strs fs.strs
 
 /-- Sealing a term storage freezes bases that keep its reads. -/
-theorem FrozenKeeps.seal_shared (arc : ArcBaseGetMutLaw) {s s' : scope_backend.Storage}
+theorem FrozenKeeps.seal_shared {s s' : scope_backend.Storage}
     {fs : scope_backend.FrozenStorage} (hl : StorageLayout s)
     (h : scope_backend.Storage.seal_shared s = Result.ok (some fs, s')) : FrozenKeeps s fs := by
   sorry

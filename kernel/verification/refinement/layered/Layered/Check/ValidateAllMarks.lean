@@ -33,9 +33,8 @@ theorem dep_mono_loop_marks
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (todo : alloc.vec.Vec U32) (self : parse.Input)
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok out)
-    (hok : out.1 = .Ok ()) (hwf : TermStoreWF self.t.scope) :
+    (hok : out.1 = .Ok ()) :
     ∀ u, MarkedS self.stream_memo u → MarkedS out.2.1.stream_memo u := by
-  clear hwf
   revert todo self out
   suffices ∀ todo self out,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok out → out.1 = .Ok () →
@@ -61,7 +60,6 @@ theorem dep_mono_loop_marks
 
 /-- `check_dependencies_monotonic` (`parse.rs`) keeps every mark of the stream memo and marks its root. -/
 theorem dep_mono_marks {self self' : parse.Input} {root : U32}
-    (hwf : TermStoreWF self.t.scope)
     (h : parse.Input.check_dependencies_monotonic self root = Result.ok (.Ok (), self')) :
     (∀ u, MarkedS self.stream_memo u → MarkedS self'.stream_memo u) ∧ MarkedS self'.stream_memo root := by
   unfold parse.Input.check_dependencies_monotonic at h
@@ -79,7 +77,7 @@ theorem dep_mono_marks {self self' : parse.Input} {root : U32}
     cases u
     simp only [core.result.Result.is_err, bind_ok] at h
     cases Result.ok_injective h
-    have keep := dep_mono_loop_marks _ _ hloop rfl hwf
+    have keep := dep_mono_loop_marks _ _ hloop rfl
     have marked := (set_deps_ok_spec hm).1
     exact ⟨fun u hu => keep u ((marked u).mpr (.inr hu)), keep root ((marked root).mpr (.inl rfl))⟩
 
@@ -141,7 +139,7 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) 
       refine ⟨fun _ h => h, .inl ?_⟩
       simpa only [DepMarked, hra, ↓reduceIte] using (deps_ok_iff hhit).mp rfl
     | false =>
-      obtain ⟨mono, atRoot⟩ := dep_mono_marks wf call
+      obtain ⟨mono, atRoot⟩ := dep_mono_marks call
       refine ⟨fun u hu => ?_, .inl ?_⟩
       · simp only [DepMarked, hra, hrb, ↓reduceIte] at hu ⊢
         exact mono u hu
@@ -199,7 +197,7 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
       · exact hall r hr
 /-- `inductive::validate_all`'s loop (`inductive.rs:981-1000`): the type of every name it revisits, and every rule
 right-hand side of a recursor among them, ends marked or a quiet leaf. -/
-theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :
+theorem validate_all_loop_marks {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
@@ -296,10 +294,10 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
     | Ok _ =>
     try dsimp only at h
     obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
-      hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
+      builtinsValidateFrame _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hsok2 : StoreOK input2.t.u.levels input2.t.scope := by rw [ht2]; exact hsok
     have hdc3 : DepClosed { input2 with t := t2 } :=
-      DepClosed.grow hdc2 hsok2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
+      DepClosed.grow hdc2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨monoR, xR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
     have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
@@ -320,7 +318,7 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
 
 /-- `inductive::validate_all` (`inductive.rs:981-1000`): the type of every name of `used`, and every rule right-hand
 side of a recursor among them, ends marked or a quiet leaf, and every mark stays. -/
-theorem validate_all_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_marks {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -332,7 +330,7 @@ theorem validate_all_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨mono, hx, hall⟩ := validate_all_loop_marks hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨mono, hx, hall⟩ := validate_all_loop_marks _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨mono, hx, fun n hn => hall n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
 
 end Layered.Check

@@ -728,7 +728,7 @@ private theorem select_partial_axioms_frame_loop (arc : ArcGetMutLaw)
                   ih remaining { views with partial_definitions := saved } next _ _ _ call nextRows
                     (by simpa only [Leap.Refinement.Models.vec_push_val pushed, alloc.sync.Arc.new, masked] using extended)
                 exact ⟨final, finalRows, finalMask, finalCurrent, finalViews, finalNames.trans names,
-                  fun snaps hj => finalJournal snaps (replace_view_declaration_journaled arc hj replaced)⟩
+                  fun snaps hj => finalJournal snaps (replace_view_declaration_journaled hj replaced)⟩
               · obtain ⟨_, _, call⟩ := bind_eq_ok call
                 cases Result.ok_injective call
 

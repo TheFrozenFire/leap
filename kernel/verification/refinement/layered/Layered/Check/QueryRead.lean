@@ -221,7 +221,7 @@ theorem whnf_zero_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final whnf pass over the checker's input world. -/
-theorem whnf_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : n.val = 0) (pass : QueryPass ev params (.Whnf e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -255,7 +255,7 @@ theorem whnf_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {row
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, -, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   have he : e.val < termLen ck.en.t.scope := by rw [ht]; exact hev
-  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hF hinv ho he hred
+  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hinv ho he hred
   exact whnf_zero_of_reduce hq.d hlv ht henv hctx hkn hpar hqp hmot
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
@@ -267,7 +267,7 @@ pass's environment, context and known constants and extends its terms, which the
 invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck' : check.Checker),
@@ -298,7 +298,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
                 L.E[.nil] ⊢ w' ≡ w₂ : T) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (whnf_under_query h)
-  obtain ⟨checkCall, sound⟩ := whnf_zero_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨checkCall, sound⟩ := whnf_zero_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck', start, passes, pass.1, checkCall, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
@@ -506,7 +506,7 @@ theorem infer_zero_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final infer pass over the checker's input world. -/
-theorem infer_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : n.val = 0) (pass : QueryPass ev params (.Infer e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -541,7 +541,7 @@ theorem infer_zero_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   intro G hok hlw hinst hE hK hNat hst _
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus0 hinf
+  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hinv ho hus0 hinf
   exact infer_zero_of_infer hq.d hlv ht henv hctx hkn hloc hpar hqp hlocs hmot
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
@@ -553,7 +553,7 @@ of the returned term, which is a type, and all readings of either agree. The che
 context and known constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (hn : n.val = 0) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck' : check.Checker),
@@ -586,7 +586,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
               L.E[.nil] ⊢ T ≡ T₂ : .sort u) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (infer_under_query h)
-  obtain ⟨checkCall, sound⟩ := infer_zero_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨checkCall, sound⟩ := infer_zero_pass_sound hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck', start, passes, pass.1, checkCall, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
   obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
@@ -687,13 +687,13 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   have hlsn : ls.val.length = n.val := by rw [hys0, hnil, List.nil_append]; exact hlen0 rfl
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -790,7 +790,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final whnf pass over the checker's input world. -/
-theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem whnf_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (pass : QueryPass ev params (.Whnf e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -845,75 +845,13 @@ theorem whnf_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
-  obtain ⟨hpost, -, _, _, _, hraws⟩ := openRun_post hF hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨hpost, -, _, _, _, hraws⟩ := openRun_post hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
   rw [hbs1] at hraws
   cases hraws with
   | cons hrawA _ =>
     have hrl : r.val < termLen t1.scope := rawTermDenotes_lt hpost.outer.store.terms.store hrawA
-    obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hF hpost.inv hpost.outer hrl hred
+    obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hpost.inv hpost.outer hrl hred
     exact whnf_pos_of_reduce hn hq.d hrun0 hbs1 hlv hbind' hinv ho ht henv hctx hkn hloc hpar hev hqp2 hlocs2 hwl hmot
-
-open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
-/-- `Input::whnf_under` with binders to open (`parse/query.rs:29-34`): at the last pass of its query, over terms
-satisfying the term-store and environment invariants and any store invariant of the pass's store, in every
-logical world agreeing with the final checker's world on the opened body, the opened locals' types and the
-materialized local frame: for every well-formed telescope read from the operand's peeled binders and every typed
-reading of the peeled body, the returned term has `n` λs whose domains match the source binders as `QueryPost`
-asks, and a body read in the telescope as a term definitionally equal to the body's reading. The checker keeps the
-pass's environment, context and known constants and extends its terms, which the returned input keeps with their
-invariants. The store invariant's native field
-is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
-(`VerdictsOK.nativeOK_static`). -/
-theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
-    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
-    (hn : 0 < n.val) (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck2 ck' : check.Checker) (ls bs : alloc.vec.Vec U32) (r w0 : U32),
-      QueryStart inp (.Whnf e) ready store ∧ QueryPasses ready.env params (.Whnf e) n ready.t store (t, s) ∧
-      QueryChecker ready.env params t s ck ∧
-      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [r] ∧ check.Checker.reduce ck1 r = Result.ok (.Ok w0, ck2) ∧
-      check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 true = Result.ok (w, ck') ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } ∧
-      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-        EnvOK t ready.env synthetic.Context.LIVE rows →
-        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
-        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
-          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
-        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
-        e.val < termLen t.scope →
-        ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
-        inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
-          WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
-            CCtxNames (engineWorld ck'.en).node Δfin c) ∨
-            ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
-          L.ps = params.val → L.unsafe_ = false →
-          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
-            peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
-          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
-          ∀ (e₁ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
-            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ → (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
-            ∃ (lamDoms : List U32) (resBody : U32) (w' : Expr L.ζ L.ps.length n.val),
-              peelWrittenLams L.nodes n.val w = some (lamDoms, resBody) ∧
-              (∀ A : CapturedArenas, A.nodes = L.nodes → A.levels = L.srcLevels →
-                ReturnedDomainsMatch L.E L.B A L.ps L.hnodup Ξ lamDoms) ∧
-              TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody w' T ∧
-              ExprProjTeleOK L.E L.B L.nodes resBody w' ∧
-              (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ w'.subst Ξ.letSubst : T)) := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
-    query_last_pass (whnf_under_query h)
-  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := whnf_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
-  refine ⟨ready, store, s, t, ck, ck1, ck2, ck', ls, bs, r, w0, start, passes, pass.1, openRun, bodies, checkCall, reclose, pass.2.2, hout, ?_⟩
-  intro G hok hlw hinst hE hK hNat hst he
-  obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
-    sound G hok hlw hinst hE hK hNat hst he
-  have outTerms := congrArg parse.Input.t hout
-  exact ⟨env, ctx, known, nodes, levels, outTerms, outTerms.symm ▸ storeOK, outTerms.symm ▸ levelWF,
-    outTerms.symm ▸ inst, semantics⟩
-
-#print axioms whnf_under_sound
 
 open Metalean Layered.Nbe Layered.Nbe.Physical in
 private theorem inferSuccessAvoids {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
@@ -1030,13 +968,13 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
   have hlsn : ls.val.length = n.val := by rw [hys0, hnil, List.nil_append]; exact hlen0 rfl
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -1146,7 +1084,7 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final infer pass over the checker's input world. -/
-theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem infer_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {e w : U32} {n : Usize}
     (hn : 0 < n.val) (pass : QueryPass ev params (.Infer e) n t s ck (.Ok (.Term w)) ck' none) :
@@ -1203,79 +1141,10 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
-  obtain ⟨hpost, -⟩ := openRun_post hF hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
-  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hF hpost.inv hpost.outer hus0 hred
+  obtain ⟨hpost, -⟩ := openRun_post hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hpost.inv hpost.outer hus0 hred
   have avoids := inferSuccessAvoids hpost.inv hred
   exact infer_pos_of_infer hn hq.d hrun0 hbs1 hlv hbind' hinv ho ht henv hctx hkn hloc hpar hev
     hqp2 hlocs2 hwl hmot avoids
-
-open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
-/-- `Input::infer_under` with binders to open (`parse/query.rs:38-43`): at the last pass of its query, over terms
-satisfying the term-store and environment invariants and any store invariant of the pass's store, in every
-logical world agreeing with the final checker's world on the opened body, the opened locals' types and the
-materialized local frame: for safely scoped input and every well-formed telescope read from its peeled binders,
-the returned term has `n` Πs whose domains match the source binders as `QueryPost` asks, and a body read in the
-telescope as a type of a reading of the peeled body. The checker keeps the pass's environment, context and known
-constants and extends its terms, which the returned input keeps with their invariants. The store invariant's native field
-is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
-(`VerdictsOK.nativeOK_static`). -/
-theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
-    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
-    (hn : 0 < n.val) (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck2 ck' : check.Checker) (ls bs : alloc.vec.Vec U32) (r w0 : U32),
-      QueryStart inp (.Infer e) ready store ∧ QueryPasses ready.env params (.Infer e) n ready.t store (t, s) ∧
-      QueryChecker ready.env params t s ck ∧
-      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [r] ∧ check.Checker.infer ck1 r true = Result.ok (.Ok w0, ck2) ∧
-      check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 false = Result.ok (w, ck') ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } ∧
-      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-        EnvOK t ready.env synthetic.Context.LIVE rows →
-        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
-        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
-          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
-        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
-        e.val < termLen t.scope →
-        ck'.en.env = ready.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
-        TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
-        inp'.t = ck'.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
-          WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
-            CCtxNames (engineWorld ck'.en).node Δfin c) ∨
-            ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
-          L.ps = params.val → L.unsafe_ = false →
-          ∀ {pre' : punitEnv.as ⟶ L.E.as} (B' : BindingTable L.E pre') (A : CapturedArenas),
-            A.nodes = L.nodes → SafeScopedExpr B' A L.ps 0 e →
-          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
-            peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
-          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
-            ∃ (piDoms : List U32) (resBody : U32) (e₀ T : Expr L.ζ L.ps.length n.val) (uT : Level L.ps.length),
-              peelWrittenPis L.nodes n.val w = some (piDoms, resBody) ∧
-              (∀ A' : CapturedArenas, A'.nodes = L.nodes → A'.levels = L.srcLevels →
-                ReturnedDomainsMatch L.E L.B A' L.ps L.hnodup Ξ piDoms) ∧
-              TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody T (.sort uT) ∧
-              ExprProjTeleOK L.E L.B L.nodes resBody T ∧
-              TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₀
-                (T.subst Ξ.letSubst) ∧
-              ExprProjTeleOK L.E L.B L.nodes body₁ e₀ ∧
-              (L.E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT) ∧
-              (L.E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst : T.subst Ξ.letSubst)) := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
-    query_last_pass (infer_under_query h)
-  obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := infer_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
-  refine ⟨ready, store, s, t, ck, ck1, ck2, ck', ls, bs, r, w0, start, passes, pass.1, openRun, bodies, checkCall, reclose, pass.2.2, hout, ?_⟩
-  intro G hok hlw hinst hE hK hNat hst he
-  obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, Δfin, semantics⟩ :=
-    sound G hok hlw hinst hE hK hNat hst he
-  have outTerms := congrArg parse.Input.t hout
-  refine ⟨env, ctx, known, nodes, levels, outTerms, outTerms.symm ▸ storeOK, outTerms.symm ▸ levelWF,
-    outTerms.symm ▸ inst, Δfin, ?_⟩
-  intro L hL hps hus _ B' A hAn hsafe bs body peel
-  apply semantics L hL hps hus bs body peel
-  intro raw read
-  have scopedBody := safeScoped_peel n.val hsafe (by rw [hAn]; exact peel)
-  exact (safeScoped_raw scopedBody (by rw [hAn]; exact read)).1
-
-#print axioms infer_under_sound
 
 end Layered.Check

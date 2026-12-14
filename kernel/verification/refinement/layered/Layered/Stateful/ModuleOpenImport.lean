@@ -2608,7 +2608,7 @@ private theorem import_replay_close_backing
       · rw [show replayed.exprs = opened.exprs from congrArg (·.2.2.2.2.2.1) data]
         exact prior.1.2.2.mono fun _ ⟨raw, h, bound⟩ => ⟨raw, h.mono growth.2.2.1.cells, bound⟩
       · let noStream := { replayed with stream_memo := opened.stream_memo }
-        have closed : DepClosed noStream := DepClosed.grow prior.2.2 rep.packed.terms.phys.store
+        have closed : DepClosed noStream := DepClosed.grow prior.2.2
           growth.2.2.1 declared (rollback.constant.1.trans prior.2.1.symm) rfl
           deps
         have off : noStream.recording_deps = false := rollback.constant.1

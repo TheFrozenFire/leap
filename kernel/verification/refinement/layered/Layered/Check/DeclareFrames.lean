@@ -561,12 +561,6 @@ theorem GenFrame.refl (a : parse.Input) : GenFrame a a := ⟨InputOuterEq.refl a
 theorem GenFrame.trans {a b c : parse.Input} (h1 : GenFrame a b) (h2 : GenFrame b c) : GenFrame a c :=
   ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
 
-/-- Selecting a stage's checking store reads the input only. -/
-theorem stage_store_genFrame {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
-    {store rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (store, rest)) :
-    GenFrame inp inp :=
-  GenFrame.refl inp
-
 private theorem validate_all_rules_outer_eq (n0 : U32)
     (iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
     (name1 : U32) (decl : alloc.sync.Arc env.Decl) (i i1 i2 i3 : Usize)
@@ -2564,13 +2558,11 @@ private theorem redeclaration_occupancy {i : parse.Input} {d : declaration.Decla
 /-- A declaration that is not an identical redeclaration is accepted by the inner checker only when none
 of its names is declared yet: each arm (`install` for axioms, definitions, theorems and opaques,
 `add_typed`, `quotient::declare`, the mutual block) refuses a name already in the declaration map. -/
-theorem declare_inner_fresh_names {inp checked : parse.Input} {d : declaration.Declaration}
+theorem declare_inner_fresh_names {inp : parse.Input} {d : declaration.Declaration}
     {names types : alloc.vec.Vec U32}
     (hid : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false))
-    (hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked))
     (hn : d.names = Result.ok (names, types)) :
     ∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none := by
-  clear hdi
   have vacant := List.any_eq_false.mp (redeclaration_occupancy hid hn).symm
   intro key mem
   by_contra taken
@@ -2606,7 +2598,7 @@ theorem declare_ok_cases {inp inp' : parse.Input} {d : declaration.Declaration}
     · exact absurd (habs key hkey) hpres
     · rfl
   · refine .inr ⟨hid, harm, ?_⟩
-    have hfresh := declare_inner_fresh_names hid inner hnames
+    have hfresh := declare_inner_fresh_names hid hnames
     rcases hcase with ⟨-, ⟨hm, rfl⟩ | ⟨hm, hr⟩⟩ | ⟨⟨key, hkey, hpres⟩, -⟩
     · exact .inl ⟨hm, rfl⟩
     · exact .inr ⟨hm, names, types, hnames, hr⟩
@@ -2661,14 +2653,10 @@ set_option maxHeartbeats 2600000 in
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,
 `transaction`, and `transaction_failed` with ZERO external `hNoMod'` assumption. -/
 theorem declare_inner_views_frame
-    (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp1 : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1)) :
     inp1.views = inp.views ∧ inp1.transaction = inp.transaction ∧
     inp1.transaction_failed = inp.transaction_failed := by
-  clear hMapErr1
   have install {i o decl value thm fp r}
       (call : parse.Input.install i decl value thm fp = Result.ok (r, o)) :
       o.views = i.views ∧ o.transaction = i.transaction ∧ o.transaction_failed = i.transaction_failed := by
@@ -2784,9 +2772,6 @@ theorem declare_inner_views_frame
 /-- `declaration.Input.declare` on acceptance with no module active: `declare_ok_cases` without the
 registration, the views kept and the transaction live. -/
 theorem declare_ok_dispatch
-    (hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
     {inp inp' : parse.Input} {d : declaration.Declaration}
     (hNoMod : inp.views.current = none)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
@@ -2798,7 +2783,7 @@ theorem declare_ok_dispatch
      (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
       DeclareArm inp inp' d)) := by
   obtain ⟨checked, ready, inner, arms⟩ := declare_ok_cases h
-  obtain ⟨hvw, _, htf⟩ := declare_inner_views_frame hMapErr1 inner
+  obtain ⟨hvw, _, htf⟩ := declare_inner_views_frame inner
   rcases arms with ⟨hid, rfl, rfl⟩ | ⟨hid, arm, ⟨_, rfl⟩ | ⟨active, _⟩⟩
   · exact ⟨ready, ready, rfl, inner, .inl ⟨hid, rfl⟩⟩
   · exact ⟨ready, htf.trans ready, hvw, inner, .inr ⟨hid, arm⟩⟩

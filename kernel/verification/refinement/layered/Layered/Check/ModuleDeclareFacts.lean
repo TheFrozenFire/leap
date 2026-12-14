@@ -487,7 +487,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section}
     (call : WriterBinds inst hasher before after cp arg tag product)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none)
@@ -523,7 +523,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
     by_cases hmArg : m = arg.index
     · subst hmArg
       exact ⟨cur, (hModsEq arg.index).trans hModCur⟩
-    · rw [call.registry_lookup arc mapErr mapErrOk mark m, ite_eq_right hmArg] at hArtM
+    · rw [call.registry_lookup arc mapErrOk mark m, ite_eq_right hmArg] at hArtM
       obtain ⟨om, hom⟩ := tc.installedRegistered m em hArtM
       exact ⟨om, (hModsEq m).trans hom⟩
   intro m d em ed hImpA hArtM hArtD
@@ -540,9 +540,9 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
     have hdNe : d ≠ arg.index := by
       rintro rfl
       exact hNe (Option.some.inj (Result.ok_injective (hModMB.symm.trans hModDB)))
-    rw [call.registry_lookup arc mapErr mapErrOk mark arg.index, ite_eq_left rfl] at hArtM
+    rw [call.registry_lookup arc mapErrOk mark arg.index, ite_eq_left rfl] at hArtM
     cases Option.some.inj (Result.ok_injective hArtM)
-    rw [call.registry_lookup arc mapErr mapErrOk mark d, ite_eq_right hdNe] at hArtD
+    rw [call.registry_lookup arc mapErrOk mark d, ite_eq_right hdNe] at hArtD
     have homEq : om = cur := Option.some.inj (Result.ok_injective (hModMB.symm.trans hModCur))
     subst homEq
     obtain ⟨pMod, hpMem, op, hOpMod, hOpInc⟩ :=
@@ -562,7 +562,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
         rw [hModDB, bind_ok]
         simp [hEqOp, hOpInc]
       exact (tc.installed pMod d ep ed hImpPD hEpArt hArtD).trans hEpTool
-  · rw [call.registry_lookup arc mapErr mapErrOk mark m, ite_eq_right hmArg] at hArtM
+  · rw [call.registry_lookup arc mapErrOk mark m, ite_eq_right hmArg] at hArtM
     have hdNe : d ≠ arg.index := by
       rintro rfl
       have hodEq : od = cur := Option.some.inj (Result.ok_injective (hModDB.symm.trans hModCur))
@@ -570,7 +570,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
       have hLe := order.earlier hIncB
       rw [hodEq] at hLe
       omega
-    rw [call.registry_lookup arc mapErr mapErrOk mark d, ite_eq_right hdNe] at hArtD
+    rw [call.registry_lookup arc mapErrOk mark d, ite_eq_right hdNe] at hArtD
     have hImpB : parse.views.Input.artifact_imports before m d = Result.ok true := by
       unfold parse.views.Input.artifact_imports
       change Aeneas.Std.bind (moduleMapGet before.views.modules m) _ = Result.ok true
@@ -585,7 +585,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -604,7 +604,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
   obtain ⟨_, _, _, _, _, _, trace, names, _, _, _, _⟩ := call.reserved_payload_keys
   obtain ⟨_, closedInactive, jobs, _, _, closedRegistry⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask activeCur trace names
-  have hFinalArt := (call.publish.committed arc mapErr mapErrOk jobs closedInactive).1
+  have hFinalArt := (call.publish.committed arc mapErrOk jobs closedInactive).1
   have hAfterArt : ∀ key, moduleMapGet after.views.artifacts key =
       if key = arg.index then
         Result.ok (some (alloc.sync.Arc.new
@@ -1192,7 +1192,7 @@ private theorem register_installed_loop0_facts (types : Slice U32) :
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     have hSt := NameStep.of_str hnt hc hStr
-    have hFl := env_str_name_flat hnt hStr
+    have hFl := env_str_name_flat hStr
     have hc1 := str_name_compact hc hStr
     obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
     exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
@@ -1220,7 +1220,7 @@ private theorem register_installed_loop1_facts (i1 : Usize) (first first1 : U32)
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     have hSt := NameStep.of_str hnt hc hStr
-    have hFl := env_str_name_flat hnt hStr
+    have hFl := env_str_name_flat hStr
     have hc1 := str_name_compact hc hStr
     obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
     exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
@@ -1480,7 +1480,7 @@ theorem register_installed_facts {inp out : parse.Input} {names types : Slice U3
     rw [hT]
     exact DeclsClosed.intern hdc hnt hStep.2.2.1 hStep.1.1 hStep.2.2.2.1 hStep.2.2.2.2 hStep.2.1
   have hDepOut : DepClosed out :=
-    DepClosed.grow hdep hok (hT.symm ▸ TermArenasExtend.refl _)
+    DepClosed.grow hdep (hT.symm ▸ TermArenasExtend.refl _)
       (fun n hn => nameStep_declared_mono hRows hStep hVis hn) hDk.1 hDk.2.2 hDk.2.1
   have hLitOut : LiteralAdmission out :=
     LiteralAdmission.grow_cells hok hdep hlit (hT.symm ▸ TermArenasExtend.refl _)
@@ -1943,7 +1943,7 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
     have hne : n ≠ d.name := by rintro rfl; rw [hfresh] at hxr; cases hxr
     rw [Function.update_of_ne hne]
     exact hxr
-  refine ⟨DeclsClosed.grow hdcOut hEnv' hx, DepClosed.grow hdep hok hx hdecl hdk.1 hdk.2.2 hdk.2.1, ?_⟩
+  refine ⟨DeclsClosed.grow hdcOut hEnv' hx, DepClosed.grow hdep hx hdecl hdk.1 hdk.2.2 hdk.2.1, ?_⟩
   refine LiteralAdmission.grow_cells hok hdep hlit hx (fun u hu => ?_) hflag
     (fun nm hnm sp => spelled_insert hrowsC insEnv' (stepC.spelled hnt hnm sp))
   unfold DepMarked at hu ⊢
@@ -2404,7 +2404,7 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
   obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
   have hVFrame : checked.views = inp.views :=
-    (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
+    (declare_inner_views_frame inner).1
   have hInnerFacts : DeclsClosed checked.t checked.env ∧ DepClosed checked ∧ LiteralAdmission checked ∧
       NameTablesOK checked.env ∧ checked.env.compact_name_intern = none ∧
       StoreOK checked.t.u.levels checked.t.scope ∧
@@ -2414,25 +2414,25 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
     · cases d with
       | Axiom sig uns =>
         obtain ⟨decl, hdecl, hi⟩ := arm
-        obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+        obtain ⟨a, b, c⟩ := install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
           (.inl (signature_into_decl_ok hdecl).2.2.2.1) hi
         obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
         exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Definition sig val hints safety =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
-        obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+        obtain ⟨a, b, c⟩ := install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inl ⟨val, hints, (signature_into_decl_ok hdecl).2.2.2.1, rfl⟩)) hi
         obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
         exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Theorem sig val =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
-        obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+        obtain ⟨a, b, c⟩ := install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
         obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
         exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Opaque sig val uns =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
-        obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
+        obtain ⟨a, b, c⟩ := install_declsClosed hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
         obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
         exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
@@ -2514,7 +2514,7 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
         subst hselfE
         have hTM : checked.t = inp.t := by rw [hout]
         have hDepM : DepClosed checked := by
-          refine DepClosed.grow hdep hok (hTM.symm ▸ TermArenasExtend.refl _) (fun n hn => ?_)
+          refine DepClosed.grow hdep (hTM.symm ▸ TermArenasExtend.refl _) (fun n hn => ?_)
             (by rw [hout]) (by rw [hout]) (by rw [hout])
           obtain ⟨x, hx⟩ := declared_rows henv.table hn
           exact declared_of_rows hE2.table hVFrame hn ⟨x, hold n x hx⟩

@@ -583,12 +583,11 @@ unchanged on both `Ok` and `Err`, and on `.Ok ()` ensuring any string literal in
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
+    (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
     Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
     (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
       s'.string_package = true) := by
-  clear he
   have ⟨_, _, phys, _, _, caches, _⟩ := hrep
   unfold parse.Input.check_string_literals at hcall
   by_cases hs : s.string_package = true
@@ -903,7 +902,7 @@ private theorem query_open_outer_frame {rows : U32 → Option env.Decl} (n : Usi
   intro loop ih iter ck locals bodies out h hp hes hl hb
   peel h as ⟨step, hStep⟩
   obtain ⟨head, next⟩ := step
-  rcases enumerate_next_cases' hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
   · cases Result.ok_injective h
     refine ⟨hp, TermsPrefix.refl _, ?_⟩
     intro vars es heq
@@ -1038,7 +1037,7 @@ term `tm` of `root` belongs to the query's parameter list `ps`. Route: `Check.ch
 `StoreOK`/`LevelArenaWF` premises come from `htp`. -/
 theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : U32}
     {ps : List Model.Name} {tm : Model.Term}
-    (hckT : ck.en.t = s.t) (hckE : ck.en.env = s.env) (htp : TermsPhysOK s.t)
+    (hckT : ck.en.t = s.t) (htp : TermsPhysOK s.t)
     (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
@@ -2376,14 +2375,6 @@ private theorem queryAgreeWithCells {W : Layered.Nbe.World} {gen : GenContextC} 
     nativeSound := agree.nativeSound
     propProjMotiveOK := agree.propProjMotiveOK }
 
-private theorem queryDeclsMapAgree {ev : env.Environment} {rows : U32 → Option env.Decl} (table : EnvRows ev rows) :
-    DeclsMapAgree ev := by
-  intro n d
-  rw [env_get_rows table]
-  simp only [env.Environment.impl.decls, bind_ok]
-  change lookupDeclInMap ev.decls n = Result.ok (some d) ↔ _
-  rw [table.map n, Result.ok.injEq]
-
 private theorem queryHeadAt {P : Model.Pred} {W : Layered.Nbe.World} {gen : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W gen decodeName C) {sp : Model.Name}
@@ -2537,7 +2528,7 @@ private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
   have witness {b ff tt : U32} (run : native.boolean en.env en.known = .ok (some (b, ff, tt))) :
       `Bool ∈ P.rows.map (·.name) ∧ queryDecodeName s b = some `Bool ∧
         en.known.bool_false = some ff ∧ en.known.bool_true = some tt := by
-    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (queryDeclsMapAgree table) run
+    obtain ⟨eqF, eqT, d, np, nf, get, kind⟩ := queryBooleanSlots (declsMapAgree_of_envRows table) run
     have read : (engineWorld en).decl tt = some (declInfo d) := by
       rw [engineWorld_decl_rows table, (env_get_rows table _ _).mp get]
       rfl
@@ -2625,7 +2616,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
   have vf : VerifyPhysOK en.t en.env en.context en.known :=
-    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, queryDeclsMapAgree envOK.table⟩
+    ⟨store, levels, inst, ⟨g.rows, envOK⟩, envEq ▸ keys.tables.2.1.base, kres, closed, declsMapAgree_of_envRows envOK.table⟩
   rintro ⟨witness, op, cls, opRead, auth⟩
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
@@ -2954,6 +2945,15 @@ private theorem engineWorld_natOp_to_opOfSpelling {en : nbe.Engine} (keys : Name
     have den := display_denotes keys.tables plain (by simp) nameAt bytes
     exact ⟨_, querySpellingTwoStrings den, txt ▸ readOp⟩
   · cases read
+
+/-- Reserved safety at the world read off a pass's terms. -/
+theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev : env.Environment} {kn : nbe.Known}
+    {t : term.Terms} {s : nbe.Store} (st : QueryState rows ev kn t s)
+    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) :
+    ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+      Layered.Nbe.Physical.NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn) := by
+  intro m auth
+  exact auth.2.natReservedOK st.env (knownOK_live hK)
 
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known} {t : term.Terms} {st : nbe.Store}
@@ -3524,7 +3524,7 @@ private theorem level_intern_universe_backing {a a' : verified_arena.Arena level
     (call : verified_level_store.intern a m n = .ok (o, a', m')) :
     UniverseBacking a m a' m' := by
   obtain ⟨aLeases, aBase, mLeases, _⟩ := level_intern_backing call
-  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat arcGetMutLaw call⟩
+  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat call⟩
 
 private theorem backing_of_store_eq {a b : term.Terms}
     (scope : b.scope = a.scope) (levels : b.u = a.u) : TermsBackingKept a b := by

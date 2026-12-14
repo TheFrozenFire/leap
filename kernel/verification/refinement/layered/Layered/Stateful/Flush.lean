@@ -270,11 +270,9 @@ pops a pooled store or constructs `Store::with_verdicts` from `base_verdicts`, p
 `StorePhysOK ∧ StorePoolEntryOK` while modifying only `s.stores`. -/
 theorem pooled_store_ok {s₀ s s' : parse.Input} {rows : U32 → Option env.Decl}
     {st : nbe.Store}
-    (ht : TermsPhysOK s₀.t) (htn : TermNamesIn s₀.t s₀.env.names)
     (hpool : ∀ st0 ∈ s.stores.val,
       StorePoolEntryOK s₀ rows st0 ∧ StorePhysOK st0 s₀.t.scope s₀.env.names)
     (hbase : HolderOK s₀.t s₀.env s.base_verdicts.1 s.base_verdicts.2)
-    (hbaseSame : s.base_verdicts = s₀.base_verdicts)
     (hcall : parse.Input.pooled_store s = .ok (st, s')) :
     (∃ stores', s' = { s with stores := stores' } ∧
       ∀ st0 ∈ stores'.val,

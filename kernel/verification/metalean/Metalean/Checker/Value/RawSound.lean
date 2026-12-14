@@ -2201,7 +2201,7 @@ private theorem kPiTele_eq_foldr (ts : Array KExpr) (body : KExpr) :
     exact congrArg (KExpr.forallE x) ih
 
 /-- Extract a well-formed denoting context `ΔP` from a well-typed `kPiTele kParams (.sort .zero)`. -/
-private theorem kPiTele_sort_wf {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E)
+private theorem kPiTele_sort_wf {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
     {kParams : Array KExpr} {pTele' : Expr ζ ℓ 0} {uP : Level ℓ}
     (hd : KExpr.Denotes E ℓ 0 (kPiTele kParams (.sort .zero)) pTele')
     (ht : E[.nil] ⊢ pTele' : .sort uP) :

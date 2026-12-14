@@ -178,7 +178,7 @@ private theorem try_get_eq {α : Type} (r : storage.PageRecord α) (a : verified
 
 /-- `verified_arena.Arena.freeze` on a well-formed arena, in memory or mapped, keeps it well formed
 with the same cells. -/
-theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw)
+theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α]
     {a a' : verified_arena.Arena α} (hwf : Leap.Refinement.Terms.ArenaWF a)
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     Leap.Refinement.Terms.ArenaWF a' ∧ arenaLen a' = arenaLen a ∧ arenaCell a' = arenaCell a := by
@@ -205,7 +205,7 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
   obtain ⟨⟨base0, backEx⟩, hex, h2⟩ := bind_eq_ok h1
   unfold verified_exclusive.arc_exclusive_mut at hex
   obtain ⟨⟨o, back⟩, hgm, hex1⟩ := bind_eq_ok hex
-  rcases hArc a.base o back hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+  rcases arcGetMutLaw a.base o back hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
   · obtain ⟨_, hexp, _⟩ := bind_eq_ok hex1
     simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
   obtain ⟨⟨t0, expBack⟩, hexp, hex2⟩ := bind_eq_ok hex1
@@ -309,10 +309,10 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
         show fl.sealed_len.val + t'.val.length = b1.len.val by rw [hl1, ht', List.length_append]; omega,
         by rw [hvals]; exact hv0, hpg, hpages, hchunks⟩
 
-theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
+theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}
     (hwf : ArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     ArenaWF a' ∧ arenaVals a' = arenaVals a := by
-  obtain ⟨wf, _, cells⟩ := arena_freeze_wf hArc hwf h
+  obtain ⟨wf, _, cells⟩ := arena_freeze_wf hwf h
   exact ⟨wf, List.ext_getElem? fun k => by rw [← arenaCell_eq_vals wf, ← arenaCell_eq_vals hwf, cells]⟩
 
 theorem take_min_len {β : Type} (l : List β) (n m : Nat) (hm : m = min n l.length) :
@@ -446,7 +446,7 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
 
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
-theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
     (hwf : ArenaWF a) (h : verified_arena.Arena.truncate a n = Result.ok (true, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
   have hbd := hwf.bounded
@@ -484,7 +484,7 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc
         split at h
         · cases Result.ok_injective h
         · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw hex
           obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
           split at h
           · rename_i hb2t
@@ -565,7 +565,7 @@ theorem pairwise_snoc_replace {l : List env.Environment} {x y : env.Environment}
 
 /-- `Environment::begin_transaction` opens a checkpoint at the current environment and returns the
 length of its name arena. -/
-theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n : Usize}
+theorem env_begin_journaled {ev ev' : env.Environment} {n : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps) (hwfN : ArenaWF ev.names)
     (hwfK : ArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
     EnvJournaled ev' (snaps ++ [ev]) ∧ EnvAgrees ev' ev ∧ n.val = arenaLen ev.names ∧
@@ -588,17 +588,17 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
   obtain ⟨_, hb3, h⟩ := bind_eq_ok h
   rw [Layered.Terms.massert_ok hb3] at hfr1
   obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
   obtain ⟨md, hmd, h⟩ := bind_eq_ok h
   obtain ⟨⟨m2, back1⟩, hex1, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok hArc hex1
+  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok arcGetMutLaw hex1
   obtain ⟨mn, hmn, h⟩ := bind_eq_ok h
   obtain ⟨mi, hmi, h⟩ := bind_eq_ok h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨hn, hev⟩ := Prod.mk.inj (Result.ok_injective h)
   cases hn
-  obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hArc hwfN hfr
-  obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hArc hwfK hfr1
+  obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hwfN hfr
+  obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hwfK hfr1
   have hD : ev'.decls = md := by rw [← hev, hback]
   have hM : ev'.name_map = mn := by rw [← hev, hback1]
   have hI : ev'.name_intern = mi := by rw [← hev]
@@ -642,7 +642,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
 
 /-- `Environment::commit_transaction` closes the innermost checkpoint and keeps the environment's
 lookups. -/
-theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
+theorem env_commit_journaled {ev ev' e0 : env.Environment}
     {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0]))
     (h : env.Environment.commit_transaction ev = Result.ok ev') :
     EnvJournaled ev' snaps ∧ EnvAgrees ev' ev ∧ ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧
@@ -652,12 +652,12 @@ theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
   obtain ⟨b, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
   obtain ⟨md, hmd, h⟩ := bind_eq_ok h
   obtain ⟨b1, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨m2, back1⟩, hex1, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok hArc hex1
+  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok arcGetMutLaw hex1
   obtain ⟨mn, hmn, h⟩ := bind_eq_ok h
   obtain ⟨mi, hmi, h⟩ := bind_eq_ok h
   have hev := Result.ok_injective h
@@ -684,7 +684,7 @@ theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
 
 /-- `Environment::rollback_transaction` to the name-arena length of the innermost checkpoint gives an
 environment that agrees with that checkpoint's, and closes it. -/
-theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment} {n : Usize}
+theorem env_rollback_journaled {ev ev' e0 : env.Environment} {n : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0])) (hwfN : ArenaWF ev.names)
     (hwfK : ArenaWF ev.name_keys) (hn : n.val = (arenaVals e0.names).length)
     (hnk : n.val = (arenaVals e0.name_keys).length)
@@ -697,13 +697,13 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨i, i1⟩, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
   obtain ⟨md, hmd, h⟩ := bind_eq_ok h
   obtain ⟨b1, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨i2, i3⟩, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨m2, back1⟩, hex1, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok hArc hex1
+  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok arcGetMutLaw hex1
   obtain ⟨mn, hmn, h⟩ := bind_eq_ok h
   obtain ⟨mi, hmi, h⟩ := bind_eq_ok h
   obtain ⟨⟨b2, a⟩, hfr, h⟩ := bind_eq_ok h
@@ -719,10 +719,10 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
   obtain ⟨_, hb5, h⟩ := bind_eq_ok h
   rw [Layered.Terms.massert_ok hb5] at htr1
   have hev := Result.ok_injective h
-  obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hArc hwfN hfr
-  obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hArc hwfK hfr1
-  obtain ⟨hwfA2, hvA2⟩ := arena_truncate_vals hArc.base hwfA htr
-  obtain ⟨hwfA3, hvA3⟩ := arena_truncate_vals hArc.base hwfA1 htr1
+  obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hwfN hfr
+  obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hwfK hfr1
+  obtain ⟨hwfA2, hvA2⟩ := arena_truncate_vals hwfA htr
+  obtain ⟨hwfA3, hvA3⟩ := arena_truncate_vals hwfA1 htr1
   have hD : ev'.decls = md := by rw [← hev, hback]
   have hM : ev'.name_map = mn := by rw [← hev, hback1]
   have hI : ev'.name_intern = mi := by rw [← hev]
@@ -1329,7 +1329,7 @@ theorem inductive_replace_journaled {inp out : parse.Input} {d : env.Decl} {snap
   exact env_put_journaled hj put
 
 /-- `Environment::replace_view_declaration` (`env.rs:651-656`) keeps the environment's journal. -/
-theorem replace_view_declaration_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment}
+theorem replace_view_declaration_journaled {ev ev' : env.Environment}
     {d : alloc.sync.Arc env.Decl} {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
     (h : env.Environment.replace_view_declaration ev d = Result.ok ev') : EnvJournaled ev' snaps := by
   unfold env.Environment.replace_view_declaration at h
@@ -1337,7 +1337,7 @@ theorem replace_view_declaration_journaled (hArc : ArcGetMutLaw) {ev ev' : env.E
   obtain ⟨_, -, h2⟩ := bind_eq_ok h1
   obtain ⟨_, -, h3⟩ := bind_eq_ok h2
   obtain ⟨⟨m, back⟩, hex, h4⟩ := bind_eq_ok h3
-  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
   obtain ⟨d1, hd1, h5⟩ := bind_eq_ok h4
   obtain ⟨m1, hins, h6⟩ := bind_eq_ok h5
   cases Result.ok_injective h6
@@ -1400,7 +1400,7 @@ theorem base_reserve_eq {α : Type} {b b' : storage.Base α} {n : Usize}
     cases Result.ok_injective h1
     rw [← hf]
 
-theorem arena_reserve_eq (hArc : ArcGetMutLaw) {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_reserve_eq {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
     (h : verified_arena.Arena.reserve a n = Result.ok a') : a' = a := by
   unfold verified_arena.Arena.reserve at h
   split at h
@@ -1415,7 +1415,7 @@ theorem arena_reserve_eq (hArc : ArcGetMutLaw) {α : Type} {a a' : verified_aren
         exact (Result.ok_injective h4).symm
       · split at h3
         · obtain ⟨⟨b3, back⟩, hex, h4⟩ := bind_eq_ok h3
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw hex
           obtain ⟨b4, hb4, h5⟩ := bind_eq_ok h4
           cases base_reserve_eq hb4
           cases Result.ok_injective h5
@@ -1447,7 +1447,7 @@ private theorem enable_compact_journaled {ev ev' : env.Environment} {n : Usize}
 /-- `Environment::reserve_for_export` (`env.rs:410-426`) keeps the environment's journal whenever
 `track = true` (which only reserves capacity) or no checkpoint is open (`snaps = []`, since
 `track = false` may enable compact interning and reset `name_intern` to a fresh map). -/
-theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
+theorem reserve_for_export_journaled {ev ev' : env.Environment} {nodes : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
     {track : Bool} (htrack : track = true ∨ snaps = [])
     (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') : EnvJournaled ev' snaps := by
@@ -1469,8 +1469,8 @@ theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environ
   peel h as ⟨estimateDecls, _estimateDeclsRun⟩
   peel h as ⟨names, hrN⟩
   peel h as ⟨keys, hrK⟩
-  have en := arena_reserve_eq hArc hrN
-  have ek := arena_reserve_eq hArc hrK
+  have en := arena_reserve_eq hrN
+  have ek := arena_reserve_eq hrK
   subst names keys
   cases track with
   | true =>

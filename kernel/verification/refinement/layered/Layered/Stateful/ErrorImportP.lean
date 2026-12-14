@@ -59,7 +59,7 @@ private theorem DiagnosticTermsFrame.trans {a b c : term.Terms}
 private theorem DiagnosticTermsFrame.level {t t' : term.Terms} {node : level_ast.Univ}
     {out : U32} (run : t.level node = .ok (out, t')) : DiagnosticTermsFrame t t' := by
   obtain ⟨scope, backing⟩ := terms_level_backing run
-  exact ⟨term_level_arena_growth run, backing, terms_level_mapKeep arcGetMutLaw run,
+  exact ⟨term_level_arena_growth run, backing, terms_level_mapKeep run,
     fun valid => by simpa only [TermStringsUtf8, scope] using valid⟩
 
 private theorem DiagnosticTermsFrame.node {t t' : term.Terms} {node : expr_ast.Node}
@@ -983,7 +983,7 @@ private theorem diagnosticAttachStorageP {t : term.Terms} {ev : env.Environment}
     obtain ⟨targetPhys, targetNames⟩ := terms_new_phys_ok (names := ev.names) initialized
     have flat : LevelMapBaseOK target := by
       intro fm some
-      rw [Layered.Session.terms_new_map_flat arcGetMutLaw initialized] at some
+      rw [Layered.Session.terms_new_map_flat initialized] at some
       cases some
     obtain ⟨pref, cut⟩ := body_prefix _ _ new
     have legal := allReplies_suffix (cut ▸ legal)

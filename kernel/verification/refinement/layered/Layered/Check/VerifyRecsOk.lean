@@ -141,7 +141,7 @@ theorem has_occ_any_false {names exprs : Slice U32} {t : term.Terms} {ev : env.E
     have hden (e : U32) (he : e ∈ todo.val) :=
       hw.decodes e (walk_roots_lt hw.store _ _ _ hloop hout (fun x hx => (hseen' x hx).elim) e he)
     intro e he raw hraw c hc hname
-    exact has_occ_walk_false hw.store hseen hwalk hout hden (htodo' ▸ he) hraw (occ_of_constIn hname hc)
+    exact has_occ_walk_false hseen hwalk hout hden (htodo' ▸ he) hraw (occ_of_constIn hname hc)
 
 /-- `reject_omitted_reductions` (`inductive.rs:1901-1912`): every rule right-hand side of every supplied
 recursor has no occurrence of the omitted names. -/

@@ -283,14 +283,14 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     call.replayed_store arc mapErr mapErrOk ready unmasked registry table types
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   have idleJobs := call.replay_idle arc mapErrOk table unmasked
-  have settledTerms := (flush_idle mapErr idleJobs flush).1
+  have settledTerms := (flush_idle idleJobs flush).1
   obtain ⟨_, _, effective, opened, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨declarations, trace, names, replayRows, _⟩ := call.replayed_rows opened
   obtain ⟨_, inactive, jobs, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk opened mask active trace names
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   have finalTerms := final.2.2.2.1.trans (closedTerms.trans settledTerms)
-  obtain ⟨returnedRows, installed, earlier⟩ := call.commit_payload_rows arc mapErr mapErrOk table unmasked trace names
+  obtain ⟨returnedRows, installed, earlier⟩ := call.commit_payload_rows arc mapErrOk table unmasked trace names
   refine ⟨finalTerms.symm ▸ physical, finalTerms.symm ▸ nodes, finalTerms.symm ▸ univs, ?_, ?_⟩
   · intro moduleIndex entry i key flag selected atLevel
     rw [finalTerms]
@@ -403,28 +403,28 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   have closedNames : NameKeysOK call.closed.env := by
     apply artifact_commit_name_keys arc call.closeModule
     intro settled flush
-    have envAt := (flush_idle mapErr replayJobs flush).2.1
+    have envAt := (flush_idle replayJobs flush).2.1
     exact envAt.symm ▸ replayNames
   have closedComp : call.closed.env.compact_name_intern = none := by
     apply artifact_commit_compact call.closeModule
     intro settled flush
-    have envAt := (flush_idle mapErr replayJobs flush).2.1
+    have envAt := (flush_idle replayJobs flush).2.1
     exact envAt.symm ▸ replayComp
   let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
   have finalNames : NameKeysOK after.env := by
     apply artifact_commit_name_keys (before := publishing) arc call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedNames
   have finalComp : after.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := publishing) call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedComp
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
-  have artifacts := call.after_ready arc mapErr mapErrOk table unmasked ready.artifacts utf8
+  have final := call.publish.committed arc mapErrOk jobs inactive
+  have artifacts := call.after_ready arc mapErrOk table unmasked ready.artifacts utf8
   obtain ⟨physical, _, _, finalRegistry, finalTypes⟩ :=
     call.after_store arc mapErr mapErrOk ready unmasked registry table types
   exact ⟨⟨⟨_, final.2.2.2.2 _ rows⟩, finalNames, artifacts, physical.store, physical.levels, physical.inst, finalComp⟩,
@@ -444,10 +444,10 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
-  have settledFrame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels
+  have settledFrame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels
     ready.inst ready.names.tables.flush flush
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   rw [final.2.2.2.1, closedTerms]
   refine ⟨⟨settledFrame.store, settledFrame.levels, settledFrame.inst⟩, ?_, ?_⟩
   · intro key node found
@@ -473,18 +473,18 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
   obtain ⟨prior, table⟩ := ready.rows
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨rows, closedTable⟩, _⟩ := call.inner_rows arc mapErrOk table
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
   have closedNames : NameKeysOK call.closed.env := by
     apply artifact_commit_name_keys (before := moved) arc call.closeModule
     intro settled flush
-    have frame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels ready.inst
+    have frame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels ready.inst
       ready.names.tables.flush flush
     exact Layered.Session.NameKeysOK.agree ready.names frame.env frame.namesWF frame.keysWF
   have closedComp : call.closed.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := moved) call.closeModule
     intro settled flush
-    have frame := flush_success_frame (before := moved) arc mapErr mapErrOk ready.store ready.levels ready.inst
+    have frame := flush_success_frame (before := moved) mapErr mapErrOk ready.store ready.levels ready.inst
       ready.names.tables.flush flush
     exact frame.compact.trans ready.compact
   let publishing := {call.closed with views := {call.closed.views with artifacts := call.publish.registry}}
@@ -492,16 +492,16 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     apply artifact_commit_name_keys (before := publishing) arc call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedNames
   have finalComp : after.env.compact_name_intern = none := by
     apply artifact_commit_compact (before := publishing) call.publish.close
     intro settled flush
     have envAt : settled.env = call.closed.env :=
-      (flush_idle mapErr (inp := publishing) jobs flush).2.1
+      (flush_idle (inp := publishing) jobs flush).2.1
     exact envAt.symm ▸ closedComp
   obtain ⟨physical, _, _⟩ := call.after_store arc mapErr mapErrOk mark ready
-  exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErr mapErrOk mark table ready.artifacts utf8,
+  exact ⟨⟨rows, final.2.2.2.2 rows closedTable⟩, names, call.after_ready arc mapErrOk mark table ready.artifacts utf8,
     physical.store, physical.levels, physical.inst, finalComp⟩
 
 /-- The reached receiver of a successful public write is ready for its next

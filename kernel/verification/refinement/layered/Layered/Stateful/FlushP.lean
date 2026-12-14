@@ -2248,7 +2248,7 @@ theorem check_one_phys_frameP
         CheckOnePost s₀ g t terms ev store job base o (.Ok ()) := by
       obtain ⟨termsOK, termsNames, eq, levels⟩ := terms_rewind_phys_frame ht hn childOK pre baseBound hcp rewind
       have flat : Layered.Session.MapKeep t terms :=
-        (terms_rewind_map_flat arcGetMutLaw rewind).trans post.mapKeep
+        (terms_rewind_map_flat rewind).trans post.mapKeep
       have fork := workerForkEq termsOK ht eq levels flat
       have hints : HintIndexOK terms.scope.hints terms.scope ev.names := by
         intro hi hit
@@ -2260,7 +2260,7 @@ theorem check_one_phys_frameP
         · exact storePhysOK_release_values release
         · exact storePhysOK_clear clear
       exact ⟨termsOK, termsNames, TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl t) eq levels,
-        flat, post.levelMapBase.of_mapKeep (terms_rewind_map_flat arcGetMutLaw rewind), hints, storePhys,
+        flat, post.levelMapBase.of_mapKeep (terms_rewind_map_flat rewind), hints, storePhys,
         workerCheckedPool hrep hjobMem ht childOK htEq pre hrows hkeys hsnap checkedOK key (.inr trim),
         fun _ => ⟨fork, workerCheckpointEqual ht termsOK eq levels hcp, verified⟩,
         (fun _ e => nomatch e), TermStringsUtf8.of_arenas ht termsOK eq, fun _ _ e => nomatch e⟩
@@ -3635,8 +3635,8 @@ theorem recheck_phys_frameP
   have act := hact
   have core := act.entry.phys
   obtain ⟨⟨_, rfl, remaining⟩, poolPhys, storePool⟩ :=
-    pooled_store_ok (s := { s with t := owner }) core.terms core.termNames
-      act.pool act.baseHolder act.baseSame source
+    pooled_store_ok (s := { s with t := owner })
+      act.pool act.baseHolder source
   obtain ⟨_, _, run⟩ := run.lift_bind
   obtain ⟨reply, read, tail⟩ := run.bind_lift
   obtain ⟨ticket, cursor⟩ := body_read_ok read.truncate
@@ -4597,7 +4597,7 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
             exact env.agree sameTermCells levelLen envAgrees (.inr hc) keys.tables.1
           · rw [sameCtx]
             exact storeInv_staticWorld_agree pre.terms.store act.termsPhys.store
-              pre.terms.levels act.termsPhys.levels sameTermArenas levelCells
+              sameTermArenas levelCells
               envAgrees (.inr hc) pre.envRows pre.keys.tables.1 keys.tables.1
               pre.keys.tables.2.1 keys.tables.2.1 inv
   have poolPhys : ∀ st ∈ cleared.stores.val, StorePhysOK st cleared.t.scope cleared.env.names := by
@@ -4757,7 +4757,6 @@ private theorem settlement_import_attachedP
     {err err' : error_ast.Error error.Diagnostic}
     (frame : FlushFrame s₀ released g)
     (errOK : SettlementErrorOK s₀.t released.env.names err)
-    (attached : (errorStorage err).isSome)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err released.t
       b.eval b.entry q = .ok ((err', post), rest)) :
@@ -4818,7 +4817,7 @@ private theorem settlement_import_frameP
     FlushFrame s₀ { released with t := post } g := by
   cases storage : errorStorage err with
   | some _ =>
-    exact settlement_import_attachedP frame errOK (by rw [storage]; rfl) legal run
+    exact settlement_import_attachedP frame errOK legal run
   | none =>
     dsimp only at run
     rw [Twin.Body.Kernel.error.ErrorDiagnostic.import.eq_body] at run
@@ -6698,7 +6697,7 @@ private theorem ActiveBatch.of_dispatch_init
     terms_freeze_phys_frame hp.terms hp.termNames hFreeze
   have hBack := terms_freeze_backing hFreeze
   have hMapKeep : Layered.Session.MapKeep s₀.t tFrozen :=
-    Layered.Session.terms_freeze_map_flat arcGetMutLaw hFreeze
+    Layered.Session.terms_freeze_map_flat hFreeze
   have hFrozenLen : termLen tFrozen.scope = termLen s₀.t.scope := by
     change arenaLen tFrozen.scope.packed = arenaLen s₀.t.scope.packed
     rw [← arenaVals_length htPhys.store.terms.store.packed,
@@ -6734,8 +6733,8 @@ private theorem ActiveBatch.of_dispatch_init
   have hinj := Result.ok_injective hSnap10
   simp only [Prod.mk.injEq] at hinj
   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hinj
-  obtain ⟨hAnWF, _, hAnCell⟩ := Layered.Check.arena_freeze_wf arcGetMutLaw hp.keys.tables.1 han
-  obtain ⟨hAkWF, _, hAkCell⟩ := Layered.Check.arena_freeze_wf arcGetMutLaw hp.keys.tables.2.1 hak
+  obtain ⟨hAnWF, _, hAnCell⟩ := Layered.Check.arena_freeze_wf hp.keys.tables.1 han
+  obtain ⟨hAkWF, _, hAkCell⟩ := Layered.Check.arena_freeze_wf hp.keys.tables.2.1 hak
   have hAnVals : arenaVals an = arenaVals s₀.env.names :=
     Layered.Check.arenaVals_eq_of_cells hp.keys.tables.1 hAnWF (fun i => congrFun hAnCell i)
   have hAkVals : arenaVals ak = arenaVals s₀.env.name_keys :=
@@ -7262,8 +7261,8 @@ private theorem dispatch_loop1_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, hcPhys, hcNames, hcFork, hcHints⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, hPoolPhys, hPoolEntry⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           have hAct2 : ActiveBatch s₀ k g batch midS disp1.val.length := by
             have hlen : disp1.val.length = disp.val.length + 1 := by
               rw [dispatch_vec_push_val hPush]; simp
@@ -7303,8 +7302,8 @@ private theorem dispatch_loop1_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, _, _, _, _⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, _, _⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           subst hMidEq
           have hAct2 : ActiveBatch s₀ k g batch { cur with t := owner, stores := rem } (disp.val.length + 1) :=
             hAct1.withPool hRemPool
@@ -7396,8 +7395,8 @@ private theorem dispatch_loop3_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, hcPhys, hcNames, hcFork, hcHints⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, hPoolPhys, hPoolEntry⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           have hAct2 : ActiveBatch s₀ k g batch midS disp1.val.length := by
             have hlen : disp1.val.length = disp.val.length + 1 := by
               rw [dispatch_vec_push_val hPush]; simp
@@ -7437,8 +7436,8 @@ private theorem dispatch_loop3_phys_frameP
           have hHandles1 := pooled_store_handles_eq hqPool hPoolRun
           obtain ⟨hAct1, _, _, _, _⟩ := hact.fork_leased hFork
           obtain ⟨⟨rem, hMidEq, hRemPool⟩, _, _⟩ :=
-            pooled_store_ok (s := { cur with t := owner }) hAct1.entry.phys.terms
-              hAct1.entry.phys.termNames hAct1.pool hAct1.baseHolder hAct1.baseSame hPoolSrc
+            pooled_store_ok (s := { cur with t := owner })
+              hAct1.pool hAct1.baseHolder hPoolSrc
           subst hMidEq
           have hAct2 : ActiveBatch s₀ k g batch { cur with t := owner, stores := rem } (disp.val.length + 1) :=
             hAct1.withPool hRemPool
@@ -7571,7 +7570,7 @@ theorem check_queued_with_order_simP
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {budget : Usize × Usize} {lex : Bool}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (entry : FlushInput s k g) (safe : SafeRowsFor s k g) (inv : Model.Inv k)
-    (handles : σ.handles = []) (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
     (run : BodyRun (Twin.Body.Kernel.parse.Input.check_queued_with_order s budget lex) used rest (r, out)) :
     FlushFrame s out g ∧
     (r = .Ok () → k.FlushOK ∧ ArenasExtend out s ∧ out.jobs.val = [] ∧ FlushInput out k.flushed g) := by
@@ -7627,7 +7626,7 @@ theorem flush_with_order_simP
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {useNsLex : Bool}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : FlushInput s k g) (safe : SafeRowsFor s k g) (inv : Model.Inv k)
-    (handles : σ.handles = []) (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (legal : SimpleReplies pureSessionProgram.closures o σ used σ')
     (run : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order s useNsLex) used rest (r, out)) :
     FlushPost s out k g r := by
   rw [Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.eq_body] at run
@@ -7641,7 +7640,7 @@ theorem flush_with_order_simP
   obtain ⟨max, _, hrun⟩ := BodyRun.lift_bind hrun
   obtain ⟨⟨checked, mid⟩, first, last, rfl, hcheck, hfinish⟩ := BodyRun.bind hrun
   obtain ⟨_, hfirst, _⟩ := SimpleReplies.split legal
-  obtain ⟨frame, hok⟩ := check_queued_with_order_simP hrep safe inv handles hfirst hcheck
+  obtain ⟨frame, hok⟩ := check_queued_with_order_simP hrep safe inv hfirst hcheck
   change BodyRun ((Leap.Host.Twin.Body.Kernel.core.result.Result.and_then.i3263203804.LeapRefinement.Host.Twin.Bodies.L042_0
     checked mid).bind fun result => Body.lift (parse.transaction.Input.transaction_result mid result)) _ _ _ at hfinish
   obtain ⟨post, hand, htransaction⟩ := BodyRun.bind_lift hfinish
@@ -7835,12 +7834,10 @@ private theorem begin_transaction_readyP {s : parse.Input} {ev : env.Environment
 quiescent input unchanged. The environment has no map holders, so the journal-start checks
 cannot refuse after the identity draw succeeds. -/
 theorem rep_checkpoint_after_flush_errP
-    {o : Option InputId} {q : Cursor pureSignature}
+    {q : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {owner : Option U64} {err : error_ast.Error error.Diagnostic}
     (hrep : Rep s k g ctr)
-    (hquiesc : s.jobs.val = [])
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s owner) q =
       .ok (.Err err, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' := by
@@ -8109,7 +8106,7 @@ theorem rep_rollback_ownedP
 
 /-- rep §2, plan §4 row 5: `rep_rollback_wrong_owner` for the rollback body run on a legal cursor. -/
 theorem rep_rollback_wrong_ownerP
-    {o : Option InputId} {q : Cursor pureSignature}
+    {q : Cursor pureSignature}
     {s s' : parse.Input}
     {k : Model.K}
     {g : RepGhost}
@@ -8118,7 +8115,6 @@ theorem rep_rollback_wrong_ownerP
     {err : error_ast.Error error.Diagnostic}
     (hm : RepMarks s k g ctr)
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback s cp) q = .ok (.Err err, s')) :
     s' = s := by
   obtain ⟨rest, hrun⟩ := Leap.Host.PureRun.of_bodyAt hrun
@@ -9093,7 +9089,7 @@ theorem query_loop_simP
     rw [h1]
   -- Derive physical, Inv, OuterOK, EvalTransferWF on ck1
   obtain ⟨G0, storeInv0⟩ := hstate.inv
-  have hnat0 := hstate.nat authorizedNatReserved ck1₀.en hkn
+  have hnat0 := hstate.nat hkn
   obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, -, -, -, -⟩ :=
     query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat0 storeInv0
   have hinv1 : Inv (engineWorld ck1.en) G' Δ ck1.en := by
@@ -9843,7 +9839,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
       have hflushOrd : BodyRun (Twin.Body.Kernel.parse.Input.flush_with_order s false) uFlush qFlush (rFlush, self1) := by
         dsimp only [BodyRun] at hflushRunBody ⊢
         rwa [Twin.Body.Kernel.parse.Input.flush.eq_body] at hflushRunBody
-      have fpost := flush_with_order_simP hrep hsafe hinv rfl hflushLegal hflushOrd
+      have fpost := flush_with_order_simP hrep hsafe hinv hflushLegal hflushOrd
       cases rFlush with
       | Err err =>
         dsimp only at run3
