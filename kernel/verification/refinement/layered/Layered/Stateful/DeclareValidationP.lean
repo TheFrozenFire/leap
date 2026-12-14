@@ -212,7 +212,7 @@ theorem parse.validate_signature_flat_src {t : term.Terms} {ev : env.Environment
   have hints' := kept.hintBasesUnpacked hintUnpacked
   have levels' : ∀ fm, checked.u.map.base.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-    fun fm hf => levelMap fm ((Layered.Session.validate_mapKeep Layered.Check.arcGetMutLaw validation).symm.trans hf)
+    fun fm hf => levelMap fm ((Layered.Session.validate_mapKeep validation).symm.trans hf)
   exact term.Terms.rewind_src grow.1.terms.store hints' levels' legal₁ rewind
 
 /-- The reserved block-row check preserves the neutral term backing on both returned verdicts. -/
