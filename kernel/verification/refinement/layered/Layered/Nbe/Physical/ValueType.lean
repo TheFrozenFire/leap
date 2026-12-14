@@ -476,6 +476,98 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
         (hread.mono hp1.ext) hvalR hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev)
       exact ⟨G1, hp1.trans hp2, τ, hvalR.mono hp2.ext, hsc, hu, hev⟩
 
+private theorem value_type_head_finish {W G G1 Δ} {en en' : nbe.Engine} {v : nbe.V}
+    {hd : nbe.Head} {ch : CHead} {vs : List nbe.V} {r0 : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hsv : (EngineRd en).slotVal v = some (.Neutral hd 0#u32))
+    (hbvs : SpineHandles (EngineRd en) 0#u32 vs)
+    (hp1 : EnginePost W G Δ en en' G1)
+    (hhtOut : match (generalizing := false) r0 with
+      | .Err f => FailureIn W G1 Δ en' f
+      | .Ok t =>
+        ∃ T, ReadsVal (EngineRd en') t T ∧ ScopedBy (CVal.neutral ch []).Below T ∧
+          UsableBy (headOrigin G (EngineRd en) hd) (G1.handles.val t) ∧
+          Evidence W G1.locals (headOrigin G (EngineRd en) hd) (.headTy .io ch T)) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match (generalizing := false) r0 with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.neutral ch []).Below τ ∧
+          UsableBy (G.handles.val v) (G'.handles.val t) ∧
+          Evidence W G'.locals (G.handles.val v) (.vtype .io (.neutral ch []) τ) := by
+  have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
+  refine ⟨G1, hp1, ?_⟩
+  cases r0 with
+  | Err _ => receipt
+  | Ok t =>
+    obtain ⟨T, htR, hsc, hu, hev⟩ := hhtOut
+    exact ⟨T, htR, hsc, hu.trans hheadUs,
+      fun Δ' hcur hΔ' => .vNeutral (hev Δ' hcur (hheadUs Δ' hΔ')) .spineNil⟩
+
+private theorem value_type_lam_finish {W G G1 Δ} {en self1 en' : nbe.Engine} {v : nbe.V}
+    {d body : U32} {env1 : nbe.EnvId} {σ : CEnv} {r0 r : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hsv : (EngineRd en).slotVal v = some (.Lam d env1 body))
+    (henvR : Reads (EngineRd en) .env env1 σ)
+    (hp1 : EnginePost W G Δ en self1 G1)
+    (hdomOut : match (generalizing := false) r0 with
+      | .Err f => FailureIn W G1 Δ self1 f
+      | .Ok val =>
+        ∃ D, ReadsVal (EngineRd self1) val D ∧ ScopedBy (CVal.lam d σ body).Below D ∧
+          UsableBy (G.handles.val v) (G1.handles.val val) ∧
+          Evidence W G1.locals (G.handles.val v) (.dom (.lam d σ body) D))
+    (hErr : ∀ e0, r0 = .Err e0 → r = .Err e0 ∧ en' = self1)
+    (hOk : ∀ val, r0 = .Ok val →
+      ∃ v3, nbe.Engine.push self1 (.LamType val env1 body) = ok (v3, en') ∧ r = .Ok v3) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match (generalizing := false) r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.lam d σ body).Below τ ∧
+          UsableBy (G.handles.val v) (G'.handles.val t) ∧
+          Evidence W G'.locals (G.handles.val v) (.vtype .io (.lam d σ body) τ) := by
+  obtain ⟨hEnvUs, _, hFreeB⟩ := hinv.closureOrigin.1 v d env1 body (.inl hsv)
+  cases r0 with
+  | Err e0 =>
+    obtain ⟨rfl, rfl⟩ := hErr e0 rfl
+    exact ⟨G1, hp1, (by receipt)⟩
+  | Ok val =>
+    obtain ⟨v3, hpush, rfl⟩ := hOk val rfl
+    obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
+    have hEnvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin henvR
+    obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_push_lamType hp1.inv hD (henvR.mono hp1.ext) hpush
+      huD (hEnvOrig1.symm ▸ hEnvUs) hFreeB (hinv.closureOrigin.2.2.1 v d env1 body (.inl hsv)).2
+    refine ⟨G2, hp1.trans hp2, .lamType D _ body, hv3R,
+      fun k hk => .lamType (hscD k hk) (CVal.Below.lam_inv hk),
+      by rw [hGv3]; exact LocalOrigin.Refines.refl _,
+      fun Δ' hcur hΔ' => .vLamIO (Evidence.mono_locals hp2.ghost.locals hevD Δ' hcur hΔ')⟩
+
+private theorem value_type_pi_finish {W G G1 Δ} {en self1 en' : nbe.Engine} {v : nbe.V}
+    {a : CVal} {r0 : core.result.Result U32 nbe.Fail} {r : core.result.Result nbe.V nbe.Fail}
+    (hpi : IsPi a) (hp1 : EnginePost W G Δ en self1 G1)
+    (htlOut : match (generalizing := false) r0 with
+      | .Err f => FailureIn W G1 Δ self1 f
+      | .Ok l =>
+        ∃ u, (EngineRd self1).LvlReads l u ∧ Evidence W G1.locals (G.handles.val v) (.level a u))
+    (hErr : ∀ e0, r0 = .Err e0 → r = .Err e0 ∧ en' = self1)
+    (hOk : ∀ val, r0 = .Ok val → ∃ v3, nbe.Engine.sort self1 val = ok (v3, en') ∧ r = .Ok v3) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match (generalizing := false) r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
+          UsableBy (G.handles.val v) (G'.handles.val t) ∧
+          Evidence W G'.locals (G.handles.val v) (.vtype .io a τ) := by
+  cases r0 with
+  | Err e0 =>
+    obtain ⟨rfl, rfl⟩ := hErr e0 rfl
+    exact ⟨G1, hp1, (by receipt)⟩
+  | Ok val =>
+    obtain ⟨v3, hsort, rfl⟩ := hOk val rfl
+    obtain ⟨u, hl, hevLv⟩ := htlOut
+    obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl hsort
+    exact ⟨G2, hp1.trans hp2, .sort u, hv3R, fun _ _ => .sort,
+      by rw [hGv3]; exact LocalOrigin.Refines.independent _,
+      fun Δ' hcur hΔ' => .vPiIO hpi (Evidence.mono_locals hp2.ghost.locals hevLv Δ' hcur hΔ')⟩
+
 /-- Batch B step theorem for `nbe.Engine.value_type` on `Proof.Core`. -/
 theorem value_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -487,199 +579,125 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
   simp only at h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
   obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv2
-  cases v2 with
-  | Neutral hd sp =>
-    cases hread with
-    | neutral hsv' hh hsp =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨vs, hbvs⟩ := reads_spine_handles hsp
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      by_cases hsp0 : sp = 0#u32
-      · subst hsp0
-        have hargsNil : _ = [] := reads_spine_zero_nil hinv.cache.spines0 hsp
-        subst hargsNil
-        change (do
-          let b ← match hd with | nbe.Head.Proj _ _ _ => ok true | _ => ok false
-          if b then ok (Sum.inl hd)
-          else let (r, self1) ← Proof.Core.head_type fs en hd; ok (Sum.inr (r, self1))) = ok s at hs
-        obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
-        cases hd with
-        | Proj n i rec =>
-          cases Result.ok_injective hb
-          simp only [↓reduceIte] at hs
-          cases Result.ok_injective hs
-          exact value_type_neutral_cached hc hinv hsv hh hsp hbvs hbel hallow h
-        | Var lv ty =>
-          cases Result.ok_injective hb
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs
-          obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-          obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hht
-          refine ⟨G1, hp1, ?_⟩
-          cases r0 with
-          | Err _ => receipt
-          | Ok t =>
-            obtain ⟨T, htR, hsc, hu, hev⟩ := hhtOut
-            exact ⟨T, htR, hsc, hu.trans hheadUs,
-              fun Δ' hcur hΔ' => .vNeutral (hev Δ' hcur (hheadUs Δ' hΔ')) .spineNil⟩
-        | Local lid =>
-          cases Result.ok_injective hb
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs
-          obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-          obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hht
-          refine ⟨G1, hp1, ?_⟩
-          cases r0 with
-          | Err _ => receipt
-          | Ok t =>
-            obtain ⟨T, htR, hsc, hu, hev⟩ := hhtOut
-            exact ⟨T, htR, hsc, hu.trans hheadUs,
-              fun Δ' hcur hΔ' => .vNeutral (hev Δ' hcur (hheadUs Δ' hΔ')) .spineNil⟩
-        | Const n ls cls =>
-          cases Result.ok_injective hb
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs
-          obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-          obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hht
-          refine ⟨G1, hp1, ?_⟩
-          cases r0 with
-          | Err _ => receipt
-          | Ok t =>
-            obtain ⟨T, htR, hsc, hu, hev⟩ := hhtOut
-            exact ⟨T, htR, hsc, hu.trans hheadUs,
-              fun Δ' hcur hΔ' => .vNeutral (hev Δ' hcur (hheadUs Δ' hΔ')) .spineNil⟩
-      · have hsInl : s = .inl hd := by
-          split at hs
-          · exact absurd rfl hsp0
-          · exact (Result.ok_injective hs).symm
-        subst hsInl
+  cases hread with
+  | neutral hsv' hh hsp =>
+    rename_i hd sp ch args
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨vs, hbvs⟩ := reads_spine_handles hsp
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    by_cases hsp0 : sp = 0#u32
+    · subst hsp0
+      have hargsNil : _ = [] := reads_spine_zero_nil hinv.cache.spines0 hsp
+      subst hargsNil
+      change (do
+        let b ← match hd with | nbe.Head.Proj _ _ _ => ok true | _ => ok false
+        if b then ok (Sum.inl hd)
+        else let (r, self1) ← Proof.Core.head_type fs en hd; ok (Sum.inr (r, self1))) = ok s at hs
+      obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+      cases hd with
+      | Proj n i rec =>
+        cases Result.ok_injective hb
+        simp only [↓reduceIte] at hs
+        cases Result.ok_injective hs
         exact value_type_neutral_cached hc hinv hsv hh hsp hbvs hbel hallow h
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Lam d env1 body =>
-    cases hread with
-    | lam hsv' henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨hEnvUs, _, hFreeB⟩ := hinv.closureOrigin.1 v d env1 body (.inl hsv)
-      obtain ⟨⟨r0, self1⟩, hdom, h⟩ := bind_eq_ok h
-      obtain ⟨G1, hp1, hdomOut⟩ := hc.lam_domain hinv (.lam hsv henvR)
-        (.inl ⟨d, _, body, rfl⟩) hbel hallow hdom
-      cases r0 with
-      | Err e0 =>
+      | Var _ _ | Local _ | Const _ _ _ =>
+        cases Result.ok_injective hb
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs
+        obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
+        have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
+        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hht
+        exact value_type_head_finish hinv hsv hbvs hp1 hhtOut
+    · have hsInl : s = .inl hd := by
+        split at hs
+        · exact absurd rfl hsp0
+        · exact (Result.ok_injective hs).symm
+      subst hsInl
+      exact value_type_neutral_cached hc hinv hsv hh hsp hbvs hbel hallow h
+  | lam hsv' henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, hdom, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, hdomOut⟩ := hc.lam_domain hinv (.lam hsv henvR)
+      (.inl ⟨_, _, _, rfl⟩) hbel hallow hdom
+    exact value_type_lam_finish hinv hsv henvR hp1 hdomOut
+      (fun _ hr => by subst hr; exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
         obtain ⟨⟨v3, self2⟩, hpush, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
-        have hEnvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin henvR
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_push_lamType hp1.inv hD (henvR.mono hp1.ext) hpush
-          huD (hEnvOrig1.symm ▸ hEnvUs) hFreeB (hinv.closureOrigin.2.2.1 v d env1 body (.inl hsv)).2
-        refine ⟨G2, hp1.trans hp2, .lamType D _ body, hv3R,
-          fun k hk => .lamType (hscD k hk) (CVal.Below.lam_inv hk),
-          by rw [hGv3]; exact LocalOrigin.Refines.refl _,
-          fun Δ' hcur hΔ' => .vLamIO (Evidence.mono_locals hp2.ghost.locals hevD Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | «Sort» l =>
-    cases hread with
-    | sort hsv' hl =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨l1, u1⟩, hsucc, h⟩ := bind_eq_ok h
-      obtain ⟨⟨v3, self1⟩, hsort, h⟩ := bind_eq_ok h
+        exact ⟨v3, hpush, rfl⟩)
+  | sort hsv' hl =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨l1, u1⟩, hsucc, h⟩ := bind_eq_ok h
+    obtain ⟨⟨v3, self1⟩, hsort, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hp1, hl1⟩ := Inv.of_univ_succ hinv hl hsucc
+    obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl1 hsort
+    exact ⟨G2, hp1.trans hp2, _, hv3R, fun _ _ => .sort,
+      by rw [hGv3]; exact LocalOrigin.Refines.independent _,
+      fun _ _ _ => .vSortIO⟩
+  | nat hsv' _ =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self0⟩, hr0, h⟩ := bind_eq_ok h
+    obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
+    cases r0 with
+    | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨hp1, hl1⟩ := Inv.of_univ_succ hinv hl hsucc
-      obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl1 hsort
-      exact ⟨G2, hp1.trans hp2, _, hv3R, fun _ _ => .sort,
+      exact ⟨G, hp0, (by receipt)⟩
+    | Ok val =>
+      have hself0 : self0 = en := hok0 val rfl
+      subst self0
+      simp only [lift, bind_ok] at h
+      obtain ⟨⟨v3, self1⟩, hnamed, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hres : W.ReservedSafe W.known.nat val := by
+        rw [← hinv.world.known]
+        exact hinv.world.knownReserved en.known.nat (toStr "Nat") val en (.inl ⟨rfl, rfl⟩) hr0
+      have hempty : (Array.to_slice (Std.Array.empty U32)).val = [] := by
+        simp [Array.to_slice, Std.Array.empty]
+      obtain ⟨G1, c, hp1, hfit, hv3R, hGv3⟩ := Inv.of_named_empty hinv hempty hnamed
+      exact ⟨G1, hp1, _, hv3R, fun _ _ => .neutral .const (fun _ hx => nomatch hx),
         by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-        fun _ _ _ => .vSortIO⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Nat _ =>
-    cases hread with
-    | nat hsv' _ =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self0⟩, hr0, h⟩ := bind_eq_ok h
-      obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
-      cases r0 with
-      | Err e0 =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, hp0, (by receipt)⟩
-      | Ok val =>
-        have hself0 : self0 = en := hok0 val rfl
-        subst self0
-        simp only [lift, bind_ok] at h
-        obtain ⟨⟨v3, self1⟩, hnamed, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hres : W.ReservedSafe W.known.nat val := by
-          rw [← hinv.world.known]
-          exact hinv.world.knownReserved en.known.nat (toStr "Nat") val en (.inl ⟨rfl, rfl⟩) hr0
-        have hempty : (Array.to_slice (Std.Array.empty U32)).val = [] := by
-          simp [Array.to_slice, Std.Array.empty]
-        obtain ⟨G1, c, hp1, hfit, hv3R, hGv3⟩ := Inv.of_named_empty hinv hempty hnamed
-        exact ⟨G1, hp1, _, hv3R, fun _ _ => .neutral .const (fun _ hx => nomatch hx),
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun _ _ _ => .vNat hres ⟨c, hfit, rfl⟩⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Str _ =>
-    cases hread with
-    | str hsv' =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv h
-      refine ⟨G1, hp1, ?_⟩
-      cases r with
-      | Err _ => receipt
-      | Ok t =>
-        obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstrOut
-        obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
-        exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
-          fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Unused =>
+        fun _ _ _ => .vNat hres ⟨c, hfit, rfl⟩⟩
+  | str hsv' =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv h
+    refine ⟨G1, hp1, ?_⟩
+    cases r with
+    | Err _ => receipt
+    | Ok t =>
+      obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstrOut
+      obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
+      exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
+        fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
+  | unused hsv' =>
+    rw [hsv] at hsv'; cases hsv'
     obtain ⟨⟨f, en1⟩, hf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.of_fail_str hinv hf, FailureIn.of_plain (fail_str_plain hf)⟩
-  | Pi d env1 body =>
-    cases hread with
-    | pi hsv' henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self1⟩, htl, h⟩ := bind_eq_ok h
-      obtain ⟨G1, hp1, htlOut⟩ := hc.type_level hinv (.pi hsv henvR) hbel hallow htl
-      cases r0 with
-      | Err e0 =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
+  | pi hsv' henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, htl, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, htlOut⟩ := hc.type_level hinv (.pi hsv henvR) hbel hallow htl
+    exact value_type_pi_finish trivial hp1 htlOut
+      (fun _ hr => by subst hr; exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
         obtain ⟨⟨v3, self2⟩, hsort, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨u, hl, hevLv⟩ := htlOut
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl hsort
-        exact ⟨G2, hp1.trans hp2, .sort u, hv3R, fun _ _ => .sort,
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun Δ' hcur hΔ' => .vPiIO trivial (Evidence.mono_locals hp2.ghost.locals hevLv Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | LamType d env1 body =>
-    cases hread with
-    | lamType hsv' hD henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self1⟩, htl, h⟩ := bind_eq_ok h
-      obtain ⟨G1, hp1, htlOut⟩ := hc.type_level hinv (.lamType hsv hD henvR) hbel hallow htl
-      cases r0 with
-      | Err e0 =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
+        exact ⟨v3, hsort, rfl⟩)
+  | lamType hsv' hD henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, htl, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, htlOut⟩ := hc.type_level hinv (.lamType hsv hD henvR) hbel hallow htl
+    exact value_type_pi_finish trivial hp1 htlOut
+      (fun _ hr => by subst hr; exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
         obtain ⟨⟨v3, self2⟩, hsort, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨u, hl, hevLv⟩ := htlOut
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl hsort
-        exact ⟨G2, hp1.trans hp2, .sort u, hv3R, fun _ _ => .sort,
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun Δ' hcur hΔ' => .vPiIO trivial (Evidence.mono_locals hp2.ghost.locals hevLv Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
+        exact ⟨v3, hsort, rfl⟩)
 
 open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
 
@@ -895,187 +913,149 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
   obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
   obtain ⟨v2, hv2, h⟩ := bind_lift_ok h
   obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv2
-  cases v2 with
-  | Neutral hd sp =>
-    cases hread with
-    | neutral hsv' hh hsp =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨vs, hbvs⟩ := reads_spine_handles hsp
-      obtain ⟨selected, mid, selectRun, h⟩ := MBody.evalWith_bind_ok h
-      by_cases zero : sp = 0#u32
-      · subst sp
-        have hargsNil : _ = [] := reads_spine_zero_nil hinv.cache.spines0 hsp
-        subst hargsNil
-        replace selectRun := (evalWith_dite_pos (show (0#u32 : U32).bv = 0#32 from rfl)).symm.trans selectRun
-        obtain ⟨b, hb, selectRun⟩ := bind_lift_ok selectRun
-        cases hd with
-        | Proj n i rec =>
-          cases Result.ok_injective hb
-          replace selectRun := (evalWith_dite_pos (show (true : Bool) = true from rfl)).symm.trans selectRun
-          obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok selectRun
-          cases Result.ok_injective eq
-          exact value_type_neutral_cachedP hClosure hq hinv hsv hh hsp hbvs hbel hallow h
-        | Var lv ty | Local lid | Const n ls cls =>
-          cases Result.ok_injective hb
-          replace selectRun := (evalWith_dite_neg Bool.false_ne_true).symm.trans selectRun
-          obtain ⟨⟨r0, self1⟩, _, headRun, selectRun⟩ := bind_call_ok selectRun
-          obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok selectRun
-          cases Result.ok_injective eq
-          obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
-          have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-          obtain ⟨G1, hp1, headPost⟩ := hHead q hq hinv hh hbel (hheadUs Δ hallow)
-            (atCursor_of headRun)
-          refine ⟨G1, hp1, ?_⟩
-          cases r0 with
-          | Err _ => receipt
-          | Ok t =>
-            obtain ⟨T, htR, hsc, hu, hev⟩ := headPost
-            exact ⟨T, htR, hsc, hu.trans hheadUs,
-              fun Δ' hcur hΔ' => .vNeutral (hev Δ' hcur (hheadUs Δ' hΔ')) .spineNil⟩
-      · have hb : sp.bv ≠ 0#32 := fun h => zero (UScalar.eq_of_val_eq
-          (congrArg BitVec.toNat h))
-        replace selectRun := (evalWith_dite_neg hb).symm.trans selectRun
+  cases hread with
+  | neutral hsv' hh hsp =>
+    rename_i hd sp ch args
+    rw [hsv] at hsv'; cases hsv'; dsimp only at h
+    obtain ⟨vs, hbvs⟩ := reads_spine_handles hsp
+    obtain ⟨selected, mid, selectRun, h⟩ := MBody.evalWith_bind_ok h
+    by_cases zero : sp = 0#u32
+    · subst sp
+      have hargsNil : _ = [] := reads_spine_zero_nil hinv.cache.spines0 hsp
+      subst hargsNil
+      replace selectRun := (evalWith_dite_pos (show (0#u32 : U32).bv = 0#32 from rfl)).symm.trans selectRun
+      obtain ⟨b, hb, selectRun⟩ := bind_lift_ok selectRun
+      cases hd with
+      | Proj n i rec =>
+        cases Result.ok_injective hb
+        replace selectRun := (evalWith_dite_pos (show (true : Bool) = true from rfl)).symm.trans selectRun
         obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok selectRun
         cases Result.ok_injective eq
         exact value_type_neutral_cachedP hClosure hq hinv hsv hh hsp hbvs hbel hallow h
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Lam d env1 body =>
-    cases hread with
-    | lam hsv' henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨hEnvUs, _, hFreeB⟩ := hinv.closureOrigin.1 v d env1 body (.inl hsv)
-      obtain ⟨⟨r0, self1⟩, _, hdom, h⟩ := bind_call_ok h
-      obtain ⟨G1, hp1, hdomOut⟩ := hDomain q hq hinv (.lam hsv henvR)
-        (.inl ⟨d, _, body, rfl⟩) hbel hallow (atCursor_of hdom)
-      cases r0 with
-      | Err e0 =>
+      | Var _ _ | Local _ | Const _ _ _ =>
+        cases Result.ok_injective hb
+        replace selectRun := (evalWith_dite_neg Bool.false_ne_true).symm.trans selectRun
+        obtain ⟨⟨r0, self1⟩, _, headRun, selectRun⟩ := bind_call_ok selectRun
+        obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok selectRun
+        cases Result.ok_injective eq
+        obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+        have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
+        obtain ⟨G1, hp1, headPost⟩ := hHead q hq hinv hh hbel (hheadUs Δ hallow)
+          (atCursor_of headRun)
+        exact value_type_head_finish hinv hsv hbvs hp1 headPost
+    · have hb : sp.bv ≠ 0#32 := fun h => zero (UScalar.eq_of_val_eq
+        (congrArg BitVec.toNat h))
+      replace selectRun := (evalWith_dite_neg hb).symm.trans selectRun
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok selectRun
+      cases Result.ok_injective eq
+      exact value_type_neutral_cachedP hClosure hq hinv hsv hh hsp hbvs hbel hallow h
+  | lam hsv' henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, _, hdom, h⟩ := bind_call_ok h
+    obtain ⟨G1, hp1, hdomOut⟩ := hDomain q hq hinv (.lam hsv henvR)
+      (.inl ⟨_, _, _, rfl⟩) hbel hallow (atCursor_of hdom)
+    exact value_type_lam_finish hinv hsv henvR hp1 hdomOut
+      (fun _ hr => by
+        subst hr
         obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
+        exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
         obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨⟨v3, self2⟩, hpush, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
-        have hEnvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin henvR
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_push_lamType hp1.inv hD (henvR.mono hp1.ext) hpush
-          huD (hEnvOrig1.symm ▸ hEnvUs) hFreeB (hinv.closureOrigin.2.2.1 v d env1 body (.inl hsv)).2
-        refine ⟨G2, hp1.trans hp2, .lamType D _ body, hv3R,
-          fun k hk => .lamType (hscD k hk) (CVal.Below.lam_inv hk),
-          by rw [hGv3]; exact LocalOrigin.Refines.refl _,
-          fun Δ' hcur hΔ' => .vLamIO (Evidence.mono_locals hp2.ghost.locals hevD Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | «Sort» l =>
-    cases hread with
-    | sort hsv' hl =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨l1, u1⟩, _, succRun, h⟩ := bind_body_ok h
-      have hsucc := hSucc hinv hq (bodyAt_of succRun)
+        exact ⟨v3, hpush, rfl⟩)
+  | sort hsv' hl =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨l1, u1⟩, _, succRun, h⟩ := bind_body_ok h
+    have hsucc := hSucc hinv hq (bodyAt_of succRun)
+    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨⟨v3, self1⟩, hsort, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hp1, hl1⟩ := Inv.of_univ_succ hinv hl hsucc
+    obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl1 hsort
+    exact ⟨G2, hp1.trans hp2, _, hv3R, fun _ _ => .sort,
+      by rw [hGv3]; exact LocalOrigin.Refines.independent _,
+      fun _ _ _ => .vSortIO⟩
+  | nat hsv' _ =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self0⟩, mid, knownRun, h⟩ := bind_body_ok h
+    have hr0 := hKnown hinv hq (bodyAt_of knownRun)
+    have legalMid : AllReplies (LegalReply cl own) mid := by
+      obtain ⟨_, rfl⟩ := body_prefix _ _ knownRun
+      exact allReplies_suffix hq
+    obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
+    cases r0 with
+    | Err e0 =>
       obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨⟨v3, self1⟩, hsort, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨hp1, hl1⟩ := Inv.of_univ_succ hinv hl hsucc
-      obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl1 hsort
-      exact ⟨G2, hp1.trans hp2, _, hv3R, fun _ _ => .sort,
+      exact ⟨G, hp0, (by receipt)⟩
+    | Ok val =>
+      have hself0 : self0 = en := hok0 val rfl
+      subst self0
+      obtain ⟨slice, hs, h⟩ := bind_lift_ok h
+      cases Result.ok_injective hs
+      obtain ⟨⟨v3, self1⟩, _, namedRun, h⟩ := bind_body_ok h
+      have hnamed := hNamed hinv legalMid (bodyAt_of namedRun)
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hres : W.ReservedSafe W.known.nat val := by
+        rw [← hinv.world.known]
+        exact hinv.world.knownReserved en.known.nat (toStr "Nat") val en (.inl ⟨rfl, rfl⟩) hr0
+      have hempty : (Array.to_slice (Std.Array.empty U32)).val = [] := by
+        simp [Array.to_slice, Std.Array.empty]
+      obtain ⟨G1, c, hp1, hfit, hv3R, hGv3⟩ := Inv.of_named_empty hinv hempty hnamed
+      exact ⟨G1, hp1, _, hv3R, fun _ _ => .neutral .const (fun _ hx => nomatch hx),
         by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-        fun _ _ _ => .vSortIO⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Nat _ =>
-    cases hread with
-    | nat hsv' _ =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self0⟩, mid, knownRun, h⟩ := bind_body_ok h
-      have hr0 := hKnown hinv hq (bodyAt_of knownRun)
-      have legalMid : AllReplies (LegalReply cl own) mid := by
-        obtain ⟨_, rfl⟩ := body_prefix _ _ knownRun
-        exact allReplies_suffix hq
-      obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
-      cases r0 with
-      | Err e0 =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G, hp0, (by receipt)⟩
-      | Ok val =>
-        have hself0 : self0 = en := hok0 val rfl
-        subst self0
-        obtain ⟨slice, hs, h⟩ := bind_lift_ok h
-        cases Result.ok_injective hs
-        obtain ⟨⟨v3, self1⟩, _, namedRun, h⟩ := bind_body_ok h
-        have hnamed := hNamed hinv legalMid (bodyAt_of namedRun)
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hres : W.ReservedSafe W.known.nat val := by
-          rw [← hinv.world.known]
-          exact hinv.world.knownReserved en.known.nat (toStr "Nat") val en (.inl ⟨rfl, rfl⟩) hr0
-        have hempty : (Array.to_slice (Std.Array.empty U32)).val = [] := by
-          simp [Array.to_slice, Std.Array.empty]
-        obtain ⟨G1, c, hp1, hfit, hv3R, hGv3⟩ := Inv.of_named_empty hinv hempty hnamed
-        exact ⟨G1, hp1, _, hv3R, fun _ _ => .neutral .const (fun _ hx => nomatch hx),
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun _ _ _ => .vNat hres ⟨c, hfit, rfl⟩⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Str _ =>
-    cases hread with
-    | str hsv' =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv (hString hinv hq (bodyAt_of (MBody.evalWith_ofBody_ok h)))
-      refine ⟨G1, hp1, ?_⟩
-      cases r with
-      | Err _ => receipt
-      | Ok t =>
-        obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstrOut
-        obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
-        exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
-          fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | Unused =>
+        fun _ _ _ => .vNat hres ⟨c, hfit, rfl⟩⟩
+  | str hsv' =>
+    rw [hsv] at hsv'; cases hsv'; dsimp only at h
+    obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv (hString hinv hq (bodyAt_of (MBody.evalWith_ofBody_ok h)))
+    refine ⟨G1, hp1, ?_⟩
+    cases r with
+    | Err _ => receipt
+    | Ok t =>
+      obtain ⟨n, τ, known, named, read, closed, origin, schema⟩ := hstrOut
+      obtain ⟨text, cell⟩ := hinv.extra.valsStr _ _ hsv
+      exact ⟨τ, read, closed.scopedBy, by rw [origin]; exact LocalOrigin.Refines.independent _,
+        fun _ _ _ => .vStr (.stringIO known named (schema _ text cell))⟩
+  | unused hsv' =>
+    rw [hsv] at hsv'; cases hsv'
     obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨⟨f, en1⟩, hf, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.of_fail_str hinv hf, FailureIn.of_plain (fail_str_plain hf)⟩
-  | Pi d env1 body =>
-    cases hread with
-    | pi hsv' henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self1⟩, _, htl, h⟩ := bind_call_ok h
-      obtain ⟨G1, hp1, htlOut⟩ := hLevel q hq hinv (.pi hsv henvR) hbel hallow (atCursor_of htl)
-      cases r0 with
-      | Err e0 =>
+  | pi hsv' henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, _, htl, h⟩ := bind_call_ok h
+    obtain ⟨G1, hp1, htlOut⟩ := hLevel q hq hinv (.pi hsv henvR) hbel hallow (atCursor_of htl)
+    exact value_type_pi_finish trivial hp1 htlOut
+      (fun _ hr => by
+        subst hr
         obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨⟨v3, self2⟩, hsort, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨u, hl, hevLv⟩ := htlOut
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl hsort
-        exact ⟨G2, hp1.trans hp2, .sort u, hv3R, fun _ _ => .sort,
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun Δ' hcur hΔ' => .vPiIO trivial (Evidence.mono_locals hp2.ghost.locals hevLv Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
-  | LamType d env1 body =>
-    cases hread with
-    | lamType hsv' hD henvR =>
-      rw [hsv] at hsv'; cases hsv'
-      obtain ⟨⟨r0, self1⟩, _, htl, h⟩ := bind_call_ok h
-      obtain ⟨G1, hp1, htlOut⟩ := hLevel q hq hinv (.lamType hsv hD henvR) hbel hallow (atCursor_of htl)
-      cases r0 with
-      | Err e0 =>
-        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, (by receipt)⟩
-      | Ok val =>
+        exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
         obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨⟨v3, self2⟩, hsort, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨u, hl, hevLv⟩ := htlOut
-        obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_sort hp1.inv hl hsort
-        exact ⟨G2, hp1.trans hp2, .sort u, hv3R, fun _ _ => .sort,
-          by rw [hGv3]; exact LocalOrigin.Refines.independent _,
-          fun Δ' hcur hΔ' => .vPiIO trivial (Evidence.mono_locals hp2.ghost.locals hevLv Δ' hcur hΔ')⟩
-    | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
+        exact ⟨v3, hsort, rfl⟩)
+  | lamType hsv' hD henvR =>
+    rw [hsv] at hsv'; cases hsv'
+    obtain ⟨⟨r0, self1⟩, _, htl, h⟩ := bind_call_ok h
+    obtain ⟨G1, hp1, htlOut⟩ := hLevel q hq hinv (.lamType hsv hD henvR) hbel hallow (atCursor_of htl)
+    exact value_type_pi_finish trivial hp1 htlOut
+      (fun _ hr => by
+        subst hr
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+        exact Prod.mk.inj (Result.ok_injective h).symm)
+      (fun _ hr => by
+        subst hr
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨⟨v3, self2⟩, hsort, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨v3, hsort, rfl⟩)
 
 
 
