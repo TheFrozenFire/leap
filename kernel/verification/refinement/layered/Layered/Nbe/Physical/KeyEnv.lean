@@ -4,7 +4,7 @@ import Layered.Nbe.Physical.Contracts
 /-!
 # Batch A2 Part 2: `union_vars`, `exact_vars`, `complete_env`, `prune_sparse`, `sparse_key`, `fast_key_env`
 
-Discharges `FastKeyEnvSpec W` unconditionally (zero `sorry`, zero new axioms) by proving:
+Discharges `FastKeyEnvSpec W` unconditionally by proving:
 - `union_vars_spec`: strictly sorted union with binder-depth shift `bound`,
 - `exact_vars_spec`: DFS computation of exact bound-variable sets preserving `ExactVarsOK` and `Inv`,
 - `complete_env_spec`: marks complete environment chains in `s.complete_envs`, preserving `Inv`,
@@ -2728,54 +2728,10 @@ theorem prune_sparse_spec {W G Δ} {en en' : nbe.Engine} {env1 canonical : nbe.E
   · rw [ite_eq_left_of_eq_true _ _ (eq_true hbPos)] at h
     obtain ⟨start, hstart, h⟩ := bind_eq_ok h
     obtain ⟨_, hstartLt⟩ := frame_id_spec hstart
-    have hsfRaw := h
-    unfold nbe.Engine.sparse_frame at hsfRaw
-    obtain ⟨id1, hid1, hsfRaw⟩ := bind_eq_ok hsfRaw
-    obtain ⟨ep1, hep1, hsfRaw⟩ := bind_eq_ok hsfRaw
-    obtain ⟨lnk1, hlnk1, hsfRaw⟩ := bind_eq_ok hsfRaw
-    obtain ⟨envs1, henvs1, hsfRaw⟩ := bind_eq_ok hsfRaw
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsfRaw)
-    have hid1Len : id1.val = eMid.s.envs.val.length := by
-      simpa [alloc.vec.Vec.len] using (env_id_spec hid1).1
-    have hep1Eq : ep1 = 0x40000000#u32 := by
-      unfold nbe.ENV_PRUNED at hep1; have := Result.ok_injective hep1; subst this; decide
-    have hlnk1Eq : lnk1 = start ||| 0x40000000#u32 := by
-      rw [hep1Eq] at hlnk1; simp only [lift] at hlnk1; exact (Result.ok_injective hlnk1).symm
-    have hfw1 : frameWord lnk1 = start :=
-      hlnk1Eq ▸ (show (0x40000000#u32) = 1073741824#u32 by decide) ▸ frameWord_sparse_or hstartLt
-    have hstartNe : frameWord lnk1 ≠ nbe.NONE := by
-      rw [hfw1]; intro heq; have h1 := congrArg UScalar.val heq
-      have h2 : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
-      omega
-    have hstartNotDense : isDenseFrameWord (frameWord lnk1) = false :=
-      hfw1 ▸ isDenseFrameWord_of_lt_2p30 hstartLt
-    let newNode : nbe.EnvNode :=
-      { parent := parent1, value := 0#u32, len := len, subst := enNode.subst,
-        link := lnk1, pruned := nbe.ROOT, presence := 0#u64 }
-    have henvs1Val : envs1.val = eMid.s.envs.val ++ [newNode] := vec_push_val_ke henvs1
-    let enF : nbe.Engine := { eMid with s := { eMid.s with envs := envs1 } }
-    have hxF : StoreExtends (EngineRd eMid) (EngineRd enF) :=
-      { levels := fun _ _ h => h
-        vals := fun _ _ h => h
-        envs := fun e0 x he0 => by
-          simp only [Rd.envAt, Option.map_eq_some_iff] at he0 ⊢
-          obtain ⟨raw, hraw, rfl⟩ := he0
-          have hlt := (List.getElem?_eq_some_iff.mp hraw).1
-          exact ⟨raw, by rw [henvs1Val, List.getElem?_append_left hlt]; exact hraw, rfl⟩
-        spines := fun _ _ h => h
-        spine_args := fun _ _ h => h
-        frame_values := fun _ _ h => h
-        lists := fun _ _ h => h
-        nats := fun _ _ h => h
-        substs := fun _ _ h => h
-        locals := fun _ _ h => h }
-    have hnewGet : enF.s.envs.val[id1.val]? = some newNode := by
-      change envs1.val[id1.val]? = some newNode
-      rw [henvs1Val, hid1Len, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
-    have hnewAt : (EngineRd enF).envAt id1 = some (Rd.EnvCore.ofNode newNode) := by
-      simp [Rd.envAt, hnewGet]
+    obtain ⟨lnk1, hxF, _, _, hstartNe, hstartNotDense, hnewAt⟩ :=
+      sparse_frame_unpack hstartLt h
     have hbase64 : 64 ≤ base.val := by have : 0 < base.val := hbPos; omega
-    have hrepF : EnvRep (EngineRd enF) id1 (σ.sparseWindow idxList 0 len.val) := by
+    have hrepF : EnvRep (EngineRd en') canonical (σ.sparseWindow idxList 0 len.val) := by
       have h1 := sparse_window_frame (tail := len.val - base.val) (width := base.val) (base := 0)
         hrep (hp1.ext.trans hxF) hnewAt hstartNe hstartNotDense rfl
         ((hp1.ext.trans hxF).substOpt hsub0) (by change len.val = base.val + (len.val - base.val); omega)
@@ -2791,7 +2747,7 @@ theorem prune_sparse_spec {W G Δ} {en en' : nbe.Engine} {env1 canonical : nbe.E
         (fun h0 => by omega)
         (fun _ => ⟨hbase64, by rw [Nat.zero_add]; exact hrepP1.mono hxF⟩)
       rwa [show base.val + (len.val - base.val) = len.val by omega] at h1
-    have horigF : ∀ j u, EnvHasCell (EngineRd enF) id1 j u → UsableBy oNew (G1.handles.val u) := by
+    have horigF : ∀ j u, EnvHasCell (EngineRd en') canonical j u → UsableBy oNew (G1.handles.val u) := by
       intro j u hc
       cases hc with
       | consZero he0 hfs => rw [hnewAt] at he0; cases he0; exact absurd hfs hstartNe

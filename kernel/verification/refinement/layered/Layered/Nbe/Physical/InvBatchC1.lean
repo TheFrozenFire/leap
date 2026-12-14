@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.InvBatchB
+import Layered.Nbe.Physical.KeyEnvFrames
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L002_1
 import LeapRefinement.Host.Twin.Bodies.L014_0
@@ -441,32 +442,6 @@ private theorem pow2_eq_of_testBit {m i : Nat} (hp : m.isPowerOfTwo)
 
 private theorem ne_pow2_of_not_isPowerOfTwo {m i : Nat} (hp : ¬ m.isPowerOfTwo) :
     m ≠ 2 ^ i := fun heq => hp ⟨i, heq⟩
-
-private theorem env_node_sparse_frame_start_spec {n : nbe.EnvNode} {s : U32}
-    (h : nbe.EnvNode.frame_start n = ok s)
-    (hne : frameWord n.link ≠ nbe.NONE) (hd : isDenseFrameWord (frameWord n.link) = false) :
-    s = frameWord n.link := by
-  unfold nbe.EnvNode.frame_start at h
-  rw [env_link_mask_val, bind_ok] at h
-  cases Result.ok_injective h
-  have hge : ¬ n.link.val < 1073741824 := fun hlt => hne (frameWord_of_lt hlt)
-  have hz : (n.link &&& DENSE_FRAME_MASK) = 0#u32 := by
-    by_contra hne0
-    have hfw : frameWord n.link = DENSE_FRAME_MASK ||| (n.link &&& 0x3fffffff#u32) := by
-      unfold frameWord; simp [hge, hne0]
-    have hfwNe : frameWord n.link ≠ nbe.NONE := hne
-    have hfwBit : (frameWord n.link &&& DENSE_FRAME_MASK) ≠ 0#u32 := by
-      intro hz0
-      have h31 := congrArg (fun x : U32 => x.val.testBit 31) hz0
-      rw [hfw] at h31
-      have hdm31 : DENSE_FRAME_MASK.val.testBit 31 = true := by decide
-      simp [Nat.testBit_and, Nat.testBit_or, hdm31] at h31
-    have hdt : isDenseFrameWord (frameWord n.link) = true := by
-      unfold isDenseFrameWord
-      simp [bne_iff_ne, hfwNe, hfwBit]
-    rw [hdt] at hd; cases hd
-  unfold frameWord
-  simp [hge, hz]
 
 private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
     {s : nbe.Store} {e : env.Environment} {k : nbe.Known} :
@@ -1584,59 +1559,6 @@ theorem Inv.of_closed {W G Δ} {en en' : nbe.Engine} {root : nbe.V} {b : Bool}
       have hget : en.s.closed.val[root.val]? = some (some true) := by
         simpa [alloc.vec.Vec.deref, cast_u32_usize_val] using Result.ok_injective ho
       exact hinv.extra.closed root hget
-
-/-! ### Twin replay of `Inv.of_charge_probe` over the pure core -/
-
-open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
-
-/-- `Inv.of_heartbeat`'s post for the twin's heartbeat body: the same shape from `heartbeat_specP`
-instead of the source equation (a poll-reaching body has none). -/
-private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result Unit nbe.Fail}
-    {q : Cursor pureSignature}
-    (hinv : Inv W G Δ en)
-    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
-    EnginePost W G Δ en en' G := by
-  have he := (heartbeat_specP h).1
-  exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-    (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
-
-set_option maxRecDepth 100000 in
-/-- `Inv.of_charge_probe` over the twin's pure core: the run hypothesis is the body's run at a
-cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
-a poll site) enters through 2b's `heartbeat_specP` rather than a source equation. -/
-theorem Inv.of_charge_probeP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
-    {q : Cursor pureSignature}
-    (hinv : Inv W G Δ en)
-    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
-    EnginePost W G Δ en en' G := by
-  obtain ⟨rest, h⟩ := of_bodyAt h
-  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
-  obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
-  have h1 : EnginePost W G Δ en self1 G :=
-    Inv.of_heartbeatP hinv (bodyAt_of hhbT)
-  obtain ⟨h, -⟩ := body_lift_ok h
-  cases r1 with
-  | Err e =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact h1
-  | Ok u =>
-    change (match self1.probe with | none => _ | some left => _) = ok (r, en') at h
-    split at h
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact h1
-    · split at h
-      · obtain ⟨d, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨f, self2⟩, hf, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have h1' : EnginePost W G Δ en { self1 with aborted := true } G :=
-          h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
-        exact h1'.trans (EnginePost.of_fail h1'.inv hf)
-      · obtain ⟨i, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
 
 theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :
