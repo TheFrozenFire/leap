@@ -9512,7 +9512,7 @@ def alloc.sync.Arc.Insts.CoreHashHash {T : Type _} (A : Type _)
     Source: '/rustc/library/alloc/src/sync.rs', lines 3880:0-3880:51
     Name pattern: [core::cmp::Eq<alloc::sync::Arc<@T>>] -/
 @[reducible, rust_trait_impl "core::cmp::Eq<alloc::sync::Arc<@T>>"]
-def alloc.sync.Arc.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
+def alloc.sync.Arc.Insts.CoreCmpEq {T : Type _} (_ : Type _) (corecmpEqInst :
   core.cmp.Eq T) : core.cmp.Eq (alloc.sync.Arc T) := {
   partialEqInst := core.cmp.PartialEqArc corecmpEqInst.partialEqInst
 }
@@ -16263,7 +16263,7 @@ def Box.Insts.CoreHashHash {T : Type _} (A : Type _) (corehashHashInst :
     Source: '/rustc/library/alloc/src/boxed.rs', lines 2223:0-2223:51
     Name pattern: [core::cmp::Eq<Box<@T>>] -/
 @[reducible, rust_trait_impl "core::cmp::Eq<Box<@T>>"]
-def Box.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst : core.cmp.Eq
+def Box.Insts.CoreCmpEq {T : Type _} (_ : Type _) (corecmpEqInst : core.cmp.Eq
   T) : core.cmp.Eq T := {
   partialEqInst := core.cmp.PartialEqBox corecmpEqInst.partialEqInst
 }
@@ -20762,7 +20762,7 @@ def nbe.V.Insts.CoreCmpEq : core.cmp.Eq nbe.V := {
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4383:0-4383:42
     Name pattern: [core::cmp::Eq<alloc::vec::Vec<@T>>] -/
 @[reducible, rust_trait_impl "core::cmp::Eq<alloc::vec::Vec<@T>>"]
-def alloc.vec.Vec.Insts.CoreCmpEq {T : Type _} (A : Type _) (corecmpEqInst :
+def alloc.vec.Vec.Insts.CoreCmpEq {T : Type _} (_ : Type _) (corecmpEqInst :
   core.cmp.Eq T) : core.cmp.Eq (alloc.vec.Vec T) := {
   partialEqInst := core.cmp.PartialEqVec corecmpEqInst.partialEqInst
 }
