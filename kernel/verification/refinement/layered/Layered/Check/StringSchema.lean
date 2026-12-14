@@ -272,8 +272,8 @@ private theorem slice_one {sl : Slice U32} {l : List U32} (hsl : sl.val = l) {x 
 open nbe.string_schema.matches_schema
 
 section
-variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
-include hn hl
+variable (hn : TermStoreWF t.scope)
+include hn
 
 omit hn in
 theorem c5_ok {e u : U32}
@@ -294,7 +294,6 @@ theorem c5_ok {e u : U32}
     · simp only [hp, ↓reduceIte] at h; cases Result.ok_injective h
   | _ => cases Result.ok_injective h
 
-omit hl in
 theorem c3_ok {d : env.Decl} {e u i : U32}
     (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = Result.ok true) :
     ListTyRaw t d.name e u i := by
@@ -378,8 +377,8 @@ theorem is_some_and_true {T F : Type} {I : core.ops.function.FnOnce F T Bool} {o
   | some x => exact ⟨x, rfl, h⟩
 
 section
-variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
-include hn hl
+variable (hn : TermStoreWF t.scope)
+include hn
 
 omit hn in
 theorem c_typeOne {d : env.Decl}
@@ -416,7 +415,6 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
     exact ⟨f, ch, ls, x, he, hfc, slice_one hsl h1 hx, syn_zero hf, ls2, hcc, c_empty hsl2 hc⟩
   · cases Result.ok_injective hf
 
-omit hl in
 theorem c_constMono7 {d : env.Decl} {e : U32}
     (h : closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
@@ -424,7 +422,6 @@ theorem c_constMono7 {d : env.Decl} {e : U32}
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
-omit hl in
 theorem c_constMono8 {d : env.Decl} {e : U32}
     (h : closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
@@ -432,7 +429,6 @@ theorem c_constMono8 {d : env.Decl} {e : U32}
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
-omit hl in
 theorem c_constMono9 {d : env.Decl} {e : U32}
     (h : closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
@@ -448,7 +444,7 @@ theorem c_listSig {d : env.Decl} {u : U32}
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi h
   simp only [closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
-  exact ⟨a, b, hd, c5_ok hl ha, c5_ok hl hb⟩
+  exact ⟨a, b, hd, c5_ok ha, c5_ok hb⟩
 
 theorem c_nilSig {d d1 : env.Decl} {u : U32}
     (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
@@ -457,7 +453,7 @@ theorem c_nilSig {d d1 : env.Decl} {u : U32}
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi h
   simp only [closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
-  exact ⟨a, b, hd, c5_ok hl ha, c3_ok hn hb⟩
+  exact ⟨a, b, hd, c5_ok ha, c3_ok hn hb⟩
 
 theorem c_consSig {d d1 : env.Decl} {u : U32}
     (h : closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
@@ -475,7 +471,7 @@ theorem c_consSig {d d1 : env.Decl} {u : U32}
   obtain ⟨a3, b3, hb2c, ha3, hb3⟩ := syn_pi hb2
   simp only [closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha3
   simp only [closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb3
-  exact ⟨a1, b1, a2, b2, a3, b3, hd, c5_ok hl ha1, hb1c, syn_bound ha2, hb2c,
+  exact ⟨a1, b1, a2, b2, a3, b3, hd, c5_ok ha1, hb1c, syn_bound ha2, hb2c,
     c3_ok hn ha3, c3_ok hn hb3⟩
 
 end
@@ -519,8 +515,8 @@ private theorem bool_all {xs : List Bool} {r : core.array.iter.IntoIter Bool 7#u
   exact (Prod.mk.inj (Result.ok_injective hc)).1
 
 section
-variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
-include hn hl
+variable (hn : TermStoreWF t.scope)
+include hn
 
 /-- An accepted `matches_schema` (`nbe/string_schema.rs:108-208`): all ten bindings are safe rows of
 their canonical types. -/
@@ -633,13 +629,13 @@ theorem matches_schema_ok {bs : Array (Option env.Decl) 10#usize}
   obtain ⟨a', b', hpi', ha', hb'⟩ := syn_pi hb5
   exact ⟨d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, arr_idx h0, arr_idx h1, arr_idx h2, arr_idx h3,
     arr_idx h4, arr_idx h5, arr_idx h6, arr_idx h7, arr_idx h8, arr_idx h9, hSafe,
-    c_typeOne hl hb,
-    ⟨c_mono hb1, a, bb, hpi, c_ofListDom hn hl ha, c_constMono7 hn hbb⟩,
-    c_typeOne hl hb3,
+    c_typeOne hb,
+    ⟨c_mono hb1, a, bb, hpi, c_ofListDom hn ha, c_constMono7 hn hbb⟩,
+    c_typeOne hb3,
     ⟨c_mono hb4, a', b', hpi', c_constMono8 hn ha', c_constMono9 hn hb'⟩,
-    ⟨u, c_poly ho, c_listSig hl hu⟩,
-    ⟨u1, c_poly ho1, c_nilSig hn hl hu1⟩,
-    ⟨u2, c_poly ho2, c_consSig hn hl hu2⟩⟩
+    ⟨u, c_poly ho, c_listSig hu⟩,
+    ⟨u1, c_poly ho1, c_nilSig hn hu1⟩,
+    ⟨u2, c_poly ho2, c_consSig hn hu2⟩⟩
 
 end
 
@@ -756,7 +752,7 @@ include hWN hWL in
 /-- An accepted schema check on engine `en` speaks for every world holding `en`'s term cells, level
 values and declaration rows, with `en`'s known constants. -/
 theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
-    (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels)
+    (hn : TermStoreWF en.t.scope)
     (hD : ∀ n d, rows n = some d → W₀.decl n = some (declInfo d)) (hK : W₀.known = en.known) :
     nbe.string_schema.supported en.t en.env en.known = Result.ok true →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
@@ -777,7 +773,7 @@ theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
   · cases Result.ok_injective hs
   obtain ⟨dStr, dOfList, dChar, dOfNat, dList, dNil, dCons, dNat, dZero, dSucc,
     i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, hsafe, cStr, cOfList, cChar, cOfNat, cList, cNil, cCons⟩ :=
-    matches_schema_ok hn hl.mem hb'
+    matches_schema_ok hn hb'
   simp only [Array.from_val, hd, hb, Array.make, List.map_cons, List.map_nil, List.getElem?_cons_zero,
     List.getElem?_cons_succ, Option.some.injEq] at i0 i1 i2 i3 i4 i5 i6 i7 i8 i9
   obtain ⟨nStr, kStr, rStr⟩ := slot_row i0
@@ -850,12 +846,12 @@ theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
 /-- `WorldMatches.stringSchemaSupported`: an accepted schema check on engine `en` speaks for every
 extension of `en`'s world. -/
 theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
-    (hn : TermStoreWF en.t.scope) (hl : LevelArenaWF en.t.u.levels) :
+    (hn : TermStoreWF en.t.scope) :
     nbe.string_schema.supported en.t en.env en.known = Result.ok true → ∀ W₀, WorldExtends (engineWorld en) W₀ →
     (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
     (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol) := fun hs W₀ hX =>
   stringSchemaSupported_of_check (fun _ _ hx => hX.node _ _ hx)
-    (fun _ _ hu => hX.level _ _ (engineWorld_level.mpr hu)) h hn hl
+    (fun _ _ hu => hX.level _ _ (engineWorld_level.mpr hu)) h hn
     (fun n d hr => hX.decl _ _ (by rw [engineWorld_decl_rows h, hr]; rfl)) hX.known hs
 
 end Layered.Check
