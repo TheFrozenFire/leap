@@ -46,9 +46,6 @@ private theorem usableBy_indep_eq {o : LocalOrigin} (h : UsableBy .independent o
     change c + 1 = c at h1
     omega
 
-private theorem scopedBy_closed {a b : CVal} (ha : Closed a) (hsc : ScopedBy a.Below b) :
-    Closed b := fun k => hsc k (ha k)
-
 private theorem origin_join_refines_of_parts {a b o : LocalOrigin}
     (ha : a.Refines o) (hb : b.Refines o) :
     (a.join b).Refines o := fun Δ' hΔ' =>
@@ -173,14 +170,6 @@ private theorem neutral_slot_of_val {en : nbe.Engine} {v : nbe.V} {hd : nbe.Head
   cases hg : en.s.vals.val[v.val]? with
   | none => simp [hg] at h
   | some sl => simp [hg] at h; exact ⟨sl, rfl, h⟩
-
-private theorem pendingChain_origRoot_reads {W G en add one vOne origRoot aOrig curRoot aCur revP}
-    (h : PendingChain W G en add one vOne origRoot aOrig curRoot aCur revP)
-    (hCur : ReadsVal (EngineRd en) curRoot aCur) :
-    ReadsVal (EngineRd en) origRoot aOrig := by
-  induction h with
-  | nil => exact hCur
-  | cons _ hOpR _ _ _ _ _ _ _ _ ih => exact ih hOpR
 
 private theorem pendingChain_origRoot_usable {W G Δ en add one vOne origRoot aOrig curRoot aCur revP}
     (hinv : Inv W G Δ en)
@@ -2378,7 +2367,7 @@ private theorem inc_scanP {W : World} {cl : PureClosures} {own : Option InputId}
     cases Result.ok_injective hs'
     exact ⟨hqsEq ▸ hleg, Or.inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩⟩
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- The twin `increment_operand_loop` member once the scan reached a weak head normal form. -/
 private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
@@ -2513,7 +2502,7 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
               (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
               (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩⟩
 
-set_option maxRecDepth 100000 in
+set_option maxRecDepth 1024 in
 /-- `increment_operand_loop_step` over the twin's pure member. -/
 theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
