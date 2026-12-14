@@ -21,6 +21,10 @@ variable {ζ₀ : Sigs} {ι : IndSig} {ℓ : Nat} {E₀ : Env ζ₀} {I : Induct
 
 noncomputable local instance : DecidableEq (Slot ι ℓ) := Classical.decEq _
 
+private theorem slotInterp_sort {N n : Nat} (sl : Slot ι ℓ → Expr ζ₀ ℓ N) (u : Level ℓ) :
+    slotInterp Level.param sl (.sort u : Expr (ζ₀.snoc (.inductive ι)) ℓ n) = .sort u :=
+  congrArg Expr.sort (Level.inst_id u)
+
 /-- A context of the extension well formed at a rule set with only formation rules at the new head reads as
 a well-formed extension of any slot context that types a finite set of permitted roles. -/
 theorem ctx_slots_sound {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
@@ -41,7 +45,8 @@ theorem ctx_slots_sound {K : HeadRuleSet (ζ₀.snoc (.inductive ι))}
       · exact hP₂ x hx
     have hΓ := hR₁ Ω sl hΩ fun x hx => hsl x (Finset.mem_union_left _ hx)
     have ht' := hB₂ Ω sl hΓ fun x hx => hsl x (Finset.mem_union_right _ hx)
-    exact hΓ.snoc ⟨_, by simpa [slotInterp, Level.inst_id] using ht'⟩
+    rw [slotInterp_sort] at ht'
+    exact hΓ.snoc ⟨_, ht'⟩
 
 /-- The η-closed head type of a role. -/
 def headPi (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (x : Slot ι ℓ) : Expr (ζ₀.snoc (.inductive ι)) ℓ 0 :=
@@ -73,7 +78,8 @@ theorem exists_deps (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I) (x : Slo
     · exact hP₃ y hy
   have hctx := hR₁ Ω sl hΩ fun y hy => hsl y (by simp [hy])
   refine ⟨hctx, ⟨u, ?_⟩⟩
-  simpa [slotInterp, Level.inst_id] using hB₂ Ω sl hctx fun y hy => hsl y (by simp [hy])
+  have hret' := hB₂ Ω sl hctx fun y hy => hsl y (by simp [hy])
+  rwa [slotInterp_sort] at hret'
 
 /-- The chosen roles a role's head type depends on. -/
 noncomputable def deps (hE₀ : EnvWF E₀) (hI : InductiveBlockWF E₀ I) (x : Slot ι ℓ) : Finset (Slot ι ℓ) :=
