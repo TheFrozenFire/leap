@@ -2731,7 +2731,7 @@ theorem import_realizes
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
     levelBounds, canonical, call, fixedDisplays, replayLiterals⟩ :=
-    import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.nameEq hmod.toolchainEq
+    import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.toolchainEq
       encoded manifest provEq replaySource
   have refsFlushed : Model.RefsInstalled k.flushed M σ := by
     rw [openedInv.2.2.2.2.2.2.2] at references

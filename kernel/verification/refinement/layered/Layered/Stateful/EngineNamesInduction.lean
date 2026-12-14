@@ -25,18 +25,10 @@ open Aeneas Aeneas.Std Result Kernel
 open Layered.Stateful
 
 elab "assemble_names_frames " frames:ident : tactic => do
-  let components ← physCoreComponents
-  let steps ← components.mapM fun component => do
-    let step := mkIdent (component ++ `names_step)
-    `(term| $step:ident $frames:ident)
-  let some last := steps.back? | throwError "empty evaluator block"
-  let proof ← (steps.pop.toList.reverse).foldlM
-    (fun rest step => `(term| And.intro $step $rest)) last
-  evalTactic (← `(tactic| exact $proof))
+  Layered.Check.EvaluatorFrame.assemble (← Layered.Check.EvaluatorFrame.evaluatorComponents) `names_step frames
 
 namespace Layered.Stateful
 
-set_option maxHeartbeats 8000000 in
 -- Assemble the step proofs for the full evaluator block.
 private theorem evaluator_keeps_names : CoreNamesFrames Proof.Core.functions := by
   apply Proof.Core.induct CoreNamesFrames CoreNamesFrames.admissible
@@ -46,9 +38,9 @@ private theorem evaluator_keeps_names : CoreNamesFrames Proof.Core.functions := 
 
 elab "names_from_core " getter:ident : tactic => withMainContext do
   let component ← realizeGlobalConstNoOverloadWithInfo getter
-  let components ← physCoreComponents
+  let components ← Layered.Check.EvaluatorFrame.evaluatorComponents
   let some index := components.idxOf? component | throwError "expected evaluator component"
-  let proof := physProjection index components.size (mkConst ``evaluator_keeps_names)
+  let proof := Layered.Check.EvaluatorFrame.frameProjection index components.size (mkConst ``evaluator_keeps_names)
   closeMainGoal `names_from_core proof
 
 /-- Expose a component's frame under the evaluator function's extracted name. -/
