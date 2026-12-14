@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Extract the generated kernel image (`kernel/verification/refinement/generated/Kernel/`) from a stated `kernel/`
+# Extract the generated kernel image (`kernel/verification/refinement/generated/Kernel/`) from the pinned `kernel/`
 # commit with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
 # `Generated.stamp`.
 #
@@ -7,7 +7,7 @@
 # toolchain of the caller's environment (`nightly-2026-09-17`, see REPRODUCE.md).
 #
 # Usage:
-#   CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh [--commit=<sha>]
+#   CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,12 +16,7 @@ refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
 commit=335557a6e23eac9b0edee62265ee8db932f4a9a9
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --commit=*) commit="${1#--commit=}"; shift ;;
-    *) echo "extract-refinement.sh: unknown option '$1'" >&2; exit 1 ;;
-  esac
-done
+(( $# == 0 )) || { echo "usage: CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh" >&2; exit 2; }
 
 : "${CHARON:?}" "${AENEAS:?}"
 
@@ -63,6 +58,7 @@ python3 "$refinement/scripts/check_external_templates.py"
   echo "translate $(cd "$here" && sha256sum translate.sh | cut -d' ' -f1)"
   echo "generated $("$here/generated-digest.sh" "$gen_dir")"
   echo "charon $("$CHARON" version)"
+  echo "rustc $(rustc --version)"
   echo "aeneas $("$AENEAS" -version | awk '{print $2}')"
   echo "lean $(cat "$refinement/lean-toolchain")"
 } > "$gen_dir/Generated.stamp"

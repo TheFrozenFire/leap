@@ -28,13 +28,13 @@ cd kernel/verification/refinement
 lake build
 ```
 
-The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Rust patches. Use `--commit=<sha>` to select another revision.
+The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Rust patches.
 
 ## 3. What `extract-refinement.sh` produces
 
 1. Runs `translate.sh`: Charon on the whole crate with the item selection of `selection.txt`, the boundary checks on the drop-elaborated MIR and the opaque sources, then Aeneas. Aeneas's output is final: no script rewrites it.
 2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
-3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
+3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the `rustc` it ran with, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
 
 ## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 2b744668`)
 
