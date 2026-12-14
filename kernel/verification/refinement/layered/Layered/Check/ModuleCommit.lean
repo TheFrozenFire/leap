@@ -191,7 +191,6 @@ private theorem commit_env_frame (arc : ArcGetMutLaw)
   obtain ⟨agree, names, nameKeys, cache⟩ := commit_env_agrees arc call
   exact ⟨names, nameKeys, fun _ rows => rows.agree agree (.inr cache)⟩
 
-
 private theorem clear_view_fields {before after : parse.views.ModuleViews}
     (call : before.clear_view = Result.ok after) :
     after = { before with «local» := after.local, minted := after.minted, generation := after.generation } := by
@@ -783,33 +782,6 @@ theorem checkpoint_environment_saved {before after : parse.Input} {cp : parse.tr
     rw [← arenaVals_length wf, agrees.2.2.2.2.2.2.1, arenaVals_length tablesF.1]
   exact ⟨flushed.env, opened, agrees, length.trans size.symm, terms, parent.trans transaction, owner⟩
 
-/-- The checkpoint records the registry after the actual flush and the
-writing-vector extent at which rollback must resume. -/
-theorem checkpoint_artifact_views {before after : parse.Input} {cp : parse.transaction.Checkpoint}
-    {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
-    (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
-    (journal : Journaled before.views.artifacts snapshots) :
-    Journaled after.views.artifacts (snapshots ++ [mapSnap before.views.artifacts]) ∧
-      after.views.artifacts.flat = before.views.artifacts.flat ∧ cp.views.current = before.views.current ∧
-      cp.views.blocks.val = before.views.installed_blocks.val.length := by
-  obtain ⟨flushed, flush, _, _, _, beginViews, _⟩ := input_checkpoint_frame call
-  obtain ⟨_, viewAt, _⟩ := flush_rows_views mapErrOk flush
-  unfold parse.views.ModuleViews.begin at beginViews
-  iterate 2 obtain ⟨_, _, beginViews⟩ := bind_eq_ok beginViews
-  obtain ⟨registry, began, beginViews⟩ := bind_eq_ok beginViews
-  iterate 5 obtain ⟨_, _, beginViews⟩ := bind_eq_ok beginViews
-  obtain ⟨markAt, viewsAt⟩ := Prod.mk.inj (Result.ok_injective beginViews)
-  have journalAt := journaled_begin _ _ _ (viewAt.symm ▸ journal) began
-  rw [← viewsAt, ← markAt]
-  refine ⟨?_, ?_, congrArg parse.views.ModuleViews.current viewAt, ?_⟩
-  · rw [← viewAt]
-    exact journalAt.1
-  · exact journalAt.2.2.trans (congrArg (fun views : parse.views.ModuleViews => views.artifacts.flat) viewAt)
-  · rw [← viewAt]
-    rfl
-
 theorem native_name_get (input : parse.Input) (i : U32) :
     parse.views.Input.native_module_name input i =
       Aeneas.Std.bind (moduleMapGet input.views.native_modules i)
@@ -1275,32 +1247,6 @@ theorem checkpoint_commit_refusal {before after : parse.Input} {cp : parse.trans
         unwind call
         all_goals cases (Prod.mk.inj (Result.ok_injective call)).1
 
-/-- The active import root cannot be closed by an accepted commit. -/
-theorem checkpoint_commit_keeps_root_view {before after : parse.Input} {cp : parse.transaction.Checkpoint}
-    (root : parse.Input.in_root_view before = Result.ok true)
-    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after)) :
-    cp.views.current.isSome ∨ before.views.current = none := by
-  cases mark : cp.views.current with
-  | some _ => exact .inl (by simp)
-  | none =>
-    right
-    cases active : before.views.current with
-    | none => rfl
-    | some _ =>
-      exfalso
-      unfold parse.transaction.Input.commit_checkpoint at call
-      obtain ⟨owner, _, call⟩ := bind_eq_ok call
-      cases owner with
-      | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
-      | Ok _ =>
-        simp only [mark, core.option.Option.is_none, Option.isNone, ↓reduceIte,
-          parse.views.Input.in_module, core.option.Option.is_some, active, Option.isSome, bind_ok,
-          root] at call
-        obtain ⟨selected, select, call⟩ := bind_eq_ok call
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        cases Result.ok_injective select
-        cases (Prod.mk.inj (Result.ok_injective call)).1
-
 /-- An accepted commit that leaves the view open performs a successful
 flush and commits the two tables without changing their reads. -/
 private theorem checkpoint_commit_stays_open {before : parse.Input}
@@ -1392,23 +1338,6 @@ theorem artifact_commit_owner_registry {before after : parse.Input} {cp : parse.
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) : OwnerRegistryFrame before.views after.views :=
   (checkpoint_commit_registry (artifact_commit_success call) mapErrOk).1
-
-/-- Closing a checkpoint drops the saved entries from the two actual journals. -/
-theorem checkpoint_commit_journals {before after : parse.Input} {cp : parse.transaction.Checkpoint}
-    (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
-    {owners : List OwnerSnapshot} {savedOwner : OwnerSnapshot}
-    {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
-    {savedRegistry : MapSnap U32 (alloc.sync.Arc parse.artifact.Installed)}
-    (owner : OwnerJournaled before.views.owners (owners ++ [savedOwner]))
-    (registry : Journaled before.views.artifacts (registries ++ [savedRegistry])) :
-    OwnerJournaled after.views.owners owners ∧ Journaled after.views.artifacts registries ∧
-      after.views.owners.base = before.views.owners.base ∧ after.views.artifacts.flat = before.views.artifacts.flat := by
-  obtain ⟨_, committedOwners, committedRegistry, _⟩ := checkpoint_commit_registry call mapErrOk
-  obtain ⟨ownerAt, _, ownerBase⟩ := owner_journal_commit owner committedOwners
-  obtain ⟨registryAt, _, registryBase⟩ := journaled_commit _ _ _ registry committedRegistry
-  exact ⟨ownerAt, registryAt, ownerBase, registryBase⟩
 
 /-- An accepted checkpoint close drops each innermost snapshot. The
 environment journal follows the flush and the restoration of masked rows. -/
