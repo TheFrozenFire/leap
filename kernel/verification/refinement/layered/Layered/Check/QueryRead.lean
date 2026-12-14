@@ -255,7 +255,7 @@ theorem whnf_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, -, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   have he : e.val < termLen ck.en.t.scope := by rw [ht]; exact hev
-  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hF hinv ho he hred
+  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hinv ho he hred
   exact whnf_zero_of_reduce hq.d hlv ht henv hctx hkn hpar hqp hmot
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
@@ -541,7 +541,7 @@ theorem infer_zero_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
   intro G hok hlw hinst hE hK hNat hst _
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus0 hinf
+  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hinv ho hus0 hinf
   exact infer_zero_of_infer hq.d hlv ht henv hctx hkn hloc hpar hqp hlocs hmot
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
@@ -687,13 +687,13 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   have hlsn : ls.val.length = n.val := by rw [hys0, hnil, List.nil_append]; exact hlen0 rfl
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -845,12 +845,12 @@ theorem whnf_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
-  obtain ⟨hpost, -, _, _, _, hraws⟩ := openRun_post hF hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨hpost, -, _, _, _, hraws⟩ := openRun_post hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
   rw [hbs1] at hraws
   cases hraws with
   | cons hrawA _ =>
     have hrl : r.val < termLen t1.scope := rawTermDenotes_lt hpost.outer.store.terms.store hrawA
-    obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hF hpost.inv hpost.outer hrl hred
+    obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hpost.inv hpost.outer hrl hred
     exact whnf_pos_of_reduce hn hq.d hrun0 hbs1 hlv hbind' hinv ho ht henv hctx hkn hloc hpar hev hqp2 hlocs2 hwl hmot
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
@@ -1030,13 +1030,13 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
   have hlsn : ls.val.length = n.val := by rw [hys0, hnil, List.nil_append]; exact hlen0 rfl
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hte .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hte .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
     (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
   rw [hfsE] at hrawA
   rw [hloc] at hob
@@ -1203,8 +1203,8 @@ theorem infer_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
-  obtain ⟨hpost, -⟩ := openRun_post hF hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
-  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hF hpost.inv hpost.outer hus0 hred
+  obtain ⟨hpost, -⟩ := openRun_post hrun0 hinv ho (.cons hte .nil) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := infer_sound hpost.inv hpost.outer hus0 hred
   have avoids := inferSuccessAvoids hpost.inv hred
   exact infer_pos_of_infer hn hq.d hrun0 hbs1 hlv hbind' hinv ho ht henv hctx hkn hloc hpar hev
     hqp2 hlocs2 hwl hmot avoids
