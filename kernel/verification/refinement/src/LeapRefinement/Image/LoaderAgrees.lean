@@ -1964,7 +1964,7 @@ def ImageOf (mapped : _root_.flat.mapped.Mapped) :
   | _, _ => False
 
 /-- Accepting continuation of `Image::from_mapped` once the alignment check succeeds on `all`. -/
-def from_mapped_tail (mapped : _root_.flat.mapped.Mapped) (source : U64 × U64) (all : Slice U8) :
+noncomputable def from_mapped_tail (mapped : _root_.flat.mapped.Mapped) (source : U64 × U64) (all : Slice U8) :
     Result (core.result.Result (alloc.sync.Arc Kernel.flat.Image) core.io.error.Error) := do
   let i ← _root_.flat.fingerprint
   let r ← Kernel.flat.read_directory all source i
@@ -1977,30 +1977,30 @@ def from_mapped_tail (mapped : _root_.flat.mapped.Mapped) (source : U64 × U64) 
       Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter val.starts
     let z ←
       core.iter.traits.iterator.Iterator.zip.trait_default
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
-        (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter Std.Usize 20#usize)
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
+        (Kernel.Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter Std.Usize 20#usize)
         ii val.ends
     let ranges ←
       core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.map
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize
         z ()
     let m ←
       core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
-        (core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize))
+        (Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize))
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize
         Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData
         ranges mapped
     let sections ←
       core.iter.traits.iterator.Iterator.collect.default
-        (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-        (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-        (core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
-        (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize))
+        (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+        (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+        (Kernel.core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize)
+        (Kernel.core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator Std.Usize 20#usize))
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize)
         Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData)
         (core.iter.traits.collect.FromIteratorVec Kernel.flat.Data) m
@@ -2091,7 +2091,7 @@ theorem data_bytes_loaded (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (h1 : r.start.val ≤ r.end.val) (h2 : r.end.val ≤ all.val.length) :
     Kernel.flat.Data.bytes (.Loaded mapped r) ⦃ s => s.val = all.val.slice r.start.val r.end.val ⦄ := by
   unfold Kernel.flat.Data.bytes
-  simp only [Kernel.flat.mapped_bytes, hread, Std.bind_ok, uncurry_apply_pair,
+  simp only [Kernel.flat.mapped_bytes, hread, Std.bind_ok,
     core.ops.range.Range.Insts.CoreCloneClone.clone, core.clone.impls.CloneUsize.clone,
     core.slice.index.Slice.index]
   apply WP.spec_mono (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec _ _ ?_ ?_)

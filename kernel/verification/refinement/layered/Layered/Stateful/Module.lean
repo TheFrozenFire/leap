@@ -41462,14 +41462,13 @@ theorem flat_image_load_run {backing : Backing} {src : U64 × U64} {bytes : List
   obtain ⟨all0, hread0, hobsRun⟩ := Leap.Host.PureRun.body_bind_lift_ok hobsRun
   obtain ⟨al0, _, _, hobsRun⟩ := Leap.Host.PureRun.body_bind_ok hobsRun
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (Leap.Host.PureRun.body_lift_ok hobsRun).1)
-  cases aligned with
+  cases al0 with
   | false =>
-    replace hrun := (Leap.Host.PureRun.body_dite_neg Bool.false_ne_true).symm.trans hrun
-    have herr := (Leap.Host.PureRun.body_lift_ok hrun).1
+    have herr : Aeneas.Std.bind (_root_.flat.bad (toStr "kernel base backing is not 8-byte aligned"))
+        (fun e => Result.ok (core.result.Result.Err e)) = .ok r := (Leap.Host.PureRun.body_lift_ok hrun).1
     obtain ⟨e, _, herr⟩ := bind_eq_ok herr
     exact .inl ⟨e, (Result.ok_injective herr).symm⟩
   | true =>
-    replace hrun := (Leap.Host.PureRun.body_dite_pos (show (true : Bool) = true from rfl)).symm.trans hrun
     have htail : Leap.Image.from_mapped_tail
         (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped)
         src all0 = .ok r := (Leap.Host.PureRun.body_lift_ok hrun).1
