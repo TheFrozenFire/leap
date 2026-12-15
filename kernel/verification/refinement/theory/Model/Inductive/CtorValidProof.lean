@@ -9865,9 +9865,9 @@ theorem aux_recTarget_matches {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs 
             (specOpen synK.universes (key.rawLevels.map ULevel.ofRaw) θ id
               (openAtDepth 0 P_K (dexprToOpen dq)))
             (openAtDepth 0 (syn.P.map Prod.fst) (dexprToOpen (ps'[q.val]'hps'_lt))) := by
-          have h := specOpen_lvlMapEq_copyLevels_instTerms bevK.universes_nodup hlen_key_raw
+          have h := specOpen_lvlMapEq_copyLevels_instTerms hlen_key_raw
             hlen_key_abs (P := syn.P) (P_K := P_K) (fieldIds_K := []) (fieldIds_b := [])
-            (by simp [P_K, hnpK]) rfl rfl (by simpa [P_K] using hndPK)
+            (by simp [P_K, hnpK]) rfl rfl
             habs_cl θ id hθ_P (fun _ h => nomatch h) (fun j => Fin.elim0 j)
             (d := dq) (by simpa [hnpK] using hdq_cl) hdq_copy
           rw [← hdq_inst]

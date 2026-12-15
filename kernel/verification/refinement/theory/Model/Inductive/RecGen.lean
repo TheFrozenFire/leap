@@ -5,15 +5,11 @@ public import Model.Inductive.RecSpec
 /-!
 # Recursor generation and restoration soundness (milestone 1c §3 / IT §9, G1–G5)
 
-Establishes `blockOf_recursor_rowReadsT`, covering every generated recursor row (primary and
-auxiliary) produced by `GenerateViewsT` + `RestoreViewsT` + `InstalledPackageT`:
+Reading and restoration lemmas for generated recursor rows (`GenerateViewsT` + `RestoreViewsT`):
 - Section 1: Recursor universe parameters (`recLs`, `recL`) and `Reads` lifting (`reads_instL_rec`).
 - Section 2: `abstractRev` calculus on `OpenTermH` / `GenTerm` (`bindRaw`, `openBindersT`,
   `openPis`, `instLamsT`, `UnannotatesT`, and `GenCtorOfT` reading extraction).
 - Section 3: Restoration soundness (`restoreExpr_reads_conv`) using `extAuxTerm_apps_defeq_indHead`.
-- Section 4: Recursor signature reading and conversion (G1 + G5).
-- Section 5: Recursor rule reading, typing, and redex conversion (G2 + G4 + G5).
-- Section 6: Assembling `blockOf_recursor_rowReadsT`.
 -/
 
 @[expose] public section
@@ -3021,14 +3017,16 @@ private theorem sublist_flatMap_of_mem {α β : Type} (f : α → List β) {l : 
     · exact List.sublist_append_left _ _
     · exact (ih hr).trans (List.sublist_append_right _ _)
 
-private theorem openTerm_toGen_spine (e : OpenTerm) :
-    (OpenTerm.toGen e).spine = (OpenTerm.toGen e.spine.1, e.spine.2.map OpenTerm.toGen) := by
+private theorem openTermH_spine_mapHead {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) (e : OpenTermH Hd₁) :
+    (e.mapHead f).spine = ((e.spine.1).mapHead f, e.spine.2.map (·.mapHead f)) := by
   induction e with
-  | app f a ihf _ =>
-    change (OpenTermH.app (OpenTerm.toGen f) (OpenTerm.toGen a)).spine = _
-    simp only [OpenTermH.spine, ihf, List.map_append, List.map_singleton]
-  | bound _ | free _ | sort _ | const _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _
-  | natLit _ | strLit _ => rfl
+  | app a b iha _ =>
+    simp only [OpenTermH.mapHead, OpenTermH.spine, iha, List.map_append, List.map_cons, List.map_nil]
+  | _ => rfl
+
+private theorem openTerm_toGen_spine (e : OpenTerm) :
+    (OpenTerm.toGen e).spine = (OpenTerm.toGen e.spine.1, e.spine.2.map OpenTerm.toGen) :=
+  openTermH_spine_mapHead SessionHead.toGen e
 
 private theorem genTerm_apps_freeIn {z : Nat} : ∀ {f : GenTerm} {xs : List GenTerm},
     (f.apps xs).freeIn z = true → f.freeIn z = true ∨ ∃ x ∈ xs, x.freeIn z = true := by
@@ -6005,50 +6003,11 @@ private theorem foldl_app_typed_args {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ 
     exact ⟨_, hyTy⟩
   | y :: ys, g, Tg, h, i + 1, hi => foldl_app_typed_args ys (.app g y) Tg h i (Nat.lt_of_succ_lt_succ hi)
 
-private theorem option_mapM_map_length {γ α β : Type} (g : γ → α) (f : α → Option β) :
-    ∀ (l₁ : List γ) (l₂ : List β), (l₁.map g).mapM f = some l₂ → l₂.length = l₁.length := by
-  intro l₁; induction l₁ with
-  | nil => intro l₂ h; cases h; rfl
-  | cons z zs ihz =>
-    intro l₂ h
-    simp only [List.map_cons, List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨r, _, rs', hrs', rfl⟩ := h
-    rw [List.length_cons, List.length_cons, ihz rs' hrs']
-
-private theorem option_mapM_map_getElem {γ α β : Type} (g : γ → α) (f : α → Option β) :
-    ∀ (l₁ : List γ) (l₂ : List β), (l₁.map g).mapM f = some l₂ →
-      ∀ (i : Nat) (h1 : i < l₁.length) (h2 : i < l₂.length), f (g (l₁[i]'h1)) = some (l₂[i]'h2) := by
-  intro l₁; induction l₁ with
-  | nil => intro _ _ _ h1 _; exact absurd h1 (Nat.not_lt_zero _)
-  | cons z zs ihz =>
-    intro l₂ h i h1 h2
-    simp only [List.map_cons, List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨r, hr, rs', hrs', rfl⟩ := h
-    cases i with
-    | zero => exact hr
-    | succ i' => exact ihz rs' hrs' i' (Nat.lt_of_succ_lt_succ h1) (Nat.lt_of_succ_lt_succ h2)
-
-private theorem expr_apps_eq_foldl {ζ : Sigs} {ℓ n : Nat} :
-    ∀ (k : Nat) (f : Expr ζ ℓ n) (xs : Fin k → Expr ζ ℓ n), f.apps xs = (List.ofFn xs).foldl Expr.app f := by
-  intro m; induction m with
-  | zero => intro f xs; rfl
-  | succ m ihm =>
-    intro f xs
-    rw [List.ofFn_succ', List.concat_eq_append, List.foldl_append, List.foldl_cons, List.foldl_nil, ← ihm]
-    exact Expr.apps_last f xs
-
 private theorem ctx_pi_append {ζ : Sigs} {ℓ a b c : Nat} (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ ℓ b c) :
     ∀ (B : Expr ζ ℓ c), (Δ₁ ++ Δ₂).pi B = Δ₁.pi (Δ₂.pi B) := by
   induction Δ₂ with
   | nil => intro _; rfl
   | snoc Δ₂' A ih => intro B; exact ih (.forallE A B)
-
-private theorem openTermH_spine_mapHead {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) (e : OpenTermH Hd₁) :
-    (e.mapHead f).spine = ((e.spine.1).mapHead f, e.spine.2.map (·.mapHead f)) := by
-  induction e with
-  | app a b iha _ =>
-    simp only [OpenTermH.mapHead, OpenTermH.spine, iha, List.map_append, List.map_cons, List.map_nil]
-  | _ => rfl
 
 /-- Peeling `Reads` of a closed spine into its head and argument readings. -/
 private theorem reads_close_spine {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
@@ -6920,10 +6879,13 @@ private theorem restoreConv_priv_main (P : Pred) (b : BlockDecl) (syn : BlockSyn
     restoreConv_priv_sigma P b syn bev hlay a' (targetArgs := targetArgs) hΓ (by omega) hty
   have hargListTy : ∀ (idx : Nat) (hidx : idx < targetArgs.length), ∃ T_idx, E₁[Ξ.toCtx] ⊢ targetArgs[idx]'hidx : T_idx :=
     foldl_app_typed_args targetArgs _ T hty
-  have hrsLen : rs_g.length = t.spine.2.length := option_mapM_map_length OpenTerm.toGen _ _ _ hrs_g
+  have hrsLen : rs_g.length = t.spine.2.length := by
+    rw [← (list_mapM_getElem hrs_g).1, List.length_map]
   have hrsGet : ∀ (i : Nat) (hi : i < t.spine.2.length),
       restoreExprT syn.genP M.template M.recName (OpenTerm.toGen (t.spine.2[i]'hi)) = some (rs_g[i]'(by omega)) :=
-    fun i hi => option_mapM_map_getElem OpenTerm.toGen _ _ _ hrs_g i hi (by omega)
+    fun i hi => by
+      have h := (list_mapM_getElem hrs_g).2 i (by rw [List.length_map]; exact hi) (by omega)
+      simpa only [List.getElem_map] using h
   -- Apply IH to every argument `i : Fin t.spine.2.length`
   have hIH_all : ∀ i : Fin t.spine.2.length,
       ∃ (ti' : Term) (ei' : Expr _ syn.recUniverses.length n),
@@ -7240,14 +7202,13 @@ theorem restoreExpr_reads_conv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
     let rLs := recLs P b syn bev hlay
     let hnd_rec := recUniverses_nodup P b syn hlay
     let blockLs := syn.universes.map ULevel.param
-    ∀ (k : Nat) {t : OpenTerm} {g' : GenTerm} {n m₁ m₂ : Nat}
+    ∀ {t : OpenTerm} {g' : GenTerm} {n m₁ m₂ : Nat}
       {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
       {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
       {φ : Nat → Option (Var n)}
       {e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
       {T : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₂}
       {τ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₁ m₂},
-      t.treeSize ≤ k →
       restoreExprT syn.genP M.template M.recName (OpenTerm.toGen t) = some g' →
       privLevelsOk blockLs t →
       t.AvoidsPriv bev.priv →
@@ -7260,7 +7221,7 @@ theorem restoreExpr_reads_conv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
         GenTerm.toTerm? g' = some t' ∧
         Reads E₁ .all ρ₁ syn.recUniverses hnd_rec Ξ φ t' e' ∧
         (E₁[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst ≡ ((extMap P b syn bev (e.subst Ξ_exp.letSubst)){rLs}).subst τ : T) := by
-  intro _ _ _ _ _ _ _ _ _ t _ _ _ _ _ _ _ _ _ _ _ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
+  intro _ _ _ _ _ _ _ _ t _ _ _ _ _ _ _ _ _ _ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   exact restoreConvAt_all P b syn bev hlay ctorNames t hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
 
 end RestoreSound
