@@ -9625,8 +9625,8 @@ private theorem install_flagged_packed_run {s s₁ : parse.Input}
     refine ⟨fun _ _ => hs1 ▸ hsp, fun h => by rw [hans] at h; cases h⟩
   rw [Twin.Body.Kernel.parse.Input.install.eq_body] at hrun
   obtain ⟨rScr, mid1, hscrRun, hrun⟩ := body_bind_ok hrun
-  have hscrSrc := Leap.Host.Transfer.parse.views.Input.reject_copy_name_src hky hnm
-    hrep.views.copyMapsUnpacked.1 hrep.views.copyMapsUnpacked.2 hq hscrRun
+  have hscrSrc := Leap.Host.Transfer.parse.views.Input.reject_copy_name_src hky.base hnm.base
+    hq hscrRun
   obtain ⟨_, hpre1⟩ := body_prefix _ _ hscrRun
   have hq1 := allReplies_suffix (hpre1 ▸ hq)
   cases rScr with
@@ -12236,7 +12236,6 @@ theorem declare_noninductive_repM_runP {blake3 : List UInt8 → Model.Digest}
           (fun fm hf => (hp.declsFlat.flatOK fm hf).1)
           (fun _ _ _ fm hf => by rw [hrep.views.localFlatNone] at hf; cases hf)
           (fun _ _ => hrep.views.viewsBases.2)
-          hrep.views.copyMapsUnpacked.1 hrep.views.copyMapsUnpacked.2
           (allReplies_suffix (hpreId ▸ hq)) run
       obtain ⟨hrEq, hs'Eq⟩ := transaction_result_eq htx
       cases answer with

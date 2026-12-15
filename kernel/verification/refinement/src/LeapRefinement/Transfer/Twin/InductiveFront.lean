@@ -740,11 +740,6 @@ theorem inductive.reject_nested_names_src {input : parse.Input} {nm e : U32}
   rw [ht1, bind_ok, ht2, bind_ok]
   exact inductive.reject_nested_names_loop_src hpacked hextra hkeys hnames hq h
 
-/-- The reads of `reject_block_nested_names`: those of `reject_nested_names` and the idle copy and minted views
-`reject_copy_name` reads. -/
-def BlockNestedReadsOK (input : parse.Input) : Prop :=
-  NestedReadsOK input ∧ input.views.minted.flat = none ∧ input.views.copy_of.flat = none
-
 /-- `reject_block_nested_names_loop` refuses a former or constructor named under `_nested`, a copy name, or a
 type mentioning a `_nested` constant; a legal twin run is the source's result. -/
 theorem inductive.reject_block_nested_names_loop_src
@@ -756,14 +751,13 @@ theorem inductive.reject_block_nested_names_loop_src
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : BlockNestedReadsOK input)
+    (hn : NestedReadsOK input)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).entry q =
         ok (r, rest)) :
     inductive.reject_block_nested_names_loop iter input seen todo = ok r := by
-  obtain ⟨hnest, minted, copyOf⟩ := hn
-  obtain ⟨packed, extra, keys, names⟩ := id hnest
+  obtain ⟨packed, extra, keys, names⟩ := hn
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop.eq_body] at h
   refine (Body.mutual_spec
     (spec := fun (_ : Unit)
@@ -813,7 +807,7 @@ theorem inductive.reject_block_nested_names_loop_src
       exact done
     · replace hrun := (evalWith_dite_neg hr).symm.trans hrun
       obtain ⟨copy, mid2, copyRun, hrun⟩ := bind_body_ok hrun
-      have copyEq := parse.views.Input.reject_copy_name_src keys names minted copyOf hq1 copyRun
+      have copyEq := parse.views.Input.reject_copy_name_src keys.base names.base hq1 copyRun
       obtain ⟨pre2, hpre2⟩ := body_prefix _ _ copyRun
       have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
       cases copy with
@@ -824,7 +818,7 @@ theorem inductive.reject_block_nested_names_loop_src
       | Ok u =>
         dsimp only at hrun
         obtain ⟨⟨r1, sn1, td1⟩, mid3, nestRun, hrun⟩ := bind_body_ok hrun
-        have nestEq := inductive.reject_nested_names_src hnest.1 hnest.2.1 hnest.2.2.1 hnest.2.2.2 hq2 nestRun
+        have nestEq := inductive.reject_nested_names_src packed extra keys names hq2 nestRun
         obtain ⟨pre3, hpre3⟩ := body_prefix _ _ nestRun
         have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq2)
         cases r1 with
@@ -841,7 +835,7 @@ theorem inductive.reject_block_nested_names_loop_src
 theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hn : BlockNestedReadsOK input)
+    (hn : NestedReadsOK input)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).entry q = ok (r, rest)) :
