@@ -162,6 +162,8 @@ pub struct MetaHost<C: Core> {
     /// A native text found equal to `source` (the parser view's), with the `source` it was compared with: syntax in
     /// expression metadata over the module's text shares these instead of copying the text at each conversion.
     source_text: Option<(std::rc::Rc<str>, Obj<lean_rt::view::Str>)>,
+    /// Extra reference keeping the current module's `fileName` string object alive and unshared while tracked.
+    file_name_obj: Option<Obj<lean_rt::view::Str>>,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -1948,6 +1950,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         ident_raws: vec![(0, None); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: persistent_source(""),
         source_text: None,
+        file_name_obj: None,
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
@@ -3439,7 +3442,10 @@ fn persistent_source(text: &str) -> Obj<lean_rt::view::Str> {
 }
 
 fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<lean_rt::view::Str>) -> lean_rt::interp::R<()> {
-    let out = lean_rt::calls::set_file(rt, Obj::string_of(file), source, lean_rt::typed::Erased)?;
+    let file_obj = Obj::<lean_rt::view::Str>::string_of(file);
+    rt.track_file_name(file_obj.borrow().addr());
+    rt.host.file_name_obj = Some(file_obj.clone());
+    let out = lean_rt::calls::set_file(rt, file_obj, source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
     Ok(())
 }
@@ -3580,6 +3586,14 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     reads
 }
 
+/// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
+/// Returns `None` if the meta runtime is unavailable so callers fail closed rather than assuming portability.
+pub fn take_file_name_observed<C: Core>(e: &mut Elab<C>) -> Option<bool> {
+    let mut meta = Meta::enter(e)?;
+    meta.rt.host.file_name_obj = None;
+    Some(meta.rt.clear_file_name())
+}
+
 /// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),
 /// optional cold compiler/LSP `.olean` parts (`Section::ColdEntries`), and its IR (`Section::Ir`).
 pub struct ExportedRegions {
@@ -3651,6 +3665,7 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 /// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the log
 /// of its build, as its trace records it ([`StockFiles::messages`]).
 pub struct StockFiles {
+    pub trace: (std::path::PathBuf, [u8; 32]),
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
     log: serde_json::Value,
@@ -3660,9 +3675,15 @@ impl StockFiles {
     /// The files of the module whose `.olean` is `olean`, as the build's trace beside it (`.trace`) lists its outputs:
     /// each `HASH.EXT` is the file of extension `EXT` beside the `.olean`, which must hash to `HASH`.
     pub fn of(olean: &std::path::Path) -> Result<StockFiles, String> {
+        let olean = if olean.is_absolute() {
+            olean.to_path_buf()
+        } else {
+            std::env::current_dir().map_err(|e| format!("current_dir: {e}"))?.join(olean)
+        };
         let base = olean.with_extension("");
         let trace = base.with_extension("trace");
         let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let trace_hash = *blake3::hash(text.as_bytes()).as_bytes();
         let mut json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
         let outputs = &json["outputs"];
         let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
@@ -3680,7 +3701,7 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir, log: json["log"].take() })
+        Ok(StockFiles { trace: (trace, trace_hash), olean, ir, log: json["log"].take() })
     }
 
     /// The messages the module's build logged, which Lake replays for it, as a build's `M.messages` holds them
@@ -3717,10 +3738,10 @@ const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
     lean_rt::verified::Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
 /// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
-/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR
-/// compacted for its artifact, laid out as [`export_stand_in_entries`] lays out a stand-in's.
+/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]), its extension entries and IR
+/// compacted for its artifact, its immortal images, and the exact `(path, blake3)` pairs consumed from disk.
 pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
-    -> Result<(stock::StockModule, ExportedRegions, StockImages), String>
+    -> Result<(stock::StockModule, ExportedRegions, StockImages, Vec<(std::path::PathBuf, [u8; 32])>), String>
 {
     use lean_rt::verified::Image;
     let read = |files: &[(std::path::PathBuf, u64)]| {
@@ -3731,6 +3752,12 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
     let olean: &'static Image = read(&files.olean)?.into_immortal();
     let ir_image: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
+    let mut consumed = Vec::with_capacity(1 + files.olean.len() + files.ir.len());
+    consumed.push(files.trace.clone());
+    consumed.extend(files.olean.iter().zip(olean.hashes()).map(|((p, _), &h)| (p.clone(), h)));
+    if let Some(ir) = ir_image {
+        consumed.extend(files.ir.iter().zip(ir.hashes()).map(|((p, _), &h)| (p.clone(), h)));
+    }
     let ir_root = match ir_image {
         Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
@@ -3754,7 +3781,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
-    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
+    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }, consumed))
 }
 
 /// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms
@@ -7243,9 +7270,20 @@ impl<C: Core> Elab<C> {
     /// there are none.
     pub(super) fn lean_meta_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> Option<R<crate::expr::Expr>> {
         let kind = self.m.st_ref().names.display(stx.kind());
+        // `include_str "rel/path"` resolves a static relative path against `ctx.fileName`'s directory and returns only
+        // the file's contents; the read is tracked relative to `source.parent()` in `UserCache`, so preserve portability.
+        let static_rel_include_str = kind == "Lean.includeStr"
+            && stx.args().len() == 2
+            && stx.args()[1].kind() == self.k.str
+            && stx.args()[1]
+                .arg(0)
+                .atom_val()
+                .and_then(crate::elab::syntax_cmds::decode_str)
+                .is_some_and(|p| !std::path::Path::new(&p).is_absolute());
         let mut meta = Meta::enter(self)?;
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, stx.kind()));
         let fs = meta.imported(Table::Terms, key);
+        let is_builtin_include_str = fs.is_empty() && static_rel_include_str;
         let fs = if fs.is_empty() {
             let builtin = match kind.as_str() {
                 // Evaluate the path as Lean code before reading it relative to the source.
@@ -7267,7 +7305,12 @@ impl<C: Core> Elab<C> {
         } else if let Some(e) = &meta.rt.host.exts.module_error {
             Some(err(e.clone()))
         } else {
-            Some(meta.lean_meta_term_go(&kind, stx, expected, &fs))
+            let prev_file_obs = is_builtin_include_str.then(|| meta.rt.file_name_observed());
+            let r = meta.lean_meta_term_go(&kind, stx, expected, &fs);
+            if let Some(prev) = prev_file_obs && r.is_ok() {
+                meta.rt.set_file_name_observed(prev);
+            }
+            Some(r)
         };
         drop(meta);
         out

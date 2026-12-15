@@ -26,6 +26,10 @@ pub(crate) struct Entry {
     pub(crate) messages: String,
     /// The files its elaboration read, which the lookup found unchanged.
     pub(crate) reads: Vec<PathBuf>,
+    /// The stock `.trace`/`.olean*`/`.ir*` files a converted stand-in entry depends on (empty for source builds).
+    pub(crate) stock_files: Vec<PathBuf>,
+    /// Whether the module's elaboration observed or embedded its source path (scoped per canonical source path).
+    pub(crate) path_dependent: bool,
 }
 
 impl UserCache {
@@ -76,10 +80,59 @@ impl UserCache {
         &self.store
     }
 
+    /// Look up `key` for `source` in `workspace`: prefers Leap's own source-built entry (portable or
+    /// canonical-source-path-scoped), and when `!leap_only` falls back to a workspace-, source-, and stock-file-scoped
+    /// `.olean` conversion (`Origin::StandIn`) so unknown stock provenance never leaks across checkouts, distinct
+    /// lexical symlinks, or rebuilt `.olean`s, while preserving same-checkout warm hits and `--no-olean` independence.
+    pub(crate) fn lookup_in(&self, key: &Hash, source: &Path, workspace: &Path, leap_only: bool) -> Option<Entry> {
+        if let Some(entry) = self.lookup(key, source)
+            && (!leap_only || leap_built(self, &entry))
+        {
+            return Some(entry);
+        }
+        if leap_only {
+            return None;
+        }
+        let canon_ws = canonical_source(workspace);
+        let canon_src = canonical_source(source);
+        let skey = stand_in_key(key, &canon_ws, &canon_src);
+        let (path, entry) = self.read_index(&skey)?;
+        if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
+            return None;
+        }
+        let stock_files_json = entry.get("stock_files").and_then(|v| v.as_array())?;
+        if stock_files_json.is_empty() {
+            return None;
+        }
+        let mut stock_files = Vec::with_capacity(stock_files_json.len());
+        for item in stock_files_json {
+            let (Some(file), Some(hash)) = (item[0].as_str(), item[1].as_str()) else { return None };
+            // Read the recorded current path directly (without canonicalizing away symlinks) so retargeting a
+            // symlink invalidates even if the old target file still exists on disk.
+            if std::fs::read(file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) {
+                return None;
+            }
+            stock_files.push(PathBuf::from(file));
+        }
+        self.validate_entry(&entry, &path, source, Some(&canon_src), stock_files, true)
+    }
+
     /// The entry of `key`, when the store has its artifact and the files the module read are unchanged: those its entry
     /// names relative to the directory of the module's source `source`, as [`UserCache::record`] keeps them, so that an
-    /// entry another machine's build made serves a checkout of the same package anywhere.
+    /// entry another machine's build made serves a checkout of the same package anywhere. When the module observed or
+    /// embedded its source path, lookup redirects to the entry scoped to `source`'s canonical path.
     pub(crate) fn lookup(&self, key: &Hash, source: &Path) -> Option<Entry> {
+        let (path, entry) = self.read_index(key)?;
+        if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
+            let canon = canonical_source(source);
+            let path_key = key_for_path(key, &canon);
+            let (scoped_path, scoped_entry) = self.read_index(&path_key)?;
+            return self.validate_entry(&scoped_entry, &scoped_path, source, Some(&canon), Vec::new(), true);
+        }
+        self.validate_entry(&entry, &path, source, None, Vec::new(), false)
+    }
+
+    fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
         let path = self.index.join(crate::artifact::hex(key));
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
@@ -87,6 +140,27 @@ impl UserCache {
             Err(e) => panic!("{}: {e}", path.display()),
         };
         let entry: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        Some((path, entry))
+    }
+
+    fn validate_entry(
+        &self,
+        entry: &serde_json::Value,
+        path: &Path,
+        source: &Path,
+        expected_source_path: Option<&Path>,
+        stock_files: Vec<PathBuf>,
+        path_dependent: bool,
+    ) -> Option<Entry> {
+        if let Some(canon) = expected_source_path {
+            if entry.get("source_path").and_then(|v| v.as_str()) != Some(canon.to_string_lossy().as_ref()) {
+                return None;
+            }
+        } else if let Some(recorded_path) = entry.get("source_path").and_then(|v| v.as_str()) {
+            if recorded_path != canonical_source(source).to_string_lossy().as_ref() {
+                return None;
+            }
+        }
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // An artifact the store no longer has (pruned) leaves the module to build.
@@ -99,7 +173,13 @@ impl UserCache {
             if std::fs::read(&file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) { return None; }
             reads.push(file);
         }
-        Some(Entry { artifact, messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(), reads })
+        Some(Entry {
+            artifact,
+            messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
+            reads,
+            stock_files,
+            path_dependent,
+        })
     }
 
     /// The store's artifact `artifact` in the build's store `build` as well.
@@ -109,22 +189,120 @@ impl UserCache {
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, a key of module key `module`, with the
     /// module's messages `messages` and the files `reads` its elaboration read, each relative to the directory of the
-    /// module's source `source`.
-    pub(super) fn record(&self, module: &Hash, key: &Hash, artifact: &Hash, messages: &str, reads: &[PathBuf], source: &Path, build: &Path) {
+    /// module's source `source`. When `path_dependent` is true, the entry is stored under a canonical-source-path-scoped
+    /// key with a redirect marker at `key` so distinct checkouts never cross-contaminate or thrash each other.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        artifact: &Hash,
+        messages: &str,
+        reads: &[PathBuf],
+        source: &Path,
+        build: &Path,
+        path_dependent: bool,
+    ) {
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
-        let path = self.index.join(crate::artifact::hex(key));
-        let staging = path.with_extension(format!("{}.tmp", std::process::id()));
         let dir = source.parent().expect("a source's directory");
         let reads: Vec<[String; 2]> = reads.iter().filter_map(|file| {
             let bytes = std::fs::read(file).ok()?;
             Some([relative(dir, file).display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
         }).collect();
-        let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": reads});
-        std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-        std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if path_dependent {
+            let canon = canonical_source(source);
+            let path_key = key_for_path(key, &canon);
+            let scoped = serde_json::json!({
+                "artifact": crate::artifact::hex(artifact),
+                "messages": messages,
+                "reads": reads,
+                "source_path": canon.to_string_lossy(),
+            });
+            self.write_index(&path_key, &scoped);
+            self.write_index(key, &serde_json::json!({"path_dependent": true}));
+        } else {
+            let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": reads});
+            self.write_index(key, &entry);
+        }
         let mark = self.modules.join(crate::artifact::hex(module));
         std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
     }
+
+    /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
+    /// exact `(current_path, blake3)` pairs consumed during conversion (`stock_files`), leaving `index/<key>` untouched
+    /// so portable source builds and `--no-olean` remain independent and unknown stock provenance never crosses
+    /// checkouts. Fails closed (declines to publish) if `stock_files` is empty or if any current path on disk no longer
+    /// matches the consumed hash (e.g. concurrent Lake replacement or symlink retargeting).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_stand_in(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        artifact: &Hash,
+        messages: &str,
+        source: &Path,
+        workspace: &Path,
+        stock_files: &[(PathBuf, Hash)],
+        build: &Path,
+    ) -> bool {
+        if stock_files.is_empty() {
+            return false;
+        }
+        let canon_ws = canonical_source(workspace);
+        let mut hashed = Vec::with_capacity(stock_files.len());
+        for (file, consumed_hash) in stock_files {
+            // Preserve symlinks at `file`: only anchor relative paths against `canon_ws`.
+            let current = if file.is_absolute() { file.clone() } else { canon_ws.join(file) };
+            let Ok(bytes) = std::fs::read(&current) else { return false };
+            if blake3::hash(&bytes).as_bytes() != consumed_hash {
+                return false;
+            }
+            hashed.push([current.to_string_lossy().into_owned(), crate::artifact::hex(consumed_hash)]);
+        }
+        link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+        let canon_src = canonical_source(source);
+        let skey = stand_in_key(key, &canon_ws, &canon_src);
+        let entry = serde_json::json!({
+            "artifact": crate::artifact::hex(artifact),
+            "messages": messages,
+            "reads": [],
+            "workspace": canon_ws.to_string_lossy(),
+            "source_path": canon_src.to_string_lossy(),
+            "stock_files": hashed,
+        });
+        self.write_index(&skey, &entry);
+        let mark = self.modules.join(crate::artifact::hex(module));
+        std::fs::write(&mark, b"").unwrap_or_else(|e| panic!("{}: {e}", mark.display()));
+        true
+    }
+
+    fn write_index(&self, key: &Hash, entry: &serde_json::Value) {
+        let path = self.index.join(crate::artifact::hex(key));
+        let staging = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
+        std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+}
+
+fn canonical_source(source: &Path) -> PathBuf {
+    std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf())
+}
+
+fn key_for_path(key: &Hash, canonical_source: &Path) -> Hash {
+    let mut h = blake3::Hasher::new_derive_key("leap module cache v3: path");
+    h.update(key);
+    h.update(canonical_source.as_os_str().as_encoded_bytes());
+    *h.finalize().as_bytes()
+}
+
+fn stand_in_key(key: &Hash, workspace: &Path, canonical_source: &Path) -> Hash {
+    let mut h = blake3::Hasher::new_derive_key("leap module cache v3: stand-in");
+    h.update(key);
+    for part in [workspace.as_os_str().as_encoded_bytes(), canonical_source.as_os_str().as_encoded_bytes()] {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    *h.finalize().as_bytes()
 }
 
 /// Whether the artifact of `entry` is a stand-in of stock's build of the module (converted from its `.olean`).
@@ -190,7 +368,7 @@ mod tests {
         let (base, imports) = ([1; 32], [[2; 32]]);
         let other_module = UserCache::module_key_of("another build", &base, "M", b"def x := 1", "[]");
         let other = UserCache::key(&other_module, &imports);
-        cache.record(&other_module, &other, &artifact, "", &[], &root.join("M.lean"), &build);
+        cache.record(&other_module, &other, &artifact, "", &[], &root.join("M.lean"), &build, false);
         assert!(cache.lookup(&other, &root.join("M.lean")).is_some());
         assert!(cache.has_module(&other_module));
         let own_module = UserCache::module_key(&base, "M", b"def x := 1", "[]");
@@ -218,11 +396,167 @@ mod tests {
         std::fs::write(&file, b"an artifact").unwrap();
         for side in ["a", "b"] { std::fs::write(root.join(side).join("pkg/js/widget.js"), "widget").unwrap(); }
         let key = [3; 32];
-        cache.record(&[4; 32], &key, &artifact, "", &[root.join("a/pkg/js/widget.js")], &root.join("a/pkg/Src/M.lean"), &build);
+        cache.record(&[4; 32], &key, &artifact, "", &[root.join("a/pkg/js/widget.js")], &root.join("a/pkg/Src/M.lean"), &build, false);
         let entry = cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).expect("the entry from the other checkout");
+        assert!(!entry.path_dependent);
         assert_eq!(entry.reads, [root.join("b/pkg/Src/../js/widget.js")]);
         std::fs::write(root.join("b/pkg/js/widget.js"), "changed").unwrap();
         assert!(cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).is_none(), "a changed read file");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Path-dependent modules never cross-hit between distinct checkouts, do not thrash each other in a shared cache,
+    /// resolve symlinks by canonical source path, and leave path-independent modules portable across checkouts.
+    #[test]
+    fn path_dependent_entries_isolate_checkouts_without_thrashing() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-pathdep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules") };
+        let build = root.join("build");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("checkout-a/Src"), &root.join("checkout-b/Src")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let src_a = root.join("checkout-a/Src/M.lean");
+        let src_b = root.join("checkout-b/Src/M.lean");
+        std::fs::write(&src_a, "def x := 1").unwrap();
+        std::fs::write(&src_b, "def x := 1").unwrap();
+        let link_a = root.join("link-a");
+        std::os::unix::fs::symlink(root.join("checkout-a"), &link_a).unwrap();
+
+        let write_art = |bytes: &[u8]| {
+            let h = *blake3::hash(bytes).as_bytes();
+            let p = crate::artifact::path(&build, &h);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            h
+        };
+        let art_a = write_art(b"artifact-from-a");
+        let art_b = write_art(b"artifact-from-b");
+        let art_pure = write_art(b"artifact-pure");
+
+        let key = [10; 32];
+        let mod_key = [11; 32];
+        cache.record(&mod_key, &key, &art_a, "1:0: warning: from-a\n", &[], &src_a, &build, true);
+
+        // Hits in A and via symlink to A, misses in B.
+        let hit_a = cache.lookup(&key, &src_a).expect("hit in checkout A");
+        assert!(hit_a.path_dependent);
+        assert_eq!(hit_a.artifact, art_a);
+        assert_eq!(hit_a.messages, "1:0: warning: from-a\n");
+        let hit_link = cache.lookup(&key, &link_a.join("Src/M.lean")).expect("hit via symlink to A");
+        assert_eq!(hit_link.artifact, art_a);
+        assert!(cache.lookup(&key, &src_b).is_none(), "must miss in checkout B");
+
+        // Recording B caches B without clobbering A.
+        cache.record(&mod_key, &key, &art_b, "1:0: warning: from-b\n", &[], &src_b, &build, true);
+        let hit_b = cache.lookup(&key, &src_b).expect("hit in checkout B");
+        assert!(hit_b.path_dependent);
+        assert_eq!(hit_b.artifact, art_b);
+        assert_eq!(hit_b.messages, "1:0: warning: from-b\n");
+        let still_a = cache.lookup(&key, &src_a).expect("checkout A still hits without thrashing");
+        assert_eq!(still_a.artifact, art_a);
+        assert_eq!(still_a.messages, "1:0: warning: from-a\n");
+
+        // Path-independent entry stays portable across checkouts A and B.
+        let pure_key = [12; 32];
+        cache.record(&[13; 32], &pure_key, &art_pure, "1:0: warning: unused\n", &[], &src_a, &build, false);
+        let pure_b = cache.lookup(&pure_key, &src_b).expect("portable hit in checkout B");
+        assert!(!pure_b.path_dependent);
+        assert_eq!(pure_b.artifact, art_pure);
+        assert_eq!(pure_b.messages, "1:0: warning: unused\n");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Stock `.olean` stand-ins isolate distinct checkouts and distinct lexical symlinks sharing one canonical file,
+    /// invalidate when their `.olean` changes, stay independent of `--no-olean`, and preserve portable source builds.
+    #[test]
+    fn stand_in_entries_isolate_checkouts_symlinks_and_no_olean() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-standin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules") };
+        let build = root.join("build");
+        let (ws_a, ws_b, shared) = (root.join("ws-a"), root.join("ws-checkout-b"), root.join("shared"));
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a, &ws_b, &shared] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let shared_src = shared.join("M.lean");
+        std::fs::write(&shared_src, "def x := 1\n").unwrap();
+        let sym_a = ws_a.join("M.lean");
+        let sym_b = ws_b.join("M.lean");
+        std::os::unix::fs::symlink(&shared_src, &sym_a).unwrap();
+        std::os::unix::fs::symlink(&shared_src, &sym_b).unwrap();
+        let olean_a = ws_a.join("M.olean");
+        let olean_b = ws_b.join("M.olean");
+        std::fs::write(&olean_a, b"stock-olean-a").unwrap();
+        std::fs::write(&olean_b, b"stock-olean-b").unwrap();
+        let hash_a = *blake3::hash(b"stock-olean-a").as_bytes();
+        let hash_b = *blake3::hash(b"stock-olean-b").as_bytes();
+
+        let mk_art = |origin: Origin, body: &[u8]| {
+            let hdr = Header { module: "M".into(), origin, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let standin_a = mk_art(Origin::StandIn, b"standin-a");
+        let standin_b = mk_art(Origin::StandIn, b"standin-b");
+        let built_portable = mk_art(Origin::Built, b"built-portable");
+
+        let (mod_key, key) = ([20; 32], [21; 32]);
+        // Concurrent replacement before publication: consumed hash no longer matches disk -> fails closed.
+        let stale_hash = *blake3::hash(b"v1-before-concurrent-lake").as_bytes();
+        assert!(
+            !cache.record_stand_in(&mod_key, &key, &standin_a, "v1\n", &sym_a, &ws_a, &[(olean_a.clone(), stale_hash)], &build),
+            "concurrently replaced stock file must decline to publish",
+        );
+        assert!(cache.lookup_in(&key, &sym_a, &ws_a, false).is_none());
+
+        assert!(cache.record_stand_in(&mod_key, &key, &standin_a, "from-olean-a\n", &sym_a, &ws_a, &[(olean_a.clone(), hash_a)], &build));
+
+        // Same-checkout warm hit works in A and exposes stock_files for memo invalidation.
+        let hit_a = cache.lookup_in(&key, &sym_a, &ws_a, false).expect("warm stand-in hit in ws-a");
+        assert_eq!(hit_a.artifact, standin_a);
+        assert!(hit_a.path_dependent);
+        assert_eq!(hit_a.stock_files, vec![olean_a.clone()]);
+
+        // Distinct workspace sharing the SAME canonical source file must MISS.
+        assert!(cache.lookup_in(&key, &sym_b, &ws_b, false).is_none(), "stand-in must not cross distinct symlinked workspaces");
+
+        // `--no-olean` (`leap_only = true`) ignores stand-ins completely.
+        assert!(cache.lookup_in(&key, &sym_a, &ws_a, true).is_none(), "leap_only must ignore stand-in");
+
+        // Recording B's stand-in does not clobber A's stand-in.
+        assert!(cache.record_stand_in(&mod_key, &key, &standin_b, "from-olean-b\n", &sym_b, &ws_b, &[(olean_b.clone(), hash_b)], &build));
+        assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, standin_b);
+        assert_eq!(cache.lookup_in(&key, &sym_a, &ws_a, false).unwrap().artifact, standin_a);
+
+        // Symlink retargeting with old target still present on disk MUST invalidate on reuse.
+        let (target_v1, target_v2, link_olean) = (shared.join("v1.olean"), shared.join("v2.olean"), ws_a.join("Link.olean"));
+        std::fs::write(&target_v1, b"olean-target-v1").unwrap();
+        std::fs::write(&target_v2, b"olean-target-v2").unwrap();
+        std::os::unix::fs::symlink(&target_v1, &link_olean).unwrap();
+        let sym_key = [22; 32];
+        let hash_v1 = *blake3::hash(b"olean-target-v1").as_bytes();
+        assert!(cache.record_stand_in(&mod_key, &sym_key, &standin_a, "", &sym_a, &ws_a, &[(link_olean.clone(), hash_v1)], &build));
+        assert!(cache.lookup_in(&sym_key, &sym_a, &ws_a, false).is_some());
+        std::fs::remove_file(&link_olean).unwrap();
+        std::os::unix::fs::symlink(&target_v2, &link_olean).unwrap();
+        assert!(target_v1.is_file(), "old target stays present on disk");
+        assert!(
+            cache.lookup_in(&sym_key, &sym_a, &ws_a, false).is_none(),
+            "retargeting symlinked stock file must invalidate even when old target still exists",
+        );
+
+        // Modifying A's `.olean` invalidates A's stand-in without affecting B.
+        std::fs::write(&olean_a, b"stock-olean-a-v2").unwrap();
+        assert!(cache.lookup_in(&key, &sym_a, &ws_a, false).is_none(), "modified .olean must invalidate stand-in");
+        assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, standin_b);
+
+        // A verified portable source build (`Origin::Built`) is shared across A and B for both modes.
+        cache.record(&mod_key, &key, &built_portable, "", &[], &sym_a, &build, false);
+        assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, true).unwrap().artifact, built_portable);
+        assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, built_portable);
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

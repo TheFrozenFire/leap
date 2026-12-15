@@ -693,11 +693,12 @@ impl<'a> Zygote<'a> {
                 .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
             let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
             let module_keys = &self.module_keys;
+            let workspace = std::env::current_dir().unwrap_or_default();
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let module = module_keys[k].as_ref().expect("a selected module's module key");
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, module, c.set_hashes, k, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
-                    .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
+                super::driver::cache_key(layout, module, c.set_hashes, k, artifact)
+                    .and_then(|key| c.cache.lookup_in(&key, &layout.files[k], &workspace, c.leap_only))
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {
