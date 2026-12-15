@@ -10,8 +10,8 @@ import LeapRefinement.Transfer.Twin.InductiveHeader
 
 `inductive::add_typed` writes none of `views`, `root`, `root_view` and `transaction`. The checker proof is stated once,
 over the generated run of `add_typed`, from an input that admits both storage representations and takes the reads of
-the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`.
-The module declaration's generated run is to consume it under `RepM`; that connection is still owed.
+the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`;
+the module declaration's generated run consumes it under `RepM` through `BlockInputNeutral.of_repM`.
 -/
 
 set_option autoImplicit false

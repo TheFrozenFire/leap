@@ -16070,12 +16070,12 @@ def blockFinalFormerRows (inds : List inductive.Ind) (recursive reflexive : Bool
 
 /-- m3-inductive §2.2 S0: what the front checks of an accepted safe block hand to the routes, at the input `cur`
 after `reserved_recursor_names`, with the package store `checks` taken from the represented input `s₁`. -/
-structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
+structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (rows : List Model.Row)
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
     (b : BlockDecl) (first : inductive.Ind) (ps : List Model.Name) (recnames : alloc.vec.Vec U32) (used : NameSet)
     (cur : parse.Input) (checks : nbe.Store) : Prop where
   /-- §2.4 at the empty stage, anchored at the represented input. -/
-  stage : BlockStageNeutral s₁ g (Model.allRows k.entries) List.nil cur checks
+  stage : BlockStageNeutral s₁ g rows List.nil cur checks
   /-- Only the fields `BlockInputFrame` names have changed since `s₁`. -/
   frame : BlockInputFrame s₁ cur
   /-- `RepCaches.literals` and `RepCaches.entry` at `cur`, for the frame's changed fields (`string_package`, the
@@ -16248,7 +16248,7 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     (hrecn : inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = .ok (recnames, cur))
     (hcheckrec : inductive.check_recursor_names cur (alloc.vec.Vec.deref recnames)
       (alloc.vec.Vec.deref header.names) (alloc.vec.Vec.deref ctors) = .ok (.Ok ())) :
-    ∃ ps, BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks := by
+    ∃ ps, BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks := by
   sorry
 
 /-- m3-inductive §2.3 S1: when `may_have_nested` answers `false`, the discovery run of the nested route would create
@@ -16531,13 +16531,13 @@ the anonymous handle (their insertions succeeded, `insert_arc` refuses handle 0)
 former and constructor types (`SafeBlockRefs`, from S2's and S4's acceptance) and of the generated recursors' types
 and rule right-hand sides (from the accepted `check_computation_rules` on either route); the `BlockEv` fields at every
 host of a reference-closed cone (§2.5); and the cone property of the rows (§2.9). -/
-def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (sp : List Model.Name)
+def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (rows : List Model.Row) (sp : List Model.Name)
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
     (b : BlockDecl) (first : inductive.Ind)
     (generated : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (result : U32)
     (idx : alloc.vec.Vec U32) (out : parse.Input) (outStore : nbe.Store) : Prop :=
   ∃ (recStage : Bool) (syn : BlockSyn b) (rs : List Model.Row),
-    BlockStageNeutral s₁ g (Model.allRows k.entries)
+    BlockStageNeutral s₁ g rows
       (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) out outStore ∧
     BlockInputFrame s₁ out ∧ Layered.Session.LiteralAdmission out ∧ EntryPhys out ∧
@@ -16671,7 +16671,7 @@ private theorem block_flat_seeds {s₁ cur : parse.Input} {checks : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       .Generated = .ok false) :
     ∃ seeds, BlockSeeds b seeds := by
@@ -17688,7 +17688,7 @@ private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks) :
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks) :
     b.types ≠ [] ∧
     (∀ i ∈ b.types, i.unsafeFlag = false ∧ i.sig.params = ps ∧
       ∀ c ∈ i.ctors, c.unsafeFlag = false ∧ c.sig.params = ps) := by
@@ -17895,7 +17895,7 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
     {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32}
     {result : ULevel} {indexLevels : List ULevel} {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hpost : BlockStageNeutral s₁ g (Model.allRows k.entries) (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
       out outStore)
     (hext : ArenasExtend cur out)
@@ -18156,7 +18156,7 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input} {checks o
     {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32} {rs : List Model.Row}
     (hrep : Rep s₁ k g ctr)
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
@@ -18175,7 +18175,7 @@ private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks) :
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks) :
     ∀ n ∈ b.types.map (·.sig.name), n ∉ (logical k.entries).map (·.name) := by
   intro n hn hrn
   obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
@@ -18628,7 +18628,7 @@ private theorem block_route_flat_fresh {s₁ cur out : parse.Input} {k : Model.K
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hExtAll : ArenasExtend cur out)
     (hGenNames : generated.val.map (·.name) = recnames.val) :
     ∀ d ∈ generated.val, ∀ nm, DenotesName out d.name nm → FreshName k.entries nm := by
@@ -19680,7 +19680,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
     {res : ULevel} {indices : List ULevel} {P : List OpenBinderT}
     {G2 : Layered.Nbe.Physical.Ghost} {Δ2 : Layered.Nbe.Ctx}
     {trees : BlockOpenedCtors roots}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok false)
@@ -19779,7 +19779,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
     (hRules : inductive.check_computation_rules declared end4.en.s (alloc.vec.Vec.deref generated) =
       .ok (.Ok (), checked, checkedStore))
     (hInstall : inductive.install_rules checked checkedStore (alloc.vec.Vec.deref generated) = .ok (out, outStore)) :
-    BlockRouteOk s₁ k g sp inds ctors header b first generated recursive reflexive 0#usize result idx
+    BlockRouteOk s₁ k g (Model.allRows k.entries) sp inds ctors header b first generated recursive reflexive 0#usize result idx
       out outStore := by
   let raw := blockFlatFinalRaw first inds ctors generated recursive reflexive result idx
   let rs := blockFlatRows out raw
@@ -19890,13 +19890,13 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps sp : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32} {idx : alloc.vec.Vec U32}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok false)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
-    BlockRouteOk s₁ k g sp inds ctors header b first generated recursive reflexive 0#usize result idx
+    BlockRouteOk s₁ k g (Model.allRows k.entries) sp inds ctors header b first generated recursive reflexive 0#usize result idx
       out outStore := by
   obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
     kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
@@ -20348,7 +20348,7 @@ private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} 
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks) :
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks) :
     let is := alloc.vec.Vec.deref inds
     let cs := alloc.vec.Vec.deref ctors
     DenotesBlockInputs cur is.val cs.val header b ∧
@@ -20407,7 +20407,7 @@ private theorem block_nested_rec_facts {s₁ cur input2 : parse.Input} {k : Mode
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {stage2 : BlockStageNeutral s₁ g (Model.allRows k.entries) List.nil input2 checks2}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (g12 : ArenasExtend cur input2) :
     let ns := alloc.vec.Vec.deref recnames
     (∀ n ∈ ns.val, n.val < arenaLen input2.env.names) ∧
@@ -20455,7 +20455,7 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
     {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     {P : List OpenBinderT} {trees : BlockOpenedCtors roots} {resultU : ULevel}
     {seeds : List (List (DExpr SessionHead))} {rs : List Model.Row} {Q : Prop}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hden : DenotesBlockInputs cur (alloc.vec.Vec.deref inds).val (alloc.vec.Vec.deref ctors).val header b)
     (hfresh : BlockStageFresh g (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) List.nil)
@@ -20536,7 +20536,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32} (rs : List Model.Row)
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
@@ -20645,7 +20645,7 @@ private theorem block_route_nested {reply : env.Environment → DeclMapReply} {s
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
@@ -20653,7 +20653,7 @@ private theorem block_route_nested {reply : env.Environment → DeclMapReply} {s
     (hrun : generateNestedReply reply cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) .Generated =
       .ok (.Ok (generated, recursive, reflexive, nested, result, idx), out, outStore)) :
-    BlockRouteOk s₁ k g sp inds ctors header b first generated recursive reflexive nested result idx
+    BlockRouteOk s₁ k g (Model.allRows k.entries) sp inds ctors header b first generated recursive reflexive nested result idx
       out outStore := by
   sorry
 
@@ -20689,13 +20689,13 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {s₁ 
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : generateNestedReply reply cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) .Generated =
       .ok (.Ok (generated, recursive, reflexive, nested, result, idx), out, outStore)) :
-    BlockRouteOk s₁ k g sp inds ctors header b first generated recursive reflexive nested result idx
+    BlockRouteOk s₁ k g (Model.allRows k.entries) sp inds ctors header b first generated recursive reflexive nested result idx
       out outStore := by
   have hmay : ∃ m, inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       .Generated = .ok m := by
@@ -20724,7 +20724,7 @@ private theorem block_stage_finish {s₁ cur cur' out : parse.Input} {k : Model.
     {generated : alloc.vec.Vec env.Decl} {recStage recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32} {rs : List Model.Row}
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k)
-    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used front frontStore)
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used front frontStore)
     (hmid : BlockStageNeutral s₁ g (Model.allRows k.entries)
       (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) cur checks)
