@@ -3,6 +3,7 @@ import Layered.Stateful.EvalPollSimTelescope
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.PackedPhys
 import Layered.Check.PackageVerdicts
+import Layered.Check.RecursorDeclarations
 import Layered.Stateful.EvalPollSimCancel
 import LeapRefinement.Transfer.Twin.InductiveHeader
 import Layered.Stateful.DeclareSignatureP
@@ -2138,59 +2139,88 @@ theorem inductive_eliminates_only_into_prop_success {own : Option InputId} {ck :
 
 /-! ### Fourth section: `recursor_declarations` -/
 
-/-- A terms step from `T` whose result keeps the flat invariants and extends `T`. -/
-def TermsRel (T : term.Terms) (r r' : U32 × term.Terms) : Prop :=
-  r = r' ∧ TermsFlatWF r.2 ∧ r.2.u = T.u ∧ TermsPrefix T r.2
+/-- A `term.Terms` step from `ck`'s terms whose result keeps the checker step facts. -/
+def CheckerTermsRel {α : Type} (ck : check.Checker) (r r' : α × term.Terms) : Prop :=
+  r = r' ∧ CheckerStepPost ck { ck with en := { ck.en with t := r.2 } }
 
 theorem CheckerStepPost.withTerms {c : check.Checker} {t' : term.Terms} (hwf : EvalTransferWF c.en)
     (ht : TermsFlatWF t') (hu : t'.u = c.en.t.u) (hp : TermsPrefix c.en.t t') :
     CheckerStepPost c { c with en := { c.en with t := t' } } :=
   ⟨EvalTransferWF.withTerms hwf ht hu, ⟨rfl, rfl, hp⟩, fun h => h⟩
 
-theorem terms_subst_rel {own : Option InputId} {T : term.Terms} {e v : U32} {q rest : Cursor pureSignature}
-    {r : U32 × term.Terms} (ht : TermsFlatWF T) (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.subst T e v).eval (Twin.Body.Kernel.term.Terms.subst T e v).entry q =
-      .ok (r, rest)) :
-    ∃ b, T.subst e v = .ok b ∧ TermsRel T r b :=
-  let ⟨src, wf, u, pre⟩ := terms_subst_flat_src ht legal run
-  ⟨r, src, rfl, wf, u, pre⟩
+private theorem CheckerStepPost.trans_t {a c : check.Checker} {t₁ t₂ : term.Terms}
+    (h₁ : CheckerStepPost a { c with en := { c.en with t := t₁ } })
+    (h₂ : CheckerStepPost { c with en := { c.en with t := t₁ } }
+      { { c with en := { c.en with t := t₁ } } with en := { { c with en := { c.en with t := t₁ } }.en with t := t₂ } }) :
+    CheckerStepPost a { c with en := { c.en with t := t₂ } } :=
+  h₁.trans h₂
 
-theorem terms_apps_rel {own : Option InputId} {T : term.Terms} {f : U32} {args : Slice U32}
-    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (ht : TermsFlatWF T)
+private theorem terms_apps_from {own : Option InputId} {ck : check.Checker} {t : term.Terms} {f : U32}
+    {args : Slice U32} {q rest : Cursor pureSignature} {r : U32 × term.Terms}
+    (post : CheckerStepPost ck { ck with en := { ck.en with t := t } })
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.apps T f args).eval (Twin.Body.Kernel.term.Terms.apps T f args).entry q =
-      .ok (r, rest)) :
-    ∃ b, T.apps f args = .ok b ∧ TermsRel T r b :=
-  let ⟨src, wf, u, pre⟩ := terms_apps_flat_src ht legal run
-  ⟨r, src, rfl, wf, u, pre⟩
+    (run : (Twin.Body.Kernel.term.Terms.apps t f args).eval
+      (Twin.Body.Kernel.term.Terms.apps t f args).entry q = .ok (r, rest)) :
+    ∃ b, t.apps f args = .ok b ∧ CheckerTermsRel ck r b := by
+  let ⟨src, wf, u, pre⟩ := terms_apps_flat_src (TermsFlatWF.of_evalTransferWF post.1) legal run
+  exact ⟨r, src, rfl, CheckerStepPost.trans_t post (CheckerStepPost.withTerms post.1 wf u pre)⟩
 
-theorem terms_app_rel {own : Option InputId} {T : term.Terms} {f a : U32}
-    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (ht : TermsFlatWF T)
+private theorem terms_app_from {own : Option InputId} {ck : check.Checker} {t : term.Terms} {f a : U32}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms}
+    (post : CheckerStepPost ck { ck with en := { ck.en with t := t } })
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.app T f a).eval (Twin.Body.Kernel.term.Terms.app T f a).entry q =
-      .ok (r, rest)) :
-    ∃ b, T.app f a = .ok b ∧ TermsRel T r b := by
+    (run : (Twin.Body.Kernel.term.Terms.app t f a).eval
+      (Twin.Body.Kernel.term.Terms.app t f a).entry q = .ok (r, rest)) :
+    ∃ b, t.app f a = .ok b ∧ CheckerTermsRel ck r b := by
   rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
-  obtain ⟨src, wf, u, pre⟩ := term_node_flat_src ht legal run
-  exact ⟨r, src, rfl, wf, u, pre⟩
+  obtain ⟨src, wf, u, pre⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF post.1) legal run
+  exact ⟨r, src, rfl, CheckerStepPost.trans_t post (CheckerStepPost.withTerms post.1 wf u pre)⟩
 
-theorem terms_constant_rel {own : Option InputId} {T : term.Terms} {nm : U32} {us : Slice U32}
-    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (ht : TermsFlatWF T)
+private theorem terms_subst_rel {own : Option InputId} {ck : check.Checker} {e v : U32}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (hwf : EvalTransferWF ck.en)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.constant T nm us).eval
-      (Twin.Body.Kernel.term.Terms.constant T nm us).entry q = .ok (r, rest)) :
-    ∃ b, T.constant nm us = .ok b ∧ TermsRel T r b :=
-  let ⟨src, wf, u, pre⟩ := term_constant_flat_src ht legal run
-  ⟨r, src, rfl, wf, u, pre⟩
+    (run : (Twin.Body.Kernel.term.Terms.subst ck.en.t e v).eval
+      (Twin.Body.Kernel.term.Terms.subst ck.en.t e v).entry q = .ok (r, rest)) :
+    ∃ b, ck.en.t.subst e v = .ok b ∧ CheckerTermsRel ck r b :=
+  let ⟨src, wf, u, pre⟩ := terms_subst_flat_src (TermsFlatWF.of_evalTransferWF hwf) legal run
+  ⟨r, src, rfl, CheckerStepPost.withTerms hwf wf u pre⟩
 
-theorem terms_node_rel {own : Option InputId} {T : term.Terms} {node : expr_ast.Node}
-    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (ht : TermsFlatWF T)
+private theorem terms_apps_rel {own : Option InputId} {ck : check.Checker} {f : U32} {args : Slice U32}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (hwf : EvalTransferWF ck.en)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.term.Terms.node T node).eval (Twin.Body.Kernel.term.Terms.node T node).entry q =
-      .ok (r, rest)) :
-    ∃ b, T.node node = .ok b ∧ TermsRel T r b :=
-  let ⟨src, wf, u, pre⟩ := term_node_flat_src ht legal run
-  ⟨r, src, rfl, wf, u, pre⟩
+    (run : (Twin.Body.Kernel.term.Terms.apps ck.en.t f args).eval
+      (Twin.Body.Kernel.term.Terms.apps ck.en.t f args).entry q = .ok (r, rest)) :
+    ∃ b, ck.en.t.apps f args = .ok b ∧ CheckerTermsRel ck r b :=
+  let ⟨src, wf, u, pre⟩ := terms_apps_flat_src (TermsFlatWF.of_evalTransferWF hwf) legal run
+  ⟨r, src, rfl, CheckerStepPost.withTerms hwf wf u pre⟩
+
+private theorem terms_app_rel {own : Option InputId} {ck : check.Checker} {f a : U32}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (hwf : EvalTransferWF ck.en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.app ck.en.t f a).eval
+      (Twin.Body.Kernel.term.Terms.app ck.en.t f a).entry q = .ok (r, rest)) :
+    ∃ b, ck.en.t.app f a = .ok b ∧ CheckerTermsRel ck r b := by
+  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
+  obtain ⟨src, wf, u, pre⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) legal run
+  exact ⟨r, src, rfl, CheckerStepPost.withTerms hwf wf u pre⟩
+
+private theorem terms_constant_rel {own : Option InputId} {ck : check.Checker} {nm : U32} {us : Slice U32}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (hwf : EvalTransferWF ck.en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.constant ck.en.t nm us).eval
+      (Twin.Body.Kernel.term.Terms.constant ck.en.t nm us).entry q = .ok (r, rest)) :
+    ∃ b, ck.en.t.constant nm us = .ok b ∧ CheckerTermsRel ck r b :=
+  let ⟨src, wf, u, pre⟩ := term_constant_flat_src (TermsFlatWF.of_evalTransferWF hwf) legal run
+  ⟨r, src, rfl, CheckerStepPost.withTerms hwf wf u pre⟩
+
+private theorem terms_node_rel {own : Option InputId} {ck : check.Checker} {node : expr_ast.Node}
+    {q rest : Cursor pureSignature} {r : U32 × term.Terms} (hwf : EvalTransferWF ck.en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.node ck.en.t node).eval
+      (Twin.Body.Kernel.term.Terms.node ck.en.t node).entry q = .ok (r, rest)) :
+    ∃ b, ck.en.t.node node = .ok b ∧ CheckerTermsRel ck r b :=
+  let ⟨src, wf, u, pre⟩ := term_node_flat_src (TermsFlatWF.of_evalTransferWF hwf) legal run
+  ⟨r, src, rfl, CheckerStepPost.withTerms hwf wf u pre⟩
 
 /-- `inductive.unannotated` keeps the checker's engine, so it simulates at the source token. -/
 theorem inductive_unannotated_rel {own : Option InputId} (tok₀ : limits.CancelToken) {ck : check.Checker} {ty : U32}
@@ -2237,10 +2267,10 @@ private theorem inductive_instantiate_pis_loop_false_poll_sim {own : Option Inpu
         checker_pi_false_poll_sim_gen tok₀ hwfC legal hfalse piRun) fun _ => rfl) fun r r' hr => ?_
     obtain ⟨rfl, post⟩ := hr
     rcases r with ⟨⟨_, _, b⟩ | e, c1⟩
-    · refine FalsePollSim.bind (R := TermsRel c1.en.t) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
-        terms_subst_rel (T := c1.en.t) (TermsFlatWF.of_evalTransferWF post.1) legal sRun) fun r r' hr => ?_
-      obtain ⟨rfl, ht, hu, hp⟩ := hr
-      have post2 := CheckerStepPost.trans post (CheckerStepPost.withTerms post.1 ht hu hp)
+    · refine FalsePollSim.bind (R := CheckerTermsRel c1) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
+        terms_subst_rel post.1 legal sRun) fun r r' hr => ?_
+      obtain ⟨rfl, postS⟩ := hr
+      have post2 := CheckerStepPost.trans post postS
       refine FalsePollSim.call fun q w mid hspec => ?_
       exact (hspec.2 post2.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post2 hw.2⟩
     · refine FalsePollSim.lift fun y hy => ?_
@@ -2306,10 +2336,10 @@ private theorem inductive_binder_locals_loop_false_poll_sim {own : Option InputI
       rcases r with ⟨val1 | e1, c3⟩
       · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun ls1 ls1' hls => ?_
         subst hls
-        refine FalsePollSim.bind (R := TermsRel c3.en.t) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
-          terms_subst_rel (T := c3.en.t) (TermsFlatWF.of_evalTransferWF post3.1) legal sRun) fun r r' hr => ?_
-        obtain ⟨rfl, ht, hu, hp⟩ := hr
-        have post4 := CheckerStepPost.trans post3 (CheckerStepPost.withTerms post3.1 ht hu hp)
+        refine FalsePollSim.bind (R := CheckerTermsRel c3) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
+          terms_subst_rel post3.1 legal sRun) fun r r' hr => ?_
+        obtain ⟨rfl, postS⟩ := hr
+        have post4 := CheckerStepPost.trans post3 postS
         refine FalsePollSim.call fun q w mid hspec => ?_
         exact (hspec.2 post4.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post4 hw.2⟩
       · refine FalsePollSim.lift fun y hy => ?_
@@ -2388,12 +2418,12 @@ private theorem inductive_index_locals_loop_false_poll_sim {own : Option InputId
         rcases r with ⟨val1 | e1, c3⟩
         · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun is1 is1' his => ?_
           subst his
-          refine FalsePollSim.bind (R := TermsRel c3.en.t) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
-            terms_subst_rel (T := c3.en.t) (TermsFlatWF.of_evalTransferWF post3.1) legal sRun) fun r r' hr => ?_
-          obtain ⟨rfl, ht, hu, hp⟩ := hr
+          refine FalsePollSim.bind (R := CheckerTermsRel c3) hpre (FalsePollSim.ofBody fun q r rest sRun legal _ =>
+            terms_subst_rel post3.1 legal sRun) fun r r' hr => ?_
+          obtain ⟨rfl, postS⟩ := hr
           refine FalsePollSim.lift fun y hy => ?_
           cases Result.ok_injective hy
-          exact ⟨_, rfl, rfl, CheckerStepPost.trans post3 (CheckerStepPost.withTerms post3.1 ht hu hp)⟩
+          exact ⟨_, rfl, rfl, CheckerStepPost.trans post3 postS⟩
         · refine FalsePollSim.lift fun y hy => ?_
           cases Result.ok_injective hy
           exact ⟨_, rfl, rfl, post3⟩
@@ -2440,31 +2470,32 @@ theorem inductive_motive_info_false_poll_sim {own : Option InputId} (tok₀ : li
         obtain ⟨e2, he2, hx⟩ := bind_eq_ok hx
         cases Result.ok_injective hx
         exact ⟨_, bind_ok_of he2 rfl, rfl, post12⟩
-      · refine BodySim.bind (R := TermsRel c2.en.t) (fun q r rest cRun legal _ =>
-          terms_constant_rel (T := c2.en.t) (TermsFlatWF.of_evalTransferWF post12.1) legal cRun) fun r r' hr => ?_
-        obtain ⟨rfl, ht1, hu1, hp1⟩ := hr
+      · refine BodySim.bind (R := CheckerTermsRel c2) (fun q r rest cRun legal _ =>
+          terms_constant_rel post12.1 legal cRun) fun r r' hr => ?_
+        obtain ⟨rfl, step1⟩ := hr
+        have postT1 := CheckerStepPost.trans post12 step1
         rcases r with ⟨cf, t⟩
-        refine BodySim.bind (R := TermsRel t) (fun q r rest aRun legal _ => terms_apps_rel ht1 legal aRun)
-          fun r r' hr => ?_
-        obtain ⟨rfl, ht2, hu2, hp2⟩ := hr
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := t } })
+          (fun q r rest aRun legal _ => terms_apps_rel postT1.1 legal aRun) fun r r' hr => ?_
+        obtain ⟨rfl, step2⟩ := hr
+        have postT2 := CheckerStepPost.trans postT1 step2
         rcases r with ⟨it, t1⟩
-        refine BodySim.bind (R := TermsRel t1) (fun q r rest aRun legal _ => terms_apps_rel ht2 legal aRun)
-          fun r r' hr => ?_
-        obtain ⟨rfl, ht3, hu3, hp3⟩ := hr
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := t1 } })
+          (fun q r rest aRun legal _ => terms_apps_rel postT2.1 legal aRun) fun r r' hr => ?_
+        obtain ⟨rfl, step3⟩ := hr
+        have postT := CheckerStepPost.trans postT2 step3
         rcases r with ⟨it1, t2⟩
-        have postT := CheckerStepPost.trans post12 (CheckerStepPost.withTerms post12.1 ht3 (hu3.trans (hu2.trans hu1))
-          (hp1.trans (hp2.trans hp3)))
         refine BodySim.bind (R := TokRel tok₀ { c2 with en := { c2.en with t := t2 } } Prod.snd)
           (BodySim.checker (fun q r rest clRun legal hfalse =>
             checker_checked_local_false_poll_sim_gen tok₀ postT.1 legal hfalse clRun) fun _ => rfl) fun r r' hr => ?_
         obtain ⟨rfl, post3⟩ := hr
         have post4 := CheckerStepPost.trans postT post3
         rcases r with ⟨val2 | e2, c3⟩
-        · refine BodySim.bind (R := TermsRel c3.en.t) (fun q r rest nRun legal _ =>
-            terms_node_rel (T := c3.en.t) (TermsFlatWF.of_evalTransferWF post4.1) legal nRun) fun r r' hr => ?_
-          obtain ⟨rfl, ht4, hu4, hp4⟩ := hr
+        · refine BodySim.bind (R := CheckerTermsRel c3) (fun q r rest nRun legal _ =>
+            terms_node_rel post4.1 legal nRun) fun r r' hr => ?_
+          obtain ⟨rfl, step4⟩ := hr
           rcases r with ⟨sort, t3⟩
-          have post5 := CheckerStepPost.trans post4 (CheckerStepPost.withTerms post4.1 ht4 hu4 hp4)
+          have post5 := CheckerStepPost.trans post4 step4
           refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s1 s1' hs => ?_
           subst hs
           refine BodySim.bind (R := TokRel tok₀ { c3 with en := { c3.en with t := t3 } } Prod.snd)
@@ -2555,21 +2586,6 @@ theorem inductive_motive_infos_false_poll_sim {own : Option InputId} (tok₀ : l
   rw [hit, bind_ok]
   exact fun q w rest run => inductive_motive_infos_loop_false_poll_sim tok₀ hwf run
 
-/-- The terms reached from `T₀` keep the flat invariants, its universes and extend it. -/
-def TermsAcc (T₀ T : term.Terms) : Prop :=
-  TermsFlatWF T ∧ T.u = T₀.u ∧ TermsPrefix T₀ T
-
-theorem TermsAcc.refl {T : term.Terms} (ht : TermsFlatWF T) : TermsAcc T T :=
-  ⟨ht, rfl, TermsPrefix.refl T⟩
-
-theorem TermsAcc.step {T₀ T : term.Terms} {r r' : U32 × term.Terms} (h : TermsAcc T₀ T) (hr : TermsRel T r r') :
-    TermsAcc T₀ r.2 :=
-  ⟨hr.2.1, hr.2.2.1.trans h.2.1, h.2.2.trans hr.2.2.2⟩
-
-theorem CheckerStepPost.ofAcc {c : check.Checker} {t' : term.Terms} (hwf : EvalTransferWF c.en)
-    (h : TermsAcc c.en.t t') : CheckerStepPost c { c with en := { c.en with t := t' } } :=
-  CheckerStepPost.withTerms hwf h.1 h.2.1 h.2.2
-
 private theorem inductive_recursors_rule_loop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
     {self : inductive.Recursors} {iter : core.slice.iter.Iter (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
     {ck : check.Checker} {ihs : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
@@ -2601,38 +2617,35 @@ private theorem inductive_recursors_rule_loop_false_poll_sim {own : Option Input
   · refine FalsePollSim.lift fun y hy => ?_
     cases Result.ok_injective hy
     exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
-  · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF hwfC)
-    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun i i' hi => ?_
+  · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun i i' hi => ?_
     subst hi
-    refine FalsePollSim.bind (R := TermsRel c.en.t) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_constant_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
-    have acc1 := acc0.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel acc1.1 legal run) fun r r' hr => ?_
-    have acc2 := acc1.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel acc2.1 legal run) fun r r' hr => ?_
-    have acc3 := acc2.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel acc3.1 legal run) fun r r' hr => ?_
-    have acc4 := acc3.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel acc4.1 legal run) fun r r' hr => ?_
-    have acc5 := acc4.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel acc5.1 legal run) fun r r' hr => ?_
-    have acc6 := acc5.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_app_rel acc6.1 legal run) fun r r' hr => ?_
-    have acc7 := acc6.step hr
-    obtain ⟨rfl, -⟩ := hr
-    have post := CheckerStepPost.ofAcc hwfC acc7
+    refine FalsePollSim.bind (R := CheckerTermsRel c) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_constant_rel hwfC legal run) fun r r' hr => ?_
+    obtain ⟨rfl, p1⟩ := hr
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_rel p1.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s2⟩ := hr
+    have p2 := CheckerStepPost.trans p1 s2
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_rel p2.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s3⟩ := hr
+    have p3 := CheckerStepPost.trans p2 s3
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_rel p3.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s4⟩ := hr
+    have p4 := CheckerStepPost.trans p3 s4
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_rel p4.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s5⟩ := hr
+    have p5 := CheckerStepPost.trans p4 s5
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_rel p5.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s6⟩ := hr
+    have p6 := CheckerStepPost.trans p5 s6
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_app_rel p6.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s7⟩ := hr
+    have post := CheckerStepPost.trans p6 s7
     refine FalsePollSim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd) hpre
       (FalsePollSim.checker (fun q r rest bRun legal _ =>
         checker_bind_flat_sim_gen tok₀ post.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
@@ -2658,16 +2671,14 @@ theorem inductive_recursors_rule_false_poll_sim {own : Option InputId} (tok₀ :
     inductive_recursors_rule_loop_false_poll_sim tok₀ hwf run) fun r r' hr => ?_
   obtain ⟨rfl, post⟩ := hr
   rcases r with ⟨c, ihs⟩
-  have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post.1)
-  refine BodySim.bind (R := TermsRel c.en.t) (fun q r rest run legal _ =>
-    terms_apps_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
-  have acc1 := acc0.step hr
-  obtain ⟨rfl, -⟩ := hr
-  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc1.1 legal run)
-    fun r r' hr => ?_
-  have acc2 := acc1.step hr
-  obtain ⟨rfl, -⟩ := hr
-  have post1 := CheckerStepPost.trans post (CheckerStepPost.ofAcc post.1 acc2)
+  refine BodySim.bind (R := CheckerTermsRel c) (fun q r rest run legal _ =>
+    terms_apps_rel post.1 legal run) fun r r' hr => ?_
+  obtain ⟨rfl, s1⟩ := hr
+  have p1 := CheckerStepPost.trans post s1
+  refine BodySim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } })
+    (fun q r rest run legal _ => terms_apps_rel p1.1 legal run) fun r r' hr => ?_
+  obtain ⟨rfl, s2⟩ := hr
+  have post1 := CheckerStepPost.trans p1 s2
   refine BodySim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd)
     (BodySim.checker (fun q r rest bRun legal _ => checker_bind_flat_sim_gen tok₀ post1.1 legal bRun) fun _ => rfl)
     fun r r' hr => ?_
@@ -2797,18 +2808,15 @@ private theorem inductive_recursors_declarations_loop_false_poll_sim {own : Opti
   · refine FalsePollSim.lift fun y hy => ?_
     cases Result.ok_injective hy
     exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
-  · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF hwfC)
-    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun info info' hi => ?_
+  · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun info info' hi => ?_
     subst hi
-    refine FalsePollSim.bind (R := TermsRel c.en.t) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_apps_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
-    have acc1 := acc0.step hr
-    obtain ⟨rfl, -⟩ := hr
-    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-      terms_app_rel acc1.1 legal run) fun r r' hr => ?_
-    have acc2 := acc1.step hr
-    obtain ⟨rfl, -⟩ := hr
-    have post := CheckerStepPost.ofAcc hwfC acc2
+    refine FalsePollSim.bind (R := CheckerTermsRel c) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel hwfC legal run) fun r r' hr => ?_
+    obtain ⟨rfl, p1⟩ := hr
+    refine FalsePollSim.bind (R := CheckerTermsRel { c with en := { c.en with t := r.2 } }) hpre
+      (FalsePollSim.ofBody fun q r rest run legal _ => terms_app_rel p1.1 legal run) fun r r' hr => ?_
+    obtain ⟨rfl, s2⟩ := hr
+    have post := CheckerStepPost.trans p1 s2
     refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun s1 s1' hs1 => ?_
     subst hs1
     refine FalsePollSim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd) hpre
@@ -3029,23 +3037,19 @@ private theorem inductive_minor_premise_loop_false_poll_sim {own : Option InputI
                   · cases r1 with
                     | Ok val1 =>
                       rcases val1 with ⟨idx1, is1⟩
-                      have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post1.1)
                       refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩)
                         fun i5 i5' hi5 => ?_
                       subst hi5
-                      refine FalsePollSim.bind (R := TermsRel k1.en.t) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-                        terms_apps_rel (T := k1.en.t) acc0.1 legal run) fun r r' hr => ?_
-                      have acc1 := acc0.step hr
-                      obtain ⟨rfl, -⟩ := hr
-                      refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-                        terms_apps_rel acc1.1 legal run) fun r r' hr => ?_
-                      have acc2 := acc1.step hr
-                      obtain ⟨rfl, -⟩ := hr
-                      refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
-                        terms_app_rel acc2.1 legal run) fun r r' hr => ?_
-                      have acc3 := acc2.step hr
-                      obtain ⟨rfl, -⟩ := hr
-                      have post2 := CheckerStepPost.trans post1 (CheckerStepPost.ofAcc post1.1 acc3)
+                      refine FalsePollSim.bind (R := CheckerTermsRel k1) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+                        terms_apps_rel post1.1 legal run) fun r r' hr => ?_
+                      obtain ⟨rfl, s1⟩ := hr
+                      refine FalsePollSim.bind (R := CheckerTermsRel k1) hpre
+                        (FalsePollSim.ofBody fun q r rest run legal _ => terms_apps_from s1 legal run) fun r r' hr => ?_
+                      obtain ⟨rfl, s2⟩ := hr
+                      refine FalsePollSim.bind (R := CheckerTermsRel k1) hpre
+                        (FalsePollSim.ofBody fun q r rest run legal _ => terms_app_from s2 legal run) fun r r' hr => ?_
+                      obtain ⟨rfl, s3⟩ := hr
+                      have post2 := CheckerStepPost.trans post1 s3
                       refine FalsePollSim.bind (R := TokRel tok₀ { k1 with en := { k1.en with t := r.2 } } Prod.snd)
                         hpre (FalsePollSim.checker (fun q r rest bRun legal _ =>
                           checker_bind_flat_sim_gen tok₀ post2.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
@@ -3142,30 +3146,28 @@ theorem inductive_minor_premise_false_poll_sim {own : Option InputId} (tok₀ : 
       refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun r1 r1' hr1 => ?_
       subst hr1
       rcases r1 with ⟨idx, is⟩ | e1
-      · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post.1)
-        refine BodySim.bind (R := TermsRel c2.en.t) (fun q r rest run legal _ =>
-          terms_constant_rel (T := c2.en.t) acc0.1 legal run) fun r r' hr => ?_
-        have acc1 := acc0.step hr
-        obtain ⟨rfl, -⟩ := hr
-        refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc1.1 legal run)
-          fun r r' hr => ?_
-        have acc2 := acc1.step hr
-        obtain ⟨rfl, -⟩ := hr
-        refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc2.1 legal run)
-          fun r r' hr => ?_
-        have acc3 := acc2.step hr
-        obtain ⟨rfl, -⟩ := hr
+      · refine BodySim.bind (R := CheckerTermsRel c2) (fun q r rest run legal _ =>
+          terms_constant_rel post.1 legal run) fun r r' hr => ?_
+        obtain ⟨rfl, s1⟩ := hr
+        have p1 := CheckerStepPost.trans post s1
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+          (fun q r rest run legal _ => terms_apps_rel p1.1 legal run) fun r r' hr => ?_
+        obtain ⟨rfl, s2⟩ := hr
+        have p2 := CheckerStepPost.trans p1 s2
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+          (fun q r rest run legal _ => terms_apps_rel p2.1 legal run) fun r r' hr => ?_
+        obtain ⟨rfl, s3⟩ := hr
+        have p3 := CheckerStepPost.trans p2 s3
         refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun i2 i2' hi2 => ?_
         subst hi2
-        refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc3.1 legal run)
-          fun r r' hr => ?_
-        have acc4 := acc3.step hr
-        obtain ⟨rfl, -⟩ := hr
-        refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_app_rel acc4.1 legal run)
-          fun r r' hr => ?_
-        have acc5 := acc4.step hr
-        obtain ⟨rfl, -⟩ := hr
-        have post1 := CheckerStepPost.trans post (CheckerStepPost.ofAcc post.1 acc5)
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+          (fun q r rest run legal _ => terms_apps_rel p3.1 legal run) fun r r' hr => ?_
+        obtain ⟨rfl, s4⟩ := hr
+        have p4 := CheckerStepPost.trans p3 s4
+        refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+          (fun q r rest run legal _ => terms_app_rel p4.1 legal run) fun r r' hr => ?_
+        obtain ⟨rfl, s5⟩ := hr
+        have post1 := CheckerStepPost.trans p4 s5
         refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun op op' hop => ?_
         subst hop
         refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun i3 i3' hi3 => ?_
@@ -3264,19 +3266,15 @@ theorem inductive_minor_premises_false_poll_sim {own : Option InputId} (tok₀ :
 theorem terms_param_levels_engine {en : nbe.Engine} {ps : Slice U32} {ls : alloc.vec.Vec U32} {t' : term.Terms}
     (hwf : EvalTransferWF en) (h : en.t.param_levels ps = .ok (ls, t')) :
     EvalTransferWF { en with t := t' } ∧ EngineStepFrame en { en with t := t' } := by
+  have ext := (terms_param_levels_steps h).arena_growth.levels
   unfold term.Terms.param_levels at h
   obtain ⟨⟨ls0, u⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hw, hfm⟩ := Ext.universes_param_levels_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
-  have ext := universes_param_levels_extends hwf.termLevelsWF hwf.termLevelMapFlat hu
   refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
     rfl, rfl, ?_⟩
   exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-    List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw ext⟩
-
-/-- A `term::Terms::param_levels` result on the checker's terms whose checker keeps the step facts. -/
-def LevelsRel {α : Type} (ck : check.Checker) (r r' : α × term.Terms) : Prop :=
-  r = r' ∧ CheckerStepPost ck { ck with en := { ck.en with t := r.2 } }
+    List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw (ext.cells hwf.termLevelsWF hw)⟩
 
 /-- A legal run of `term::Terms::param_levels` on the checker's terms is the source call, and the checker with its
 result keeps the step facts. -/
@@ -3285,7 +3283,7 @@ theorem checker_param_levels_rel {own : Option InputId} {ck : check.Checker} {ps
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.param_levels ck.en.t ps).eval
       (Twin.Body.Kernel.term.Terms.param_levels ck.en.t ps).entry q = .ok (r, rest)) :
-    ∃ b, ck.en.t.param_levels ps = .ok b ∧ LevelsRel ck r b := by
+    ∃ b, ck.en.t.param_levels ps = .ok b ∧ CheckerTermsRel ck r b := by
   have src := term.Terms.param_levels_src hwf.termLevelsWF hwf.termLevelMapFlat legal run
   obtain ⟨wf, frame⟩ := terms_param_levels_engine hwf src
   exact ⟨r, src, rfl, wf, frame, fun h => h⟩
@@ -3299,7 +3297,7 @@ theorem inductive_recursor_declarations_false_poll_sim {own : Option InputId} (t
       (TokRel tok₀ ck Prod.snd) := by
   rw [Twin.Body.Kernel.inductive.recursor_declarations.eq_body]
   unfold inductive.recursor_declarations
-  refine BodySim.bind (R := LevelsRel ck)
+  refine BodySim.bind (R := CheckerTermsRel ck)
     (fun q r rest run legal _ => checker_param_levels_rel hwf legal run) fun r r' hr => ?_
   obtain ⟨rfl, post⟩ := hr
   rcases r with ⟨reclevels, t⟩
@@ -4374,7 +4372,7 @@ theorem checker_instantiate_levels_rel {own : Option InputId} {ck : check.Checke
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels ck.en.t e ps us).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels ck.en.t e ps us).entry q = .ok (r, rest)) :
-    ∃ b, ck.en.t.instantiate_levels e ps us = .ok b ∧ LevelsRel ck r b := by
+    ∃ b, ck.en.t.instantiate_levels e ps us = .ok b ∧ CheckerTermsRel ck r b := by
   obtain ⟨src, ht, hlm, hp⟩ :=
     terms_instantiate_levels_flat_src (TermsFlatWF.of_evalTransferWF hwf) hwf.termLevelMapFlat legal run
   exact ⟨r, src, rfl, evalTransferWF_withTerms_levels hwf ht hlm, ⟨rfl, rfl, hp⟩, fun h => h⟩
@@ -4403,7 +4401,7 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
           obtain ⟨e2, he2, hx⟩ := bind_eq_ok hx
           cases Result.ok_injective hx
           exact ⟨_, bind_ok_of he2 rfl, rfl, CheckerStepPost.refl hwf⟩
-        · refine BodySim.bind (R := LevelsRel ck) (fun q r rest run legal _ =>
+        · refine BodySim.bind (R := CheckerTermsRel ck) (fun q r rest run legal _ =>
             checker_instantiate_levels_rel hwf legal run) fun r r' hr => ?_
           obtain ⟨rfl, post⟩ := hr
           rcases r with ⟨cty, t⟩
@@ -4436,43 +4434,41 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                   obtain ⟨e3, he3, hx⟩ := bind_eq_ok hx
                   cases Result.ok_injective hx
                   exact ⟨_, bind_ok_of he3 rfl, rfl, post4⟩
-                · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post4.1)
-                  refine BodySim.bind (R := TermsRel c2.en.t) (fun q r rest run legal _ =>
-                    terms_constant_rel (T := c2.en.t) acc0.1 legal run) fun r r' hr => ?_
-                  have acc1 := acc0.step hr
-                  obtain ⟨rfl, -⟩ := hr
+                · refine BodySim.bind (R := CheckerTermsRel c2) (fun q r rest run legal _ =>
+                    terms_constant_rel post4.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s1⟩ := hr
+                  have p1 := CheckerStepPost.trans post4 s1
                   refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s2 s2' hs2 => ?_
                   subst hs2
-                  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc1.1 legal run)
-                    fun r r' hr => ?_
-                  have acc2 := acc1.step hr
-                  obtain ⟨rfl, -⟩ := hr
-                  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc2.1 legal run)
-                    fun r r' hr => ?_
-                  have acc3 := acc2.step hr
-                  obtain ⟨rfl, -⟩ := hr
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+                    (fun q r rest run legal _ => terms_apps_rel p1.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s2⟩ := hr
+                  have p2 := CheckerStepPost.trans p1 s2
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+                    (fun q r rest run legal _ => terms_apps_rel p2.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s3⟩ := hr
+                  have p3 := CheckerStepPost.trans p2 s3
                   rcases r with ⟨cv1, t3⟩
-                  refine BodySim.bind (R := TermsRel t3) (fun q r rest run legal _ =>
-                    terms_constant_rel acc3.1 legal run) fun r r' hr => ?_
-                  have acc4 := acc3.step hr
-                  obtain ⟨rfl, -⟩ := hr
-                  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc4.1 legal run)
-                    fun r r' hr => ?_
-                  have acc5 := acc4.step hr
-                  obtain ⟨rfl, -⟩ := hr
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := t3 } })
+                    (fun q r rest run legal _ => terms_constant_rel p3.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s4⟩ := hr
+                  have p4 := CheckerStepPost.trans p3 s4
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+                    (fun q r rest run legal _ => terms_apps_rel p4.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s5⟩ := hr
+                  have p5 := CheckerStepPost.trans p4 s5
                   refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s4 s4' hs4 => ?_
                   subst hs4
                   refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s5 s5' hs5 => ?_
                   subst hs5
-                  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc5.1 legal run)
-                    fun r r' hr => ?_
-                  have acc6 := acc5.step hr
-                  obtain ⟨rfl, -⟩ := hr
-                  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_app_rel acc6.1 legal run)
-                    fun r r' hr => ?_
-                  have acc7 := acc6.step hr
-                  obtain ⟨rfl, -⟩ := hr
-                  have post5 := CheckerStepPost.trans post4 (CheckerStepPost.ofAcc post4.1 acc7)
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+                    (fun q r rest run legal _ => terms_apps_rel p5.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s6⟩ := hr
+                  have p6 := CheckerStepPost.trans p5 s6
+                  refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
+                    (fun q r rest run legal _ => terms_app_rel p6.1 legal run) fun r r' hr => ?_
+                  obtain ⟨rfl, s7⟩ := hr
+                  have post5 := CheckerStepPost.trans p6 s7
                   refine BodySim.bind (R := TokRel tok₀ { c2 with en := { c2.en with t := r.2 } } Prod.snd)
                     (BodySim.checker (fun q r rest iRun legal hfalse =>
                       checker_infer_false_poll_sim_gen tok₀ post5.1 legal hfalse iRun) fun _ => rfl)
@@ -4480,16 +4476,14 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                   obtain ⟨rfl, post6⟩ := hr
                   have post7 := CheckerStepPost.trans post5 post6
                   rcases r with ⟨val3 | e3, c3⟩
-                  · have accR := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post7.1)
-                    refine BodySim.bind (R := TermsRel c3.en.t) (fun q r rest run legal _ =>
-                      terms_apps_rel (T := c3.en.t) accR.1 legal run) fun r r' hr => ?_
-                    have accR1 := accR.step hr
-                    obtain ⟨rfl, -⟩ := hr
-                    refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ =>
-                      terms_apps_rel accR1.1 legal run) fun r r' hr => ?_
-                    have accR2 := accR1.step hr
-                    obtain ⟨rfl, -⟩ := hr
-                    have post8 := CheckerStepPost.trans post7 (CheckerStepPost.ofAcc post7.1 accR2)
+                  · refine BodySim.bind (R := CheckerTermsRel c3) (fun q r rest run legal _ =>
+                      terms_apps_rel post7.1 legal run) fun r r' hr => ?_
+                    obtain ⟨rfl, sR1⟩ := hr
+                    have pR1 := CheckerStepPost.trans post7 sR1
+                    refine BodySim.bind (R := CheckerTermsRel { c3 with en := { c3.en with t := r.2 } })
+                      (fun q r rest run legal _ => terms_apps_rel pR1.1 legal run) fun r r' hr => ?_
+                    obtain ⟨rfl, sR2⟩ := hr
+                    have post8 := CheckerStepPost.trans pR1 sR2
                     refine BodySim.bind (R := TokRel tok₀ { c3 with en := { c3.en with t := r.2 } } Prod.snd)
                       (BodySim.checker (fun q r rest iRun legal hfalse =>
                         checker_infer_false_poll_sim_gen tok₀ post8.1 legal hfalse iRun) fun _ => rfl)
@@ -4604,7 +4598,7 @@ theorem inductive_recursor_rules_preserve_types_false_poll_sim {own : Option Inp
   generalize d.kind = kd
   cases kd with
   | Recursor params indices motives minors rules k elim =>
-    refine BodySim.bind (R := LevelsRel ck) (fun q r rest run legal _ => checker_param_levels_rel hwf legal run)
+    refine BodySim.bind (R := CheckerTermsRel ck) (fun q r rest run legal _ => checker_param_levels_rel hwf legal run)
       fun r r' hr => ?_
     obtain ⟨rfl, post⟩ := hr
     rcases r with ⟨us, t⟩

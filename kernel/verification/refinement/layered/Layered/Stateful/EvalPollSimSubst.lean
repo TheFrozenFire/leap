@@ -145,37 +145,6 @@ theorem universes_max_extends {u u' : term.Universes} {a b r : U32} (hw : ArenaW
   cases Result.ok_injective h
   exact (make_max_extends hw hmx).2
 
-theorem universes_level_extends {u u' : term.Universes} {n : level_ast.Univ} {r : U32} (hw : ArenaWF u.levels)
-    (h : term.Universes.level u n = Result.ok (r, u')) : ArenaExtends u.levels u'.levels := by
-  unfold term.Universes.level at h
-  obtain ⟨⟨o, a, i⟩, hint, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact (verified_level_store_intern_extends hw hint).2
-
-theorem universes_param_levels_extends {u u' : term.Universes} {ps : Slice U32} {r : alloc.vec.Vec U32}
-    (hw : ArenaWF u.levels) (hfm : Layered.Nbe.LevelMapFlatOK u)
-    (h : term.Universes.param_levels u ps = Result.ok (r, u')) : ArenaExtends u.levels u'.levels := by
-  have hloop : ∀ iter u0 acc r0 u1,
-      ArenaWF u0.levels → Layered.Nbe.LevelMapFlatOK u0 →
-      term.Universes.param_levels_loop iter u0 acc = Result.ok (r0, u1) →
-      ArenaExtends u0.levels u1.levels := by
-    partial_induct term.Universes.param_levels_loop
-    intro f ih iter u0 acc r0 u1 hw0 hfm0 hl
-    obtain ⟨⟨o, iter1⟩, _, hl⟩ := bind_eq_ok hl
-    cases o with
-    | none =>
-      cases Result.ok_injective hl
-      exact ArenaExtends.refl _
-    | some p =>
-      obtain ⟨⟨idx, uMid⟩, hlv, hl⟩ := bind_eq_ok hl
-      have ⟨hw1, hfm1⟩ := term.Universes.level_wf hw0 hfm0 hlv
-      obtain ⟨acc1, _, hl⟩ := bind_eq_ok hl
-      exact ArenaExtends.trans (universes_level_extends hw0 hlv) (ih iter1 uMid acc1 r0 u1 hw1 hfm1 hl)
-  unfold term.Universes.param_levels at h
-  obtain ⟨iter, _, h⟩ := bind_eq_ok h
-  exact hloop _ _ _ _ _ hw hfm h
-
 private theorem make_imax_extends {source source' : verified_arena.Arena level_ast.Univ}
     {hints hints' : verified_interner.Interner level_ast.Univ U32}
     {a b : U32} {o : Option U32} (hw : ArenaWF source)
