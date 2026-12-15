@@ -999,15 +999,19 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
-        if failure.is_some_and(|f| f.kernel_lost) && cx.e.m.kernel.is_some() {
-            // The module's request was running when the kernel process ended: it builds with a kernel process of its
-            // own, so that if it ends that one too, no other module's kernel ends with it.
-            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
-            cx.e.m.kernel = Some(own);
-        }
         // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
         // it only once the imports of its module are published, so a missing one would never come.
         let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
+        if needs_dedicated_kernel(failure, blocker.is_some(), theirs, cx.e.m.kernel.is_some()) {
+            // The module's request was running when the kernel process ended: it builds with a kernel process of its
+            // own, so that if it ends that one too, no other module's kernel ends with it. Record the active module
+            // before reconstruction so a persistent bootstrap/load EOF charges `m` instead of replaying without
+            // `active.json`.
+            recovery.enter(m, Phase::Build);
+            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
+            cx.e.m.kernel = Some(own);
+            recovery.leave();
+        }
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, theirs && !recovery::in_lane()));
         if theirs && cached.is_none() {
             panic!("{m}: no checkpoint of it, which the module this lane builds imports");
@@ -4188,6 +4192,15 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     }
 }
 
+/// Whether this worker should reconstruct a dedicated kernel process for a module that previously lost its kernel
+/// mid-request: only while the module is still owned, unblocked, and has no permanent build/stand-in failure recorded.
+fn needs_dedicated_kernel(failure: Option<&recovery::Failure>, blocked: bool, theirs: bool, has_kernel: bool) -> bool {
+    has_kernel
+        && !blocked
+        && !theirs
+        && failure.is_some_and(|f| f.kernel_lost && f.build.is_none() && f.stand_in.is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Head, compiled_form, first_difference, reads_no_argument, same_mask, same_sig, stock_differs};
@@ -4490,5 +4503,25 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn needs_dedicated_kernel_only_for_active_unfailed_owned_retry() {
+        use super::super::recovery::{Cause, Failure};
+        assert!(!super::needs_dedicated_kernel(None, false, false, true));
+        let mut f = Failure::default();
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.kernel_lost = true;
+        assert!(super::needs_dedicated_kernel(Some(&f), false, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), true, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, true, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, false));
+        // Once a build or stand-in failure is recorded (including a failed dedicated reconstruction),
+        // skip reconstruction on the final replay that emits the failed status row.
+        f.build = Some(Cause::Panic("bootstrap EOF".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.build = None;
+        f.stand_in = Some(Cause::Panic("stand-in failed".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
     }
 }
