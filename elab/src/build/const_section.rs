@@ -1520,6 +1520,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mapped_fold_visits_projection_then_child_and_deduplicates_names_and_nodes() {
+        let mut st = Store::empty();
+        let a = st.names.of("A");
+        let b = st.names.of("B");
+        let c = st.names.of("C");
+        let x = st.cnst(a, &[]);
+        let y = st.cnst(b, &[]);
+        let xy = st.app(x, y);
+        let shared = st.proj(c, 0, xy);
+        let repeated = st.proj(a, 1, shared);
+        let value = st.app(shared, repeated);
+        let thm = Const {
+            name: st.names.of("T"), lparams: vec![], ty: st.prop(),
+            kind: Kind::Thm { value: LazyExpr::ready(value), all: Block::Alone }, unsafe_: false,
+        };
+        let bytes = write(&st, &[&thm], &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let mut reader = Store::empty();
+        let expected = ["C", "A", "B"].map(|s| reader.names.of(s));
+        let mut memo = DecodeMemo::default();
+        let mut sink = SharedStoreSink { st: &reader };
+        let Kind::Thm { value, .. } = sec.decode_const(0, Some(0), &mut sink, &mut memo).kind else { unreachable!() };
+        let root = value.source().unwrap().1;
+        let before = reader.ex.persisted_len();
+        assert_eq!(sec.used_constants(root, &mut sink, &mut memo), expected);
+        assert_eq!(reader.ex.persisted_len(), before);
+    }
+
+    #[test]
     fn non_proof_nodes_precede_proof_only_nodes_and_round_trip() {
         let mut st = Store::empty();
         let prop = st.prop();
