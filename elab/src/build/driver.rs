@@ -161,7 +161,7 @@ impl Stages {
 }
 
 pub fn build(inputs: &super::Inputs, out: &Path, targets: &super::Targets) {
-    build_with(inputs, out, targets, None, None);
+    build_with(inputs, out, targets, None, None, None);
 }
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
@@ -170,11 +170,12 @@ pub(super) fn build_lanes(
     inputs: &super::Inputs,
     out: &Path,
     targets: &super::Targets,
-    lanes: &recovery::Lanes,
+    lanes: &mut recovery::Lanes,
+    out_selected: &mut Vec<bool>,
     preloaded: (super::deps::DependencySet, Layout),
 ) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_with(inputs, out, targets, Some(lanes), Some(preloaded))
+        build_with(inputs, out, targets, Some(lanes), Some(out_selected), Some(preloaded))
     }));
     match built {
         Ok(Some(code)) => code,
@@ -192,7 +193,8 @@ fn build_with(
     inputs: &super::Inputs,
     out: &Path,
     targets: &super::Targets,
-    lanes: Option<&recovery::Lanes>,
+    mut lanes: Option<&mut recovery::Lanes>,
+    out_selected: Option<&mut Vec<bool>>,
     preloaded: Option<(super::deps::DependencySet, Layout)>,
 ) -> Option<i32> {
     let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, startup_only, run_main, app_path } = targets;
@@ -360,6 +362,12 @@ fn build_with(
             let ws_names = pre.manifest_names();
             if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_names, &mut selected) {
                 precomputed.remap(&old_to_new, layout.names.len());
+                if let Some(l) = lanes.as_deref_mut() {
+                    l.names = layout.names.clone();
+                }
+                if let Some(out_sel) = out_selected {
+                    *out_sel = selected.clone();
+                }
                 preselected_ws_kernel = Some(pre);
             }
         }
@@ -659,7 +667,7 @@ fn build_with(
     let top_out = out;
     let lane_out;
     let mut save_lane_learning = false;
-    let out: &Path = if let Some(lanes) = lanes {
+    let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
