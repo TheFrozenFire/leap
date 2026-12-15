@@ -1732,13 +1732,13 @@ theorem check_block_literals_loop0_spk :
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact SPKept.refl _
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_spk hcs
     cases r with
     | Ok _ => exact hf.trans (ih iter1 input1 s h2)
@@ -3431,16 +3431,15 @@ private theorem checkCtorTailChecker (inds : Slice inductive.Ind) :
   | inl result =>
     cases Result.ok_injective call
     unwind branchCall
-    all_goals
-      cases Result.ok_injective branchCall
-      try exact ⟨rfl, _, rfl⟩
+    all_goals cases Result.ok_injective branchCall
+    all_goals exact ⟨rfl, _, rfl⟩
   | inr sum =>
     cases sum with
     | inl args =>
       have same : args.1 = ck := by
         unwind branchCall
         all_goals cases Result.ok_injective branchCall
-        all_goals rfl
+        rfl
       obtain ⟨nextCk, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := args
       dsimp only at same
       subst nextCk
@@ -3449,7 +3448,7 @@ private theorem checkCtorTailChecker (inds : Slice inductive.Ind) :
       cases Result.ok_injective call
       unwind branchCall
       all_goals cases Result.ok_injective branchCall
-      all_goals rfl
+      rfl
 
 
 /-- S4.4a `check_ctor`: validates a single constructor (universe sort, parameter domains,
@@ -4799,7 +4798,7 @@ private theorem rule_loop_frame {rows : U32 → Option env.Decl} (self : inducti
   split at hnext
   · rename_i hi
     cases Result.ok_injective hnext
-    try dsimp only at h
+    dsimp only at h
     have hlt : iter.i < iter.slice.val.length := by simpa using hi
     have hdrop := List.drop_eq_getElem_cons hlt
     have hmem : iter.slice[iter.i] ∈ iter.slice.val.drop iter.i := by
@@ -4859,7 +4858,7 @@ private theorem rule_loop_frame {rows : U32 → Option env.Decl} (self : inducti
         · exact hi1)
     exact ⟨hpo, hpre01.trans hpreo, henvo.trans henv1, hxo⟩
   · cases Result.ok_injective hnext
-    try dsimp only at h
+    dsimp only at h
     cases Result.ok_injective h
     exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, hihs⟩
 
@@ -4950,7 +4949,7 @@ private theorem rules_loop_frame {rows : U32 → Option env.Decl} (self : induct
   partial_induct inductive.Recursors.rules_loop
   intro loop ih iter ck rules out h hp hrecs hcs hcas hrules
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try dsimp only at h
+  dsimp only at h
   rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨c, ca, rfl, hfst, hsnd⟩
   · cases Result.ok_injective h
     exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, hrules⟩
@@ -6373,7 +6372,9 @@ private theorem nested_replace_mapping : ReplacePreservesMapping inductive.Neste
     all_goals first
       | exact False.elim (vis_not_ok run)
       | exact replace_uncached_mapping run (by exact previous)
-      | (cases Result.ok_injective run; all_goals first | exact previous | solve_by_elim (intro := false) (maxDepth := 14))
+      | (cases Result.ok_injective run; done)
+      | (cases Result.ok_injective run; exact previous)
+      | (cases Result.ok_injective run; solve_by_elim (intro := false) (maxDepth := 14))
 
 private theorem nested_replace_ctors_loop_mapping :
     ∀ (self : inductive.Nested) (input : parse.Input) (idx : Usize)
@@ -6989,16 +6990,15 @@ private theorem nested_replace_noncontainer_neutral
             terms_node_store_core (node := .Let av bv cv) phys'' trivial build
           exact ⟨extend'.trans added, post, keep'.trans finalFrame, wf''.of_core_growth phys'' post added, fun _ equal => by cases equal; exact valueBound⟩
   | _ =>
-    all_goals
-      obtain ⟨scope, deref, run⟩ := bind_eq_ok run
-      have scopeEq : scope = input.t.scope := (Result.ok_injective deref).symm
-      subst scope
-      obtain ⟨node, rest, run⟩ := bind_eq_ok run
-      obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
-      cases Result.ok_injective run
-      have namesIn := core.termNames.nodes _ _ (termCell_of_unpack_ok core.terms.store.terms rest)
-      obtain ⟨added, post, frame, valueBound⟩ := terms_node_store_core core namesIn build
-      exact ⟨added, post, frame, nested.of_core_growth core post added, fun _ equal => by cases equal; exact valueBound⟩
+    obtain ⟨scope, deref, run⟩ := bind_eq_ok run
+    have scopeEq : scope = input.t.scope := (Result.ok_injective deref).symm
+    subst scope
+    obtain ⟨node, rest, run⟩ := bind_eq_ok run
+    obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    have namesIn := core.termNames.nodes _ _ (termCell_of_unpack_ok core.terms.store.terms rest)
+    obtain ⟨added, post, frame, valueBound⟩ := terms_node_store_core core namesIn build
+    exact ⟨added, post, frame, nested.of_core_growth core post added, fun _ equal => by cases equal; exact valueBound⟩
 
 private abbrev ReplacePost (s : parse.Input) (rows : U32 → Option env.Decl) (out : ReplaceResult) : Prop :=
   ArenasExtend s out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame s out.2.2 ∧
@@ -7841,7 +7841,7 @@ private theorem checkContainerLevelsBacking (indexLevels : Slice U32) (nst : ind
           split at call
           · obtain ⟨itInds, _, call⟩ := bind_eq_ok call
             obtain ⟨⟨pos, rest⟩, _, call⟩ := bind_eq_ok call
-            try simp only [Aeneas.Std.uncurry_apply_pair] at call
+            simp only [Aeneas.Std.uncurry_apply_pair] at call
             obtain ⟨lookup, _, call⟩ := bind_eq_ok call
             cases lookup with
             | Err _ =>
@@ -7866,10 +7866,9 @@ private theorem checkContainerLevelsBacking (indexLevels : Slice U32) (nst : ind
           cases Result.ok_injective call
           exact ContainerLevelBacking.refl phys bounded
     | _ =>
-      all_goals
-        obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-        exact ContainerLevelBacking.refl phys bounded
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact ContainerLevelBacking.refl phys bounded
 
 /-- N3.1: comparing container levels preserves the during-save core and exact packed backing. -/
 theorem nested_check_container_levels_sim {entry s s' : parse.Input} {saved : env.SavedDecls}
@@ -8274,7 +8273,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
                     obtain ⟨post, resultIn⟩ := RestoreStorage.apps step.core bounded apps
                     cases Result.ok_injective findCtor
                     exact .inl ⟨out, aux, applied, rfl, step.trans post, resultIn⟩
-                  | _ => all_goals simp at findCtor
+                  | _ => simp at findCtor
           rcases ctorSelected with ⟨t, aux, nf, rfl, step, nfIn⟩ | ⟨error, rfl⟩
           · simp only [Aeneas.Std.uncurry_apply_pair] at choose
             split at choose
@@ -8313,7 +8312,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
           · cases Result.ok_injective choose
             exact .inr ⟨_, _, rfl, .refl phys, fun _ impossible => by cases impossible⟩
       | _ =>
-        all_goals exact .inl ⟨s.t, (Result.ok_injective choose).symm, .refl phys⟩
+        exact .inl ⟨s.t, (Result.ok_injective choose).symm, .refl phys⟩
     rcases selected with ⟨t, rfl, step⟩ | ⟨ans, mid, rfl, step, bounded⟩
     · dsimp only at call
       obtain ⟨sc, deref, call⟩ := bind_eq_ok call
@@ -8385,7 +8384,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
           cases Result.ok_injective call
           exact ⟨(step.trans post).trans built, fun _ accepted => by cases accepted; exact bounded⟩
       | _ =>
-        all_goals exact nestedRestoreLeafStorage step call
+        exact nestedRestoreLeafStorage step call
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
       exact ⟨step, bounded⟩
   · intro restoreLoop hal nst s es r s' call phys nested map bounds
@@ -8643,12 +8642,11 @@ private theorem nestedRestoreBindersLoop {entry : parse.Input} {saved : env.Save
       exact descend body (Result.ok_injective peeled).symm
         (children_lt_of_storeOK phys.terms.store (view_node_spec read)).2
     | _ =>
-      all_goals
-        obtain ⟨_, _, peeled⟩ := bind_eq_ok peeled
-        cases Result.ok_injective peeled
-        cases Result.ok_injective call
-        exact ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _,
-          fun _ impossible => by cases impossible⟩
+      obtain ⟨_, _, peeled⟩ := bind_eq_ok peeled
+      cases Result.ok_injective peeled
+      cases Result.ok_injective call
+      exact ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _,
+        fun _ impossible => by cases impossible⟩
 
 /-- N3.3 `Nested.restore_binders`: opens parameter binders, restores the body and binds the parameters back,
 preserving the during-save core and packed backing. -/
@@ -8683,9 +8681,8 @@ private theorem restoredHeadInRange {t : term.Terms} (phys : TermsPhysOK t) :
     obtain ⟨count', _, call⟩ := bind_eq_ok call
     exact ih _ _ _ call (children_lt_of_storeOK phys.store (view_node_spec read)).1
   | _ =>
-    all_goals
-      cases Result.ok_injective call
-      exact bound
+    cases Result.ok_injective call
+    exact bound
 
 private theorem restoredParentIn {t : term.Terms} {names : verified_arena.Arena (alloc.sync.Arc Str)}
     {p : U32 × U32} {n : U32} (phys : TermsPhysOK t) (termNames : TermNamesIn t names)
@@ -8709,7 +8706,7 @@ private theorem restoredParentIn {t : term.Terms} {names : verified_arena.Arena 
     have inRange := termNames.nodes head.val raw cell
     rw [rawEq] at inRange
     exact inRange
-  | _ => all_goals exact (fail_not_ok call).elim
+  | _ => exact (fail_not_ok call).elim
 
 private theorem nestedRestoreRecursorLoop {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} (recmap : Slice (U32 × U32)) (nst : inductive.Nested) :
@@ -8863,7 +8860,7 @@ theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse
         exact ⟨shapeFinal,
           grow.trans grow', final, frame.trans packed, fun d' accepted => (refused d' accepted).elim⟩
     | _ =>
-      all_goals rw [kind] at hcall; simp at hcall
+      rw [kind] at hcall; simp at hcall
 
 private theorem nestedRestoreRecursorsLoop {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} (recmap : Slice (U32 × U32)) (nst : inductive.Nested) :
@@ -9318,7 +9315,7 @@ private theorem store_names_grow_bound {st : nbe.Store} {a b : verified_arena.Ar
     cases value : slot.val with
     | Neutral head args =>
       cases head <;> simp only [value] at old ⊢ <;> exact old.trans_le len
-    | _ => all_goals simp only
+    | _ => simp only
 
 /-- A discovery step grows terms and names while preserving the original row map. -/
 private theorem BlockStagePhys.of_input_names {s₀ s s' : parse.Input}
@@ -10112,7 +10109,7 @@ private theorem declareInductivesLoopCore {s₀ : parse.Input} {k : Model.K} {g 
   partial_induct inductive.declare_inductives_loop
   intro loop ih it s out call core formers allNames resBound indices
   obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   rcases zip_slice_next step with ⟨rfl, _⟩ | ⟨ind, idx, rfl, fstRest, sndRest⟩
   · cases Result.ok_injective call
     exact ⟨ArenasExtend.refl _, rfl, core⟩
@@ -10123,7 +10120,7 @@ private theorem declareInductivesLoopCore {s₀ : parse.Input} {k : Model.K} {g 
     obtain ⟨rowCtors, cloneCtors, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨rowNames, copyNames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨⟨r, s₁⟩, insert, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    try simp only [Aeneas.Std.uncurry_apply_pair] at call
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
     cases decl_clone_eq cloneDecl
     rw [vec_clone_ok (fun _ => rfl)] at cloneCtors copyNames
     cases Result.ok_injective cloneCtors
@@ -10205,7 +10202,7 @@ private theorem declareConstructorsLoopCore {s₀ : parse.Input} {k : Model.K} {
   partial_induct inductive.declare_constructors_loop
   intro loop ih it s out call core ctorsIn
   obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨head, tail⟩ := slice_next_rest step
   cases next with
   | none =>
@@ -10215,7 +10212,7 @@ private theorem declareConstructorsLoopCore {s₀ : parse.Input} {k : Model.K} {
     have mem : c ∈ sliceRest it := List.mem_of_mem_head? head.symm
     obtain ⟨d, cloneDecl, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨⟨r, s₁⟩, insert, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    try simp only [Aeneas.Std.uncurry_apply_pair] at call
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
     cases decl_clone_eq cloneDecl
     obtain ⟨handles, goodNames⟩ := ctorsIn c mem
     let row : env.Decl := { c.d with kind := .Constructor c.induct np c.fields }
@@ -11432,7 +11429,7 @@ private theorem restore_recursor_name {s s' : parse.Input} {nst : inductive.Nest
         iterate 3 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
         cases Result.ok_injective hcall
         exact ⟨outName, fun _ impossible => by cases impossible⟩
-    | _ => all_goals rw [hk] at hcall; simp at hcall
+    | _ => rw [hk] at hcall; simp at hcall
 
 private theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Nested}
     {raw rest : alloc.vec.Vec env.Decl} {mapping : Slice (U32 × U32)} {recnames : List U32}
@@ -16032,10 +16029,9 @@ private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
   | app hc _ _ ihf iha | pi hc _ _ ihf iha | lam hc _ _ ihf iha =>
     obtain ⟨raw, hraw, hzero⟩ := hclosed
     cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
-    all_goals
-      obtain ⟨d, hd⟩ := ihf ⟨_, by assumption, hzero.1⟩
-      obtain ⟨b, hb⟩ := iha ⟨_, by assumption, hzero.2⟩
-      simp_all
+    obtain ⟨d, hd⟩ := ihf ⟨_, by assumption, hzero.1⟩
+    obtain ⟨b, hb⟩ := iha ⟨_, by assumption, hzero.2⟩
+    simp_all
   | letE hc _ _ _ ihA ihv ihb =>
     obtain ⟨raw, hraw, hzero⟩ := hclosed
     cases hraw with
@@ -16052,9 +16048,8 @@ private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
   | proj hc _ _ ih =>
     obtain ⟨raw, hraw, hzero⟩ := hclosed
     cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
-    all_goals
-      obtain ⟨d, hd⟩ := ih ⟨_, by assumption, hzero⟩
-      simp_all
+    obtain ⟨d, hd⟩ := ih ⟨_, by assumption, hzero⟩
+    simp_all
 
 private theorem flat_seed_of_peels {s : parse.Input} {np : Nat} {e body : U32} {t : Model.Term}
     (hpeel : PeelsPis s.t.scope np e body) (h : DenotesTerm s e t)
@@ -16067,7 +16062,7 @@ private theorem flat_seed_of_peels {s : parse.Input} {np : Nat} {e body : U32} {
   | succ hc _ ih =>
     cases h <;> simp_all [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind,
       Option.bind_eq_some_iff, pure]
-    all_goals grind [DExpr.peelPis]
+    grind [DExpr.peelPis]
 
 private theorem flat_forall₂_choose {α β γ : Type} {xs : List α} {ys : List β}
     {R : α → β → Prop} {S : β → γ → Prop} (rel : List.Forall₂ R xs ys)
@@ -21022,7 +21017,9 @@ private theorem declare_and_then_tuple_eq_deviceReply
 theorem declare_eq_deviceReply (s : parse.Input) (d : declaration.Declaration) :
     declareReply deviceReply s d = declaration.Input.declare s d := by
   unfold declareReply declaration.Input.declare
-  simp only [declare_and_then_tuple_eq_deviceReply]
+  simp only [declare_and_then_tuple_eq_deviceReply,
+    show ∀ b : Bool, (¬b = true) ↔ ((!b) = true) from by decide,
+    Bool.decide_eq_true]
   rfl
 
 /-! ### `declare` entry, top down (`stateful-layer-m3-inductive.md` §1.1–1.2, paper-repin `d201d182c2`) -/
