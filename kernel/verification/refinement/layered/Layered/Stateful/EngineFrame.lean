@@ -178,18 +178,18 @@ of a second induction over the evaluator's mutual fixpoint, alongside the term-h
 `Layered.Stateful.EnginePhysInduction`; the term half of each run is the matching `phys_kept`, and
 the fixed parts of `EngineNamesCore` are the matching `*_keeps_key`. -/
 
-/-- `EngineNamesOK` is the key's bound on its sources together with the engine's name half. Route:
-unfold both structures and `NamesKey.of`; the fields match one for one (`tNames` is `terms`,
-`storeNames` and `failureNames` are `EngineNamesCore`'s last two conjuncts, the rest are
-`NamesKeyOK`'s). -/
+/-- The full engine frame requires the environment's name tables in addition to the name
+bounds shared with checking snapshots. `NamesKeyOK` bounds the fixed sources of names,
+and `EngineNamesCore` bounds the store and pending failure at that key. -/
 theorem engineNamesOK_iff {rows : U32 → Option env.Decl} {en : nbe.Engine} :
-    EngineNamesOK rows en ↔ NamesKeyOK rows en.t (NamesKey.of en) ∧ EngineNamesCore (NamesKey.of en) en := by
+    EngineNamesOK rows en ↔ NameKeysOK en.env ∧ NamesKeyOK rows en.t (NamesKey.of en) ∧
+      EngineNamesCore (NamesKey.of en) en := by
   constructor
   · intro hn
-    exact ⟨⟨hn.tNames, hn.envRows, hn.envNames, hn.keys, hn.known, hn.ctxNames, hn.params⟩,
+    exact ⟨hn.keys, ⟨hn.tNames, hn.envRows, hn.envNames, hn.known, hn.ctxNames, hn.params⟩,
       rfl, rfl, rfl, rfl, hn.storeNames, hn.failureNames⟩
-  · rintro ⟨hk, _, _, _, _, hs, hf⟩
-    exact ⟨hk.terms, hs, hk.envRows, hk.envNames, hk.keys, hk.known, hk.context, hk.params, hf⟩
+  · rintro ⟨keys, hk, _, _, _, _, hs, hf⟩
+    exact ⟨hk.terms, hs, hk.envRows, hk.envNames, keys, hk.known, hk.context, hk.params, hf⟩
 
 /-! ### The fixed parts across a run
 
@@ -965,7 +965,7 @@ private theorem EnginePhysOK.ofFixedTerms {rows : U32 → Option env.Decl} {en e
     (hp : EnginePhysOK rows en) (ht : EngineTermsPhysOK en' ∧ en'.t = en.t)
     (keep : NamesKeyOK rows en.t (NamesKey.of en) → EngineNamesCore (NamesKey.of en) en →
       EngineNamesCore (NamesKey.of en) en') : EnginePhysOK rows en' ∧ en'.t = en.t := by
-  obtain ⟨hKey, hNames⟩ := engineNamesOK_iff.mp hp.names
+  obtain ⟨keys, hKey, hNames⟩ := engineNamesOK_iff.mp hp.names
   have kept := keep hKey hNames
   have keyEq : NamesKey.of en' = NamesKey.of en := by
     obtain ⟨env, known, ctx, params, _, _⟩ := kept
@@ -974,7 +974,7 @@ private theorem EnginePhysOK.ofFixedTerms {rows : U32 → Option env.Decl} {en e
     change en'.context = en.context at ctx
     change en'.params = en.params at params
     simp only [NamesKey.of, env, known, ctx, params]
-  exact ⟨⟨ht.1, engineNamesOK_iff.mpr ⟨by rw [ht.2, keyEq]; exact hKey,
+  exact ⟨⟨ht.1, engineNamesOK_iff.mpr ⟨kept.1.symm ▸ keys, by rw [ht.2, keyEq]; exact hKey,
     by rw [keyEq]; exact kept⟩⟩, ht.2⟩
 
 private theorem StoreNamesOK.pushVal {s : nbe.Store}

@@ -282,6 +282,37 @@ theorem storage.Map.Insts.CoreOpsIndexIndexShared0QV.index_src (k : MapIndexKind
     rw [Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hget, bind_ok]
     exact (body_lift_ok h).1
 
+/-- `Map::insert` never writes `.flat`: every return is a record update of `local`, `removed`, `len` or `undo`. -/
+theorem storage.Map.insert_flat {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {k : K} {v : V}
+    (h : storage.Map.insert hash eq sh cl rec m k v = ok m') : m'.flat = m.flat := by
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr mm =>
+    cases Result.ok_injective h
+    split at hs
+    · dsimp only at hs
+      split at hs
+      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs; rfl
+      · simp at hs
+    · simp at hs
+  | inl u =>
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨o, -, h⟩ := bind_eq_ok h
+    obtain ⟨uk, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨removed, hs'⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨old, hm⟩, -, h⟩ := bind_eq_ok h
+    cases uk with
+    | none => cases Result.ok_injective h; rfl
+    | some key1 =>
+      obtain ⟨⟨o1, amb⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨mu, ub⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨w, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+
 /-- `storage.Map.remove` never alters the flat backing map, whether the key is present or absent and whether an
 undo log is active or not. -/
 theorem storage.Map.remove_flat {K V : Type}
