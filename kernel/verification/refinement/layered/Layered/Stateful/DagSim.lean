@@ -14893,11 +14893,7 @@ private theorem coneStep_unpack_safe_m6 {es esSafe : List Model.Entry} {ds' : Li
       x ∈ (es[(idx R₀).val]).rows ∧
       (es[(idx R₀).val]).decl ∈ ds' ∧
       Decl.safe (es[(idx R₀).val]).decl = true := by
-  obtain ⟨hxa, _⟩ := List.mem_filter.mp hxS
-  obtain ⟨E₀, hE₀, hxE₀⟩ := List.mem_flatMap.mp hxa
-  obtain ⟨r₀, hr₀, rfl⟩ := List.getElem_of_mem hE₀
-  have hr₀' : r₀ < r.val ∧ r₀ < esSafe.length := by simp only [List.length_take] at hr₀; omega
-  rw [List.getElem_take] at hxE₀
+  obtain ⟨r₀, hr₀', hxE₀, -, -⟩ := coneStep_unpack_row_m6 hxS
   let R₀ : Fin esSafe.length := ⟨r₀, hr₀'.2⟩
   have he₀ : esSafe[r₀] = es[(idx R₀).val] := heq R₀
   have hxE : x ∈ (es[(idx R₀).val]).rows := he₀ ▸ hxE₀
@@ -15069,13 +15065,7 @@ private theorem depClosedSublist_of_depClosed_m6 {es : List Model.Entry}
           (∀ k (hk : k < es.length), row ∈ (es[k]).rows → k < (f r).val → (es[k]).decl ∈ es'.map (·.decl)) →
           row ∈ Model.logical (esSafe.take n) := by
         intro row hrow hown
-        obtain ⟨hra, hrs⟩ := List.mem_filter.mp hrow
-        obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
-        obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
-        have hk' : k < (f r).val ∧ k < es.length := by simp only [before, List.length_take] at hk; omega
-        rw [List.getElem_take] at hrowE
-        have hrsafe : row.unsafeFlag = false ∧ row.partialFlag = false := by
-          revert hrs; cases row.unsafeFlag <;> cases row.partialFlag <;> simp
+        obtain ⟨k, hk', hrowE, hrsafe, -⟩ := coneStep_unpack_row_m6 hrow
         exact Leap.Statement.mem_logical_safe_of_owner h f hmono heq hmap hk'.2 hk'.1 hrowE hrsafe
           (hown k hk'.2 hrowE hk'.1)
       have seed0 : ∀ row ∈ Model.logical before, row.name ∈ e.decl.mentions ++ e.spelled →

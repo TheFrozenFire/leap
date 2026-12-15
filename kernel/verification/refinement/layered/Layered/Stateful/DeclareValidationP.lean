@@ -84,43 +84,6 @@ theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Terms} {ctx
         unwind impossible
         cases Result.ok_injective impossible
 
-private theorem bind5_err_terms {α β γ δ : Type} {t : term.Terms} {out : ValidationResult}
-    {x1 : Result α} {f2 : α → Result β} {f3 : β → Result γ} {f4 : γ → Result δ}
-    {f5 : δ → Result (error_ast.Error error.Diagnostic)}
-    (h : (do
-      let a ← x1
-      let b ← f2 a
-      let c ← f3 b
-      let d ← f4 c
-      let e ← f5 d
-      Result.ok (core.result.Result.Err e, t)) = Result.ok out) : out.2 = t := by
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-private theorem bind5_err_inr {α β γ δ : Type} {t : term.Terms} {s1 : Unit ⊕ ValidationResult}
-    {x1 : Result α} {f2 : α → Result β} {f3 : β → Result γ} {f4 : γ → Result δ}
-    {f5 : δ → Result (error_ast.Error error.Diagnostic)}
-    (h : (do
-      let a ← x1
-      let b ← f2 a
-      let c ← f3 b
-      let d ← f4 c
-      let e ← f5 d
-      Result.ok (Sum.inr (core.result.Result.Err e, t))) = Result.ok s1) :
-    ∃ x : ValidationResult, s1 = Sum.inr x ∧ x.2 = t := by
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨_, rfl, rfl⟩
-
 /-- Non-computing validation preserves the terms on every returned verdict. -/
 theorem builtins.validate_plain_terms {ev : env.Environment}
     {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl} {out : ValidationResult}
