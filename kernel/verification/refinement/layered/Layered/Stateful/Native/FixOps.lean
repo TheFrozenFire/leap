@@ -265,10 +265,6 @@ private theorem expr_wk_eq_subst {ζ : Sigs} {n : Nat} (e : Expr ζ 0 n) :
   rw [Expr.wk, Expr.wkFrom, ← Expr.subst_vars]
   congr 1; funext i; simp [Ren.wkFrom]
 
-private theorem expr_wk_var {ζ : Sigs} {n : Nat} (i : Fin n) :
-    (Expr.var i : Expr ζ 0 n).wk = Expr.var i.castSucc := by
-  simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
-
 private abbrev ctxSnoc {ζ : Sigs} {ps : List U32} (Γ : Metalean.Ctx ζ 0 0 ps.length)
     (p : U32) (D : Expr ζ 0 ps.length) : Metalean.Ctx ζ 0 0 (ps ++ [p]).length :=
   by simpa [List.length_append] using Γ.snoc D
@@ -965,7 +961,7 @@ finish_proof v_recursionP_parts := by
       obtain rfl := eq_of_heq h3; obtain rfl := eq_of_heq h4; obtain rfl := eq_of_heq h5; obtain rfl := eq_of_heq h6; rfl
     have hcastVar : HEq (exprSnoc py (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk
         (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := py) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := py) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
     have hlastVar : HEq (Expr.var (Fin.last (ps ++ [py]).length) : Expr L.ζ 0 ((ps ++ [py]).length + 1))
         (Expr.var (Fin.last (ps.length + 1)) : Expr L.ζ 0 (ps.length + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : ps.length + 1 = a),
@@ -1276,7 +1272,7 @@ resume_proof v_step_lamP_parts := by
       obtain rfl := eq_of_heq h0; obtain rfl := eq_of_heq h1; obtain rfl := eq_of_heq h2; obtain rfl := eq_of_heq h3; rfl
     have hcast2 : HEq (exprSnoc pn (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1))).wk
         (Expr.var (Fin.last (ps ++ [pm]).length).castSucc : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := pn) (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := pn) (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1)))
     have hlast2 : HEq (Expr.var (Fin.last ((ps ++ [pm]) ++ [pn]).length) : Expr L.ζ 0 (((ps ++ [pm]) ++ [pn]).length + 1))
         (Expr.var (Fin.last ((ps ++ [pm]).length + 1)) : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : (ps ++ [pm]).length + 1 = a),
@@ -1314,7 +1310,7 @@ finish_proof v_step_lamP_parts := by
       obtain rfl := eq_of_heq h0; obtain rfl := eq_of_heq h1; obtain rfl := eq_of_heq h2; obtain rfl := eq_of_heq h3; rfl
     have hd1 : HEq (exprSnoc pm (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk
         (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
     have hd2 : HEq (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1))
         (Expr.var (Fin.last (ps.length + 1)) : Expr L.ζ 0 (ps.length + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : ps.length + 1 = a),
@@ -1323,7 +1319,7 @@ finish_proof v_step_lamP_parts := by
       exact hlast (by simp)
     have he1 : HEq (exprSnoc pm (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk.wk
         (Expr.var (Fin.last ps.length).castSucc.castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))))
+      simpa using expr_wk_heq (by simp) (expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))))
     have he2 : HEq (Expr.var (Fin.last (ps ++ [pm]).length).castSucc : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1))
         (Expr.var (Fin.last (ps.length + 1)).castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : ps.length + 1 = a),
@@ -1478,7 +1474,7 @@ resume_proof v_go_lamP_parts := by
       obtain rfl := eq_of_heq h0; obtain rfl := eq_of_heq h1; obtain rfl := eq_of_heq h2; obtain rfl := eq_of_heq h3; rfl
     have hcast2 : HEq (exprSnoc pn (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1))).wk
         (Expr.var (Fin.last (ps ++ [pm]).length).castSucc : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := pn) (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := pn) (Expr.var (Fin.last (ps ++ [pm]).length) : Expr L.ζ 0 ((ps ++ [pm]).length + 1)))
     have hlast2 : HEq (Expr.var (Fin.last ((ps ++ [pm]) ++ [pn]).length) : Expr L.ζ 0 (((ps ++ [pm]) ++ [pn]).length + 1))
         (Expr.var (Fin.last ((ps ++ [pm]).length + 1)) : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : (ps ++ [pm]).length + 1 = a),
@@ -1516,10 +1512,10 @@ finish_proof v_go_lamP_parts := by
       obtain rfl := eq_of_heq h0; obtain rfl := eq_of_heq h1; obtain rfl := eq_of_heq h2; obtain rfl := eq_of_heq h3; rfl
     have hd1 : HEq (exprSnoc pm (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk
         (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
     have he1 : HEq (exprSnoc pm (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk.wk
         (Expr.var (Fin.last ps.length).castSucc.castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))))
+      simpa using expr_wk_heq (by simp) (expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))))
     have he2 : HEq (Expr.var (Fin.last (ps ++ [pm]).length).castSucc : Expr L.ζ 0 ((ps ++ [pm]).length + 1 + 1))
         (Expr.var (Fin.last (ps.length + 1)).castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
       have hlast : ∀ {a : Nat} (_ : ps.length + 1 = a),
@@ -2747,7 +2743,7 @@ resume_proof v_bits_lamP_parts := by
     refine vread_wk_cast (D := P.N) (hrM.mono (hxc.trans hxd)) hf2 hl2_d ?_
     have hwk : HEq (exprSnoc pm (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1))).wk
         (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
+      simpa using expr_wk_heq (by simp) (exprSnoc_heq (p := pm) (Expr.var (Fin.last ps.length) : Expr L.ζ 0 (ps.length + 1)))
     exact hwk.trans (by simp [eq_mpr_eq_cast] : HEq _ (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1))).symm
   have hrN2_d : VRead L vd S_drop g K₀ ((ps ++ [pm]) ++ [pn]) Γ2 n
       (by simpa [List.length_append] using Expr.var (Fin.last (ps.length + 1))) := by
@@ -2781,14 +2777,14 @@ resume_proof v_bits_lamP_parts := by
     refine vread_wk_cast (D := D2) (hrM2_d.mono hxdf) hf3 hl3_f ?_
     have hwk : HEq (by simpa [List.length_append] using Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 ((ps ++ [pm]) ++ [pn]).length).wk
         (Expr.var (Fin.last ps.length).castSucc.castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (by simp : HEq _ (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)))
+      simpa using expr_wk_heq (by simp) (by simp : HEq _ (Expr.var (Fin.last ps.length).castSucc : Expr L.ζ 0 (ps.length + 1 + 1)))
     exact hwk.trans (by simp [eq_mpr_eq_cast] : HEq _ (Expr.var (Fin.last ps.length).castSucc.castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1))).symm
   have hrN3 : VRead L vf S_drop g K₀ (((ps ++ [pm]) ++ [pn]) ++ [pr]) Γ3 n
       (by simpa [List.length_append] using Expr.var (Fin.last (ps.length + 1)).castSucc) := by
     refine vread_wk_cast (D := D2) (hrN2_d.mono hxdf) hf3 hl3_f ?_
     have hwk : HEq (by simpa [List.length_append] using Expr.var (Fin.last (ps.length + 1)) : Expr L.ζ 0 ((ps ++ [pm]) ++ [pn]).length).wk
         (Expr.var (Fin.last (ps.length + 1)).castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1)) := by
-      simpa [expr_wk_var] using expr_wk_heq (by simp) (by simp : HEq _ (Expr.var (Fin.last (ps.length + 1)) : Expr L.ζ 0 (ps.length + 1 + 1)))
+      simpa using expr_wk_heq (by simp) (by simp : HEq _ (Expr.var (Fin.last (ps.length + 1)) : Expr L.ζ 0 (ps.length + 1 + 1)))
     exact hwk.trans (by simp [eq_mpr_eq_cast] : HEq _ (Expr.var (Fin.last (ps.length + 1)).castSucc : Expr L.ζ 0 (ps.length + 1 + 1 + 1))).symm
   have hrR3 : VRead L vf S_drop g K₀ (((ps ++ [pm]) ++ [pn]) ++ [pr]) Γ3 r
       (by simpa [List.length_append] using Expr.var (Fin.last (ps.length + 2))) := by
@@ -10571,8 +10567,7 @@ finish_proof verifier_bits_function_schemas_soundP_parts := by
     rw [hi1, WP.spec_ok] at hrem
     exact hrem
   have hb1Eq : b1 = values.val[i0.val]'(by rw [values.property]; exact hiLt4) := by
-    rw [hvals] at hb1I
-    have hget := bits_arr_idx hb1I
+    have hget := bits_arr_idx ((congrArg (fun a => Array.index_usize a i0) hvals.symm).trans hb1I)
     rw [List.getElem?_eq_getElem (by rw [values.property]; exact hiLt4)] at hget
     exact (Option.some.inj hget).symm
   have hIh := ih () _ mid r0 rest0 hCallNext
