@@ -156,44 +156,21 @@ theorem AgreePost.mutualUnit {In Out : Type} {own : Option InputId}
 
 /-! ### Unconditional `PrefixAgreement` for panic-decoded view maps -/
 
-theorem packed_agree_of_panic (k : PageRecordKind) {own : Option InputId}
-    {base : storage.Base k.Elem} {index : Usize}
-    (hpanic : ∀ img i, k.record.decode img i = .fail .panic) :
-    PureReplyAgreement own ((Leap.Host.Accessors.twinGetPacked k base index).eval
-      (Leap.Host.Accessors.twinGetPacked k base index).entry) := by
-  intro q v rest h hq
-  cases k <;> simp only [Leap.Host.Accessors.twinGetPacked] at h <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Univ_U32_PairUnivU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_BigUint_ArcBigUint.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_Str_ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_String_ArcString.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U32_VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h) <;>
-  · obtain ⟨fo, _, h⟩ := body_bind_lift_ok h
+local macro "prove_packed_panic" idx:ident eqThm:ident : tactic =>
+  `(tactic| (
+    intro hpanic q v rest h hq
+    simp only [Leap.Host.Accessors.twinGetPacked] at h
+    rw [$eqThm:ident] at h
+    obtain ⟨fo, _, h⟩ := body_bind_lift_ok h
     cases fo with
     | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
     | some fl =>
       dsimp only at h
-      by_cases hs : index ≥ fl.sealed_len
+      by_cases hs : $idx:ident ≥ fl.sealed_len
       · replace h := (body_dite_pos hs).symm.trans h
         exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
       · replace h := (body_dite_neg hs).symm.trans h
-        by_cases hp : index < fl.prefix_len
+        by_cases hp : $idx:ident < fl.prefix_len
         · replace h := (body_dite_pos hp).symm.trans h
           obtain ⟨po, _, h⟩ := body_bind_lift_ok h
           cases po with
@@ -206,34 +183,162 @@ theorem packed_agree_of_panic (k : PageRecordKind) {own : Option InputId}
             rw [hpanic] at hdec
             exact absurd hdec (by simp)
         · replace h := (body_dite_neg hp).symm.trans h
-          exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+          first
+          | exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+          | (obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+             exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩)))
+
+private abbrev PackedPanicGoal (k : PageRecordKind) (own : Option InputId)
+    (base : storage.Base k.Elem) (index : Usize) : Prop :=
+  (∀ img i, k.record.decode img i = .fail .panic) →
+  PureReplyAgreement own ((Leap.Host.Accessors.twinGetPacked k base index).eval
+    (Leap.Host.Accessors.twinGetPacked k base index).entry)
+
+private theorem packed_agree_of_panic_ArrayU322 {own base index} : PackedPanicGoal .ArrayU322 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body
+private theorem packed_agree_of_panic_PairArcStrU32 {own base index} : PackedPanicGoal .PairArcStrU32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body
+private theorem packed_agree_of_panic_PairNameKeyU32 {own base index} : PackedPanicGoal .PairNameKeyU32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_NameKey_U32_PairNameKeyU32.eq_body
+private theorem packed_agree_of_panic_PairU32ArcDecl {own base index} : PackedPanicGoal .PairU32ArcDecl own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body
+private theorem packed_agree_of_panic_PairU32ArcInstalled {own base index} : PackedPanicGoal .PairU32ArcInstalled own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body
+private theorem packed_agree_of_panic_PairU32ArcStr {own base index} : PackedPanicGoal .PairU32ArcStr own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Str_PairU32ArcStr.eq_body
+private theorem packed_agree_of_panic_PairU32U32 {own base index} : PackedPanicGoal .PairU32U32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body
+private theorem packed_agree_of_panic_PairU32VecU32 {own base index} : PackedPanicGoal .PairU32VecU32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Vec_PairU32VecU32.eq_body
+private theorem packed_agree_of_panic_PairUnivU32 {own base index} : PackedPanicGoal .PairUnivU32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Univ_U32_PairUnivU32.eq_body
+private theorem packed_agree_of_panic_U32 {own base index} : PackedPanicGoal .U32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U32.eq_body
+private theorem packed_agree_of_panic_U64 {own base index} : PackedPanicGoal .U64 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U64.eq_body
+private theorem packed_agree_of_panic_ArcBigUint {own base index} : PackedPanicGoal .ArcBigUint own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_BigUint_ArcBigUint.eq_body
+private theorem packed_agree_of_panic_ArcStr {own base index} : PackedPanicGoal .ArcStr own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_Str_ArcStr.eq_body
+private theorem packed_agree_of_panic_ArcString {own base index} : PackedPanicGoal .ArcString own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_String_ArcString.eq_body
+private theorem packed_agree_of_panic_VecU32 {own base index} : PackedPanicGoal .VecU32 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U32_VecU32.eq_body
+private theorem packed_agree_of_panic_VecU64 {own base index} : PackedPanicGoal .VecU64 own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body
+private theorem packed_agree_of_panic_OptionArcStr {own base index} : PackedPanicGoal .OptionArcStr own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body
+private theorem packed_agree_of_panic_NameKey {own base index} : PackedPanicGoal .NameKey own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body
+private theorem packed_agree_of_panic_Univ {own base index} : PackedPanicGoal .Univ own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body
+private theorem packed_agree_of_panic_PackedNode {own base index} : PackedPanicGoal .PackedNode own base index := by prove_packed_panic index Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body
+
+theorem packed_agree_of_panic (k : PageRecordKind) {own : Option InputId}
+    {base : storage.Base k.Elem} {index : Usize}
+    (hpanic : ∀ img i, k.record.decode img i = .fail .panic) :
+    PureReplyAgreement own ((Leap.Host.Accessors.twinGetPacked k base index).eval
+      (Leap.Host.Accessors.twinGetPacked k base index).entry) := by
+  cases k with
+  | ArrayU322 => exact packed_agree_of_panic_ArrayU322 hpanic
+  | PairArcStrU32 => exact packed_agree_of_panic_PairArcStrU32 hpanic
+  | PairNameKeyU32 => exact packed_agree_of_panic_PairNameKeyU32 hpanic
+  | PairU32ArcDecl => exact packed_agree_of_panic_PairU32ArcDecl hpanic
+  | PairU32ArcInstalled => exact packed_agree_of_panic_PairU32ArcInstalled hpanic
+  | PairU32ArcStr => exact packed_agree_of_panic_PairU32ArcStr hpanic
+  | PairU32U32 => exact packed_agree_of_panic_PairU32U32 hpanic
+  | PairU32VecU32 => exact packed_agree_of_panic_PairU32VecU32 hpanic
+  | PairUnivU32 => exact packed_agree_of_panic_PairUnivU32 hpanic
+  | U32 => exact packed_agree_of_panic_U32 hpanic
+  | U64 => exact packed_agree_of_panic_U64 hpanic
+  | ArcBigUint => exact packed_agree_of_panic_ArcBigUint hpanic
+  | ArcStr => exact packed_agree_of_panic_ArcStr hpanic
+  | ArcString => exact packed_agree_of_panic_ArcString hpanic
+  | VecU32 => exact packed_agree_of_panic_VecU32 hpanic
+  | VecU64 => exact packed_agree_of_panic_VecU64 hpanic
+  | OptionArcStr => exact packed_agree_of_panic_OptionArcStr hpanic
+  | NameKey => exact packed_agree_of_panic_NameKey hpanic
+  | Univ => exact packed_agree_of_panic_Univ hpanic
+  | PackedNode => exact packed_agree_of_panic_PackedNode hpanic
 
 theorem baseGet_agree_of_panic (g : Leap.Host.Accessors.GetKind) {own : Option InputId}
     {b : storage.Base g.kind.Elem} {i : Usize}
     (hpanic : ∀ img j, g.kind.record.decode img j = .fail .panic) :
     PureReplyAgreement own ((Leap.Host.Accessors.twinGet g b i).eval
       (Leap.Host.Accessors.twinGet g b i).entry) := by
-  cases g <;> simp only [Leap.Host.Accessors.twinGet] <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Arc_Str_U32_PairArcStrU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_NameKey_U32_PairNameKeyU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Str_PairU32ArcStr.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Vec_PairU32VecU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Univ_U32_PairUnivU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.U32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Arc_Str_ArcStr.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U32_VecU32.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body]
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body]) <;>
-  · refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+  cases g with
+  | PairArcStrU32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Arc_Str_U32_PairArcStrU32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
     cases vo with
     | some _ => exact PrefixAgreement.lift
-    | none =>
-      refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-      exact packed_agree_of_panic _ hpanic
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairNameKeyU32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_NameKey_U32_PairNameKeyU32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairU32ArcDecl =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairU32ArcInstalled =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairU32ArcStr =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Str_PairU32ArcStr.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairU32U32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairU32VecU32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Vec_PairU32VecU32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | PairUnivU32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Univ_U32_PairUnivU32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | U32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.U32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | ArcStr =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Arc_Str_ArcStr.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | VecU32 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U32_VecU32.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | VecU64 =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
+  | OptionArcStr =>
+    simp only [Leap.Host.Accessors.twinGet]
+    rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body]
+    refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
+    cases vo with
+    | some _ => exact PrefixAgreement.lift
+    | none => exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => packed_agree_of_panic _ hpanic
 
 -- Unconditional `PureReplyAgreement` for a layer-specialized `Base.index` whose `PageRecord`
 -- `decode` always panics.
@@ -270,7 +375,10 @@ macro "prove_baseIndex_agree_panic" idx:ident packedEqFn:ident getEqFn:ident ind
               have hdec := Leap.Host.Accessors.pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self))
               exact absurd (show Result.fail .panic = Result.ok _ from hdec) (by simp)
           · replace h := (body_dite_neg hp).symm.trans h
-            exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩))
+            first
+            | exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
+            | (obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+               exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩)))
 
 macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ident baseEqFn:ident getEqFn:ident : tactic =>
   `(tactic| (

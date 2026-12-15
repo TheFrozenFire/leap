@@ -12196,7 +12196,8 @@ private theorem km_flushed_eq_of_allChecked {k : Model.KM} (hc : Model.AllChecke
       apply List.map_congr_left
       intro e he
       have hchk := hc e he
-      cases e; simp_all
+      cases e with
+      | mk te o imp => cases te; simp_all
     simpa only [List.map_id] using hmap
 
 private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W : DagWiring F}
@@ -12228,7 +12229,7 @@ private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W 
   have hcpEq : ∀ x, cpStep x ⟨.writeBootstrap j path secs tc, ret⟩ (cpStackPre x) = cpStackPre x := by
     intro x; unfold cpStep; split <;> rfl
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
-    intro x; rw [hmsPost]
+    intro x; rw [hmsPost]; dsimp only
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
@@ -12280,7 +12281,7 @@ private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W 
     · subst x
       simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases ret with
-      | Err _ => rfl
+      | Err _ => trivial
       | Ok bytes =>
         obtain ⟨hkf, hallChk, _⟩ := hok bytes rfl
         have hfl := km_flushed_eq_of_allChecked hallChk
@@ -12357,7 +12358,7 @@ private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWi
       have hallChk : Model.AllChecked (kPre j) := by
         intro e mem
         exact hrep.jobs.model.all_checked_of_empty hjobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
-      exact ⟨hkf, hallChk, fun hrel => (hnotRel hrel).elim⟩
+      exact ⟨rfl, hallChk, fun hrel => (hnotRel hrel).elim⟩
   | intro args used out staged published live run replies hpub leave =>
     rcases args with ⟨⟨s, ⟨hsecs⟩⟩⟩
     dsimp only [Layered.Host.simpleArgsAtM6] at live
