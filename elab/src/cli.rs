@@ -3515,7 +3515,16 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
-            let use_daemon = std::env::var_os("LEAP_PROFILE_BUILD").is_none()
+            // Keep a resident `build-daemon` only for workspace builds large enough to amortize
+            // its resident snapshot and prefix holder (skipping one-time dependency-set builds and
+            // small CLI workspaces that build directly without retaining ~350 MiB across builds).
+            const DAEMON_MIN_DEP_MODULES: usize = 16;
+            const DAEMON_MIN_WORKSPACE_MODULES: usize = 8;
+            let plan_dep_modules = plan.dependencies().len();
+            let plan_ws_modules = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).count();
+            let use_daemon = !is_deps
+                && (plan_dep_modules >= DAEMON_MIN_DEP_MODULES || plan_ws_modules >= DAEMON_MIN_WORKSPACE_MODULES)
+                && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
                 && std::env::var_os("LEAP_PROFILE_META").is_none()
                 && std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none();
             let targets: Vec<String> = scheduled.iter().filter(|m| !present.contains(m.as_str())).cloned().collect();
@@ -5496,6 +5505,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         .iter()
         .map(|m| (m.name.as_str(), m.module && root_pkg.is_some_and(|r| *r == m.package)))
         .collect();
+    let has_root_module = is_root_module.values().any(|&b| b);
     let mut artifact_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
     let mut public_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry)>> =
@@ -5549,7 +5559,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         crate::build::par::map(&active_cands, |cand| {
             // Only treat `cand` as an exact-manifest no-op hit if its recorded import closure matches the
             // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-            if !manifest_matches(cache.store(), &cand.artifact, &artifact_hashes) {
+            if has_root_module && !manifest_matches(cache.store(), &cand.artifact, &artifact_hashes) {
                 return None;
             }
             // Validate using borrowed references without cloning `CandidateEntry`.
@@ -5614,7 +5624,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         }
         // Only treat `entry` as an exact-manifest no-op hit if its recorded import closure matches the
         // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-        if !manifest_matches(cache.store(), &entry.artifact, &final_artifact_hashes) {
+        if has_root_module && !manifest_matches(cache.store(), &entry.artifact, &final_artifact_hashes) {
             continue;
         }
         final_artifact_hashes.insert(&m.name, entry.artifact);

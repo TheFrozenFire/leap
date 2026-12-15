@@ -975,6 +975,7 @@ fn run_prefix_holder_child(
     if !restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &init.initial_cached) {
         leap_sys::process::exit_now(1);
     }
+    release_prefix_holder_memory(&mut base.cx);
     if write_frame(&mut sock, &HolderReply::Ready).is_err() {
         leap_sys::process::exit_now(0);
     }
@@ -987,6 +988,9 @@ fn run_prefix_holder_child(
         match cmd {
             HolderCmd::Extend(delta) => {
                 let ok = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta);
+                if ok {
+                    release_prefix_holder_memory(&mut base.cx);
+                }
                 if write_frame(&mut sock, &HolderReply::Extended(ok)).is_err() || !ok {
                     leap_sys::process::exit_now(if ok { 0 } else { 1 });
                 }
@@ -1034,6 +1038,14 @@ fn run_prefix_holder_child(
             }
         }
     }
+}
+
+fn release_prefix_holder_memory(cx: &mut Cx) {
+    lean_meta::release_image_pages(&mut cx.e);
+    cx.e.m.env.release_mapped_pages();
+    cx.e.m.st.ex.release_file_pages();
+    lean_rt::obj::release_unused_small_objects();
+    crate::elab::return_freed_memory();
 }
 
 fn restore_batch(
