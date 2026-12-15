@@ -18,6 +18,19 @@ pub(super) struct Stripe {
     restores: std::cell::Cell<[u64; 4]>,
 }
 
+/// Whether to cryptographically verify an artifact on restore, and optionally with which reusable scratch buffer.
+pub(super) enum Verify<'a> {
+    Skip,
+    Alloc,
+    WithBuf(&'a mut [u8]),
+}
+
+impl Verify<'_> {
+    fn from_flag(verify: bool) -> Self {
+        if verify { Self::Alloc } else { Self::Skip }
+    }
+}
+
 impl Stripe {
     /// Where a lane's process leaves what it learned about the runtime's functions for the zygote
     /// (`lean_rt::learned`): a file per module, under the checkpoints.
@@ -121,10 +134,10 @@ impl Stripe {
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, verify_buf: Option<&mut [u8]>, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
         let store = cache_store.map(Path::to_path_buf).unwrap_or_else(|| cx.artifacts.dir.clone());
-        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, verify_buf, true, cache_store.is_some(), defer_kernel) else { return false };
+        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some(), defer_kernel) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -151,7 +164,7 @@ pub(super) fn restore_artifact_from(
     verify: bool,
     load_entries: bool,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, store, k, module, hash, verify, None, load_entries, false, false)
+    restore_artifact_with_trust(cx, store, k, module, hash, Verify::from_flag(verify), load_entries, false, false)
 }
 
 pub(super) fn restore_artifact_from_cache(
@@ -161,7 +174,7 @@ pub(super) fn restore_artifact_from_cache(
     module: &str,
     hash: &crate::artifact::Hash,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, None, true, true, false)
+    restore_artifact_with_trust(cx, cache_store, k, module, hash, Verify::Alloc, true, true, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,21 +184,29 @@ fn restore_artifact_with_trust(
     k: usize,
     module: &str,
     hash: &crate::artifact::Hash,
-    verify: bool,
-    verify_buf: Option<&mut [u8]>,
+    verify: Verify<'_>,
     load_entries: bool,
     from_user_cache: bool,
     defer_kernel: bool,
 ) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-    if verify {
-        match verify_buf {
-            Some(buf) => artifact.verify_with_buf(buf),
-            None => artifact.verify(),
-        }.unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
-            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
+    let check_manifest = match verify {
+        Verify::Skip => false,
+        Verify::Alloc => {
+            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            true
+        }
+        Verify::WithBuf(buf) => {
+            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            true
+        }
+    };
+    if check_manifest
+        && (artifact.header != cx.artifacts.header(k, artifact.header.origin)
+            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k))
+    {
+        return None;
     }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
     let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
@@ -333,16 +354,16 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
-        self.install_checked(cx, layout, k, row, held, true, None, None, false)
+        self.install_checked(cx, layout, k, row, held, Verify::Alloc, None, false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, verify_buf: Option<&mut [u8]>, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row, verify, verify_buf, cache_store, defer_kernel) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify, cache_store, defer_kernel) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
             || row["olean"] == true;
@@ -746,8 +767,12 @@ impl<'a> Zygote<'a> {
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
             let cache_store = self.cached_from_user[k].then(|| self.cache.as_ref().expect("user cache").cache.store());
             let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
-            let buf = self.needs_verify[k].then(|| verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]).as_mut_slice());
-            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], buf, cache_store, defer_kernel);
+            let verify = if self.needs_verify[k] {
+                Verify::WithBuf(verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]).as_mut_slice())
+            } else {
+                Verify::Skip
+            };
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, verify, cache_store, defer_kernel);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);

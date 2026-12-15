@@ -364,6 +364,16 @@ fn advise(map: &memmap2::Mmap) -> io::Result<()> {
 /// Reusable buffer size for streaming artifact verification (sequential kernel readahead without mmap page faults).
 pub const VERIFY_BUF: usize = 256 * 1024;
 
+fn read_at_retry(file: &std::fs::File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    loop {
+        match file.read_at(buf, offset) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
 impl Artifact {
     /// Map the artifact with hash `hash` in the store `dir`.
     pub fn open(dir: &Path, hash: &Hash) -> Result<Artifact, String> {
@@ -438,7 +448,6 @@ impl Artifact {
 
     /// Like [`Artifact::verify`], reusing caller-provided scratch storage `buf` (at least one byte).
     pub fn verify_with_buf(&self, buf: &mut [u8]) -> Result<(), String> {
-        use std::os::unix::fs::FileExt;
         assert!(!buf.is_empty(), "verify buffer must be non-empty");
         let fail = |e: String| format!("{}: {e}", self.path.display());
         let expected_end = self.directory.entries.last().map_or(self.directory.header_len, |e| e.offset + e.len);
@@ -460,7 +469,7 @@ impl Artifact {
             fn advance_to(&mut self, target: usize, mut hasher: Option<&mut blake3::Hasher>) -> Result<(), String> {
                 while self.pos() < target {
                     if self.buf_pos == self.buf_end {
-                        let n = self.file.read_at(self.buf, self.file_pos as u64)
+                        let n = read_at_retry(self.file, self.buf, self.file_pos as u64)
                             .map_err(|e| format!("{}: {e}", self.path.display()))?;
                         if n == 0 {
                             return Err(format!("{}: artifact truncated at {}", self.path.display(), self.file_pos));
@@ -499,7 +508,7 @@ impl Artifact {
             return Err(fail("trailing module artifact bytes".into()));
         }
         let mut extra = [0u8; 1];
-        if self.file.read_at(&mut extra, expected_end as u64).map_err(|e| fail(e.to_string()))? != 0 {
+        if read_at_retry(&self.file, &mut extra, expected_end as u64).map_err(|e| fail(e.to_string()))? != 0 {
             return Err(fail("trailing module artifact bytes".into()));
         }
         Ok(())
@@ -840,13 +849,26 @@ mod tests {
             }
         }
 
-        // 4. Truncation after open (between prefetch/open and verify) fails cleanly without SIGBUS.
+        // 4. Truncation after open fails cleanly without SIGBUS.
         std::fs::write(&art_path, &orig).unwrap();
         let opened = Artifact::open(&dir, &hash).unwrap();
         std::fs::OpenOptions::new().write(true).open(&art_path).unwrap().set_len((orig.len() - 17) as u64).unwrap();
-        assert!(opened.verify_with_buf(&mut buf).is_err());
+        let err = opened.verify_with_buf(&mut buf).unwrap_err();
+        assert!(err.contains("artifact truncated"), "unexpected truncation err: {err}");
 
-        // 5. Replacement with trailing bytes fails cleanly.
+        // 5. Appending trailing bytes after open is caught by verify_with_buf's EOF probe (both with large buffer
+        //    reading past expected_end into buf and with an exact-sized buffer hitting the final read_at probe).
+        std::fs::write(&art_path, &orig).unwrap();
+        let opened_buf = Artifact::open(&dir, &hash).unwrap();
+        let opened_probe = Artifact::open(&dir, &hash).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&art_path).unwrap().write_all(&[0xEE]).unwrap();
+        let err = opened_buf.verify_with_buf(&mut buf).unwrap_err();
+        assert!(err.contains("trailing module artifact bytes"), "unexpected trailing buf err: {err}");
+        let mut exact_buf = vec![0u8; orig.len()];
+        let err = opened_probe.verify_with_buf(&mut exact_buf).unwrap_err();
+        assert!(err.contains("trailing module artifact bytes"), "unexpected trailing probe err: {err}");
+
+        // 6. Replacement with trailing bytes before open is rejected by Artifact::open.
         let mut trailing = orig.clone();
         trailing.push(0);
         std::fs::write(&art_path, &trailing).unwrap();
