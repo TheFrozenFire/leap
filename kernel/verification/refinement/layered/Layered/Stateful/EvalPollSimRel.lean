@@ -163,6 +163,16 @@ theorem BodySim.dite {β β' : Type} {p : Prop} [Decidable p] {t : p → Body pu
   · rw [dite_eq_left hp]; exact ht hp
   · rw [dite_eq_right hp]; exact he hp
 
+/-- A conditional body is simulated by the source conditional on the same proposition when each branch is simulated
+by the matching source branch. -/
+theorem BodySim.ite {β β' : Type} {p : Prop} [Decidable p] {t : p → Body pureSignature β}
+    {e : ¬p → Body pureSignature β} {a b : Result β'} {R : β → β' → Prop}
+    (ht : ∀ hp, BodySim own (t hp) a R) (he : ∀ hp, BodySim own (e hp) b R) :
+    BodySim own (_root_.dite p t e) (if p then a else b) R := by
+  by_cases hp : p
+  · rw [dite_eq_left hp, ite_eq_left hp]; exact ht hp
+  · rw [dite_eq_right hp, ite_eq_right hp]; exact he hp
+
 end BodyCombinators
 
 /-! ### Success: the polls an accepted run consumed answered `false` -/
@@ -336,13 +346,6 @@ theorem BodyRefuses.lift_bind {α β : Type} {v : Result α} {g : α → Body pu
   intro q y rest run
   obtain ⟨a, hv, back⟩ := body_bind_lift_ok run
   exact h a hv q y rest back
-
-/-- A sequence of bodies rejects when its continuation rejects at every value. -/
-theorem BodyRefuses.bind {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β} {accept : β → Prop}
-    (h : ∀ a, BodyRefuses (g a) accept) : BodyRefuses (b.bind g) accept := by
-  intro q y rest run
-  obtain ⟨a, mid, _, back⟩ := body_bind_ok run
-  exact h a mid y rest back
 
 end BodySuccess
 

@@ -1844,4 +1844,139 @@ theorem inductive_check_ctors_success {own : Option InputId} {ck : check.Checker
   refine BodySuccess.lift_bind fun it _ => ?_
   exact fun q w rest run => inductive_check_ctors_loop_success ready run
 
+/-! ### Third section: `eliminates_only_into_prop` -/
+
+theorem inductive_ctor_fields_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {ck : check.Checker} {c : inductive.Ctor} {params : Slice U32} (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.ctor_fields ck c params)
+      (inductive.ctor_fields (withTokenChecker tok₀ ck) c params) (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.ctor_fields.eq_body]
+  unfold inductive.ctor_fields
+  refine BodySim.bind (R := TokRel tok₀ ck Prod.snd) (BodySim.checker (fun q r rest telRun legal hfalse =>
+    checker_telescope_ctor_fields_params_false_poll_sim_gen tok₀ hwf legal hfalse telRun) fun _ => rfl)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post⟩ := hr
+  rcases r with ⟨⟨ps, ty⟩ | e, c1⟩
+  · refine BodySim.ite (fun hlt => ?_) (fun hlt => ?_)
+    · refine BodySim.lift fun x hx => ?_
+      obtain ⟨e, he, hx⟩ := bind_eq_ok hx
+      cases Result.ok_injective hx
+      exact ⟨_, bind_ok_of he rfl, rfl, post⟩
+    · intro q w rest telRun legal hfalse
+      obtain ⟨src, wf, frame, mode⟩ := checker_telescope_ctor_fields_false_poll_sim_gen tok₀ post.1 legal hfalse telRun
+      exact ⟨_, src, rfl, CheckerStepPost.trans post ⟨wf, frame, mode⟩⟩
+  · refine BodySim.lift fun x hx => ?_
+    cases Result.ok_injective hx
+    exact ⟨_, rfl, rfl, post⟩
+
+/-- The result of one step of `has_unfixed_data_field_loop`. -/
+private abbrev UnfixedOut :=
+  Sum (check.Checker × Bool) (core.result.Result Bool (error_ast.Error error.Diagnostic) × check.Checker)
+
+private def unfixedChecker : UnfixedOut → check.Checker := Sum.elim Prod.fst Prod.snd
+
+private theorem inductive_has_unfixed_data_field_loop_false_poll_sim {own : Option InputId}
+    (tok₀ : limits.CancelToken) {iter : alloc.vec.into_iter.IntoIter U32} {ck : check.Checker}
+    {ra : small_args.Arguments} {found : Bool} {q rest : Cursor pureSignature} {w : UnfixedOut}
+    (hwf : EvalTransferWF ck.en)
+    (run : (Twin.Body.Kernel.inductive.has_unfixed_data_field_loop iter ck ra found).eval
+      (Twin.Body.Kernel.inductive.has_unfixed_data_field_loop iter ck ra found).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.has_unfixed_data_field_loop iter (withTokenChecker tok₀ ck) ra found)
+      (TokRel tok₀ ck unfixedChecker) q w rest := by
+  rw [Twin.Body.Kernel.inductive.has_unfixed_data_field_loop.eq_body] at run
+  let spec (_ : Unit) (p : alloc.vec.into_iter.IntoIter U32 × check.Checker × small_args.Arguments × Bool)
+      (start : Cursor pureSignature) (out : UnfixedOut) (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (EvalTransferWF p.2.1.en →
+        FalsePollSim own (inductive.has_unfixed_data_field_loop p.1 (withTokenChecker tok₀ p.2.1) p.2.2.1 p.2.2.2)
+          (TokRel tok₀ p.2.1 unfixedChecker) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, ck, ra, found) q w rest run).2 hwf
+  intro _ ⟨it, c, raA, foundA⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun hwfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.has_unfixed_data_field_loop it (withTokenChecker tok₀ c)
+    raA foundA) (TokRel tok₀ c unfixedChecker)) _) callCore hcalls start value finish run
+  rw [inductive.has_unfixed_data_field_loop.eq_def]
+  refine FalsePollSim.lift_bind fun x hx => ?_
+  rw [hx, bind_ok]
+  rcases x with ⟨_ | f, it1⟩
+  · refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
+  · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.ofBody fun q ft rest aRun legal _ =>
+      ⟨ft, (checker_annotation_tok tok₀ c f).trans (check.Checker.annotation_src hwfC.storeWF.packed.base
+        hwfC.storeWF.extra.base legal aRun), rfl⟩) fun ft ft' hft => ?_
+    subst hft
+    refine FalsePollSim.bind (R := TokRel tok₀ c Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest propRun legal hfalse =>
+        checker_is_prop_false_poll_sim_gen tok₀ hwfC legal hfalse propRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post⟩ := hr
+    rcases r with ⟨val | e, c1⟩
+    · refine FalsePollSim.ite (fun hval => ?_) (fun hval => ?_)
+      · refine FalsePollSim.call fun q w mid hspec => ?_
+        exact (hspec.2 post.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post hw.2⟩
+      · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun sl sl' hsl => ?_
+        subst hsl
+        refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun b b' hb => ?_
+        subst hb
+        refine FalsePollSim.ite (fun hb => ?_) (fun hb => ?_)
+        all_goals
+          refine FalsePollSim.call fun q w mid hspec => ?_
+          exact (hspec.2 post.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post hw.2⟩
+    · refine FalsePollSim.lift fun y hy => ?_
+      cases Result.ok_injective hy
+      exact ⟨_, rfl, rfl, post⟩
+
+theorem inductive_has_unfixed_data_field_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {ck : check.Checker} {c : inductive.Ctor} {params : Slice U32} (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.has_unfixed_data_field ck c params)
+      (inductive.has_unfixed_data_field (withTokenChecker tok₀ ck) c params) (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.has_unfixed_data_field.eq_body]
+  unfold inductive.has_unfixed_data_field
+  refine BodySim.bind (R := TokRel tok₀ ck Prod.snd) (inductive_ctor_fields_false_poll_sim tok₀ hwf)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post⟩ := hr
+  rcases r with ⟨⟨fields, ret⟩ | e, c1⟩
+  · refine BodySim.bind (R := Eq) (fun q r rest spRun legal _ =>
+      ⟨r, term.Terms.spine_src post.1.storeWF.packed.base post.1.storeWF.extra.base legal spRun, rfl⟩)
+      fun r r' hr => ?_
+    subst hr
+    refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun it it' hit => ?_
+    subst hit
+    refine BodySim.bind (R := TokRel tok₀ c1 unfixedChecker) (fun q w rest loopRun =>
+      inductive_has_unfixed_data_field_loop_false_poll_sim tok₀ post.1 loopRun) fun s s' hs => ?_
+    obtain ⟨rfl, post2⟩ := hs
+    refine BodySim.lift fun x hx => ?_
+    rcases s with ⟨c2, found⟩ | ⟨r, c2⟩
+    all_goals
+      cases Result.ok_injective hx
+      exact ⟨_, rfl, rfl, CheckerStepPost.trans post post2⟩
+  · refine BodySim.lift fun x hx => ?_
+    cases Result.ok_injective hx
+    exact ⟨_, rfl, rfl, post⟩
+
+theorem inductive_eliminates_only_into_prop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {ck : check.Checker} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {params : Slice U32}
+    {result : U32} (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.eliminates_only_into_prop ck inds ctors params result)
+      (inductive.eliminates_only_into_prop (withTokenChecker tok₀ ck) inds ctors params result)
+      (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.eliminates_only_into_prop.eq_body]
+  unfold inductive.eliminates_only_into_prop
+  refine BodySim.bind (R := Eq) (fun q b rest posRun legal _ =>
+    ⟨b, term.Terms.positive_src hwf.termLevelsWF legal posRun, rfl⟩) fun b b' hb => ?_
+  subst hb
+  refine BodySim.ite (fun h1 => ?_) (fun h1 => ?_)
+  · refine BodySim.ite (fun h2 => ?_) (fun h2 => ?_)
+    · refine BodySim.ite (fun h3 => ?_) (fun h3 => ?_)
+      · refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun c c' hc => ?_
+        subst hc
+        exact inductive_has_unfixed_data_field_false_poll_sim tok₀ hwf
+      · exact BodySim.lift fun x hx => ⟨_, rfl, by cases Result.ok_injective hx; rfl, by
+          cases Result.ok_injective hx; exact CheckerStepPost.refl hwf⟩
+    · exact BodySim.lift fun x hx => ⟨_, rfl, by cases Result.ok_injective hx; rfl, by
+        cases Result.ok_injective hx; exact CheckerStepPost.refl hwf⟩
+  · exact BodySim.lift fun x hx => ⟨_, rfl, by cases Result.ok_injective hx; rfl, by
+      cases Result.ok_injective hx; exact CheckerStepPost.refl hwf⟩
+
 end Layered.Stateful.EvalPollSim
