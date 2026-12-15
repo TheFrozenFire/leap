@@ -181,6 +181,11 @@ pub struct Module {
     /// `--setup` options, package, or precompile flag.
     #[serde(default, rename = "rawLean", skip_serializing_if = "is_false")]
     pub raw_lean: bool,
+    /// Whether this module's settings match Lake's `Workspace.findModuleBySrc?` winner for `self.file`
+    /// (i.e. a single-file `leap lean FILE` lookup can safely reuse this plan entry without mis-selecting
+    /// an executable's or shadowed library's options).
+    #[serde(default, rename = "bySrcOwner", skip_serializing_if = "is_false")]
+    pub by_src_owner: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1220,6 +1225,44 @@ impl<'a> ParsedLib<'a> {
     }
 }
 
+/// Mirror `Workspace.findModuleBySrc?` over `parsed_libs` (already ordered `packages` forward, `pkg.leanLibs.reverse`):
+/// returns the first library index and module components whose `srcDir` + buildable-module rule owns `abs_file`.
+fn find_ws_lib_by_src<'a>(abs_file: &'a Path, parsed_libs: &[ParsedLib<'_>], cwd: &Path) -> Option<(usize, Vec<String>)> {
+    if abs_file.extension() != Some(std::ffi::OsStr::new("lean")) {
+        return None;
+    }
+    for (li, parsed) in parsed_libs.iter().enumerate() {
+        let src_dir = clean_lexical_path(cwd, &parsed.lib.src_dir);
+        let Ok(rel) = abs_file.strip_prefix(&src_dir) else { continue };
+        let rel_no_ext = rel.with_extension("");
+        let mut parts: Vec<String> = Vec::new();
+        let mut ok = true;
+        for c in rel_no_ext.components() {
+            match c {
+                std::path::Component::Normal(os) => match os.to_str() {
+                    Some(s) => parts.push(s.to_owned()),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                },
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok || parts.is_empty() {
+            continue;
+        }
+        let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        if parsed.is_buildable_module(&part_refs) {
+            return Some((li, parts));
+        }
+    }
+    None
+}
+
 /// `Lean.modToFilePath src_dir mod_name "lean"`.
 fn mod_to_file_path(src_dir: &Path, mod_parts: &[&str]) -> PathBuf {
     let mut path = src_dir.to_path_buf();
@@ -1430,6 +1473,8 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         name: &str,
         is_seed: bool,
         meta: &WorkspaceMeta,
+        parsed_libs: &[ParsedLib<'_>],
+        cwd: &Path,
         seed_idx: &FxHashMap<&str, usize>,
         find_ws_lib: &mut dyn FnMut(&str) -> Option<usize>,
         scanned: &FxHashMap<String, Scanned>,
@@ -1493,6 +1538,34 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             }
         };
 
+        let by_src_owner = if let Some((owner_li, owner_parts)) = find_ws_lib_by_src(&file, parsed_libs, cwd) {
+            let name_parts = split_lean_name(name);
+            let owner_refs: Vec<&str> = owner_parts.iter().map(String::as_str).collect();
+            if owner_refs == name_parts && find_ws_lib(name) == Some(owner_li) {
+                match mref {
+                    ModRef::Lib(li) => li == owner_li,
+                    ModRef::Seed(si) => {
+                        let s = &meta.seed_modules[si];
+                        let lib = &meta.libs[owner_li];
+                        s.pkg_base_name == lib.pkg_base_name
+                            && s.lib_name == lib.name
+                            && s.settings.get() == lib.settings.get()
+                            && s.lean_args == lib.lean_args
+                            && s.weak_lean_args == lib.weak_lean_args
+                            && s.precompile == lib.precompile
+                            && s.allow_non_modules == lib.allow_non_modules
+                            && s.has_natives == lib.has_natives
+                            && s.server_options.as_ref().map(|v| v.get())
+                                == lib.server_options.as_ref().map(|v| v.get())
+                    }
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
         visiting.insert(name.to_owned());
         let mut warnings = Vec::new();
         for imp in &imports {
@@ -1509,7 +1582,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
                     };
                     warnings.push(msg);
                 }
-                visit(&imp.module, false, meta, seed_idx, find_ws_lib, scanned, visiting, done, rows, row_natives)?;
+                visit(&imp.module, false, meta, parsed_libs, cwd, seed_idx, find_ws_lib, scanned, visiting, done, rows, row_natives)?;
             }
         }
         visiting.remove(name);
@@ -1548,6 +1621,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner,
         });
         Ok(())
     }
@@ -1555,7 +1629,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
     let mut visiting: FxHashSet<String> = FxHashSet::default();
     for t in &meta.targets {
         for name in &t.modules {
-            visit(name, true, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives)?;
+            visit(name, true, &meta, &parsed_libs, cwd, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives)?;
         }
     }
     for name in &kept_names {
@@ -1565,7 +1639,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         }
         let prev_len = rows.len();
         visiting.clear();
-        if visit(name, false, &meta, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives).is_err() {
+        if visit(name, false, &meta, &parsed_libs, cwd, &seed_idx, &mut find_ws_lib, &scanned, &mut visiting, &mut done, &mut rows, &mut row_natives).is_err() {
             for dropped in rows.drain(prev_len..) {
                 done.remove(&dropped.name);
             }
@@ -2323,6 +2397,7 @@ mod tests {
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
 
         // 1. olean_only with no natives.json must not panic, returns empty files, marks unverified,
@@ -2463,6 +2538,7 @@ mod tests {
             skip_stock_olean: false,
             cli_defines: Vec::new(),
             raw_lean: false,
+            by_src_owner: false,
         };
         let mk_row = |lib: &str, hash: &str| NativeFile {
             package: "r".into(),
@@ -2641,6 +2717,7 @@ mod tests {
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
                     raw_lean: false,
+                    by_src_owner: false,
                 },
                 Module {
                     name: "Root".into(),
@@ -2658,6 +2735,7 @@ mod tests {
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
                     raw_lean: false,
+                    by_src_owner: false,
                 },
                 Module {
                     name: "Plain".into(),
@@ -2675,6 +2753,7 @@ mod tests {
                     skip_stock_olean: false,
                     cli_defines: Vec::new(),
                     raw_lean: false,
+                    by_src_owner: false,
                 },
             ],
             env: Vec::new(),
@@ -2760,6 +2839,111 @@ mod tests {
         assert_eq!(root_opts_v[0]["value"], 20000);
         assert_eq!(ws_plan.root_lean_args, vec!["-Dpp.all=true"]);
         assert!(ws_plan.root_server_options.is_none(), "empty [] rootServerOptions must normalize to None");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolve_from_meta_marks_by_src_owner_only_when_matching_find_module_by_src() {
+        use super::*;
+        let tmp = std::env::temp_dir().join(format!("leap-by-src-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("LibOnly.lean"), "def a := 1\n").unwrap();
+        std::fs::write(tmp.join("Shared.lean"), "def s := 1\n").unwrap();
+        std::fs::write(tmp.join("ExeOnly.lean"), "def e := 1\n").unwrap();
+
+        let meta: WorkspaceMeta = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "targets": [
+                {"target": "LibOnly", "modules": ["LibOnly"], "exe": null},
+                {"target": "sharedexe", "modules": ["Shared"], "exe": {"root": "Shared", "file": tmp.join("sharedexe")}},
+                {"target": "exeonly", "modules": ["ExeOnly"], "exe": {"root": "ExeOnly", "file": tmp.join("exeonly")}}
+            ],
+            "seedModules": [
+                {
+                    "name": "LibOnly",
+                    "file": tmp.join("LibOnly.lean"),
+                    "relFile": "LibOnly.lean",
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "libName": "MainLib",
+                    "settings": [{"name": "pp.all", "value": false, "frontend": true}],
+                    "leanArgs": [],
+                    "weakLeanArgs": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                },
+                {
+                    "name": "Shared",
+                    "file": tmp.join("Shared.lean"),
+                    "relFile": "Shared.lean",
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "libName": "sharedexe",
+                    "settings": [{"name": "pp.all", "value": true, "frontend": true}],
+                    "leanArgs": [],
+                    "weakLeanArgs": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                },
+                {
+                    "name": "ExeOnly",
+                    "file": tmp.join("ExeOnly.lean"),
+                    "relFile": "ExeOnly.lean",
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "libName": "exeonly",
+                    "settings": [],
+                    "leanArgs": [],
+                    "weakLeanArgs": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                }
+            ],
+            "rootModules": [],
+            "libs": [
+                {
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "pkgDir": tmp,
+                    "name": "MainLib",
+                    "srcDir": tmp,
+                    "roots": ["LibOnly", "Shared"],
+                    "globs": [{"kind": "one", "name": "LibOnly"}, {"kind": "one", "name": "Shared"}],
+                    "settings": [{"name": "pp.all", "value": false, "frontend": true}],
+                    "leanArgs": [],
+                    "weakLeanArgs": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                }
+            ],
+            "env": [],
+            "customTargets": []
+        }))
+        .unwrap();
+
+        let (plan, _) = resolve_from_meta(meta, &tmp.join("missing.txt"), &tmp).unwrap();
+        let by_name: std::collections::HashMap<&str, &Module> = plan.modules.iter().map(|m| (m.name.as_str(), m)).collect();
+        assert!(by_name["LibOnly"].by_src_owner, "normal library module matches findModuleBySrc?");
+        assert!(!by_name["Shared"].by_src_owner, "exe seed sharing a file with a library must NOT match findModuleBySrc?");
+        assert!(!by_name["ExeOnly"].by_src_owner, "exe-only seed without owning library must NOT match cross-target reuse");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
