@@ -309,7 +309,7 @@ theorem piStepValue_eq_of_rank {F G : CodeAssignment E ℓ} {n : Nat}
 theorem piStage_value_stable (n : Nat) {Γ₁ : CtxCat E ℓ} : ∀ (a : CoherentShape Γ₁) {k l : Nat},
     a.1.rank ≤ n → n < k → n < l → (piStage E ℓ k).app _ a = (piStage E ℓ l).app _ a := by
   induction n using Nat.strong_induction_on generalizing Γ₁ with
-  | h n ih =>
+  | ind n ih =>
     rintro ⟨a, hcoh⟩ (_ | k) (_ | l) ha hk hl <;> simp_all only [Nat.not_lt_zero]
     exact piStepValue_eq_of_rank
       (fun ⟨b, hcoh⟩ hb => ih b.rank hb ⟨b, hcoh⟩ le_rfl

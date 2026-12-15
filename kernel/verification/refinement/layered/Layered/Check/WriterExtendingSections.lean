@@ -3468,7 +3468,7 @@ private theorem write_decls_loop1_loop0_spec {W : Type}
           ¬ Shadowed decls (base_decls.val[8 * bi1.val]'(by omega))) := by
     intro n
     induction n using Nat.strong_induction_on with
-    | h n ih =>
+    | ind n ih =>
       intro bi inp' bi1 hmeas hle0 h
       rw [snapshot.encode.write_decls_loop1_loop0.eq_1] at h
       obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -3967,7 +3967,7 @@ private theorem write_decls_loop1_spec {W : Type}
             (RemainingDecls input rows loc base_count.val hrowsLen bi.val li.val) d0 c0 := by
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
   intro out pool wr idx bi li res hmeas h hbi hli minKey hwrMin hbaseMin hlocMin
   rw [writeDeclsLoop_step] at h
   obtain ⟨s, hs0, h⟩ := bind_eq_ok h
@@ -5294,7 +5294,7 @@ private theorem write_hint_bucket_loop1_spec {W : Type}
           ∀ j (hj : 2 * j + 1 < ws.length), P (ws[2 * j + 1]'hj) := by
   intro m
   induction m using Nat.strong_induction_on with
-  | h m ih =>
+  | ind m ih =>
   intro out out' written written' oi nj hoi hnj hm h
   rw [snapshot.encode.write_hint_bucket_loop1.eq_1] at h
   obtain ⟨s, hs0, h1⟩ := bind_eq_ok h
@@ -5562,7 +5562,7 @@ private theorem write_hint_bucket_loop1_inl_ne_ok {W : Type}
         Result.ok (Sum.inl (.Ok v, outE)) := by
   intro m
   induction m using Nat.strong_induction_on with
-  | h m ih =>
+  | ind m ih =>
   intro out outE written oi nj v hoi hnj hm h
   rw [snapshot.encode.write_hint_bucket_loop1.eq_1] at h
   obtain ⟨s, hs0, h1⟩ := bind_eq_ok h

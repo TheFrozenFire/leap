@@ -23,7 +23,7 @@ private theorem committed_displays (input : parse.Input) (rows : parse.artifact.
   intro i before after
   generalize length : rows.declarations.val.length - i.val = remaining
   induction remaining using Nat.strong_induction_on generalizing i before after with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro h
     rw [parse.artifact.InstalledRows.from_owned_loop] at h
     split at h
