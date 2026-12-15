@@ -3213,6 +3213,80 @@ worker_member Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOnceP
     fun ctx ht hk h => tail.2.2.1 ctx ht hk (front.2.1 ctx ht hk h.1),
     fun k h => tail.2.2.2 k (front.2.2.trans h.1)⟩
 
+worker_member Engine.sort_level (en, ty) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+  have front : WorkerKept en first :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    return_worker_kept front
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  split at ret
+  · cases Result.ok_injective ret
+    return_worker_kept front
+  obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact ⟨fun t ht h => nbe.Engine.fail_str.phys_kept t _ _ _ failRun ht (front.1 t ht h),
+    fun ctx ht hk h => nbe.Engine.fail_str.names_kept ctx _ _ _ failRun ht hk (front.2.1 ctx ht hk h),
+    fun k h => nbe.Engine.fail_str.key_kept k _ _ _ failRun (front.2.2.trans h)⟩
+
+worker_member Engine.value_sort_level (en, ty, source) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Ok =>
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  obtain ⟨⟨msg, next⟩, take, ret⟩ := bind_eq_ok ret
+  have front : WorkerKept en next :=
+    ⟨fun t ht h => (nbe.Engine.take_error_if_msg.phys_kept t _ _ _ take ht (post.2.1 t ht h).2).2,
+      fun ctx ht hk h => (nbe.Engine.take_error_if_msg.names_kept ctx _ _ _ take ht hk (post.2.2.1 ctx ht hk h).2).2,
+      (nbe.Engine.take_error_if_msg.key_kept _ _ _ _ take (post.2.2.2 _ rfl).2).2⟩
+  by_cases found : core.option.Option.is_some msg = true
+  case pos =>
+    replace ret := (ite_eq_left found).symm.trans ret
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht (front.1 t ht h),
+      fun ctx ht hk h => nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk (front.2.1 ctx ht hk h),
+      fun k h => nbe.Engine.value_type_expected.key_kept k _ _ _ failRun (front.2.2.trans h)⟩
+  replace ret := (ite_eq_right found).symm.trans ret
+  cases Result.ok_injective ret
+  return_worker_kept front
+
+worker_member Engine.source_sort_level (en, ty, env₁, source) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial⟩
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Ok =>
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h _ => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  obtain ⟨⟨msg, next⟩, take, ret⟩ := bind_eq_ok ret
+  have front : WorkerKept en next :=
+    ⟨fun t ht h => (nbe.Engine.take_error_if_msg.phys_kept t _ _ _ take ht (post.2.1 t ht h).2).2,
+      fun ctx ht hk h => (nbe.Engine.take_error_if_msg.names_kept ctx _ _ _ take ht hk (post.2.2.1 ctx ht hk h).2).2,
+      (nbe.Engine.take_error_if_msg.key_kept _ _ _ _ take (post.2.2.2 _ rfl).2).2⟩
+  by_cases found : core.option.Option.is_some msg = true
+  case pos =>
+    replace ret := (ite_eq_left found).symm.trans ret
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h bound => nbe.diagnostic.Engine.diagnostic'.phys_kept t _ _ _ failRun ht (front.1 t ht h) bound,
+      fun ctx ht hk h => nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ failRun ht hk (front.2.1 ctx ht hk h) trivial,
+      fun k h => nbe.diagnostic.Engine.diagnostic'.key_kept k _ _ _ failRun (front.2.2.trans h)⟩
+  replace ret := (ite_eq_right found).symm.trans ret
+  cases Result.ok_injective ret
+  exact ⟨fun t ht h _ => ⟨trivial, front.1 t ht h⟩, fun ctx ht hk h => ⟨trivial, front.2.1 ctx ht hk h⟩,
+    fun k h => ⟨trivial, front.2.2.trans h⟩⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3285,6 +3359,15 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
   · subst i
     exact Worker.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once own t e c hst x
+  by_cases member : i = Engine.sort_level.index
+  · subst i
+    exact Worker.Engine.sort_level own t e c hst x
+  by_cases member : i = Engine.value_sort_level.index
+  · subst i
+    exact Worker.Engine.value_sort_level own t e c hst x
+  by_cases member : i = Engine.source_sort_level.index
+  · subst i
+    exact Worker.Engine.source_sort_level own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
