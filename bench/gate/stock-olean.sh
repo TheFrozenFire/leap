@@ -3623,3 +3623,184 @@ LEAN
 facet_rc=$?
 row lake-target-facets $(( facet_rc == 0 )) "$facet_detail"
 rm -rf "$facet_dir" "$facet_home"
+
+# legacy-private-parser-import: non-`module` (legacy) files have `globalLevel == .private` and inherit
+# parser extensions transitively across non-public `meta import` edges behind `module` imports (cold & warm),
+# while `module` files reject non-public transitive syntax unless `import all` is explicit.
+lpi_dir="$w/lpi-ws"
+lpi_home="$w/home-lpi"
+mkdir -p "$lpi_dir/ws/App" "$lpi_home/.cache/leap/toolchains"
+ln -sfn "$set" "$lpi_home/.cache/leap/toolchains/$LEAN_ELAN"
+lpi_detail=$(
+  set -euo pipefail
+  LPI_BIN="$lpi_dir/bin"
+  mkdir -p "$LPI_BIN"
+  ln -sf "$BIN" "$LPI_BIN/leap"
+  LEAP="$LPI_BIN/leap"
+  run_lpi() {
+    (cd "$lpi_dir/ws" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+      HOME="$lpi_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$lpi_dir/ws/lean-toolchain"
+  cat > "$lpi_dir/ws/lakefile.toml" <<'TOML'
+name = "lpi"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$lpi_dir/ws/App/Derive.lean" <<'LEAN'
+module
+
+public meta section
+macro "my_custom_cmd " n:ident : command => `(def $n : Nat := 77)
+end
+LEAN
+  cat > "$lpi_dir/ws/App/Mid.lean" <<'LEAN'
+module
+
+meta import App.Derive
+
+public section
+my_custom_cmd midVal
+end
+LEAN
+  cat > "$lpi_dir/ws/App/LegacyUser.lean" <<'LEAN'
+import App.Mid
+
+my_custom_cmd legacyVal
+
+#eval IO.println s!"LEGACY_OK={midVal + legacyVal}"
+LEAN
+  cat > "$lpi_dir/ws/App/ModNeg.lean" <<'LEAN'
+module
+
+import App.Mid
+
+my_custom_cmd modNegVal
+LEAN
+  cat > "$lpi_dir/ws/App/ModAll.lean" <<'LEAN'
+module
+
+import all App.Mid
+
+public section
+my_custom_cmd modAllVal
+end
+
+#eval IO.println s!"MODALL_OK={modAllVal}"
+LEAN
+
+  # 1. Cold build: legacy file sees syntax from `Mid`'s non-public `meta import App.Derive`.
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "LEGACY_OK=154"
+
+  # 2. Warm cache: second build is up to date; editing legacy file rebuilds using cached `Mid`/`Derive`.
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '\n-- warm edit\n' >> "$lpi_dir/ws/App/LegacyUser.lean"
+  t=$(run_lpi "$LEAP" build --no-olean App.LegacyUser)
+  printf '%s\n' "$t" | grep -qF "LEGACY_OK=154"
+
+  # 3. Module-mode negative control: `module` without `import all` must NOT see `App.Derive` syntax.
+  set +e
+  neg_out=$(run_lpi "$LEAP" build --no-olean App.ModNeg)
+  neg_rc=$?
+  set -e
+  [ "$neg_rc" -ne 0 ] || { echo "ModNeg unexpectedly succeeded: $neg_out"; exit 1; }
+  printf '%s\n' "$neg_out" | grep -qF "unexpected identifier"
+
+  # 4. Module-mode explicit `import all`: sees `Mid`'s direct private `meta import App.Derive` (cold & warm).
+  t=$(run_lpi "$LEAP" build --no-olean App.ModAll)
+  printf '%s\n' "$t" | grep -qF "MODALL_OK=77"
+  t=$(run_lpi "$LEAP" build --no-olean App.ModAll)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+
+  echo "ok (legacy transitive private parser import cold+warm, module negative control, explicit import all)"
+) 2>&1
+lpi_rc=$?
+row legacy-private-parser-import $(( lpi_rc == 0 )) "$lpi_detail"
+rm -rf "$lpi_dir" "$lpi_home"
+
+# delayed-mvar-let-preserve: two-pass `instantiate_mvars` + raw-goal `revert`/`assert`/`subst`/`rw ... at`
+# preserve delayed `syntheticOpaque` MVars across `mkForallFVars` (usedLetOnly := true), emit `FVarAlias`
+# info leaves so `linter.unusedVariables` tracks locals across `rw ... at`, and still drop genuinely
+# unused `let`s when no delayed MVar references the context (verified identically on stock Lean & Leap).
+dml_dir="$w/dml-ws"
+dml_home="$w/home-dml"
+mkdir -p "$dml_dir/ws/App" "$dml_home/.cache/leap/toolchains"
+ln -sfn "$set" "$dml_home/.cache/leap/toolchains/$LEAN_ELAN"
+dml_detail=$(
+  set -euo pipefail
+  DML_BIN="$dml_dir/bin"
+  mkdir -p "$DML_BIN"
+  ln -sf "$BIN" "$DML_BIN/leap"
+  LEAP="$DML_BIN/leap"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dml_dir/ws/lean-toolchain"
+  cat > "$dml_dir/ws/lakefile.toml" <<'TOML'
+name = "dml"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dml_dir/ws/App/Test.lean" <<'LEAN'
+import Lean
+
+open Lean Meta Elab Tactic
+
+elab "assert_mkforall_has_let " id:ident " := " want:ident : tactic => do
+  let g ← getMainGoal
+  g.withContext do
+    let lctx ← getLCtx
+    let fty ← mkForallFVars lctx.getFVars (← g.getType)
+    let mut cur := fty
+    let mut found := false
+    while cur.isForall || cur.isLet do
+      match cur with
+      | .forallE n _ b _ =>
+        if n == id.getId then found := true
+        cur := b
+      | .letE n _ _ b _ =>
+        if n == id.getId then found := true
+        cur := b
+      | _ => break
+    let expected := want.getId == `true
+    if found != expected then
+      throwError "mkForallFVars let `{id.getId}` presence mismatch: got {found}, expected {expected}"
+
+-- 1. Delayed syntheticOpaque MVar from `by have := hx; omega` survives `instantiateMVars` inside `have`.
+example (xs : List Nat) (hx : 0 < xs.length) (h0 : xs[0] = 0) : xs[0] = 0 := by
+  let u : Nat := 123
+  have h1 : xs[0]'(by have := hx; omega) = 0 := h0
+  assert_mkforall_has_let u := true
+  exact h1
+
+-- 2. `rw [h1] at h2` preserves `h1`'s delayed MVar AND emits `FVarAlias` info leaves so `u`
+--    used after the rewrite does not trigger a spurious `linter.unusedVariables` warning.
+set_option warningAsError true in
+set_option linter.unusedVariables true in
+example (xs : List Nat) (hx : 0 < xs.length) (h0 : xs[0] = 0) (h2 : xs[0] = 0) :
+    xs[0] = 0 ∧ 123 = 123 := by
+  let u : Nat := 123
+  have h1 : xs[0]'(by have := hx; omega) = 0 := h0
+  rw [h1] at h2
+  assert_mkforall_has_let u := true
+  have _ := h2
+  exact ⟨h0, show u = 123 from rfl⟩
+
+-- 3. Negative control: without a delayed MVar, `mkForallFVars` drops genuinely unused `let`.
+example (n : Nat) (h : n = n) : n = n := by
+  let _unused : Nat := 456
+  have h1 : n = n := by exact h
+  assert_mkforall_has_let _unused := false
+  exact h1
+LEAN
+
+  (cd "$dml_dir/ws" && PATH="$TC:$PATH" lake env lean App/Test.lean) >/dev/null
+  (cd "$dml_dir/ws" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+    HOME="$dml_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$LEAP" build --no-olean App.Test) >/dev/null
+  echo "ok (stock+Leap: delayed MVar preserved across have+rw, FVarAlias clean under warningAsError, negative control drops unused let)"
+) 2>&1
+dml_rc=$?
+row delayed-mvar-let-preserve $(( dml_rc == 0 )) "$dml_detail"
+rm -rf "$dml_dir" "$dml_home"

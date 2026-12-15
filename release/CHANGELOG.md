@@ -14,6 +14,13 @@
 - Leap stores compiled Lake configuration files in `.lake/leap/config`. Switching between Leap and stock Lake in the same workspace leaves stock Lake’s `.lake/config` intact. If an earlier Leap build already caused an incompatible header error in that directory, move `.lake/config` aside and rerun `lake build` to regenerate it.
 - When you switch build targets, Leap reuses native libraries compiled for shared imports if the module artifacts and the way they call other functions are unchanged.
 - `leap build` and `leap lean` replay cached warnings from dependencies imported by the requested targets. These warnings count toward `--wfail`. The `lean` command and `leap env lean` skip cached dependency warnings.
+- Builds invalidate cached modules when files probed via `System.FilePath.pathExists` or `IO.FS.metadata` are created, deleted, or restored, and avoid serving stale hits after directory or `readDir` changes.
+- `leap build` supports Lake `:facet` target specifiers (`:olean`, `:leanArts`, `:exe`, `:default`, trailing `:`) alongside paths containing colons, and rejects unknown or unsupported facets with clear diagnostics.
+- `guard_hyp` resolves hypotheses with leading implicit or instance binders without prematurely inserting implicit arguments.
+- Metavariable instantiation uses Lean 4.36’s two-pass delayed-assignment handling, and `revert`, `assert`, `subst`, and `rw ... at` preserve raw goal metavariables and free-variable aliases across proof segments and `linter.unusedVariables`.
+- Non-`module` (legacy) files inherit parser extensions from transitive non-public `meta import` chains behind `module` imports, while `module` files continue to require `public` or `import all`.
+- Incremental builds can restore the kernel state of unchanged workspace modules. If a cached module is stale, Leap discards that snapshot and rebuilds the affected state.
+- If the kernel process fails to open a session during a parallel build, Leap stops with an error and reports any out-of-memory kills observed during the build.
 - A metaprogram that catches a declaration type mismatch can still encounter a difference from stock Lean. If the check used part of its heartbeat budget, Leap can give recovery a fresh budget and introduce a named axiom where stock Lean leaves the name unavailable. The rejected proof is discarded. Use `#print axioms` on a downstream theorem to see whether it depends on that axiom.
 - Leap’s kernel can time out on proofs that stock Lean accepts at the same heartbeat limit. When comparing two applications of the same function, Leap can unfold the function body and repeat work for every copy of an argument. This affects some generated proofs. If you hit this timeout, check the unchanged proof with stock Lean.
 
