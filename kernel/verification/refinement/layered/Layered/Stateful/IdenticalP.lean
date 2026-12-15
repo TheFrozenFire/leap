@@ -235,7 +235,10 @@ private theorem duplicate_mutual_loop_src_aux {o : Option InputId}
       rw [arenaRun, bind_ok, castRun, bind_ok]
       have arenaEq : arena = env.names := (Result.ok_injective arenaRun).symm
       subst arena
-      rw [arena_index_transfer .ArcStr hb legal textRun, bind_ok]
+      have nameRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord env.names i = .ok text :=
+        arena_index_transfer .ArcStr hb legal textRun
+      rw [nameRead, bind_ok]
       exact (MBody.evalWith_lift_ok finish).1
     · replace run := (evalWith_dite_neg duplicate).symm.trans run
       rw [ite_eq_right duplicate]
