@@ -251,7 +251,7 @@ private theorem arenaIndex_ArcStr_agree {own : Option InputId}
       ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5 a i).eval
         (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5 a i).entry) := by
   rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body,
-    Twin.Body.Kernel.verified_arena.Arena.get.Arc_Str_ArcStr.eq_body]
+    Twin.Body.Kernel.verified_arena.Arena.get.i1370184920.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
   have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
   subst b
@@ -261,10 +261,10 @@ private theorem arenaIndex_NameKey_agree {own : Option InputId}
     {a : verified_arena.Arena env.NameKey} {i : Usize}
     (hb : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord a.base) :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey a i).eval
-        (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey a i).entry) := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.NameKey.eq_body,
-    Twin.Body.Kernel.verified_arena.Arena.get.NameKey.eq_body]
+      ((Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1 a i).eval
+        (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1 a i).entry) := by
+  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i2810137615.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body,
+    Twin.Body.Kernel.verified_arena.Arena.get.i3747521414.LeapRefinement.Host.Twin.Bodies.L000_4.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun b _ _ hlift => ?_
   have hbEq : b = a.base.deref := (Result.ok_injective (body_lift_ok hlift).1).symm
   subst b
@@ -276,9 +276,6 @@ private theorem nameKey_agree {own : Option InputId} {env1 : env.Environment} {n
       ((Twin.Body.Kernel.env.Environment.name_key env1 nm).eval
         (Twin.Body.Kernel.env.Environment.name_key env1 nm).entry) := by
   rw [Twin.Body.Kernel.env.Environment.name_key.eq_body]
-  refine PrefixAgreement.bind PrefixAgreement.lift fun a _ _ ha => ?_
-  have haEq : a = env1.name_keys := (Result.ok_injective (body_lift_ok ha).1).symm
-  subst a
   refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
   exact arenaIndex_NameKey_agree keys
 
