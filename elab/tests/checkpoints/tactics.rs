@@ -618,3 +618,11 @@ fn split_backward_discharge_restarts_the_cache_under_binders() {
 fn guard_hyp_handles_leading_implicit_binders() {
     check_project(&[("CompPoly", include_str!("../fixtures/guard_hyp_implicit_binder.lean"))]);
 }
+
+/// `preprocess` passes `inferType h` without eager `instantiateMVars`, matching Lean's `preprocessProof`, so a
+/// negated metavariable `¬ ?m` (such as after `Decidable.byContradiction` / `by_contra`) yields `eq_false` rather than
+/// `Bool.of_not_eq_true`.
+#[test]
+fn simp_preprocess_leaves_not_mvar_as_eq_false() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_preprocess_uninstantiated_not.lean"))]);
+}

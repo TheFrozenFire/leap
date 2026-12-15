@@ -97,6 +97,22 @@ impl<T> ModuleList<T> {
         drain
     }
 
+    pub(super) fn splice_at(&mut self, index: usize, entries: impl IntoIterator<Item = T>) {
+        let index = index.min(self.entries.len());
+        let before = self.entries.len();
+        self.entries.splice(index..index, entries);
+        let added = self.entries.len() - before;
+        if added > 0 {
+            self.marks.update(&self.kind, |mark| if mark >= index { mark + added } else { mark });
+        }
+    }
+
+    pub(super) fn replace_all(&mut self, entries: Vec<T>) {
+        let len = entries.len();
+        self.entries = entries;
+        self.marks.update(&self.kind, |mark| mark.min(len));
+    }
+
     pub(super) fn extract_from(&mut self, start: usize, mut remove: impl FnMut(&T) -> bool) -> impl Iterator<Item = T> {
         let mut position = start;
         let marks = &self.marks;
