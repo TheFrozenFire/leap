@@ -634,13 +634,6 @@ private meta def solveSimBind (parts : ProofParts) (recurse : SimContinuation) (
   let (hrun2, hlegMid, hfk, subK) ← splitProdAndClean aFV hrun2 hlegMid hfk subK
   return ← recurse hrun2 hlegMid hfk subK
 
-private theorem scalar_eq_of_bv_eq {ty : UScalarTy} {x y : UScalar ty}
-    (same : x.bv = y.bv) : x = y := by
-  cases x
-  cases y
-  cases same
-  rfl
-
 /-- Prove a mismatch using the guard and the literal matcher's default-branch premise. -/
 private meta def closeScalarMismatch (goal : MVarId) (guardName : Name) : MetaM (Option Bool) :=
   goal.withContext do
@@ -674,7 +667,8 @@ private meta def closeScalarMismatch (goal : MVarId) (guardName : Name) : MetaM 
       let tag := scalarTy.appArg!
       if ← withReducible (isDefEq rhs (mkApp2 (mkConst ``UScalar.bv) tag literal)) then
         if negated then return some false
-        let eq := mkAppN (mkConst ``scalar_eq_of_bv_eq) #[tag, scalar, literal, guardProof]
+        let sameBits := mkApp3 (mkConst ``UScalar.eq_equiv_bv_eq) tag scalar literal
+        let eq ← mkAppM ``Iff.mpr #[sameBits, guardProof]
         goal.assign (← mkFalseElim target (mkApp premise.toExpr eq))
         return some true
     return none
@@ -1011,10 +1005,10 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
       let himp := mkProj ``And 1 hspec
       let h1 := mkApp2 himp (mkFVar hleg) (mkFVar hfalse)
       let h1Ty ← whnf (← inferType h1)
-      let inTeucTy := h1Ty.bindingDomain!
-      let inTeucWhnf ← whnf (← reduceFin147Table inTeucTy)
-      let some hTeucPrf ← proveTEUC inTeucWhnf
-        | throwError "solveMBodySim: MBody.call {j}: cannot prove L014InTEUC:\n  {inTeucWhnf}"
+      -- Keep the frame instance visible so trivial tuple components can be skipped.
+      let inTeuc ← reduceFin147Table h1Ty.bindingDomain!
+      let some hTeucPrf ← proveTEUC inTeuc
+        | throwError "solveMBodySim: MBody.call {j}: cannot prove L014InTEUC:\n  {inTeuc}"
       let prf := mkApp h1 hTeucPrf
       let goal ← replaceRhsInGoal goal (← normTokExpr rhs)
       -- The kernel checks the source application against the member's postcondition.
