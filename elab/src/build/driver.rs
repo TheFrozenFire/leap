@@ -692,7 +692,7 @@ fn build_with(
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
-        // Isolate post-fork mimalloc allocations in a fresh arena so lanes do not CoW-dirty inherited zygote slabs.
+        // Isolate post-fork mimalloc allocations in a fresh heap so lanes do not CoW-dirty inherited zygote slabs.
         crate::elab::allocator_after_fork();
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
@@ -2441,6 +2441,7 @@ impl OleanError {
 struct StandIn {
     consts: Vec<crate::env::Const>,
     wf: Vec<(Name, crate::env::WfEqnInfo)>,
+    wf_packers: Vec<(Name, Vec<Vec<Name>>)>,
     structural: Vec<(Name, crate::env::StructuralEqnInfo)>,
     visibility: serde_json::Value,
     records: Records,
@@ -2504,7 +2505,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     // `Limits::NONE` is strictly confined to this non-CLI validation-reference stand-in path (`Inputs::Stock`);
     // all CLI stock `.olean` reuse goes through `from_olean` with the module's effective `Limits::from_options`.
     assert!(cx.reference.is_some(), "reference-only stand-in requires cx.reference");
-    install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), structural: structural.into_iter().collect(),
+    install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), wf_packers: Vec::new(), structural: structural.into_iter().collect(),
         visibility, records: Records::Lines(lines), parse, regions }, &crate::kernel::worker::Limits::NONE, stages)
         .map_err(OleanError::into_reason)
 }
@@ -2558,7 +2559,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
             c
         }).collect();
         let parse = crate::parse::state::Module { imports, entries: stock.parser };
-        install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
+        install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, wf_packers: stock.wf_packers, structural: stock.structural, visibility: stock.visibility,
             records, parse, regions: Some(regions) }, &limits, stages)?;
         olean_fault("install", m);
         Ok((files.messages(), consumed))
@@ -3013,7 +3014,8 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
 /// artifact of its own (origin `StandIn`).
 fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages) -> Result<(), OleanError> {
     use crate::modules::Exported;
-    let StandIn { consts, wf, structural, visibility: mut v, records, parse, regions } = s;
+    let StandIn { consts, wf, wf_packers, structural, visibility: mut v, records, parse, regions } = s;
+    let prev_rec = cx.e.install_stand_in_recursion(&wf, &wf_packers, &structural);
     let mut prev_wf: Vec<(Name, Option<crate::env::WfEqnInfo>)> = Vec::with_capacity(wf.len());
     let mut prev_structural: Vec<(Name, Option<crate::env::StructuralEqnInfo>)> = Vec::with_capacity(structural.len());
     let meta = &mut cx.e.m;
@@ -3169,6 +3171,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         Ok(())
     })();
     if matches!(attempt, Err(OleanError::Retryable { .. })) {
+        cx.e.rollback_stand_in_recursion(prev_rec);
         let meta = &mut cx.e.m;
         for (n, prev) in prev_wf.into_iter().rev() {
             match prev {
