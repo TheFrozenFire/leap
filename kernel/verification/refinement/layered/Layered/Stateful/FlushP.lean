@@ -8594,6 +8594,52 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
   · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hjobs with [ArenasExtend.refl s]
 
+/-- A returning release either leaves its input alone or releases the store values before
+running the page trim on the remaining legal cursor. -/
+theorem release_checking_memory_runP {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.parse.Input.release_checking_memory s) q = .ok (r, s')) :
+    s' = s ∨ ∃ released tail rest,
+      s.transaction_failed = false ∧ s.jobs.val = [] ∧
+      parse.Input.release_checking_memory_loop s 0#usize = .ok released ∧
+      AllReplies (LegalReply pureSessionProgram.closures o) tail ∧
+      let trim := Twin.Body.Kernel.parse.pages.trim_decoded_pages released
+      trim.eval trim.entry tail = .ok (s', rest) := by
+  obtain ⟨rest, hrun⟩ := of_bodyAt hrun
+  unfold Twin.Body.Kernel.parse.Input.release_checking_memory at hrun
+  obtain ⟨ready, hready, hrun⟩ := body_bind_lift_ok hrun
+  cases ready with
+  | Err err =>
+    exact .inl (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).2.symm
+  | Ok u =>
+    obtain ⟨empty, hEmptyRun, hrun⟩ := body_bind_lift_ok hrun
+    by_cases hempty : empty = true
+    · replace hrun := (body_dite_pos hempty).symm.trans hrun
+      obtain ⟨released, tail, loopRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨trimmed, finish, trimRun, hrun⟩ := body_bind_ok hrun
+      have eq := (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).2
+      subst s'
+      have htf : s.transaction_failed = false := by
+        unfold parse.transaction.Input.transaction_ready at hready
+        cases hflag : s.transaction_failed with
+        | false => rfl
+        | true =>
+          rw [hflag] at hready
+          simp only [↓reduceIte] at hready
+          obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
+          cases Result.ok_injective hc
+      have jobs : s.jobs.val = [] := by
+        subst empty
+        simp [alloc.vec.Vec.is_empty, List.isEmpty_iff] at hEmptyRun
+        exact hEmptyRun
+      exact .inr ⟨released, tail, finish, htf, jobs, release_loop_src hq loopRun,
+        releaseCursorSuffix hq loopRun, trimRun⟩
+    · replace hrun := (body_dite_neg hempty).symm.trans hrun
+      obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      exact .inl (Prod.mk.inj (Result.ok_injective h)).2.symm
+
 /-- rep §2, rep §4, end §1.3 (A): `release_checking_memory` on a represented or failed input, run on a legal cursor
 (it reaches page reads and the page-cache trim, so it has no source equation). A refusal returns the input; a
 successful run releases the pooled stores' values and trims decoded pages, keeping the model state, the ghost and the
@@ -8606,54 +8652,22 @@ theorem rep_release_checking_memoryP {o : Option InputId} {q : Cursor pureSignat
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory s) q = .ok (r, s')) :
     (if k.failed then RepFailed s' k g ctr else Rep s' k g ctr) ∧
       ArenasExtend s s' ∧ ArenasExtend s' s := by
-  obtain ⟨rest, hrun⟩ := of_bodyAt hrun
-  unfold Twin.Body.Kernel.parse.Input.release_checking_memory at hrun
-  obtain ⟨ready, hready, hrun⟩ := body_bind_lift_ok hrun
-  cases ready with
-  | Err err =>
-    obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
-    have eq := (Prod.mk.inj (Result.ok_injective h)).2
-    subst s'
-    exact ⟨hrep, ArenasExtend.refl s, ArenasExtend.refl s⟩
-  | Ok u =>
-    obtain ⟨empty, _, hrun⟩ := body_bind_lift_ok hrun
-    by_cases hempty : empty = true
-    · replace hrun := (body_dite_pos hempty).symm.trans hrun
-      obtain ⟨released, _, loopRun, hrun⟩ := body_bind_ok hrun
-      obtain ⟨trimmed, _, trimRun, hrun⟩ := body_bind_ok hrun
-      obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
-      have eq := (Prod.mk.inj (Result.ok_injective h)).2
+  rcases release_checking_memory_runP hq hrun with rfl | ⟨released, _, _, htf, _, hloop, legal, trimRun⟩
+  · exact ⟨hrep, ArenasExtend.refl _, ArenasExtend.refl _⟩
+  · cases hfailed : k.failed with
+    | true =>
+      simp only [hfailed, ↓reduceIte] at hrep
+      rw [hrep.1] at htf
+      cases htf
+    | false =>
+      simp only [hfailed, Bool.false_eq_true, ↓reduceIte] at hrep ⊢
+      have hframe := Layered.Session.release_loop_frame s 0#usize released hloop
+      have hshape : released = {s with stores := released.stores} := by rw [← hframe]
+      have hu : InputUnpacked released := by rw [hshape]; exact hrep.2.2.1.core.unpacked
+      have htrim := trim_decoded_pages_unpackedP hu legal trimRun
       subst s'
-      have htf : s.transaction_failed = false := by
-        unfold parse.transaction.Input.transaction_ready at hready
-        cases hflag : s.transaction_failed with
-        | false => rfl
-        | true =>
-          rw [hflag] at hready
-          simp only [↓reduceIte] at hready
-          obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
-          cases Result.ok_injective hc
-      cases hfailed : k.failed with
-      | true =>
-        simp only [hfailed, ↓reduceIte] at hrep
-        rw [hrep.1] at htf
-        cases htf
-      | false =>
-        simp only [hfailed, Bool.false_eq_true, ↓reduceIte] at hrep ⊢
-        have hloop := release_loop_src hq loopRun
-        have hframe := Layered.Session.release_loop_frame s 0#usize released hloop
-        have hshape : released = {s with stores := released.stores} := by rw [← hframe]
-        have hu : InputUnpacked released := by rw [hshape]; exact hrep.2.2.1.core.unpacked
-        have htrim := trim_decoded_pages_unpackedP hu (releaseCursorSuffix hq loopRun) trimRun
-        subst trimmed
-        exact ⟨rep_release_loop hrep hloop, by rw [hshape]; exact ArenasExtend.refl s,
-          by rw [hshape]; exact ArenasExtend.refl s⟩
-    · replace hrun := (body_dite_neg hempty).symm.trans hrun
-      obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
-      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      have eq := (Prod.mk.inj (Result.ok_injective h)).2
-      subst s'
-      exact ⟨hrep, ArenasExtend.refl s, ArenasExtend.refl s⟩
+      exact ⟨rep_release_loop hrep hloop, by rw [hshape]; exact ArenasExtend.refl s,
+        by rw [hshape]; exact ArenasExtend.refl s⟩
 
 end ReleaseMemory
 

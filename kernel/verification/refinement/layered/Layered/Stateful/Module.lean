@@ -24969,7 +24969,7 @@ private theorem arenaReadsSymm {T : Type} [ArenaRecord T] {a b : verified_arena.
     (h : ArenaReads a b) (ha : ArenaWF a) : ArenaReads b a :=
   ⟨fun _ => ha, h.cell.symm, h.len.symm⟩
 
-private theorem arenasExtendFromReads {s s' : parse.Input}
+theorem arenasExtendFromReads {s s' : parse.Input}
     (packed : ArenaReads s.t.scope.packed s'.t.scope.packed)
     (extra : ArenaReads s.t.scope.extra s'.t.scope.extra)
     (args : ArenaReads s.t.scope.level_args s'.t.scope.level_args)
@@ -25008,7 +25008,7 @@ private theorem arenasExtendFromReads {s s' : parse.Input}
       arenaReadsExtend n, arenaReadsExtend sLit⟩,
     arenaReadsExtend l, arenaReadsExtend nm, arenaReadsExtend nk⟩
 
-private theorem extendingBaseOfThaw {s s' : parse.Input} {img : flat.Image}
+theorem extendingBaseOfThaw {s s' : parse.Input} {img : flat.Image}
     (w : Layered.Check.ExtendingBaseWitness s img)
     (packed : ArenaReads s.t.scope.packed s'.t.scope.packed)
     (extra : ArenaReads s.t.scope.extra s'.t.scope.extra)
@@ -36139,7 +36139,7 @@ private theorem loadedEnvReadFields {names : verified_arena.Arena (alloc.sync.Ar
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     mapLedger_default_holders dl, mapLedger_default_holders nl⟩
 
-private theorem thawedNameKeys {ev ev' : env.Environment} (old : PackedNameKeysOK ev)
+theorem thawedNameKeys {ev ev' : env.Environment} (old : PackedNameKeysOK ev)
     (names : ArenaReads ev.names ev'.names) (keys : ArenaReads ev.name_keys ev'.name_keys)
     (nameMap : ∀ k, nameGet ev' k = nameGet ev k)
     (intern : ∀ k, internGet ev' k = internGet ev k) : PackedNameKeysOK ev' := by
@@ -36905,14 +36905,14 @@ private def FlatSamePages {T : Type} (f f' : storage.Flat T) : Prop :=
   | some p, some p' => SamePages p p'
   | _, _ => False
 
-private def BaseSamePages {T : Type} (b b' : storage.Base T) : Prop :=
+def BaseSamePages {T : Type} (b b' : storage.Base T) : Prop :=
   b'.values = b.values ∧ b'.len = b.len ∧
   match b.flat, b'.flat with
   | none, none => True
   | some f, some f' => FlatSamePages f f'
   | _, _ => False
 
-private theorem BaseSamePages.refl {T : Type} (b : storage.Base T) : BaseSamePages b b := by
+theorem BaseSamePages.refl {T : Type} (b : storage.Base T) : BaseSamePages b b := by
   refine ⟨rfl, rfl, ?_⟩
   cases hb : b.flat with
   | none => trivial
@@ -36922,7 +36922,7 @@ private theorem BaseSamePages.refl {T : Type} (b : storage.Base T) : BaseSamePag
     | none => trivial
     | some p => exact samePages_refl p
 
-private theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
+theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
     (h1 : BaseSamePages a b) (h2 : BaseSamePages b c) : BaseSamePages a c := by
   refine ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, ?_⟩
   have hf1 := h1.2.2
@@ -36937,7 +36937,7 @@ private theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
     simp only [hpa, hpb, hpc] at hpg1 hpg2 ⊢
   exact samePages_trans hpg1 hpg2
 
-private theorem BaseSamePages.flatBaseOK {T : Type} {R : storage.PageRecord T}
+theorem BaseSamePages.flatBaseOK {T : Type} {R : storage.PageRecord T}
     {b b' : storage.Base T} (valid : FlatBaseOK R b) (same : BaseSamePages b b') :
     FlatBaseOK R b' ∧ b'.len = b.len ∧
       ∀ i, storage.Base.get R b' i = storage.Base.get R b i := by
@@ -37013,7 +37013,7 @@ private theorem BaseSamePages.matchesArena {T : Type} [ArenaRecord T] {R : stora
   exact ⟨hb, by rw [len, valid.2.1], fun i hi => by
     rw [read]; exact valid.2.2 i (by rwa [len] at hi)⟩
 
-private theorem BaseSamePages.baseImage {T : Type} {b b' : storage.Base T}
+theorem BaseSamePages.baseImage {T : Type} {b b' : storage.Base T}
     {baseImg : Option (alloc.sync.Arc flat.Image)}
     (h : ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
     (same : BaseSamePages b b') :
@@ -37032,7 +37032,7 @@ private theorem BaseSamePages.baseImage {T : Type} {b b' : storage.Base T}
       rw [hpg.1]
       exact h fl hb pg hp
 
-private theorem BaseSamePages.baseUncached {T : Type} (R : storage.PageRecord T)
+theorem BaseSamePages.baseUncached {T : Type} (R : storage.PageRecord T)
     {b b' : storage.Base T} {i : Usize} {v : T}
     (same : BaseSamePages b b') (h : Leap.Image.BaseUncached R b i v) :
     Leap.Image.BaseUncached R b' i v := by
@@ -37151,20 +37151,20 @@ private theorem BaseSamePages.share_self {T : Type} {b b' : storage.Base T}
       subst hb'
       simp only [hvals, hlen, hpre, hch, hse, htail, ← hvalEq, ← htailEq, ← hchEq]
 
-private def MapSamePages {K V : Type} (m m' : storage.Map K V) : Prop :=
+def MapSamePages {K V : Type} (m m' : storage.Map K V) : Prop :=
   m'.«local» = m.«local» ∧ m'.removed = m.removed ∧ m'.len = m.len ∧ m'.undo = m.undo ∧
   match m.flat, m'.flat with
   | none, none => True
   | some fm, some fm' => fm'.lookup = fm.lookup ∧ BaseSamePages fm.entries fm'.entries
   | _, _ => False
 
-private theorem MapSamePages.refl {K V : Type} (m : storage.Map K V) : MapSamePages m m := by
+theorem MapSamePages.refl {K V : Type} (m : storage.Map K V) : MapSamePages m m := by
   refine ⟨rfl, rfl, rfl, rfl, ?_⟩
   cases hm : m.flat with
   | none => trivial
   | some fm => exact ⟨rfl, BaseSamePages.refl _⟩
 
-private theorem MapSamePages.trans {K V : Type} {a b c : storage.Map K V}
+theorem MapSamePages.trans {K V : Type} {a b c : storage.Map K V}
     (h1 : MapSamePages a b) (h2 : MapSamePages b c) : MapSamePages a c := by
   refine ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1, ?_⟩
   have hf1 := h1.2.2.2.2
@@ -37173,7 +37173,7 @@ private theorem MapSamePages.trans {K V : Type} {a b c : storage.Map K V}
     simp only [ha, hb, hc] at hf1 hf2 ⊢
   exact ⟨hf2.1.trans hf1.1, hf1.2.trans hf2.2⟩
 
-private theorem MapSamePages.mapImage {K V : Type} {m m' : storage.Map K V}
+theorem MapSamePages.mapImage {K V : Type} {m m' : storage.Map K V}
     {baseImg : Option (alloc.sync.Arc flat.Image)}
     (h : ∀ fa, m.flat = some fa → ∀ fl, fa.entries.flat = some fl →
       ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
@@ -37188,7 +37188,7 @@ private theorem MapSamePages.mapImage {K V : Type} {m m' : storage.Map K V}
     simp only [hm, hfa'] at hf
     exact hf.2.baseImage (h fa hm)
 
-private theorem MapSamePages.flatMapOK {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+theorem MapSamePages.flatMapOK {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
     (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
     {m m' : storage.Map K V} {unique : Bool} {keyOK : K → Prop}
