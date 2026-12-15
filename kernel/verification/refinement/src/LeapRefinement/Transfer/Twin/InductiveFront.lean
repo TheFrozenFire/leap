@@ -1103,15 +1103,15 @@ theorem inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiag
     inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once c u = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once.eq_body] at h
   unfold inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+  change Std.bind (env.Environment.impl.names c.1) _ = ok r
   obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  have haEq : a = c.1.names := (Result.ok_injective ha).symm
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   obtain ⟨args, mid, hr, h⟩ := body_bind_ok h
   have hr' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i = ok args :=
-    arena_index_transfer .ArcStr hw hq hr
-  obtain ⟨p0, hp0⟩ := body_prefix _ _ hr
-  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
-  rw [ha, hi, bind_ok, hr', bind_ok]
+    arena_index_transfer .ArcStr (haEq ▸ hw) hq hr
+  rw [ha, bind_ok, hi, bind_ok, hr', bind_ok]
   exact (body_lift_ok h).1
 
 /-- `dependencies::check`'s inner loop (`inductive/dependencies.rs:302-311`): on a needed name it reads the
@@ -1165,41 +1165,42 @@ theorem inductive.dependencies.check_loop8_loop0_src
   dsimp only at hrun hw0 ⊢
   rw [inductive.dependencies.check_loop8_loop0]
   by_cases hlt : idx < nms.len
-  · rw [dif_pos hlt] at hrun
-    simp only [hlt, ↓reduceIte]
-    obtain ⟨name, hname, hrun⟩ := bind_lift_ok hrun
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    rw [ite_eq_left hlt]
+    obtain ⟨«name», hname, hrun⟩ := bind_lift_ok hrun
+    rw [hname, bind_ok]
     obtain ⟨b, hb, hrun⟩ := bind_lift_ok hrun
+    rw [hb, bind_ok]
     by_cases hbt : b = true
-    · rw [dif_pos hbt] at hrun
-      simp only [hbt, ↓reduceIte]
+    · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+      rw [ite_eq_left hbt]
       obtain ⟨a, ha, hrun⟩ := bind_lift_ok hrun
+      have haEq : a = inp.env.names := (Result.ok_injective ha).symm
       obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
       obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
       obtain ⟨a1, midA, hrA, hrun⟩ := bind_body_ok hrun
       have hrA' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
           alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i4 = ok a1 :=
-        arena_index_transfer .ArcStr hw0 hq0 hrA
+        arena_index_transfer .ArcStr (haEq ▸ hw0) hq0 hrA
       obtain ⟨pA, hpA⟩ := body_prefix _ _ hrA
       have hqA : AllReplies (LegalReply pureClosures own) midA := allReplies_suffix (hpA ▸ hq0)
       obtain ⟨a2, ha2, hrun⟩ := bind_lift_ok hrun
+      have ha2Eq : a2 = a := Result.ok_injective (ha2.symm.trans ha)
       obtain ⟨i5, hi5, hrun⟩ := bind_lift_ok hrun
       obtain ⟨a3, midB, hrB, hrun⟩ := bind_body_ok hrun
       have hrB' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a2 i5 = ok a3 :=
-        arena_index_transfer .ArcStr hw0 hqA hrB
-      obtain ⟨pB, hpB⟩ := body_prefix _ _ hrB
-      have hqB : AllReplies (LegalReply pureClosures own) midB := allReplies_suffix (hpB ▸ hqA)
-      rw [hname, hb, bind_ok, ha, hi3, hi4, bind_ok, hrA', bind_ok, ha2, hi5, bind_ok, hrB', bind_ok]
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i5 = ok a3 :=
+        ha2Eq ▸ arena_index_transfer .ArcStr ((ha2Eq.trans haEq) ▸ hw0) hqA hrB
+      rw [ha, bind_ok, hi3, bind_ok, hi4, bind_ok, hrA', bind_ok, bind_ok, hi5, bind_ok, hrB', bind_ok]
       exact (MBody.evalWith_lift_ok hrun).1
-    · rw [dif_neg hbt] at hrun
-      simp only [hbt, ↓reduceIte, Bool.false_eq_true]
+    · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+      rw [ite_eq_right hbt]
       obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
-      have hrec := hcall () (ind, inp, kn, nn, sn, cn, dwl, i3, need, miss, nms, seen, nxt, t0, t0', t0'')
+      rw [hi3, bind_ok]
+      exact hcall () (ind, inp, kn, nn, sn, cn, dwl, i3, need, miss, nms, seen, nxt, t0, t0', t0'')
         _ _ _ (MBody.evalWith_call_ok hrun) hw0 hq0
-      rw [hname, hb, bind_ok, hi3, bind_ok]
-      exact hrec
-  · rw [dif_neg hlt] at hrun
-    simp only [hlt, ↓reduceIte]
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    rw [ite_eq_right hlt]
     exact (MBody.evalWith_lift_ok hrun).1
 
 end Leap.Host.Transfer
