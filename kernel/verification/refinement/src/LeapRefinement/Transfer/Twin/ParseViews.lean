@@ -349,6 +349,151 @@ theorem parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOption
     (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord c.1 c.2 = ok r
   exact Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
 
+/-- A returning run of `quotient.prerequisite_of` gives the source equation: it reads the environment's
+name map, and when the name is the root of the local view, resolves it through `visible_constant`. -/
+theorem quotient.prerequisite_of_src {input : parse.Input} {text : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
+    (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ fm, input.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of input text).eval
+      (Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of input text).entry q = ok (r, rest)) :
+    quotient.prerequisite_of input text = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of.eq_body] at h
+  unfold quotient.prerequisite_of
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  rw [hm, bind_ok]
+  have hm' : m = alloc.sync.Arc.deref input.env.name_map := (Result.ok_injective hm).symm
+  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
+    (fun fm hfm => hnm fm (by rw [hm'] at hfm; exact hfm)) hq hg
+  rw [hg', bind_ok]
+  obtain ⟨u, hu⟩ := body_prefix _ _ hg
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+    rw [hb, bind_ok]
+    by_cases hbool : b = true
+    · replace h := (body_dite_pos hbool).symm.trans h
+      simp only [hbool, ↓reduceIte]
+      obtain ⟨v, mid2, hvis, h⟩ := body_bind_ok h
+      have hvis' : parse.views.Input.visible_constant input val = ok v :=
+        parse.views.Input.visible_constant_src (fun _ _ _ => hloc) hq1 hvis
+      rw [hvis', bind_ok]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hbool).symm.trans h
+      simp only [hbool, ↓reduceIte, Bool.false_eq_true]
+      exact (body_lift_ok h).1
+
+/-- A returning run of `DependencyWalk.declaration_resolving` gives the source equation. Only the
+`env.Kind.Quot` arm reads the name map; every other arm and the three dependency loops are pure. -/
+theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
+    {self : inductive.dependencies.DependencyWalk} {input : parse.Input} {d : env.Decl}
+    {seen_names needed : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {missing : Usize} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : inductive.dependencies.DependencyWalk ×
+      (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+      (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) × Usize}
+    (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ fm, input.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+        self input d seen_names needed missing).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+        self input d seen_names needed missing).entry q = ok (r, rest)) :
+    inductive.dependencies.DependencyWalk.declaration_resolving
+      self input d seen_names needed missing = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving.eq_body] at h
+  unfold inductive.dependencies.DependencyWalk.declaration_resolving
+  obtain ⟨v, hv, h⟩ := body_bind_lift_ok h
+  rw [hv, bind_ok]
+  dsimp only at h ⊢
+  cases hk : d.kind with
+  | Definition value _ =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+  | Inductive _ _ _ _ _ _ _ _ _ =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+  | Constructor _ _ _ =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+  | Recursor _ _ _ _ _ _ _ =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+  | Quot kind =>
+    dsimp only at h ⊢
+    obtain ⟨o, mid1, ho, h⟩ := bind_body_ok h
+    have ho' : quotient.prerequisite_of input (toStr "Eq") = ok o :=
+      quotient.prerequisite_of_src hnm hloc hq ho
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ ho
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := by
+      rw [hpre] at hq; exact allReplies_suffix hq
+    rw [ho', bind_ok]
+    cases o with
+    | none =>
+      dsimp only at h ⊢
+      obtain ⟨t, ht, h⟩ := bind_lift_ok h
+      rw [ht, bind_ok]
+      dsimp only at h ⊢
+      exact (MBody.evalWith_lift_ok h).1
+    | some name =>
+      dsimp only at h ⊢
+      obtain ⟨t, ht, h⟩ := bind_lift_ok h
+      rw [ht, bind_ok]
+      by_cases hm : t.2.2.2 ≠ 0#usize
+      · rw [ite_eq_left hm] at h ⊢
+        obtain ⟨s, hs, h⟩ := bind_lift_ok h
+        rw [hs, bind_ok]
+        obtain ⟨b, hb, h⟩ := bind_lift_ok h
+        rw [hb, bind_ok]
+        obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
+        rw [hb1, bind_ok]
+        by_cases hb1' : b1 = true
+        · rw [ite_eq_left hb1'] at h ⊢
+          obtain ⟨o1, mid2, ho1, h⟩ := bind_body_ok h
+          have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
+            quotient.prerequisite_of_src hnm hloc hq1 ho1
+          obtain ⟨pre2, hpre2⟩ := body_prefix _ _ ho1
+          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := by
+            rw [hpre2] at hq1; exact allReplies_suffix hq1
+          rw [ho1', bind_ok]
+          cases o1 with
+          | none =>
+            dsimp only at h ⊢
+            exact (MBody.evalWith_lift_ok h).1
+          | some name2 =>
+            dsimp only at h ⊢
+            obtain ⟨t2, ht2, h⟩ := bind_lift_ok h
+            rw [ht2, bind_ok]
+            dsimp only at h ⊢
+            exact (MBody.evalWith_lift_ok h).1
+        · rw [ite_eq_right hb1'] at h ⊢
+          dsimp only at h ⊢
+          exact (MBody.evalWith_lift_ok h).1
+      · rw [ite_eq_right hm] at h ⊢
+        dsimp only at h ⊢
+        exact (MBody.evalWith_lift_ok h).1
+  | Axiom =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+  | Opaque =>
+    dsimp only at h ⊢
+    exact (MBody.evalWith_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
