@@ -158,13 +158,6 @@ private theorem ctx_map_renameN {ζ₁ ζ₂ : Sigs} {ℓ a b : Nat} (pre : ζ�
       (Ctx.renameN ρ (Ctx.map pre Δ')).snoc ((A.map pre).rename (ρ.liftN k))
     rw [ih, Expr.map_rename]
 
-private theorem ren_liftN_castAdd {m n : Nat} (ρ : Ren m n) :
-    ∀ (k : Nat) (v : Var m), Ren.liftN ρ k (v.castAdd k) = (ρ v).castAdd k
-  | 0, _ => rfl
-  | k + 1, v => by
-    change (Ren.liftN ρ k).lift (v.castAdd k).castSucc = ((ρ v).castAdd k).castSucc
-    rw [Ren.lift_castSucc, ren_liftN_castAdd ρ k v]
-
 private theorem expr_instSelf_liftSelf_here {ζ : Sigs} {σ : IndSig} {ℓ n : Nat}
     (e : Expr (ζ.snoc (.inductive σ)) ℓ n) :
     (e.mapHead ((Sigs.Prefix.step Sigs.Prefix.refl).toHeadRen.liftSelf (.inductive σ))).instSelf .here = e := by
@@ -1580,33 +1573,6 @@ def toPubPrefix {ζ : Sigs} {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ ℓ₀ p r : 
       .var ⟨fe.np + ((ev.ordBefore m)[f]'hf).val, by
         have := (ordBefore_getElem_eq_ordFields ev m f hf).2; omega⟩
 
-private theorem subst_liftN_var_ge {ζ : Sigs} {ℓ a b : Nat} (σ : Subst ζ ℓ a b) :
-    ∀ (k : Nat) (i : Fin k),
-      σ.liftN k (Fin.natAdd a i) = .var (Fin.natAdd b i)
-  | 0, i => i.elim0
-  | k + 1, i => by
-    cases i using Fin.lastCases with
-    | last =>
-      have h1 : Fin.natAdd a (Fin.last k) = Fin.last (a + k) := Fin.ext rfl
-      have h2 : Fin.natAdd b (Fin.last k) = Fin.last (b + k) := Fin.ext rfl
-      change (σ.liftN k).lift (Fin.natAdd a (Fin.last k)) = _
-      rw [h1, h2, Subst.lift_last]
-    | cast i =>
-      have h1 : Fin.natAdd a i.castSucc = (Fin.natAdd a i).castSucc := Fin.ext rfl
-      change (σ.liftN k).lift (Fin.natAdd a i.castSucc) = _
-      rw [h1, Subst.lift_castSucc, subst_liftN_var_ge σ k i]
-      exact congrArg Expr.var (Ren.wkFrom_of_lt _ (Fin.natAdd b i).isLt)
-
-private theorem subst_liftN_castAdd {ζ : Sigs} {ℓ a b : Nat} (σ : Subst ζ ℓ a b) :
-    ∀ (k : Nat) (v : Var a),
-      σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k)
-  | 0, v => by change σ v = (σ v).rename Ren.id; exact (Expr.rename_id _).symm
-  | k + 1, v => by
-    change (σ.liftN k).lift (v.castAdd k).castSucc = _
-    rw [Subst.lift_castSucc, subst_liftN_castAdd σ k v]
-    simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-    congr 1; funext u; ext; simp [Ren.comp, Ren.wkFrom, show u.val < b + k by omega]
-
 theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {j : Fin (b.types.length + syn.registry.length)} {cExp : Fin (ctorsOfT syn.outss j.val)}
@@ -1656,7 +1622,7 @@ theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
         by_cases h1 : idx < bev.fe.np
         · refine ⟨⟨idx, by omega⟩, by simp [ordLocalMap, hidx, h1], ?_⟩
           have hv1 : (⟨idx, hlt⟩ : Var (bev.fe.np + m + k)) = (⟨idx, by omega⟩ : Var (bev.fe.np + m)).castAdd k := Fin.ext rfl
-          rw [hv1, subst_liftN_castAdd, collapseSubst_param P ev m hm ⟨idx, h1⟩]
+          rw [hv1, subst_liftN_castAdd_rename, collapseSubst_param P ev m hm ⟨idx, h1⟩]
           rfl
         · by_cases h2 : idx < bev.fe.np + m
           · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev]; omega⟩
@@ -1689,14 +1655,14 @@ theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
             have hv1 : (⟨idx, hlt⟩ : Var (bev.fe.np + m + k)) =
                 (⟨bev.fe.np + g'.val, by dsimp [g']; omega⟩ : Var (bev.fe.np + m)).castAdd k :=
               Fin.ext (by dsimp [g']; omega)
-            rw [hv1, subst_liftN_castAdd, collapseSubst_ordField P ev m hm g' (by dsimp [g']; omega) hord]
+            rw [hv1, subst_liftN_castAdd_rename, collapseSubst_ordField P ev m hm g' (by dsimp [g']; omega) hord]
             rfl
           · refine ⟨⟨bev.fe.np + (ev.ordBefore m).length + (idx - (bev.fe.np + m)), by omega⟩,
               by simp [ordLocalMap, hidx, h1, h2, hlt], ?_⟩
             have hv1 : (⟨idx, hlt⟩ : Var (bev.fe.np + m + k)) =
                 Fin.natAdd (bev.fe.np + m) ⟨idx - (bev.fe.np + m), by omega⟩ :=
               Fin.ext (by simp; omega)
-            rw [hv1, subst_liftN_var_ge]; rfl
+            rw [hv1, Subst.liftN_var]; rfl
       · cases hloc
   · intro x v₁ v₂ hloc hord
     unfold localMapT at hloc; unfold ordLocalMap at hord
@@ -1712,7 +1678,7 @@ theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           subst hord
           have hv2 : (⟨idx, by omega⟩ : Var (bev.fe.np + (ev.ordBefore m).length + k)) =
               (⟨idx, by omega⟩ : Var (bev.fe.np + (ev.ordBefore m).length)).castAdd k := Fin.ext rfl
-          rw [hv2, subst_liftN_castAdd]
+          rw [hv2, subst_liftN_castAdd_rename]
           simp [toPubPrefix, h1]
         · by_cases h2 : idx < bev.fe.np + m
           · let g' : Fin ev.nf := ⟨idx - bev.fe.np, by dsimp [ev]; omega⟩
@@ -1725,7 +1691,7 @@ theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
                   Var (bev.fe.np + (ev.ordBefore m).length + k)) =
                   (⟨bev.fe.np + (ev.ordBefore g'.val).length, by omega⟩ :
                     Var (bev.fe.np + (ev.ordBefore m).length)).castAdd k := Fin.ext rfl
-              rw [hv2, subst_liftN_castAdd]
+              rw [hv2, subst_liftN_castAdd_rename]
               simp only [toPubPrefix, show ¬ (bev.fe.np + (ev.ordBefore g'.val).length < bev.fe.np) by omega,
                 ↓reduceDIte, Nat.add_sub_cancel_left]
               have hget := (ordBefore_getElem_eq_ordFields ev m (ev.ordBefore g'.val).length hltOrd).1
@@ -1740,7 +1706,7 @@ theorem ordLocalMap_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
                 Var (bev.fe.np + (ev.ordBefore m).length + k)) =
                 Fin.natAdd (bev.fe.np + (ev.ordBefore m).length) ⟨idx - (bev.fe.np + m), by omega⟩ :=
               Fin.ext (by simp)
-            rw [hv2, subst_liftN_var_ge]
+            rw [hv2, Subst.liftN_var]
             exact congrArg Expr.var (Fin.ext (by simp; omega))
       · cases hloc
 
@@ -2487,7 +2453,7 @@ private theorem prim_recPhase_sortCongr (P : Pred) (b : BlockDecl) (syn : BlockS
       have h1 : (⟨q.val, Nat.lt_of_lt_of_le q.isLt (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length + arityR)) =
           (⟨q.val, Nat.lt_of_lt_of_le q.isLt (Nat.le_add_right _ _)⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length)).castAdd arityR := Fin.ext rfl
       change (Expr.var _).subst _ = _
-      rw [Expr.subst_var, h1, subst_liftN_castAdd]
+      rw [Expr.subst_var, h1, subst_liftN_castAdd_rename]
       rw [toPubPrefix_of_lt ev _ _ _ q.isLt]; rfl
     rw [hqEq]
     have hget := hIdxSub_exp (Fin.castAdd (bev.fe.nidx t') q)
@@ -2524,7 +2490,7 @@ private theorem prim_recPhase_sortCongr (P : Pred) (b : BlockDecl) (syn : BlockS
         have h1 : (⟨q0.val, Nat.lt_of_lt_of_le q0.isLt (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length + arityR)) =
             (⟨q0.val, Nat.lt_of_lt_of_le q0.isLt (Nat.le_add_right _ _)⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length)).castAdd arityR := Fin.ext rfl
         change (Expr.var _).subst _ = _
-        rw [Expr.subst_var, h1, subst_liftN_castAdd]
+        rw [Expr.subst_var, h1, subst_liftN_castAdd_rename]
         rw [toPubPrefix_of_lt ev _ _ _ q0.isLt]; rfl
       rw [hpsEq]
       have hpa := (auxSort_params_typed P b syn bev a' q).mono (K₂ := .all) (fun _ _ _ => trivial)
@@ -2922,7 +2888,7 @@ private theorem prim_posGetRec_inst (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     have h1 : (⟨q.val, Nat.lt_of_lt_of_le q.isLt (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length + ev.recArity rIdx)) =
         (⟨q.val, Nat.lt_of_lt_of_le q.isLt (Nat.le_add_right _ _)⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length)).castAdd (ev.recArity rIdx) := Fin.ext rfl
     rw [Expr.var_wkN, Expr.var_wkN, h1]
-    refine Eq.trans ?_ (congrArg Expr.var (ren_liftN_castAdd _ _ _)).symm
+    refine Eq.trans ?_ (congrArg Expr.var (ren_liftN_castAdd_apply _ _ _)).symm
     exact congrArg Expr.var (Fin.ext rfl)
   · funext i; rw [Expr.instL_param]; exact hidxF i
 
