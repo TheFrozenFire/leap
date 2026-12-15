@@ -12451,7 +12451,11 @@ fn check_staged_add_decl<C: Core>(
         }
         _ => None,
     };
-    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits).is_ok());
+    let axiom = if matches!(&refusal, StagedRefusal::Kernel(Some(r), _) if r.exhausted()) {
+        None
+    } else {
+        elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits))
+    };
     let mut retained = None;
     if let Some(axiom) = axiom {
         let name = axiom.name;
@@ -12468,7 +12472,7 @@ fn check_staged_add_decl<C: Core>(
         rt.elab().queue_aux_decl(queued);
         retained = Some(name);
     } else if let [d] = &aux[..] {
-        rt.elab().add_preliminary_aux(d.constant(), d.exported);
+        rt.elab().add_preliminary_aux(d.constant(), d.exported, crate::meta::aux::Check::Omitted);
         retained = Some(d.name);
     }
     if let Some(name) = retained {
@@ -12607,10 +12611,14 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         let result = (|| {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
+                // An asynchronous predecessor owns its refusal and its recovery.
+                // Keep it out of the synchronous candidate's atomic check.
+                elab.m.submit_pending_kernel_declarations()?;
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
-                    let recovered = elab.publish_refused(decls, mutual, &limits)?;
+                    let exhausted = report.as_ref().is_some_and(crate::kernel::report::Report::exhausted);
+                    let recovered = elab.publish_refused(decls, mutual, &limits, exhausted)?;
                     refused = Some((report, recovered));
                     return Err(e);
                 }

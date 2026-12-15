@@ -2089,6 +2089,484 @@ else
 fi
 rm -rf "$w/conc" "$w/home-conc"
 
+# lake-lean-args: Lake `moreLeanArgs` / `weakLeanArgs` `-D` parity across `leap build`, `leap lean`, and `leap serve`
+# (per-package/library/exe scope, precedence, setup and source overrides, dependency isolation, warm option-change
+# cache invalidation including 20k heartbeats, and malformed/unknown/cross-module option diagnostics).
+mkdir -p "$w/la-dep" "$w/la-ws/Exe" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/la-scratch" "$w/la-standalone"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-dep/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-ws/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-weak/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-hb/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-diag/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-scratch/lean-toolchain"
+
+# 1. Multi-package/library/exe precedence, setup/source overrides, library-registered option, and dependency isolation.
+cat > "$w/la-dep/lakefile.toml" <<'TOML'
+name = "la_dep"
+moreLeanArgs = ["-DmaxHeartbeats=88888"]
+[[lean_lib]]
+name = "LaDep"
+TOML
+cat > "$w/la-dep/LaDep.lean" <<'LEAN'
+import Lean
+register_option laDep.flag : Bool := { defValue := false, descr := "dep flag" }
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  IO.println s!"LADEP_HB={maxHeartbeats.get (← getOptions)}"
+LEAN
+
+cat > "$w/la-ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package la_ws where
+  weakLeanArgs := #["-DmaxHeartbeats=11111", "-Dweak.laUnknown=true", "-j1"]
+  moreLeanArgs := #["-DmaxHeartbeats=22222"]
+  moreGlobalServerArgs := #["-DmaxHeartbeats=15000"]
+  moreServerOptions := #[⟨`pp.explicit, true⟩]
+
+require la_dep from "../la-dep"
+
+lean_lib LibA
+lean_lib LibB where
+  weakLeanArgs := #["-DmaxHeartbeats=33333"]
+lean_lib LibC where
+  moreLeanArgs := #["-D", "maxHeartbeats=44444", "-DlaDep.flag=true"]
+lean_lib LibD where
+  moreLeanArgs := #["-DmaxHeartbeats=44444"]
+  leanOptions := #[⟨`maxHeartbeats, 55555⟩]
+lean_lib LibW1 where
+  moreLeanArgs := #["-Dweak.maxHeartbeats=20000"]
+  leanOptions := #[⟨`maxHeartbeats, 40000⟩]
+lean_lib LibW2 where
+  moreLeanArgs := #["-DmaxHeartbeats=20000"]
+  leanOptions := #[⟨`weak.maxHeartbeats, 40000⟩]
+lean_lib LibSrc where
+  moreLeanArgs := #["-DmaxHeartbeats=20000"]
+lean_lib LibNoImport where
+  moreLeanArgs := #["-DlaDep.flag=true"]
+lean_exe laexe where
+  root := `Exe.Main
+  moreLeanArgs := #["-DmaxHeartbeats=66666"]
+LEAN
+
+la_mkmod() {
+  cat > "$1" <<LEAN
+import Lean
+$3
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"$2_HB={maxHeartbeats.get o} EXP={pp.explicit.get o} $4"
+LEAN
+}
+la_mkmod "$w/la-ws/LibA.lean" "LIBA" "import LaDep" ""
+la_mkmod "$w/la-ws/LibB.lean" "LIBB" "" ""
+la_mkmod "$w/la-ws/LibC.lean" "LIBC" "import LaDep" 'DEPFLAG={laDep.flag.get o}'
+la_mkmod "$w/la-ws/LibD.lean" "LIBD" "" ""
+la_mkmod "$w/la-ws/LibW1.lean" "LIBW1" "" ""
+la_mkmod "$w/la-ws/LibW2.lean" "LIBW2" "" ""
+la_mkmod "$w/la-ws/LibNoImport.lean" "LIBNOIMP" "" ""
+cat > "$w/la-ws/LibSrc.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+set_option maxHeartbeats 77777 in
+#eval show CommandElabM Unit from do
+  IO.println s!"LIBSRC_IN={maxHeartbeats.get (← getOptions)}"
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  IO.println s!"LIBSRC_OUT={maxHeartbeats.get (← getOptions)}"
+LEAN
+cat > "$w/la-ws/Exe/Main.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  IO.println s!"EXE_HB={maxHeartbeats.get (← getOptions)}"
+def main : IO Unit := pure ()
+LEAN
+
+HOME_NAME=la-ws build la-build-1 "$w/la-ws" --no-olean LibA LibB LibC LibD LibW1 LibW2 LibSrc Exe.Main; c_la_b1=$?
+# LibNoImport uses `-DlaDep.flag=true` without importing `LaDep`: must fail (no cross-module option leakage).
+HOME_NAME=la-ws build la-noimp "$w/la-ws" --no-olean LibNoImport; c_la_noimp=$?
+
+# `leap lean` on declared modules: applies `moreLeanArgs`, `leanOptions` overrides `moreLeanArgs`.
+la_run_lean() {
+  local name=$1 dir=$2 file=$3 home=$w/home-${HOME_NAME:-$1}; shift 3
+  mkdir -p "$home/.cache/leap/toolchains"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
+  (cd "$dir" && HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" lean "$@"' "$BIN" "$file" "$@") > "$out/$name.log" 2>&1
+}
+HOME_NAME=la-ws la_run_lean la-lean-c "$w/la-ws" LibC.lean; c_la_lc=$?
+HOME_NAME=la-ws la_run_lean la-lean-d "$w/la-ws" LibD.lean; c_la_ld=$?
+HOME_NAME=la-ws la_run_lean la-lean-c-cli "$w/la-ws" LibC.lean -- -DmaxHeartbeats=99999; c_la_lcc=$?
+HOME_NAME=la-ws la_run_lean la-lean-d-cli "$w/la-ws" LibD.lean -- -DmaxHeartbeats=99999; c_la_ldc=$?
+
+# Warm dependency `moreLeanArgs` change: 88888 -> 77777 must invalidate dependency-set + UserCache and rebuild LaDep.
+cat > "$w/la-dep/lakefile.toml" <<'TOML'
+name = "la_dep"
+moreLeanArgs = ["-DmaxHeartbeats=77777"]
+[[lean_lib]]
+name = "LaDep"
+TOML
+HOME_NAME=la-ws build la-dep-warm "$w/la-ws" --no-olean LibA; c_la_depw=$?
+
+# Editor (`leap serve`) on LibC & LibD: uses `serverOptions` + `moreGlobalServerArgs`, NOT `moreLeanArgs`/`weakLeanArgs`.
+# Then mutate `la-dep/lakefile.toml` (77777 -> 66666) and verify LSP `never` detects stale dep while `always` rebuilds it.
+la_lsp_probe() {
+  local log=$1 wsdir=$2 file=$3 mode=$4 home=$5
+  HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    python3 - "$BIN" "$wsdir" "$file" "$mode" > "$log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+bin_path, ws_dir, target_rel, dep_mode = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+target = ws_dir / target_rel
+uri = "file://" + str(target)
+text = target.read_text()
+proc = subprocess.Popen(
+    ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+    cwd=str(ws_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+)
+def send(msg):
+    body = json.dumps(msg).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    proc.stdin.flush()
+rx = bytearray()
+def recv(deadline):
+    while True:
+        sep = rx.find(b"\r\n\r\n")
+        if sep != -1:
+            hdrs = {}
+            for line in rx[:sep].decode("ascii", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                hdrs[k.strip().lower()] = v.strip()
+            n = int(hdrs.get("content-length", "0"))
+            end = sep + 4 + n
+            if len(rx) >= end:
+                body = bytes(rx[sep + 4:end]); del rx[:end]
+                return json.loads(body.decode("utf-8"))
+        rem = deadline - time.time()
+        if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+            return None
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk: return None
+        rx.extend(chunk)
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "rootUri": "file://" + str(ws_dir), "capabilities": {}}})
+deadline = time.time() + 90
+while (m := recv(deadline)) is not None:
+    if m.get("id") == 1: break
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": text},
+    "dependencyBuildMode": dep_mode,
+}})
+diags, saw_progress, saw_empty, done = [], False, False, False
+while time.time() < deadline:
+    m = recv(deadline)
+    if m is None: break
+    method = m.get("method")
+    if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == uri:
+        diags = m["params"].get("diagnostics", [])
+        if saw_empty:
+            done = True; break
+    elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == uri:
+        pl = m["params"].get("processing", [])
+        if any(p.get("kind", 1) == 1 for p in pl):
+            saw_progress = True; saw_empty = False
+        else:
+            saw_empty = True
+            if saw_progress or diags or any(p.get("kind") == 2 for p in pl):
+                done = True; break
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
+try: proc.wait(timeout=10)
+except subprocess.TimeoutExpired: proc.kill()
+print(json.dumps({"done": done, "messages": [d.get("message", "") for d in diags], "errors": [d.get("message", "") for d in diags if d.get("severity", 1) == 1]}))
+sys.exit(0 if done else 1)
+PY
+}
+la_lsp_probe "$out/la-lsp-c.log" "$w/la-ws" LibC.lean always "$w/home-la-ws"; c_la_lspc=$?
+la_lsp_probe "$out/la-lsp-d.log" "$w/la-ws" LibD.lean always "$w/home-la-ws"; c_la_lspd=$?
+cat > "$w/la-dep/lakefile.toml" <<'TOML'
+name = "la_dep"
+moreLeanArgs = ["-DmaxHeartbeats=66666"]
+[[lean_lib]]
+name = "LaDep"
+TOML
+la_lsp_probe "$out/la-lsp-never.log" "$w/la-ws" LibA.lean never "$w/home-la-ws"; c_la_lspn=$?
+la_lsp_probe "$out/la-lsp-always.log" "$w/la-ws" LibA.lean always "$w/home-la-ws"; c_la_lspa=$?
+
+# 2. Weak-only workspace: `leap build` uses `pkg.weakLeanArgs ++ lib.weakLeanArgs` (33333),
+# while `leap lean` omits `weakLeanArgs` (200000) without polluting `leap build`'s cache or `.lake/leap/set`.
+cat > "$w/la-weak/lakefile.toml" <<'TOML'
+name = "la_weak"
+weakLeanArgs = ["-DmaxHeartbeats=11111"]
+[[lean_lib]]
+name = "WLib"
+weakLeanArgs = ["-DmaxHeartbeats=33333"]
+TOML
+la_mkmod "$w/la-weak/WLib.lean" "WONLY" "" ""
+HOME_NAME=la-weak build la-weak-b1 "$w/la-weak" --no-olean WLib; c_la_wb1=$?
+HOME_NAME=la-weak la_run_lean la-weak-lean "$w/la-weak" WLib.lean; c_la_wl=$?
+HOME_NAME=la-weak build la-weak-b2 "$w/la-weak" --no-olean WLib; c_la_wb2=$?
+
+# 3. Real 20k heartbeat enforcement + warm cache invalidation on `moreLeanArgs` and `weakLeanArgs` changes.
+cat > "$w/la-hb/Hb.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  IO.println s!"HB_OPT={maxHeartbeats.get (← getOptions)}"
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := 0
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
+    Core.checkSystem "la_hb_test"
+LEAN
+la_write_hb_toml() {
+  cat > "$w/la-hb/lakefile.toml" <<TOML
+name = "la_hb"
+[[lean_lib]]
+name = "Hb"
+$1
+TOML
+}
+la_write_hb_toml 'moreLeanArgs = ["-DmaxHeartbeats=200000"]'
+HOME_NAME=la-hb build la-hb-more-200 "$w/la-hb" --no-olean Hb; c_la_hm200=$?
+HOME_NAME=la-hb build la-hb-more-200-warm "$w/la-hb" --no-olean Hb; c_la_hm200w=$?
+la_write_hb_toml 'moreLeanArgs = ["-DmaxHeartbeats=20000"]'
+HOME_NAME=la-hb build la-hb-more-20 "$w/la-hb" --no-olean Hb; c_la_hm20=$?
+la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=20000"]'
+HOME_NAME=la-hb build la-hb-weak-20 "$w/la-hb" --no-olean Hb; c_la_hw20=$?
+la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=200000"]'
+HOME_NAME=la-hb build la-hb-weak-200 "$w/la-hb" --no-olean Hb; c_la_hw200=$?
+la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=20000"]'
+HOME_NAME=la-hb build la-hb-weak-20-again "$w/la-hb" --no-olean Hb; c_la_hw20b=$?
+
+# 4. Diagnostics on malformed/invalid `-D` in `moreLeanArgs`, with unused bad libs not breaking unrelated targets.
+cat > "$w/la-diag/lakefile.toml" <<'TOML'
+name = "la_diag"
+[[lean_lib]]
+name = "GoodLib"
+[[lean_lib]]
+name = "OkWeakUnknown"
+moreLeanArgs = ["-Dweak.nonExistentOpt=true", "-R", "-DignoredByR=1"]
+[[lean_lib]]
+name = "BadNoEq"
+moreLeanArgs = ["-Dfoo"]
+[[lean_lib]]
+name = "BadTrailing"
+moreLeanArgs = ["-D"]
+[[lean_lib]]
+name = "BadTypeShadowed"
+moreLeanArgs = ["-DmaxHeartbeats=notanat"]
+leanOptions = { maxHeartbeats = 40000 }
+[[lean_lib]]
+name = "BadUnknown"
+moreLeanArgs = ["-DunknownOpt=true"]
+[[lean_lib]]
+name = "BadWeakType"
+moreLeanArgs = ["-Dweak.maxHeartbeats=notanat"]
+TOML
+for m in GoodLib OkWeakUnknown BadNoEq BadTrailing BadTypeShadowed BadUnknown BadWeakType; do
+  printf 'def x_%s : Nat := 1\n' "$m" > "$w/la-diag/$m.lean"
+done
+HOME_NAME=la-diag build la-diag-good "$w/la-diag" --no-olean GoodLib OkWeakUnknown; c_la_dg=$?
+HOME_NAME=la-diag build la-diag-noeq "$w/la-diag" --no-olean BadNoEq; c_la_dne=$?
+HOME_NAME=la-diag build la-diag-trail "$w/la-diag" --no-olean BadTrailing; c_la_dtr=$?
+HOME_NAME=la-diag build la-diag-type "$w/la-diag" --no-olean BadTypeShadowed; c_la_dty=$?
+HOME_NAME=la-diag build la-diag-unk "$w/la-diag" --no-olean BadUnknown; c_la_duk=$?
+HOME_NAME=la-diag build la-diag-wtype "$w/la-diag" --no-olean BadWeakType; c_la_dwt=$?
+
+# 5. Workspace scratch files outside declared libs (`leap lean`, with and without workspace imports):
+# must carry `root.leanOptions` + `root.moreLeanArgs` (excluding `weakLeanArgs`, `moreServerOptions`, and
+# `moreGlobalServerArgs`), honor CLI `-D` override precedence (`root.moreLeanArgs < CLI -D < root.leanOptions`),
+# enforce a root 20k heartbeat budget, pick up warm `lakefile.toml` edits, and preserve true standalone behavior.
+cat > "$w/la-scratch/lakefile.toml" <<'TOML'
+name = "la_scratch"
+defaultTargets = ["SDep"]
+moreLeanArgs = ["-DmaxHeartbeats=33333", "-Dpp.all=true"]
+weakLeanArgs = ["-DmaxHeartbeats=44444", "-Dpp.explicit=true"]
+moreServerOptions = { pp.universes = true }
+moreGlobalServerArgs = ["-Dpp.notation=false"]
+
+[leanOptions]
+pp.proofs = true
+
+[[lean_lib]]
+name = "SDep"
+moreLeanArgs = ["-DmaxHeartbeats=77777"]
+TOML
+cat > "$w/la-scratch/SDep.lean" <<'LEAN'
+def sDepVal : Nat := 42
+LEAN
+cat > "$w/la-scratch/ScratchNoImp.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"SCR_NOIMP hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppExp={pp.explicit.get o} ppProofs={pp.proofs.get o} ppUniv={pp.universes.get o} ppNot={pp.notation.get o}"
+LEAN
+cat > "$w/la-scratch/ScratchWithImp.lean" <<'LEAN'
+import Lean
+import SDep
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"SCR_WITHIMP dep={sDepVal} hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppExp={pp.explicit.get o} ppProofs={pp.proofs.get o} ppUniv={pp.universes.get o} ppNot={pp.notation.get o}"
+LEAN
+cat > "$w/la-scratch/ScratchHbNoImp.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := 0
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
+    Core.checkSystem "scr_hb_noimp"
+LEAN
+cat > "$w/la-scratch/ScratchHbWithImp.lean" <<'LEAN'
+import Lean
+import SDep
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := sDepVal
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
+    Core.checkSystem "scr_hb_withimp"
+LEAN
+cat > "$w/la-standalone/PureStandalone.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"PURE_STANDALONE hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppProofs={pp.proofs.get o}"
+LEAN
+
+# Cold scratch without workspace import (exercises `--no-targets`), then with CLI `-D` override.
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-1 "$w/la-scratch" ScratchNoImp.lean; c_la_sni1=$?
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-cli "$w/la-scratch" ScratchNoImp.lean -- -DmaxHeartbeats=88888 -Dpp.proofs=false; c_la_snic=$?
+# Cold scratch WITH workspace import (synthetic-module path), then with CLI `-D` override.
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-1 "$w/la-scratch" ScratchWithImp.lean; c_la_swi1=$?
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-cli "$w/la-scratch" ScratchWithImp.lean -- -DmaxHeartbeats=99999 -Dpp.proofs=false; c_la_swic=$?
+# Warm `lakefile.toml` edit: root 20k budget in `[leanOptions]` + changed `moreLeanArgs` must take effect on BOTH paths.
+cat > "$w/la-scratch/lakefile.toml" <<'TOML'
+name = "la_scratch"
+defaultTargets = ["SDep"]
+moreLeanArgs = ["-Dpp.all=false"]
+weakLeanArgs = ["-DmaxHeartbeats=44444", "-Dpp.explicit=true"]
+moreServerOptions = { pp.universes = true }
+moreGlobalServerArgs = ["-Dpp.notation=false"]
+
+[leanOptions]
+maxHeartbeats = 20000
+pp.proofs = false
+
+[[lean_lib]]
+name = "SDep"
+moreLeanArgs = ["-DmaxHeartbeats=77777"]
+TOML
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-warm "$w/la-scratch" ScratchNoImp.lean; c_la_sniw=$?
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-warm "$w/la-scratch" ScratchWithImp.lean; c_la_swiw=$?
+HOME_NAME=la-scratch la_run_lean la-scr-hb-noimp "$w/la-scratch" ScratchHbNoImp.lean; c_la_shni=$?
+HOME_NAME=la-scratch la_run_lean la-scr-hb-wimp "$w/la-scratch" ScratchHbWithImp.lean; c_la_shwi=$?
+# True standalone outside any Lake workspace must keep default 200k / no workspace options.
+HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
+
+la_detail=$(python3 - "$out" "$c_la_b1" "$c_la_noimp" "$c_la_lc" "$c_la_ld" "$c_la_lcc" "$c_la_ldc" "$c_la_depw" \
+  "$c_la_lspc" "$c_la_lspd" "$c_la_lspn" "$c_la_lspa" "$c_la_wb1" "$c_la_wl" "$c_la_wb2" \
+  "$c_la_hm200" "$c_la_hm200w" "$c_la_hm20" "$c_la_hw20" "$c_la_hw200" "$c_la_hw20b" \
+  "$c_la_dg" "$c_la_dne" "$c_la_dtr" "$c_la_dty" "$c_la_duk" "$c_la_dwt" \
+  "$c_la_sni1" "$c_la_snic" "$c_la_swi1" "$c_la_swic" "$c_la_sniw" "$c_la_swiw" "$c_la_shni" "$c_la_shwi" "$c_la_std" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+codes = [int(x) for x in sys.argv[2:]]
+(c_b1, c_noimp, c_lc, c_ld, c_lcc, c_ldc, c_depw,
+ c_lspc, c_lspd, c_lspn, c_lspa, c_wb1, c_wl, c_wb2,
+ c_hm200, c_hm200w, c_hm20, c_hw20, c_hw200, c_hw20b,
+ c_dg, c_dne, c_dtr, c_dty, c_duk, c_dwt,
+ c_sni1, c_snic, c_swi1, c_swic, c_sniw, c_swiw, c_shni, c_shwi, c_std) = codes
+
+def rd(name): return (out / f"{name}.log").read_text()
+
+# 1. Cold build parity & scope/precedence/isolation
+assert c_b1 == 0, f"la-build-1 failed ({c_b1}): {rd('la-build-1')}"
+b1 = rd("la-build-1")
+for want in [
+    "LADEP_HB=88888",
+    "LIBA_HB=22222 EXP=false",
+    "LIBB_HB=22222 EXP=false",
+    "LIBC_HB=44444 EXP=false DEPFLAG=true",
+    "LIBD_HB=55555 EXP=false",
+    "LIBW1_HB=40000 EXP=false",
+    "LIBW2_HB=20000 EXP=false",
+    "LIBSRC_IN=77777",
+    "LIBSRC_OUT=20000",
+    "EXE_HB=66666",
+]:
+    assert want in b1, f"la-build-1 missing {want!r}:\n{b1}"
+
+assert c_noimp != 0 and "unknown configuration option 'laDep.flag'" in rd("la-noimp"), f"la-noimp wrong ({c_noimp}): {rd('la-noimp')}"
+
+# `leap lean` declared modules (and combined explicit CLI `-D` over `moreLeanArgs` vs `leanOptions` over both)
+assert c_lc == 0 and "LIBC_HB=44444 EXP=false DEPFLAG=true" in rd("la-lean-c"), f"la-lean-c wrong ({c_lc}): {rd('la-lean-c')}"
+assert c_ld == 0 and "LIBD_HB=55555 EXP=false" in rd("la-lean-d"), f"la-lean-d wrong ({c_ld}): {rd('la-lean-d')}"
+assert c_lcc == 0 and "LIBC_HB=99999 EXP=false DEPFLAG=true" in rd("la-lean-c-cli"), f"la-lean-c-cli wrong ({c_lcc}): {rd('la-lean-c-cli')}"
+assert c_ldc == 0 and "LIBD_HB=55555 EXP=false" in rd("la-lean-d-cli"), f"la-lean-d-cli wrong ({c_ldc}): {rd('la-lean-d-cli')}"
+
+# Warm dep moreLeanArgs change
+assert c_depw == 0 and "LADEP_HB=77777" in rd("la-dep-warm") and "LIBA_HB=22222" in rd("la-dep-warm"), f"la-dep-warm wrong ({c_depw}): {rd('la-dep-warm')}"
+
+# Editor (`leap serve`)
+assert c_lspc == 0 and c_lspd == 0 and c_lspn == 0 and c_lspa == 0
+lc_lsp = json.loads(rd("la-lsp-c").splitlines()[-1])
+ld_lsp = json.loads(rd("la-lsp-d").splitlines()[-1])
+ln_lsp = json.loads(rd("la-lsp-never").splitlines()[-1])
+la_lsp = json.loads(rd("la-lsp-always").splitlines()[-1])
+assert not lc_lsp["errors"] and any("LIBC_HB=15000 EXP=true" in m for m in lc_lsp["messages"]), f"la-lsp-c wrong: {lc_lsp}"
+assert not ld_lsp["errors"] and any("LIBD_HB=55555 EXP=true" in m for m in ld_lsp["messages"]), f"la-lsp-d wrong: {ld_lsp}"
+assert ln_lsp["errors"] and any("out of date" in e for e in ln_lsp["errors"]), f"la-lsp-never missed stale dep: {ln_lsp}"
+assert not la_lsp["errors"] and any("LIBA_HB=15000 EXP=true" in m for m in la_lsp["messages"]), f"la-lsp-always wrong: {la_lsp}"
+
+# 2. Weak-only build vs `leap lean`
+assert c_wb1 == 0 and "WONLY_HB=33333" in rd("la-weak-b1"), f"la-weak-b1 wrong ({c_wb1}): {rd('la-weak-b1')}"
+assert c_wl == 0 and "WONLY_HB=200000" in rd("la-weak-lean"), f"la-weak-lean wrong ({c_wl}): {rd('la-weak-lean')}"
+assert c_wb2 == 0 and "WONLY_HB=33333" in rd("la-weak-b2") and "Workspace modules up to date" in rd("la-weak-b2"), f"la-weak-b2 wrong ({c_wb2}): {rd('la-weak-b2')}"
+
+# 3. 20k heartbeat enforcement + warm invalidation
+assert c_hm200 == 0 and "HB_OPT=200000" in rd("la-hb-more-200"), f"la-hb-more-200 failed ({c_hm200}): {rd('la-hb-more-200')}"
+assert c_hm200w == 0 and "Workspace modules up to date" in rd("la-hb-more-200-warm"), f"la-hb-more-200-warm not cached: {rd('la-hb-more-200-warm')}"
+assert c_hm20 != 0 and "HB_OPT=20000" in rd("la-hb-more-20") and "heartbeats" in rd("la-hb-more-20").lower(), f"la-hb-more-20 did not enforce 20k ({c_hm20}): {rd('la-hb-more-20')}"
+assert c_hw20 != 0 and "HB_OPT=20000" in rd("la-hb-weak-20") and "heartbeats" in rd("la-hb-weak-20").lower(), f"la-hb-weak-20 did not enforce 20k ({c_hw20}): {rd('la-hb-weak-20')}"
+assert c_hw200 == 0 and "HB_OPT=200000" in rd("la-hb-weak-200"), f"la-hb-weak-200 failed ({c_hw200}): {rd('la-hb-weak-200')}"
+assert c_hw20b != 0 and "HB_OPT=20000" in rd("la-hb-weak-20-again") and "heartbeats" in rd("la-hb-weak-20-again").lower(), f"la-hb-weak-20-again reused stale 200k cache ({c_hw20b}): {rd('la-hb-weak-20-again')}"
+
+# 4. Diagnostics
+assert c_dg == 0, f"la-diag-good failed ({c_dg}): {rd('la-diag-good')}"
+assert c_dne != 0 and "invalid -D parameter, argument must contain '='" in rd("la-diag-noeq"), f"la-diag-noeq wrong: {rd('la-diag-noeq')}"
+assert c_dtr != 0 and "invalid -D parameter, argument must contain '='" in rd("la-diag-trail"), f"la-diag-trail wrong: {rd('la-diag-trail')}"
+assert c_dty != 0 and "must be a natural number" in rd("la-diag-type"), f"la-diag-type wrong: {rd('la-diag-type')}"
+assert c_duk != 0 and "unknown configuration option 'unknownOpt'" in rd("la-diag-unk"), f"la-diag-unk wrong: {rd('la-diag-unk')}"
+assert c_dwt != 0 and "must be a natural number" in rd("la-diag-wtype"), f"la-diag-wtype wrong: {rd('la-diag-wtype')}"
+
+# 5. Workspace scratch files (with/without workspace import, CLI overrides, warm change, root 20k budget, standalone)
+assert c_sni1 == 0 and "SCR_NOIMP hb=33333 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-noimp-1"), f"la-scr-noimp-1 wrong ({c_sni1}): {rd('la-scr-noimp-1')}"
+assert c_snic == 0 and "SCR_NOIMP hb=88888 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-noimp-cli"), f"la-scr-noimp-cli wrong ({c_snic}): {rd('la-scr-noimp-cli')}"
+assert c_swi1 == 0 and "SCR_WITHIMP dep=42 hb=33333 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-wimp-1"), f"la-scr-wimp-1 wrong ({c_swi1}): {rd('la-scr-wimp-1')}"
+assert c_swic == 0 and "SCR_WITHIMP dep=42 hb=99999 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-wimp-cli"), f"la-scr-wimp-cli wrong ({c_swic}): {rd('la-scr-wimp-cli')}"
+assert c_sniw == 0 and "SCR_NOIMP hb=20000 ppAll=false ppExp=false ppProofs=false ppUniv=false ppNot=true" in rd("la-scr-noimp-warm"), f"la-scr-noimp-warm wrong ({c_sniw}): {rd('la-scr-noimp-warm')}"
+assert c_swiw == 0 and "SCR_WITHIMP dep=42 hb=20000 ppAll=false ppExp=false ppProofs=false ppUniv=false ppNot=true" in rd("la-scr-wimp-warm"), f"la-scr-wimp-warm wrong ({c_swiw}): {rd('la-scr-wimp-warm')}"
+assert c_shni != 0 and "heartbeats" in rd("la-scr-hb-noimp").lower(), f"la-scr-hb-noimp did not enforce root 20k ({c_shni}): {rd('la-scr-hb-noimp')}"
+assert c_shwi != 0 and "heartbeats" in rd("la-scr-hb-wimp").lower(), f"la-scr-hb-wimp did not enforce root 20k ({c_shwi}): {rd('la-scr-hb-wimp')}"
+assert c_std == 0 and "PURE_STANDALONE hb=200000 ppAll=false ppProofs=false" in rd("la-standalone-1"), f"la-standalone-1 wrong ({c_std}): {rd('la-standalone-1')}"
+
+print("scope/precedence/exe/dep-isolation ok, weak build vs lean ok, 20k heartbeat warm invalidation ok, LSP serverOptions+stale-dep ok, scratch root opts+20k ok, diagnostics ok")
+PY
+)
+row lake-lean-args $(( $? == 0 )) "$la_detail"
+rm -rf "$w/la-dep" "$w/la-ws" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/la-scratch" "$w/la-standalone" "$w/home-la-ws" "$w/home-la-weak" "$w/home-la-hb" "$w/home-la-diag" "$w/home-la-scratch" "$w/home-la-standalone"
+
 # CLI `-Dname=value` support for `leap lean` (standalone, scratch, declared target, declared dependency under
 # `.lake/packages`), matching stock Lean 4.36 two-phase validation (`Shell.lean:264-276`), exact-key setup merge
 # (`Elab/Frontend.lean:306`), `reparseOptions`, stock `.olean` isolation, and dependency-set isolation.
@@ -2305,7 +2783,182 @@ LEAN
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -Dweak.maxHeartbeats=bad WsStrong.lean
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad WsStrong.lean
 
-  echo "ok (standalone, Init-only, shims, two-phase weak/strong setup merge, dep package target, unchanged default set)"
+  # Reclaim intermediate dependency-set snapshots before section 4 so peak temp disk stays small.
+  rm -rf "$dashd_home/.cache/leap/sets" "$dashd_home/.cache/leap/snapshots" "$dashd_home/.cache/leap/startup"
+
+  # 4. Raw-lean shim mode (`leap env lean`, `lake env lean`, `lean` shim) vs Lake setup (`leap lean`):
+  #    - `ws-weak`: `leap env lean -Dweak.maxHeartbeats=bad` fails (no Lake setup override), matching stock `lake env lean`.
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAN" -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "argument must contain '='" "$LEAP" env lean -Dfoo WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -DmaxHeartbeats=abc WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "unknown configuration option 'noSuchOpt'" "$LEAP" env lean -DnoSuchOpt=1 WsWeak.lean
+
+  #    - Looser workspace (`maxHeartbeats = 200000, warningAsError = false`):
+  #      explicit `20k` + `warningAsError=true` WIN under `leap env lean` / `lake env lean` / `lean` shim,
+  #      while `leap lean` matches stock `lake lean` (`--setup` overrides matching keys).
+  mkdir -p "$dashd_dir/ws-loose"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-loose/lean-toolchain"
+  cat > "$dashd_dir/ws-loose/lakefile.toml" <<'TOML'
+name = "wsloose"
+defaultTargets = ["WsLoose"]
+[leanOptions]
+maxHeartbeats = 200000
+warningAsError = false
+[[lean_lib]]
+name = "WsLoose"
+TOML
+  cat > "$dashd_dir/ws-loose/WsLoose.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"LOOSE:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+def looseWarn (x : Nat) : Nat := 0
+LEAN
+  (cd "$dashd_dir/ws-loose" && "$TC/lake" build) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-loose" "$LEAP" build >/dev/null
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LAKE" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAN" -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean WsLoose.lean
+
+  #    - Strict workspace (`maxHeartbeats = 20000, warningAsError = true, autoImplicit = false`) + dep package (`maxHeartbeats = 50000`):
+  #      absent flags use raw Lean defaults; explicit flags work in both directions; prebuilt stock `.olean` and
+  #      warm default cache never bypass raw mode; dep settings and default `.lake/leap/set` stay preserved.
+  mkdir -p "$dashd_dir/ws-strict/App" "$dashd_dir/ws-strict/.lake/packages/sdep/SDep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/.lake/packages/sdep/lean-toolchain"
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/lakefile.toml" <<'TOML'
+name = "sdep"
+defaultTargets = ["SDep"]
+[leanOptions]
+maxHeartbeats = 50000
+[[lean_lib]]
+name = "SDep"
+TOML
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Base.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"SBASE:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Mid.lean" <<'LEAN'
+import Lean
+import SDep.Base
+open Lean
+run_meta do logInfo m!"SMID:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep.lean" <<'LEAN'
+import SDep.Mid
+LEAN
+  cat > "$dashd_dir/ws-strict/lakefile.toml" <<'TOML'
+name = "strictapp"
+defaultTargets = ["App"]
+moreLeanArgs = ["-Dpp.all=true"]
+weakLeanArgs = ["-Dpp.explicit=true"]
+[leanOptions]
+maxHeartbeats = 20000
+warningAsError = true
+autoImplicit = false
+[[require]]
+name = "sdep"
+path = ".lake/packages/sdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dashd_dir/ws-strict/App/Clean.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"CLEAN:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}/exp={Lean.pp.explicit.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/App/Strict.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"STRICT:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+def strictWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/App/AutoImp.lean" <<'LEAN'
+import SDep.Mid
+def autoId (x : α) : α := x
+#eval IO.println "AUTOIMP_OK"
+LEAN
+  cat > "$dashd_dir/ws-strict/App.lean" <<'LEAN'
+import App.Clean
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchImp.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"SCRIMP:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+def scrImpWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchOnly.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"SCRONLY:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}/pp={Lean.pp.all.get (← getOptions)}"
+def scrOnlyWarn (x : Nat) : Nat := 0
+LEAN
+  # Cold RawLean on declared dependency target: SDep.Base preserves Lake 50000, SDep.Mid runs raw 200000, no `.lake/leap/set` created
+  txt=$(run_in "$dashd_dir/ws-strict" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean)
+  printf '%s\n' "$txt" | grep -qF "SBASE:50000"
+  printf '%s\n' "$txt" | grep -qF "SMID:200000/we=false"
+  [ ! -d "$dashd_dir/ws-strict/.lake/leap/set" ]
+
+  # Prebuild stock `.olean`s and warm default `leap build`
+  (cd "$dashd_dir/ws-strict" && "$TC/lake" build App) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-strict" "$LEAP" build App >/dev/null
+  strict_set_before=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+
+  # LakeSetup vs RawLean on prebuilt/warm Clean target (Path A cached plan + Path B -R reconfigure + shim warm)
+  # Also verifies LakeSetup keeps `moreLeanArgs` (`pp=true`) without `weakLeanArgs` (`exp=false`), while RawLean ignores both (`pp=false/exp=false`).
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false/pp=true/exp=false" "$LEAP" lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAP" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAP" -R env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LAKE" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true/pp=false/exp=false" "$LEAN" App/Clean.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false/pp=true/exp=false" "$LEAP" lean App/Clean.lean
+
+  # Strict warning + autoImplicit targets: LakeSetup fails, RawLean succeeds without flags and obeys explicit flags
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAP" env lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAN" App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:20000/we=false/ai=true" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "Unknown identifier" "$LEAP" lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAP" env lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAN" App/AutoImp.lean
+
+  # Declared dependency target in RawLean: target runs raw, its dep SDep.Base preserves 50000, default set unchanged
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:200000/we=false" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:50000/we=false" "$LEAP" lean -Dpp.all=true .lake/packages/sdep/SDep/Mid.lean
+  run_in "$dashd_dir/ws-strict" "$LEAP" lean .lake/packages/sdep/SDep/Mid.lean >/dev/null
+
+  # Workspace scratch files (with and without workspace imports): LakeSetup inherits rootLeanOptions+rootLeanArgs (fails on warning),
+  # while RawLean ignores rootLeanOptions+rootLeanArgs (`200000/we=false/ai=true/pp=false`) and honors explicit `-D`.
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean ScratchImp.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean ScratchOnly.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true/pp=false" "$LEAP" env lean ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true/pp=false" "$LEAN" ScratchImp.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true/pp=false" "$LEAP" env lean ScratchOnly.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true/pp=false" "$LEAN" ScratchOnly.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchOnly.lean
+
+  # Strict workspace default set and dependency-set.json stayed byte-for-byte unchanged
+  strict_set_after=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+  [ "$strict_set_before" = "$strict_set_after" ] || { echo "strict workspace set or dependency-set.json changed"; exit 1; }
+
+  echo "ok (standalone, Init-only, shims, raw-lean vs setup, loose/strict workspaces, dep target, scratch, unchanged default sets)"
 ) 2>&1
 dashd_rc=$?
 row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"

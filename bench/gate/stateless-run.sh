@@ -171,6 +171,12 @@ run_once() {
     | jq -r 'select(.event == "created") | .id' | head -1)
   [ -n "$vm" ] || { echo "stateless-run: boat new failed for $name" >&2; return 254; }
   t_created=$(now_ms)
+  # An attempt that timed out may have made a VM all the same: the name is this creator's alone, so any other VM of it
+  # is such a duplicate, deleted now rather than reaped once the shard ends.
+  local dup
+  for dup in $(bo_retry list --all | jq -r --arg n "$vm_name" --arg id "$vm" '.sandboxes[]? | select(.name == $n and .id != $id) | .id'); do
+    bo_retry delete "$dup" --yes > /dev/null && echo "stateless-run: deleted $dup, a duplicate of $vm_name from a timed-out attempt" >&2
+  done
   echo "TIMING $name vm_create $(sec "$t0" "$t_created")s id=$vm"
 
   # Record VM ID for spend.py so Boat usage is always attributed even after delete
