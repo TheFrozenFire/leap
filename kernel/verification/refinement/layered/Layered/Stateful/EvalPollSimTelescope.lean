@@ -897,9 +897,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     (match s1 with
       | Sum.inl _ => True
       | Sum.inr (_, cOut) => cOut = c0) := ?independentStep
-  swap
   clear * - tok₀ c0 e0 arg0 ih finish run consumed resV ckV hwf0 s1 hs1 hleg2 hfalse2
-  swap
   case' independentStep =>
     by_cases hoc : occurs = true
     case' pos =>
@@ -1280,9 +1278,10 @@ start_proof check_ctor_cb_false_poll_sim
       (checker_annotation_tok tok₀ ck p).trans haSrc
     have hleg1 := allReplies_suffix (pre1 ▸ hleg)
     have hfalse1 := allFalsePolls_split_right hfalse pre1
+    rw [hp, bind_ok, haTok, bind_ok]
+    clear * - tok₀ ck a pt i s c1 v i1 f s1 s2 v1 s3 b v2 run hleg1 hfalse1 hwf
 
 resume_proof check_ctor_cb_false_poll_sim := by
-    rw [hp, bind_ok, haTok, bind_ok]
     obtain ⟨s4, mid2, s4Run, run⟩ := body_bind_ok run
     obtain ⟨u2, pre2⟩ := body_prefix _ _ s4Run
     obtain ⟨uTail, preTail⟩ := body_prefix _ _ run
@@ -1481,8 +1480,8 @@ resume_proof check_ctor_cb_false_poll_sim := by
         (match s4 with
           | Sum.inl _ => True
           | Sum.inr (_, ck0, _, _, _, _, _) => ck0 = ck1) := ?levelCheck
-      swap
       clear * - tok₀ run count ck1 i s c1 v i1 f s1 s2 v1 s3 b v2 hwf1 hfr1 hrec1 hleg3 hfalse3 s4 hs4
+      swap
 
 resume_proof check_ctor_cb_false_poll_sim := by
     by_cases hbEq : bEq = true
