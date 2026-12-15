@@ -400,15 +400,41 @@ build's failure. -/
 def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
   x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
 
-/-- Run `x` with an isolated fresh `BuildStore` and private job queue inside an active `ws.runFetchM`, so shared
-dependencies are fetched and observed independently for each library while exclusive inputs stay isolated. -/
-def isolatedFetch (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack _store ctx log => do
-  let freshStore ← IO.mkRef BuildStore.empty
-  x.toFn fetch pkg? stack freshStore { ctx with registeredJobs := ← mkJobQueue } log
+/-- Build a `noBuild` `BuildContext` for direct per-library freshness checks without Lake's 100 ms monitor polling
+loop, matching `Lake.mkBuildContext` for `macosxDeploymentTarget?` and bootstrap `leanIncludeDirs`. -/
+def mkNoBuildContext (ws : Workspace) (jobs : JobQueue) : BaseIO BuildContext := return {
+  opaqueWs := ws
+  toBuildConfig := {
+    noBuild := true
+    verbosity := .quiet
+    macosxDeploymentTarget? := ← id do
+      if System.Platform.isOSX then
+        return some <| (← IO.getEnv "MACOSX_DEPLOYMENT_TARGET").getD "99.0"
+      else
+        return none
+  }
+  registeredJobs := jobs
+  leanTrace := .ofHash (pureHash ws.lakeEnv.leanGithash)
+    s!"Lean {Lean.versionStringCore}, commit {ws.lakeEnv.leanGithash}"
+  leanIncludeDirs := ← ws.packages.mapM fun pkg => do
+    unless pkg.bootstrap do
+      return none
+    let dir := pkg.bootstrapIncludeDir
+    let mut trace := BuildTrace.nil "Lean includes"
+    for header in #["lean.h", "config.h", "version.h", "mimalloc.h"] do
+      let leanH := TextFilePath.mk <| dir / "lean" / header
+      match ← (computeTrace (n := IO) leanH).toBaseIO with
+      | .ok fileTrace => trace := trace.mix fileTrace
+      | .error (.noFileOrDirectory ..) => continue
+      | _ => return none
+    return some (dir, trace)
+}
 
 /-- Check whether each `PACKAGE LIBRARY` spec in `lines` has all native inputs up to date under Lake's
 `noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
-"libraries"}]` atomically to `out`. -/
+"libraries"}]` atomically to `out`. Runs each library directly via `FetchT.run` in a fresh `BuildStore` and drains
+all registered child jobs before emitting the per-library observation separator, avoiding `Monitor.main`'s 100 ms
+poll sleep and preventing cross-library observation bleed. -/
 unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : System.FilePath) : IO Unit := do
   let libs ← lines.mapM fun line => do
     let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"natives-check: a line is a package and a library: `{line}`"
@@ -417,38 +443,66 @@ unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : Syst
     return l
   let sepTmp := System.FilePath.mk (out.toString ++ ".sep.tmp")
   let sep := System.FilePath.mk (out.toString ++ ".sep")
-  let rows ← ws.runFetchM (cfg := { noBuild := true, verbosity := .quiet }) do
-    let mut rows : Array Json := Array.mkEmpty libs.size
-    for lib in libs do
-      let job ← isolatedFetch do
-        withCurrPackage lib.pkg do
-          let dep ← lib.extraDep.fetch
-          let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
-          let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
-          let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
-          let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
-          let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
-          dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
-            dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
-              pure (os.map (·.toString), ls.map (·.path.toString))
-      let row := match ← job.wait? with
-        | some (os, ls) =>
+  let mut rows : Array Json := Array.mkEmpty libs.size
+  for lib in libs do
+    let jobs ← mkJobQueue
+    let bctx ← mkNoBuildContext ws jobs
+    let fetch : FetchM (Job (Array String × Array String)) := withCurrPackage lib.pkg do
+      let dep ← lib.extraDep.fetch
+      let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
+      let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
+      let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
+      let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
+      let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
+      dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
+        dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
+          pure (os.map (·.toString), ls.map (·.path.toString))
+    let fetchRes ← (fetch.run.run'.run bctx).run Log.empty
+    let mainRes ← match fetchRes with
+      | .ok job _ => pure (some job.task.get)
+      | .error _ _ => pure none
+    -- Drain every job registered during this library's check before switching segments so no
+    -- background task reads files after the separator, and detect any required failure/rebuild.
+    let mut regIdx := 0
+    let mut regOk := true
+    repeat
+      let reg ← jobs.get
+      if regIdx >= reg.size then break
+      let j := reg[regIdx]!
+      regIdx := regIdx + 1
+      let r := j.task.get
+      let st := r.state
+      let logFailed := st.log.hasEntries && st.log.maxLv ≥ .error
+      let errRes := match r with | .error _ _ => true | .ok _ _ => false
+      if st.wantsRebuild || (!j.optional && (errRes || logFailed)) then
+        regOk := false
+    let row := match mainRes with
+      | some (.ok (os, ls) st) =>
+        let logFailed := st.log.hasEntries && st.log.maxLv ≥ .error
+        if regOk && !st.wantsRebuild && !logFailed then
           Json.mkObj [
             ("package", toJson lib.pkg.baseName),
             ("library", toJson lib.name),
             ("upToDate", toJson true),
             ("objects", toJson os),
             ("libraries", toJson ls)]
-        | none =>
+        else
           Json.mkObj [
             ("package", toJson lib.pkg.baseName),
             ("library", toJson lib.name),
             ("upToDate", toJson false),
             ("objects", Json.arr #[]),
             ("libraries", Json.arr #[])]
-      rows := rows.push row
-      let _ ← (do IO.FS.writeFile sepTmp ""; IO.FS.rename sepTmp sep : IO Unit).toBaseIO
-    return rows
+      | _ =>
+        Json.mkObj [
+          ("package", toJson lib.pkg.baseName),
+          ("library", toJson lib.name),
+          ("upToDate", toJson false),
+          ("objects", Json.arr #[]),
+          ("libraries", Json.arr #[])]
+    rows := rows.push row
+    IO.FS.writeFile sepTmp ""
+    IO.FS.rename sepTmp sep
   try IO.FS.removeFile sep catch _ => pure ()
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp (Json.arr rows).compress
