@@ -595,6 +595,7 @@ send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
     "dependencyBuildMode": "never",
 }})
 diags = None
+saw_loading = False
 saw_progress = False
 saw_empty_progress = False
 done = False
@@ -605,6 +606,8 @@ while time.time() < deadline:
     method = m.get("method")
     if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == top_path.as_uri():
         diags = m["params"].get("diagnostics", [])
+        if any("Loading prebuilt dependencies" in d.get("message", "") for d in diags):
+            saw_loading = True
         if saw_empty_progress:
             done = True
             break
@@ -622,11 +625,11 @@ send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
 send({"jsonrpc": "2.0", "method": "exit", "params": None})
 try: proc.wait(timeout=10)
 except subprocess.TimeoutExpired: proc.kill()
-print(json.dumps({"done": done, "diags": diags}))
+print(json.dumps({"done": done, "saw_loading": saw_loading, "diags": diags}))
 sys.exit(0 if done else 1)
 PY
 c_dep_lsp=$?
-cp "$w/po-dep/top/.lake/leap/deps/Base.messages" "$out/po-dep-lsp-Base.messages" 2>/dev/null || true
+cp "$w/po-dep/top/.lake/leap/build/Base.messages" "$out/po-dep-lsp-Base.messages" 2>/dev/null || true
 # Downstream CLI check: mutating Base.trace log again (v2 -> v3) must miss settled memo and replay v3.
 find "$w/po-dep" -type f -exec touch -d '10 seconds ago' {} +
 HOME_NAME=po-dep build po-dep-3 "$w/po-dep/top" Top; c_dep_3=$?
@@ -636,7 +639,7 @@ p = pathlib.Path(sys.argv[1])
 p.write_text(p.read_text().replace("dep-log-v2", "dep-log-v3"))
 PY
 HOME_NAME=po-dep build po-dep-4 "$w/po-dep/top" Top; c_dep_4=$?
-cp "$w/po-dep/top/.lake/leap/deps/status.jsonl" "$out/po-dep-4.deps.status.jsonl" 2>/dev/null || true
+cp "$w/po-dep/top/.lake/leap/build/status.jsonl" "$out/po-dep-4.deps.status.jsonl" 2>/dev/null || true
 
 po_detail=$(python3 - "$w" "$out" "$c_lk_a" "$c_lk_b" "$c_lk_cl" "$c_lk_s1" "$c_lk_s2" "$c_lk_dep" \
   "$c_po_a" "$c_po_b" "$c_po_bw" "$c_po_aw" "$c_po_cl" "$c_po_na" "$c_po_nb" "$c_sym_1" "$c_sym_2" \
@@ -687,8 +690,10 @@ assert f"freshB.fileBytes={len_s2} pure=7" in (out / "po-sym-2.log").read_text()
 memo = json.loads((out / "po-dep-memo-before.json").read_text())
 memo_paths = [f for f, _ in memo["files"]]
 assert any(p.endswith("Base.trace") for p in memo_paths) and any(p.endswith("Base.olean") for p in memo_paths), f"memo missing stock files: {memo_paths}"
+lsp_info = json.loads((out / "po-dep-lsp.log").read_text().splitlines()[-1])
+assert lsp_info.get("saw_loading") is True, f"editor reused stale settled memo (saw_loading=False): {lsp_info}"
 lsp_msgs = (out / "po-dep-lsp-Base.messages").read_text() if (out / "po-dep-lsp-Base.messages").is_file() else ""
-assert "dep-log-v2" in lsp_msgs, f"editor did not invalidate settled memo on Base.trace change (Base.messages={lsp_msgs!r})"
+assert "dep-log-v2" in lsp_msgs, f"editor did not reconvert Base with dep-log-v2 (Base.messages={lsp_msgs!r})"
 d4 = {r["module"]: r for r in (json.loads(l) for l in (out / "po-dep-4.deps.status.jsonl").read_text().splitlines() if l.strip())}
 assert d4["Base"].get("olean") is True and not d4["Base"].get("cached"), f"CLI did not reconvert Base after Base.trace v3 change: {d4}"
 assert "dep-log-v3" in (out / "po-dep-4.log").read_text(), "CLI did not replay updated dep-log-v3"
