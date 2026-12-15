@@ -2730,7 +2730,7 @@ impl Workspace {
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &plan.settings(), cfg.no_olean);
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &plan.settings(), &self.dir, cfg.no_olean);
         if hits.len() == unbuilt.len() {
             let hits: Vec<(String, crate::build::user_cache::Entry)> = hits.into_iter().map(|(m, _, entry)| (m, entry)).collect();
             cached_build(&cache, out, &hits);
@@ -2743,7 +2743,7 @@ impl Workspace {
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _)| m.as_str()).collect();
             let oleans = self.plan_oleans(&unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &plan.settings()) {
+            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &plan.settings(), &self.dir) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 return unbuilt.iter().map(|m| m.name.clone()).collect();
@@ -3102,7 +3102,7 @@ impl Workspace {
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
-        let entries = cached_entries(&cache, &base, &dependencies, &settings, leap_only)?;
+        let entries = cached_entries(&cache, &base, &dependencies, &settings, &self.dir, leap_only)?;
         let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
             .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().cloned())).collect();
         let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
@@ -3320,7 +3320,7 @@ impl Workspace {
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { fail("the workspace has no dependencies to pack"); }
         let cache = crate::build::user_cache::UserCache::open();
-        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), true)
+        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &self.dir, true)
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
         let root = crate::elab::lean_meta::cache_dir();
         let kept = portable_pack_indices(&dependencies, &entries);
@@ -3867,9 +3867,9 @@ fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
 /// every one; with `leap_only`, every one leap's own build ([`crate::build::user_cache::leap_built`]).
 fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Option<Vec<(String, crate::build::user_cache::Entry)>>
+    workspace: &Path, leap_only: bool) -> Option<Vec<(String, crate::build::user_cache::Entry)>>
 {
-    Some(cached_entries(cache, base, modules, settings, leap_only)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
+    Some(cached_entries(cache, base, modules, settings, workspace, leap_only)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
 }
 
 /// Indices of portable dependency entries to include in a release dependency archive: omits any module that is itself
@@ -3895,9 +3895,9 @@ fn portable_pack_indices(
 /// [`cached_artifacts`], with each module's key in the user's cache.
 fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
+    workspace: &Path, leap_only: bool) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, leap_only);
+    let entries = cached_prefix(cache, base, modules, settings, workspace, leap_only);
     (entries.len() == modules.len()).then_some(entries)
 }
 
@@ -3905,7 +3905,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 /// artifact the set's or an entry's before it ([`cached_entries`] of each): a module whose import it lacks, it lacks.
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
-    leap_only: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
+    workspace: &Path, leap_only: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
     let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -3916,8 +3916,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let Ok(source) = std::fs::read(&m.file) else { continue };
         let module_key = crate::build::user_cache::UserCache::key(
             &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
-        let Some(entry) = cache.lookup(&module_key, &m.file) else { continue };
-        if leap_only && !crate::build::user_cache::leap_built(cache, &entry) { continue; }
+        let Some(entry) = cache.lookup_in(&module_key, &m.file, workspace, leap_only) else { continue };
         hashes.insert(&m.name, entry.artifact);
         entries.push((m.name.clone(), module_key, entry));
     }
@@ -5058,7 +5057,7 @@ fn ws_imports_up_to_date(
     }
     let cache = crate::build::user_cache::UserCache::open();
     let settings = plan.settings();
-    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, false) else {
+    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, &ws.dir, false) else {
         return false;
     };
     hits.iter()
@@ -5070,6 +5069,7 @@ fn has_any_cached_artifact(
     base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module],
     settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    workspace: &Path,
 ) -> bool {
     let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -5081,7 +5081,7 @@ fn has_any_cached_artifact(
         };
         let module_key = crate::build::user_cache::UserCache::key(
             &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
-        if let Some(entry) = cache.lookup(&module_key, &m.file) {
+        if let Some(entry) = cache.lookup_in(&module_key, &m.file, workspace, false) {
             hashes.insert(&m.name, entry.artifact);
             return true;
         }
@@ -5102,7 +5102,7 @@ fn ws_has_any_cached_import(
         let base_set = load_set(&ws.base);
         let deps: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings());
+        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings(), &ws.dir);
     };
     let base_set = load_set(&base_dir);
     let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -5115,7 +5115,7 @@ fn ws_has_any_cached_import(
         return true;
     }
     let cache = crate::build::user_cache::UserCache::open();
-    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings())
+    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings(), &ws.dir)
 }
 
 /// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,

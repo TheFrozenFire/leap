@@ -3702,6 +3702,15 @@ impl StockFiles {
     pub fn messages(&self) -> String {
         trace_messages(&self.log)
     }
+
+    /// Every file on disk that this stock build conversion depends on (`.trace`, `.olean*`, `.ir*`).
+    pub fn paths(&self, olean: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::with_capacity(1 + self.olean.len() + self.ir.len());
+        out.push(olean.with_extension("trace"));
+        out.extend(self.olean.iter().map(|(p, _)| p.clone()));
+        out.extend(self.ir.iter().map(|(p, _)| p.clone()));
+        out
+    }
 }
 
 /// The messages of a Lake trace's `log`, its infos, warnings and errors in order, as `M.messages` holds a module's

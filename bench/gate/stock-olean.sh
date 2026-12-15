@@ -65,14 +65,22 @@ s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; m
 grep -q "info: Tiny/B.lean:.*55" "$out/convert.log"; replayed=$?
 [ $code = 0 ] && [ "$n" = 3 ] && [ $replayed = 0 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
 row convert $(( $? == 0 )) "exit $code, $n of 3 converted, messages $([ $replayed = 0 ] && echo replayed || echo missing); rebuild exit $again in $ms ms"
-# An edit over the conversions the cache kept: the edited module builds from source, the others come from the cache,
-# and Lake's check of the stock .olean files does not run (none is both up to date and missing from the cache).
-cp -r "$w/convert" "$w/edit"
-echo '-- an edit' >> "$w/edit/Tiny/B.lean"
-s=$(date +%s%N); HOME_NAME=convert build edit "$w/edit"; code=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
-b=$(grep -h '"module":"Tiny.B"' "$w/edit"/.lake/leap/*/status.jsonl)
+# `--no-olean` over the conversions the cache kept (against a snapshot of `home-convert` before `edit`):
+# every module built by leap, none taken from the cache.
+cp -a "$w/home-convert" "$w/home-no-olean"
+HOME_NAME=no-olean build no-olean "$w/convert" --no-olean; code=$?
+n=$(converted "$w/convert"); cached=$(cat "$w/convert"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"cached":true')
+[ $code = 0 ] && [ "$n" = 0 ] && [ "$cached" = 0 ] && [ "$(rows "$w/convert")" -ge 3 ]
+row no-olean $(( $? == 0 )) "exit $code, $n converted, $cached from the cache"
+rm -rf "$w/home-no-olean"
+# An edit over the conversions the cache kept (same checkout): the edited module builds from source, the others come
+# from the cache, and Lake's check of the stock .olean files does not run (none is both up to date and missing).
+echo '-- an edit' >> "$w/convert/Tiny/B.lean"
+s=$(date +%s%N); HOME_NAME=convert build edit "$w/convert"; code=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
+b=$(grep -h '"module":"Tiny.B"' "$w/convert"/.lake/leap/*/status.jsonl)
 [ $code = 0 ] && ! grep -q "Converting" "$out/edit.log" && [[ $b == *'"status":"built"'* && $b != *'"olean":true'* ]]
 row edit $(( $? == 0 )) "exit $code in $ms ms; $(grep -c Converting "$out/edit.log") Converting lines; Tiny.B: ${b:0:80}"
+rm -rf "$w/convert" "$w/home-convert"
 
 # The mixing rule, over an import leap built: bench/gate/stock-olean/mix's Mix.A built by leap alone, then the rest
 # converted over it with the same cache. Mix.Run is edited, so that leap builds it and runs Mix.Pos's converted code.
@@ -189,13 +197,6 @@ uses=$(cd "$w/dep-base/top" && "$TC/lake" env "$TC/lean" --run "$w/mix-base/IrUs
   && grep -q "info: Top/Run.lean:.*(8, 4)" "$out/dep.log" \
   && [[ $uses == *"useLenB: #[lenB._redArg,"* ]]
 row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)"), calling $uses"
-
-# `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
-HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?
-n=$(converted "$w/convert"); cached=$(cat "$w/convert"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"cached":true')
-[ $code = 0 ] && [ "$n" = 0 ] && [ "$cached" = 0 ] && [ "$(rows "$w/convert")" -ge 3 ]
-row no-olean $(( $? == 0 )) "exit $code, $n converted, $cached from the cache"
-rm -rf "$w/convert" "$w/home-convert"
 
 case_refused() {
   local name=$1 want=$2
@@ -413,3 +414,225 @@ aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().split
 [ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
 row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
 rm -rf "$w/lsp-always" "$w/home-lsp-always"
+
+# path-olean: stock .olean conversions isolate unequal-length checkouts and distinct lexical symlinks sharing one
+# canonical file (derived-only getFileName.utf8ByteSize, no path bytes), preserve same-checkout warm hits, and keep
+# --no-olean + portable source builds independent.
+make_path_olean_ws() {
+  local d=$1 fresh=$2
+  mkdir -p "$d/PathOlean"
+  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "PathOlean"
+defaultTargets = ["PathOlean"]
+
+[[lean_lib]]
+name = "PathOlean"
+TOML
+  cat > "$d/PathOlean.lean" <<'LEAN'
+import PathOlean.Pure
+import PathOlean.EmbedLen
+LEAN
+  cat > "$d/PathOlean/Pure.lean" <<'LEAN'
+namespace PathOlean
+def pureVal : Nat := 7
+end PathOlean
+LEAN
+  cat > "$d/PathOlean/EmbedLen.lean" <<'LEAN'
+import Lean
+namespace PathOlean
+open Lean Elab Term
+elab "olean_file_bytes!" : term => return mkNatLit (← getFileName).utf8ByteSize
+def fileBytes : Nat := olean_file_bytes!
+end PathOlean
+LEAN
+  if [ "$fresh" = 1 ]; then
+    cat > "$d/PathOlean/FreshB.lean" <<'LEAN'
+import PathOlean.Pure
+import PathOlean.EmbedLen
+import Lean
+namespace PathOlean
+open Lean Elab Command
+run_cmd logInfo m!"freshB.fileBytes={fileBytes} pure={pureVal}"
+end PathOlean
+LEAN
+  fi
+}
+make_path_olean_ws "$w/po-A" 0
+make_path_olean_ws "$w/po-checkout-B" 1
+make_path_olean_ws "$w/po-clean-B" 1
+(cd "$w/po-A" && "$TC/lake" build PathOlean) > "$out/po-lake-A.log" 2>&1
+(cd "$w/po-checkout-B" && "$TC/lake" build PathOlean) > "$out/po-lake-B.log" 2>&1
+(cd "$w/po-clean-B" && "$TC/lake" build PathOlean) > "$out/po-lake-cleanB.log" 2>&1
+HOME_NAME=po-shared build po-A "$w/po-A" PathOlean; c_po_a=$?
+HOME_NAME=po-shared build po-B "$w/po-checkout-B" PathOlean PathOlean.FreshB; c_po_b=$?
+rm -rf "$w/po-checkout-B/.lake/leap"
+HOME_NAME=po-shared build po-B-warm "$w/po-checkout-B" PathOlean PathOlean.FreshB; c_po_bw=$?
+rm -rf "$w/po-A/.lake/leap"
+HOME_NAME=po-shared build po-A-warm "$w/po-A" PathOlean; c_po_aw=$?
+HOME_NAME=po-clean build po-clean-B "$w/po-clean-B" PathOlean PathOlean.FreshB; c_po_cl=$?
+rm -rf "$w/po-A/.lake/leap" "$w/po-checkout-B/.lake/leap"
+HOME_NAME=po-shared build po-A-noolean "$w/po-A" --no-olean PathOlean; c_po_na=$?
+HOME_NAME=po-shared build po-B-noolean "$w/po-checkout-B" --no-olean PathOlean PathOlean.FreshB; c_po_nb=$?
+
+# Distinct lexical symlinks sharing one canonical file under separate stock builds:
+mkdir -p "$w/po-sym-shared"
+cat > "$w/po-sym-shared/EmbedLen.lean" <<'LEAN'
+import Lean
+namespace PathOlean
+open Lean Elab Term
+elab "olean_file_bytes!" : term => return mkNatLit (← getFileName).utf8ByteSize
+def fileBytes : Nat := olean_file_bytes!
+end PathOlean
+LEAN
+make_path_olean_ws "$w/po-sym-1" 0
+make_path_olean_ws "$w/po-sym-checkout-2" 1
+rm -f "$w/po-sym-1/PathOlean/EmbedLen.lean" "$w/po-sym-checkout-2/PathOlean/EmbedLen.lean"
+ln -s "$w/po-sym-shared/EmbedLen.lean" "$w/po-sym-1/PathOlean/EmbedLen.lean"
+ln -s "$w/po-sym-shared/EmbedLen.lean" "$w/po-sym-checkout-2/PathOlean/EmbedLen.lean"
+(cd "$w/po-sym-1" && "$TC/lake" build PathOlean) > "$out/po-sym-lake-1.log" 2>&1
+(cd "$w/po-sym-checkout-2" && "$TC/lake" build PathOlean) > "$out/po-sym-lake-2.log" 2>&1
+HOME_NAME=po-sym build po-sym-1 "$w/po-sym-1" PathOlean; c_sym_1=$?
+HOME_NAME=po-sym build po-sym-2 "$w/po-sym-checkout-2" PathOlean PathOlean.FreshB; c_sym_2=$?
+
+po_detail=$(python3 - "$w" "$out" "$c_po_a" "$c_po_b" "$c_po_bw" "$c_po_aw" "$c_po_cl" "$c_po_na" "$c_po_nb" "$c_sym_1" "$c_sym_2" <<'PY'
+import json, sys
+from pathlib import Path
+w, out = Path(sys.argv[1]), Path(sys.argv[2])
+codes = [int(x) for x in sys.argv[3:]]
+if any(c != 0 for c in codes):
+    print(f"FAIL nonzero exit codes {codes}"); sys.exit(1)
+def status(d):
+    return {r["module"]: r for r in (json.loads(l) for l in (d / ".lake/leap/build/status.jsonl").read_text().splitlines() if l.strip())}
+len_a = len(str(w / "po-A/PathOlean/EmbedLen.lean"))
+len_b = len(str(w / "po-checkout-B/PathOlean/EmbedLen.lean"))
+len_cl = len(str(w / "po-clean-B/PathOlean/EmbedLen.lean"))
+len_s1 = len(str(w / "po-sym-1/PathOlean/EmbedLen.lean"))
+len_s2 = len(str(w / "po-sym-checkout-2/PathOlean/EmbedLen.lean"))
+assert len_a != len_b and len_s1 != len_s2
+assert f"freshB.fileBytes={len_b} pure=7" in (out / "po-B.log").read_text(), "po-B leaked A's olean length"
+assert f"freshB.fileBytes={len_b} pure=7" in (out / "po-B-warm.log").read_text(), "po-B-warm wrong length"
+assert f"freshB.fileBytes={len_cl} pure=7" in (out / "po-clean-B.log").read_text(), "po-clean-B wrong length"
+assert f"freshB.fileBytes={len_b} pure=7" in (out / "po-B-noolean.log").read_text(), "po-B-noolean wrong length"
+assert "Converting" in (out / "po-A.log").read_text() and "Converting" in (out / "po-B.log").read_text()
+assert "Converting" not in (out / "po-B-warm.log").read_text() and "Converting" not in (out / "po-A-warm.log").read_text()
+sb_no = status(w / "po-checkout-B")
+assert sb_no["PathOlean.Pure"].get("cached") is True and not sb_no["PathOlean.Pure"].get("olean"), "Pure --no-olean must portably hit"
+assert not sb_no["PathOlean.EmbedLen"].get("cached") and not sb_no["PathOlean.EmbedLen"].get("olean"), "EmbedLen --no-olean must build from source in B"
+assert f"freshB.fileBytes={len_s2} pure=7" in (out / "po-sym-2.log").read_text(), f"po-sym-2 leaked sym-1 olean ({len_s1} vs {len_s2})"
+assert "Converting" in (out / "po-sym-2.log").read_text()
+print(f"A={len_a}, B={len_b}, cleanB={len_cl}, sym1={len_s1}, sym2={len_s2}, warm hits ok, --no-olean independent")
+PY
+)
+row path-olean $(( $? == 0 )) "$po_detail"
+rm -rf "$w/po-A" "$w/po-checkout-B" "$w/po-clean-B" "$w/po-sym-shared" "$w/po-sym-1" "$w/po-sym-checkout-2" "$w/home-po-shared" "$w/home-po-clean" "$w/home-po-sym"
+
+# path-source: source-built derived-only values (direct utf8ByteSize, markLinear, propagateMark, realPath) isolate
+# unequal-length checkouts without thrashing while preserving portable hits on path-independent modules.
+make_path_src_ws() {
+  local d=$1
+  mkdir -p "$d/PathSrc"
+  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "PathSrc"
+defaultTargets = ["PathSrc"]
+
+[[lean_lib]]
+name = "PathSrc"
+TOML
+  cat > "$d/PathSrc.lean" <<'LEAN'
+import PathSrc.Pure
+import PathSrc.Macro
+import PathSrc.UseDirect
+import PathSrc.UseMarkLinear
+import PathSrc.UsePropMark
+import PathSrc.UseRealPath
+import PathSrc.Obs
+LEAN
+  cat > "$d/PathSrc/Pure.lean" <<'LEAN'
+namespace PathSrc
+def pureVal : Nat := 11
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/Macro.lean" <<'LEAN'
+import Lean
+namespace PathSrc
+open Lean Elab Term
+elab "d_direct!" : term => return mkNatLit (← getFileName).utf8ByteSize
+elab "d_mark!" : term => return mkNatLit (← getFileName).markLinear.utf8ByteSize
+elab "d_prop!" : term => return mkNatLit (String.propagateMark (String.markLinear "seed") (← getFileName)).utf8ByteSize
+elab "d_real!" : term => do return mkNatLit (← IO.FS.realPath (← getFileName)).toString.utf8ByteSize
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/UseDirect.lean" <<'LEAN'
+import PathSrc.Macro
+namespace PathSrc
+def vDirect : Nat := d_direct!
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/UseMarkLinear.lean" <<'LEAN'
+import PathSrc.Macro
+namespace PathSrc
+def vMark : Nat := d_mark!
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/UsePropMark.lean" <<'LEAN'
+import PathSrc.Macro
+namespace PathSrc
+def vProp : Nat := d_prop!
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/UseRealPath.lean" <<'LEAN'
+import PathSrc.Macro
+namespace PathSrc
+def vReal : Nat := d_real!
+end PathSrc
+LEAN
+  cat > "$d/PathSrc/Obs.lean" <<'LEAN'
+import PathSrc.Pure
+import PathSrc.UseDirect
+import PathSrc.UseMarkLinear
+import PathSrc.UsePropMark
+import PathSrc.UseRealPath
+import Lean
+namespace PathSrc
+open Lean Elab Command
+run_cmd logInfo m!"src.vals={vDirect},{vMark},{vProp},{vReal},{pureVal}"
+end PathSrc
+LEAN
+}
+make_path_src_ws "$w/ps-A"
+make_path_src_ws "$w/ps-checkout-B"
+HOME_NAME=ps-shared build ps-A "$w/ps-A" --no-olean; c_ps_a=$?
+HOME_NAME=ps-shared build ps-B "$w/ps-checkout-B" --no-olean; c_ps_b=$?
+cp "$w/ps-checkout-B/.lake/leap/build/status.jsonl" "$out/ps-B.status.jsonl"
+rm -rf "$w/ps-checkout-B/.lake/leap" "$w/ps-A/.lake/leap"
+HOME_NAME=ps-shared build ps-B-warm "$w/ps-checkout-B" --no-olean; c_ps_bw=$?
+HOME_NAME=ps-shared build ps-A-warm "$w/ps-A" --no-olean; c_ps_aw=$?
+ps_detail=$(python3 - "$w" "$out" "$c_ps_a" "$c_ps_b" "$c_ps_bw" "$c_ps_aw" <<'PY'
+import json, sys
+from pathlib import Path
+w, out = Path(sys.argv[1]), Path(sys.argv[2])
+codes = [int(x) for x in sys.argv[3:]]
+if any(c != 0 for c in codes):
+    print(f"FAIL nonzero exit codes {codes}"); sys.exit(1)
+sb = {r["module"]: r for r in (json.loads(l) for l in (out / "ps-B.status.jsonl").read_text().splitlines() if l.strip())}
+mods = ["UseDirect", "UseMarkLinear", "UsePropMark", "UseRealPath"]
+la = [len(str(w / f"ps-A/PathSrc/{m}.lean")) for m in mods]
+lb = [len(str(w / f"ps-checkout-B/PathSrc/{m}.lean")) for m in mods]
+assert la != lb
+assert sb["PathSrc.Pure"].get("cached") is True, "PathSrc.Pure must portably hit"
+assert sb["PathSrc.Macro"].get("cached") is True, "PathSrc.Macro must portably hit"
+for m in mods:
+    assert not sb[f"PathSrc.{m}"].get("cached"), f"PathSrc.{m} must miss on first B"
+want_b = f"src.vals={','.join(map(str, lb))},11"
+want_a = f"src.vals={','.join(map(str, la))},11"
+assert want_b in (out / "ps-B.log").read_text(), f"ps-B missing {want_b}"
+assert want_b in (out / "ps-B-warm.log").read_text(), f"ps-B-warm missing {want_b}"
+assert want_a in (out / "ps-A-warm.log").read_text(), f"ps-A-warm thrashed (missing {want_a})"
+assert "Workspace modules up to date" in (out / "ps-B-warm.log").read_text() and "Workspace modules up to date" in (out / "ps-A-warm.log").read_text()
+print(f"A={la}, B={lb}, Pure+Macro portable hits, all 4 derived modules isolated without thrash")
+PY
+)
+row path-source $(( $? == 0 )) "$ps_detail"
+rm -rf "$w/ps-A" "$w/ps-checkout-B" "$w/home-ps-shared"
