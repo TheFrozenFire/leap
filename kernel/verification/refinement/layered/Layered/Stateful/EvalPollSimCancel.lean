@@ -7362,6 +7362,148 @@ private theorem l014_cancel_projection_type_loop0_loop0_step (own : Option Input
   exact cancel_compose_after_false cut (stepPost.false_of_success cut rfl) child.1
     (child.2 (allReplies_suffix (cut ▸ legal)) (stepPost.1 rfl))
 
+private theorem apply_many_scan_same {args : Slice nbe.V} {en : nbe.Engine} {f : nbe.V}
+    {i j : Usize} {d env₁ body env₂ body₁ body₂ : U32} {ev : env.Environment} {c : synthetic.Context}
+    {q rest : Cursor pureSignature} {out : nbe.Engine × Usize × U32}
+    (run : (Engine.apply_many_loop0_loop0 args en f i d env₁ body env₂ body₁ j body₂ ev c).eval
+      (Engine.apply_many_loop0_loop0 args en f i d env₁ body env₂ body₁ j body₂ ev c).entry q =
+        .ok (out, rest)) : out.1 = en := by
+  rw [Engine.apply_many_loop0_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : Slice nbe.V × nbe.Engine × nbe.V × Usize × U32 × U32 × U32 ×
+      U32 × U32 × Usize × U32 × env.Environment × synthetic.Context) _
+      (r : nbe.Engine × Usize × U32) _ => r.1 = p.2.1)
+    _ ?_ () (args, en, f, i, d, env₁, body, env₂, body₁, j, body₂, ev, c) q out rest run
+  intro _ ⟨a, self, fn, pos, _⟩ calls ih start result stop step
+  obtain ⟨route, mid, branch, finish⟩ := MBody.evalWith_bind_ok step
+  cases route
+  case inl =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    rfl
+  refine (ih () _ mid result stop (MBody.evalWith_call_ok finish)).trans ?_
+  by_cases more : pos < a.len
+  case neg => cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans branch)).1
+  obtain ⟨_, _, branch⟩ := bind_lift_ok ((evalWith_dite_pos more).symm.trans branch)
+  obtain ⟨_, _, _, branch⟩ := bind_body_ok branch
+  have ret := (MBody.evalWith_lift_ok branch).1
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  split at ret
+  · cases Result.ok_injective ret
+  obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  rfl
+
+private abbrev ApplyManyRoute := (nbe.Engine × nbe.V × Usize) ⊕
+  (nbe.Engine × nbe.V × Usize × env.Environment × synthetic.Context) ⊕
+  (core.result.Result nbe.V nbe.Fail × nbe.Engine)
+
+private def applyManyExit (s : ApplyManyRoute) : CancelMemberExit :=
+  s.elim (fun p => cancelExit false p.1) fun branch =>
+    branch.elim (fun p => cancelExit false p.1) (fun p => cancelExit (resultFailed p.1) p.2)
+
+private theorem apply_many_slice_exit (en : nbe.Engine) (h : nbe.Head) (sp : U32)
+    (args : Slice nbe.V) (i : Usize) (route : ApplyManyRoute)
+    (run : (do
+      let s ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V)
+        args { start := i }
+      let (v, next) ← nbe.Engine.neutral_apply_slice en h sp s
+      Result.ok (.inr (.inr (.Ok v, next)))) = Result.ok route) :
+    (applyManyExit route).aborted = en.aborted := by
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok run
+  cases Result.ok_injective done
+  have same := (Rec.nbe.Engine.neutral_apply_slice.rec_mode en.native en.wanted en.aborted en.probe
+    en _ _ _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1
+  exact same
+
+private theorem l014_cancel_apply_many_loop0_step (own : Option InputId)
+    (x : In Engine.apply_many_loop0.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.apply_many_loop0.index x)
+      (members Engine.apply_many_loop0.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨args, en, f, i, ev, c⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.apply_many_loop0.index = Engine.apply_many_loop0.member from
+    member_eq% Engine.apply_many_loop0.index] at run
+  unfold Engine.apply_many_loop0.member at run
+  by_cases more : i < args.len
+  case neg =>
+    obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) same.symm
+  obtain ⟨_, _, run⟩ := bind_lift_ok ((evalWith_dite_pos more).symm.trans run)
+  obtain ⟨v, viewRun, run⟩ := bind_lift_ok run
+  clear viewRun
+  obtain ⟨route, mid, step, finish⟩ := MBody.evalWith_bind_ok run
+  have post : CancelMemberPost (applyManyExit route) q mid := by
+    cases v
+    case Lam =>
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨next, _, _⟩, _, scan, step⟩ := bind_body_ok step
+      have same : next = en := apply_many_scan_same scan
+      subst next
+      obtain ⟨_, cut⟩ := body_prefix _ _ scan
+      refine quiet_read_then_member ?_ scan (member_prefix consumed _ _ step) ?_
+      · reads_within
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨r, last⟩, _, call, step⟩ := bind_call_ok step
+      have child := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) ready
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok step
+      cases r <;> cases Result.ok_injective ret <;> exact child
+    case Neutral h sp =>
+      obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok step
+      apply CancelMemberPost.noReads _ same.symm
+      intro _
+      apply Eq.trans _ ready
+      dsimp only at ret
+      split at ret
+      case isFalse => exact apply_many_slice_exit en h sp args i route ret
+      cases h with
+      | Const n ls cls =>
+        cases cls with
+        | Constructor =>
+          obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+          split at ret
+          · iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            split at ret
+            · iterate 6 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+              obtain ⟨⟨_, _⟩, natRun, ret⟩ := bind_eq_ok ret
+              obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+              cases Result.ok_injective ret
+              exact (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
+                en _ _ ⟨rfl, rfl, rfl, rfl⟩ natRun).2.2.2.1
+            · exact apply_many_slice_exit en _ sp args i route ret
+          · exact apply_many_slice_exit en _ sp args i route ret
+        | _ => exact apply_many_slice_exit en _ sp args i route ret
+      | _ => exact apply_many_slice_exit en _ sp args i route ret
+    all_goals
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨r, last⟩, _, call, step⟩ := bind_call_ok step
+      have child := (ih _ _ _ _ _ call).2 legal ready
+      obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok step
+      cases r
+      · obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+        cases Result.ok_injective ret
+        exact child
+      · cases Result.ok_injective ret
+        exact child
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  rcases route with first | second | stop
+  · have child := ih _ _ _ _ _ (MBody.evalWith_call_ok finish)
+    exact cancel_compose_after_false cut (post.false_of_success cut rfl) child.1
+      (child.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+  · have child := ih _ _ _ _ _ (MBody.evalWith_call_ok finish)
+    exact cancel_compose_after_false cut (post.false_of_success cut rfl) child.1
+      (child.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective ret
+  exact post
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -7565,6 +7707,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.projection_type_loop0_loop0.index
   · subst i
     exact l014_cancel_projection_type_loop0_loop0_step own x
+  by_cases member : i = Engine.apply_many_loop0.index
+  · subst i
+    exact l014_cancel_apply_many_loop0_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
