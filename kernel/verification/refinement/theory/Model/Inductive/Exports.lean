@@ -509,14 +509,14 @@ theorem reservedOK_of_not_reserved {rows : List Row} {r : Row}
   rw [ite_eq_right (ne `Quot (by simp [isReservedName])), ite_eq_right (ne `Quot.mk (by simp [isReservedName])), ite_eq_right (ne `Quot.lift (by simp [isReservedName])), ite_eq_right (ne `Quot.ind (by simp [isReservedName])), ite_eq_right (ne `False (by simp [isReservedName])), ite_eq_right (ne `True (by simp [isReservedName])), ite_eq_right (ne `True.intro (by simp [isReservedName])), ite_eq_right (ne `Eq (by simp [isReservedName])), ite_eq_right (ne `Eq.refl (by simp [isReservedName])), ite_eq_right (ne `Nat (by simp [isReservedName])), ite_eq_right (ne `Nat.zero (by simp [isReservedName])), ite_eq_right (ne `Nat.succ (by simp [isReservedName])), ite_eq_right (ne `Bool (by simp [isReservedName])), ite_eq_right (ne `Bool.false (by simp [isReservedName])), ite_eq_right (ne `Bool.true (by simp [isReservedName])), ite_eq_right (ne `Nonempty (by simp [isReservedName])), ite_eq_right (ne `Nonempty.intro (by simp [isReservedName])), ite_eq_right (ne `Iff (by simp [isReservedName])), ite_eq_right (ne `Iff.intro (by simp [isReservedName])), ite_eq_right (ne `propext (by simp [isReservedName])), ite_eq_right (ne `Classical.choice (by simp [isReservedName])), ite_eq_right (ne `Quot.sound (by simp [isReservedName])), ite_eq_right (ne `Lean.trustCompiler (by simp [isReservedName]))]
   trivial
 
-private theorem reservedOK_rename_former_step {r : Row} {np ni : Nat} {cs all : List Name}
+private theorem reservedOK_rename_former_step {r : Row} {k np ni : Nat} {cs all : List Name}
     (hcs : ∀ x ∈ cs, x ∈ fixedNames) (hall : ∀ x ∈ all, x ∈ fixedNames)
     (htr : (expectedType r.name r.params).rename ν = expectedType r.name r.params)
-    (hok : r.unsafeFlag = false ∧ r.partialFlag = false ∧ r.params.length = r.params.length ∧
+    (hok : r.unsafeFlag = false ∧ r.partialFlag = false ∧ r.params.length = k ∧
       (∃ rec refl res idx, r.kind = .former np ni cs rec refl 0 all res idx) ∧
       r.type = expectedType r.name r.params) :
     (r.rename ν).unsafeFlag = false ∧ (r.rename ν).partialFlag = false ∧
-      (r.rename ν).params.length = r.params.length ∧
+      (r.rename ν).params.length = k ∧
       (∃ rec refl res idx, (r.rename ν).kind = .former np ni cs rec refl 0 all res idx) ∧
       (r.rename ν).type = expectedType r.name (r.rename ν).params := by
   obtain ⟨h1, h2, h3, ⟨rec, refl, res, idx, hk'⟩, ht⟩ := hok
@@ -531,13 +531,13 @@ private theorem reservedOK_rename_former_step {r : Row} {np ni : Nat} {cs all : 
     rw [ht, htr]
     rfl
 
-private theorem reservedOK_rename_ctor_step {r : Row} {ind : Name} {np nf : Nat}
+private theorem reservedOK_rename_ctor_step {r : Row} {k : Nat} {ind : Name} {np nf : Nat}
     (hind : ind ∈ fixedNames)
     (htr : (expectedType r.name r.params).rename ν = expectedType r.name r.params)
-    (hok : r.unsafeFlag = false ∧ r.partialFlag = false ∧ r.params.length = r.params.length ∧
+    (hok : r.unsafeFlag = false ∧ r.partialFlag = false ∧ r.params.length = k ∧
       r.kind = .ctor ind np nf ∧ r.type = expectedType r.name r.params) :
     (r.rename ν).unsafeFlag = false ∧ (r.rename ν).partialFlag = false ∧
-      (r.rename ν).params.length = r.params.length ∧
+      (r.rename ν).params.length = k ∧
       (r.rename ν).kind = .ctor ind np nf ∧
       (r.rename ν).type = expectedType r.name (r.rename ν).params := by
   obtain ⟨h1, h2, h3, hk', ht⟩ := hok
@@ -568,13 +568,13 @@ private theorem reservedOK_rename_head {rows₁ rows₂ : List Row} {r : Row}
     | (obtain ⟨h1, h2, h3, h4, h5⟩ := hok
        have htr := expectedType_rename_of_eq ν (n := r.name) (ps := r.params) (by simp [h])
        have hs := reservedOK_rename_former_step ν (by simp [fixedNames]) (by simp [fixedNames])
-         htr ⟨h1, h2, rfl, h4, h ▸ h5⟩
-       exact ⟨hs.1, hs.2.1, h3, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
+         htr ⟨h1, h2, h3, h4, h ▸ h5⟩
+       exact ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
     | (obtain ⟨h1, h2, h3, h4, h5⟩ := hok
        have htr := expectedType_rename_of_eq ν (n := r.name) (ps := r.params) (by simp [h])
        have hs := reservedOK_rename_ctor_step ν (by simp [fixedNames])
-         htr ⟨h1, h2, rfl, h4, h ▸ h5⟩
-       exact ⟨hs.1, hs.2.1, h3, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
+         htr ⟨h1, h2, h3, h4, h ▸ h5⟩
+       exact ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
 
 private theorem reservedOK_rename_tail {rows₁ rows₂ : List Row} {r : Row}
     (hres : r.name = `Bool ∨ r.name = `Bool.false ∨ r.name = `Bool.true ∨
@@ -596,13 +596,13 @@ private theorem reservedOK_rename_tail {rows₁ rows₂ : List Row} {r : Row}
     | (obtain ⟨h1, h2, h3, h4, h5⟩ := hok
        have htr := expectedType_rename_of_eq ν (n := r.name) (ps := r.params) (by simp [h])
        have hs := reservedOK_rename_former_step ν (by simp [fixedNames]) (by simp [fixedNames])
-         htr ⟨h1, h2, rfl, h4, h ▸ h5⟩
-       exact ⟨hs.1, hs.2.1, h3, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
+         htr ⟨h1, h2, h3, h4, h ▸ h5⟩
+       exact ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
     | (obtain ⟨h1, h2, h3, h4, h5⟩ := hok
        have htr := expectedType_rename_of_eq ν (n := r.name) (ps := r.params) (by simp [h])
        have hs := reservedOK_rename_ctor_step ν (by simp [fixedNames])
-         htr ⟨h1, h2, rfl, h4, h ▸ h5⟩
-       exact ⟨hs.1, hs.2.1, h3, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
+         htr ⟨h1, h2, h3, h4, h ▸ h5⟩
+       exact ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, h ▸ hs.2.2.2.2⟩)
 
 /-- A former, constructor or recursor row keeps `ReservedOK` under a renaming, against any rows. -/
 private theorem reservedOK_rename {rows₁ rows₂ : List Row} {r : Row}

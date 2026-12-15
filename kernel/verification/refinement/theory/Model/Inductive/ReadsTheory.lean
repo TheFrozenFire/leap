@@ -1509,15 +1509,6 @@ theorem LocalTeleSubst.snocLetRight {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂
     have hx : Ren.wkFrom n₂ x = x.castSucc := by ext; simp [Ren.wkFrom, show x.val < n₂ by omega]
     rw [hx, Subst.extend_castSucc]
 
-private theorem ren_liftN_castAdd_rt {m n : Nat} (ρ : Ren m n) :
-    ∀ (k : Nat) (v : Var m), ρ.liftN k (v.castAdd k) = (ρ v).castAdd k
-  | 0, _ => rfl
-  | k + 1, v => by
-    change (ρ.liftN k).lift (v.castAdd k).castSucc = ((ρ v).castAdd k).castSucc
-    have hlt : ((v.castAdd k).castSucc : Fin (m + k + 1)).val < m + k := by simp; omega
-    simp only [Ren.lift, hlt, ↓reduceDIte]
-    exact congrArg Fin.castSucc (ren_liftN_castAdd_rt ρ k v)
-
 private theorem ren_liftN_natAdd_rt {m n : Nat} (ρ : Ren m n) :
     ∀ (k : Nat) (j : Fin k), ρ.liftN k (j.natAdd m) = j.natAdd n
   | 0, j => j.elim0
@@ -1577,7 +1568,7 @@ theorem reads_lift_dexpr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
             ⟨a + depth + inner - 1 - (i + depth), by omega⟩ := by
           have h1 : (⟨a + inner - 1 - i, by omega⟩ : Var (a + inner)) =
               Fin.castAdd inner ⟨a + inner - 1 - i, by omega⟩ := Fin.ext (by simp)
-          rw [h1, ren_liftN_castAdd_rt]
+          rw [h1, ren_liftN_castAdd_apply]
           exact Fin.ext (by simp; omega)
         change Reads _ _ _ _ _ _ _ _ (.var (Ren.liftN (Fin.castAdd (n := a) depth) inner ⟨a + inner - 1 - i, by omega⟩))
         rw [hvar]

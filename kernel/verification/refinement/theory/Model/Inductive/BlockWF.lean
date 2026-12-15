@@ -654,21 +654,9 @@ private theorem auxToPosRen_liftN_param {a k g n₁ n₂ : Nat}
     (j : Nat) (q : Fin a) :
     (auxToPosRen (a := a) hg hkn perm).liftN j ⟨q.val, by have := q.isLt; omega⟩ =
       ⟨q.val, by have := q.isLt; omega⟩ := by
-  have h1 : ∀ (m : Nat) (x : Var (a + g)),
-      (auxToPosRen (a := a) hg hkn perm).liftN m (x.castAdd m) =
-        (auxToPosRen (a := a) hg hkn perm x).castAdd m := by
-    intro m; induction m with
-    | zero => intro _; rfl
-    | succ m ihm =>
-      intro x
-      change ((auxToPosRen (a := a) hg hkn perm).liftN m).lift (x.castAdd m).castSucc = _
-      have hlt : ((x.castAdd m).castSucc : Fin _).val < a + g + m := by
-        have := x.isLt; simp; omega
-      simp only [Ren.lift, hlt, ↓reduceDIte]
-      exact congrArg Fin.castSucc (ihm x)
   have hqCast : (⟨q.val, by have := q.isLt; omega⟩ : Var (a + g + j)) =
       (⟨q.val, by have := q.isLt; omega⟩ : Var (a + g)).castAdd j := Fin.ext rfl
-  rw [hqCast, h1]
+  rw [hqCast, ren_liftN_castAdd_apply]
   apply Fin.ext
   simp only [Fin.val_castAdd, auxToPosRen, Fin.val_cast, Perm.invRen, Fin.val_castLE, q.isLt, ↓reduceDIte]
 
