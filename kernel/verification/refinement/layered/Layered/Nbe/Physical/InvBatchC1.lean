@@ -2055,7 +2055,7 @@ private theorem digitsValue_drop_words (ds : List U32) (w : Nat) :
 
 private theorem digits_length_bound (n : Nat) : n < 4294967296 ^ (num_bigint.biguint.BigUint.digits n).length := by
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     rw [num_bigint.biguint.BigUint.digits]
     split
     · rename_i h0; subst h0; simp
