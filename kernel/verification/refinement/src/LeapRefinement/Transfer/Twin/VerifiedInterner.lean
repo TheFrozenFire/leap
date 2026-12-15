@@ -551,8 +551,6 @@ theorem term.Universes.max_src {self : term.Universes} {a b : U32} {own : Option
   have hmk' : verified_level_store.make_max self.levels self.map a b = ok (o, a1, i) :=
     verified_level_store.make_max_src hw hfm hq hmk
   rw [hmk', bind_ok]
-  obtain ⟨i1, hexp, h⟩ := body_bind_lift_ok h
-  rw [hexp, bind_ok]
   exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
