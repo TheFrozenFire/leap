@@ -2312,18 +2312,15 @@ HOME_NAME=la-weak build la-weak-b2 "$w/la-weak" --no-olean WLib; c_la_wb2=$?
 # 3. Real 20k heartbeat enforcement + warm cache invalidation on `moreLeanArgs` and `weakLeanArgs` changes.
 cat > "$w/la-hb/Hb.lean" <<'LEAN'
 import Lean
-def laBump : Nat → Nat
-  | 0 => 0
-  | n + 1 => laBump n
-open Lean Meta Elab Command in
+open Lean Elab Command in
 #eval show CommandElabM Unit from do
   IO.println s!"HB_OPT={maxHeartbeats.get (← getOptions)}"
-open Lean Meta Elab Command in
-run_cmd liftTermElabM do
-  let e := mkApp (mkConst ``laBump) (toExpr (120 : Nat))
-  for _ in [:2000] do
-    Meta.resetCache
-    let _ ← whnf e
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := 0
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
     Core.checkSystem "la_hb_test"
 LEAN
 la_write_hb_toml() {
@@ -2420,29 +2417,23 @@ open Lean Elab Command in
 LEAN
 cat > "$w/la-scratch/ScratchHbNoImp.lean" <<'LEAN'
 import Lean
-def scrBump : Nat → Nat
-  | 0 => 0
-  | n + 1 => scrBump n
-open Lean Meta Elab Command in
-run_cmd liftTermElabM do
-  let e := mkApp (mkConst ``scrBump) (toExpr (120 : Nat))
-  for _ in [:2000] do
-    Meta.resetCache
-    let _ ← whnf e
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := 0
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
     Core.checkSystem "scr_hb_noimp"
 LEAN
 cat > "$w/la-scratch/ScratchHbWithImp.lean" <<'LEAN'
 import Lean
 import SDep
-def scrBump2 : Nat → Nat
-  | 0 => sDepVal
-  | n + 1 => scrBump2 n
-open Lean Meta Elab Command in
-run_cmd liftTermElabM do
-  let e := mkApp (mkConst ``scrBump2) (toExpr (120 : Nat))
-  for _ in [:2000] do
-    Meta.resetCache
-    let _ ← whnf e
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let mut acc : Nat := sDepVal
+  for i in [:60000] do
+    let xs := List.range (1000 + i % 2)
+    acc := acc + xs.length
     Core.checkSystem "scr_hb_withimp"
 LEAN
 cat > "$w/la-standalone/PureStandalone.lean" <<'LEAN'
