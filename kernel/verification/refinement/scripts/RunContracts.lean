@@ -99,7 +99,9 @@ private def indexedMembersCallback (family index : Expr) : MetaM (Array (Name ×
     if let some member := members[i]? then
       return #[(member, "indexed-callback")]
     return #[(declName, "indexed-unresolved")]
-  return members.map (·, "indexed-callback")
+  if index.isFVar then
+    return members.map (·, "indexed-callback")
+  return #[(declName, "indexed-unresolved")]
 
 private partial def bodiesOfCallback (fuel : Nat) (body : Expr) : MetaM (Array (Name × String)) := do
   if fuel == 0 then return #[]
