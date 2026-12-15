@@ -404,11 +404,16 @@ pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Opti
 
 /// An append-only unlinked read-only mapped file (`PROT_READ | MAP_SHARED`) holding immutable compacted sections
 /// appended during a zygote build, collapsing thousands of per-module VMAs into one mapping.
+///
+/// Only the process that created the arena (`owner_pid`) may append to the underlying file; forked children inherit
+/// read-only access to the prefix populated before `fork()` and must never compete with the parent or siblings for
+/// offsets.
 pub struct RegionArena {
     file: File,
     base: usize,
     cap: usize,
     cursor: usize,
+    owner_pid: u32,
 }
 
 impl RegionArena {
@@ -416,14 +421,15 @@ impl RegionArena {
         std::fs::create_dir_all(dir)?;
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = dir.join(format!(".zygote-pack-{}-{id}.tmp", std::process::id()));
+        let owner_pid = std::process::id();
+        let path = dir.join(format!(".zygote-pack-{owner_pid}-{id}.tmp"));
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
         let _ = std::fs::remove_file(&path);
         let begin = map_file_range(&file, 0, cap, base, true)?;
         if register_immutable {
             crate::obj::register_immutable_range(begin, cap);
         }
-        Ok(Self { file, base: begin, cap, cursor: 0 })
+        Ok(Self { file, base: begin, cap, cursor: 0, owner_pid })
     }
 
     pub fn open(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
@@ -434,6 +440,12 @@ impl RegionArena {
     /// immutable constant sections into a single VMA.
     pub fn open_bytes(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
         Self::open_inner(dir, base, cap, false)
+    }
+
+    /// Whether the calling process created this arena and may append to it.
+    #[inline]
+    pub fn is_owner(&self) -> bool {
+        std::process::id() == self.owner_pid
     }
 
     /// The populated range of this read-only `MAP_SHARED` file arena, if non-empty.
@@ -453,6 +465,9 @@ impl RegionArena {
     }
 
     pub fn append_section(&mut self, src: &File, offset: usize, len: usize, content: &[u8; 32]) -> Result<Option<Region>, Error> {
+        if !self.is_owner() {
+            return Ok(None);
+        }
         let aligned = len.next_multiple_of(4096);
         if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {
             return Ok(None);
@@ -470,6 +485,9 @@ impl RegionArena {
 
     /// Append raw immutable bytes from `src[offset..offset+len]` into the arena and return a process-lifetime read-only slice.
     pub fn append_bytes(&mut self, src: &File, offset: usize, len: usize) -> Result<Option<&'static [u8]>, Error> {
+        if !self.is_owner() {
+            return Ok(None);
+        }
         let aligned = len.next_multiple_of(4096);
         if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {
             return Ok(None);
