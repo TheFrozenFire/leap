@@ -3826,8 +3826,117 @@ private theorem l014_cancel_observe_whnf_step (own : Option InputId) (x : In Eng
     cases Result.ok_injective h
     exact (ih reduction.Engine.scoped_whnf.index (en, v) q (r, next) rest step).2 legal ready
 
+private theorem l014_cancel_scoped_whnf_step (own : Option InputId) (x : In reduction.Engine.scoped_whnf.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own reduction.Engine.scoped_whnf.index x)
+      (members reduction.Engine.scoped_whnf.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun j y start value finish call => (ih j y start value finish call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members reduction.Engine.scoped_whnf.index = reduction.Engine.scoped_whnf.member from
+    member_eq% reduction.Engine.scoped_whnf.index] at run
+  rcases x with ⟨en, v⟩
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  unfold reduction.Engine.scoped_whnf.member at run
+  obtain ⟨checkpoint, _, run⟩ := bind_lift_ok run
+  obtain ⟨first, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨trial, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := bind_call_ok run
+  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+  have post : CancelMemberPost (cancelExit (resultFailed r) next) q rest :=
+    (ih Engine.whnf_walk.index ({ en with first_trial_env := first, trial_evals := trial }, v)
+      q (r, next) rest step).2 legal ready
+  obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+  obtain ⟨admission, _, finish⟩ := bind_eq_ok finish
+  obtain ⟨s, branch, finish⟩ := bind_eq_ok finish
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective branch
+    obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+    obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    cases Result.ok_injective finish
+    exact post
+  | Ok val =>
+    obtain ⟨_, _, branch⟩ := bind_eq_ok branch
+    obtain ⟨choice, selected, branch⟩ := bind_eq_ok branch
+    have keep : choice = .inl next.s → CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest := by
+      rintro rfl
+      cases Result.ok_injective branch
+      obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+      obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+      cases Result.ok_injective finish
+      exact post
+    split at selected
+    · dsimp only at selected
+      split at selected
+      · obtain ⟨cleared, _, selected⟩ := bind_eq_ok selected
+        obtain ⟨restored, restore, selected⟩ := bind_eq_ok selected
+        cases Result.ok_injective selected
+        cases Result.ok_injective branch
+        cases Result.ok_injective finish
+        have h := Rec.nbe.reduction.ReductionCheckpoint.restore.rec_mode
+          next.native next.wanted next.aborted next.probe checkpoint
+          { next with admission := admission, first_trial_env := nbe.NONE, trial_evals := cleared }
+          v val restored ⟨rfl, rfl, rfl, rfl⟩ restore
+        exact ⟨fun _ => h.2.2.1.trans (post.1 rfl), fun used eq hp => by
+          cases (show false = true from (post.2 used eq hp).2.1)⟩
+      · exact keep (Result.ok_injective selected).symm
+    · exact keep (Result.ok_injective selected).symm
+
+private theorem l014_cancel_scoped_eval_step (own : Option InputId) (x : In reduction.Engine.scoped_eval.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own reduction.Engine.scoped_eval.index x)
+      (members reduction.Engine.scoped_eval.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun j y start value finish call => (ih j y start value finish call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members reduction.Engine.scoped_eval.index = reduction.Engine.scoped_eval.member from
+    member_eq% reduction.Engine.scoped_eval.index] at run
+  rcases x with ⟨en, env₁, e, packed⟩
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  unfold reduction.Engine.scoped_eval.member at run
+  iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨entry, _, run⟩ := bind_lift_ok run
+  obtain ⟨same, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, branch, tail⟩ := bind_lift_ok run
+  have miss : s = .inl () → CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest := by
+    rintro rfl
+    obtain ⟨⟨r, next⟩, mid, guarded, run⟩ := MBody.evalWith_bind_ok tail
+    have post := infer_guard_cancel (child := fun engine => MBody.call
+      reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
+      ((env₁, packed), engine)) (fun engine live result stop step =>
+      (ih reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index
+        ((env₁, packed), engine) q result stop (MBody.evalWith_call_ok step)).2 legal live)
+      ready guarded
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective finish
+      exact post
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+      cases Result.ok_injective finish
+      exact post
+  cases same with
+  | false => exact miss (Result.ok_injective branch).symm
+  | true =>
+    rw [ite_eq_left rfl] at branch
+    split at branch
+    · cases Result.ok_injective branch
+      obtain ⟨finish, eq⟩ := MBody.evalWith_lift_ok tail
+      cases Result.ok_injective finish
+      exact .noReads (fun _ => ready) eq.symm
+    · exact miss (Result.ok_injective branch).symm
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
+  by_cases member : i = reduction.Engine.scoped_whnf.index
+  · subst i
+    exact l014_cancel_scoped_whnf_step own x
+  by_cases member : i = reduction.Engine.scoped_eval.index
+  · subst i
+    exact l014_cancel_scoped_eval_step own x
   by_cases member : i = Engine.whnf.index
   · subst i
     exact l014_cancel_whnf_step own x
