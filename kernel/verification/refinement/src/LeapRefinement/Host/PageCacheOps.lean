@@ -2063,7 +2063,7 @@ theorem pagesGet_eval (k : PageRecordKind)
 
 private theorem usize_wrapping_mul_val (x y : Usize) :
     (x.wrapping_mul y).val = (x.val * y.val) % UScalar.size UScalarTy.Usize := by
-  simp only [UScalar.val, UScalar.wrapping_mul, BitVec.toNat_mul, UScalar.size]
+  simp only [UScalar.val, BitVec.toNat_mul]
   rfl
 
 private theorem range_usize_next_ok {r r' : core.ops.range.Range Usize} {opt : Option Usize}
@@ -2177,7 +2177,7 @@ private theorem StepsTo.reaches {σ : Signature} {α : Type} {b : Body σ α} :
       simp only [pureCore] at hok
       obtain ⟨hsum, _⟩ := Prod.mk.inj (Result.ok_injective hok)
       cases Sum.inr.inj hsum
-      exact ih (Body.Reaches.read hr hnf v)
+      exact ih (Body.Reaches.read v hr hnf)
     | done _ =>
       rw [hnf] at hs
       simp only [pureCore] at hs
@@ -2258,8 +2258,8 @@ private theorem StepsTo.suffix {σ : Signature} {α : Type} {b : Body σ α} :
               obtain ⟨_, hq'⟩ := Prod.mk.inj (Result.ok_injective htk)
               subst hq'
               exact ih.trans (List.suffix_cons _ qs)
-            · simp only [haeq, ↓reduceDIte] at htk; exact (result_fail_ne_ok htk).elim
-          · simp only [hkeq, ↓reduceDIte] at htk; exact (result_fail_ne_ok htk).elim
+            · rw [dite_eq_right haeq] at htk; exact (result_fail_ne_ok htk).elim
+          · rw [dite_eq_right hkeq] at htk; exact (result_fail_ne_ok htk).elim
     | done _ =>
       rw [hnf] at hs
       simp only [pureCore] at hs
@@ -2508,9 +2508,15 @@ private theorem decodePageBranch_noRead (k : PageRecordKind) (c : storage.page_c
               Body.mutual (decodePageLoopM k) ()
                 (core.ops.range.Range.mk start endPos, c, alloc.vec.Vec.with_capacity k.Elem i1)).ReadsWithin (fun _ => False) := by
     by_cases hpure : isPureDecodeLoop k = true
-    · simp only [hpure, ↓reduceIte]; exact .lift _
-    · simp only [hpure, ↓reduceIte]; exact decodePageLoopM_noRead k _ _ _
+    · rw [if_pos hpure]; exact .lift _
+    · rw [if_neg hpure]; exact decodePageLoopM_noRead k _ _ _
   exact stepsTo_readsWithin hrw h hr
+
+private theorem deref_mut_eq_ok {T : Type} {g : std.sync.poison.mutex.MutexGuard T}
+    {a : T × (T → std.sync.poison.mutex.MutexGuard T)}
+    (h : std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut g = ok a) :
+    a = (g.val, fun v => { g with val := v }) :=
+  (Result.ok_injective h).symm
 
 /-- Every `.mutexUnlock (.residents k)` issued by `onceLockInitCode k .page (c, page)` preserves
 `ResidentsParkedOK k c.image`, provided every prior `.mutexLock (.residents k)` reply on `c.residents`
@@ -2540,8 +2546,8 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
     have hok₀ : ResidentsParkedOK k c.image g₀.val :=
       hlock g₀ t₁ (hq1 ▸ List.mem_cons_self)
     obtain ⟨a, _, _, hderef, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
-    simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef
-    cases Result.ok_injective hderef
+    have ha_eq := deref_mut_eq_ok hderef
+    subst ha_eq
     obtain ⟨⟨opt1, parked1⟩, _, _, hrem, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
     rcases StepsTo.of_bind_read_step h hr with ⟨rfl, -, -, harg_eq⟩ | ⟨u, t₂, q2, _, _, hq2, rfl, h, hr⟩
     · cases eq_of_heq harg_eq
@@ -2551,7 +2557,6 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
         exact (body_lift_next_read_false hr).elim
       | none =>
         obtain ⟨start, _, _, hst, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
-        simp only [lift] at hst
         cases Result.ok_injective hst
         obtain ⟨i, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
         obtain ⟨endPos, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
@@ -2576,15 +2581,15 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
               (decodePageBranch_eval k c page rfl (Body.stepsTo_to_eval _ hfl hdl)).1
             have hmem₂ : ⟨.mutexLock (.residents k), c.residents, .Ok g₂, t₄⟩ ∈ q := by
               rw [hq1, hq2, hq3_eq, hq4, hq5]
-              simp
+              exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
             have hok₂ : ResidentsParkedOK k c.image g₂.val := hlock g₂ t₄ hmem₂
             obtain ⟨a2, _, _, hderef2, rfl, h3, hr⟩ := StepsTo.of_bind_lift_read h3 hr
-            simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef2
-            cases Result.ok_injective hderef2
+            have ha2_eq := deref_mut_eq_ok hderef2
+            subst ha2_eq
             obtain ⟨i2, _, _, _, rfl, h3, hr⟩ := StepsTo.of_bind_lift_read h3 hr
             obtain ⟨a3, _, _, hderef3, rfl, h3, hr⟩ := StepsTo.of_bind_lift_read h3 hr
-            simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef3
-            cases Result.ok_injective hderef3
+            have ha3_eq := deref_mut_eq_ok hderef3
+            subst ha3_eq
             obtain ⟨vd, _, _, _, rfl, h3, hr⟩ := StepsTo.of_bind_lift_read h3 hr
             rcases StepsTo.of_bind_read_step h3 hr with ⟨rfl, -, -, harg_eq⟩ | ⟨_, _, _, _, _, -, rfl, _, hr4⟩
             · cases eq_of_heq harg_eq
@@ -2615,8 +2620,8 @@ theorem onceLockInitPage_eval (k : PageRecordKind)
     have hok₀ : ResidentsParkedOK k c.image g₀.val :=
       hlock g₀ t₁ (hq1 ▸ List.mem_cons_self)
     obtain ⟨a, hderef, hev⟩ := gbind_lift_ok hev
-    simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef
-    cases Result.ok_injective hderef
+    have ha_eq := deref_mut_eq_ok hderef
+    subst ha_eq
     obtain ⟨⟨opt1, parked1⟩, hrem, hev⟩ := gbind_lift_ok hev
     obtain ⟨_, q2, _, hev⟩ := gbind_ok hev
     cases opt1 with
@@ -2626,7 +2631,6 @@ theorem onceLockInitPage_eval (k : PageRecordKind)
       exact (residentsParkedOK_remove hok₀ hrem).2 val rfl
     | none =>
       obtain ⟨start, hst, hev⟩ := gbind_lift_ok hev
-      simp only [lift] at hst
       cases Result.ok_injective hst
       obtain ⟨i, _, hev⟩ := gbind_lift_ok hev
       obtain ⟨endPos, _, hev⟩ := gbind_lift_ok hev
@@ -2710,9 +2714,9 @@ private theorem takeSlotBody_stepsTo_getMutBack (tags : PageTags) (k : PageRecor
     obtain ⟨i1, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
     obtain ⟨a_4, _, _, hmut1, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
     obtain ⟨-, -, -, hset1⟩ := slice_index_mut_val hmut1
-    obtain ⟨a_5, t₂, q2, _, _, hq2, rfl, h, hr⟩ :=
+    obtain ⟨⟨opt5, ol5⟩, t₂, q2, _, _, hq2, rfl, h, hr⟩ :=
       StepsTo.of_bind_read_ne (by intro hc; cases hc) h hr
-    have ha5_eq := (hc.2.1 a_4.1 a_5.1 a_5.2 t₂ (by rw [hq1, hq2]; simp)).1
+    have ha5_eq := (hc.2.1 a_4.1 opt5 ol5 t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)).1
     rcases StepsTo.of_bind_read_step h hr with ⟨rfl, -, -, harg_eq⟩ | ⟨_, _, _, _, _, -, rfl, _, hr2⟩
     · cases eq_of_heq harg_eq
       intro sub img' si hsub htag
@@ -2750,7 +2754,7 @@ private theorem takeSlotBody_eval (tags : PageTags) (k : PageRecordKind)
     obtain ⟨a_4, q2, hread2, hev⟩ := gbind_ok hev
     obtain ⟨t₂, hq2⟩ := FinePages.gread_ok hread2
     have ha4_eq : a_4 = a.1 := by
-      have := hc.2.2 back3 none a_4 t₂ (by rw [hq1, hq2]; simp)
+      have := hc.2.2 back3 none a_4 t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
       rw [hback_eq] at this; exact this
     obtain ⟨hok, hq_mid⟩ := glift_ok hev
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hok)
@@ -2763,13 +2767,14 @@ private theorem takeSlotBody_eval (tags : PageTags) (k : PageRecordKind)
     rw [super_pages_val_eq_64] at hrmod_v
     obtain ⟨a_4, hmut1, hev⟩ := gbind_lift_ok hev
     obtain ⟨hlt1, hget1, -, -⟩ := slice_index_mut_val hmut1
-    obtain ⟨a_5, q2, hread2, hev⟩ := gbind_ok hev
+    obtain ⟨⟨opt5, ol5⟩, q2, hread2, hev⟩ := gbind_ok hev
     obtain ⟨t₂, hq2⟩ := FinePages.gread_ok hread2
-    obtain ⟨-, hdec5⟩ := hc.2.1 a_4.1 a_5.1 a_5.2 t₂ (by rw [hq1, hq2]; simp)
+    obtain ⟨-, hdec5⟩ := hc.2.1 a_4.1 opt5 ol5 t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
     obtain ⟨a_6, q3, hread3, hev⟩ := gbind_ok hev
     obtain ⟨t₃, hq3⟩ := FinePages.gread_ok hread3
     have ha6_eq : a_6 = a.1 := by
-      have := hc.2.2 back3 (some (a_4.2 a_5.2)) a_6 t₃ (by rw [hq1, hq2, hq3]; simp)
+      have := hc.2.2 back3 (some (a_4.2 ol5)) a_6 t₃
+        (by rw [hq1, hq2, hq3]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
       rw [hback_eq] at this; exact this
     obtain ⟨hok, hq_mid⟩ := glift_ok hev
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hok)
@@ -2778,7 +2783,8 @@ private theorem takeSlotBody_eval (tags : PageTags) (k : PageRecordKind)
     obtain ⟨k', htag_ol_k'⟩ := hcache i.val hlt
     rw [hget] at htag_ol_k'
     have htag_eq := Option.some.inj (htag_ol_k.symm.trans htag_ol_k')
-    obtain ⟨-, himg_eq, hsi_eq⟩ := Prod.mk.inj (by simpa only [Prod.mk.injEq] using htag_eq : (k, img_ol, si_ol) = (k', img, i.val))
+    have himg_eq : img_ol = img := (Prod.mk.inj (Prod.mk.inj htag_eq).2).1
+    have hsi_eq : si_ol = i.val := (Prod.mk.inj (Prod.mk.inj htag_eq).2).2
     have htag_ol1 : tags.pageTag a_4.1.cell = some (k, img, i.val * 64 + i1.val) := by
       rw [← hget1]
       exact hsub_tags val img i.val rfl (by rwa [← himg_eq, ← hsi_eq]) i1.val hlt1
@@ -2830,6 +2836,166 @@ private theorem mbody_call_read_false {σ : Signature} {I : Type} {In Out : I �
     (h : (MBody.call (σ := σ) (In := In) (Out := Out) i a).next f = .read site arg res) : False := by
   cases f <;> simp [MBody.call] at h
 
+private theorem mbody_bind_inl_read {σ : Signature} {I : Type} {In Out : I → Type} {α β : Type}
+    {m : MBody σ I In Out α} {g : α → MBody σ I In Out β} {f : m.Frame}
+    {site : σ.Site} {arg : σ.Arg site} {res}
+    (h : (m.bind g).next (.inl f) = .read site arg res) :
+    ∃ res', m.next f = .read site arg res' := by
+  change (match m.next f with
+    | .done v => .reduce (.inr ⟨v, (g v).entry⟩)
+    | .fail e => .fail e
+    | .unwind e => .unwind e
+    | .abort e => .abort e
+    | .diverge => .diverge
+    | .reduce f' => .reduce (.inl f')
+    | .read s a r => .read s a (fun v => .inl (r v))
+    | .call j a r => .call j a (fun v => .inl (r v))) = .read site arg res at h
+  cases hm : m.next f with
+  | read s a r => rw [hm] at h; cases h; exact ⟨r, rfl⟩
+  | _ => rw [hm] at h; cases h
+
+private theorem mbody_bind_inr_read {σ : Signature} {I : Type} {In Out : I → Type} {α β : Type}
+    {m : MBody σ I In Out α} {g : α → MBody σ I In Out β} {a : α} {f : (g a).Frame}
+    {site : σ.Site} {arg : σ.Arg site} {res}
+    (h : (m.bind g).next (.inr ⟨a, f⟩) = .read site arg res) :
+    ∃ res', (g a).next f = .read site arg res' := by
+  change (match (g a).next f with
+    | .done v => .done v
+    | .fail e => .fail e
+    | .unwind e => .unwind e
+    | .abort e => .abort e
+    | .diverge => .diverge
+    | .reduce f' => .reduce (.inr ⟨a, f'⟩)
+    | .read s a' r => .read s a' (fun v => .inr ⟨a, r v⟩)
+    | .call j a' r => .call j a' (fun v => .inr ⟨a, r v⟩)) = .read site arg res at h
+  cases hg : (g a).next f with
+  | read s a' r => rw [hg] at h; cases h; exact ⟨r, rfl⟩
+  | _ => rw [hg] at h; cases h
+
+private theorem mbody_ofBody_read {σ : Signature} {I : Type} {In Out : I → Type} {α : Type}
+    {b : Body σ α} {f : b.Frame} {site : σ.Site} {arg : σ.Arg site} {res}
+    (h : (MBody.ofBody (I := I) (In := In) (Out := Out) b).next f = .read site arg res) :
+    ∃ res', b.next f = .read site arg res' := by
+  change (b.next f).toMNext = .read site arg res at h
+  cases hb : b.next f with
+  | read s a r => rw [hb] at h; cases h; exact ⟨r, rfl⟩
+  | _ => rw [hb] at h; cases h
+
+private theorem trimLoop0M_some_hcall (tags : PageTags) (k : PageRecordKind)
+    (img : alloc.sync.Arc flat.Image)
+    (cache0 : Slice (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)))
+    (p : storage.page_cache.Residents k.Elem ×
+      Slice (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) × Usize)
+    (prob2 : alloc.collections.vec_deque.VecDeque (Usize × Usize))
+    (val : Usize × Usize) (i : Usize) (parked2 : std.collections.hash.map.HashMap Usize (Slice k.Elem))
+    (b : Bool) (qc mf q' p' res)
+    (hca : p.2.1 = cache0) (hc : TrimCursorOK tags k qc)
+    (hres' : ResidentsParkedOK k img (storage.page_cache.Residents.mk p.1.bytes p.1.active prob2 i parked2))
+    (hms : MSteps (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2))
+      (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).entry qc mf q')
+    (hcall : (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).next mf = .call () p' res) :
+    p'.2.1 = cache0 ∧ ResidentsParkedOK k img p'.1 ∧ TrimCursorOK tags k q' := by
+  cases b
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨i1, _, _, f7, rfl, h7, _, h8⟩
+    · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall).elim
+    obtain ⟨_, hcall8⟩ := mbody_bind_inr_call hcall
+    obtain ⟨rfl, rfl⟩ := MSteps.of_lift h7
+    obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
+    cases hcall8
+    exact ⟨hca, hres', hc⟩
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨vd1, _, _, f7, rfl, h7, _, h8⟩
+    · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall).elim
+    obtain ⟨_, hcall8⟩ := mbody_bind_inr_call hcall
+    obtain ⟨rfl, rfl⟩ := MSteps.of_lift h7
+    obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
+    cases hcall8
+    exact ⟨hca, hres', hc⟩
+
+private theorem trimLoop0M_some_hdone (k : PageRecordKind)
+    (p : storage.page_cache.Residents k.Elem ×
+      Slice (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) × Usize)
+    (prob2 : alloc.collections.vec_deque.VecDeque (Usize × Usize))
+    (val : Usize × Usize) (i : Usize) (parked2 : std.collections.hash.map.HashMap Usize (Slice k.Elem))
+    (b : Bool) (qc mf q' v)
+    (hms : MSteps (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2))
+      (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).entry qc mf q')
+    (hdn : (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).next mf = .done v) :
+    False := by
+  cases b
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
+    · exact mbody_bind_inl_done_false hdn
+    have hdn8 := mbody_bind_inr_done hdn
+    obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
+    cases hdn8
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
+    · exact mbody_bind_inl_done_false hdn
+    have hdn8 := mbody_bind_inr_done hdn
+    obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
+    cases hdn8
+
+private theorem trimLoop0M_some_hread (k : PageRecordKind)
+    (p : storage.page_cache.Residents k.Elem ×
+      Slice (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) × Usize)
+    (prob2 : alloc.collections.vec_deque.VecDeque (Usize × Usize))
+    (val : Usize × Usize) (i : Usize) (parked2 : std.collections.hash.map.HashMap Usize (Slice k.Elem))
+    (b : Bool) (qc mf mid site arg res)
+    (hms : MSteps (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2))
+      (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).entry qc mf mid)
+    (hr : (if _ : b = true then
+        (MBody.lift (p.1.active.push_back val)).bind fun vd1 =>
+          MBody.call () (storage.page_cache.Residents.mk p.1.bytes vd1 prob2 i parked2, p.2.1, p.2.2)
+      else
+        (MBody.lift (lift (p.1.bytes.wrapping_sub val.2))).bind fun i1 =>
+          MBody.call () (storage.page_cache.Residents.mk i1 p.1.active prob2 i parked2, p.2.1, p.2.2)).next mf = .read site arg res) :
+    False := by
+  cases b
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
+    · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr; exact mbody_lift_read_false hr'
+    · obtain ⟨_, hr'⟩ := mbody_bind_inr_read hr; exact mbody_call_read_false hr'
+  · rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
+    · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr; exact mbody_lift_read_false hr'
+    · obtain ⟨_, hr'⟩ := mbody_bind_inr_read hr; exact mbody_call_read_false hr'
+
 private theorem trimLoop0M_hcall (tags : PageTags) (k : PageRecordKind)
     (img : alloc.sync.Arc flat.Image)
     (cache0 : Slice (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)))
@@ -2843,7 +3009,7 @@ private theorem trimLoop0M_hcall (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop0M at mf res hms hcall
   revert mf res hms hcall
   by_cases hgt : p.1.bytes > p.2.2
-  · rw [dif_pos hgt]
+  · rw [dite_eq_left hgt]
     intro mf res hms hcall
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨⟨oa, prob2⟩, _, _, f2, rfl, h1, hd1, h2⟩
     · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall).elim
@@ -2860,7 +3026,7 @@ private theorem trimLoop0M_hcall (tags : PageTags) (k : PageRecordKind)
       obtain ⟨_, hcall6⟩ := mbody_bind_inr_call hcall4
       obtain ⟨rfl, rfl⟩ := MSteps.of_lift h5
       rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨a_3, _, q7, f7, rfl, h7, hd7, h8⟩
-      · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_ofBody_call_false) hcall6).elim
+      · exact (mbody_noCall_bind_inl_call_false (MBody.noCall_ofBody _) hcall6).elim
       obtain ⟨_, hcall8⟩ := mbody_bind_inr_call hcall6
       have hev7 := Body.stepsTo_to_eval _ (MSteps.of_ofBody h7) (mbody_ofBody_done hd7)
       obtain ⟨hsuf7, hca7, _⟩ := takeSlotBody_eval tags k (hca ▸ hcache) hc hev7
@@ -2884,27 +3050,9 @@ private theorem trimLoop0M_hcall (tags : PageTags) (k : PageRecordKind)
       have hres' : ResidentsParkedOK k img (storage.page_cache.Residents.mk p.1.bytes p.1.active
           prob2 i a_1.2) :=
         (residentsParkedOK_remove hres hrem).1
-      revert f5 h6 hcall6
-      by_cases hnone : core.option.Option.is_none a_1.1 = true
-      · rw [dif_pos hnone]
-        intro f5 h6 hcall6
-        rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨vd1, _, _, f7, rfl, h7, _, h8⟩
-        · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall6).elim
-        obtain ⟨_, hcall8⟩ := mbody_bind_inr_call hcall6
-        obtain ⟨rfl, rfl⟩ := MSteps.of_lift h7
-        obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-        cases hcall8
-        exact ⟨hca, hres', hc⟩
-      · rw [dif_neg hnone]
-        intro f5 h6 hcall6
-        rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨i1, _, _, f7, rfl, h7, _, h8⟩
-        · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall6).elim
-        obtain ⟨_, hcall8⟩ := mbody_bind_inr_call hcall6
-        obtain ⟨rfl, rfl⟩ := MSteps.of_lift h7
-        obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-        cases hcall8
-        exact ⟨hca, hres', hc⟩
-  · rw [dif_neg hgt]
+      exact trimLoop0M_some_hcall tags k img cache0 p prob2 val i a_1.2
+        (core.option.Option.is_none a_1.1) qc f5 q' p' _ hca hc hres' h6 hcall6
+  · rw [dite_eq_right hgt]
     intro mf res hms hcall
     obtain ⟨rfl, _⟩ := MSteps.of_lift hms
     exact (mbody_lift_call_false hcall).elim
@@ -2921,7 +3069,7 @@ private theorem trimLoop0M_hdone (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop0M at mf hms hdn
   revert mf hms hdn
   by_cases hgt : p.1.bytes > p.2.2
-  · rw [dif_pos hgt]
+  · rw [dite_eq_left hgt]
     intro mf hms hdn
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨⟨oa, prob2⟩, _, _, f2, rfl, _, _, h2⟩
     · exact (mbody_bind_inl_done_false hdn).elim
@@ -2943,29 +3091,15 @@ private theorem trimLoop0M_hdone (tags : PageTags) (k : PageRecordKind)
       obtain ⟨rfl, rfl⟩ := MSteps.of_call h10
       cases hdn10
     | some val =>
-      rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h4⟩
+      rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨i, _, _, _, rfl, _, _, h4⟩
       · exact (mbody_bind_inl_done_false hdn2).elim
       have hdn4 := mbody_bind_inr_done hdn2
       rcases MSteps.of_bind h4 with ⟨_, rfl, _⟩ | ⟨a_1, _, _, f6, rfl, _, _, h6⟩
       · exact (mbody_bind_inl_done_false hdn4).elim
       have hdn6 := mbody_bind_inr_done hdn4
-      revert f6 h6 hdn6
-      by_cases hnone : core.option.Option.is_none a_1.1 = true
-      · rw [dif_pos hnone]
-        intro f6 h6 hdn6
-        rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-        · exact (mbody_bind_inl_done_false hdn6).elim
-        have hdn8 := mbody_bind_inr_done hdn6
-        obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-        cases hdn8
-      · rw [dif_neg hnone]
-        intro f6 h6 hdn6
-        rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-        · exact (mbody_bind_inl_done_false hdn6).elim
-        have hdn8 := mbody_bind_inr_done hdn6
-        obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-        cases hdn8
-  · rw [dif_neg hgt]
+      exact (trimLoop0M_some_hdone k p prob2 val i a_1.2
+        (core.option.Option.is_none a_1.1) _ f6 q' v h6 hdn6).elim
+  · rw [dite_eq_right hgt]
     intro mf hms hdn
     obtain ⟨rfl, rfl⟩ := MSteps.of_lift hms
     cases Result.ok_injective (mbody_lift_done_ok hdn)
@@ -2984,69 +3118,41 @@ private theorem trimLoop0M_hread (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop0M at mf res hms hr
   revert mf res hms hr
   by_cases hgt : p.1.bytes > p.2.2
-  · rw [dif_pos hgt]
+  · rw [dite_eq_left hgt]
     intro mf res hms hr
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨⟨oa, prob2⟩, _, _, f2, rfl, h1, _, h2⟩
-    · simp only [MBody.bind] at hr
-      split at hr
-      · exact (mbody_lift_read_false (by assumption)).elim
-      · cases hr
-    · simp only [MBody.bind] at hr
+    · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr; exact (mbody_lift_read_false hr').elim
+    · obtain ⟨_, hr2⟩ := mbody_bind_inr_read hr
       obtain ⟨rfl, rfl⟩ := MSteps.of_lift h1
       cases oa with
       | none =>
         rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, h3, _, h4⟩
-        · simp only [MBody.bind] at hr; split at hr
-          · exact (mbody_lift_read_false (by assumption)).elim
-          · cases hr
+        · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr2; exact (mbody_lift_read_false hr').elim
+        obtain ⟨_, hr4⟩ := mbody_bind_inr_read hr2
         obtain ⟨rfl, rfl⟩ := MSteps.of_lift h3
         rcases MSteps.of_bind h4 with ⟨_, rfl, _⟩ | ⟨a_2, _, _, _, rfl, h5, _, h6⟩
-        · simp only [MBody.bind] at hr; split at hr
-          · exact (mbody_lift_read_false (by assumption)).elim
-          · cases hr
+        · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr4; exact (mbody_lift_read_false hr').elim
+        obtain ⟨_, hr6⟩ := mbody_bind_inr_read hr4
         obtain ⟨rfl, rfl⟩ := MSteps.of_lift h5
         rcases MSteps.of_bind h6 with ⟨f7, rfl, h7⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-        · simp only [MBody.bind] at hr
-          split at hr
-          · rename_i hmn7
-            cases hr
-            exact takeSlotBody_stepsTo_getMutBack tags k hc
-              (MSteps.of_ofBody h7) (by simpa [MBody.ofBody] using hmn7)
-          · cases hr
-        · rcases MSteps.of_bind h8 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h10⟩
-          · simp only [MBody.bind] at hr; split at hr
-            · exact (mbody_lift_read_false (by assumption)).elim
-            · cases hr
-          · obtain ⟨rfl, rfl⟩ := MSteps.of_call h10
-            exact (mbody_call_read_false (by simpa [MBody.bind] using hr)).elim
+        · obtain ⟨_, hr7⟩ := mbody_bind_inl_read hr6
+          obtain ⟨_, hr7'⟩ := mbody_ofBody_read hr7
+          exact takeSlotBody_stepsTo_getMutBack tags k hc (MSteps.of_ofBody h7) hr7'
+        · obtain ⟨_, hr8⟩ := mbody_bind_inr_read hr6
+          rcases MSteps.of_bind h8 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h10⟩
+          · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr8; exact (mbody_lift_read_false hr').elim
+          · obtain ⟨_, hr10⟩ := mbody_bind_inr_read hr8
+            exact (mbody_call_read_false hr10).elim
       | some val =>
-        rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h4⟩
-        · simp only [MBody.bind] at hr; split at hr
-          · exact (mbody_lift_read_false (by assumption)).elim
-          · cases hr
+        rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨i, _, _, _, rfl, _, _, h4⟩
+        · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr2; exact (mbody_lift_read_false hr').elim
+        obtain ⟨_, hr4⟩ := mbody_bind_inr_read hr2
         rcases MSteps.of_bind h4 with ⟨_, rfl, _⟩ | ⟨a_1, _, _, f6, rfl, _, _, h6⟩
-        · simp only [MBody.bind] at hr; split at hr
-          · exact (mbody_lift_read_false (by assumption)).elim
-          · cases hr
-        revert f6 res h6 hr
-        by_cases hnone : core.option.Option.is_none a_1.1 = true
-        · rw [dif_pos hnone]
-          intro f6 res h6 hr
-          rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-          · simp only [MBody.bind] at hr; split at hr
-            · exact (mbody_lift_read_false (by assumption)).elim
-            · cases hr
-          · obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-            exact (mbody_call_read_false (by simpa [MBody.bind] using hr)).elim
-        · rw [dif_neg hnone]
-          intro f6 res h6 hr
-          rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-          · simp only [MBody.bind] at hr; split at hr
-            · exact (mbody_lift_read_false (by assumption)).elim
-            · cases hr
-          · obtain ⟨rfl, rfl⟩ := MSteps.of_call h8
-            exact (mbody_call_read_false (by simpa [MBody.bind] using hr)).elim
-  · rw [dif_neg hgt]
+        · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr4; exact (mbody_lift_read_false hr').elim
+        obtain ⟨_, hr6⟩ := mbody_bind_inr_read hr4
+        exact (trimLoop0M_some_hread k p prob2 val i a_1.2
+          (core.option.Option.is_none a_1.1) _ f6 mid _ _ _ h6 hr6).elim
+  · rw [dite_eq_right hgt]
     intro mf res hms hr
     exact (mbody_lift_read_false hr).elim
 
@@ -3063,7 +3169,7 @@ private theorem trimLoop1M_hcall (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop1M at mf res hms hcall
   revert mf res hms hcall
   by_cases hlt : p.1.probation_bytes < p.2.2
-  · rw [dif_pos hlt]
+  · rw [dite_eq_left hlt]
     intro mf res hms hcall
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨a, _, _, _, rfl, h1, _, h2⟩
     · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_lift_call_false) hcall).elim
@@ -3074,7 +3180,7 @@ private theorem trimLoop1M_hcall (tags : PageTags) (k : PageRecordKind)
     obtain ⟨_, hcall4⟩ := mbody_bind_inr_call hcall2
     obtain ⟨rfl, rfl⟩ := MSteps.of_lift h3
     rcases MSteps.of_bind h4 with ⟨_, rfl, _⟩ | ⟨a_2, _, q5, _, rfl, h5, hd5, h6⟩
-    · exact (mbody_noCall_bind_inl_call_false (fun _ _ _ _ => mbody_ofBody_call_false) hcall4).elim
+    · exact (mbody_noCall_bind_inl_call_false (MBody.noCall_ofBody _) hcall4).elim
     obtain ⟨_, hcall6⟩ := mbody_bind_inr_call hcall4
     have hev5 := Body.stepsTo_to_eval _ (MSteps.of_ofBody h5) (mbody_ofBody_done hd5)
     obtain ⟨hsuf5, hca5, hdec5⟩ := takeSlotBody_eval tags k (hca ▸ hcache) hc hev5
@@ -3108,7 +3214,7 @@ private theorem trimLoop1M_hcall (tags : PageTags) (k : PageRecordKind)
       obtain ⟨rfl, rfl⟩ := MSteps.of_call h14
       cases hcall14
       exact ⟨hca5.trans hca, hres', hc.of_suffix hsuf5⟩
-  · rw [dif_neg hlt]
+  · rw [dite_eq_right hlt]
     intro mf res hms hcall
     obtain ⟨rfl, _⟩ := MSteps.of_lift hms
     exact (mbody_lift_call_false hcall).elim
@@ -3125,7 +3231,7 @@ private theorem trimLoop1M_hdone (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop1M at mf hms hdn
   revert mf hms hdn
   by_cases hlt : p.1.probation_bytes < p.2.2
-  · rw [dif_pos hlt]
+  · rw [dite_eq_left hlt]
     intro mf hms hdn
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h2⟩
     · exact (mbody_bind_inl_done_false hdn).elim
@@ -3150,7 +3256,7 @@ private theorem trimLoop1M_hdone (tags : PageTags) (k : PageRecordKind)
     have hdn14 := mbody_bind_inr_done hdn12
     obtain ⟨rfl, rfl⟩ := MSteps.of_call h14
     cases hdn14
-  · rw [dif_neg hlt]
+  · rw [dite_eq_right hlt]
     intro mf hms hdn
     obtain ⟨rfl, rfl⟩ := MSteps.of_lift hms
     cases Result.ok_injective (mbody_lift_done_ok hdn)
@@ -3169,45 +3275,35 @@ private theorem trimLoop1M_hread (tags : PageTags) (k : PageRecordKind)
   unfold trimLoop1M at mf res hms hr
   revert mf res hms hr
   by_cases hlt : p.1.probation_bytes < p.2.2
-  · rw [dif_pos hlt]
+  · rw [dite_eq_left hlt]
     intro mf res hms hr
     rcases MSteps.of_bind hms with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, h1, _, h2⟩
-    · simp only [MBody.bind] at hr; split at hr
-      · exact (mbody_lift_read_false (by assumption)).elim
-      · cases hr
+    · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr; exact (mbody_lift_read_false hr').elim
+    obtain ⟨_, hr2⟩ := mbody_bind_inr_read hr
     obtain ⟨rfl, rfl⟩ := MSteps.of_lift h1
     rcases MSteps.of_bind h2 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, h3, _, h4⟩
-    · simp only [MBody.bind] at hr; split at hr
-      · exact (mbody_lift_read_false (by assumption)).elim
-      · cases hr
+    · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr2; exact (mbody_lift_read_false hr').elim
+    obtain ⟨_, hr4⟩ := mbody_bind_inr_read hr2
     obtain ⟨rfl, rfl⟩ := MSteps.of_lift h3
     rcases MSteps.of_bind h4 with ⟨f5, rfl, h5⟩ | ⟨_, _, _, _, rfl, _, _, h6⟩
-    · simp only [MBody.bind] at hr
-      split at hr
-      · rename_i hmn5
-        cases hr
-        exact takeSlotBody_stepsTo_getMutBack tags k hc
-          (MSteps.of_ofBody h5) (by simpa [MBody.ofBody] using hmn5)
-      · cases hr
-    · rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
-      · simp only [MBody.bind] at hr; split at hr
-        · exact (mbody_lift_read_false (by assumption)).elim
-        · cases hr
+    · obtain ⟨_, hr5⟩ := mbody_bind_inl_read hr4
+      obtain ⟨_, hr5'⟩ := mbody_ofBody_read hr5
+      exact takeSlotBody_stepsTo_getMutBack tags k hc (MSteps.of_ofBody h5) hr5'
+    · obtain ⟨_, hr6⟩ := mbody_bind_inr_read hr4
+      rcases MSteps.of_bind h6 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h8⟩
+      · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr6; exact (mbody_lift_read_false hr').elim
+      obtain ⟨_, hr8⟩ := mbody_bind_inr_read hr6
       rcases MSteps.of_bind h8 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h10⟩
-      · simp only [MBody.bind] at hr; split at hr
-        · exact (mbody_lift_read_false (by assumption)).elim
-        · cases hr
+      · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr8; exact (mbody_lift_read_false hr').elim
+      obtain ⟨_, hr10⟩ := mbody_bind_inr_read hr8
       rcases MSteps.of_bind h10 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h12⟩
-      · simp only [MBody.bind] at hr; split at hr
-        · exact (mbody_lift_read_false (by assumption)).elim
-        · cases hr
+      · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr10; exact (mbody_lift_read_false hr').elim
+      obtain ⟨_, hr12⟩ := mbody_bind_inr_read hr10
       rcases MSteps.of_bind h12 with ⟨_, rfl, _⟩ | ⟨_, _, _, _, rfl, _, _, h14⟩
-      · simp only [MBody.bind] at hr; split at hr
-        · exact (mbody_lift_read_false (by assumption)).elim
-        · cases hr
-      obtain ⟨rfl, rfl⟩ := MSteps.of_call h14
-      exact (mbody_call_read_false (by simpa [MBody.bind] using hr)).elim
-  · rw [dif_neg hlt]
+      · obtain ⟨_, hr'⟩ := mbody_bind_inl_read hr12; exact (mbody_lift_read_false hr').elim
+      obtain ⟨_, hr14⟩ := mbody_bind_inr_read hr12
+      exact (mbody_call_read_false hr14).elim
+  · rw [dite_eq_right hlt]
     intro mf res hms hr
     exact (mbody_lift_read_false hr).elim
 
@@ -3239,6 +3335,8 @@ theorem pagesTrim_stepsTo_getMutBack (tags : PageTags) (k : PageRecordKind)
     exact (body_lift_next_read_false hr).elim
   | some val =>
     have hval_eq : val = p.cache := (harc.1 val rfl).1
+    rcases p with ⟨pc⟩
+    dsimp only at *
     subst hval_eq
     rcases StepsTo.of_bind h with ⟨fl, rfl, hfl⟩ | ⟨_, _, _, _, rfl, _, _, h2⟩
     · simp only [Body.bind] at hr
@@ -3252,10 +3350,10 @@ theorem pagesTrim_stepsTo_getMutBack (tags : PageTags) (k : PageRecordKind)
         | Ok g₀' =>
           simp only [core.result.Result.unwrap] at hunw
           cases Result.ok_injective hunw
-          have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; simp)
+          have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
           obtain ⟨a_d, _, _, hderef, rfl, hfl, hrf⟩ := StepsTo.of_bind_lift_read hfl hrf
-          simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef
-          cases Result.ok_injective hderef
+          have had_eq := deref_mut_eq_ok hderef
+          subst had_eq
           have hc2 : TrimCursorOK tags k q2 := hc.of_suffix (by rw [hq1, hq2]; exact ⟨[_, _], rfl⟩)
           rcases StepsTo.of_bind hfl with ⟨fL, rfl, hfL⟩ | ⟨_, _, _, _, rfl, _, _, hU⟩
           · simp only [Body.bind] at hrf
@@ -3267,24 +3365,24 @@ theorem pagesTrim_stepsTo_getMutBack (tags : PageTags) (k : PageRecordKind)
                 · rename_i hr0
                   obtain ⟨qc, _, _, hInv, hms, hmn⟩ :=
                     mutual_tail_read (trimLoop0M_tailRec k) _ _
-                      (trimLoop0M_hcall tags k p.cache.image p.cache.cache hp.2)
-                      (trimLoop0M_hdone tags k p.cache.image p.cache.cache)
+                      (trimLoop0M_hcall tags k pc.image pc.cache hp.2)
+                      (trimLoop0M_hdone tags k pc.image pc.cache)
                       ⟨rfl, hok₀, hc2⟩ hf0 hr0
-                  exact trimLoop0M_hread tags k p.cache.image p.cache.cache _ _ _ _ _ _ _ hInv hms hmn
+                  exact trimLoop0M_hread tags k pc.image pc.cache _ _ _ _ _ _ _ hInv hms hmn
                 · cases hrL
               · have h0_out := mutual_tail_done (trimLoop0M_tailRec k) _ _
-                  (trimLoop0M_hcall tags k p.cache.image p.cache.cache hp.2)
-                  (trimLoop0M_hdone tags k p.cache.image p.cache.cache)
+                  (trimLoop0M_hcall tags k pc.image pc.cache hp.2)
+                  (trimLoop0M_hdone tags k pc.image pc.cache)
                   ⟨rfl, hok₀, hc2⟩ hf0 hd0
                 have hsuf3 : q3 <:+ q2 := StepsTo.suffix hf0
                 obtain ⟨target, _, _, _, rfl, hf1, hrL⟩ :=
                   StepsTo.of_bind_lift_read hf1 (by simpa [Body.bind] using hrL)
                 obtain ⟨qc, _, _, hInv, hms, hmn⟩ :=
                   mutual_tail_read (trimLoop1M_tailRec k) _ _
-                    (trimLoop1M_hcall tags k p.cache.image p.cache.cache hp.2)
-                    (trimLoop1M_hdone tags k p.cache.image p.cache.cache)
+                    (trimLoop1M_hcall tags k pc.image pc.cache hp.2)
+                    (trimLoop1M_hdone tags k pc.image pc.cache)
                     ⟨h0_out.1, h0_out.2, hc2.of_suffix hsuf3⟩ hf1 hrL
-                exact trimLoop1M_hread tags k p.cache.image p.cache.cache _ _ _ _ _ _ _ hInv hms hmn
+                exact trimLoop1M_hread tags k pc.image pc.cache _ _ _ _ _ _ _ hInv hms hmn
             · cases hrf
           · obtain ⟨_, _, _, _, _, -, rfl, _, hr_fin⟩ :=
               StepsTo.of_bind_read_ne (by intro hc; cases hc) hU (by simpa [Body.bind] using hrf)
@@ -3318,6 +3416,8 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
     exact (body_lift_next_read_false hr).elim
   | some val =>
     have hval_eq : val = p.cache := (harc.1 val rfl).1
+    rcases p with ⟨pc⟩
+    dsimp only at *
     subst hval_eq
     rcases StepsTo.of_bind h with ⟨fl, rfl, hfl⟩ | ⟨_, _, _, _, rfl, _, _, h2⟩
     · simp only [Body.bind] at hr
@@ -3331,17 +3431,17 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
         | Ok g₀' =>
           simp only [core.result.Result.unwrap] at hunw
           cases Result.ok_injective hunw
-          have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; simp)
+          have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
           obtain ⟨a_d, _, _, hderef, rfl, hfl, hrf⟩ := StepsTo.of_bind_lift_read hfl hrf
-          simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef
-          cases Result.ok_injective hderef
+          have had_eq := deref_mut_eq_ok hderef
+          subst had_eq
           have hc2 : TrimCursorOK tags k q2 := hc.of_suffix (by rw [hq1, hq2]; exact ⟨[_, _], rfl⟩)
           rcases StepsTo.of_bind hfl with ⟨fL, rfl, hfL⟩ | ⟨a_1, fL', q4, fU, rfl, hfL, hdL, hU⟩
           · simp only [Body.bind] at hrf
             split at hrf
             · rename_i hrL
               have hrw_both :
-                  ((Body.mutual (trimLoop0M k) () (g₀.val, p.cache.cache, lim)).bind fun a =>
+                  ((Body.mutual (trimLoop0M k) () (g₀.val, pc.cache, lim)).bind fun a =>
                     (Body.lift (a.1.bytes / 4#usize)).bind fun target =>
                       Body.mutual (trimLoop1M k) () (a.1, a.2, target)).ReadsWithin
                     (fun (s : Generated.Site) =>
@@ -3356,14 +3456,14 @@ theorem pagesTrim_stepsTo_unlock (tags : PageTags) (k : PageRecordKind)
             obtain ⟨a0, q3, hev0, hev1⟩ := gbind_ok hevL
             obtain ⟨f0', hf0, hd0⟩ := Body.eval_to_stepsTo _ _ _ _ _ hev0
             have h0_out := mutual_tail_done (trimLoop0M_tailRec k) _ _
-              (trimLoop0M_hcall tags k p.cache.image p.cache.cache hp.2)
-              (trimLoop0M_hdone tags k p.cache.image p.cache.cache)
+              (trimLoop0M_hcall tags k pc.image pc.cache hp.2)
+              (trimLoop0M_hdone tags k pc.image pc.cache)
               ⟨rfl, hok₀, hc2⟩ hf0 hd0
             obtain ⟨target, _, hev1'⟩ := gbind_lift_ok hev1
             obtain ⟨f1', hf1, hd1⟩ := Body.eval_to_stepsTo _ _ _ _ _ hev1'
             have h1_out := mutual_tail_done (trimLoop1M_tailRec k) _ _
-              (trimLoop1M_hcall tags k p.cache.image p.cache.cache hp.2)
-              (trimLoop1M_hdone tags k p.cache.image p.cache.cache)
+              (trimLoop1M_hcall tags k pc.image pc.cache hp.2)
+              (trimLoop1M_hdone tags k pc.image pc.cache)
               ⟨h0_out.1, h0_out.2, hc2.of_suffix (StepsTo.suffix hf0)⟩ hf1 hd1
             rcases StepsTo.of_bind_read_step hU (by simpa [Body.bind] using hrf) with
               ⟨rfl, -, -, harg_eq⟩ | ⟨_, _, _, _, _, -, rfl, _, hr_fin⟩
@@ -3396,12 +3496,14 @@ theorem pagesTrim_eval (tags : PageTags) (k : PageRecordKind)
     obtain ⟨hok, _⟩ := glift_ok hev
     cases Result.ok_injective hok
     have hb := harc.2 rfl
-    cases p
-    simp only at hb
+    rcases p with ⟨pc⟩
+    dsimp only at hb ⊢
     rw [hb]
     exact ⟨rfl, hp⟩
   | some val =>
     obtain ⟨hval_eq, hback_eq⟩ := harc.1 val rfl
+    rcases p with ⟨pc⟩
+    dsimp only at *
     subst hval_eq
     obtain ⟨cache1, q2, hev_in, hev_out⟩ := gbind_ok hev
     obtain ⟨r, q3, hread2, hev_in⟩ := gbind_ok hev_in
@@ -3412,34 +3514,34 @@ theorem pagesTrim_eval (tags : PageTags) (k : PageRecordKind)
     | Ok g₀' =>
       simp only [core.result.Result.unwrap] at hunw
       cases Result.ok_injective hunw
-      have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; simp)
+      have hok₀ := hlock g₀ t₂ (by rw [hq1, hq2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
       obtain ⟨a_d, hderef, hev_in⟩ := gbind_lift_ok hev_in
-      simp only [std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut] at hderef
-      cases Result.ok_injective hderef
+      have had_eq := deref_mut_eq_ok hderef
+      subst had_eq
       have hc2 : TrimCursorOK tags k q3 := hc.of_suffix (by rw [hq1, hq2]; exact ⟨[_, _], rfl⟩)
       obtain ⟨a_1, q4, hevL, hev_in⟩ := gbind_ok hev_in
       obtain ⟨a0, q5, hev0, hev1⟩ := gbind_ok hevL
       obtain ⟨f0', hf0, hd0⟩ := Body.eval_to_stepsTo _ _ _ _ _ hev0
       have h0_out := mutual_tail_done (trimLoop0M_tailRec k) _ _
-        (trimLoop0M_hcall tags k p.cache.image p.cache.cache hp.2)
-        (trimLoop0M_hdone tags k p.cache.image p.cache.cache)
+        (trimLoop0M_hcall tags k pc.image pc.cache hp.2)
+        (trimLoop0M_hdone tags k pc.image pc.cache)
         ⟨rfl, hok₀, hc2⟩ hf0 hd0
       obtain ⟨target, _, hev1'⟩ := gbind_lift_ok hev1
       obtain ⟨f1', hf1, hd1⟩ := Body.eval_to_stepsTo _ _ _ _ _ hev1'
       have h1_out := mutual_tail_done (trimLoop1M_tailRec k) _ _
-        (trimLoop1M_hcall tags k p.cache.image p.cache.cache hp.2)
-        (trimLoop1M_hdone tags k p.cache.image p.cache.cache)
+        (trimLoop1M_hcall tags k pc.image pc.cache hp.2)
+        (trimLoop1M_hdone tags k pc.image pc.cache)
         ⟨h0_out.1, h0_out.2, hc2.of_suffix (StepsTo.suffix hf0)⟩ hf1 hd1
       obtain ⟨_, q6, _, hev_in⟩ := gbind_ok hev_in
       obtain ⟨hc1_ok, _⟩ := glift_ok hev_in
       cases Result.ok_injective hc1_ok
       obtain ⟨hp'_ok, _⟩ := glift_ok hev_out
       cases Result.ok_injective hp'_ok
-      have hca_eq : storage.page_cache.Cache.mk p.cache.residents p.cache.image
-          p.cache.len p.cache.num_pages a_1.2 = p.cache := by
+      have hca_eq : storage.page_cache.Cache.mk pc.residents pc.image
+          pc.len pc.num_pages a_1.2 = pc := by
         rw [h1_out.1]
+      dsimp only
       rw [hback_eq, hca_eq]
-      cases p
       exact ⟨rfl, hp⟩
 
 end Leap.Host.PagesRel
