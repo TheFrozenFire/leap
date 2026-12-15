@@ -156,7 +156,6 @@ import Layered.Session.FailureOK
 import Layered.Session.Flush
 import Layered.Session.FootIn
 import Layered.Session.Import
-import Layered.Session.Install
 import Layered.Session.InstallFrames
 import Layered.Session.MapKeep
 import Layered.Session.Names
