@@ -611,3 +611,10 @@ fn cbv_ground_projections_match_stock_equation_metadata() {
 fn split_backward_discharge_restarts_the_cache_under_binders() {
     check_project(&[("Aeneas", include_str!("../fixtures/split_backward_discharge.lean"))]);
 }
+
+/// `guard_hyp` resolves its hypothesis via `getFVarId` (`location_fvar`), suppressing implicit argument insertion on
+/// hypotheses with leading implicit or instance binders while preserving stock mismatch and non-FVar diagnostics.
+#[test]
+fn guard_hyp_handles_leading_implicit_binders() {
+    check_project(&[("CompPoly", include_str!("../fixtures/guard_hyp_implicit_binder.lean"))]);
+}
