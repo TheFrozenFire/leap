@@ -221,7 +221,7 @@ theorem read_recs_loop_ok :
   partial_induct inductive.read_recs_loop
   intro loop ih iter input recs out h hrecs
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -230,7 +230,7 @@ theorem read_recs_loop_ok :
     exact ⟨rfl, hrecs⟩
   | some v =>
     obtain ⟨⟨r, input1⟩, hrr, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨rfl, hrc⟩ := read_rec_ok hrr
     cases r with
     | Err e =>

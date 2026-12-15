@@ -1544,8 +1544,8 @@ private theorem insert_decl_arc_all_frame {inp out : parse.Input} {d : env.Decl}
       · simp only [↓reduceIte] at h
         obtain ⟨self1, hr, h⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h)).2
-        rw [(refresh_context_progress hr).1]
-        try exact DepKeep.refl _
+        rewrite [(refresh_context_progress hr).1]
+        first | rfl | exact DepKeep.refl _
 
 private theorem validate_signature_store_ok {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
@@ -2612,7 +2612,7 @@ private theorem mutual_loop0_nameMap (decls : alloc.vec.Vec (env.Decl × U32))
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h out hres
   obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases o with
   | none =>
