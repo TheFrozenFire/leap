@@ -4814,22 +4814,27 @@ private theorem Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6E
       exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
         (post.2.2.2 _ rfl).2⟩
 
+set_option hygiene false in
+local macro "worker_app_buffer " input:term " with " children:num " then " writes:num : tactic => `(tactic| (
+  let en := $input
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  iterate $children worker_frame_child (exact ⟨fun t ht h => by intros; exact ⟨trivial, kept.1 t ht h⟩,
+    fun ctx ht hk h => by intros; exact ⟨trivial, kept.2.1 ctx ht hk h⟩,
+    fun k h => by intros; exact ⟨trivial, kept.2.2.trans h⟩⟩)
+  iterate $writes obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, ready.2⟩
+  exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
+    fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+    fun k h => post.2.2.2 k (kept.2.2.trans h)⟩))
+
 worker_member Engine.eval_app_loop5_loop0
     (en, env1, firstF, firstA, fp, f2, a2, hd, hp, args, f, i, tail) ih legal ready run =>
   by_cases more : i > 0#usize
   · as_aux_lemma =>
     replace run := (evalWith_dite_pos more).symm.trans run
-    iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
-    have fixed := ready.1
-    have kept := WorkerKept.refl en
-    worker_frame_child (exact ⟨fun t ht h _ _ _ _ _ _ => ⟨trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h _ _ _ _ _ _ _ _ _ _ _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h _ _ _ _ _ _ => ⟨trivial, kept.2.2.trans h⟩⟩)
-    obtain ⟨_, _, run⟩ := bind_lift_ok run
-    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, ready.2⟩
-    exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
-      fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
-      fun k h => post.2.2.2 k (kept.2.2.trans h)⟩
+    worker_app_buffer en with 1 then 1
   as_aux_lemma =>
     have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
     obtain ⟨_, _, ret⟩ := bind_eq_ok ret
@@ -4844,17 +4849,7 @@ local macro "worker_buffer_slice " writes:num " reads " reads:num : tactic => `(
   by_cases more : i > 0#usize
   · as_aux_lemma =>
     replace run := (evalWith_dite_pos more).symm.trans run
-    iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
-    have fixed := ready.1
-    have kept := WorkerKept.refl en
-    worker_frame_child (exact ⟨fun t ht h _ _ _ _ => ⟨trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h _ _ _ _ _ _ _ _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h _ _ _ _ => ⟨trivial, kept.2.2.trans h⟩⟩)
-    iterate $writes obtain ⟨_, _, run⟩ := bind_lift_ok run
-    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, ready.2⟩
-    exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
-      fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
-      fun k h => post.2.2.2 k (kept.2.2.trans h)⟩
+    worker_app_buffer en with 1 then $writes
   as_aux_lemma =>
     have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
     iterate $reads obtain ⟨_, _, ret⟩ := bind_eq_ok ret
@@ -5907,25 +5902,6 @@ private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact worker_probe_stop x first _ _ kept
 
-set_option hygiene false in
-local macro "worker_app_buffer " children:num " then " writes:num : tactic => `(tactic| (
-  let en := x.1
-  by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
-  · as_aux_lemma =>
-      replace run := (evalWith_dite_pos more).symm.trans run
-      obtain ⟨_, _, run⟩ := bind_lift_ok run
-      obtain ⟨_, _, run⟩ := bind_lift_ok run
-      have fixed := ready.1
-      have kept := WorkerKept.refl en
-      iterate $children worker_frame_child (exact ⟨fun t ht h _ _ _ _ _ _ => ⟨trivial, kept.1 t ht h⟩,
-        fun ctx ht hk h => by intros; exact ⟨trivial, kept.2.1 ctx ht hk h⟩,
-        fun k h _ _ _ _ _ _ => ⟨trivial, kept.2.2.trans h⟩⟩)
-      iterate $writes obtain ⟨_, _, run⟩ := bind_lift_ok run
-      have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, ready.2⟩
-      exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
-        fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
-        fun k h => post.2.2.2 k (kept.2.2.trans h)⟩))
-
 private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop0.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop0.index x)
@@ -5934,7 +5910,10 @@ private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Te
   intro calls ih q out rest run legal ready
   rw [show members Engine.eval_app_loop0.index = Engine.eval_app_loop0.member from member_eq% Engine.eval_app_loop0.index] at run
   unfold Engine.eval_app_loop0.member at run
-  worker_app_buffer 1 then 1
+  by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
+  · as_aux_lemma =>
+      replace run := (evalWith_dite_pos more).symm.trans run
+      worker_app_buffer x.1 with 1 then 1
   as_aux_lemma =>
     have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
     obtain ⟨_, _, ret⟩ := bind_eq_ok ret
@@ -5952,7 +5931,10 @@ private theorem Worker.Engine.eval_app_loop1 (own : Option InputId) (t : term.Te
   intro calls ih q out rest run legal ready
   rw [show members Engine.eval_app_loop1.index = Engine.eval_app_loop1.member from member_eq% Engine.eval_app_loop1.index] at run
   unfold Engine.eval_app_loop1.member at run
-  worker_app_buffer 2 then 0
+  by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
+  · as_aux_lemma =>
+      replace run := (evalWith_dite_pos more).symm.trans run
+      worker_app_buffer x.1 with 2 then 0
   as_aux_lemma =>
     have ret := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
     cases Result.ok_injective ret
