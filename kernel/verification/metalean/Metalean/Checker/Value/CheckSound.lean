@@ -1337,7 +1337,7 @@ private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : 
     {s : Fin ι.nsorts} {kc : KCtor} {targetOf : Fin kc.recursive.size → Fin ι.nsorts}
     {ordVs : List Val} {ordCtx : VCtx} {visTgt : Array Val} {st₀ st₁ st₂ : Store}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (hnl : kI.nlevels = ι.nlevels) (hnp : kI.params.size = ι.nparams)
+    (hnl : kI.nlevels = ι.nlevels)
     (hns : kI.indices.size = ι.nsorts) (hrlI : FLevel.Denotes kI.level rlI)
     (hst₀ : StoreInv E₀ ι.nlevels st₀)
     (hΓpOk_s : E₀[Γp_syn] ⊢ ok) (hΓpOk_v : E₀[Γp_val] ⊢ ok)
@@ -1931,7 +1931,7 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
   have hctorBuild := fun (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) =>
     checkOrdinaryCtor_sound (ι := ι) (s := s)
       (kc := (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val])
-      (targetOf := targetOf s c) hE₀ hkE₀ hka rfl rfl rfl hrlI (cd s c).hst₀
+      (targetOf := targetOf s c) hE₀ hkE₀ hka rfl rfl hrlI (cd s c).hst₀
       hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hΔidxDen hΔidxWF (cd s c).hord (cd s c).htgt (cd s c).hrecs
   obtain ⟨ctors, hctors⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctorBuild s)
   obtain ⟨I, hI⟩ := assembleOrdinaryInductive hE₀ hkE₀ haux0 hrlI hszIC_eq targetOf Γp_syn Δidx hΓpDen hΓpWF hΔidxDen hΔidxWF ctors hctors
@@ -2930,8 +2930,6 @@ private theorem checkGeneralAuxCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι 
     (hbuildFT : buildAuxFieldTele kE₀ (kI.auxSorts[a.val]'(hauxSz.symm ▸ a.isLt)) c.val = some auxFieldTele)
     (hnf : kac.ctorNfields = (ι.auxCtors a c).ctorNfields)
     (hnr : kac.ctorNrecFields = (ι.auxCtors a c).ctorNrecFields)
-    (hihPosSz : kac.ihFieldPos.size = (ι.auxCtors a c).nIhs)
-    (hihTgtSz : kac.ihTarget.size = (ι.auxCtors a c).nIhs)
     (hihTeleSz : kac.ihTele.size = (ι.auxCtors a c).nIhs)
     (hihArityEq : ∀ f : Fin (ι.auxCtors a c).nIhs,
       (kac.ihTele[f.val]'(hihTeleSz.symm ▸ f.isLt)).size = (ι.auxCtors a c).ihArity f)
@@ -4546,7 +4544,7 @@ private theorem assembleGeneralInductive_auxCtors {ζ₀ : Sigs} {E₀ : Env ζ�
     cases htf : ((auxD a).ctors c |>.ihs f).tgtFin <;> simpa [acd, htf, ι, genIndSig, IndSig.sortIdxToSum] using h1
   exact checkGeneralAuxCtor_sound (I_hdr1 := I_hdr1) (a := a) (c := c)
     hE₀ hkE₀ hHdr1 rfl hauxMeta1 hΓp_noRec1 (hauxP_noRec1 a) acd.hFT
-    rfl rfl rfl acd.hszTgt acd.hszTele (fun _ => rfl) acd.hszIdx
+    rfl rfl acd.hszTele (fun _ => rfl) acd.hszIdx
     (fun f => by
       let ihd := acd.ihs f
       refine ⟨ihd.hnsT, ihd.hchkT, ihd.hnsI, ihd.tLs, ihd.tPs, ihd.tIdxTele, ihd.fieldTy, ihd.sortExpr,
