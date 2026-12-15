@@ -4440,16 +4440,13 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
       spellingRoute := routeTotal }
 
 /-- A packed module input supplies the reads needed by `identical_redeclaration_reads_src`. -/
-theorem IdenticalReads.of_repM {o : Option InputId} {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) : IdenticalReads o s where
+theorem IdenticalReads.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrep : RepM s k g ctr) : IdenticalReads s where
   levels := hrep.packed.terms.phys.levels.mem
   scope := hrep.packed.terms.phys.store.terms.store
   keys := hrep.packed.keys.keys.tables.2.1
   names := hrep.packed.keys.keys.tables.1
   declMap := fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1
-  identity := fun hq hrun =>
-    Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
-      (fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1) hq hrun
 
 /-- Transport `RepMarksM` across the view-neutral checked-block frame when only `rows` and
 `k.failed` change (refusal path). -/
@@ -10537,21 +10534,11 @@ private theorem fingerprint_of_repM_frame {s s' : parse.Input} {k : Model.KM}
     (hrun : (Twin.Body.Kernel.declaration.identical.fingerprint_of s e).eval
       (Twin.Body.Kernel.declaration.identical.fingerprint_of s e).entry q = .ok ((r, s'), rest)) :
     s' = { s with fingerprints := s'.fingerprints } ∧ RepM s' k g ctr := by
-  have hcall : declaration.identical.fingerprint_of s e = .ok (r, s') := by
-    rw [Twin.Body.Kernel.declaration.identical.fingerprint_of.eq_body] at hrun
-    rw [declaration.identical.fingerprint_of.eq_def]
-    obtain ⟨⟨fp, empty⟩, takeRun, afterTake⟩ := body_bind_lift_ok hrun
-    obtain ⟨_, _, exprRun, finish⟩ := body_bind_ok afterTake
-    have hreads := IdenticalReads.of_repM (o := o) hrep
-    have source := declaration.identical.Fingerprints.expr_src
-      (input := { s with fingerprints := empty })
+  have hcall : declaration.identical.fingerprint_of s e = .ok (r, s') :=
+    Leap.Host.Transfer.declaration.identical.fingerprint_of_src
       hrep.packed.terms.phys.levels.mem hrep.packed.terms.phys.store.terms.store
       hrep.packed.keys.keys.tables.2.1 hrep.packed.keys.keys.tables.1
-      (fun legal run => hreads.identity legal run) hq exprRun
-    rw [takeRun, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    rw [show fp.expr { s with fingerprints := empty } e = _ from source, bind_ok]
-    exact (body_lift_ok finish).1
+      (fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1) hq hrun
   obtain ⟨eq, valid⟩ := fingerprint_of_valid hcall
   have hfp := (valid hrep.packed.terms.phys.store.terms.store hrep.caches.fingerprints).1
   refine ⟨eq, ?_⟩
