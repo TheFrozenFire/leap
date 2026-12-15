@@ -9,7 +9,7 @@ import Layered.Session.Declare
 
 set_option autoImplicit false
 
-open Classical KernelModel
+open KernelModel
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
