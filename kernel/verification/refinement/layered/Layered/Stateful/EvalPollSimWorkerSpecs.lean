@@ -2159,10 +2159,10 @@ local macro "return_worker_kept " kept:ident : tactic => `(tactic| (
     fun k h => ⟨trivial, $kept.2.2.trans h⟩⟩))
 
 set_option hygiene false in
-local macro "worker_decl_read " stop:tactic : tactic => `(tactic| (
+local macro "worker_decl_read " input:term " with " stop:tactic : tactic => `(tactic| (
   obtain ⟨⟨r, first⟩, _, decl, run⟩ := bind_body_ok run
-  have src := Ext.decl_src (evalTransferWF_of_teuc hst ready.1) legal decl
-  have found : WorkerKept en first :=
+  have src := Ext.decl_src (evalTransferWF_of_teuc hst $input) legal decl
+  have found : WorkerKept _ first :=
     ⟨fun t ht h => (nbe.Engine.decl.phys_kept t _ _ _ src ht h).2,
       fun ctx ht hk h => (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk h).2,
       (nbe.Engine.decl.key_kept _ _ _ _ src rfl).2⟩
@@ -2173,7 +2173,7 @@ local macro "worker_decl_read " stop:tactic : tactic => `(tactic| (
   rename_i d
   obtain ⟨_, cut⟩ := body_prefix _ _ decl
   have legal := allReplies_suffix (cut ▸ legal)
-  have fixed := (WF.nbe.Engine.decl.teuc_wf t ev c _ _ _ ready.1 src).2))
+  have fixed := (WF.nbe.Engine.decl.teuc_wf t ev c _ _ _ $input src).2))
 
 private theorem Worker.Engine.const_type (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.const_type.index) :
@@ -2187,7 +2187,7 @@ private theorem Worker.Engine.const_type (own : Option InputId) (t : term.Terms)
   obtain ⟨hit, _, run⟩ := bind_lift_ok run
   cases hit
   case some => quiet_worker run
-  worker_decl_read (return_worker_kept found)
+  worker_decl_read ready.1 with (return_worker_kept found)
   have wf := evalTransferWF_of_teuc hst fixed
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨levels, _, run⟩ := bind_lift_ok run
@@ -3646,7 +3646,7 @@ private theorem Worker.Engine.proof_only_structure (own : Option InputId) (t : t
   rcases x with ⟨en, n, ls, sp⟩
   rw [show members Engine.proof_only_structure.index = Engine.proof_only_structure.member from member_eq% Engine.proof_only_structure.index] at run
   unfold Engine.proof_only_structure.member at run
-  worker_decl_read (return_worker_kept found)
+  worker_decl_read ready.1 with (return_worker_kept found)
   dsimp only at run
   cases kind : d.kind <;> rw [kind] at run
   case Inductive =>
@@ -4891,7 +4891,7 @@ private theorem Worker.Engine.definition (own : Option InputId) (t : term.Terms)
   case some =>
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact .refl en
-  worker_decl_read (exact found)
+  worker_decl_read ready.1 with (exact found)
   have wf := evalTransferWF_of_teuc hst fixed
   dsimp only at run
   cases hk : d.kind <;> rw [hk] at run
@@ -5336,7 +5336,7 @@ private theorem Worker.Engine.declared_signature (own : Option InputId) (t : ter
   rw [show members Engine.declared_signature.index = Engine.declared_signature.member from member_eq% Engine.declared_signature.index] at run
   unfold Engine.declared_signature.member at run
   worker_result_frame en out
-  worker_decl_read (exact found)
+  worker_decl_read ready.1 with (exact found)
   have wf := evalTransferWF_of_teuc hst fixed
   obtain ⟨⟨levels, u⟩, _, params, run⟩ := bind_body_ok run
   have ps := Ext.universes_param_levels_src wf legal params
@@ -5471,6 +5471,69 @@ private theorem Worker.Engine.telescope_signature (own : Option InputId) (t : te
   iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
   cases Result.ok_injective ret
   exact back
+
+private theorem Worker.Engine.conv_unit (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_unit.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_unit.index x)
+      (members Engine.conv_unit.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_unit own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, x, y⟩
+  rw [show members Engine.conv_unit.index = Engine.conv_unit.member from member_eq% Engine.conv_unit.index] at run
+  unfold Engine.conv_unit.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  iterate 2
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    worker_stop_if_true
+  iterate 2 worker_frame_child (exact kept)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    cases h
+    case Const n ls cls =>
+      cases cls
+      case Inductive =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨structureTest, _, test, run⟩ := bind_body_ok run
+        obtain ⟨_, cut⟩ := body_prefix _ _ test
+        have legal := allReplies_suffix (cut ▸ legal)
+        by_cases structureOK : structureTest = true
+        case neg =>
+          replace run := (evalWith_dite_neg structureOK).symm.trans run
+          worker_family_exit
+        replace run := (evalWith_dite_pos structureOK).symm.trans run
+        worker_decl_read fixed with (exact kept.trans found)
+        have kept := kept.trans found
+        dsimp only at run
+        cases kind : d.kind <;> rw [kind] at run
+        case Inductive params indices ctors b b1 ix v result last =>
+          iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨size, _, run⟩ := bind_lift_ok run
+          by_cases wrong : (size != params) = true
+          · replace run := (evalWith_dite_pos wrong).symm.trans run
+            worker_family_exit
+          replace run := (evalWith_dite_neg wrong).symm.trans run
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          worker_decl_read fixed with (exact kept.trans found)
+          have kept := kept.trans found
+          obtain ⟨empty, _, run⟩ := bind_lift_ok run
+          by_cases unit : empty = true
+          case neg =>
+            replace run := (evalWith_dite_neg unit).symm.trans run
+            worker_family_exit
+          replace run := (evalWith_dite_pos unit).symm.trans run
+          worker_frame_child (exact kept)
+          have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial⟩
+          exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+            fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+        all_goals worker_family_exit
+      all_goals worker_family_exit
+    all_goals worker_family_exit
+  all_goals worker_family_exit
 
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
@@ -5697,6 +5760,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.telescope_signature.index
   · subst i
     exact Worker.Engine.telescope_signature own t e c hst x
+  by_cases member : i = Engine.conv_unit.index
+  · subst i
+    exact Worker.Engine.conv_unit own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
