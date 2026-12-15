@@ -4,6 +4,7 @@ import Layered.Stateful.PackedPhys
 import Layered.Check.AddTyped
 import Layered.Check.AddTypedRecords
 import LeapRefinement.Transfer.Twin.InductiveHeader
+import LeapRefinement.Transfer.Twin.InductiveInstall
 
 /-!
 # The checked inductive block without the idle views (m3-inductive §1.8)
@@ -11,7 +12,7 @@ import LeapRefinement.Transfer.Twin.InductiveHeader
 `inductive::add_typed` writes none of `views`, `root`, `root_view` and `transaction`. The checker proof is stated once,
 over the generated run of `add_typed`, from an input that admits both storage representations and takes the reads of
 the views as premises. `inductive_add_typed_runP` is its specialization under `Rep`, through `BlockInputNeutral.of_rep`.
-The module declaration's generated run is to consume it under `RepM`; that connection is still owed.
+The module declaration's generated run consumes it under `RepM`, through `BlockInputNeutral.of_repM`.
 -/
 
 set_option autoImplicit false
@@ -457,8 +458,8 @@ private theorem LoweredBlock.inputsWF {s₀ s : parse.Input} {block : declaratio
 
 /-- m3-inductive §1.7, §2.1: an accepting generated `check_block_with_store` run (`.Generated`) splits into the
 actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:774-819`. The
-stage bodies are kept as runs: the front stages are source calls through their row T transfers, while
-`generate_nested` and `validate_all` reach the cancellation poll. -/
+stage bodies are kept as runs: the front stages, `install_inductive_metadata` and `validate_all` never poll and are
+source calls through their transfers, while `generate_nested` reaches the cancellation poll. -/
 private theorem check_block_with_store_accepted_runs {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {q rest : Cursor pureSignature}
@@ -583,6 +584,84 @@ private theorem check_block_with_store_accepted_runs {s s' : parse.Input} {check
     have hn := check_block_with_store_loop_mem _ _ _ extend n
     simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val, List.mem_map] using hn
 
+/-- m3-inductive §1.8, §2.3: a generated `generate_nested` run (`.Generated`) on a legal cursor, from the block stage,
+keeps the neutral failed core, the packed storage and the checker store on every result, cancellation included. On
+success it also keeps the cache track, every lookup of the stage's table, and the bounds of the generated rows and
+levels. -/
+theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
+    {rows : List Model.Row} {ds : List env.Decl} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {recnames : Slice U32}
+    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32)
+      (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hwf : BlockInputsWF s inds.val ctors.val)
+    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
+    (hfresh : (∀ ind ∈ inds.val, ∀ row ∈ rows, ¬ DenotesName s ind.d.«name» row.name) ∧
+      (∀ c ∈ ctors.val, ∀ row ∈ rows, ¬ DenotesName s c.d.«name» row.name) ∧
+      (∀ n ∈ recnames.val, ∀ row ∈ rows, ¬ DenotesName s n row.name))
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : let body := Twin.Body.Kernel.inductive.generate_nested s checks inds ctors recnames .Generated
+      body.eval body.entry q = .ok ((r, s', checks'), rest)) :
+    ArenasExtend s s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
+    StorePhysOK checks' s'.t.scope s'.env.names ∧
+    (∀ recs rec refl nst res idx, r = .Ok (recs, rec, refl, nst, res, idx) →
+      CacheTracked s' ∧
+      (∀ n d, rowsAfter g.rows ds n = some d → lookupDeclInMap s'.env.decls n = .ok (some d)) ∧
+      (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
+      res.val < arenaLen s'.t.u.levels ∧ ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
+  sorry
+
+/-- m3-inductive §2.2 S0: the recorded input of the package-store split is the block's entry stage, with no rows
+declared yet. -/
+theorem BlockStageCore.of_split {s taken : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    {rowsFn : U32 → Option env.Decl} {checks : nbe.Store}
+    (hin : BlockInputNeutral s k g rows) (hsplit : PackageStoreSplit g rows rowsFn s taken checks) :
+    BlockStageCore taken g rows List.nil taken checks := by
+  sorry
+
+/-- m3-inductive §2.2 S0: the literal check flips only the string-package flag, so it keeps the stage on both
+verdicts. -/
+theorem BlockStageCore.check_block_literals {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
+    BlockStageCore s₀ g rows ds s' checks := by
+  sorry
+
+/-- m3-inductive §2.2 S0: interning the reserved recursor names grows only the name tables, keeping the stage and
+bounding the returned names. -/
+theorem BlockStageCore.reserved_recursor_names {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hnames : ∀ n ∈ names.val, n.val < arenaLen s.env.names)
+    (hcall : inductive.reserved_recursor_names s names = .ok (recnames, s')) :
+    ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' checks ∧
+      ∀ n ∈ recnames.val, n.val < arenaLen s'.env.names := by
+  sorry
+
+/-- m3-inductive §2.2 S0: accepted name reservation leaves the formers and constructors untaken, so no caller row
+denotes or holds them. -/
+theorem BlockStageCore.reserve_names_fresh {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {checks : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recs : Slice inductive.Rec}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (hstage : BlockStageCore s₀ g rows List.nil s checks)
+    (hcall : inductive.reserve_names s inds ctors recs = .ok (.Ok used)) :
+    (∀ ind ∈ inds.val, ∀ row ∈ rows, ¬ DenotesName s ind.d.«name» row.name) ∧
+    (∀ c ∈ ctors.val, ∀ row ∈ rows, ¬ DenotesName s c.d.«name» row.name) ∧
+    (∀ n d, g.rows n = some d → n ∉ inds.val.map (·.d.«name»)) := by
+  sorry
+
+/-- m3-inductive §2.2 S0: an accepted recursor-name check leaves the primary recursor names untaken, so no caller row
+denotes them. -/
+theorem BlockStageCore.check_recursor_names_fresh {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {checks : nbe.Store} {recnames names : Slice U32} {ctors : Slice inductive.Ctor}
+    (hstage : BlockStageCore s₀ g rows List.nil s checks)
+    (hcall : inductive.check_recursor_names s recnames names ctors = .ok (.Ok ())) :
+    ∀ n ∈ recnames.val, ∀ row ∈ rows, ¬ DenotesName s n row.name := by
+  sorry
+
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block_with_store` run
 (`.Generated`) from the recorded input of the split keeps the failed core without the views and the packed storage. -/
 private theorem check_block_with_store_run_frame {s taken checked : parse.Input} {k : Model.K} {g : RepGhost}
@@ -596,7 +675,175 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
     (hrun : let body := Twin.Body.Kernel.inductive.check_block_with_store taken checks inds ctors header .Generated
       body.eval body.entry q = .ok ((result, checked, checks'), rest)) :
     NeutralFailCore taken checked g rows ∧ BlockPackedFrame taken checked := by
-  sorry
+  have entry := BlockStageCore.of_split hin hsplit
+  have exit {cur : parse.Input} (stage : BlockStageCore taken g rows List.nil cur checks) :
+      NeutralFailCore taken cur g rows ∧ BlockPackedFrame taken cur :=
+    ⟨stage.neutralFailCore, stage.packed⟩
+  have wf0 : BlockInputsWF taken (alloc.vec.Vec.deref inds).val (alloc.vec.Vec.deref ctors).val := by
+    simpa only [vec_deref_val] using hwf.extend hin.store entry.store hsplit.core.grow
+  have headerNames : ∀ n ∈ header.names.val, n.val < arenaLen taken.env.names := by
+    intro n mem
+    rw [hsplit.env_eq]
+    exact hhdr.1 n mem
+  dsimp only at hrun
+  rw [Twin.Body.Kernel.inductive.check_block_with_store.eq_body] at hrun
+  obtain ⟨rClosed, q₁, closed, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₁⟩ := body_prefix _ _ closed
+  have hq₁ : AllReplies (LegalReply pureClosures o) q₁ := allReplies_suffix (cut₁ ▸ hq)
+  cases rClosed with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit entry
+  | Ok _ =>
+  obtain ⟨⟨rLit, input1⟩, q₂, lit, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₂⟩ := body_prefix _ _ lit
+  have hq₂ : AllReplies (LegalReply pureClosures o) q₂ := allReplies_suffix (cut₂ ▸ hq₁)
+  have litSrc := check_block_literals_src entry.store entry.views hq₁ lit
+  have stage1 := entry.check_block_literals litSrc
+  obtain ⟨sp, litShape⟩ := check_block_literals_spk litSrc
+  have env1 : input1.env = taken.env := by rw [litShape]
+  cases rLit with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage1
+  | Ok _ =>
+  obtain ⟨s4, q₃, front, hrun⟩ := body_bind_ok hrun
+  obtain ⟨recs, hrecs, front⟩ := body_bind_lift_ok front
+  obtain ⟨rNames, q₃', names, front⟩ := body_bind_ok front
+  obtain ⟨hs4, hq₃⟩ := body_lift_ok front
+  subst hq₃
+  obtain ⟨_, cut₃⟩ := body_prefix _ _ names
+  have hq₃ := allReplies_suffix (cut₃ ▸ hq₂)
+  cases rNames with
+  | Err _ =>
+    cases Result.ok_injective hs4
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage1
+  | Ok used =>
+  cases Result.ok_injective hs4
+  dsimp only at hrun
+  have namesSrc := Leap.Host.Transfer.inductive.reserve_names_src stage1.store.declMap
+    stage1.store.keys.tables.2.1.base stage1.store.keys.tables.1.base hq₂ names
+  have recsNil : recs.val = List.nil := by
+    unfold lift at hrecs
+    cases Result.ok_injective hrecs
+    rfl
+  obtain ⟨formersFresh, ctorsFresh, baseFresh⟩ := stage1.reserve_names_fresh namesSrc
+  obtain ⟨_, untaken, usedMem⟩ := reserve_names_sound namesSrc
+  obtain ⟨first, hfirst, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨rMeta, hmeta, hrun⟩ := body_bind_lift_ok hrun
+  cases rMeta with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage1
+  | Ok _ =>
+  obtain ⟨rParams, q₄, params, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₄⟩ := body_prefix _ _ params
+  have hq₄ : AllReplies (LegalReply pureClosures o) q₄ := allReplies_suffix (cut₄ ▸ hq₃)
+  cases rParams with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage1
+  | Ok _ =>
+  obtain ⟨rNested, q₅, noNested, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₅⟩ := body_prefix _ _ noNested
+  have hq₅ : AllReplies (LegalReply pureClosures o) q₅ := allReplies_suffix (cut₅ ▸ hq₄)
+  cases rNested with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage1
+  | Ok _ =>
+  obtain ⟨⟨recnames, input3⟩, q₆, recRun, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₆⟩ := body_prefix _ _ recRun
+  have hq₆ : AllReplies (LegalReply pureClosures o) q₆ := allReplies_suffix (cut₆ ▸ hq₅)
+  have recSrc := Leap.Host.Transfer.inductive.reserved_recursor_names_src stage1.store.keys.tables.1.base
+    stage1.store.keys.tables.2.1.base stage1.store.nameIntern stage1.store.nameMap hq₅ recRun
+  obtain ⟨grow3, stage3, recBound⟩ := stage1.reserved_recursor_names
+    (by intro n mem; rw [env1]; exact headerNames n (by simpa only [vec_deref_val] using mem)) recSrc
+  have wf1 := wf0.extend entry.store stage1.store stage1.arenas
+  have wf3 := wf1.extend stage1.store stage3.store grow3
+  obtain ⟨rRec, q₇, validRec, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₇⟩ := body_prefix _ _ validRec
+  have hq₇ : AllReplies (LegalReply pureClosures o) q₇ := allReplies_suffix (cut₇ ▸ hq₆)
+  cases rRec with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact exit stage3
+  | Ok _ =>
+  have recOk := Leap.Host.Transfer.inductive.check_recursor_names_src stage3.store.declMap
+    stage3.store.keys.tables.2.1.base hq₆ validRec
+  have recFresh := stage3.check_recursor_names_fresh recOk
+  have formers3 : ∀ ind ∈ (alloc.vec.Vec.deref inds).val, ∀ row ∈ rows, ¬ DenotesName input3 ind.d.«name» row.name :=
+    fun ind mem => fresh_names_extend (formersFresh ind mem) stage1.store.keys ((wf1.1 ind mem).2.1.1) grow3
+  have ctors3 : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, ∀ row ∈ rows, ¬ DenotesName input3 c.d.«name» row.name :=
+    fun c mem => fresh_names_extend (ctorsFresh c mem) stage1.store.keys ((wf1.2 c mem).2.1.1) grow3
+  obtain ⟨⟨answer, input4, outChecks⟩, q₈, generate, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₈⟩ := body_prefix _ _ generate
+  have hq₈ : AllReplies (LegalReply pureClosures o) q₈ := allReplies_suffix (cut₈ ▸ hq₇)
+  obtain ⟨grow4, core4, packed4, -, accepted⟩ := generate_nested_run_frame stage3 wf3
+    (by simpa only [vec_deref_val] using recBound)
+    ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩ hq₇ generate
+  cases answer with
+  | Err _ =>
+    obtain ⟨h, -⟩ := body_lift_ok hrun
+    cases Result.ok_injective h
+    exact ⟨core4, packed4⟩
+  | Ok package =>
+  obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
+  dsimp only at hrun
+  obtain ⟨-, kept4, generatedBounds, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
+  obtain ⟨_, store4, _⟩ := core4.table
+  obtain ⟨iter, startIter, hrun⟩ := body_bind_lift_ok hrun
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at startIter
+  cases Result.ok_injective startIter
+  obtain ⟨used', extend, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨input5, q₉, install, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, cut₉⟩ := body_prefix _ _ install
+  have hq₉ : AllReplies (LegalReply pureClosures o) q₉ := allReplies_suffix (cut₉ ▸ hq₈)
+  have installSrc := Leap.Host.Transfer.inductive.install_inductive_metadata_src store4.declMap hq₈ install
+  have wf4 := wf3.extend stage3.store store4 grow4
+  obtain ⟨grow5, core5, packed5⟩ := install_inductive_metadata_core core4 entry.caches entry.store.envRows
+    core4.kept.1 core4.grow kept4 baseFresh wf4.1
+    resultBound (by simpa only [vec_deref_val] using idxBound)
+    (fun ind mem => fresh_names_extend (formers3 ind mem) stage3.store.keys ((wf3.1 ind mem).2.1.1) grow4)
+    installSrc
+  obtain ⟨_, store5, _⟩ := core5.table
+  have views5 : BlockViewReads input5 := by
+    have same : input5.views = taken.views := core5.frame.1
+    exact ⟨fun len => same ▸ entry.views.localMap len, fun current => same ▸ entry.views.closures current,
+      same ▸ entry.views.copyMapsUnpacked⟩
+  obtain ⟨⟨answer, out⟩, q₁₀, validate, hrun⟩ := body_bind_ok hrun
+  have validateSrc := Leap.Host.Transfer.inductive.validate_all_src store5 views5.localMap views5.closures hq₉ validate
+  have namesLe : arenaLen taken.env.names ≤ arenaLen input5.env.names :=
+    arenaLen_le_of_extends entry.store.keys.tables.1 store5.keys.tables.1 core5.grow.2.2.2.2.1
+  have used5 : ∀ n, (used'.map.contents.lookup n).isSome → n.val < arenaLen input5.env.names := by
+    intro n hit
+    have member : SetMem used' n := by
+      simpa only [SetMem, KernelModel.FiniteMap.lookup, Option.isSome_map, List.find?_isSome,
+        decide_eq_true_eq, List.mem_map] using hit
+    rcases (check_block_with_store_loop_mem _ _ _ extend n).mp member with old | made
+    · have block := (usedMem n).mp old
+      simp only [blockNames, recsNil, List.mem_append, List.mem_map] at block
+      rcases block with (⟨ind, mem, rfl⟩ | ⟨c, mem, rfl⟩) | ⟨_, mem, -⟩
+      · exact ((wf0.1 ind mem).2.1.1).trans_le namesLe
+      · exact ((wf0.2 c mem).2.1.1).trans_le namesLe
+      · cases mem
+    · simp only [sliceRest, List.drop_zero, List.mem_map] at made
+      obtain ⟨d, mem, rfl⟩ := made
+      exact ((generatedBounds d mem).1.1).trans_le
+        (arenaLen_le_of_extends store4.keys.tables.1 store5.keys.tables.1 grow5.2.2.2.2.1)
+  obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 used5 validateSrc
+  obtain ⟨mapped, q₁₁, map, hrun⟩ := body_bind_ok hrun
+  obtain ⟨h, -⟩ := body_lift_ok hrun
+  cases Result.ok_injective h
+  exact ⟨core6, packed4.trans (packed5.trans packed6)⟩
 
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block` run (`.Generated`)
 from the neutral block input keeps the failed core without the views and the packed storage frame. -/

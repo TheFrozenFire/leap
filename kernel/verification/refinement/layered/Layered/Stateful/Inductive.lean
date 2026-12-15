@@ -9201,15 +9201,16 @@ theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Op
     install_metadata_loop_phys recursive reflexive nested result _ s s' hcall rows hp
       (by simpa [sliceRest] using hinds) hres (by simpa [sliceRest] using hidx)
 
-/-- S7.2 `validate_all`: runs dependency marking (`DepUndoOK`) and `builtins::validate`
-(`ReservedOK`), preserving `RepStoreCore` with the packed-storage frame, `ArenasExtend`, and `s'.env = s.env`. -/
-theorem validate_all_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
+/-- S7.2 `validate_all` (`inductive.rs:1038-1055`): walks the dependencies of the type and rule right-hand sides of
+each used row and validates the row against the reserved signatures, keeping the environment, the neutral failed core
+and the packed storage on both verdicts. -/
+theorem validate_all_neutral_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows)
+    (hcore : NeutralFailCore s₀ s g rows)
     (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
     (hcall : inductive.validate_all s used = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' := by
+    ArenasExtend s s' ∧ s'.env = s.env ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s s' := by
   sorry
 
 /-! ### §2.3 Fast-path routing (`may_have_nested`) -/
@@ -11490,7 +11491,7 @@ private theorem BlockStageCore.restore_saved {s₀ s entry mid out : parse.Input
       checksPhys := by rw [outTerms, outEnv, names]; exact hmid.checksPhys }
 
 /-- A bounded name handle that denotes none of the caller's rows still denotes none of them after arena growth. -/
-private theorem fresh_names_extend {s s' : parse.Input} {rows : List Model.Row} {n : U32}
+theorem fresh_names_extend {s s' : parse.Input} {rows : List Model.Row} {n : U32}
     (h : ∀ row ∈ rows, ¬ DenotesName s n row.name) (keys : NameKeysOK s.env)
     (bound : n.val < arenaLen s.env.names) (grow : ArenasExtend s s') :
     ∀ row ∈ rows, ¬ DenotesName s' n row.name := by
@@ -12893,7 +12894,7 @@ theorem NeutralFailCore.of_terms_growth {s₀ s s' : parse.Input} {g : RepGhost}
   obtain ⟨n, raw, present, den⟩ := forward r hr
   exact ⟨n, raw, present, den.mono grow⟩
 
-private theorem BlockInputsWF.grow_bounds {s s' : parse.Input}
+theorem BlockInputsWF.grow_bounds {s s' : parse.Input}
     {inds : List inductive.Ind} {ctors : List inductive.Ctor}
     (terms : termLen s.t.scope ≤ termLen s'.t.scope)
     (levels : arenaLen s.t.u.levels ≤ arenaLen s'.t.u.levels)
@@ -12909,7 +12910,7 @@ private theorem BlockInputsWF.grow_bounds {s s' : parse.Input}
     obtain ⟨ty, decl, parent⟩ := h.2 c hc
     exact ⟨DeclHandlesIn.grow_bounds terms levels ty, DeclNamesIn.grow_bound names decl, parent.trans_le names⟩
 
-private theorem BlockInputsWF.extend {s s' : parse.Input}
+theorem BlockInputsWF.extend {s s' : parse.Input}
     {inds : List inductive.Ind} {ctors : List inductive.Ctor} {rows rows' : U32 → Option env.Decl}
     (h : BlockInputsWF s inds ctors) (pre : RepStoreCore s rows) (post : RepStoreCore s' rows')
     (grow : ArenasExtend s s') :
@@ -13890,7 +13891,7 @@ theorem check_block_eq_deviceReply
 
 /-- Body-level `check_block_with_store` (`.Generated` route, both `Arc::get_mut` branches), m3 §1.6: from the
 split of the recorded prefix at a represented input (`PackageStoreSplit`), S0 either refuses with the failed core or is accepted and establishes the §2.4 stage invariant,
-from which `inductive_generate_nested_body_frame`, `install_inductive_metadata_frame` and `validate_all_frame`
+from which `inductive_generate_nested_body_frame`, `install_inductive_metadata_frame` and `validate_all_neutral_frame`
 preserve `ArenasExtend`, `IndFailCore` and `StorePhysOK` on every result. -/
 theorem check_block_with_store_body_frame {reply : env.Environment → DeclMapReply}
     {s₀ s₁ s s' : parse.Input} {checks checks' : nbe.Store}

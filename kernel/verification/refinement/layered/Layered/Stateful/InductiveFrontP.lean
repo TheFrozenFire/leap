@@ -524,3 +524,32 @@ theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.I
   exact ⟨hsrc, fun _ => check_block_literals_litAdmission hp hadm hsrc⟩
 
 end Layered.Stateful
+
+namespace Leap.Host.Transfer
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Host.Accessors
+open Leap.Refinement.Terms
+open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check Layered.Stateful
+
+/-- `inductive.validate_all` (`inductive.rs:1038-1055`): a returning legal twin run is the source's result. Each used
+row is looked up, the dependencies of its type and of every rule right-hand side are walked, and the row is validated
+against the reserved signatures on the updated input. -/
+theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option env.Decl}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (store : RepStoreCore s rows)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.validate_all s used).eval
+      (Twin.Body.Kernel.inductive.validate_all s used).entry q = .ok ((r, out), rest)) :
+    inductive.validate_all s used = .ok (r, out) := by
+  sorry
+
+end Leap.Host.Transfer
