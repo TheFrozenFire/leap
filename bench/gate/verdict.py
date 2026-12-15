@@ -221,9 +221,10 @@ MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
 # increase that fails the nightly, in percent: the peak's anonymous memory and the process tree's Pss at it by 5% over
 # the previous night's on the same Mathlib pin, Lean version and running kernel release (a cutover's or kernel
 # upgrade's first night has none), the cold build's wall time by 10% over the matched reference's, an earlier revision
-# measured right after it on the same VM (bench/gate/shard-milestone.sh, OUT/NAME/reference), both in units of the VM's
-# speed at the time (run.sh's calibrationSeconds, their mean); without that pair the wall time is incomplete, never
-# passed (one machine's build speed is not another's, and a host's load varies between nights). Above all, the peak's
+# measured beside it on the same VM in the order head, reference, reference, head (bench/gate/shard-milestone.sh), in
+# both orders, in units of the VM's speed at the time (run.sh's calibrationSeconds, their mean); without both pairs the
+# wall time is incomplete, never passed (one machine's build speed is not another's, and a host's load varies over the
+# hours). Above all, the peak's
 # anonymous memory and the Pss at it are at most stock's for the same pin, Lean version, shape and running kernel
 # release (the median of stock's matched runs, memory-milestone/stock/PIN-LEAN[-user]); cached stock runs with a
 # different or unknown kernel are excluded, and fewer than MIN_STOCK_SAMPLES matched samples mark the check incomplete,
@@ -312,25 +313,36 @@ def milestone_reference(out, name, mathlib, lean, lean_of=lean_version):
     return found[1]['revision'] if found else None
 
 
-def matched_reference(out, name, result):
-    """(revision, result) of the reference milestone shard NAME measured beside RESULT on the same VM
-    (OUT/NAME/reference/result.json, the revision OUT/NAME.reference names), or (None, why) when there is none to compare
-    with: none planned, not measured, failed, another revision than planned or than OUT's, or not comparable."""
-    planned = (out / f'{name}.reference').read_text().strip() if (out / f'{name}.reference').is_file() else 'none'
-    path = out / name / 'reference/result.json'
-    ref = json.loads(path.read_text()) if path.is_file() else None
-    head = (out / 'revision').read_text().strip() if (out / 'revision').is_file() else None
-    if planned == 'none':
-        return None, 'no earlier successful run on the same pin and Lean version to measure beside it'
-    if ref is None:
-        return None, f'the reference {planned[:12]} was not measured beside it (see {name}/reference-build.log)'
-    if ref.get('exit') != 0:
-        return None, f'the reference {planned[:12]}\'s measurement failed (exit {ref.get("exit")})'
-    if ref.get('revision') != planned or result.get('revision') != head:
-        return None, f'the pair measured {str(ref.get("revision"))[:12]} beside {str(result.get("revision"))[:12]}, not {planned[:12]} beside {str(head)[:12]}'
-    if not wall_comparable(ref, result):
-        return None, 'the pair has no calibrated wall times on one CPU model and kernel'
-    return planned, ref
+# A milestone shard's matched measurements (bench/gate/shard-milestone.sh): the head's and the reference's directories of
+# each order, head first and head second.
+ORDERS = (('.', 'reference'), ('repeat', 'reference-2'))
+
+
+def milestone_pairs(d, head, reference):
+    """The two matched pairs shard-milestone.sh measured into D, in ORDERS: [(head's result.json, reference's)] when all
+    four measured successfully, the head's of a revision starting with HEAD and the reference's of REFERENCE, each pair's
+    wall times comparable; or (None, why not)."""
+    pairs = []
+    for h, r in ORDERS:
+        a, b = (json.loads((d / x / 'result.json').read_text()) if (d / x / 'result.json').is_file() else None for x in (h, r))
+        if a is None or b is None:
+            return None, f'the {"head" if a is None else "reference"}\'s measurement {h if a is None else r} is missing'
+        if a.get('exit') != 0 or b.get('exit') != 0:
+            return None, f'a measurement failed ({h}: exit {a.get("exit")}, {r}: exit {b.get("exit")})'
+        if not str(a.get('revision')).startswith(head) or b.get('revision') != reference:
+            return None, (f'the pair measured {str(b.get("revision"))[:12]} beside {str(a.get("revision"))[:12]}, '
+                          f'not {reference[:12]} beside {head[:12]}')
+        if not wall_comparable(b, a):
+            return None, 'a pair has no calibrated wall times on one CPU model and kernel'
+        pairs.append((a, b))
+    return pairs, None
+
+
+def both_orders(pairs, measures):
+    """{measure name: (its description head first, head second)} of MEASURES over their limits in both of PAIRS' orders
+    (milestone_pairs): one order alone is the host's load, not the head's."""
+    first, second = (milestone_regressions(b, a, measures) for a, b in pairs)
+    return {label: (first[label], second[label]) for label in first if label in second}
 
 
 def stock_lean_version(result):
@@ -379,7 +391,10 @@ def milestone(out, name, failures, stock_root=None, lean_of=lean_version):
     stock = stock_milestone(result, stock_root=stock_root, lean_of=lean_of)
     previous = previous_milestone(out, name, result, lean_of=lean_of)
     regs = milestone_regressions(previous[1], result, MILESTONE_MEMORY) if previous else {}
-    reference, matched = matched_reference(out, name, result)
+    planned = (out / f'{name}.reference').read_text().strip() if (out / f'{name}.reference').is_file() else 'none'
+    head = (out / 'revision').read_text().strip() if (out / 'revision').is_file() else ''
+    pairs, unpaired = ((None, 'no earlier successful run on the same pin and Lean version to measure beside it') if planned == 'none'
+                  else milestone_pairs(out / name, head, planned))
     report = {
         'shard': name,
         'shape': result.get('shape', 'root' if name == 'memory-milestone' else 'user'),
@@ -442,17 +457,19 @@ def milestone(out, name, failures, stock_root=None, lean_of=lean_version):
     if previous:
         for label, text in regs.items():
             failures.append((name, label, f'{text} against {previous[0].name}'))
-    # The wall time is judged against the reference measured right after it on the same VM: without that pair it is not
-    # judged, and the milestone is incomplete, never passed.
-    if reference:
-        wall_regs = milestone_regressions(matched, result, ('wallSeconds',))
-        report['wall']['reference'] = {'status': 'comparable', 'revision': reference, 'seconds': matched['wallSeconds'],
-                                       'regression': 'wall' in wall_regs}
-        for label, text in wall_regs.items():
-            failures.append((name, label, f'{text} against {reference[:12]} measured beside it on the same VM'))
+    # The wall time is judged against the reference measured beside it on the same VM, in both orders: over the limit in
+    # both, it fails; without both pairs it is not judged, and the milestone is incomplete, never passed.
+    if pairs:
+        regs = both_orders(pairs, ('wallSeconds',))
+        report['wall']['reference'] = {'status': 'comparable', 'revision': planned,
+                                       'pairs': [[a['wallSeconds'], b['wallSeconds']] for a, b in pairs],
+                                       'regression': 'wall' in regs}
+        for label, (first, second) in regs.items():
+            failures.append((name, label, f'{first} with the head first, and {second} with it second, against '
+                             f'{planned[:12]} measured beside it on the same VM'))
     else:
-        report['wall']['reference'] = {'status': 'unavailable', 'reason': matched}
-        failures.append((name, 'wall comparable run incomplete', f'incomplete: {matched}: the wall time is not judged'))
+        report['wall']['reference'] = {'status': 'unavailable', 'reason': unpaired}
+        failures.append((name, 'wall comparable run incomplete', f'incomplete: {unpaired}: the wall time is not judged'))
     return report
 
 
@@ -485,7 +502,8 @@ def format_milestone_summary(reports):
         w = rep.get('wall', {})
         rw = w.get('reference', {})
         if rw.get('status') == 'comparable':
-            rw_str = f'reference {rw["revision"][:12]} beside it: {rw["seconds"]:.0f} s' + (', REGRESSION' if rw['regression'] else '')
+            rw_str = (f'reference {rw["revision"][:12]} beside it, head/reference: '
+                      + ', '.join(f'{a:.0f}/{b:.0f} s' for a, b in rw['pairs']) + (', REGRESSION' if rw['regression'] else ''))
         else:
             rw_str = f'reference: INCOMPLETE ({rw.get("reason", "unmatched")})'
         seconds = f'{w["seconds"]:.0f} s' if w.get('seconds') else 'missing'

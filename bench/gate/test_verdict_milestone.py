@@ -47,6 +47,16 @@ def write_json(path, obj):
     path.write_text(json.dumps(obj, indent=1) + '\n')
 
 
+def write_pairs(out, shard, head, reference, repeat=None, reference2=None):
+    """A shard's matched measurements (shard-milestone.sh): head, reference, reference-2, repeat."""
+    write_json(out / shard / 'result.json', head)
+    write_json(out / shard / 'reference/result.json', reference)
+    write_json(out / shard / 'reference-2/result.json', reference2 or reference)
+    write_json(out / shard / 'repeat/result.json', repeat or head)
+    (out / f'{shard}.reference').write_text(reference['revision'] + '\n')
+    (out / 'revision').write_text(head['revision'] + '\n')
+
+
 def stock_dir(root, shape, lean='4.36.0'):
     suffix = '' if shape == 'root' else f'-{shape}'
     return root / f'{PIN[:12]}-{lean}{suffix}'
@@ -182,11 +192,10 @@ class MilestoneKernelMatchTest(unittest.TestCase):
                        make_result('leap', 'root', 3.05, 5.70, kernel=K70, rev=REV_B))
             write_json(out / 'memory-milestone-user/result.json',
                        make_result('leap', 'user', 3.05, 5.78, kernel=K70, rev=REV_B))
-            # Each shard's wall time against its matched reference, measured beside it.
-            (out / 'revision').write_text(REV_B + '\n')
-            for shard, shape in (('memory-milestone', 'root'), ('memory-milestone-user', 'user')):
-                (out / f'{shard}.reference').write_text(REV_A + '\n')
-                write_json(out / shard / 'reference/result.json', make_result('leap', shape, 3.00, 5.60, kernel=K70, rev=REV_A))
+            # Each shard's wall time against its matched reference, measured beside it in both orders.
+            for shard, shape, anon, pss in (('memory-milestone', 'root', 3.05, 5.70), ('memory-milestone-user', 'user', 3.05, 5.78)):
+                write_pairs(out, shard, make_result('leap', shape, anon, pss, kernel=K70, rev=REV_B),
+                            make_result('leap', shape, 3.00, 5.60, kernel=K70, rev=REV_A))
 
             failures = []
             reports = {}
@@ -264,10 +273,10 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             prev = root / 'nightly/main-1211-0300-d889f398f'
             write_json(prev / 'memory-milestone/result.json', make_result('leap', 'root', 3.03, 5.68, kernel=K70, rev=REV_A))
             write_json(prev / 'memory-milestone-user/result.json', make_result('leap', 'user', 3.10, 5.75, kernel=K70, rev=REV_A))
-            # Each shard's matched reference (REV_A) measured beside it on the same VM.
-            for shard, shape in (('memory-milestone', 'root'), ('memory-milestone-user', 'user')):
-                (out / f'{shard}.reference').write_text(REV_A + '\n')
-                write_json(out / shard / 'reference/result.json', make_result('leap', shape, 3.04, 5.70, kernel=K70, rev=REV_A))
+            # Each shard's matched reference (REV_A) measured beside it on the same VM, in both orders.
+            for shard, shape, anon, pss in (('memory-milestone', 'root', 3.05, 5.71), ('memory-milestone-user', 'user', 3.12, 5.78)):
+                write_pairs(out, shard, make_result('leap', shape, anon, pss, kernel=K70, rev=REV_B),
+                            make_result('leap', shape, 3.04, 5.70, kernel=K70, rev=REV_A))
 
             r2 = subprocess.run([sys.executable, str(GATE / 'verdict.py'), str(out)], capture_output=True, text=True, env=env)
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
@@ -348,73 +357,82 @@ def saved(name, rev=REV_B, wall=None, cal=None, cpu=None):
     return r
 
 
-class MilestoneMatchedPairTest(unittest.TestCase):
-    """The wall time against the reference measured beside it on the same VM (shard-milestone.sh)."""
+# The paid test's real pair on one VM (EPYC model 68, 96 MiB L3): the head first under the host's heavier load.
+M68L = 'AMD EPYC family 26 model 68 L3 96 MiB'
 
-    def night(self, tmp, head, reference=None, planned=REV_A, name='main-1216-0300-x'):
+
+def pair_result(rev, wall, cal, steal=0.3):
+    r = make_result('leap', 'root', 3.16, 4.21, kernel=K70, wall=wall, rev=rev, cal=cal)
+    r['machine']['cpu'] = M68L
+    r['stealPercent'] = steal
+    return r
+
+
+HEAD_FIRST = pair_result(REV_B, 1531.620413278, (1.3726, 1.3694), 2.75)
+REF_FIRST = pair_result(REV_A, 1156.72507862, (1.1726, 1.1681), 0.29)
+
+
+class MilestoneMatchedPairTest(unittest.TestCase):
+    """The wall time against the reference measured beside it on the same VM, head, reference, reference, head."""
+
+    def night(self, tmp, measured, planned=REV_A, name='main-1216-0300-x'):
         out = Path(tmp) / 'nightly' / name
+        head = measured['.']
         write_json(out / 'memory-milestone/result.json', head)
-        (out / 'revision').write_text(head['revision'] + '\n')
+        (out / 'revision').write_text(REV_B + '\n')
         if planned is not None:
             (out / 'memory-milestone.reference').write_text(planned + '\n')
-        if reference is not None:
-            write_json(out / 'memory-milestone/reference/result.json', reference)
+        for side in ('reference', 'reference-2', 'repeat'):
+            if measured.get(side) is not None:
+                write_json(out / 'memory-milestone' / side / 'result.json', measured[side])
         failures = []
         rep = verdict.milestone(out, 'memory-milestone', failures, stock_root=Path('/nonexistent'), lean_of=lambda _: '4.36.0')
         return [(i, f) for _, i, f in failures if not i.endswith('stock baseline incomplete')], rep
 
-    def test_saved_runs_as_a_pair_on_one_machine(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            # The 12-15 head measured beside the 12-13 15:33 revision with its 12-13 numbers: +25%, a failure, as before.
-            failures, rep = self.night(tmp, saved('main-1215-0300-634b9739e'), saved('main-1213-1533-00ea92cb3', REV_A))
-            self.assertEqual([i for i, _ in failures], ['wall'])
-            self.assertIn('+25%', failures[0][1])
-            self.assertIn('on the same VM', failures[0][1])
-            self.assertTrue(rep['wall']['reference']['regression'])
-            # The same head beside a reference the VM ran as slowly (the night's load on both): within the limit.
-            failures, rep = self.night(tmp, saved('main-1215-0300-634b9739e'),
-                                       saved('main-1213-1533-00ea92cb3', REV_A, wall=950.0, cal=(1.2286, 1.2284)))
-            self.assertEqual(failures, [])
-            self.assertEqual(rep['wall']['reference']['status'], 'comparable')
+    def test_the_real_noisy_pair_fails_one_order_only_and_passes(self):
+        # The paid test's pair (+13% with the head first) and a second order on a calmer host: not a regression.
+        calm = {'.': HEAD_FIRST, 'reference': REF_FIRST,
+                'reference-2': pair_result(REV_A, 1160.0, (1.17, 1.17)), 'repeat': pair_result(REV_B, 1172.0, (1.17, 1.17))}
+        failures, rep = self.night(tempfile.mkdtemp(), calm)
+        self.assertEqual(failures, [])
+        self.assertEqual(rep['wall']['reference']['status'], 'comparable')
+        self.assertFalse(rep['wall']['reference']['regression'])
+        self.assertEqual(len(rep['wall']['reference']['pairs']), 2)
 
-    def test_genuine_regression_fails_and_noise_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ref = saved('main-1213-1533-00ea92cb3', REV_A)
-            failures, _ = self.night(tmp, saved('main-1213-1533-00ea92cb3', wall=822.625474751 * 1.3), ref)
-            self.assertEqual([i for i, _ in failures], ['wall'])
-            failures, _ = self.night(tmp, saved('main-1213-1533-00ea92cb3', wall=822.625474751 * 1.05), ref)
-            self.assertEqual(failures, [])
+    def test_a_regression_in_both_orders_fails(self):
+        slow = {'.': HEAD_FIRST, 'reference': REF_FIRST,
+                'reference-2': pair_result(REV_A, 1160.0, (1.17, 1.17)), 'repeat': pair_result(REV_B, 1400.0, (1.17, 1.17))}
+        failures, rep = self.night(tempfile.mkdtemp(), slow)
+        self.assertEqual([i for i, _ in failures], ['wall'])
+        self.assertIn('with the head first', failures[0][1])
+        self.assertIn('with it second', failures[0][1])
+        self.assertIn('+13%', failures[0][1])
+        self.assertTrue(rep['wall']['reference']['regression'])
+        # Within the limit in both orders.
+        same = {'.': REF_FIRST | {'revision': REV_B}, 'reference': REF_FIRST, 'reference-2': REF_FIRST, 'repeat': REF_FIRST | {'revision': REV_B}}
+        self.assertEqual(self.night(tempfile.mkdtemp(), same)[0], [])
 
-    def test_missing_or_failed_comparisons_are_incomplete_never_passed(self):
-        head = saved('main-1215-0300-634b9739e')
-        ref = saved('main-1213-1533-00ea92cb3', REV_A)
-        failed = dict(ref, exit=1)
-        other_rev = saved('main-1213-1533-00ea92cb3', REV_B)
-        other_cpu = saved('main-1213-1533-00ea92cb3', REV_A, cpu=M68)
-        uncalibrated = {k: v for k, v in ref.items() if k != 'calibrationSeconds'}
+    def test_missing_or_failed_measurements_are_incomplete_never_passed(self):
+        full = {'.': HEAD_FIRST, 'reference': REF_FIRST, 'reference-2': REF_FIRST, 'repeat': HEAD_FIRST}
         cases = {
-            'no reference planned': (ref, 'none', 'no earlier successful run'),
-            'no reference file': (ref, None, 'no earlier successful run'),
-            'not measured': (None, REV_A, 'was not measured'),
-            'failed': (failed, REV_A, 'measurement failed'),
-            'another revision': (other_rev, REV_A, 'the pair measured'),
-            'another CPU': (other_cpu, REV_A, 'no calibrated wall times'),
-            'uncalibrated': (uncalibrated, REV_A, 'no calibrated wall times'),
+            'no reference planned': (full, 'none', 'no earlier successful run'),
+            'no reference file': (full, None, 'no earlier successful run'),
+            'reference not measured': (full | {'reference': None}, REV_A, "measurement reference is missing"),
+            'second reference not measured': (full | {'reference-2': None}, REV_A, 'measurement reference-2 is missing'),
+            'no repeat': (full | {'repeat': None}, REV_A, "head's measurement repeat is missing"),
+            'failed reference': (full | {'reference': REF_FIRST | {'exit': 1}}, REV_A, 'a measurement failed'),
+            'failed repeat': (full | {'repeat': HEAD_FIRST | {'exit': 1}}, REV_A, 'a measurement failed'),
+            'another reference revision': (full | {'reference-2': REF_FIRST | {'revision': REV_B}}, REV_A, 'the pair measured'),
+            'another head revision': (full | {'repeat': HEAD_FIRST | {'revision': REV_A}}, REV_A, 'the pair measured'),
+            'another CPU': (full | {'reference': REF_FIRST | {'machine': dict(REF_FIRST['machine'], cpu=M2)}}, REV_A, 'one CPU model'),
+            'uncalibrated': (full | {'reference': {k: v for k, v in REF_FIRST.items() if k != 'calibrationSeconds'}}, REV_A, 'calibrated'),
         }
-        for case, (reference, planned, why) in cases.items():
-            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
-                failures, rep = self.night(tmp, head, reference, planned)
+        for case, (measured, planned, why) in cases.items():
+            with self.subTest(case):
+                failures, rep = self.night(tempfile.mkdtemp(), measured, planned)
                 self.assertEqual([i for i, _ in failures], ['wall comparable run incomplete'])
                 self.assertIn(why, failures[0][1])
                 self.assertEqual(rep['wall']['reference']['status'], 'unavailable')
-        # A head measurement of another revision than the nightly's.
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / 'nightly/main-1216-0300-x'
-            failures, _ = self.night(tmp, head, ref)
-            (out / 'revision').write_text(REV_A + '\n')
-            failures = []
-            verdict.milestone(out, 'memory-milestone', failures, stock_root=Path('/nonexistent'), lean_of=lambda _: '4.36.0')
-            self.assertIn('wall comparable run incomplete', [i for _, i, _ in failures])
 
     def test_reference_is_the_newest_successful_earlier_run_on_the_pin_and_lean_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -433,25 +451,25 @@ class MilestoneMatchedPairTest(unittest.TestCase):
             self.assertIsNone(verdict.milestone_reference(nightly / 'main-1215-0300-d', 'memory-milestone', PIN, '4.37.0',
                                                           lean_of=lambda _: '4.36.0'))
 
-    def test_bisect_judges_the_pair_beside_the_probed_commit(self):
+    def test_bisect_judges_both_orders_beside_the_probed_commit(self):
         import runpy
         bisect = runpy.run_path(str(GATE / 'nightly-bisect.py'), run_name='nightly_bisect')
         judge = bisect['judge']
         judge.__globals__['reference'] = REV_A
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / 'bisect' / REV_B[:12] / 'memory-milestone'
-            write_json(d / 'result.json', saved('main-1215-0300-634b9739e'))
-            write_json(d / 'reference/result.json', saved('main-1213-1533-00ea92cb3', REV_A))
-            self.assertTrue(judge('memory-milestone', 'wall', d))
+            for side, r in (('.', HEAD_FIRST), ('reference', REF_FIRST), ('reference-2', pair_result(REV_A, 1160.0, (1.17, 1.17))),
+                            ('repeat', pair_result(REV_B, 1172.0, (1.17, 1.17)))):
+                write_json(d / side / 'result.json', r)
+            # The paid test's +13% with the head first alone: not a failure at that commit.
+            self.assertFalse(judge('memory-milestone', 'wall', d))
             self.assertFalse(judge('memory-milestone', 'anon', d))
-            # The saved probes, as their own pair on one machine model: the old probe's 815.9 s beside the new one's.
-            write_json(d / 'reference/result.json', saved('probe-7097715b2278', REV_A))
-            write_json(d / 'result.json', saved('probe-634b9739ed92'))
+            write_json(d / 'repeat/result.json', pair_result(REV_B, 1400.0, (1.17, 1.17)))
             self.assertTrue(judge('memory-milestone', 'wall', d))
-            # No reference, a failed one, or one of another revision: unknown, not a pass.
-            (d / 'reference/result.json').unlink()
+            # A missing, failed or other revision's measurement: unknown, not a pass.
+            (d / 'reference-2/result.json').unlink()
             self.assertIsNone(judge('memory-milestone', 'wall', d))
-            write_json(d / 'reference/result.json', dict(saved('probe-7097715b2278', REV_A), exit=1))
+            write_json(d / 'reference-2/result.json', REF_FIRST | {'exit': 1})
             self.assertIsNone(judge('memory-milestone', 'wall', d))
-            write_json(d / 'reference/result.json', saved('probe-7097715b2278', REV_B))
+            write_json(d / 'reference-2/result.json', REF_FIRST | {'revision': REV_B})
             self.assertIsNone(judge('memory-milestone', 'anon', d))

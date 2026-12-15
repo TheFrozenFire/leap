@@ -3,8 +3,9 @@
 (verdict.json) that the previous full nightly's (the newest earlier one whose Lean tests ran) did not have are the
 items: a module of a cold-build shard (mathlib-NAME: it failed, built incompatible with stock, or its messages differ
 from stock's), a module of Lean core (it failed, or built incompatible with stock or with other IR), a Lean test, or a
-measure of the memory milestone (verdict.py's milestone: it grew past its limit over the reference measured beside it;
-the probe measures the head with the previous nightly's revision beside it on one VM, bench/gate/shard-milestone.sh, and
+measure of the memory milestone (verdict.py's milestone: it grew past its limit over the reference measured beside it,
+in both orders; the probe measures the head with the previous nightly's revision beside it on one VM, head, reference,
+reference, head, bench/gate/shard-milestone.sh, and
 a pair that reproduces it names the range between them, not a commit: each commit would need a pair of its own).
 Items of one shard with the same first line (select.py's signature) share one representative, at most REPS per shard.
 Each probe (shard-probe.sh, on a fresh stateless xlarge VM via stateless-run.sh, in a checkout of the probed commit with main's shard-probe.sh beside) builds a
@@ -26,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / 'bench/lean-tests'))
 sys.path.insert(0, str(HERE))
-from verdict import MILESTONE, MILESTONE_LIMITS, lean_version, milestone_regressions, wall_comparable
+from verdict import MILESTONE, MILESTONE_LIMITS, both_orders, lean_version, milestone_pairs
 MILESTONE_ITEMS = {label for label, _ in MILESTONE_LIMITS.values()}
 SPLIT, REPS, HOURS = 3, 4, 3
 # Each cold-build shard's workspace (nightly.sh's, the Lake projects' from nightly-lake.txt).
@@ -67,15 +68,12 @@ reference = None
 def judge(part, item, d):
     """Whether item fails in probe directory d: True, False, or None (no result: the probe did not get to it)."""
     if part in MILESTONE:
-        # The probed commit's measurement (d, its directory under bisect/COMMIT) against the reference's beside it on the
-        # same VM: a pair that is not both, measured, of those revisions and comparable is unknown, not a pass.
-        result, ref = (json.loads((p / 'result.json').read_text()) if (p / 'result.json').is_file() else None
-                       for p in (d, d / 'reference'))
-        if not (result and ref and result.get('exit') == 0 and ref.get('exit') == 0
-                and str(result.get('revision'))[:12] == d.parent.name and ref.get('revision') == reference
-                and wall_comparable(ref, result)):
+        # The probed commit's measurements (d, its directory under bisect/COMMIT) against the reference's beside them on
+        # the same VM, in both orders: pairs not all measured, of those revisions and comparable are unknown, not a pass.
+        pairs, _ = milestone_pairs(d, d.parent.name, reference)
+        if not pairs:
             return None
-        return item in milestone_regressions(ref, result, [k for k, (label, _) in MILESTONE_LIMITS.items() if label == item])
+        return item in both_orders(pairs, [k for k, (label, _) in MILESTONE_LIMITS.items() if label == item])
     if part == 'tests':
         import run
         deviations = dict(l.split('\t', 1) for l in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())

@@ -101,16 +101,7 @@ start() {
 : > "$out/shards.txt"
 : > "$out/planned.txt"
 pids=()
-start mathlib-compstark mathlib:projects/CompStark release bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark
-start mathlib-aeneas mathlib:aeneas-lib/backends/lean release bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean
-start mathlib-clean mathlib:projects/Clean release bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean
-start core-tests core-tests release bench/gate/shard-core-tests.sh "$out"
-start checks checks release bench/gate/shard-checks.sh "$out"
-while read -r name workspace targets; do
-  printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
-  start "mathlib-$name" "mathlib:$workspace" release bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
-done < bench/gate/nightly-lake.txt
-# The memory milestone: cold builds of all of Mathlib by this revision's measured build (bench/memory-milestone/run.sh,
+# The memory milestone, started first (its shards are the night's longest, four builds each): cold builds of all of Mathlib by this revision's measured build (bench/memory-milestone/run.sh,
 # on a whole xlarge), as the workspace (root) and as a fresh project's dependency (user), against stock's for the same
 # Mathlib pin, toolchain, shape and running kernel release, kept in memory-milestone/stock/PIN-LEAN for root and
 # PIN-LEAN-user for user. Wall times compare only on one chip and PSS only on one kernel release, so a shard whose
@@ -145,6 +136,15 @@ print(verdict.milestone_reference(Path(sys.argv[1]), sys.argv[2], sys.argv[3], v
 }
 milestone_shard memory-milestone root
 milestone_shard memory-milestone-user user
+start mathlib-compstark mathlib:projects/CompStark release bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark
+start mathlib-aeneas mathlib:aeneas-lib/backends/lean release bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean
+start mathlib-clean mathlib:projects/Clean release bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean
+start core-tests core-tests release bench/gate/shard-core-tests.sh "$out"
+start checks checks release bench/gate/shard-checks.sh "$out"
+while read -r name workspace targets; do
+  printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
+  start "mathlib-$name" "mathlib:$workspace" release bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
+done < bench/gate/nightly-lake.txt
 # The heartbeat report's G3: duper's build again in one lane, whose rows must equal the default lanes'.
 start heartbeat-lanes mathlib:projects/Duper release --env LEAP_COLD_LANES=1 bench/gate/shard-mathlib.sh "$out/heartbeat-lanes" bench/gate/nightly-duper.txt projects/Duper
 for pid in "${pids[@]}"; do wait "$pid" || true; done
