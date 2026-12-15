@@ -533,4 +533,26 @@ theorem term.Universes.Insts.CoreDefaultDefault.default_src {own : Option InputI
   rw [hm', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `term::Universes::max` on a cursor of legal replies gives the source equation: the
+maximum is built by `verified_level_store::make_max` on the levels arena and the universe interner, and the
+representation is checked with `Option::expect`; the record is rebuilt site-free. -/
+theorem term.Universes.max_src {self : term.Universes} {a b : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U32 × term.Universes}
+    (hw : ArenaWF self.levels)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.max self a b).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.max self a b).entry q = ok (r, rest)) :
+    term.Universes.max self a b = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.max.eq_body] at h
+  unfold term.Universes.max
+  obtain ⟨⟨o, a1, i⟩, mid, hmk, h⟩ := body_bind_ok h
+  have hmk' : verified_level_store.make_max self.levels self.map a b = ok (o, a1, i) :=
+    verified_level_store.make_max_src hw hfm hq hmk
+  rw [hmk', bind_ok]
+  obtain ⟨i1, hexp, h⟩ := body_bind_lift_ok h
+  rw [hexp, bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
