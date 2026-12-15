@@ -288,8 +288,9 @@ module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAG
 their native inputs inside the already-loaded workspace without a second resolver invocation. -/
 unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
-  let (targets, custom) ← resolveTargets ws specs
-  let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let noTargets := specs == ["--no-targets"]
+  let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
+  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
   let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
   let mut seeds : Array Json := #[]
   let mut seenSeeds : NameSet := {}
@@ -336,6 +337,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("libs", Json.arr libs),
     ("env", Json.arr env),
     ("customTargets", Json.arr customTargets),
+    ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
+    ("rootLeanArgs", toJson ws.leanArgs),
     ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
     ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
   ]).compress

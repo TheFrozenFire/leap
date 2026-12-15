@@ -33,10 +33,16 @@ pub struct Plan {
     /// absent or stale.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "nativeFiles")]
     pub native_files: Option<Vec<NativeFile>>,
+    /// Lake's `ws.leanOptions` (`ws.root.leanOptions`) for files outside declared libraries (`lake lean`).
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "rootLeanOptions")]
+    pub root_lean_options: Option<Box<RawValue>>,
+    /// Lake's `ws.leanArgs` (`ws.root.moreLeanArgs`) for files outside declared libraries (`lake lean`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "rootLeanArgs")]
+    pub root_lean_args: Vec<String>,
     /// Lake's `ws.root.moreGlobalServerArgs` (passed by `lake serve` to `lean --server`).
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "moreGlobalServerArgs")]
     pub more_global_server_args: Vec<String>,
-    /// Lake's `ws.serverOptions` (`ws.root.leanOptions ++ ws.root.moreServerOptions`) for files outside declared libs.
+    /// Lake's `ws.serverOptions` (`ws.root.moreServerOptions`) for files outside declared libs.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "rootServerOptions")]
     pub root_server_options: Option<Box<RawValue>>,
 }
@@ -942,6 +948,10 @@ pub struct WorkspaceMeta {
     #[serde(default)]
     pub custom_targets: Vec<CustomTarget>,
     #[serde(default)]
+    pub root_lean_options: Option<Box<RawValue>>,
+    #[serde(default)]
+    pub root_lean_args: Vec<String>,
+    #[serde(default)]
     pub more_global_server_args: Vec<String>,
     #[serde(default)]
     pub root_server_options: Option<Box<RawValue>>,
@@ -1452,6 +1462,8 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         olean_only: false,
         custom_targets: meta.custom_targets,
         native_files: None,
+        root_lean_options: meta.root_lean_options.filter(|o| o.get() != "[]"),
+        root_lean_args: meta.root_lean_args,
         more_global_server_args: meta.more_global_server_args,
         root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
     };
@@ -1763,6 +1775,8 @@ mod tests {
             olean_only: true,
             custom_targets: Vec::new(),
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
         };
@@ -1910,6 +1924,8 @@ mod tests {
             leap_only: false,
             olean_only: false,
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
         };
@@ -1965,6 +1981,8 @@ mod tests {
             leap_only: false,
             olean_only: false,
             native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
         };
@@ -2090,6 +2108,10 @@ mod tests {
             olean_only: false,
             custom_targets: Vec::new(),
             native_files: None,
+            root_lean_options: Some(RawValue::from_string(
+                r#"[{"name":"pp.proofs","value":true,"frontend":true}]"#.into(),
+            ).unwrap()),
+            root_lean_args: s(&["-DmaxHeartbeats=33333"]),
             more_global_server_args: s(&["-DmaxHeartbeats=15000"]),
             root_server_options: Some(server_opts),
         };
@@ -2136,5 +2158,33 @@ mod tests {
             root_cli["cliDefines"],
             serde_json::json!([["maxHeartbeats", "44444"], ["maxHeartbeats", "99999"]]),
         );
+
+        // `resolve_from_meta` carries `rootLeanOptions` / `rootLeanArgs` and omits empty `"[]"`.
+        let tmp = std::env::temp_dir().join(format!("leap-root-opts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let meta: WorkspaceMeta = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "targets": [],
+            "seedModules": [],
+            "rootModules": [],
+            "libs": [],
+            "env": [],
+            "customTargets": [],
+            "rootLeanOptions": [{"name": "maxHeartbeats", "value": 20000, "frontend": true}],
+            "rootLeanArgs": ["-Dpp.all=true"],
+            "moreGlobalServerArgs": ["-Dpp.notation=false"],
+            "rootServerOptions": []
+        }))
+        .unwrap();
+        let (ws_plan, _) = resolve_from_meta(meta, &tmp.join("missing.txt"), &tmp).unwrap();
+        let root_opts_v: serde_json::Value =
+            serde_json::from_str(ws_plan.root_lean_options.as_deref().unwrap().get()).unwrap();
+        assert_eq!(root_opts_v[0]["name"], "maxHeartbeats");
+        assert_eq!(root_opts_v[0]["value"], 20000);
+        assert_eq!(ws_plan.root_lean_args, vec!["-Dpp.all=true"]);
+        assert!(ws_plan.root_server_options.is_none(), "empty [] rootServerOptions must normalize to None");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

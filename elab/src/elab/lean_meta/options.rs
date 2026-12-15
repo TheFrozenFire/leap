@@ -285,13 +285,9 @@ fn resolve_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<O
     if parsed.cli_defines.is_empty() {
         return Ok(None);
     }
-    let frontend_decls = match rt.host.frontend_option_decls.clone() {
-        Some(decls) => decls,
-        None => {
-            let out = lean_rt::calls::get_option_decls(rt, Erased)?;
-            super::io_value(rt, out, "frontend option declarations")?
-        }
-    };
+    let frontend_decls = rt.host.frontend_option_decls.clone().ok_or_else(|| {
+        lean_rt::interp::Trap("frontend option declarations snapshot not initialized".to_owned())
+    })?;
     let empty_opts = lean_rt::calls::options_empty(rt)?;
 
     let mut cli_entries: Vec<(Obj<lean::Name>, String, serde_json::Value, bool)> = Vec::new();

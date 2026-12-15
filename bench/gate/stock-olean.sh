@@ -2092,12 +2092,13 @@ rm -rf "$w/conc" "$w/home-conc"
 # lake-lean-args: Lake `moreLeanArgs` / `weakLeanArgs` `-D` parity across `leap build`, `leap lean`, and `leap serve`
 # (per-package/library/exe scope, precedence, setup and source overrides, dependency isolation, warm option-change
 # cache invalidation including 20k heartbeats, and malformed/unknown/cross-module option diagnostics).
-mkdir -p "$w/la-dep" "$w/la-ws/Exe" "$w/la-weak" "$w/la-hb" "$w/la-diag"
+mkdir -p "$w/la-dep" "$w/la-ws/Exe" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/la-scratch" "$w/la-standalone"
 cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-dep/lean-toolchain"
 cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-ws/lean-toolchain"
 cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-weak/lean-toolchain"
 cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-hb/lean-toolchain"
 cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-diag/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-scratch/lean-toolchain"
 
 # 1. Multi-package/library/exe precedence, setup/source overrides, library-registered option, and dependency isolation.
 cat > "$w/la-dep/lakefile.toml" <<'TOML'
@@ -2380,17 +2381,121 @@ HOME_NAME=la-diag build la-diag-type "$w/la-diag" --no-olean BadTypeShadowed; c_
 HOME_NAME=la-diag build la-diag-unk "$w/la-diag" --no-olean BadUnknown; c_la_duk=$?
 HOME_NAME=la-diag build la-diag-wtype "$w/la-diag" --no-olean BadWeakType; c_la_dwt=$?
 
+# 5. Workspace scratch files outside declared libs (`leap lean`, with and without workspace imports):
+# must carry `root.leanOptions` + `root.moreLeanArgs` (excluding `weakLeanArgs`, `moreServerOptions`, and
+# `moreGlobalServerArgs`), honor CLI `-D` override precedence (`root.moreLeanArgs < CLI -D < root.leanOptions`),
+# enforce a root 20k heartbeat budget, pick up warm `lakefile.toml` edits, and preserve true standalone behavior.
+cat > "$w/la-scratch/lakefile.toml" <<'TOML'
+name = "la_scratch"
+defaultTargets = ["SDep"]
+moreLeanArgs = ["-DmaxHeartbeats=33333", "-Dpp.all=true"]
+weakLeanArgs = ["-DmaxHeartbeats=44444", "-Dpp.explicit=true"]
+moreServerOptions = { pp.universes = true }
+moreGlobalServerArgs = ["-Dpp.notation=false"]
+
+[leanOptions]
+pp.proofs = true
+
+[[lean_lib]]
+name = "SDep"
+moreLeanArgs = ["-DmaxHeartbeats=77777"]
+TOML
+cat > "$w/la-scratch/SDep.lean" <<'LEAN'
+def sDepVal : Nat := 42
+LEAN
+cat > "$w/la-scratch/ScratchNoImp.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"SCR_NOIMP hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppExp={pp.explicit.get o} ppProofs={pp.proofs.get o} ppUniv={pp.universes.get o} ppNot={pp.notation.get o}"
+LEAN
+cat > "$w/la-scratch/ScratchWithImp.lean" <<'LEAN'
+import Lean
+import SDep
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"SCR_WITHIMP dep={sDepVal} hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppExp={pp.explicit.get o} ppProofs={pp.proofs.get o} ppUniv={pp.universes.get o} ppNot={pp.notation.get o}"
+LEAN
+cat > "$w/la-scratch/ScratchHbNoImp.lean" <<'LEAN'
+import Lean
+def scrBump : Nat → Nat
+  | 0 => 0
+  | n + 1 => scrBump n
+open Lean Meta Elab Command in
+run_cmd liftTermElabM do
+  let e := mkApp (mkConst ``scrBump) (toExpr (120 : Nat))
+  for _ in [:2000] do
+    Meta.resetCache
+    let _ ← whnf e
+    Core.checkSystem "scr_hb_noimp"
+LEAN
+cat > "$w/la-scratch/ScratchHbWithImp.lean" <<'LEAN'
+import Lean
+import SDep
+def scrBump2 : Nat → Nat
+  | 0 => sDepVal
+  | n + 1 => scrBump2 n
+open Lean Meta Elab Command in
+run_cmd liftTermElabM do
+  let e := mkApp (mkConst ``scrBump2) (toExpr (120 : Nat))
+  for _ in [:2000] do
+    Meta.resetCache
+    let _ ← whnf e
+    Core.checkSystem "scr_hb_withimp"
+LEAN
+cat > "$w/la-standalone/PureStandalone.lean" <<'LEAN'
+import Lean
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let o ← getOptions
+  IO.println s!"PURE_STANDALONE hb={maxHeartbeats.get o} ppAll={pp.all.get o} ppProofs={pp.proofs.get o}"
+LEAN
+
+# Cold scratch without workspace import (exercises `--no-targets`), then with CLI `-D` override.
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-1 "$w/la-scratch" ScratchNoImp.lean; c_la_sni1=$?
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-cli "$w/la-scratch" ScratchNoImp.lean -- -DmaxHeartbeats=88888 -Dpp.proofs=false; c_la_snic=$?
+# Cold scratch WITH workspace import (synthetic-module path), then with CLI `-D` override.
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-1 "$w/la-scratch" ScratchWithImp.lean; c_la_swi1=$?
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-cli "$w/la-scratch" ScratchWithImp.lean -- -DmaxHeartbeats=99999 -Dpp.proofs=false; c_la_swic=$?
+# Warm `lakefile.toml` edit: root 20k budget in `[leanOptions]` + changed `moreLeanArgs` must take effect on BOTH paths.
+cat > "$w/la-scratch/lakefile.toml" <<'TOML'
+name = "la_scratch"
+defaultTargets = ["SDep"]
+moreLeanArgs = ["-Dpp.all=false"]
+weakLeanArgs = ["-DmaxHeartbeats=44444", "-Dpp.explicit=true"]
+moreServerOptions = { pp.universes = true }
+moreGlobalServerArgs = ["-Dpp.notation=false"]
+
+[leanOptions]
+maxHeartbeats = 20000
+pp.proofs = false
+
+[[lean_lib]]
+name = "SDep"
+moreLeanArgs = ["-DmaxHeartbeats=77777"]
+TOML
+HOME_NAME=la-scratch la_run_lean la-scr-noimp-warm "$w/la-scratch" ScratchNoImp.lean; c_la_sniw=$?
+HOME_NAME=la-scratch la_run_lean la-scr-wimp-warm "$w/la-scratch" ScratchWithImp.lean; c_la_swiw=$?
+HOME_NAME=la-scratch la_run_lean la-scr-hb-noimp "$w/la-scratch" ScratchHbNoImp.lean; c_la_shni=$?
+HOME_NAME=la-scratch la_run_lean la-scr-hb-wimp "$w/la-scratch" ScratchHbWithImp.lean; c_la_shwi=$?
+# True standalone outside any Lake workspace must keep default 200k / no workspace options.
+HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
+
 la_detail=$(python3 - "$out" "$c_la_b1" "$c_la_noimp" "$c_la_lc" "$c_la_ld" "$c_la_lcc" "$c_la_ldc" "$c_la_depw" \
   "$c_la_lspc" "$c_la_lspd" "$c_la_lspn" "$c_la_lspa" "$c_la_wb1" "$c_la_wl" "$c_la_wb2" \
   "$c_la_hm200" "$c_la_hm200w" "$c_la_hm20" "$c_la_hw20" "$c_la_hw200" "$c_la_hw20b" \
-  "$c_la_dg" "$c_la_dne" "$c_la_dtr" "$c_la_dty" "$c_la_duk" "$c_la_dwt" <<'PY'
+  "$c_la_dg" "$c_la_dne" "$c_la_dtr" "$c_la_dty" "$c_la_duk" "$c_la_dwt" \
+  "$c_la_sni1" "$c_la_snic" "$c_la_swi1" "$c_la_swic" "$c_la_sniw" "$c_la_swiw" "$c_la_shni" "$c_la_shwi" "$c_la_std" <<'PY'
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 codes = [int(x) for x in sys.argv[2:]]
 (c_b1, c_noimp, c_lc, c_ld, c_lcc, c_ldc, c_depw,
  c_lspc, c_lspd, c_lspn, c_lspa, c_wb1, c_wl, c_wb2,
  c_hm200, c_hm200w, c_hm20, c_hw20, c_hw200, c_hw20b,
- c_dg, c_dne, c_dtr, c_dty, c_duk, c_dwt) = codes
+ c_dg, c_dne, c_dtr, c_dty, c_duk, c_dwt,
+ c_sni1, c_snic, c_swi1, c_swic, c_sniw, c_swiw, c_shni, c_shwi, c_std) = codes
 
 def rd(name): return (out / f"{name}.log").read_text()
 
@@ -2454,11 +2559,22 @@ assert c_dty != 0 and "must be a natural number" in rd("la-diag-type"), f"la-dia
 assert c_duk != 0 and "unknown configuration option 'unknownOpt'" in rd("la-diag-unk"), f"la-diag-unk wrong: {rd('la-diag-unk')}"
 assert c_dwt != 0 and "must be a natural number" in rd("la-diag-wtype"), f"la-diag-wtype wrong: {rd('la-diag-wtype')}"
 
-print("scope/precedence/exe/dep-isolation ok, weak build vs lean ok, 20k heartbeat warm invalidation ok, LSP serverOptions+stale-dep ok, diagnostics ok")
+# 5. Workspace scratch files (with/without workspace import, CLI overrides, warm change, root 20k budget, standalone)
+assert c_sni1 == 0 and "SCR_NOIMP hb=33333 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-noimp-1"), f"la-scr-noimp-1 wrong ({c_sni1}): {rd('la-scr-noimp-1')}"
+assert c_snic == 0 and "SCR_NOIMP hb=88888 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-noimp-cli"), f"la-scr-noimp-cli wrong ({c_snic}): {rd('la-scr-noimp-cli')}"
+assert c_swi1 == 0 and "SCR_WITHIMP dep=42 hb=33333 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-wimp-1"), f"la-scr-wimp-1 wrong ({c_swi1}): {rd('la-scr-wimp-1')}"
+assert c_swic == 0 and "SCR_WITHIMP dep=42 hb=99999 ppAll=true ppExp=false ppProofs=true ppUniv=false ppNot=true" in rd("la-scr-wimp-cli"), f"la-scr-wimp-cli wrong ({c_swic}): {rd('la-scr-wimp-cli')}"
+assert c_sniw == 0 and "SCR_NOIMP hb=20000 ppAll=false ppExp=false ppProofs=false ppUniv=false ppNot=true" in rd("la-scr-noimp-warm"), f"la-scr-noimp-warm wrong ({c_sniw}): {rd('la-scr-noimp-warm')}"
+assert c_swiw == 0 and "SCR_WITHIMP dep=42 hb=20000 ppAll=false ppExp=false ppProofs=false ppUniv=false ppNot=true" in rd("la-scr-wimp-warm"), f"la-scr-wimp-warm wrong ({c_swiw}): {rd('la-scr-wimp-warm')}"
+assert c_shni != 0 and "heartbeats" in rd("la-scr-hb-noimp").lower(), f"la-scr-hb-noimp did not enforce root 20k ({c_shni}): {rd('la-scr-hb-noimp')}"
+assert c_shwi != 0 and "heartbeats" in rd("la-scr-hb-wimp").lower(), f"la-scr-hb-wimp did not enforce root 20k ({c_shwi}): {rd('la-scr-hb-wimp')}"
+assert c_std == 0 and "PURE_STANDALONE hb=200000 ppAll=false ppProofs=false" in rd("la-standalone-1"), f"la-standalone-1 wrong ({c_std}): {rd('la-standalone-1')}"
+
+print("scope/precedence/exe/dep-isolation ok, weak build vs lean ok, 20k heartbeat warm invalidation ok, LSP serverOptions+stale-dep ok, scratch root opts+20k ok, diagnostics ok")
 PY
 )
 row lake-lean-args $(( $? == 0 )) "$la_detail"
-rm -rf "$w/la-dep" "$w/la-ws" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/home-la-ws" "$w/home-la-weak" "$w/home-la-hb" "$w/home-la-diag"
+rm -rf "$w/la-dep" "$w/la-ws" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/la-scratch" "$w/la-standalone" "$w/home-la-ws" "$w/home-la-weak" "$w/home-la-hb" "$w/home-la-diag" "$w/home-la-scratch" "$w/home-la-standalone"
 
 # CLI `-Dname=value` support for `leap lean` (standalone, scratch, declared target, declared dependency under
 # `.lake/packages`), matching stock Lean 4.36 two-phase validation (`Shell.lean:264-276`), exact-key setup merge

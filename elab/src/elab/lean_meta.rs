@@ -2330,12 +2330,11 @@ impl<C: Core> Meta<C> {
             io_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         }
         log_meta("resolve_and_inits");
-        rt.host.frontend_option_decls = lean_rt::calls::get_option_decls(&mut rt, lean_rt::typed::Erased)
-            .ok()
-            .and_then(|out| out.into_result().ok());
         if file_build() {
             let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
             rt.host.macro_extension = Some(env::State::of(attr.borrow().ext().ext().to_env_extension().erase()));
+            let decls = lean_rt::calls::get_option_decls(&mut rt, lean_rt::typed::Erased).expect("frontend option declarations");
+            rt.host.frontend_option_decls = Some(io_value(&mut rt, decls, "frontend option declarations").expect("frontend option declarations"));
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
