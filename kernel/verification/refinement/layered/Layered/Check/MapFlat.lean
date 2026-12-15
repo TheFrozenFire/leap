@@ -108,12 +108,6 @@ theorem map_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
     (h : storage.Map.remove H E S C P m k = Result.ok (b, m')) : m'.flat = m.flat :=
   Leap.Image.map_remove_flat h
 
-theorem interner_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
-    {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {m m' : verified_interner.Interner K V} {key : K} {b : Bool}
-    (h : verified_interner.Interner.remove H E S C P m key = Result.ok (b, m')) : m'.base.flat = m.base.flat :=
-  Leap.Host.Transfer.verified_interner.Interner.remove_flat h
-
 theorem level_rewind_loop_flat :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
       (out : verified_interner.Interner level_ast.Univ U32),
@@ -127,7 +121,7 @@ theorem level_rewind_loop_flat :
   · obtain ⟨⟨o, removed1⟩, _, h⟩ := bind_eq_ok h
     obtain ⟨node, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, hints1⟩, hr, h⟩ := bind_eq_ok h
-    rw [ih _ _ _ h, interner_remove_flat hr]
+    rw [ih _ _ _ h, Leap.Host.Transfer.verified_interner.Interner.remove_flat hr]
 
 theorem terms_rewind_map_flat {t t' : term.Terms} {mark : term.TermsCheckpoint}
     (h : term.Terms.rewind t mark = Result.ok t') : t'.u.map.base.flat = t.u.map.base.flat := by
