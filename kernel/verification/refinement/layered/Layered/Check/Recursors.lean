@@ -750,8 +750,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
       exact hIlt q hq)
     simp only [List.length_map] at hb
-    have : xM.val < 2 ^ 32 := by scalar_tac
-    omega
+    exact Nat.lt_of_le_of_lt hb xM.hBounds
   obtain ⟨hqB2, hrB2⟩ := checker_bind_post hqB1.inv hqB1.outer
     (by obtain ⟨ad, had⟩ := ((hqN.trans hqB1)).locals; rw [had]; simp [hlocM_ne])
     (by rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref]]; exact hrunI4.1)
@@ -1018,11 +1017,9 @@ theorem tele_params_loop_ok (params : Slice U32) :
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hcm'
     have hog : og = params.val[m]? := by
       rw [core_slice_get_eq hog1]; simp [alloc.vec.Vec.len, hlen]
-    have ho1' : o = og := by
-      unfold core.option.OptionShared0T.copied at ho2
-      cases og <;> simp_all
-    rw [ho1'] at h
-    clear ho1'
+    have copied : o = og := by
+      cases og <;> exact (Result.ok_injective ho2).symm
+    subst o
     have hrbS : RawTermDenotes (termCell t.scope) body (.pi ra rb1) := hrb.mono hqS.xN.cells
     cases ho3 : og with
     | none =>
