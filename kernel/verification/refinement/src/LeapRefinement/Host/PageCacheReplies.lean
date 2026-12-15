@@ -1183,7 +1183,7 @@ structure PagesABI (A : ABI) (p : Nat) (ops : PublicOps A p)
     StateOK P s → ops.enter history act limits c a s = some t →
     StateOK P t ∧ ArgsOK P c a
   leave_ok : ∀ P history act c a r out s t,
-    StateOK P s → ArgsOK P c a → RetOK P c a ((entry c a).pack ⟨r, out⟩) →
+    StateOK P s → RetOK P c a ((entry c a).pack ⟨r, out⟩) →
     ops.leave history act c a r out s = some t → StateOK P t
   drop_ok : ∀ P history act d s t,
     StateOK P s → ops.drop history act d s = some t → StateOK P t
@@ -3007,7 +3007,7 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
       have hret_ok := expand_eval_relOK (abi.relOK (PagesValid tags) c args hsf.1)
         (inv.cursorPageOK owner) hsf.2 hev_exp
       have hpub' := abi.leave_ok (PagesValid tags) history owner c args ret out s.public t.public
-        inv.pubOK hsf.1 hret_ok hstep.publicEffect
+        inv.pubOK hret_ok hstep.publicEffect
       exact mkInv hcells' hpub' (fun sf hm => by rw [ht_stk] at hm; cases hm)
   | beginSite tk site arg =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic

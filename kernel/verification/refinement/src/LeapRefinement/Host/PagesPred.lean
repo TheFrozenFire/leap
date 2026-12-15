@@ -1,6 +1,5 @@
 module
 
-public import LeapRefinement.Host.BodyPrefix
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Instructions
 
@@ -10,7 +9,7 @@ public import LeapRefinement.Host.Instructions
 Defines:
 1. `Body.ReachesWith`, `Body.RelOK`, `MBody.ReachesWith`, `MBody.RelOK` — the value-carrying
    generalization of `Body.ReadsWithin` (`ReadsWithin.lean`), with structural rules for `lift`,
-   `read`, `bind`, `dite`, `ite`, `ofBody`, `call`, `Body.mutual`, and `BodyPrefix`.
+   `read`, `bind`, `dite`, `ite`, `ofBody`, `call`, and `Body.mutual`.
 2. `PagesPred` (an arbitrary predicate `∀ {T : Type}, storage.page_cache.Pages T → Prop`) and
    the lifted value predicates across all 36 `Types.lean` types that transitively contain `Pages`,
    plus polymorphic container combinators (`Option`, `List`, `Array`, `Slice`, `Vec`, `Prod`, `Sum`,
@@ -601,58 +600,7 @@ theorem Body.RelOK.block
 
 end MRelRules
 
-/-! ### 3. Prefix bridge for `BodyPrefix` -/
-
-/-- Stepwise prefix bridge: along any `BodyPrefix` from `b.entry` whose `.leave` events satisfy `R`,
-the final frame is reachable under `R`, every `.enter` and `.leave` satisfies `A`, and if the final
-frame is `.done v` then `Q v` holds. -/
-theorem BodyPrefix.reachesWith {α : Type}
-    {A : ∀ (k : Generated.Site), Generated.Arg k → Prop}
-    {R : ∀ (k : Generated.Site), Generated.Arg k → Generated.Reply k → Prop}
-    {Q : α → Prop}
-    {b : Body Generated.signature α} (hb : Body.RelOK A R Q b)
-    {i j : CursorState b.Frame} {evs : List BindEvent}
-    (hp : BodyPrefix b i evs j)
-    (hi : Body.ReachesWith R b i.frame)
-    (hR : ∀ r, BindEvent.leave r ∈ evs → R r.site r.arg r.val) :
-    Body.ReachesWith R b j.frame ∧
-    (∀ t k a, BindEvent.enter t k a ∈ evs → A k a) ∧
-    (∀ r, BindEvent.leave r ∈ evs → A r.site r.arg) := by
-  induction hp with
-  | stop => exact ⟨hi, fun _ _ _ h => (by cases h), fun _ h => (by cases h)⟩
-  | reduce atBind _ ih =>
-    exact ih (.reduce hi atBind) hR
-  | @enter f k a res t xs final atBind _ ih =>
-    have hk : A k a := hb.1 f k a res hi atBind
-    have hR' : ∀ r, BindEvent.leave r ∈ xs → R r.site r.arg r.val :=
-      fun r hr => hR r (List.mem_cons_of_mem _ hr)
-    obtain ⟨hj, hent, hlv⟩ := ih hi hR'
-    refine ⟨hj, ?_, ?_⟩
-    · intro t' k' a' hm
-      rcases List.mem_cons.mp hm with h | h
-      · cases h; exact hk
-      · exact hent t' k' a' h
-    · intro r hm
-      rcases List.mem_cons.mp hm with h | h
-      · cases h
-      · exact hlv r h
-  | @leave f k a res t v xs final atBind _ ih =>
-    have hk : A k a := hb.1 f k a res hi atBind
-    have hv : R k a v := hR ⟨k, a, v, t⟩ List.mem_cons_self
-    have hR' : ∀ r, BindEvent.leave r ∈ xs → R r.site r.arg r.val :=
-      fun r hr => hR r (List.mem_cons_of_mem _ hr)
-    obtain ⟨hj, hent, hlv⟩ := ih (.read hi atBind hv) hR'
-    refine ⟨hj, ?_, ?_⟩
-    · intro t' k' a' hm
-      rcases List.mem_cons.mp hm with h | h
-      · cases h
-      · exact hent t' k' a' h
-    · intro r hm
-      rcases List.mem_cons.mp hm with h | h
-      · cases h; exact hk
-      · exact hlv r h
-
-/-! ### 4. Polymorphic container combinators and the 36 `Types.lean` value predicates -/
+/-! ### 3. Polymorphic container combinators and the 36 `Types.lean` value predicates -/
 
 /-- Any predicate on `storage.page_cache.Pages T` (uniform across record element types `T`). -/
 abbrev PagesPred := ∀ {T : Type}, storage.page_cache.Pages T → Prop
@@ -837,7 +785,7 @@ def MsgOK (P : PagesPred) : (k : MessageKind) → k.Msg → Prop
   | .task, t => TaskOK P t
   | .result, r => WorkerValueOK P r
 
-/-! ### 5. Monotonicity in `PagesPred` -/
+/-! ### 4. Monotonicity in `PagesPred` -/
 
 /-- Pointwise implication between page-cache predicates. -/
 def PagesPred.Le (P Q : PagesPred) : Prop :=

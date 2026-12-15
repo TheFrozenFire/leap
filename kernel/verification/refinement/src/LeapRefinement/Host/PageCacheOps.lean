@@ -33,7 +33,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.Generated Leap.Host.Transfer
 open Leap.Host.FinePages Leap.Statement Leap.EndStatement
 
-/-! ### 1. `StepsTo`, `Body.RelOK` expansion bridge, and `SameHistories` helpers -/
+/-! ### 1. `StepsTo` to `Body.eval` bridge -/
 
 /-- Any `StepsTo` ending at a `.done v` frame evaluates `b.eval` to `ok (v, mid)`. -/
 theorem Body.stepsTo_to_eval {σ : Signature} {α : Type} (b : Body σ α) :
@@ -52,37 +52,13 @@ theorem Body.stepsTo_to_eval {σ : Signature} {α : Type} (b : Body σ α) :
     rw [repeatCore]
     simpa [h1, Body.eval] using ih hd
 
-/-! ### 2. Polymorphic templates for page-cache, `catchWorker`, and `arcGetMut` fine bodies -/
+/-! ### 2. Polymorphic templates for page-cache and `catchWorker` fine bodies -/
 
 /-- Generated site corresponding to each `CatchKind`. -/
 def catchGenSite : CatchKind → Generated.Site
   | .workerCursor => .catchWorker_parse_worker_entry_0
   | .workerShared => .catchWorker_parse_worker_entry_1
   | .recheck => .catchWorker_parse_Input_recheck_0
-
-/-- `OpeningArc` corresponding to each `PureArcKind`. -/
-def pureArcOpening : PureArcKind → OpeningArc
-  | .levelInterner => .levelInterner
-  | .levelBase => .levelBase
-  | .nameBase => .nameBase
-  | .nameKeyBase => .nameKeyBase
-  | .declMap => .declMap
-  | .nameMap => .nameMap
-  | .packedBase => .packedBase
-  | .pairBase => .pairBase
-  | .levelArgsBase => .levelArgsBase
-  | .wideMasksBase => .wideMasksBase
-  | .natsBase => .natsBase
-  | .strsBase => .strsBase
-  | .hintMap => .hintMap
-  | .flatLevel => .flatLevel
-  | .flatDecl => .flatDecl
-  | .flatName => .flatName
-  | .flatU32 => .flatU32
-  | .flatNameKey => .flatNameKey
-  | .flatNativeModule => .flatNativeModule
-  | .flatArtifact => .flatArtifact
-  | .flatCopies => .flatCopies
 
 theorem twin_fineOp_catchWorker_workerCursor_eq (s : parse.WorkerState parse.Cursor)
     (o : parse.Progress) (f : Unit) :

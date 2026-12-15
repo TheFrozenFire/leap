@@ -1058,7 +1058,7 @@ theorem m6CheckersRun_replyOK (σ : ConcurrentRuntimeM6)
 
 /-! ### 7. M6 Layer (B) obligations: page reads, handle balance, catch, draws, and publication -/
 
-/-! ### `PagesABI` instance for `m6ABI` (closes `m6_pagesGet_replyOK` with zero sorries) -/
+/-! ### `PagesABI` instance for `m6ABI` -/
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
 private def m6HostStateOK (P : PagesPred) (st : HostStateM6) : Prop :=
@@ -1469,7 +1469,7 @@ private noncomputable def m6PagesABI (p : Nat) :
       cases Option.some.inj hent
       exact ⟨hs, m6Enter_ok P hs hat⟩
     · cases hent
-  leave_ok P _ _ c args ret out s t hs _ hret hlv :=
+  leave_ok P _ _ c args ret out s t hs hret hlv :=
     m6Leave_ok P hs hret hlv
   drop_ok P _ _ d s t hs hd := by
     cases Option.some.inj hd
