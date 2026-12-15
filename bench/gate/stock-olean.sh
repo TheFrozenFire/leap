@@ -2305,7 +2305,176 @@ LEAN
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -Dweak.maxHeartbeats=bad WsStrong.lean
   expect_fail_has "$dashd_dir/ws-strong" "must be a natural number" "$LEAP" lean -DmaxHeartbeats=bad WsStrong.lean
 
-  echo "ok (standalone, Init-only, shims, two-phase weak/strong setup merge, dep package target, unchanged default set)"
+  # Reclaim intermediate dependency-set snapshots before section 4 so peak temp disk stays small.
+  rm -rf "$dashd_home/.cache/leap/sets" "$dashd_home/.cache/leap/snapshots" "$dashd_home/.cache/leap/startup"
+
+  # 4. Raw-lean shim mode (`leap env lean`, `lake env lean`, `lean` shim) vs Lake setup (`leap lean`):
+  #    - `ws-weak`: `leap env lean -Dweak.maxHeartbeats=bad` fails (no Lake setup override), matching stock `lake env lean`.
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAN" -Dweak.maxHeartbeats=bad WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "argument must contain '='" "$LEAP" env lean -Dfoo WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "must be a natural number" "$LEAP" env lean -DmaxHeartbeats=abc WsWeak.lean
+  expect_fail_has "$dashd_dir/ws-weak" "unknown configuration option 'noSuchOpt'" "$LEAP" env lean -DnoSuchOpt=1 WsWeak.lean
+
+  #    - Looser workspace (`maxHeartbeats = 200000, warningAsError = false`):
+  #      explicit `20k` + `warningAsError=true` WIN under `leap env lean` / `lake env lean` / `lean` shim,
+  #      while `leap lean` matches stock `lake lean` (`--setup` overrides matching keys).
+  mkdir -p "$dashd_dir/ws-loose"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-loose/lean-toolchain"
+  cat > "$dashd_dir/ws-loose/lakefile.toml" <<'TOML'
+name = "wsloose"
+defaultTargets = ["WsLoose"]
+[leanOptions]
+maxHeartbeats = 200000
+warningAsError = false
+[[lean_lib]]
+name = "WsLoose"
+TOML
+  cat > "$dashd_dir/ws-loose/WsLoose.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"LOOSE:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+def looseWarn (x : Nat) : Nat := 0
+LEAN
+  (cd "$dashd_dir/ws-loose" && "$TC/lake" build) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-loose" "$LEAP" build >/dev/null
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LAKE" env lean -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_fail_has "$dashd_dir/ws-loose" "linter.unusedVariables" "$LEAN" -DmaxHeartbeats=20000 -DwarningAsError=true WsLoose.lean
+  expect_ok_has "$dashd_dir/ws-loose" "LOOSE:200000/we=false" "$LEAP" lean WsLoose.lean
+
+  #    - Strict workspace (`maxHeartbeats = 20000, warningAsError = true, autoImplicit = false`) + dep package (`maxHeartbeats = 50000`):
+  #      absent flags use raw Lean defaults; explicit flags work in both directions; prebuilt stock `.olean` and
+  #      warm default cache never bypass raw mode; dep settings and default `.lake/leap/set` stay preserved.
+  mkdir -p "$dashd_dir/ws-strict/App" "$dashd_dir/ws-strict/.lake/packages/sdep/SDep"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dashd_dir/ws-strict/.lake/packages/sdep/lean-toolchain"
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/lakefile.toml" <<'TOML'
+name = "sdep"
+defaultTargets = ["SDep"]
+[leanOptions]
+maxHeartbeats = 50000
+[[lean_lib]]
+name = "SDep"
+TOML
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Base.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do logInfo m!"SBASE:{Lean.maxHeartbeats.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep/Mid.lean" <<'LEAN'
+import Lean
+import SDep.Base
+open Lean
+run_meta do logInfo m!"SMID:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/.lake/packages/sdep/SDep.lean" <<'LEAN'
+import SDep.Mid
+LEAN
+  cat > "$dashd_dir/ws-strict/lakefile.toml" <<'TOML'
+name = "strictapp"
+defaultTargets = ["App"]
+[leanOptions]
+maxHeartbeats = 20000
+warningAsError = true
+autoImplicit = false
+[[require]]
+name = "sdep"
+path = ".lake/packages/sdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$dashd_dir/ws-strict/App/Clean.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"CLEAN:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+LEAN
+  cat > "$dashd_dir/ws-strict/App/Strict.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"STRICT:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+def strictWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/App/AutoImp.lean" <<'LEAN'
+import SDep.Mid
+def autoId (x : α) : α := x
+#eval IO.println "AUTOIMP_OK"
+LEAN
+  cat > "$dashd_dir/ws-strict/App.lean" <<'LEAN'
+import App.Clean
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchImp.lean" <<'LEAN'
+import Lean
+import SDep.Mid
+open Lean
+run_meta do
+  logInfo m!"SCRIMP:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+def scrImpWarn (x : Nat) : Nat := 0
+LEAN
+  cat > "$dashd_dir/ws-strict/ScratchOnly.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"SCRONLY:{Lean.maxHeartbeats.get (← getOptions)}/we={Lean.warningAsError.get (← getOptions)}/ai={Lean.Elab.autoImplicit.get (← getOptions)}"
+def scrOnlyWarn (x : Nat) : Nat := 0
+LEAN
+  # Cold RawLean on declared dependency target: SDep.Base preserves Lake 50000, SDep.Mid runs raw 200000, no `.lake/leap/set` created
+  txt=$(run_in "$dashd_dir/ws-strict" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean)
+  printf '%s\n' "$txt" | grep -qF "SBASE:50000"
+  printf '%s\n' "$txt" | grep -qF "SMID:200000/we=false"
+  [ ! -d "$dashd_dir/ws-strict/.lake/leap/set" ]
+
+  # Prebuild stock `.olean`s and warm default `leap build`
+  (cd "$dashd_dir/ws-strict" && "$TC/lake" build App) >/dev/null 2>&1
+  run_in "$dashd_dir/ws-strict" "$LEAP" build App >/dev/null
+  strict_set_before=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+
+  # LakeSetup vs RawLean on prebuilt/warm Clean target (Path A cached plan + Path B -R reconfigure + shim warm)
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false" "$LEAP" lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true" "$LEAP" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true" "$LEAP" -R env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true" "$LAKE" env lean App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:200000/we=false/ai=true" "$LEAN" App/Clean.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 App/Clean.lean
+  expect_ok_has "$dashd_dir/ws-strict" "CLEAN:20000/we=true/ai=false" "$LEAP" lean App/Clean.lean
+
+  # Strict warning + autoImplicit targets: LakeSetup fails, RawLean succeeds without flags and obeys explicit flags
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAP" env lean App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:200000/we=false/ai=true" "$LEAN" App/Strict.lean
+  expect_ok_has "$dashd_dir/ws-strict" "STRICT:20000/we=false/ai=true" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DmaxHeartbeats=20000 -DwarningAsError=true App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "heartbeats" "$LEAP" env lean -DmaxHeartbeats=1 -DwarningAsError=false App/Strict.lean
+  expect_fail_has "$dashd_dir/ws-strict" "Unknown identifier" "$LEAP" lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAP" env lean App/AutoImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "AUTOIMP_OK" "$LEAN" App/AutoImp.lean
+
+  # Declared dependency target in RawLean: target runs raw, its dep SDep.Base preserves 50000, default set unchanged
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:200000/we=false" "$LEAP" env lean .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:20000/we=false" "$LEAP" env lean -DmaxHeartbeats=20000 .lake/packages/sdep/SDep/Mid.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SMID:50000/we=false" "$LEAP" lean -Dpp.all=true .lake/packages/sdep/SDep/Mid.lean
+  run_in "$dashd_dir/ws-strict" "$LEAP" lean .lake/packages/sdep/SDep/Mid.lean >/dev/null
+
+  # Workspace scratch files (with and without workspace imports) in RawLean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true" "$LEAP" env lean ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRIMP:200000/we=false/ai=true" "$LEAN" ScratchImp.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchImp.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true" "$LEAP" env lean ScratchOnly.lean
+  expect_ok_has "$dashd_dir/ws-strict" "SCRONLY:200000/we=false/ai=true" "$LEAN" ScratchOnly.lean
+  expect_fail_has "$dashd_dir/ws-strict" "linter.unusedVariables" "$LEAP" env lean -DwarningAsError=true ScratchOnly.lean
+
+  # Strict workspace default set and dependency-set.json stayed byte-for-byte unchanged
+  strict_set_after=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
+  [ "$strict_set_before" = "$strict_set_after" ] || { echo "strict workspace set or dependency-set.json changed"; exit 1; }
+
+  echo "ok (standalone, Init-only, shims, raw-lean vs setup, loose/strict workspaces, dep target, scratch, unchanged default sets)"
 ) 2>&1
 dashd_rc=$?
 row lean-dash-d $(( dashd_rc == 0 )) "$dashd_detail"
