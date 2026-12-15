@@ -12,7 +12,6 @@ public import KernelModel.FlatCast
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 
-set_option maxRecDepth 2048
 open Kernel
 
 /-! ### Remaining external declarations -/
