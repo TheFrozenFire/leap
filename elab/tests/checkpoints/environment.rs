@@ -921,3 +921,8 @@ fn a_killed_kernel_process_costs_no_module() {
 fn kernel_queries_accept_string_literals() {
     check_project(&[("CompPoly", include_str!("../fixtures/kernel_query_string.lean"))]);
 }
+
+#[test]
+fn kernel_queries_follow_the_checked_environment() {
+    check_project(&[("CompPoly", include_str!("../fixtures/checked_query_environment.lean"))]);
+}

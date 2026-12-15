@@ -5010,17 +5010,17 @@ lean_rt::prim! {
         let checked = if has_extra {
             None
         } else {
-            in_environments_view(rt, |rt| realize::with_environment(rt, checked_env, |rt| {
+            with_kernel_environment(rt, checked_env, |rt| {
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
                     return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
                 }
-                let Some(i) = rt.elab().m.env().index_of(n) else { return Ok(None) };
+                let Some(crate::meta::Resolved::Indexed { i, .. }) = rt.elab().m.resolve_kernel(n) else { return Ok(None) };
                 if !rt.host.exts.preliminary_consts.contains_key(&i) { return Ok(None); }
                 let c = rt.elab().m.find_kernel(n).unwrap().clone();
                 Ok(Some(some_obj(encode_constant_info(&mut rt.host, &c))))
-            }))?
+            })?
         };
         if let Some(checked) = checked { return Ok(checked); }
         find_constant(rt, checked_env, name)
@@ -6341,10 +6341,25 @@ fn query_projection<C: Core>(m: &mut C, terms: &mut [crate::expr::Expr], op: cra
     })
 }
 
+/// A query takes its environment as a value. Even two environments that
+/// contain the same names can select different installations of those names.
+fn with_kernel_environment<C: Core, T>(
+    rt: &mut Rt<H<C>>, env: Env<'_>, query: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    if !env.engine() { return query(rt); }
+    realize::with_environment(rt, env, |rt| {
+        let view = hidden_constants(rt, env.epoch());
+        let outer = rt.elab().m.replace_branch_view(view);
+        let result = query(rt);
+        super::leave_caller(rt, outer);
+        result
+    })
+}
+
 fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, args: &[Ref<'_>], op: crate::kernel::Op) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
-    let result = (|| {
+    let result = with_kernel_environment(rt, env, |rt| {
         let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let terms = args[..op.arity()].iter().map(|&t| super::handles::to_expr(&mut rt.host, t)).collect::<R<Vec<_>>>()?;
@@ -6353,7 +6368,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::Lo
             return Ok(result);
         }
         Ok(rt.elab().m.kernel_query(&terms, op).map_err(KernelRefusal::Engine))
-    })();
+    });
     rt.elab().m.set_lctx(saved);
     Ok(match result? {
         Ok(crate::kernel::Answer::Whnf(e)) => Obj::ctor(1, [expr(&mut rt.host, e).erase()], 0),
@@ -6374,7 +6389,7 @@ lean_rt::prim! {
 fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::LocalContext>, term: Ref<'_>) -> R<Obj> {
     drop(rt.elab().m.take_kernel_report());
     let saved = rt.elab().m.lctx();
-    let result = (|| {
+    let result = with_kernel_environment(rt, env, |rt| {
         let ctx = super::state::to_ctx_typed(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, term)?;
@@ -6402,7 +6417,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
             }
         }
         Ok(rt.elab().m.check_with_kernel(e).map_err(KernelRefusal::Engine))
-    })();
+    });
     rt.elab().m.set_lctx(saved);
     if rt.trace_frames {
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
@@ -12098,7 +12113,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                     elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual, limits)?;
                 }
                 for (c, export) in decls {
-                    if let Err(e) = elab.publish_lean_const(c, export) {
+                    if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                         elab.m.retract_declarations(&names)?;
                         return Err(e);
                     }
@@ -12116,7 +12131,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                     elab.m.check_declaration_batch(&cs.iter().collect::<Vec<_>>(), false, limits)?;
                 }
                 for c in cs {
-                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs) {
+                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs, limits.check_limit()) {
                         elab.m.retract_declarations(&names)?;
                         return Err(e);
                     }
@@ -12133,6 +12148,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
     match added {
         Ok(names) => {
             let module = rt.elab().module;
+            rt.elab().m.limit_pending_declarations(&names, limits.heartbeats, limits.max_rec_depth);
             let installations = installed(rt, names.iter().copied());
             let epoch = rt.host.exts.enter_constants_epoch(module, env.epoch(), &installations);
             let mut out = with_epoch(rt, env, epoch);
@@ -12347,7 +12363,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Vec<crate::elab::de
             }
         };
         let exported = rt.elab().aux_export(name, kind);
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_, partial, kernel_replacement: None, all });
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_, partial, check_limit: None, kernel_replacement: None, all });
     }
     Ok(aux)
 }
@@ -12389,8 +12405,10 @@ enum StagedRefusal {
 /// owned by that term, but the kernel's refusal is returned before the caller continues.
 fn check_staged_add_decl<C: Core>(
     rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, lean::Options>, aux: &mut Vec<crate::elab::decl::AuxDecl>, mutual: bool,
+    limit: crate::kernel::worker::CheckLimit,
 ) -> R<Option<Obj>> {
     use crate::elab::decl::{AuxDecl, AuxKind};
+    let limits = crate::kernel::worker::Limits { heartbeats: limit.heartbeats, max_rec_depth: limit.max_rec_depth, cancelled: &|| false };
     let elab = rt.elab();
     let names: Vec<_> = aux.iter().map(|x| x.name).collect();
     if let [name] = names.as_slice()
@@ -12414,7 +12432,7 @@ fn check_staged_add_decl<C: Core>(
             d.constant()
         }).collect();
         let batch: Vec<_> = decls.iter().collect();
-        if let Err(error) = elab.check_staged_aux(&batch, mutual) {
+        if let Err(error) = elab.check_staged_aux(&batch, mutual, &limits) {
             let report = elab.m.take_kernel_report();
             StagedRefusal::Kernel(report, super::messages::ex_text(rt, &error))
         } else {
@@ -12433,7 +12451,7 @@ fn check_staged_add_decl<C: Core>(
         }
         _ => None,
     };
-    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false).is_ok());
+    let axiom = elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits).is_ok());
     let mut retained = None;
     if let Some(axiom) = axiom {
         let name = axiom.name;
@@ -12444,7 +12462,7 @@ fn check_staged_add_decl<C: Core>(
             AuxDecl {
                 name, lparams: axiom.lparams, ty: axiom.ty, value: axiom.ty,
                 kind: AuxKind::Axiom, exported: Exported::AsIs, unsafe_: false,
-                partial: false, kernel_replacement: None, all: crate::env::Block::Alone,
+                partial: false, check_limit: Some(limit), kernel_replacement: None, all: crate::env::Block::Alone,
             }
         };
         rt.elab().queue_aux_decl(queued);
@@ -12490,6 +12508,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an unknown kind of declaration"),
     }
     let mut aux = decode_decls(rt, d)?;
+    let limit = super::boundary::declaration_limit(rt, opts)?;
+    let crate::kernel::worker::CheckLimit { heartbeats, max_rec_depth } = limit;
     let mutual = d.obj_tag() == 5;
     // Constants of these names that an environment Lean code went back from has stay for the environments that have
     // them, superseded where these are bound.
@@ -12538,9 +12558,13 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let report = crate::kernel::report::Report::already_declared(&rt.elab().m.st_ref().names, *name);
             return super::kernel_exception::kernel_error(rt, Some(&report), "", opts);
         }
+        // addAsAxiom checks both fallback types under the original addDecl options.
+        let cancel = call.ctx.erase().field(0).field(10);
+        let cancelled = || cancel_token_set(cancel);
+        let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
         let header_error = mutual.then(|| mutual_header_error(rt.elab(), &aux)).flatten();
         if let Some(report) = &header_error && !async_check {
-            let recovered = match rt.elab().publish_refused_mutual(&names) {
+            let recovered = match rt.elab().publish_refused_mutual(&names, &limits) {
                 Ok(name) => name,
                 Err(e) => return super::boundary::ex_error(rt, e),
             };
@@ -12570,7 +12594,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let name = d.name;
             let elab = rt.elab();
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
-            if let Err(e) = elab.publish_lean_const(c, export) {
+            if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
@@ -12584,21 +12608,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                let core_ctx = call.ctx;
-                let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
-                let cancel = core_ctx.erase().field(0).field(10);
-                let cancelled = || cancel_token_set(cancel);
-                let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
-                let limits = crate::kernel::worker::Limits { heartbeats, max_rec_depth, cancelled: &cancelled };
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
-                    let recovered = elab.publish_refused(decls, mutual)?;
+                    let recovered = elab.publish_refused(decls, mutual, &limits)?;
                     refused = Some((report, recovered));
                     return Err(e);
                 }
             }
             for (c, export) in decls {
-                if let Err(e) = elab.publish_lean_const(c, export) {
+                if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
                     elab.m.retract_declarations(&names)?;
                     return Err(e);
                 }
@@ -12615,18 +12633,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             return super::boundary::meta_error(rt, &msg);
         }
-        if async_check {
-            let core_ctx = call.ctx;
-            let (_, heartbeats) = super::boundary::core_heartbeat_budget(core_ctx);
-            let max_rec_depth = super::boundary::core_recursion_depth(core_ctx).limit.unwrap_or(0);
-            rt.elab().m.limit_pending_declarations(&names, heartbeats, max_rec_depth);
-        }
         added_constants(rt, &names, state)?;
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
+    for d in &mut aux {
+        d.check_limit = Some(limit);
+    }
     let staged_sync = rt.host.realizing.is_empty() && !async_check;
     if staged_sync {
-        if let Some(error) = check_staged_add_decl(rt, call, opts, &mut aux, mutual)? {
+        if let Some(error) = check_staged_add_decl(rt, call, opts, &mut aux, mutual, limit)? {
             return Ok(error);
         }
     } else if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
@@ -12651,7 +12666,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
                 false
             };
             let c = crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ };
-            if let Err(e) = rt.elab().add_realized_const_with_reservation(parent, c, lean_reserved) {
+            if let Err(e) = rt.elab().add_realized_const_with_reservation(parent, c, lean_reserved, x.check_limit) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {

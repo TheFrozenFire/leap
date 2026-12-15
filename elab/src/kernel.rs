@@ -1731,7 +1731,8 @@ impl crate::meta::Meta {
     /// binder infos for a type to read back with.
     pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
         self.kernel_query(&[e], Op::Check)?;
-        self.infer(e)
+        let axioms = self.kernel.as_mut().expect("completed kernel query").checked_axioms(&mut self.st, &self.env);
+        self.infer_checked(e, &axioms)
     }
 
     /// Lean's `Kernel.whnf`, `Kernel.isDefEq` or `Kernel.check` (`op`) in the current local context: the terms closed

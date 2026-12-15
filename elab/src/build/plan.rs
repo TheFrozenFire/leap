@@ -146,6 +146,11 @@ pub struct Module {
     /// (`cli`'s stock check) unless the build uses leap's own artifacts alone.
     #[serde(default)]
     pub olean: Option<PathBuf>,
+    /// Raw CLI `-D name=value` overrides passed to `leap lean` for this module, in command-line order.
+    /// Kept empty on normal plans; when non-empty, every entry is validated against Lean's option registry
+    /// and hashed into [`Plan::settings`] so default and overridden cache keys stay disjoint.
+    #[serde(default, rename = "cliDefines", skip_serializing_if = "Vec::is_empty")]
+    pub cli_defines: Vec<(String, String)>,
 }
 
 /// Lean's `Import`.
@@ -400,9 +405,23 @@ impl Plan {
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
     }
 
-    /// The modules of the workspace's other packages, in the plan's order.
+    /// The modules of the workspace's other packages, in the plan's order, excluding any module with
+    /// CLI `-D` overrides (and anything transitively importing one) so overridden targets under
+    /// `.lake/packages` never enter or pollute the shared dependency set.
     pub fn dependencies(&self) -> Vec<&Module> {
-        self.modules.iter().filter(|m| m.package != self.root).collect()
+        if !self.modules.iter().any(|m| !m.cli_defines.is_empty()) {
+            return self.modules.iter().filter(|m| m.package != self.root).collect();
+        }
+        let mut tainted: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+        for m in &self.modules {
+            if !m.cli_defines.is_empty() || m.imports.iter().any(|i| tainted.contains(i.module.as_str())) {
+                tainted.insert(m.name.as_str());
+            }
+        }
+        self.modules
+            .iter()
+            .filter(|m| m.package != self.root && !tainted.contains(m.name.as_str()))
+            .collect()
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
@@ -411,11 +430,30 @@ impl Plan {
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
         let sync = synchronous_pass();
         self.modules.iter().map(|m| {
-            let row = serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile});
+            let row = if m.cli_defines.is_empty() {
+                serde_json::json!({"settings": &m.settings, "package": &m.package, "precompile": m.precompile})
+            } else {
+                serde_json::json!({
+                    "settings": &m.settings,
+                    "package": &m.package,
+                    "precompile": m.precompile,
+                    "cliDefines": &m.cli_defines,
+                })
+            };
             let row = RawValue::from_string(row.to_string()).expect("a module's settings");
             (m.name.clone(), if sync && m.package == self.root { synchronous(Some(&row)) } else { row })
         }).collect()
     }
+}
+
+/// Record raw CLI `-D name=value` overrides on a single requested module, keeping Lake's `module.settings`
+/// unmodified so the elaborator's `options::prepare_import` performs stock Lean 4.36's two-phase validation
+/// (`Lean/Shell.lean:264-276`), exact-key setup merge (`Lean/Elab/Frontend.lean:306`), and `reparseOptions`.
+pub fn apply_cli_defines(module: &mut Module, defines: &[(String, String)]) {
+    if defines.is_empty() {
+        return;
+    }
+    module.cli_defines = defines.to_vec();
 }
 
 /// Whether this build is the heartbeat report's synchronous pass (`LEAP_ELAB_SYNC`; ideas/heartbeats.md, G2).
@@ -1105,6 +1143,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             precompile,
             warnings,
             olean: None,
+            cli_defines: Vec::new(),
         });
         Ok(())
     }
@@ -1439,6 +1478,7 @@ mod tests {
             precompile,
             warnings: Vec::new(),
             olean: None,
+            cli_defines: Vec::new(),
         };
 
         // 1. olean_only with no natives.json must not panic, returns empty files, marks unverified,
@@ -1569,6 +1609,7 @@ mod tests {
             precompile: false,
             warnings: Vec::new(),
             olean: None,
+            cli_defines: Vec::new(),
         };
         let mk_row = |lib: &str, hash: &str| NativeFile {
             package: "r".into(),
