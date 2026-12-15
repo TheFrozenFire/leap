@@ -65,15 +65,16 @@ cleanup() {
   shared_unpin
 }
 trap cleanup EXIT
+# tree NAME REV: a checkout of REV of its own here, named for NAME, in TREE, and in trees for the cleanup: called in
+# this shell, not in a command substitution's subshell, so that the cleanup sees it.
 tree() {
-  local t
-  t=$(mktemp -d "$HOME/code/leap-qualified-$1.XXXXXX")
-  git -C "$HOME/code/leap" worktree add -q --detach "$t" "$2"
-  trees+=("$t")
-  echo "$t"
+  TREE=$(mktemp -d "$HOME/code/leap-qualified-$1.XXXXXX")
+  trees+=("$TREE")
+  git -C "$HOME/code/leap" worktree add -q --detach "$TREE" "$2"
 }
-a=$(tree main "$main")
-[ "$mode" = headline ] || b=$(tree candidate "$candidate")
+tree main "$main"
+a=$TREE
+[ "$mode" = headline ] || { tree candidate "$candidate"; b=$TREE; }
 for t in "$a" ${b:+"$b"}; do
   for p in aeneas comppoly compstark strata veil; do
     SCRATCH=$HOME/code/leap-scratch "$REMOTE_DIR/../project-set.sh" "$t" "$p" > /dev/null 2>> "$record/preflight.log" ||

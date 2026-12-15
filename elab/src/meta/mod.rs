@@ -1724,6 +1724,9 @@ pub struct Meta {
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
+    /// Changes of declaration ownership in the append-only expression metavariable store.
+    /// Each entry gives the first index and the declaration that owns the following range.
+    tactic_owners: Vec<(u32, usize)>,
     pub postponed: PostponedList,
     pub(crate) reference: crate::syntax::Syntax,
     defeq_context: Option<DefEqContext>,
@@ -2072,6 +2075,7 @@ impl Meta {
             lassign: Vec::new(),
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
+            tactic_owners: Vec::new(),
             postponed: PostponedList::default(),
             reference: crate::syntax::Syntax::missing(),
             defeq_context: None,
@@ -2223,6 +2227,7 @@ impl Meta {
         self.next_state_id += 1;
         self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
+        self.tactic_owners.clear();
         self.points.clear();
         self.undone.0.reset();
         self.undone.1.reset();
@@ -2265,6 +2270,7 @@ impl Meta {
     /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept (a declaration of a
     /// command Lean code has the engine elaborate, whose caller holds terms of the engine's).
     pub fn reset_settings(&mut self) {
+        self.enter_tactic_scope();
         self.checkpoint_tables.take();
         self.opts = self.project_opts;
         self.lctx = Ctx(0);
