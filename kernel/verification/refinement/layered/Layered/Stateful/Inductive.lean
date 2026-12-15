@@ -19034,6 +19034,7 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input} {checks o
     {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32} {rs : List Model.Row}
     (hrep : Rep s₁ k g ctr)
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
+    (hsafe : blockSafeB b = true)
     (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
@@ -20703,7 +20704,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
   have hRow := block_flat_installed_rows (reflexive := reflexive) hfront hsafe hS6 hExtAll
     (by simpa only [vec_deref_val] using hIdxLen) (hRes.mono hExtFromS2)
     hIndicesFinal hGenNames hGenerated hPkg hPackageLevels
-  have hRef := block_flat_reference_post hrep hfront hinv hsp hgen hS6 hRow.denotes
+  have hRef := block_flat_reference_post hrep hfront hsafe hinv hsp hgen hS6 hRow.denotes
   obtain ⟨hEntry, hLit⟩ := block_flat_entry_post (hfront.safe hsafe) hS6 hExtAll hfront.entry hfront.literals hgen
   obtain ⟨containers, hCatalogue⟩ :=
     block_catalogue hinv (rep_safe_row_refs hrep) (block_flat_primary_fresh hfront) (hRefs4 rfl seeds hSeeds)
@@ -21230,13 +21231,11 @@ private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} 
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
-    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
-    (hsafe : blockSafeB b = true) :
+    (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks) :
     let is := alloc.vec.Vec.deref inds
     let cs := alloc.vec.Vec.deref ctors
     DenotesBlockInputs cur is.val cs.val header b ∧
       BlockStageFresh g is cs List.nil ∧
-      (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true ∧
       List.Forall₂ (DenotesName cur) header.ps.val ps ∧
       BlockHeaderWF cur header := by
   let is := alloc.vec.Vec.deref inds
@@ -21271,7 +21270,7 @@ private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} 
     · intro l hl
       obtain ⟨p, _, hp⟩ := forall₂_mem_right' hden.2.2.2.2.2.1 hl
       exact hfront.stage.store.terms.levels.mem.some_lt hp
-  exact ⟨hden, hfresh, hsafe, hps, hhdr⟩
+  exact ⟨hden, hfresh, hps, hhdr⟩
 
 private theorem block_nested_rec_facts {s₁ cur input2 : parse.Input} {k : Model.K} {g : RepGhost}
     {checks checks2 : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -21428,7 +21427,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   let cs := alloc.vec.Vec.deref ctors
   let ns := alloc.vec.Vec.deref recnames
   change generateNestedReply reply cur checks is cs ns .Generated = _ at hrun
-  obtain ⟨hden, hfresh, hsafeb, hps, hhdr⟩ := block_nested_front_facts hfront hsafe
+  obtain ⟨hden, hfresh, hps, hhdr⟩ := block_nested_front_facts hfront
   obtain ⟨unary, binary, hGadgets, _⟩ := block_flat_front_gadgets (BlockInputNeutral.of_rep hrep) hst
   obtain ⟨calls⟩ := nested_public_calls hfront.inputs.2.1 hmay hrun
   obtain ⟨input1, input2, input3, input4, input5, input6, input7, input8, input9, checks1, checks4,
@@ -21442,7 +21441,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     primary2, _, dims2⟩ :=
     block_stage_discover (rs := rs) hsp hrep hinv hst hfront.inputs.1 hhdr
       hden (by simpa only [is, vec_deref_val] using hfront.closed.1)
-      (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafeb
+      (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafe
       (fun c hc => (hfront.inputs.2.2.2 c hc).2.2) hfresh
       (by simpa only [is, cs, vec_deref_val] using hfront.nestedFree) hGadgets opening replaced
   have nstNonempty : nst.mapping.val ≠ List.nil := by
@@ -21521,6 +21520,7 @@ private theorem block_route_nested {reply : env.Environment → DeclMapReply} {s
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
     (hfront : BlockFrontOut s₁ k g (Model.allRows k.entries) inds ctors header b first ps recnames used cur checks)
+    (hsafe : blockSafeB b = true)
     (hrep : Rep s₁ k g ctr) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
@@ -21582,7 +21582,7 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {s₁ 
   | false =>
     obtain ⟨rfl, hgen⟩ := generate_nested_reply_flat hm hrun
     exact ⟨_, block_route_flat hfront hsafe hrep hinv hsp hm hgen⟩
-  | true => exact block_route_nested hfront hrep hinv hsp hreply hm hrun
+  | true => exact block_route_nested hfront hsafe hrep hinv hsp hreply hm hrun
 
 /-- m3-inductive §2.2 S7 (`inductive.rs:816-818`): `install_inductive_metadata` overwrites the provisional former
 rows by the final ones at the same names, and `validate_all` accepts every row the block installed. With the
