@@ -648,8 +648,8 @@ theorem IChecked.t {inp s : parse.Input} (hk : IChecked inp s) : s.t = inp.t := 
 
 theorem IChecked.env {inp s : parse.Input} (hk : IChecked inp s) : s.env = inp.env := hk.core.2.1
 
-theorem IChecked.views {inp s : parse.Input} (hk : IChecked inp s) : s.views = inp.views := by
-  sorry
+theorem IChecked.views {inp s : parse.Input} (hk : IChecked inp s) : s.views = inp.views :=
+  hk.core.2.2.2.2.2.2.2.1
 
 theorem IChecked.declared {inp s : parse.Input} (hk : IChecked inp s) {n : U32} (h : Declared s n) : Declared inp n :=
   (declared_congr hk.views hk.env).mp h
