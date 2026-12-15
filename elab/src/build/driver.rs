@@ -692,7 +692,7 @@ fn build_with(
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
-        // Isolate post-fork mimalloc allocations in a fresh arena so lanes do not CoW-dirty inherited zygote slabs.
+        // Isolate post-fork mimalloc allocations in a fresh heap so lanes do not CoW-dirty inherited zygote slabs.
         crate::elab::allocator_after_fork();
         cx.e.m.info.layer_for_lane();
         cx.e.m.xcache.freeze_for_lane();
