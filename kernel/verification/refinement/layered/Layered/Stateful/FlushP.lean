@@ -345,8 +345,7 @@ def WorkReady (s₀ : parse.Input) (g : RepGhost) (batch : parse.Batch) (work : 
   FlushNameKeysOK work.env ∧ EnvSnapshotOf work.env s₀.env ∧
   StorePhysOK work.store work.terms.scope work.env.names ∧ StorePoolEntryOK s₀ g.rows work.store ∧
   ∀ j ∈ work.jobs.val, ContextNamesIn j.context work.env.names ∧
-    DeclNamesIn (arenaLen work.env.names) j.decl ∧
-    ∀ v, j.value = some v → v.val < termLen work.terms.scope
+    DeclNamesIn (arenaLen work.env.names) j.decl
 
 structure CheckJobPost (t t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Context)
     (st' : nbe.Store) (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) : Prop where
@@ -2396,8 +2395,7 @@ theorem check_positions_phys_soundP
     (hpool : StorePoolEntryOK s₀ g.rows st)
     (hcp : term.Terms.checkpoint t = .ok base)
     (hjobs : ∀ j ∈ jobs.val, ContextNamesIn j.context ev.names ∧
-      DeclNamesIn (arenaLen ev.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen t.scope)
+      DeclNamesIn (arenaLen ev.names) j.decl)
     (hcov : CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val covered.val)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_positions t ev st jobs order seg covered base budget) q = .ok ((t', st', r), covered', budget')) :
@@ -2459,7 +2457,7 @@ theorem check_positions_phys_soundP
     obtain ⟨job, hjob, run⟩ := bind_lift_ok run
     obtain ⟨⟨⟨nextTerms, nextStore, result⟩, nextBudget⟩, afterCheck, hcheck, run⟩ := bind_body_ok run
     have mem : job ∈ jobs.val := List.mem_of_getElem? (index_slice hjob)
-    obtain ⟨hctx, hdecl, _⟩ := hjobs job mem
+    obtain ⟨hctx, hdecl⟩ := hjobs job mem
     have post :=
       check_one_phys_frameP hrep (hjobsSub job mem) termsOK namesOK (fork.trans htEq) hintOK hrows hen hkeys hsnap
         storeOK storePool hctx hcp hdecl
@@ -2563,8 +2561,7 @@ private theorem workerLoop_frame {R : Type}
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
     (hjobs : ∀ j ∈ state.jobs.val, ContextNamesIn j.context state.env.names ∧
-      DeclNamesIn (arenaLen state.env.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen state.terms.scope)
+      DeclNamesIn (arenaLen state.env.names) j.decl)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (next : R → MBody pureSignature Unit (fun _ => WorkerLoopIn R) (fun _ => WorkerLoopOut R)
       (Option (Usize × Usize) × R))
@@ -2618,15 +2615,10 @@ private theorem workerLoop_frame {R : Type}
     obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨⟨⟨nextTerms, nextStore, result⟩, coverage, budget⟩, after, hcheck, run⟩ :=
       bind_body_ok run
-    have hlen : termLen terms.scope = termLen state.terms.scope :=
-      fork.1.2.2.1.trans htEq.1.2.2.1.symm
     obtain ⟨hnext, hn, _, hs, hpool, hcov', hfinish, herr, nextHints, strings⟩ :=
       check_positions_phys_soundP hrep hjobsSub termsOK namesOK fork hintOK hrows hen hkeys hsnap
         storeOK storePool hcp
-        (fun job mem => by
-          obtain ⟨hctx, hdecl, hval⟩ := hjobs job mem
-          exact ⟨hctx, hdecl, fun v hv => hlen ▸ hval v hv⟩)
-        hcov legalMid (bodyAt_of hcheck)
+        hjobs hcov legalMid (bodyAt_of hcheck)
     obtain ⟨bad, hbad, run⟩ := bind_lift_ok run
     cases result with
     | Ok u =>
@@ -2675,8 +2667,7 @@ theorem worker_catch_cursor_soundP
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
     (hjobs : ∀ j ∈ state.jobs.val, ContextNamesIn j.context state.env.names ∧
-      DeclNamesIn (arenaLen state.env.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen state.terms.scope)
+      DeclNamesIn (arenaLen state.env.names) j.decl)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : pureSessionProgram.closures.catchRun .workerCursor (state, prog, ()) q =
       .ok (((r, st', covered), prog'), [])) :
@@ -2730,8 +2721,7 @@ theorem worker_catch_shared_soundP
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
     (hjobs : ∀ j ∈ state.jobs.val, ContextNamesIn j.context state.env.names ∧
-      DeclNamesIn (arenaLen state.env.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen state.terms.scope)
+      DeclNamesIn (arenaLen state.env.names) j.decl)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : pureSessionProgram.closures.catchRun .workerShared (state, prog, ()) q =
       .ok (((r, st', covered), prog'), [])) :
@@ -3248,8 +3238,7 @@ theorem recheck_run_phys_frameP
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
     (hjobs : ∀ j ∈ state.batch.jobs.val, ContextNamesIn j.context state.batch.env.names ∧
-      DeclNamesIn (arenaLen state.batch.env.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen state.terms.scope)
+      DeclNamesIn (arenaLen state.batch.env.names) j.decl)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.recheck_run state prog) q = .ok ((oerr, st'), prog')) :
     StorePhysOK st' s₀.t.scope state.batch.env.names ∧
@@ -3318,7 +3307,7 @@ theorem recheck_run_phys_frameP
       have jobIn : job ∈ state.batch.jobs.val := by
         change Slice.index_usize (alloc.sync.Arc.deref state.batch.jobs).slice idx = .ok job at hjob
         exact List.mem_of_getElem? (index_slice hjob)
-      obtain ⟨hctx, hdecl, _⟩ := hjobs job jobIn
+      obtain ⟨hctx, hdecl⟩ := hjobs job jobIn
       have post :=
         check_one_phys_frameP hrep (hjobsSub job jobIn) tOK tNames tEq hintOK hrows hen hkeys hsnap
           stOK stPool hctx tcp hdecl
@@ -3677,21 +3666,16 @@ resume_proof recheck_phys_frame_proof := by
         exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
       have jobsSub : ∀ j ∈ batch.jobs.val, j ∈ s₀.jobs.val := by rw [act.batchJobs]; exact fun _ h => h
       have jobChecks : ∀ j ∈ batch.jobs.val, ContextNamesIn j.context batch.env.names ∧
-          DeclNamesIn (arenaLen batch.env.names) j.decl ∧
-          ∀ v, j.value = some v → v.val < termLen child.scope := by
+          DeclNamesIn (arenaLen batch.env.names) j.decl := by
         intro j hj
         have member := jobsSub j hj
         have job := act.entry.jobs.jobs j member
         have ctx := queued_context_names_in act.entry.jobs member
         rcases ctx with ⟨slots, known⟩
         refine ⟨⟨fun o ho n hn => by rw [envLen]; exact slots o ho n hn, ?_⟩,
-          envBatchNames _ _ job.row, ?_⟩
+          envBatchNames _ _ job.row⟩
         · unfold KnownNamesIn at known ⊢
           rwa [envLen]
-        · intro v hv
-          obtain ⟨_, den, _⟩ := job.closed.2 v (by simp [hv])
-          rw [childFork.1.2.2.1]
-          exact rawTermDenotes_lt core.terms.store.terms.store den
       have childHints := forkHintIndexOK act.hintIndex fork
         (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork) (envLen.trans curLen.symm)
       clear * - result act core fork tail jobsSub childPhys childBatchNames childFork childHints
@@ -7151,21 +7135,16 @@ private theorem dispatch_step_workReady {s₀ s : parse.Input} {k : Model.K} {g 
   have jobsSub : ∀ j ∈ batch.jobs.val, j ∈ s₀.jobs.val := by
     rw [act.batchJobs]; exact fun _ hj => hj
   have jobChecks : ∀ j ∈ batch.jobs.val, ContextNamesIn j.context batch.env.names ∧
-      DeclNamesIn (arenaLen batch.env.names) j.decl ∧
-      ∀ v, j.value = some v → v.val < termLen child.scope := by
+      DeclNamesIn (arenaLen batch.env.names) j.decl := by
     intro j hj
     have member := jobsSub j hj
     have job := act.entry.jobs.jobs j member
     have ctx := queued_context_names_in act.entry.jobs member
     rcases ctx with ⟨slots, known⟩
     refine ⟨⟨fun o ho n hn => by rw [envLen]; exact slots o ho n hn, ?_⟩,
-      envBatchNames _ _ job.row, ?_⟩
+      envBatchNames _ _ job.row⟩
     · unfold KnownNamesIn at known ⊢
       rwa [envLen]
-    · intro v hv
-      obtain ⟨_, den, _⟩ := job.closed.2 v (by simp [hv])
-      rw [hcFork.1.2.2.1]
-      exact rawTermDenotes_lt core.terms.store.terms.store den
   rw [WorkReady, hJ, hO, hE, hT, hS]
   exact ⟨rfl, rfl, rfl, jobsSub, hcPhys, hcNames, hcFork, hcHints, act.batchEnvRows,
     envBatchNames, act.batchEnvKeys, act.batchEnvSnap, physInBatch, hPoolEntry, jobChecks⟩
