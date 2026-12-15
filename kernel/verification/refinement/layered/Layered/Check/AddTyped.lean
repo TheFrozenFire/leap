@@ -44,7 +44,7 @@ theorem block_header_ok {input input1 : parse.Input} {inds : Slice inductive.Ind
   rw [vec_clone_ok (fun _ => rfl) i1.d.params] at hps
   obtain rfl := Result.ok_injective hps
   obtain ⟨⟨levels, t⟩, hpl, h7⟩ := bind_eq_ok h6
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h7
+  simp only [Aeneas.Std.uncurry_apply_pair] at h7
   have h8 := Result.ok_injective h7
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h8
   obtain ⟨rfl, rfl⟩ := h8
@@ -106,9 +106,9 @@ theorem mapKeys_fst {T K F : Type} (cm : F → T → Result (K × F)) :
   | x :: xs, f, r, f', h => by
     simp only [StdModel.mapKeys] at h
     obtain ⟨⟨k, f1⟩, -, h1⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+    simp only [Aeneas.Std.uncurry_apply_pair] at h1
     obtain ⟨⟨rest, f2⟩, hr, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
     simp [mapKeys_fst cm xs f1 rest f2 hr]
 
@@ -117,7 +117,7 @@ theorem sort_by_key_perm {T K F : Type} {inst : core.ops.function.FnMut F T K} {
     {s s' : Slice T} {f : F} (h : alloc.slice.Slice.sort_by_key inst ord s f = Result.ok s') : s'.val.Perm s.val := by
   unfold alloc.slice.Slice.sort_by_key at h
   obtain ⟨⟨keyed, f1⟩, hk, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   obtain ⟨sorted, hs, h2⟩ := bind_eq_ok h1
   split at h2
   · cases Result.ok_injective h2
@@ -158,7 +158,7 @@ theorem ctor_order_loop_val :
   intro loop ih iter order r h
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -194,7 +194,7 @@ theorem ctor_position_mem {order : Slice U32} {c : inductive.Ctor} {k : Usize}
   unfold inductive.ctor_position at h
   simp only [core.slice.Slice.iter, bind_ok] at h
   obtain ⟨⟨o, it1⟩, hpos, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases Result.ok_injective h
   unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position StdModel.position at hpos
   obtain ⟨x, -, hx, hQ⟩ := position_some (Q := fun x : U32 => x = c.d.name) (p0 := c)
@@ -214,7 +214,7 @@ theorem all_ordered_loop_mem (order : Slice U32) :
   intro loop ih iter h
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     intro c hc

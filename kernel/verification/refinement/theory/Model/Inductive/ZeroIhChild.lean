@@ -1260,7 +1260,7 @@ theorem idxEqNoRec_of_anchor_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (b
       simp only [Entry.block, Inductive.indexType] at hi
       convert hi using 3
       all_goals (try rfl)
-      all_goals (apply heq_of_eq; congr 1)
+      apply heq_of_eq; congr 1
       change Ctx.proj _ _ = Ctx.proj _ (((P.E.snoc (.inductive (blockOf P b syn bev))).get
         (.there (nestedStates P b syn bev a').head)).block.indices (nestedStates P b syn bev a').sort)
       rw [hblk]

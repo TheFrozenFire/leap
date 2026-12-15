@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Check.HintUnpacked
 import Layered.Stateful.Rep
 import Layered.Session.Transactions
@@ -23,6 +24,8 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Check.HintUnpacked Layered.Session Layered.Sim
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 /-! ### What the steps keep of the representation -/
 
@@ -65,7 +68,7 @@ private theorem record_new_name_display {ev ev' : env.Environment} {n n' : U32} 
       ∃ m, nameGet ev' display = Result.ok (some m) := by
   unfold env.Environment.record_new_name at h
   obtain ⟨a, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [↓reduceIte, bind_ok] at h
+  simp only [↓reduceIte, bind_ok] at h
   obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   simp only [lift, alloc.sync.Arc.clone] at ha1
   cases Result.ok_injective ha1
@@ -102,7 +105,6 @@ private theorem record_new_name_display {ev ev' : env.Environment} {n n' : U32} 
     rw [alloc.sync.Arc.get_mut.eq_source] at hgm
     simp only [alloc.sync.Arc.get_mut.source] at hgm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-    try simp only at h
     obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hspec := map_get_insert_if_absent _ _ _ Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
       Str.Insts.Leap_kernelStorageStableHash _ (core.clone.CloneArc Str) lawfulEq_arcStr
@@ -169,7 +171,7 @@ private theorem intern_name_in_fresh {ev ev' : env.Environment} {key : env.NameK
   obtain ⟨n0, hn0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   have hn0v : n0.val = arenaLen ev.names := by rw [try_from_u32_val hr hn0, hi']
   obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   split at h
   · rename_i found
     obtain ⟨rfl, -, -⟩ := (by simpa using (Result.ok_injective h).symm :
@@ -274,7 +276,7 @@ private theorem record_new_name_keep {ev ev' : env.Environment} {n n' : U32} {ke
   intro q m hq
   unfold env.Environment.record_new_name at h
   obtain ⟨a, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [↓reduceIte, bind_ok] at h
+  simp only [↓reduceIte, bind_ok] at h
   obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   simp only [lift, alloc.sync.Arc.clone] at ha1
   cases Result.ok_injective ha1
@@ -315,7 +317,6 @@ private theorem record_new_name_keep {ev ev' : env.Environment} {n n' : U32} {ke
     rw [alloc.sync.Arc.get_mut.eq_source] at hgm
     simp only [alloc.sync.Arc.get_mut.source] at hgm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-    try simp only at h
     obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hspec := map_get_insert_if_absent _ _ _ Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
       Str.Insts.Leap_kernelStorageStableHash _ (core.clone.CloneArc Str) lawfulEq_arcStr
@@ -365,7 +366,7 @@ private theorem intern_name_in_keep {ev ev' : env.Environment} {key : env.NameKe
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨nn, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   split at h
   · rename_i found
     obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
@@ -878,11 +879,9 @@ private theorem indexMap_insert_first {m m' : parse.IndexMap} (hid : m.identity 
     (h : parse.IndexMap.insert m (ingest.Index.Small 0#u64) 0#u32 = Result.ok m') :
     m'.identity.val = 1 ∧ m'.dense.val = [] ∧ m'.sparse.contents.entries = [] ∧ m'.undo = none := by
   have hlen : m.dense.len = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hd])
-  have hw : Usize.wrapping_add 0#usize 0#usize = 0#usize := by first | rfl | decide
-  have hc : UScalar.cast UScalarTy.Usize 0#u64 = 0#usize := by
-    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
-  have hc32 : UScalar.cast UScalarTy.Usize 0#u32 = 0#usize := by
-    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
+  have hw : Usize.wrapping_add 0#usize 0#usize = 0#usize := rfl
+  have hc : UScalar.cast UScalarTy.Usize 0#u64 = 0#usize := UScalar.eq_of_val_eq (by simp)
+  have hc32 : UScalar.cast UScalarTy.Usize 0#u32 = 0#usize := UScalar.eq_of_val_eq (by simp)
   have hle : ((0#u64 : U64) : Nat) ≤ UScalar.max UScalarTy.Usize := by simp
   unfold parse.IndexMap.insert at h
   simp only [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar,
@@ -1071,14 +1070,6 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
 
 /-! ### Helpers for the transaction steps -/
 
-private theorem map_begin_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
-    {m m' : storage.Map K V} (h : storage.Map.begin H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
-  unfold storage.Map.begin at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases Result.ok_injective h; rfl
-
 private theorem map_commit_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
     {m m' : storage.Map K V} (h : storage.Map.commit H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
   unfold storage.Map.commit at h
@@ -1201,32 +1192,31 @@ theorem env_rollback_backing {ev ev' : env.Environment} {n : Usize}
   unfold env.Environment.rollback_transaction at h
   iterate 2 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨i, i1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
   obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   iterate 2 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨i2, i3⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
   obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨b2, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨b3, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨b4, a2⟩, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨⟨b5, a3⟩, ha3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try dsimp only at h
   cases Result.ok_injective h
   obtain ⟨l1, f1⟩ := arena_freeze_backing ha
   obtain ⟨l2, f2⟩ := arena_freeze_backing ha1
@@ -1243,7 +1233,8 @@ theorem interner_default_leases {K V : Type} {I : verified_interner.Interner K V
     (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = Result.ok I) : I.leases = 0#usize := by
   unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
   unwind h
-  all_goals (cases Result.ok_injective h <;> rfl)
+  cases Result.ok_injective h
+  rfl
 
 theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
@@ -1252,7 +1243,7 @@ theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove at h
   unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
-  all_goals (cases Result.ok_injective h <;> simp_all)
+  all_goals (cases Result.ok_injective h ; simp_all)
 
 theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
     (h : scope_backend.TermHints.clear_all_if_above th n = Result.ok (b, th')) :
@@ -1265,8 +1256,7 @@ theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {
   all_goals
     cases Result.ok_injective h
     simp_all [HintBasesUnpacked]
-  all_goals
-    constructor <;> apply UScalar.eq_of_val_eq <;> change 0 = _ <;> symm <;> assumption
+  constructor <;> apply UScalar.eq_of_val_eq <;> change 0 = _ <;> symm <;> assumption
 
 theorem interner_clear_local_frame {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {I I' : verified_interner.Interner K V}
@@ -1274,20 +1264,45 @@ theorem interner_clear_local_frame {K V : Type} {hh : core.hash.Hash K} {he : co
     I'.leases = I.leases ∧ I'.base = I.base := by
   unfold verified_interner.Interner.clear_local at h
   unwind h
-  all_goals (cases Result.ok_injective h <;> exact ⟨rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h ; exact ⟨rfl, rfl⟩)
 
 theorem base_split_off_isNone {α : Type} {b b' : storage.Base α} {n : Usize} {v : alloc.vec.Vec α}
     (h : storage.Base.split_off b n = Result.ok (v, b')) : b'.flat.isNone = b.flat.isNone := by
   unfold storage.Base.split_off at h
   unwind h
-  all_goals (cases Result.ok_injective h <;> simp_all)
+  all_goals (cases Result.ok_injective h ; simp_all)
 
 theorem arena_drain_from_backing {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
     {o : Option (alloc.vec.Vec α)} (h : verified_arena.Arena.drain_from a n = Result.ok (o, a')) :
     a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
   unfold verified_arena.Arena.drain_from at h
-  unwind h using [arc_exclusive_mut_eq, base_split_off_isNone]
-  all_goals (cases Result.ok_injective h <;> simp_all)
+  simp only [lift, alloc.sync.Arc.deref, storage.Base.impl.len, bind_ok] at h
+  split at h
+  · peel h as ⟨parts, _ignored⟩
+    obtain ⟨_, _⟩ := parts
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · split at h
+    · cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+    · peel h as ⟨empty, _ignored⟩
+      split at h
+      · split at h
+        · cases Result.ok_injective h
+          exact ⟨rfl, rfl⟩
+        · peel h as ⟨opened, hex⟩
+          obtain ⟨base, back⟩ := opened
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_eq hex
+          peel h as ⟨canRewind, _ignored⟩
+          split at h
+          · peel h as ⟨parts, hsplit⟩
+            obtain ⟨discarded, next⟩ := parts
+            cases Result.ok_injective h
+            exact ⟨rfl, by rw [hback]; exact base_split_off_isNone hsplit⟩
+          · cases Result.ok_injective h
+            exact ⟨rfl, by rw [hback]⟩
+      · cases Result.ok_injective h
+        exact ⟨rfl, rfl⟩
 
 theorem level_rewind_loop_backing :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
@@ -1296,10 +1311,18 @@ theorem level_rewind_loop_backing :
         out.leases = hints.leases ∧ out.base.flat.isNone = hints.base.flat.isNone := by
   partial_induct verified_level_store.rewind_loop
   intro rec ih hints removed out h
-  unwind h using [interner_remove_backing]
-  all_goals first
-    | (cases Result.ok_injective h <;> simp_all)
-    | (obtain ⟨h1, h2⟩ := ih _ _ _ h; simp_all)
+  peel h as ⟨empty, _ignored⟩
+  split at h
+  · cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · peel h as ⟨popped, _ignored⟩
+    obtain ⟨o, remaining⟩ := popped
+    peel h as ⟨node, _ignored⟩
+    peel h as ⟨removed, remove⟩
+    obtain ⟨old, next⟩ := removed
+    obtain ⟨leases, flat⟩ := interner_remove_backing remove
+    obtain ⟨leases', flat'⟩ := ih next remaining out h
+    exact ⟨leases'.trans leases, flat'.trans flat⟩
 
 theorem level_rewind_loop_backing' {hints out : verified_interner.Interner level_ast.Univ U32}
     {removed : alloc.vec.Vec level_ast.Univ} (h : verified_level_store.rewind_loop hints removed = Result.ok out) :
@@ -1312,8 +1335,19 @@ theorem level_store_rewind_backing {src src' : verified_arena.Arena level_ast.Un
     src'.leases = src.leases ∧ src'.base.flat.isNone = src.base.flat.isNone ∧
       hints'.leases = hints.leases ∧ hints'.base.flat.isNone = hints.base.flat.isNone := by
   unfold verified_level_store.rewind at h
-  unwind h using [arena_drain_from_backing, level_rewind_loop_backing']
-  all_goals (cases Result.ok_injective h <;> simp_all)
+  peel h as ⟨drained, drain⟩
+  obtain ⟨removed, next⟩ := drained
+  obtain ⟨leases, flat⟩ := arena_drain_from_backing drain
+  cases removed with
+  | none =>
+    change Result.ok (false, next, hints) = _ at h
+    cases Result.ok_injective h
+    exact ⟨leases, flat, rfl, rfl⟩
+  | some remaining =>
+    peel h as ⟨nextHints, rewind⟩
+    obtain ⟨hintLeases, hintFlat⟩ := level_rewind_loop_backing' rewind
+    cases Result.ok_injective h
+    exact ⟨leases, flat, hintLeases, hintFlat⟩
 
 theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : Usize) :
     ∀ (s : scope_backend.Storage) (id : Usize) (r : _root_.Sum scope_backend.Storage scope_backend.Storage),
@@ -1324,15 +1358,21 @@ theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : 
   partial_induct scope_backend.Storage.rewind_loop
   intro rec ih s id r h s' hr
   subst hr
-  unwind h using [termHints_pop_backing]
-  all_goals first
-    | (cases Result.ok_injective h <;> simp_all)
-    | (obtain ⟨h1, h2, h3, h4⟩ := ih _ _ _ h s' rfl
-       refine ⟨by simp_all, by simp_all, by simp_all, ?_⟩
-       intro before
-       exact h4 (termHints_pop_unpacked (by assumption) before))
+  dsimp only at h
+  split at h
+  · peel h as ⟨hash, _ignored⟩
+    peel h as ⟨popped, hpop⟩
+    obtain ⟨found, hints⟩ := popped
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · obtain ⟨packed, heads, prev, keep⟩ := termHints_pop_backing hpop
+      obtain ⟨packed', heads', prev', keep'⟩ := ih _ _ _ h s' rfl
+      exact ⟨packed'.trans packed, heads'.trans heads, prev'.trans prev, keep' ∘ keep⟩
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+    exact ⟨rfl, rfl, rfl, fun kept => kept⟩
 
-theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
+start_proof storage_rewind_backing_proof {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
     (h : scope_backend.Storage.rewind s cp = Result.ok (true, s')) :
     s'.base_len = s.base_len ∧ s'.hints.packed = s.hints.packed ∧
       s'.hints.heads.leases = s.hints.heads.leases ∧
@@ -1347,11 +1387,11 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
         s'.free_bounds.base.flat.isNone = s.free_bounds.base.flat.isNone ∧
       (HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints) := by
   unfold scope_backend.Storage.rewind at h
-  obtain ⟨c, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨c1, hc1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨c2, hc2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨keep, hkeep, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨c, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨c1, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨c2, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨v, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨keep, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨ct0, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases ct0
   case false =>
@@ -1395,12 +1435,15 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
     cases (Prod.mk.inj (Result.ok_injective h)).1
   simp only [↓reduceIte] at h
   obtain ⟨sres, hsres, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  clear * - h hsres sres
+
+resume_proof storage_rewind_backing_proof := by
   rcases sres with _ | p
-  · try dsimp only at h
+  · dsimp only at h
     obtain ⟨⟨b7, th⟩, hclr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨s1r, hs1r, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     rcases s1r with th1 | p
-    · try dsimp only at h
+    · dsimp only at h
       have hth1 : th1.packed = s.hints.packed ∧ th1.heads.leases = s.hints.heads.leases ∧
           th1.previous.leases = s.hints.previous.leases ∧
           (HintBasesUnpacked s.hints → HintBasesUnpacked th1) := by
@@ -1414,36 +1457,36 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
           · cases Result.ok_injective hs1r
             obtain ⟨d1, d2, d3, d4⟩ := storage_rewind_loop_backing _ _ _ _ _ hs2 s3 rfl
             exact ⟨d1.trans c1', d2.trans c2', d3.trans c3', fun keep => d4 (c4' keep)⟩
-      obtain ⟨⟨v1, ib⟩, htl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨v1, ib⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨b8, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨c3, hc3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨c3, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       cases b8
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
       obtain ⟨⟨bi0, y0⟩, hy0, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+      simp only [Aeneas.Std.uncurry_apply_pair] at hif
       cases bi0
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
       obtain ⟨⟨bi1, y1⟩, hy1, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+      simp only [Aeneas.Std.uncurry_apply_pair] at hif
       cases bi1
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
       obtain ⟨⟨bi2, y2⟩, hy2, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+      simp only [Aeneas.Std.uncurry_apply_pair] at hif
       cases bi2
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
       obtain ⟨⟨bi3, y3⟩, hy3, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+      simp only [Aeneas.Std.uncurry_apply_pair] at hif
       cases bi3
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
       obtain ⟨⟨bi4, y4⟩, hy4, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hif
+      simp only [Aeneas.Std.uncurry_apply_pair] at hif
       cases bi4
       case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
       simp only [↓reduceIte] at hif
@@ -1474,79 +1517,111 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
           subst e
           cases (Prod.mk.inj (Result.ok_injective h)).1
         · cases Result.ok_injective hs1r
-  · have hp := Result.ok_injective h
-    subst hp
-    split at hsres
-    · obtain ⟨s1x, hs1x, hsres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsres
-      rcases s1x with _ | q
-      · cases Result.ok_injective hsres
-      · have hq := Result.ok_injective hsres
-        injection hq with hq
-        subst hq
-        split at hs1x
-        · rename_i hcpeq
-          obtain ⟨ib, _, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-          split at hs1x
-          · obtain ⟨v1, hv1, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            obtain ⟨⟨b7, a⟩, ha, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            obtain ⟨i1, hi1, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            obtain ⟨i2, hi2, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            obtain ⟨c3, hc3, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
-            have hfin := Result.ok_injective hs1x
-            injection hfin with hfin
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj hfin
-            cases b7
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi0, y0⟩, hy0, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi0
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi1, y1⟩, hy1, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi1
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi2, y2⟩, hy2, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi2
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi3, y3⟩, hy3, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi3
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨bi4, y4⟩, hy4, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            try simp only [Aeneas.Std.uncurry_apply_pair] at hif
-            cases bi4
-            case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
-            simp only [↓reduceIte] at hif
-            obtain ⟨⟨okb, y5⟩, hy5, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
-            obtain ⟨e1, hq⟩ := Prod.mk.inj (Result.ok_injective hif)
-            obtain ⟨e2, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e3, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e4, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e5, hq⟩ := Prod.mk.inj hq
-            obtain ⟨e6, e7⟩ := Prod.mk.inj hq
-            subst e1 e2 e3 e4 e5 e6 e7
-            obtain ⟨p1, p2⟩ := arena_truncate_backing ha
-            obtain ⟨q1, q2⟩ := arena_truncate_backing hy0
-            obtain ⟨r1, r2⟩ := arena_truncate_backing hy1
-            obtain ⟨u1, u2⟩ := arena_truncate_backing hy2
-            obtain ⟨w1, w2⟩ := arena_truncate_backing hy3
-            obtain ⟨x1, x2⟩ := arena_truncate_backing hy4
-            obtain ⟨z1, z2⟩ := arena_truncate_backing hy5
-            obtain ⟨headLeases, headBase⟩ := interner_clear_local_frame hi1
-            obtain ⟨previousLeases, previousBase⟩ := interner_clear_local_frame hi2
-            exact ⟨rfl, rfl, headLeases, previousLeases,
-              p1, p2, q1, q2, r1, r2, u1, u2, w1, w2, x1, x2, z1, z2,
-              HintBasesUnpacked.of_isNone (by rw [headBase]) (by rw [previousBase])⟩
-          · cases Result.ok_injective hs1x
-        · cases Result.ok_injective hs1x
-    · cases Result.ok_injective hsres
+
+resume_proof storage_rewind_backing_proof := by
+  have hp := Result.ok_injective h
+  subst hp
+  by_cases basePresent : s.base_len > 0#usize
+  case neg =>
+    rw [ite_eq_right basePresent] at hsres
+    cases Result.ok_injective hsres
+  case' pos =>
+    rw [ite_eq_left basePresent] at hsres
+    obtain ⟨s1x, hs1x, hsres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsres
+    cases s1x
+    case inl => cases Result.ok_injective hsres
+    case' inr q =>
+      have hq := Result.ok_injective hsres
+      injection hq with hq
+      subst hq
+      by_cases checkpointAtBase : cp.packed = s.base_len
+      case neg =>
+        rw [ite_eq_right checkpointAtBase] at hs1x
+        cases Result.ok_injective hs1x
+      case' pos =>
+        rw [ite_eq_left checkpointAtBase] at hs1x
+        obtain ⟨base, _, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+        by_cases packedAtBase : base = s.base_len
+        case neg =>
+          rw [ite_eq_right packedAtBase] at hs1x
+          cases Result.ok_injective hs1x
+        case' pos =>
+          rw [ite_eq_left packedAtBase] at hs1x
+          obtain ⟨v1, _, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          obtain ⟨⟨b7, a⟩, ha, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          obtain ⟨i1, hi1, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          obtain ⟨i2, hi2, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          obtain ⟨c3, _, hs1x⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1x
+          have hfin := Sum.inr.inj (Result.ok_injective hs1x)
+          clear * - ha hif hi1 hi2 hfin
+
+finish_proof storage_rewind_backing_proof := by
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hfin
+  cases b7
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨bi0, y0⟩, hy0, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  cases bi0
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨bi1, y1⟩, hy1, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  cases bi1
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨bi2, y2⟩, hy2, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  cases bi2
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨bi3, y3⟩, hy3, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  cases bi3
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨bi4, y4⟩, hy4, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  simp only [Aeneas.Std.uncurry_apply_pair] at hif
+  cases bi4
+  case false => simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, and_false] at hif
+  simp only [↓reduceIte] at hif
+  obtain ⟨⟨okb, y5⟩, hy5, hif⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hif
+  obtain ⟨e1, hq⟩ := Prod.mk.inj (Result.ok_injective hif)
+  obtain ⟨e2, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e3, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e4, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e5, hq⟩ := Prod.mk.inj hq
+  obtain ⟨e6, e7⟩ := Prod.mk.inj hq
+  subst e1 e2 e3 e4 e5 e6 e7
+  obtain ⟨p1, p2⟩ := arena_truncate_backing ha
+  obtain ⟨q1, q2⟩ := arena_truncate_backing hy0
+  obtain ⟨r1, r2⟩ := arena_truncate_backing hy1
+  obtain ⟨u1, u2⟩ := arena_truncate_backing hy2
+  obtain ⟨w1, w2⟩ := arena_truncate_backing hy3
+  obtain ⟨x1, x2⟩ := arena_truncate_backing hy4
+  obtain ⟨z1, z2⟩ := arena_truncate_backing hy5
+  obtain ⟨headLeases, headBase⟩ := interner_clear_local_frame hi1
+  obtain ⟨previousLeases, previousBase⟩ := interner_clear_local_frame hi2
+  exact ⟨rfl, rfl, headLeases, previousLeases,
+    p1, p2, q1, q2, r1, r2, u1, u2, w1, w2, x1, x2, z1, z2,
+    HintBasesUnpacked.of_isNone (by rw [headBase]) (by rw [previousBase])⟩
+
+theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
+    (h : scope_backend.Storage.rewind s cp = Result.ok (true, s')) :
+    s'.base_len = s.base_len ∧ s'.hints.packed = s.hints.packed ∧
+      s'.hints.heads.leases = s.hints.heads.leases ∧
+      s'.hints.previous.leases = s.hints.previous.leases ∧
+      s'.packed.leases = s.packed.leases ∧ s'.packed.base.flat.isNone = s.packed.base.flat.isNone ∧
+      s'.extra.leases = s.extra.leases ∧ s'.extra.base.flat.isNone = s.extra.base.flat.isNone ∧
+      s'.level_args.leases = s.level_args.leases ∧ s'.level_args.base.flat.isNone = s.level_args.base.flat.isNone ∧
+      s'.wide_masks.leases = s.wide_masks.leases ∧ s'.wide_masks.base.flat.isNone = s.wide_masks.base.flat.isNone ∧
+      s'.nats.leases = s.nats.leases ∧ s'.nats.base.flat.isNone = s.nats.base.flat.isNone ∧
+      s'.strs.leases = s.strs.leases ∧ s'.strs.base.flat.isNone = s.strs.base.flat.isNone ∧
+      s'.free_bounds.leases = s.free_bounds.leases ∧
+        s'.free_bounds.base.flat.isNone = s.free_bounds.base.flat.isNone ∧
+      (HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints) :=
+  storage_rewind_backing_proof h
 
 /-- `Terms::rewind` keeps the term store's backing: every arena's leases and flat part, the packed hints and
 the base length and the hint-interner leases. -/
@@ -1575,15 +1650,15 @@ theorem terms_rewind_backing {t t' : term.Terms} {cp : term.TermsCheckpoint}
   unfold term.Terms.rewind_nodes at h1
   iterate 3 obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
   obtain ⟨⟨b, s⟩, hs, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   obtain ⟨_, hb, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
   have hbt : b = true := massert_ok hb
   subst hbt
-  try (obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1)
+  obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
   cases Result.ok_injective h1
   unfold term.Universes.rewind at hu
   obtain ⟨⟨b2, a, i⟩, hl, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hu
+  simp only [Aeneas.Std.uncurry_apply_pair] at hu
   obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
   cases Result.ok_injective hu
   obtain ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, keep⟩ := storage_rewind_backing hs
@@ -1683,13 +1758,12 @@ theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
       cases owner with
       | none => simp [core.option.Option.ok_or] at hr
       | some o' => simp [core.option.Option.ok_or] at hr; rw [hr]
-    try simp only at h
+    simp only at h
     obtain ⟨t, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨⟨r1, e⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases r1 with
     | Err e1 => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok n =>
-      try simp only at h
       obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨im2, him2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -1734,7 +1808,7 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
   cases r with
   | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok u =>
-    try simp only at h
+    simp only at h
     have hcm : ∀ b : Bool, (if b = true then parse.views.Input.in_module s else Result.ok false) =
         Result.ok false := by
       intro b
@@ -1749,7 +1823,6 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
     cases r1 with
     | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok u1 =>
-      try simp only [bind_ok] at h
       obtain ⟨e, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -1788,7 +1861,7 @@ private theorem save_block_key {s s' : scope_backend.Storage} {e d r : U32}
     scopeKey s' = scopeKey s := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at run
   wind_using run []
-  all_goals scope_key_return run
+  scope_key_return run
 
 private theorem save_subst_key {s s' : scope_backend.Storage} {e v d r : U32}
     (run : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = .ok s') :
@@ -1798,43 +1871,287 @@ private theorem save_subst_key {s s' : scope_backend.Storage} {e v d r : U32}
   all_goals scope_key_return run
 
 -- The scope traversal unfolds every node shape and its recursive returns.
-private theorem scope_shift_key (amount : U32) :
+private theorem scope_shift_preserves {α : Type} (read : scope_backend.Storage → α)
+    (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
+      read r.2 = read s) (amount : U32) :
     ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
-        scopeKey out.2 = scopeKey s := by
+        read out.2 = read s := by
   partial_induct verified_scope_engine.shift
   intro go ih s e cutoff out h
-  wind_using h [store_intern_key]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals scope_key_return h
-
-private theorem scope_shift_key' {s : scope_backend.Storage} {e cutoff amount : U32}
-    {out : Option U32 × scope_backend.Storage}
-    (h : verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out) :
-    scopeKey out.2 = scopeKey s :=
-  scope_shift_key amount s e cutoff out h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨i1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · cases Result.ok_injective h; rfl
+    · obtain ⟨node, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨st, hst, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hread : match st with | .inl p => read p.1 = read s | .inr p => read p.2 = read s := by
+        cases node with
+        | Bound i2 =>
+          obtain ⟨shifted, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases shifted <;> (cases Result.ok_injective hst; rfl)
+        | Rigid _ =>
+          cases Result.ok_injective hst; rfl
+        | App a b =>
+          obtain ⟨⟨o, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a cutoff (o, s1) h1
+          cases o with
+          | none => cases Result.ok_injective hst; exact hs1
+          | some _ =>
+            obtain ⟨⟨o1, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs2 := (ih s1 b cutoff (o1, s2) h2).trans hs1
+            cases o1 <;> (cases Result.ok_injective hst; exact hs2)
+        | Bind k a b =>
+          obtain ⟨o, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a cutoff (o1, s1) h1
+            cases o1 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o2, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 b val (o2, s2) h2).trans hs1
+              cases o2 <;> (cases Result.ok_injective hst; exact hs2)
+        | Let a v b =>
+          obtain ⟨o, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a cutoff (o1, s1) h1
+            cases o1 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o2, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 v cutoff (o2, s2) h2).trans hs1
+              cases o2 with
+              | none => cases Result.ok_injective hst; exact hs2
+              | some _ =>
+                obtain ⟨⟨o3, s3⟩, h3, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+                have hs3 := (ih s2 b val (o3, s3) h3).trans hs2
+                cases o3 <;> (cases Result.ok_injective hst; exact hs3)
+        | Proj n i2 a =>
+          obtain ⟨⟨o, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a cutoff (o, s1) h1
+          cases o <;> (cases Result.ok_injective hst; exact hs1)
+      cases st with
+      | inl p =>
+        obtain ⟨⟨o, s2⟩, hint, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hs2 := (intern hint).trans hread
+        cases o <;> (cases Result.ok_injective h; exact hs2)
+      | inr p =>
+        cases Result.ok_injective h
+        exact hread
 
 -- Block substitution unfolds each node shape and its memo updates.
+theorem scope_block_preserves {α : Type} (read : scope_backend.Storage → α)
+    (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
+      read r.2 = read s)
+    (save : ∀ {s s' e d r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block
+      s e d r = .ok s' → read s' = read s) :
+    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
+        read out.2 = read s := by
+  partial_induct verified_scope_engine.block
+  intro go ih s e d out h
+  obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | some _ => cases Result.ok_injective h; rfl
+    | none =>
+      obtain ⟨node, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨st, hst, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hread : match st with | .inl p => read p.1 = read s | .inr p => read p.2 = read s := by
+        cases node with
+        | Bound i2 =>
+          obtain ⟨count, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          obtain ⟨i3, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          split at hst
+          · cases Result.ok_injective hst; rfl
+          · obtain ⟨i4, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            obtain ⟨⟨replace, index⟩, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            cases replace with
+            | true =>
+              obtain ⟨i5, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              obtain ⟨value, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              obtain ⟨⟨res, s1⟩, hsh, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              cases Result.ok_injective hst
+              exact scope_shift_preserves read intern _ _ _ _ _ hsh
+            | false =>
+              cases Result.ok_injective hst; rfl
+        | Rigid _ =>
+          cases Result.ok_injective hst; rfl
+        | App a b =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a d (o1, s1) h1
+          cases o1 with
+          | none => cases Result.ok_injective hst; exact hs1
+          | some _ =>
+            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs2 := (ih s1 b d (o2, s2) h2).trans hs1
+            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
+        | Bind k a b =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a d (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 b val (o3, s2) h2).trans hs1
+              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
+        | Let a v b =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a d (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 v d (o3, s2) h2).trans hs1
+              cases o3 with
+              | none => cases Result.ok_injective hst; exact hs2
+              | some _ =>
+                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+                have hs3 := (ih s2 b val (o4, s3) h3).trans hs2
+                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
+        | Proj n i2 a =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a d (o1, s1) h1
+          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
+      cases st with
+      | inl p =>
+        obtain ⟨⟨o1, s2⟩, hint, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hs2 := (intern hint).trans hread
+        cases o1 with
+        | none => cases Result.ok_injective h; exact hs2
+        | some val =>
+          obtain ⟨s3, hsave, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          exact (save hsave).trans hs2
+      | inr p =>
+        cases Result.ok_injective h
+        exact hread
+
 private theorem scope_block_key :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
-        scopeKey out.2 = scopeKey s := by
-  partial_induct verified_scope_engine.block
-  intro go ih s e d out h
-  wind_using h [scope_shift_key', store_intern_key, save_block_key]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals scope_key_return h
+        scopeKey out.2 = scopeKey s :=
+  scope_block_preserves scopeKey store_intern_key save_block_key
+
 
 -- Single substitution unfolds each node shape and its memo updates.
+theorem scope_subst_preserves {α : Type} (read : scope_backend.Storage → α)
+    (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
+      read r.2 = read s)
+    (save : ∀ {s s' e v d r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst
+      s e v d r = .ok s' → read s' = read s)
+    (v : U32) :
+    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
+        read out.2 = read s := by
+  partial_induct verified_scope_engine.subst
+  intro go ih s e d out h
+  obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | some _ => cases Result.ok_injective h; rfl
+    | none =>
+      obtain ⟨node, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨st, hst, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hread : match st with | .inl p => read p.1 = read s | .inr p => read p.2 = read s := by
+        cases node with
+        | Bound i2 =>
+          obtain ⟨⟨replace, index⟩, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases replace with
+          | true =>
+            obtain ⟨⟨res, s1⟩, hsh, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            cases Result.ok_injective hst
+            exact scope_shift_preserves read intern _ _ _ _ _ hsh
+          | false =>
+            cases Result.ok_injective hst; rfl
+        | Rigid _ =>
+          cases Result.ok_injective hst; rfl
+        | App a b =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a d (o1, s1) h1
+          cases o1 with
+          | none => cases Result.ok_injective hst; exact hs1
+          | some _ =>
+            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs2 := (ih s1 b d (o2, s2) h2).trans hs1
+            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
+        | Bind k a b =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a d (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 b val (o3, s2) h2).trans hs1
+              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
+        | Let a v0 b =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a d (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 v0 d (o3, s2) h2).trans hs1
+              cases o3 with
+              | none => cases Result.ok_injective hst; exact hs2
+              | some _ =>
+                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+                have hs3 := (ih s2 b val (o4, s3) h3).trans hs2
+                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
+        | Proj n i2 a =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a d (o1, s1) h1
+          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
+      cases st with
+      | inl p =>
+        obtain ⟨⟨o1, s2⟩, hint, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hs2 := (intern hint).trans hread
+        cases o1 with
+        | none => cases Result.ok_injective h; exact hs2
+        | some val =>
+          obtain ⟨s3, hsave, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          exact (save hsave).trans hs2
+      | inr p =>
+        cases Result.ok_injective h
+        exact hread
+
 private theorem scope_subst_key (v : U32) :
     ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
-        scopeKey out.2 = scopeKey s := by
-  partial_induct verified_scope_engine.subst
-  intro go ih s e d out h
-  wind_using h [scope_shift_key', store_intern_key, save_subst_key]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals scope_key_return h
+        scopeKey out.2 = scopeKey s :=
+  scope_subst_preserves scopeKey store_intern_key save_subst_key v
+
 
 private theorem scope_single_key {s s' : scope_backend.Storage} {e v d : U32}
     {o : Option U32} (run : scope_backend.Storage.single s e v d = .ok (o, s')) :
@@ -1912,18 +2229,100 @@ private theorem save_abstract_key {s s' : scope_backend.Storage} {e target depth
     scopeKey s' = scopeKey s := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   wind_using h []
-  all_goals scope_key_return h
+  scope_key_return h
 
 -- Abstraction unfolds each node shape and its memo updates.
+theorem scope_close_preserves {α : Type} (read : scope_backend.Storage → α)
+    (intern : ∀ {s sh r}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = .ok r →
+      read r.2 = read s)
+    (save : ∀ {s s' e target depth v}, scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract
+      s e target depth v = .ok s' → read s' = read s) (target : U32) :
+    ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out →
+        read out.2 = read s := by
+  partial_induct verified_scope_engine.close_atom
+  intro go ih s e depth out h
+  obtain ⟨b, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | some _ => cases Result.ok_injective h; rfl
+    | none =>
+      obtain ⟨node, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨st, hst, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hread : match st with | .inl p => read p.1 = read s | .inr p => read p.2 = read s := by
+        cases node with
+        | Bound _ => cases Result.ok_injective hst; rfl
+        | Rigid token =>
+          dsimp only at hst
+          by_cases htok : (token != target) = true
+          · rw [ite_eq_left_of_eq_true _ _ (eq_true htok)] at hst; cases Result.ok_injective hst; rfl
+          · rw [ite_eq_right_of_eq_false _ _ (eq_false htok)] at hst; cases Result.ok_injective hst; rfl
+        | App a b1 =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a depth (o1, s1) h1
+          cases o1 with
+          | none => cases Result.ok_injective hst; exact hs1
+          | some _ =>
+            obtain ⟨⟨o2, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs2 := (ih s1 b1 depth (o2, s2) h2).trans hs1
+            cases o2 <;> (cases Result.ok_injective hst; exact hs2)
+        | Bind k a b1 =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a depth (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 b1 val (o3, s2) h2).trans hs1
+              cases o3 <;> (cases Result.ok_injective hst; exact hs2)
+        | Let a v b1 =>
+          obtain ⟨o1, -, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          cases o1 with
+          | none => cases Result.ok_injective hst; rfl
+          | some val =>
+            obtain ⟨⟨o2, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+            have hs1 := ih s a depth (o2, s1) h1
+            cases o2 with
+            | none => cases Result.ok_injective hst; exact hs1
+            | some _ =>
+              obtain ⟨⟨o3, s2⟩, h2, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+              have hs2 := (ih s1 v depth (o3, s2) h2).trans hs1
+              cases o3 with
+              | none => cases Result.ok_injective hst; exact hs2
+              | some _ =>
+                obtain ⟨⟨o4, s3⟩, h3, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+                have hs3 := (ih s2 b1 val (o4, s3) h3).trans hs2
+                cases o4 <;> (cases Result.ok_injective hst; exact hs3)
+        | Proj n i a =>
+          obtain ⟨⟨o1, s1⟩, h1, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
+          have hs1 := ih s a depth (o1, s1) h1
+          cases o1 <;> (cases Result.ok_injective hst; exact hs1)
+      cases st with
+      | inl p =>
+        obtain ⟨⟨o1, s2⟩, hint, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hs2 := (intern hint).trans hread
+        cases o1 with
+        | none => cases Result.ok_injective h; exact hs2
+        | some val =>
+          obtain ⟨s3, hsave, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          exact (save hsave).trans hs2
+      | inr p =>
+        cases Result.ok_injective h
+        exact hread
+  · cases Result.ok_injective h; rfl
+
 private theorem scope_close_key (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out →
-        scopeKey out.2 = scopeKey s := by
-  partial_induct verified_scope_engine.close_atom
-  intro go ih s e depth out h
-  wind_using h [store_intern_key, save_abstract_key]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals scope_key_return h
+        scopeKey out.2 = scopeKey s :=
+  scope_close_preserves scopeKey store_intern_key save_abstract_key target
+
 
 /-- Every return from the closing loop keeps the scope bases it can read. -/
 theorem scope_close_page_bases {s : scope_backend.Storage} {e target depth : U32}
@@ -1990,13 +2389,72 @@ theorem terms_apps_loop_page_bases {iter : core.slice.iter.Iter U32} {t : term.T
 -- Range abstraction unfolds each node shape and its recursive returns.
 private theorem abstract_range_scope_key (bounds : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
-      term.Terms.abstract_range.go t e bounds depth cache = .ok out →
-        scopeKey out.2.1.scope = scopeKey t.scope := by
+      term.Terms.abstract_range.go t e bounds depth cache = .ok out → scopeKey out.2.1.scope = scopeKey t.scope := by
+  rcases bounds with ⟨lo, hi⟩
   partial_induct term.Terms.abstract_range.go
   intro go ih t e depth cache out h
-  wind_using h [terms_node_scope_key]
-  all_goals steps_with (ih _ _ _ _ _)
-  all_goals scope_key_return h
+  obtain ⟨s, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | some _ => cases Result.ok_injective h; rfl
+    | none =>
+      obtain ⟨s1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨nv, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases nv with
+      | Free i1 =>
+        by_cases hle : i1 ≤ hi
+        · simp only [hle, ↓reduceIte] at h
+          iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨⟨r, t1⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨⟨_, cache1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          exact terms_node_scope_key hnd
+        · simp only [hle, ↓reduceIte] at h
+          cases Result.ok_injective h; rfl
+      | App a b =>
+        obtain ⟨⟨i1, t1, cache1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨i2, t2, cache2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨_, cache3⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_scope_key hnd).trans ((ih t1 b depth cache1 _ h2).trans (ih t a depth cache _ h1))
+      | Lam a b =>
+        obtain ⟨⟨i1, t1, cache1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨i3, t2, cache2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨_, cache3⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_scope_key hnd).trans ((ih t1 b _ cache1 _ h2).trans (ih t a depth cache _ h1))
+      | Pi a b =>
+        obtain ⟨⟨i1, t1, cache1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨i3, t2, cache2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨_, cache3⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_scope_key hnd).trans ((ih t1 b _ cache1 _ h2).trans (ih t a depth cache _ h1))
+      | Let a v b =>
+        obtain ⟨⟨i1, t1, cache1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨i2, t2, cache2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨i4, t3, cache3⟩, h3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨r, t4⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨_, cache4⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_scope_key hnd).trans
+          ((ih t2 b _ cache2 _ h3).trans ((ih t1 v depth cache1 _ h2).trans (ih t a depth cache _ h1)))
+      | Proj n i1 a =>
+        obtain ⟨⟨i2, t1, cache1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨r, t2⟩, hnd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨_, cache2⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact (terms_node_scope_key hnd).trans (ih t a depth cache _ h1)
+      | _ =>
+        cases Result.ok_injective h; rfl
 
 theorem terms_abstract_range_backing {t t' : term.Terms} {e lo hi r : U32}
     (run : term.Terms.abstract_range t e lo hi = .ok (r, t')) :

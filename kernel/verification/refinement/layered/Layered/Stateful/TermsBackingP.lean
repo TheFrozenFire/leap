@@ -24,7 +24,6 @@ open Layered.Check Layered.Stateful Layered.Session
 open Lean Elab Tactic Meta Command
 open Layered.Stateful.KeyDispatch
 
-set_option maxRecDepth 20000
 set_option autoImplicit false
 
 noncomputable section

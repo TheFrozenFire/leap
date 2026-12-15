@@ -1603,15 +1603,15 @@ theorem Kernel.nbe.diagnostic.Engine.source_binder.phys_kept :
     exact ⟨trivial, het, hst, hloc, hp, hx, fun f hf' => by simp at hf'⟩
   · rw [hfo] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases f with
     | Error a =>
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
         simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
     | Diagnostic d =>
-      try dsimp only at h
+      dsimp only at h
       split at h
       · simp only [lift, bind_ok] at h
         obtain ⟨⟨⟨ds, v, o⟩, back⟩, indexed, h⟩ := bind_eq_ok h
@@ -1669,20 +1669,20 @@ theorem Kernel.nbe.diagnostic.Engine.replace_invalid_proj.phys_kept :
   rcases hfo : self.failure with _ | f
   · rw [hfo] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
     exact ⟨het, hst, hloc, hp, hx, fun f hf' => by simp at hf'⟩
   · rw [hfo] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases f with
     | Error a =>
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
         simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
     | Diagnostic d =>
-      try dsimp only at h
+      dsimp only at h
       split at h
       · rename_i x e1 heqk
         obtain ⟨v, cleared, h⟩ := bind_eq_ok h
@@ -1757,7 +1757,7 @@ theorem Kernel.nbe.Engine.whnf_walk_loop1.phys_kept : Kernel.nbe.Engine.whnf_wal
   intro_fixed_phys Kernel.nbe.Engine.whnf_walk_loop1
   partial_induct Kernel.nbe.Engine.whnf_walk_loop1
   intro loop ih iter e out h ht he
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none => cases Result.ok_injective h; exact ⟨he, trivial⟩
@@ -1775,7 +1775,7 @@ theorem Kernel.nbe.Engine.finish_increment_pending_loop.phys_kept :
   intro t
   partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
   intro loop ih pending e number out h ht he
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none => cases Result.ok_injective h; exact ⟨trivial, he, trivial⟩
@@ -1802,7 +1802,7 @@ theorem Kernel.nbe.reduction.ReductionCheckpoint.new.phys_kept :
   have hvv := slots_clone_val hv
   have hvals : VecTermsIn v t.scope := fun i s hs => by rw [hvv] at hs; exact hen.2.1.1 i s hs
   unwind h
-  all_goals (cases Result.ok_injective h; exact hvals)
+  cases Result.ok_injective h; exact hvals
 
 helper_phys_type Kernel.nbe.reduction.ReductionCheckpoint.restore
 theorem Kernel.nbe.reduction.ReductionCheckpoint.restore.phys_kept :

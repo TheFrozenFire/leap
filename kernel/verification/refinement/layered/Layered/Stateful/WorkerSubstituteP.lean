@@ -322,7 +322,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
             have source := term.Terms.node_src wf.1 wf.2.2.1 wf.2.1
               (allReplies_suffix (pre ▸ legal)) made
             rw [source, bind_ok]
-            try simp only [Aeneas.Std.uncurry_apply_pair]
+            simp only [Aeneas.Std.uncurry_apply_pair]
             have result := (MBody.evalWith_lift_ok run).1
             refine ⟨result, ?_⟩
             obtain ⟨_, _, result⟩ := bind_eq_ok result

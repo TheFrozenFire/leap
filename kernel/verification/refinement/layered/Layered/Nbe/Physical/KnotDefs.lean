@@ -1427,7 +1427,7 @@ theorem post_of.Engine_local {W : World} {F : In Engine.local.index → Core pur
   obtain ⟨hx, hw⟩ := point_ok hp
   subst hx; subst hw
   apply hS <;> (try exact atCursor_of hF)
-  all_goals assumption
+  assumption
 
 theorem of_post.Engine_local {W : World} {F : In Engine.local.index → Core pureSignature (Out Engine.local.index)}
     {q : Cursor pureSignature}
@@ -1439,7 +1439,7 @@ theorem of_post.Engine_local {W : World} {F : In Engine.local.index → Core pur
   have hP : Post.Engine_local W _ _ := h _ _ _ hF
   unfold Post.Engine_local LocalSpec at hP
   apply hP <;> (try exact point_self _ _)
-  all_goals assumption
+  assumption
 
 theorem post_of.Engine_make_local {W : World} {F : In Engine.make_local.index → Core pureSignature (Out Engine.make_local.index)}
     {q mid : Cursor pureSignature} {x : In Engine.make_local.index} {w : Out Engine.make_local.index}
@@ -1450,7 +1450,7 @@ theorem post_of.Engine_make_local {W : World} {F : In Engine.make_local.index �
   obtain ⟨hx, hw⟩ := point_ok hp
   subst hx; subst hw
   apply hS <;> (try exact atCursor_of hF)
-  all_goals assumption
+  assumption
 
 theorem of_post.Engine_make_local {W : World} {F : In Engine.make_local.index → Core pureSignature (Out Engine.make_local.index)}
     {q : Cursor pureSignature}
@@ -1462,7 +1462,7 @@ theorem of_post.Engine_make_local {W : World} {F : In Engine.make_local.index �
   have hP : Post.Engine_make_local W _ _ := h _ _ _ hF
   unfold Post.Engine_make_local LocalSpec at hP
   apply hP <;> (try exact point_self _ _)
-  all_goals assumption
+  assumption
 
 theorem post_of.Engine_lam_domain {W : World} {F : In Engine.lam_domain.index → Core pureSignature (Out Engine.lam_domain.index)}
     {q mid : Cursor pureSignature} {x : In Engine.lam_domain.index} {w : Out Engine.lam_domain.index}
@@ -2416,7 +2416,7 @@ theorem post_of.Engine_static_proof {W : World} {F : In Engine.static_proof.inde
   obtain ⟨hx, hw⟩ := point_ok hp
   subst hx; subst hw
   apply hS <;> (try exact atCursor_of hF)
-  all_goals assumption
+  assumption
 
 theorem of_post.Engine_static_proof {W : World} {F : In Engine.static_proof.index → Core pureSignature (Out Engine.static_proof.index)}
     {q : Cursor pureSignature}
@@ -2428,7 +2428,7 @@ theorem of_post.Engine_static_proof {W : World} {F : In Engine.static_proof.inde
   have hP : Post.Engine_static_proof W _ _ := h _ _ _ hF
   unfold Post.Engine_static_proof StaticProofSpec at hP
   apply hP <;> (try exact point_self _ _)
-  all_goals assumption
+  assumption
 
 theorem post_of.Engine_signature {W : World} {F : In Engine.signature.index → Core pureSignature (Out Engine.signature.index)}
     {q mid : Cursor pureSignature} {x : In Engine.signature.index} {w : Out Engine.signature.index}
@@ -2439,7 +2439,7 @@ theorem post_of.Engine_signature {W : World} {F : In Engine.signature.index → 
   obtain ⟨hx, hw⟩ := point_ok hp
   subst hx; subst hw
   apply hS <;> (try exact atCursor_of hF)
-  all_goals assumption
+  assumption
 
 theorem of_post.Engine_signature {W : World} {F : In Engine.signature.index → Core pureSignature (Out Engine.signature.index)}
     {q : Cursor pureSignature}
@@ -2451,7 +2451,7 @@ theorem of_post.Engine_signature {W : World} {F : In Engine.signature.index → 
   have hP : Post.Engine_signature W _ _ := h _ _ _ hF
   unfold Post.Engine_signature SignatureSpec at hP
   apply hP <;> (try exact point_self _ _)
-  all_goals assumption
+  assumption
 
 theorem post_of.Engine_declared_signature {W : World} {F : In Engine.declared_signature.index → Core pureSignature (Out Engine.declared_signature.index)}
     {q mid : Cursor pureSignature} {x : In Engine.declared_signature.index} {w : Out Engine.declared_signature.index}
@@ -2462,7 +2462,7 @@ theorem post_of.Engine_declared_signature {W : World} {F : In Engine.declared_si
   obtain ⟨hx, hw⟩ := point_ok hp
   subst hx; subst hw
   apply hS <;> (try exact atCursor_of hF)
-  all_goals assumption
+  assumption
 
 theorem of_post.Engine_declared_signature {W : World} {F : In Engine.declared_signature.index → Core pureSignature (Out Engine.declared_signature.index)}
     {q : Cursor pureSignature}
@@ -2474,7 +2474,7 @@ theorem of_post.Engine_declared_signature {W : World} {F : In Engine.declared_si
   have hP : Post.Engine_declared_signature W _ _ := h _ _ _ hF
   unfold Post.Engine_declared_signature DeclaredSignatureSpec at hP
   apply hP <;> (try exact point_self _ _)
-  all_goals assumption
+  assumption
 
 theorem post_of.Engine_telescope_signature {W : World} {F : In Engine.telescope_signature.index → Core pureSignature (Out Engine.telescope_signature.index)}
     {q mid : Cursor pureSignature} {x : In Engine.telescope_signature.index} {w : Out Engine.telescope_signature.index}

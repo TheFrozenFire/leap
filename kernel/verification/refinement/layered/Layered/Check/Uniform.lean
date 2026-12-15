@@ -173,7 +173,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
       rw [← hsl]; simpa [Slice.len] using hlt
     split at h
     · unwind h
-      all_goals (cases Result.ok_injective h; cases hr)
+      cases Result.ok_injective h; cases hr
     · rename_i hbf
       have hbf' : b = false := by simpa using hbf
       have hnode := nodeView_ne_bound hb hbf'
@@ -320,7 +320,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
         have hs3v := args_deref hargsOK hs3
         split at hs1
         · unwind hs1
-          all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+          cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩
         · rename_i hlenEq
           have hlenEq' : (RawTerm.spine raw).2.length = np.val := by
             have : s3.val.length = np.val := by simpa using hlenEq
@@ -347,7 +347,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
                 simp only [hcmp, bind_ok, Bool.not_true]
             split at hs1
             · unwind hs1
-              all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+              cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩
             · rename_i hdep
               have hdep' : np.val ≤ depth.val := by
                 have : ¬ depth.val < (UScalar.cast .U32 np).val := hdep
@@ -384,7 +384,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
           · have hfalse : levelsMatch = false := Bool.eq_false_iff.mpr hmatch
             simp only [hfalse, Bool.false_eq_true, ↓reduceIte] at hs1
             unwind hs1
-            all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+            cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩
       · rename_i hgt
         cases Result.ok_injective hs1
         refine .inr ⟨rfl, fun n us' hh hn => ?_⟩
@@ -732,16 +732,16 @@ private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : p
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     split at h
     · unwind h
-      all_goals (cases Result.ok_injective h; cases hr)
+      cases Result.ok_injective h; cases hr
     rename_i hun
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
     split at h
     · unwind h
-      all_goals (cases Result.ok_injective h; cases hr)
+      cases Result.ok_injective h; cases hr
     rename_i hbf
     split at h
     · unwind h
-      all_goals (cases Result.ok_injective h; cases hr)
+      cases Result.ok_injective h; cases hr
     rename_i hnpe
     obtain ⟨⟨r0, seen1⟩, hu, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -801,7 +801,7 @@ theorem check_ctor_params_sound {inp : parse.Input} {ctors : Slice inductive.Cto
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
     unwind hs
-    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty]
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
   cases Result.ok_injective hit
   have hempty : SeenOK (termCell inp.t.scope) (Uniform names.val levels.val np.val

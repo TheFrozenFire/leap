@@ -1683,7 +1683,7 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨cd, hcdW, _, _, hcdKind, _, _⟩ := hinv.world.decl vw c declVal hvw
               (by unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hgetDecl)
             dsimp only [uncurry] at h
-            try simp only [hvw, bind_ok] at h
+            simp only [hvw, bind_ok] at h
             cases hk : declVal.kind with
             | Constructor induct params fields =>
               rw [hk] at hcdKind h
@@ -1904,7 +1904,7 @@ theorem conv_unit_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨di, hdiW, _, _, hdiKind, _, _⟩ := hp2.inv.world.decl vw2 ind declI hvw2
                       (by unfold nbe.View.decl; rw [(view_spec hvw2).2.2.2.2.1]; exact hgetDeclI)
                     dsimp only [uncurry] at h
-                    try simp only [hvw2, bind_ok] at h
+                    simp only [hvw2, bind_ok] at h
                     cases hkI : declI.kind with
                     | Inductive params ni ctors rec refl nst all res idx =>
                       rw [hkI] at hdiKind h

@@ -645,7 +645,7 @@ private theorem read_term_binary_fields
   by_cases low : (3#u8 : U8) ≤ tag
   · by_cases high : tag ≤ 5#u8
     · obtain ⟨route, routed, decoded⟩ := bind_eq_ok decoded
-      try simp only [low, high, ↓reduceIte] at routed
+      simp only [low, high, ↓reduceIte] at routed
       obtain ⟨⟨left, middle, needLeft⟩, leftAt, routed⟩ := bind_eq_ok routed
       cases left with
       | Err _ =>
@@ -695,13 +695,13 @@ private theorem read_term_binary_fields
             simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_binary_tags,
               StateT.pure, tagWire, aWire, bWire]
     · obtain ⟨route, routed, decoded⟩ := bind_eq_ok decoded
-      try simp only [low, high, ↓reduceIte] at routed
+      simp only [low, high, ↓reduceIte] at routed
       cases Result.ok_injective routed
       term_reduce decoded
       obtain ⟨_, _, decoded⟩ := bind_eq_ok decoded
       term_rejected decoded
   · obtain ⟨route, routed, decoded⟩ := bind_eq_ok decoded
-    try simp only [low, ↓reduceIte] at routed
+    simp only [low, ↓reduceIte] at routed
     cases Result.ok_injective routed
     term_reduce decoded
     obtain ⟨_, _, decoded⟩ := bind_eq_ok decoded
@@ -2116,7 +2116,7 @@ private theorem prepare_inline_bound_strs {s : scope_backend.Storage} {r : Inlin
     {index : U32} {leaf : Bool}
     (call : prepareInlineNode s (.Bound index) leaf = .ok (.inr r)) : r.2.strs = s.strs := by
   unfold prepareInlineNode at call
-  try simp only [lift, bind_ok] at call
+  simp only [lift, bind_ok] at call
   wind_using call [recordFree_strs]
   all_goals cases Result.ok_injective call
   all_goals rfl
@@ -2125,7 +2125,7 @@ private theorem prepare_inline_const_strs {s : scope_backend.Storage} {r : Inlin
     {key : U32} {args : expr_ast.universe_args.UniverseArgs} {leaf : Bool}
     (call : prepareInlineNode s (.Const key args) leaf = .ok (.inr r)) : r.2.strs = s.strs := by
   unfold prepareInlineNode at call
-  try simp only [lift, bind_ok] at call
+  simp only [lift, bind_ok] at call
   wind_using call [recordFree_strs]
   all_goals cases Result.ok_injective call
   all_goals rfl
@@ -2134,7 +2134,7 @@ private theorem prepare_inline_proj_strs {s : scope_backend.Storage} {r : Inline
     {key field operand : U32} {leaf : Bool}
     (call : prepareInlineNode s (.Proj key field operand) leaf = .ok (.inr r)) : r.2.strs = s.strs := by
   unfold prepareInlineNode at call
-  try simp only [lift, bind_ok] at call
+  simp only [lift, bind_ok] at call
   wind_using call [recordFree_strs]
   all_goals
     cases Result.ok_injective call
@@ -2144,7 +2144,7 @@ private theorem prepare_inline_nat_strs {s : scope_backend.Storage} {r : InlineW
     {literal : alloc.sync.Arc num_bigint.biguint.BigUint} {leaf : Bool}
     (call : prepareInlineNode s (.Nat literal) leaf = .ok (.inr r)) : r.2.strs = s.strs := by
   unfold prepareInlineNode at call
-  try simp only [lift, bind_ok] at call
+  simp only [lift, bind_ok] at call
   wind_using call [recordFree_strs]
   all_goals cases Result.ok_injective call
   all_goals rfl
@@ -2153,7 +2153,7 @@ private theorem prepare_inline_str_strs {s : scope_backend.Storage} {r : InlineW
     {literal : alloc.sync.Arc String} {leaf : Bool}
     (call : prepareInlineNode s (.Str literal) leaf = .ok (.inr r)) : StrArenaStep s.strs (.Str literal) r.2.strs := by
   unfold prepareInlineNode at call
-  try simp only [lift, bind_ok] at call
+  simp only [lift, bind_ok] at call
   wind_using call [recordFree_strs]
   all_goals
     cases Result.ok_injective call
@@ -2357,7 +2357,7 @@ private theorem prepare_packed_node_fields {store : scope_backend.Storage} {node
     match step with
     | .inl (_, _, _, _, _, _, _, text) => text = packedString node
     | .inr stopped => stopped.1 = none := by
-  cases node <;> unfold preparePackedNode at call <;> (try simp only [lift, bind_ok] at call) <;> unwind call
+  cases node <;> unfold preparePackedNode at call <;> simp only [lift, bind_ok] at call <;> unwind call
   all_goals cases Result.ok_injective call
   all_goals rfl
 
@@ -2400,7 +2400,7 @@ private theorem packPush_strs {s : scope_backend.Storage} {node : expr_ast.Node}
         cases mask with
         | inr stopped =>
           have refused : stopped.1 = none := by
-            split at maskAt <;> (try simp only [wide_bit_eq, lift, bind_ok] at maskAt) <;> unwind maskAt
+            split at maskAt <;> simp only [wide_bit_eq, lift, bind_ok] at maskAt <;> unwind maskAt
             all_goals cases Result.ok_injective maskAt
             all_goals rfl
           cases Result.ok_injective call
