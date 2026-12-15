@@ -7044,6 +7044,151 @@ theorem checker_ensure_sort_success_control
     rw [List.append_cancel_right (cut.symm.trans consumed)]
     exact ⟨quiet, clear⟩
 
+private theorem level_eq_abort_frame {en next : nbe.Engine} {a b : U32}
+    {result : Bool} {q rest : Cursor pureSignature}
+    (run : (Engine.level_eq en a b).eval (Engine.level_eq en a b).entry q =
+      .ok ((result, next), rest)) : next.aborted = en.aborted := by
+  rw [Engine.level_eq.eq_body] at run
+  by_cases same : a = b
+  · cases Result.ok_injective (body_lift_ok ((body_dite_pos same).symm.trans run)).1
+    rfl
+  replace run := (body_dite_neg same).symm.trans run
+  iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨cached, _, run⟩ := body_bind_lift_ok run
+  cases cached with
+  | some _ =>
+    cases Result.ok_injective (body_lift_ok run).1
+    rfl
+  | none =>
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok (body_lift_ok run).1
+    cases Result.ok_injective ret
+    rfl
+
+private theorem is_sort_zero_clear {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V} {b : Bool}
+    (ready : en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Engine.is_sort_zero en v).eval (Engine.is_sort_zero en v).entry q =
+      .ok ((.Ok b, en'), rest)) : ClearRun q rest en' := by
+  rw [Engine.is_sort_zero.eq_body] at run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := body_bind_ok run
+  obtain ⟨⟨status, checked⟩, after, verdict, run⟩ := body_bind_ok run
+  cases status with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+  | Ok val =>
+    rw [diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at verdict
+    cases r with
+    | Err _ =>
+      obtain ⟨_, absurd⟩ := verdict_failure_returns_error verdict
+      cases absurd
+    | Ok value =>
+      obtain ⟨ret, same⟩ := body_lift_ok verdict
+      subst after
+      cases Result.ok_injective ret
+      obtain ⟨pre, cut⟩ := body_prefix _ _ step
+      rw [Engine.whnf.eq_body] at step
+      have post : CancelMemberPost (cancelExit false next) q mid :=
+        l014_cancel_run Engine.whnf.index (en, v) legal ready step
+      have front : ClearRun q mid next := ⟨post.1 rfl, pre, cut, post.false_of_success cut rfl⟩
+      obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+      obtain ⟨vl, _, run⟩ := body_bind_lift_ok run
+      cases vl with
+      | «Sort» _ =>
+        obtain ⟨⟨test, last⟩, _, eq, run⟩ := body_bind_ok run
+        obtain ⟨finish, same⟩ := body_lift_ok run
+        subst rest
+        have tail : ClearRun mid _ last :=
+          quiet_clear eq ((level_eq_abort_frame eq).trans front.1) (by reads_within)
+        cases test <;> cases Result.ok_injective finish <;> exact front.thenRun tail
+      | _ =>
+        obtain ⟨finish, same⟩ := body_lift_ok run
+        subst rest
+        cases Result.ok_injective finish
+        exact front
+
+private theorem infer_term_clear {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {e : U32} {checked : Bool} {v : nbe.V}
+    (ready : en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Engine.infer_term en checked e).eval (Engine.infer_term en checked e).entry q =
+      .ok ((.Ok v, en'), rest)) : ClearRun q rest en' := by
+  obtain ⟨pre, cut⟩ := body_prefix _ _ run
+  have post := infer_cancel_post ready legal (infer_term_success_infer run)
+  exact ⟨post.1 rfl, pre, cut, post.false_of_success cut rfl⟩
+
+/-- Either Boolean answer completes inference and the sort-zero test without cancellation. -/
+theorem checker_is_prop_success_control
+    {own : Option InputId} {q rest used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {v : Bool}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.is_prop ck e).eval
+      (Twin.Body.Kernel.check.Checker.is_prop ck e).entry q = .ok ((.Ok v, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = false := by
+  rw [Twin.Body.Kernel.check.Checker.is_prop.eq_body] at run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := body_bind_ok run
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+  | Ok _ =>
+    have front := infer_term_clear ready legal step
+    obtain ⟨⟨_, _⟩, _, test, run⟩ := body_bind_ok run
+    obtain ⟨ret, rfl⟩ := body_lift_ok run
+    cases Result.ok_injective ret
+    obtain ⟨clear, _, eq, quiet⟩ := front.thenRun (is_sort_zero_clear front.1 (front.legal legal) test)
+    rw [List.append_cancel_right (cut.symm.trans eq)]
+    exact ⟨quiet, clear⟩
+
+/-- A successful Pi view preserves the readiness of the reduced checker. -/
+theorem checker_pi_success_control
+    {own : Option InputId} {q rest used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {v : U32 × U32 × U32}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.pi ck e).eval
+      (Twin.Body.Kernel.check.Checker.pi ck e).entry q = .ok ((.Ok v, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = false := by
+  rw [Twin.Body.Kernel.check.Checker.pi.eq_body] at run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := body_bind_ok run
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+  | Ok val =>
+    obtain ⟨pre, eq⟩ := body_prefix _ _ step
+    have post := checker_whnf_success_control ready legal step eq
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨nv, after, node, run⟩ := body_bind_ok run
+    have last : ClearRun mid after next.en := quiet_clear node post.2 (by reads_within)
+    have state : ck' = next ∧ rest = after := by
+      cases nv with
+      | Pi _ _ =>
+        obtain ⟨finish, same⟩ := body_lift_ok run
+        exact ⟨(Prod.mk.inj (Result.ok_injective finish)).2.symm, same⟩
+      | _ =>
+        have finish := (body_lift_ok run).1
+        iterate 6 obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        cases (Prod.mk.inj (Result.ok_injective finish)).1
+    obtain ⟨rfl, rfl⟩ := state
+    obtain ⟨clear, whole, consumed, quiet⟩ := last.prepend eq post.1
+    rw [List.append_cancel_right (cut.symm.trans consumed)]
+    exact ⟨quiet, clear⟩
+
+/-- Both inference modes return through quotation on the actual remaining cursor. -/
+theorem checker_infer_success_control
+    {own : Option InputId} {q rest used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {checked : Bool} {v : U32}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.infer ck e checked).eval
+      (Twin.Body.Kernel.check.Checker.infer ck e checked).entry q = .ok ((.Ok v, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = false := by
+  rw [Twin.Body.Kernel.check.Checker.infer.eq_body] at run
+  obtain ⟨⟨r, next⟩, mid, step, run⟩ := body_bind_ok run
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+  | Ok _ =>
+    have front := infer_term_clear ready legal step
+    obtain ⟨⟨_, _⟩, _, readBack, run⟩ := body_bind_ok run
+    obtain ⟨ret, rfl⟩ := body_lift_ok run
+    cases Result.ok_injective ret
+    obtain ⟨clear, _, eq, quiet⟩ := front.thenRun (read_back_clear front.1 (front.legal legal) readBack)
+    rw [List.append_cancel_right (cut.symm.trans eq)]
+    exact ⟨quiet, clear⟩
+
 private theorem param_domains_clear
     {own : Option InputId} {q rest : Cursor pureSignature}
     {cl cl' : inductive.check_ctor_param_domains.closure}
