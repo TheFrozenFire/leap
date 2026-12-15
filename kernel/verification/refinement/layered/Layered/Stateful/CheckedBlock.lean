@@ -1,4 +1,5 @@
 import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.EvalPollSimInductive
 import Layered.Stateful.InductiveFrontP
 import Layered.Stateful.PackedPhys
 import Layered.Check.AddTyped
@@ -609,6 +610,31 @@ theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nb
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧ ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
   sorry
+
+/-- m3-inductive §1.8: an accepted legal generated `generate_nested` run on the flat branch (`may_have_nested = false`)
+replays to `generateNestedReply deviceReply`, using only the §6.1 stage and store invariants. -/
+theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
+    {rows : List Model.Row} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
+    {idx : alloc.vec.Vec U32} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hstage : BlockStageCore s₀ g rows List.nil s checks)
+    (hstoreLevels : ArenaWF checks.u.levels) (hstoreMap : Layered.Nbe.LevelMapFlatOK checks.u)
+    (hflat : inductive.may_have_nested s inds ctors .Generated = .ok false)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : let body := Twin.Body.Kernel.inductive.generate_nested s checks inds ctors recnames .Generated
+      body.eval body.entry q = .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), s', checks'), rest)) :
+    ∃ reply : env.Environment → DeclMapReply, (∀ ev, Leap.Host.Transfer.ArcReplyOK ev.decls (reply ev)) ∧
+      generateNestedReply reply s checks inds ctors recnames .Generated =
+        .ok (.Ok (generated, recursive, reflexive, nested, result, idx), s', checks') := by
+  refine ⟨deviceReply, deviceReply_arcReplyOK, ?_⟩
+  rw [generate_nested_eq_deviceReply]
+  have hterms : EvalPollSim.TermsFlatWF s.t :=
+    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem,
+      ⟨fun fm h => (by rw [hstage.store.hintBasesUnpacked.1] at h; cases h),
+       fun fm h => (by rw [hstage.store.hintBasesUnpacked.2] at h; cases h)⟩⟩
+  exact EvalPollSim.inductive_generate_nested_flat_accepted hterms hstage.store.levelMap hstage.store.keys.tables.1
+    hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
+    hstage.views.localMap hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
 
 /-- m3-inductive §2.2 S0: the recorded input of the package-store split is the block's entry stage, with no rows
 declared yet. -/
