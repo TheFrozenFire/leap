@@ -2072,34 +2072,73 @@ private theorem l014_cancel_infer_compound_check_closure_step (own : Option Inpu
   rcases x with ⟨⟨env₁, expr⟩, en, arg⟩
   exact infer_after_extend_cancel_step own en env₁ arg expr
 
-private theorem l014_cancel_fields_are_proofs_closure_step (own : Option InputId) (x : In Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) :
-    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x) (members Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x) := by
-  intro calls ih q out rest run
-  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
-  refine ⟨member_prefix consumed _ _ run, ?_⟩
-  intro legal ready
-  rw [show members Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index = Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member from
-    member_eq% Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index] at run
-  unfold Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member at run
-  rcases x with ⟨capture, en, value⟩
-  change en.aborted = false at ready
-  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
-  obtain ⟨⟨result, next⟩, mid, step, run⟩ := bind_call_ok run
-  have post : CancelMemberPost (cancelExit (resultFailed result) next) q mid :=
-    (ih Engine.instantiate.index (en, capture, value) q (result, next) mid step).2 legal ready
-  cases result with
-  | Err _ =>
-    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
-    subst mid
-    cases Result.ok_injective finish
-    exact post
-  | Ok ty =>
-    obtain ⟨_, cut⟩ := consumed _ _ _ _ _ step
-    have call := MBody.evalWith_call_ok (callCore := calls) (j := Engine.fields_are_proofs.index)
-      (x := (next, ty)) run
-    have tail := ih Engine.fields_are_proofs.index (next, ty) mid out rest call
-    exact cancel_compose_after_false cut (post.false_of_success cut rfl) tail.1
-      (tail.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+-- An instantiate error returns immediately. Success consumes only false polls
+-- before the continuation receives the instantiated value.
+local macro "cancel_after_instantiate " input:ident " via " callee:ident : tactic =>
+  `(tactic| (
+    intro calls ih q out rest run
+    have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+    refine ⟨member_prefix consumed _ _ run, ?_⟩
+    intro legal ready
+    rcases ($input) with ⟨capture, en, value⟩
+    change en.aborted = false at ready
+    change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+    obtain ⟨⟨result, next⟩, mid, step, run⟩ := bind_call_ok run
+    have post : CancelMemberPost (cancelExit (resultFailed result) next) q mid :=
+      (ih Engine.instantiate.index (en, capture, value) q (result, next) mid step).2 legal ready
+    cases result with
+    | Err _ =>
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+      subst mid
+      cases Result.ok_injective finish
+      exact post
+    | Ok ty =>
+      obtain ⟨_, cut⟩ := consumed _ _ _ _ _ step
+      have call := MBody.evalWith_call_ok (callCore := calls) (j := $callee)
+        (x := (next, ty)) run
+      have tail := ih $callee (next, ty) mid out rest call
+      exact cancel_compose_after_false cut (post.false_of_success cut rfl) tail.1
+        (tail.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))))
+
+private theorem l014_cancel_fields_are_proofs_closure_step (own : Option InputId)
+    (x : In Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x)
+      (members Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x) := by
+  rw [show members Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index =
+      Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member from
+    member_eq% Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index]
+  unfold Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member
+  cancel_after_instantiate x via Engine.fields_are_proofs.index
+
+private theorem l014_cancel_type_level_body_step (own : Option InputId)
+    (x : In Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x)
+      (members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index x) := by
+  rw [show members Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index =
+      Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member from
+    member_eq% Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index]
+  unfold Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.member
+  cancel_after_instantiate x via Engine.type_level.index
+
+private theorem l014_cancel_is_prop_type_body_step (own : Option InputId)
+    (x : In Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x)
+      (members Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index x) := by
+  rw [show members Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index =
+      Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member from
+    member_eq% Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index]
+  unfold Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.member
+  cancel_after_instantiate x via Engine.is_prop_type.index
+
+private theorem l014_cancel_checked_type_body_step (own : Option InputId)
+    (x : In Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index x)
+      (members Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index x) := by
+  rw [show members Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index =
+      Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member from
+    member_eq% Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index]
+  rcases x with ⟨⟨env₁, expr⟩, en, arg⟩
+  exact infer_after_extend_cancel_step own en env₁ arg expr
 
 private theorem l014_cancel_checked_type_sort_domain_closure_step (own : Option InputId) (x : In Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index x) (members Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index x) := by
@@ -2443,6 +2482,15 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
   · subst i
     exact l014_cancel_conv_closure_step own x
+  by_cases member : i = Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
+  · subst i
+    exact l014_cancel_type_level_body_step own x
+  by_cases member : i = Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
+  · subst i
+    exact l014_cancel_is_prop_type_body_step own x
+  by_cases member : i = Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
+  · subst i
+    exact l014_cancel_checked_type_body_step own x
   sorry
 
 private theorem l014_cancel_run {own : Option InputId} (i : Fin 147) (x : In i)
