@@ -257,7 +257,6 @@ theorem storage.Map.Insts.CoreOpsIndexIndexShared0QV.index_src (k : MapIndexKind
     obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
     rw [Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hq hget, bind_ok]
     exact (body_lift_ok h).1
-      rfl
 
 /-- A returning pure run of `storage.Map.remove` on `Map U32 (Arc env.Decl)` gives the source equation. -/
 theorem storage.Map.remove.i3613161407_src

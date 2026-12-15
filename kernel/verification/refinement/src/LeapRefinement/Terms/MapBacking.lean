@@ -117,6 +117,7 @@ theorem map_remove_flat {K V : Type}
         cases Result.ok_injective h
         rfl
     · cases Result.ok_injective h
+      rfl
 
 /-- `verified_interner.Interner.insert` preserves the flat backing map of `self.base`. -/
 theorem interner_insert_flat {K V : Type}

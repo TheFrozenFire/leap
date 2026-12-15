@@ -1236,7 +1236,7 @@ private theorem importer_expr_loop0_loop0_flat_src
               obtain ⟨⟨_, u'⟩, hlv, hlp⟩ := bind_eq_ok hlp
               obtain ⟨⟨_, _⟩, _, hlp⟩ := bind_eq_ok hlp
               have hu := term.Universes.level_wf hx.2.1.levelsWF hx.2.2 hlv
-              exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1, hx.2.1.hints⟩, hu.2⟩
+              exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1⟩, hu.2⟩
             · rw [ite_eq_right hr] at hlp
               obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
               obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
@@ -1373,7 +1373,7 @@ private theorem importer_expr_loop0_flat_src
                         obtain ⟨⟨_, u'⟩, hlv, hlp⟩ := bind_eq_ok hlp
                         obtain ⟨⟨_, _⟩, _, hlp⟩ := bind_eq_ok hlp
                         have hu := term.Universes.level_wf hx.2.1.levelsWF hx.2.2 hlv
-                        exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1, hx.2.1.hints⟩, hu.2⟩
+                        exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1⟩, hu.2⟩
                       · rw [ite_eq_right hr0] at hlp
                         obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
                         obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
@@ -1846,13 +1846,11 @@ private theorem diagnostic_attach_flat_src
     replace legal := allReplies_suffix (pre0 ▸ legal)
     have hNewPhys := terms_new_phys_ok (names := ev.names) newSrc
     have hNewFlat : TermsFlatWF tNew ∧ Layered.Nbe.LevelMapFlatOK tNew.u := by
-      refine ⟨⟨hNewPhys.1.store.terms.store, hNewPhys.1.levels.mem, ⟨?_, ?_⟩⟩, ?_⟩
-      · intro fm hfm; dsimp only [alloc.sync.Arc.deref] at hfm; rw [hNewPhys.1.store.hints.headsFlat] at hfm; cases hfm
-      · intro fm hfm; dsimp only [alloc.sync.Arc.deref] at hfm; rw [hNewPhys.1.store.hints.prevFlat] at hfm; cases hfm
-      · intro fm hfm
-        dsimp only [alloc.sync.Arc.deref] at hfm
-        rw [Layered.Session.terms_new_map_flat newSrc] at hfm
-        cases hfm
+      refine ⟨⟨hNewPhys.1.store.terms.store, hNewPhys.1.levels.mem⟩, ?_⟩
+      intro fm hfm
+      dsimp only [alloc.sync.Arc.deref] at hfm
+      rw [Layered.Session.terms_new_map_flat newSrc] at hfm
+      cases hfm
     obtain ⟨hm, hhm, run⟩ := body_bind_lift_ok run
     obtain ⟨hm1, hhm1, run⟩ := body_bind_lift_ok run
     obtain ⟨ke, hke, run⟩ := body_bind_lift_ok run
