@@ -386,6 +386,8 @@ function coverageMetrics() {
     { key: 'selfhost', name: 'Self-hosted toolchain', names: { tests: 'Lean test sample', core: 'Core guards' },
       rows: rows(DATA.validate.filter(r => r.selfhost && r.selfhost.report == null),
         r => ({ tests: [r.selfhost.tests.pass, r.selfhost.tests.total], core: [r.selfhost.core.compatible, r.selfhost.core.expected] })) },
+    { key: 'leanRegressions', name: 'Lean regressions', names: {},
+      rows: rows(DATA.validate, r => Object.fromEntries(Object.entries(r.leanRegressions || {}).map(([file, code]) => [file, [Number(code === 0), 1]]))) },
   ];
   return metrics.map((m, i) => {
     // A partial metric's parts each keep their latest value (a dependency run's core or lean part); another's latest
@@ -560,7 +562,7 @@ function render() {
   // Coverage: one history of every metric's share, and a chart for each metric with a part below 100%; the metrics at
   // 100% are the strip's.
   const covGrid = document.getElementById('coverage-grid'); covGrid.replaceChildren();
-  c = card(covGrid, 'Coverage over time', 'Each metric\'s share of passing or compatible items: projects\' modules built on own imports and compatible with stock, Lean core\'s declarations and IR, all of Mathlib, Aeneas\'s whole closure end to end, the Lean tests stock passes, and the self-hosted toolchain\'s checks.', true);
+  c = card(covGrid, 'Coverage over time', 'Each metric\'s share of passing or compatible items: projects\' modules built on own imports and compatible with stock, Lean core\'s declarations and IR, all of Mathlib, Aeneas\'s whole closure end to end, the Lean tests stock passes, standalone Lean regressions checked against stock, and the self-hosted toolchain\'s checks.', true);
   lineChart(c, COV.flatMap(m => m.history.map(h => ({ t: h.t, label: h.label, values: { [m.key]: 100 * h.v / h.n }, note: { [m.key]: `${fmt(h.v)}/${fmt(h.n)}` } }))),
     COV.map(m => ({ key: m.key, name: m.name, color: m.color })), { min: 0, max: 100, value: covPct, tick: v => v + '%', height: 240 });
   for (const m of COV.filter(m => m.below.length)) {
