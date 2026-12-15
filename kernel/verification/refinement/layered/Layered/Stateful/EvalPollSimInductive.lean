@@ -5,6 +5,7 @@ import Layered.Stateful.PackedPhys
 import Layered.Check.PackageVerdicts
 import Layered.Stateful.EvalPollSimCancel
 import LeapRefinement.Transfer.Twin.InductiveHeader
+import Layered.Stateful.DeclareSignatureP
 
 /-! # False-poll simulations of the inductive checking bodies
 
@@ -5039,5 +5040,205 @@ theorem inductive_recursor_rules_preserve_types_success {own : Option InputId} {
       · exact absurd ⟨v, rfl⟩ bad
       · exact refuses_err fun y hy => by cases Result.ok_injective hy; exact ⟨_, rfl⟩
   | _ => exact BodySuccess.lift fun x hx _ => absurd hx (by simp)
+
+/-- The inputs a checking section reads: flat terms with their universe map, a well-formed environment, and
+well-formed store universes. -/
+private def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
+  TermsFlatWF input.t ∧ Layered.Nbe.LevelMapFlatOK input.t.u ∧ ArenaWF input.env.names ∧
+    (∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) ∧
+    NameMapFlatOK input.env ∧ ArenaWF checks.u.levels ∧ Layered.Nbe.LevelMapFlatOK checks.u
+
+/-- `check_recursor_rules` (`inductive.rs`) on section inputs simulates the source: the checker it starts is dropped
+into its terms and store, so the source returns the same value, whose terms and store are section inputs again. -/
+private theorem inductive_check_recursor_rules_false_poll_sim {own : Option InputId}
+    {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (wf : SectionInputs input checks) :
+    BodySim own (Twin.Body.Kernel.inductive.check_recursor_rules input checks d)
+      (inductive.check_recursor_rules input checks d)
+      (fun a b => b = a ∧ a.2.1.env = input.env ∧ SectionInputs a.2.1 a.2.2) := by
+  obtain ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ := wf
+  rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body]
+  unfold inductive.check_recursor_rules
+  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun cx cx' hcx => ?_
+  subst hcx
+  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun c c' hc => ?_
+  subst hc
+  refine BodySim.bind (R := fun a b => b = a ∧ ArenaWF a.1.u.levels ∧ Layered.Nbe.LevelMapFlatOK a.1.u)
+    (fun q r rest run legal _ => ?_) fun st st' hst => ?_
+  · have src := stage_store_replayP legal run
+    exact ⟨r, src, rfl, stage_store_universes storeLevels storeMap src⟩
+  obtain ⟨rfl, stLevels, stMap⟩ := hst
+  refine BodySim.bind (R := fun r r' => r = r' ∧ r.1 = input.t) (fun q r rest run legal _ => ?_)
+    fun tt tt' htt => ?_
+  · obtain ⟨value, mid, makeTerms, take⟩ := body_bind_ok run
+    have src := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms
+    cases Result.ok_injective (body_lift_ok take).1
+    exact ⟨_, by simp only [core.mem.take, src, bind_ok], rfl, rfl⟩
+  obtain ⟨rfl, htt⟩ := htt
+  rcases tt with ⟨t0, repl⟩
+  dsimp only at htt
+  subst htt
+  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun c1 c1' hc1 => ?_
+  subst hc1
+  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun v v' hv => ?_
+  subst hv
+  refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
+    (fun q ck rest run legal _ => ?_) fun ck b hb => ?_
+  · obtain ⟨tok, src, wf, -⟩ := checker_with_safety_entry terms levelMap names decls nameMap stLevels stMap legal run
+    exact ⟨_, src, tok, rfl, wf⟩
+  obtain ⟨tok, rfl, ckWF⟩ := hb
+  refine BodySim.bind (R := TokRel tok ck Prod.snd) (inductive_recursor_rules_preserve_types_false_poll_sim tok ckWF)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post⟩ := hr
+  rcases r with ⟨r, ck1⟩
+  refine BodySim.lift fun x hx => ?_
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at hx ⊢
+  cases Result.ok_injective hx
+  exact ⟨_, rfl, rfl, rfl, TermsFlatWF.of_evalTransferWF post.1, post.1.termLevelMapFlat, names, decls, nameMap,
+    post.1.storeLevelsWF, post.1.storeLevelMapFlat⟩
+
+/-- `check_recursor_rules` keeps the input's environment. -/
+private theorem inductive_check_recursor_rules_env {input : parse.Input} {checks : nbe.Store} {d : env.Decl}
+    {q rest : Cursor pureSignature}
+    {a : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
+    (run : (Twin.Body.Kernel.inductive.check_recursor_rules input checks d).eval
+      (Twin.Body.Kernel.inductive.check_recursor_rules input checks d).entry q = .ok (a, rest)) :
+    a.2.1.env = input.env := by
+  rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body] at run
+  iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  iterate 2 obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨⟨r, ck1⟩, _, _, run⟩ := body_bind_ok run
+  have fin := (body_lift_ok run).1
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at fin
+  cases Result.ok_injective fin
+  rfl
+
+private theorem inductive_check_computation_rules_loop_false_poll_sim {own : Option InputId}
+    {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {checks : nbe.Store} {q rest : Cursor pureSignature}
+    {w : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
+    (wf : SectionInputs input checks)
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.check_computation_rules_loop iter input checks)
+      (fun a b => b = a ∧ a.2.1.env = input.env ∧ SectionInputs a.2.1 a.2.2) q w rest := by
+  rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+      (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (SectionInputs p.2.1 p.2.2 →
+        FalsePollSim own (inductive.check_computation_rules_loop p.1 p.2.1 p.2.2)
+          (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ SectionInputs a.2.1 a.2.2) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 wf
+  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun wfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_computation_rules_loop it inp chk)
+    (fun a b => b = a ∧ a.2.1.env = inp.env ∧ SectionInputs a.2.1 a.2.2)) _) callCore hcalls start value finish run
+  rw [inductive.check_computation_rules_loop.eq_def]
+  refine FalsePollSim.lift_bind fun x hx => ?_
+  rw [hx, bind_ok]
+  rcases x with ⟨_ | d, it1⟩
+  · refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, rfl, wfC⟩
+  · refine FalsePollSim.bind
+      (R := fun (a b : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store) =>
+        b = a ∧ a.2.1.env = inp.env ∧ SectionInputs a.2.1 a.2.2) hpre
+      (FalsePollSim.ofBody fun q a rest run => inductive_check_recursor_rules_false_poll_sim wfC q a rest run)
+      fun r r' hr => ?_
+    obtain ⟨rfl, env1, wf1⟩ := hr
+    rcases r' with ⟨_ | e, inp1, chk1⟩
+    · refine FalsePollSim.call fun q w mid hspec => ?_
+      exact (hspec.2 wf1).mono fun a b hab => ⟨hab.1, hab.2.1.trans env1, hab.2.2⟩
+    · refine FalsePollSim.lift fun y hy => ?_
+      cases Result.ok_injective hy
+      exact ⟨_, rfl, rfl, env1, wf1⟩
+
+/-- `check_computation_rules` (`inductive.rs`) on section inputs simulates the source: each recursor's checker is
+dropped into the input's terms and store, so the source returns the same value, and the environment is kept. -/
+theorem inductive_check_computation_rules_false_poll_sim {own : Option InputId}
+    {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl}
+    (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u) (names : ArenaWF input.env.names)
+    (decls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK input.env) (storeLevels : ArenaWF checks.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK checks.u) :
+    BodySim own (Twin.Body.Kernel.inductive.check_computation_rules input checks recs)
+      (inductive.check_computation_rules input checks recs) (fun a b => b = a ∧ a.2.1.env = input.env) := by
+  rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
+  unfold inductive.check_computation_rules
+  refine BodySim.lift_bind fun it hit => ?_
+  rw [hit, bind_ok]
+  exact fun q w rest run => (inductive_check_computation_rules_loop_false_poll_sim
+    ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ run).mono fun a b hab => ⟨hab.1, hab.2.1⟩
+
+private theorem inductive_check_recursor_rules_success {own : Option InputId}
+    {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (nameMap : NameMapFlatOK input.env) :
+    BodySuccess own (Twin.Body.Kernel.inductive.check_recursor_rules input checks d) okResult (fun _ => True) := by
+  rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body]
+  iterate 2 refine BodySuccess.lift_bind fun _ _ => ?_
+  refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+  refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+  iterate 2 refine BodySuccess.lift_bind fun _ _ => ?_
+  refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
+    (fun q ck rest run legal _ => ⟨allFalsePolls_of_quiet (by reads_within) run, ?_⟩)
+    (fun ck ready => ?_) fun _ h => absurd trivial h
+  · obtain ⟨used, -, legalUsed, exact⟩ := eval_to_consumed _ legal run
+    exact (checker_with_safety_sim (fun _ => nameMap) legalUsed exact).choose_spec.2.2.1.1
+  refine BodySuccess.bind (inductive_recursor_rules_preserve_types_success ready) (fun _ _ => ?_) fun r bad => ?_
+  · exact BodySuccess.lift fun _ _ _ => trivial
+  · refine BodyRefuses.lift fun y hy => ?_
+    rcases r with ⟨r, ck1⟩
+    simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at hy
+    cases Result.ok_injective hy
+    exact bad
+
+private theorem inductive_check_computation_rules_loop_success {own : Option InputId}
+    {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {checks : nbe.Store} {q rest : Cursor pureSignature}
+    {w : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
+    (nameMap : NameMapFlatOK input.env)
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).entry q = .ok (w, rest)) :
+    SuccessPolls own okResult (fun _ => True) q w rest := by
+  rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+      (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (NameMapFlatOK p.2.1.env → SuccessPolls own okResult (fun _ => True) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 nameMap
+  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun nameMapC => ?_⟩
+  refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun _ => True)) _) callCore hcalls start value finish run
+  refine SuccessPolls.lift_bind fun x hx => ?_
+  rcases x with ⟨_ | d, it1⟩
+  · exact SuccessPolls.lift fun _ _ _ => trivial
+  · refine SuccessPolls.bind (accept₁ := okResult) (ready₁ := fun a => a.2.1.env = inp.env) hpre
+      (SuccessPolls.ofBody fun q a rest run legal accepted => ?_) (fun r env1 => ?_) fun r bad => ?_
+    · exact ⟨(inductive_check_recursor_rules_success nameMapC q a rest run legal accepted).1,
+        inductive_check_recursor_rules_env run⟩
+    · rcases r with ⟨_ | e, inp1, chk1⟩
+      · exact SuccessPolls.call fun q w mid hspec => hspec.2 (env1 ▸ nameMapC)
+      · refine SuccessPolls.lift fun y hy accepted => ?_
+        cases Result.ok_injective hy
+        obtain ⟨_, h⟩ := accepted
+        cases h
+    · rcases r with ⟨v | e, inp1, chk1⟩
+      · exact absurd ⟨v, rfl⟩ bad
+      · refine refuses_lift fun y hy => ?_
+        cases Result.ok_injective hy
+        exact bad
+
+theorem inductive_check_computation_rules_success {own : Option InputId}
+    {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl} (nameMap : NameMapFlatOK input.env) :
+    BodySuccess own (Twin.Body.Kernel.inductive.check_computation_rules input checks recs) okResult
+      (fun _ => True) := by
+  rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
+  refine BodySuccess.lift_bind fun _ _ => ?_
+  exact fun q w rest run => inductive_check_computation_rules_loop_success nameMap run
 
 end Layered.Stateful.EvalPollSim
