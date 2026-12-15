@@ -2372,6 +2372,24 @@ private theorem Worker.Engine.value_type (own : Option InputId) (t : term.Terms)
         fun ctx ht hk h => (nbe.Engine.sort.names_kept ctx _ _ _ mk ht hk (front.2.1 ctx ht hk h)).2,
         (nbe.Engine.sort.key_kept _ _ _ _ mk front.2.2).2⟩
 
+worker_member Engine.type_level (en, ty) ih legal ready run =>
+  obtain ⟨depth, _, run⟩ := bind_lift_ok run
+  by_cases over : depth > en.depth_limit
+  · have ret := (MBody.evalWith_lift_ok ((evalWith_dite_pos over).symm.trans run)).1
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => nbe.Engine.fail_depth_limit.phys_kept t _ _ failRun ht h,
+      fun ctx ht hk h => nbe.Engine.fail_depth_limit.names_kept ctx _ _ failRun ht hk h,
+      fun k h => nbe.Engine.fail_depth_limit.key_kept k _ _ failRun h⟩
+  replace run := (evalWith_dite_neg over).symm.trans run
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨trivial, ready.1⟩
+  obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  exact ⟨fun t ht h => post.2.1 t ht h,
+    fun ctx ht hk h => post.2.2.1 ctx ht hk h, fun k h => post.2.2.2 k h⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2381,6 +2399,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.value_type.index
   · subst i
     exact Worker.Engine.value_type own t e c hst x
+  by_cases member : i = Engine.type_level.index
+  · subst i
+    exact Worker.Engine.type_level own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
