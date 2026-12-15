@@ -52,7 +52,9 @@ In a project using a supported Lean version:
 
 Keep `lean-toolchain` as it is. leap reads the project's lakefile and manifest the way Lake does.
 
-To check one file with a 20,000-heartbeat limit and treat warnings as errors, run `leap lean -DmaxHeartbeats=20000 -DwarningAsError=true File.lean`. The flags apply to that file. Imported modules keep their own build settings. As with `lake lean`, Lake's `leanOptions` take precedence over a command-line value for the same option, and `set_option` can override it within a source scope. For a project-wide policy, set both options in the lakefile and run `leap build`.
+To check one file with a 20,000-heartbeat limit and treat warnings as errors, run `leap lean -DmaxHeartbeats=20000 -DwarningAsError=true File.lean`. The flags apply to that file. Imported modules keep their own build settings. For a project-wide policy, set both options in the lakefile’s `leanOptions` and run `leap build`.
+
+For the requested file, `leap lean` applies `-D` flags from `moreLeanArgs` first, then your command-line flags, then `leanOptions`. Later values win. A scoped `set_option` can override the result. Scratch files outside declared libraries use the root package’s settings. As in Lake, `weakLeanArgs` applies to builds and imported dependencies, but `leap lean` skips it for the requested file.
 
 A new Mathlib project: `lake new NAME math` takes Mathlib's master, which may need a newer Lean than 4.36, so its `lake exe cache get` can fail. Pin Mathlib to a supported release in `lakefile.toml`, in its `[[require]]` entry: `rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"` (Mathlib v4.36.0) with `lean-toolchain` set to `leanprover/lean4:v4.36.0` (or `rev = "56a005855ea17e0b0958f73ec801ae140b0a1679"` with `leanprover/lean4:v4.35.0`), and run `lake update`.
 
