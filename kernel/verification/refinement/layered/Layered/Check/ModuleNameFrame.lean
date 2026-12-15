@@ -332,7 +332,7 @@ private theorem relocate_prefix_frame {input : parse.Input} :
         | exact frame.1.str_after named (.suffix keyAt)
         | exact frame.1.trans (.num named)
 
-private theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
+theorem minted_prefix_frame {input after : parse.Input} {key : U32} {result : Option U32}
     (call : parse.views.Input.minted_prefix input key = Result.ok (result, after)) :
     DeclarationFrame input after ∧ after.t = input.t ∧ after.views = input.views := by
   unfold parse.views.Input.minted_prefix at call
