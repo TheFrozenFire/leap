@@ -13,6 +13,7 @@ import LeapRefinement.Host.SessionPoolBody
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Host.SameCores
 import LeapRefinement.Host.ReadsCores
+import LeapRefinement.Host.WriteBootstrapPublication
 
 /-!
 # Multi-process host refinement (`Layered.Host.M6Refinement`)
@@ -244,8 +245,6 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
   | .thaw _ threads, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' args.down threads
 
-set_option maxHeartbeats 2000000 in
--- Unfolding `pureM6Program.entry` across all 13 `CallM6` arms mirrors `CoarseEntry.lean`.
 /-- Evaluating `m6CoarseBody` yields an evaluation of `pureM6Program.entry`. -/
 theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignature)
     (ret : CallReturnM6 c) (out : WritebackM6 c args ret)
@@ -255,18 +254,10 @@ theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignat
       .ok (simplePackM6 c (argsM6ToSimple c args) ret (writebackM6ToSimple c args ret out), List.nil) := by
   cases c with
   | session sc => exact (coarseEntry sc args.down).pure cs ret out h
-  | newRoot _ => exact h
-  | nameNativeModule _ _ _ => exact h
-  | enterRootView _ _ _ _ _ => exact h
-  | beginModuleArtifact _ _ => exact h
-  | commitModuleArtifact _ _ _ _ => exact h
-  | rollbackModuleArtifact _ _ => exact h
-  | importModuleArtifact _ _ _ _ => exact h
-  | writeBootstrap _ _ _ _ => exact h
-  | loadBootstrapMapped _ _ _ _ => exact h
-  | loadBootstrapMappedRoot _ _ _ _ => exact h
-  | freeze _ => exact h
-  | thaw _ _ => exact h
+  | _ =>
+    dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+      m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    exact h
 
 /-- Every M6 entry body admits the same histories as its expanded coarse body. -/
 theorem m6Entry_sameHistories (c : CallM6) (args : ArgsM6 c) :
@@ -894,6 +885,82 @@ theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end : Nat}
     ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s := by
   sorry
 
+private theorem sessionEntry_noFileSite (c : Call) (args : SessionArgs c) :
+    (sessionEntryCode c args).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases c with
+  | inspect _ op => cases op <;> reads_within
+  | viewOp _ op => cases op <;> reads_within
+  | _ => reads_within
+
+private theorem threadEntry_noFileSite (start : ThreadStart) :
+    (threadEntryCode (A := m6ABI) start).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  reads_within
+
+private theorem siteEntry_noFileSite (k : Generated.Site) (a : Generated.Arg k) :
+    (siteEntryCode (A := m6ABI) k a).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases k with
+  | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
+  | _ => reads_within
+
+private theorem m6NonWriteBootstrap_noFileSite (c : CallM6) (args : ArgsM6 c)
+    (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
+    (m6EntryCode c args).body.ReadsWithin
+      (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
+  cases c with
+  | session sc => exact sessionEntry_noFileSite sc args.down
+  | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
+  | _ => reads_within
+
+private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
+    Leap.Host.WriteBootstrapPublication.FileDisciplinedCode σ.code := by
+  constructor
+  · intro e hnot evs rep final hpref hfile
+    cases e with
+    | stagedDrop path => exact (hnot path rfl).elim
+    | thread start =>
+      rw [σ.pinned.thread] at hpref
+      exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+        (threadEntry_noFileSite start) hpref hfile
+    | site k a =>
+      rw [σ.pinned.site] at hpref
+      exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+        (siteEntry_noFileSite k a) hpref hfile
+    | abi c args =>
+      rw [σ.pinned.abi] at hpref
+      cases c with
+      | writeBootstrap iid path secs tc =>
+        exact (Leap.Host.WriteBootstrapPublication.write_bootstrap_gen_prefix hpref).1 hfile
+      | _ =>
+        exact Leap.Host.WriteBootstrapPublication.fileDisciplined_of_readsWithin
+          (m6NonWriteBootstrap_noFileSite _ args (by intro _ _ _ _ hc; cases hc)) hpref hfile
+  · intro path evs rep final hpref
+    rw [σ.pinned.stagedDrop] at hpref
+    have hrem := ((stagedDropEntry_readsWithin (A := m6ABI) path).prefix hpref).2 rep (by simp)
+    constructor <;> (intro h; rw [hrem] at h; cases h)
+
+private theorem envFilePreservesStaging_to_envFilePreserves {code : CodeTable m6ABI} {p : Nat}
+    {atom : AtomicExecution p} {src : List U8} {i : Nat}
+    {history : List (Label m6ABI p)} {r : Resources code p}
+    {steps : List (Label m6ABI p)} {rEnd : Resources code p}
+    (h : EnvFilePreservesStaging atom src i history r steps rEnd) :
+    Leap.Host.FilePublication.EnvFilePreserves (m6PublicOps p) atom src i history r steps rEnd := by
+  induction h with
+  | nil history r => exact .nil history r
+  | cons head pres _ ih => exact .cons head pres ih
+
+private theorem bytesOfU8List_map_u8OfUInt8 (bs : List U8) :
+    (bytesOfU8List bs).map u8OfUInt8 = bs := by
+  induction bs with
+  | nil => rfl
+  | cons b tl ih =>
+    refine congrArg₂ List.cons ?_ ih
+    apply UScalar.eq_of_val_eq
+    have hb : b.val < 256 := b.hBounds
+    simp only [u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
+
 /-- M6 §4.1 relied `writeBootstrap` publication (`stateful-layer-m6.md` §4.1):
 given the coarse evaluation `hcs`, fine realization `hreal`, site bound `hsites`, and
 `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
@@ -912,14 +979,63 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
       .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
     (hreal : RealizedBy Twin.fineOp
       (cursorFor owner (σ.log.take (prior.length + 1 + inner.length))) cs List.nil)
-    (hsites : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs)
+    (_ : AllReplies (fun x => m6WriteBootstrapSite x.site = true) cs)
     (hrenamed : RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
       inner (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later)
       (pathOfString path) bytes True) :
     ∃ staged',
       SimpleReplies pureM6Program.closures (some iid) ⟨draws, [], none, none⟩ cs
         ⟨draws, [], staged', some (bytes.map u8OfUInt8)⟩ := by
-  sorry
+  have hout : out = .Ok () := by
+    have hlog_eq : σ.log = (prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner) ++
+        ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later := by
+      simpa [List.append_assoc] using hsplit
+    have hrep := σ.replay
+    rw [hlog_eq] at hrep
+    obtain ⟨_, _, _, hstep, _⟩ := hrep.stepAt
+    have hpub := hstep.publicEffect
+    cases out with
+    | Ok u => cases u; rfl
+    | Err _ => simp [PublicStep, m6PublicOps, m6LeaveState] at hpub
+  subst hout
+  have htake : σ.log.take (prior.length + 1 + inner.length) =
+      prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner := by
+    rw [hsplit]
+    have h1 : prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ ::
+        (inner ++ ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) (.Ok ())⟩ :: later) =
+        (prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner) ++
+        (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) (.Ok ())⟩ :: later) := by
+      simp [List.append_assoc]
+    rw [h1, List.take_left']
+    simp [List.length_append]; omega
+  rw [htake] at hreal
+  obtain ⟨before, after, src, tRen, rRen, iRen, content, hinner_split, -, -, hpaths_ren, hinodes_ren, hbytes_eq, hstag⟩ := hrenamed
+  obtain ⟨preOpen, mid, opts, fOpen, tOpen, r0, rPre, iSrc, hbefore_split, hcreate_new,
+    hrep0, hpath_src0, henv_mid, hstep_ren, hrep_tail⟩ := hstag trivial
+  have hbytes_map : bytes.map u8OfUInt8 = content := by
+    rw [hbytes_eq]
+    exact bytesOfU8List_map_u8OfUInt8 content
+  rw [hbytes_map]
+  refine Leap.Host.WriteBootstrapPublication.writeBootstrap_relied_replies (A := m6ABI)
+    (ops := m6PublicOps σ.p) (atom := σ.atom) (H0 := HostStateM6.empty)
+    (closures := pureM6Program.closures) (own := some iid)
+    (draws := draws) σ.start (m6Code_fileDisciplined σ) hcs hreal
+    hinner_split hpaths_ren hinodes_ren hbefore_split hcreate_new
+    hrep0 hpath_src0 (envFilePreservesStaging_to_envFilePreserves henv_mid) hstep_ren hrep_tail ?_
+  intro k arg reply tk pre_op l1 seg' l2 hlog_seg hcur_seg hrun_seg s0
+  have hlog_eq' : σ.log = l1 ++ seg' ++ l2 := hsplit.trans hlog_seg
+  have hle : l1.length ≤ l1.length + seg'.length := Nat.le_add_right _ _
+  have hp : l1.length + seg'.length ≤ σ.log.length := by
+    rw [hlog_eq']; simp [List.length_append]; omega
+  have htake1 : σ.log.take l1.length = l1 := by
+    rw [hlog_eq', List.append_assoc, List.take_left]
+  have htake2 : σ.log.take (l1.length + seg'.length) = l1 ++ seg' := by
+    rw [hlog_eq', List.take_left']
+    simp [List.length_append]
+  have hcur_eq : cursorFor owner (σ.log.take (l1.length + seg'.length)) =
+      cursorFor owner (σ.log.take l1.length) ++ pre_op := by
+    rw [htake2, htake1, ← hcur_seg, Leap.Host.WriteBootstrapPublication.cursorFor_append_eq]
+  exact m6_pagesGet_replyOK σ hle hp hcur_eq hrun_seg (some iid) s0
 
 /-! #### 7a. M6 handle balance -/
 

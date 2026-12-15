@@ -1583,7 +1583,7 @@ private theorem witness_encode_err_replay (src : std.path.PathBuf) (data : Slice
   have hpref := replayStagingPrefix (c := c) (src := src)
     (errBody := fun m e => (gRead (.mutexUnlock .staging) ⟨0, ()⟩).bind fun _ => Body.lift (ok (.Err e, ())))
     (cont := writeEncodeErrCont src data) (atom := witnessAtom log) (pub := 1) (tk := 1) (hist := lNew)
-    (by simp [witnessPublicOps, c]) rfl (fun i hi => by simpa [lNew, wLogNew, wLogNew] using hatom (2 + i) (by omega))
+    (by simp [witnessPublicOps, c]) rfl (fun i hi => by simpa [lNew, wLogNew] using hatom (2 + i) (by omega))
   let cellsB : CellState 0 :=
     { CellState.empty 0 with heap := wHeap, stdMutexes := smHeld 1 false none, files := fsAfterBufNew src }
   let cellsErr : CellState 0 := { cellsB with files := fsAfterPartialErr src }
@@ -1715,7 +1715,7 @@ private theorem witness_encode_err_replay (src : std.path.PathBuf) (data : Slice
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [lNew, wLogNew, wLogNew, stagingPrefixLabels, lTail, witnessEncodeErrTail, Label.action, wAct, List.length_append] using hatom 18 (by omega)⟩
+            by simpa [lNew, wLogNew, stagingPrefixLabels, lTail, witnessEncodeErrTail, Label.action, wAct, List.length_append] using hatom 18 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by
@@ -1739,12 +1739,12 @@ private theorem witness_encode_err_replay (src : std.path.PathBuf) (data : Slice
         (stagingPrefixLabels c src 1)
         ⟨1, cellsB, laneStack [⟨wAct 1, none, .abi c (), .running fB,
           false, [.bufWriter 0 0, .staged src, .guard .staging 0]⟩], 6⟩ := hpref
-    have h1 := (hnew.append (by simpa [lNew, wLogNew, wLogNew] using hpref')).append
+    have h1 := (hnew.append (by simpa [lNew, wLogNew] using hpref')).append
       (by simpa [lNew, wLogNew, List.append_assoc] using hbw)
     have h2 := h1.append (by simpa [lNew, wLogNew, List.append_assoc] using BoundaryReplay.cons hdropStep (.nil _ _))
     have h3 := (h2.append (by simpa [lNew, wLogNew, List.append_assoc] using hrem)).append
       (by simpa [lNew, wLogNew, List.append_assoc] using hunl)
-    have h4 := h3.append (by simpa [lNew, wLogNew, wLogNew, lTail, witnessEncodeErrTail, List.append_assoc] using BoundaryReplay.cons hleaveStep (.nil _ _))
+    have h4 := h3.append (by simpa [lNew, wLogNew, lTail, witnessEncodeErrTail, List.append_assoc] using BoundaryReplay.cons hleaveStep (.nil _ _))
     simpa [log, witnessEncodeErrLog, lNew, wLogNew, lTail, witnessEncodeErrTail, List.append_assoc] using h4
   exact hrep
 
@@ -1836,7 +1836,7 @@ private theorem witness_intoInner_err_replay (src : std.path.PathBuf)
   have hpref := replayStagingPrefix (c := c) (src := src)
     (errBody := fun m _ => (gRead (.mutexUnlock .staging) ⟨0, ()⟩).bind fun _ => Body.lift (ok (.Ok (), ())))
     (cont := writeIntoInnerErrCont src) (atom := witnessAtom log) (pub := 1) (tk := 1) (hist := lNew)
-    (by simp [witnessPublicOps, c]) rfl (fun i hi => by simpa [lNew, wLogNew, wLogNew] using hatom (2 + i) (by omega))
+    (by simp [witnessPublicOps, c]) rfl (fun i hi => by simpa [lNew, wLogNew] using hatom (2 + i) (by omega))
   let cellsB : CellState 0 :=
     { CellState.empty 0 with heap := wHeap, stdMutexes := smHeld 1 false none, files := fsAfterBufNew src }
   let cellsErr : CellState 0 := { cellsB with files := fsAfterPartialErr src }
@@ -1968,7 +1968,7 @@ private theorem witness_intoInner_err_replay (src : std.path.PathBuf)
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [lNew, wLogNew, wLogNew, stagingPrefixLabels, lTail, witnessIntoInnerErrTail, Label.action, wAct, List.length_append] using hatom 18 (by omega)⟩
+            by simpa [lNew, wLogNew, stagingPrefixLabels, lTail, witnessIntoInnerErrTail, Label.action, wAct, List.length_append] using hatom 18 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by
@@ -1992,12 +1992,12 @@ private theorem witness_intoInner_err_replay (src : std.path.PathBuf)
         (stagingPrefixLabels c src 1)
         ⟨1, cellsB, laneStack [⟨wAct 1, none, .abi c (), .running fB,
           false, [.bufWriter 0 0, .staged src, .guard .staging 0]⟩], 6⟩ := hpref
-    have h1 := (hnew.append (by simpa [lNew, wLogNew, wLogNew] using hpref')).append
+    have h1 := (hnew.append (by simpa [lNew, wLogNew] using hpref')).append
       (by simpa [lNew, wLogNew, List.append_assoc] using hbii)
     have h2 := h1.append (by simpa [lNew, wLogNew, List.append_assoc] using BoundaryReplay.cons hdropStep (.nil _ _))
     have h3 := (h2.append (by simpa [lNew, wLogNew, List.append_assoc] using hrem)).append
       (by simpa [lNew, wLogNew, List.append_assoc] using hunl)
-    have h4 := h3.append (by simpa [lNew, wLogNew, wLogNew, lTail, witnessIntoInnerErrTail, List.append_assoc] using BoundaryReplay.cons hleaveStep (.nil _ _))
+    have h4 := h3.append (by simpa [lNew, wLogNew, lTail, witnessIntoInnerErrTail, List.append_assoc] using BoundaryReplay.cons hleaveStep (.nil _ _))
     simpa [log, witnessIntoInnerErrLog, lNew, wLogNew, lTail, witnessIntoInnerErrTail, List.append_assoc] using h4
   exact hrep
 
@@ -2199,7 +2199,7 @@ private theorem witness_unwind_replay_part1 (src : std.path.PathBuf) :
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [h0, wLogNew, lNew0, lNew1, wLogNew, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 17 (by omega)⟩
+            by simpa [h0, wLogNew, lNew0, lNew1, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 17 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by
@@ -2218,7 +2218,7 @@ private theorem witness_unwind_replay_part1 (src : std.path.PathBuf) :
             refine ⟨⟨(), some ((wLane, ⟨2⟩), false), false, none⟩, ⟨(), none, true, some 18⟩,
               by simp [cellsRem, cellsB, smHeld, StdMutexState.set], rfl, ?_, rfl⟩
             simp [cellsRem, cellsUnw, cellsB, smHeld, smReleased, stdMutex_set_staging_eq]⟩,
-            by simpa [h0, wLogNew, lNew0, lNew1, wLogNew, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 18 (by omega)⟩
+            by simpa [h0, wLogNew, lNew0, lNew1, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 18 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by
@@ -2234,7 +2234,7 @@ private theorem witness_unwind_replay_part1 (src : std.path.PathBuf) :
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [h0, wLogNew, lNew0, lNew1, wLogNew, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 19 (by omega)⟩
+            by simpa [h0, wLogNew, lNew0, lNew1, stagingPrefixLabels, lUnwTail, witnessUnwindTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 19 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by simp only [Resources.activations, wAct, laneStack_self, Label.bracket]; exact .leaveUnwoundABI
@@ -2251,7 +2251,7 @@ private theorem witness_unwind_replay_part1 (src : std.path.PathBuf) :
        ⟨wAct 7, .beginSite ⟨8⟩ .removeFile src⟩, ⟨wAct 7, .returnSite ⟨.removeFile, src, .Ok (), 8⟩⟩] := rfl
   have ht5 : lUnwTail.take 5 = lUnwTail.take 4 ++ [⟨wAct 2, .endStagedDrop ⟨7⟩ src⟩] := rfl
   have ht6 : lUnwTail.take 6 = lUnwTail.take 5 ++ [⟨wAct 2, .unwindMutex .staging 0 ()⟩] := rfl
-  have rA := (hnew0.append (by simpa [lNew0, wLogNew, wLogNew] using hnew1)).append
+  have rA := (hnew0.append (by simpa [lNew0, wLogNew] using hnew1)).append
     (by simpa [lNew0, wLogNew, lNew1, List.append_assoc] using hpref')
   have rB := (rA.append (by simpa [h0, wLogNew, lNew0, lNew1, List.append_assoc] using (BoundaryReplay.cons hdropStep (.nil _ _)))).append
     (by simpa [h0, wLogNew, lNew0, lNew1, List.append_assoc] using BoundaryReplay.cons hbeginDrop (.nil _ _))
@@ -2299,7 +2299,7 @@ private theorem witness_unwind_replay_part2 (src : std.path.PathBuf) :
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, preds, witnessUnwindPreds, Label.action, wAct] using hatom 20 (by omega)⟩
+            by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds, Label.action, wAct] using hatom 20 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by simp only [Resources.activations, wAct, laneStack_self, Label.bracket]; exact .enter rfl
@@ -2315,8 +2315,8 @@ private theorem witness_unwind_replay_part2 (src : std.path.PathBuf) :
     (hist := h1 ++ [⟨wAct 9, .enterABI cR ()⟩]) (tk := 10) (preds := [])
     (hsite := rfl) (hprim := rfl) (hleaf := rfl) (hnotInit := rfl) (hnotCatch := rfl) (hri := rfl) (hnd := rfl)
     (howner := rfl) (hreg := wHeap_read)
-    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, preds, witnessUnwindPreds] using hatom 21 (by omega))
-    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 22 (by omega))
+    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds] using hatom 21 (by omega))
+    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 22 (by omega))
     (heff := by refine ⟨rfl, ?_, rfl⟩; simp [cellsUnw, smReleased, StdMutexState.set])
     (hdraw' := rfl)
     (henter := readBind_enter (k := .mutexNew .staging) _ 10)
@@ -2330,8 +2330,8 @@ private theorem witness_unwind_replay_part2 (src : std.path.PathBuf) :
     (hist := h1 ++ lRes.take 3) (tk := 11) (preds := [18])
     (hsite := rfl) (hprim := rfl) (hleaf := rfl) (hnotInit := rfl) (hnotCatch := rfl) (hri := rfl) (hnd := rfl)
     (howner := rfl) (hreg := wHeap_read)
-    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, lRes, preds, witnessUnwindPreds] using hatom 23 (by omega))
-    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, lRes, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 24 (by omega))
+    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds] using hatom 23 (by omega))
+    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 24 (by omega))
     (heff := by
       refine ⟨⟨(), none, true, some 18⟩, true, (), ⟨(), some ((wLane, ⟨9⟩), false), true, some 18⟩,
         by simp [cellsUnw, smReleased, StdMutexState.set, m0], rfl, rfl, ?_, rfl⟩
@@ -2353,8 +2353,8 @@ private theorem witness_unwind_replay_part2 (src : std.path.PathBuf) :
     (hist := h1 ++ lRes.take 5) (tk := 12) (preds := [])
     (hsite := rfl) (hprim := rfl) (hleaf := rfl) (hnotInit := rfl) (hnotCatch := rfl) (hri := rfl) (hnd := rfl)
     (howner := rfl) (hreg := wHeap_read)
-    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, lRes, preds, witnessUnwindPreds] using hatom 25 (by omega))
-    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, lRes, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 26 (by omega))
+    (hatom0 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds] using hatom 25 (by omega))
+    (hatom1 := by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds, Label.action, siteAction] using hatom 26 (by omega))
     (heff := by
       refine ⟨⟨(), some ((wLane, ⟨9⟩), false), true, some 18⟩, ⟨(), none, true, some 26⟩,
         by simp [cellsResHeld, smHeld, StdMutexState.set], rfl, ?_, rfl⟩
@@ -2376,7 +2376,7 @@ private theorem witness_unwind_replay_part2 (src : std.path.PathBuf) :
       cells :=
         { draw := rfl
           heapAndAtomic := ⟨[], ⟨ThreadLocal.initial 0, wHeap_read, rfl, rfl⟩,
-            by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, h0, lNew0, lNew1, stagingPrefixLabels, lUnwTail, lRes, preds, witnessUnwindPreds, Label.action, wAct] using hatom 27 (by omega)⟩
+            by simpa [h1, h0, lNew0, lNew1, lUnwTail, lRes, wLogNew, witnessUnwindTail, witnessUnwindRes, stagingPrefixLabels, preds, witnessUnwindPreds, Label.action, wAct] using hatom 27 (by omega)⟩
           readSource := fun _ _ _ h => by cases h }
       stack :=
         { current := by
@@ -2565,7 +2565,7 @@ private theorem witness_empty_unwind_replay (src : std.path.PathBuf) :
   have hnew0 := replayNewObj (atom := witnessAtom log) (cells := cells0)
     (hist := []) (iid := 0) (tk := 0) wHeap_read (hatom 0 (by omega)) (hatom 1 (by omega))
   have hnew1 := replayNewObj (atom := witnessAtom log) (cells := cells0)
-    (hist := lNew0) (iid := 1) (tk := 1) wHeap_read (by simpa [lNew0, wLogNew, wLogNew] using hatom 2 (by omega)) (by simpa [lNew0, wLogNew, wLogNew] using hatom 3 (by omega))
+    (hist := lNew0) (iid := 1) (tk := 1) wHeap_read (by simpa [lNew0, wLogNew] using hatom 2 (by omega)) (by simpa [lNew0, wLogNew] using hatom 3 (by omega))
   have hEnterU : BoundaryStep (witnessPublicOps 0) (witnessAtom log) (lNew0 ++ lNew1)
       ⟨2, cells0, laneStack [], 2⟩ ⟨wAct 2, .enterABI cU ()⟩
       ⟨2, cells0, laneStack [Saved.start witnessCode (wAct 2) none (.abi cU ())], 3⟩ :=
@@ -2692,7 +2692,7 @@ private theorem witness_empty_unwind_replay (src : std.path.PathBuf) :
       ⟨2, cells3, laneStack [], 7⟩ := by
     have hbase : wBase witnessCode 0 = ⟨0, cells0, laneStack [], 0⟩ := by simp [wBase, cells0, laneStack_nil]
     rw [hbase]
-    have r1 := ((hnew0.append (by simpa [lNew0, wLogNew, wLogNew] using hnew1)).append
+    have r1 := ((hnew0.append (by simpa [lNew0, wLogNew] using hnew1)).append
       (by simpa [lNew0, wLogNew, lNew1, List.append_assoc] using BoundaryReplay.cons hEnterU (.nil _ _))).append
       (by simpa [lNew0, wLogNew, lNew1, List.append_assoc] using BoundaryReplay.cons hLeaveU (.nil _ _))
     let fRes0 : (witnessCode (.abi cR ())).body.Frame := .inl none

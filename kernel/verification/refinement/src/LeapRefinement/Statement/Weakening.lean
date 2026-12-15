@@ -26,9 +26,6 @@ open Model (Name ULevel Term Signature Decl IndDecl CtorDecl QuotKind Row)
 private theorem expr_wk_sort {ζ : Sigs} {ℓ n : Nat} (u : Level ℓ) :
     (Expr.sort (ζ := ζ) (n := n) u).wk = .sort u := rfl
 
-private theorem expr_subst_var {ζ : Sigs} {ℓ k n : Nat} (σ : Subst ζ ℓ k n) (i : Var k) :
-    (Expr.var i).subst σ = σ i := rfl
-
 private theorem expr_map_sort {ζ₀ ζ₁ : Sigs} (f : ζ₀ ⟶ ζ₁) {ℓ n : Nat} (u : Level ℓ) :
     (Expr.sort (ζ := ζ₀) (n := n) u).map f = .sort u := rfl
 
@@ -370,7 +367,7 @@ theorem Reads.coherent_gen {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Na
     cases h2 with
     | bound _ =>
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · rw [expr_subst_var] at hty; rw [expr_subst_var, expr_subst_var, ← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | sort hu =>
     cases h2 with
