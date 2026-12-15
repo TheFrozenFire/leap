@@ -351,10 +351,6 @@ private theorem decode_panic_PairU32ArcInstalled :
     ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcInstalled).kind.record.decode img i = .fail .panic :=
   fun _ _ => rfl
 
-private theorem decode_panic_PairU32U32 :
-    ∀ img i, (Leap.Host.Accessors.GetKind.PairU32U32).kind.record.decode img i = .fail .panic :=
-  fun _ _ => rfl
-
 set_option hygiene false in
 local macro "prove_mapGet_panic_bucket" getKind:term " with " hpanic:ident : tactic =>
   `(tactic| (
@@ -559,24 +555,6 @@ private theorem mapGet_panic_PairU32ArcInstalled {own : Option InputId}
     baseFn Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
     baseEq Twin.Body.Kernel.storage.Map.get_base.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
     getEq Twin.Body.Kernel.storage.Map.get.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body
-
-private theorem mapGet_panic_PairU32U32 {own : Option InputId}
-    {m : storage.Map U32 U32} {key : U32}
-    {q rest : Cursor pureSignature} {o : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry q =
-      .ok (o, rest)) :
-    lookupModU32 m key = .ok o := by
-  unfold lookupModU32
-  prove_mapGet_panic .PairU32U32 hash U32.Insts.CoreHashHash eq core.cmp.EqU32 stable U32.Insts.Leap_kernelStorageStableHash
-    keyHash U32.Insts.CoreHashHash keyEq core.cmp.EqU32 keyStable U32.Insts.Leap_kernelStorageStableHash
-    borrow (core.borrow.Borrow.Blanket U32) with decode_panic_PairU32U32
-    loopFn Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32
-    loopEq Twin.Body.Kernel.storage.Map.get_base_loop.U32_EqU32_Blanket_PairU32U32.eq_body
-    baseFn Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32
-    baseEq Twin.Body.Kernel.storage.Map.get_base.U32_EqU32_Blanket_PairU32U32.eq_body
-    getEq Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32.eq_body
 
 
 open Leap.Host.Accessors Leap.Host.Transfer in

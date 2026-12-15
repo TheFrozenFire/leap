@@ -8,90 +8,6 @@ open Aeneas Aeneas.Std Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Leap.Host.Transfer Layered.Session Layered.Check Layered.Stateful Layered.Sim
 namespace Layered.Stateful
-private theorem declaration_identity_idle_src {s : parse.Input} {depth : Nat} {n : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option parse.DeclarationIdentity}
-    (views : ViewsIdle s depth) (unpacked : s.env.decls.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).eval
-      (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).entry q = .ok (out, rest)) :
-    parse.views.Input.declaration_identity s n = .ok out := by
-  rw [Twin.Body.Kernel.parse.views.Input.declaration_identity.eq_body] at run
-  rw [parse.views.Input.declaration_identity.eq_def]
-  obtain ⟨entry, getRow, afterRow⟩ := body_bind_lift_ok run
-  have row : storage.packed.OwnerMap.declaration_row s.views.owners n = .ok none := by
-    unfold storage.packed.OwnerMap.declaration_row
-    rw [views.ownerGet n, bind_ok]
-    rfl
-  have owner : storage.packed.OwnerMap.owner s.views.owners n = .ok none := by
-    unfold storage.packed.OwnerMap.owner
-    rw [views.ownerGet n, bind_ok]
-    rfl
-  have noRow : entry = none := Result.ok_injective (getRow.symm.trans row)
-  subst entry
-  obtain ⟨entry, getOwner, afterOwner⟩ := body_bind_lift_ok afterRow
-  have noOwner : entry = none := Result.ok_injective (getOwner.symm.trans owner)
-  subst entry
-  obtain ⟨step, stepRun, afterStep⟩ := body_bind_lift_ok afterOwner
-  have stepEq : step = .inl () := (Result.ok_injective stepRun).symm
-  subst step
-  simp only [row, owner, bind_ok]
-  obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok afterStep
-  obtain ⟨found, _, containsRun, finish⟩ := body_bind_ok afterMap
-  have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-  have noFlat : m.flat = none := sameMap.symm ▸ unpacked
-  erw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-    (fun fm flat => by rw [noFlat] at flat; cases flat) legal containsRun, bind_ok]
-  exact (body_lift_ok finish).1
-
-/-- `Input::declaration_identity` (`parse/views.rs`) in any view state: a legal twin run is the source's result,
-given the backing of a flat declaration map and of the identity table of the views. -/
-theorem declaration_identity_src {s : parse.Input} {n : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option parse.DeclarationIdentity}
-    (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (identities : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).eval
-      (Twin.Body.Kernel.parse.views.Input.declaration_identity s n).entry q = .ok (out, rest)) :
-    parse.views.Input.declaration_identity s n = .ok out := by
-  rw [Twin.Body.Kernel.parse.views.Input.declaration_identity.eq_body] at run
-  rw [parse.views.Input.declaration_identity.eq_def]
-  obtain ⟨entry, getRow, afterRow⟩ := body_bind_lift_ok run
-  rw [getRow, bind_ok]
-  cases entry with
-  | none =>
-    obtain ⟨own, getOwner, afterOwner⟩ := body_bind_lift_ok afterRow
-    obtain ⟨step, stepRun, afterStep⟩ := body_bind_lift_ok afterOwner
-    dsimp only
-    rw [getOwner, bind_ok, stepRun, bind_ok]
-    cases step with
-    | inl u =>
-      obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok afterStep
-      obtain ⟨found, _, containsRun, finish⟩ := body_bind_ok afterMap
-      have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-      have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
-      dsimp only
-      erw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl noFlat legal containsRun,
-        bind_ok]
-      exact (body_lift_ok finish).1
-    | inr found =>
-      dsimp only
-      exact (body_lift_ok afterStep).1
-  | some p =>
-    obtain ⟨module, row⟩ := p
-    obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok afterRow
-    obtain ⟨o1, _, indexRun, finish⟩ := body_bind_ok afterCast
-    have index : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-        core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities i = .ok o1 := by
-      rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i2730804279.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
-        at indexRun
-      unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-      obtain ⟨got, _, getRun, afterGet⟩ := body_bind_ok indexRun
-      have got_eq : storage.Base.get core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
-          s.views.identities i = .ok got := get_transfer .OptionArcStr identities legal getRun
-      rw [got_eq, bind_ok]
-      exact (body_lift_ok afterGet).1
-    dsimp only at castRun
-    simpa [castRun, index] using (body_lift_ok finish).1
 
 private abbrev MutualFilter :=
   core.iter.adapters.filter.Filter (core.slice.iter.Iter declaration.MutualDefinition)
@@ -711,6 +627,7 @@ theorem identical_redeclaration_src {s : parse.Input} {raw : declaration.Declara
   exact identical_redeclaration_reads_src
     ⟨phys.terms.levels.mem, phys.terms.store.terms.store, phys.keys.tables.2.1, phys.keys.tables.1,
       (fun fm flat => by rw [noFlat] at flat; cases flat),
-      (fun legal run => declaration_identity_idle_src hrep.2.2.2.2.1.views noFlat legal run)⟩ hq h
+      (fun legal run => Leap.Host.Transfer.parse.views.Input.declaration_identity_encode_src
+        (fun fm flat => by rw [noFlat] at flat; cases flat) legal run)⟩ hq h
 
 end Layered.Stateful
