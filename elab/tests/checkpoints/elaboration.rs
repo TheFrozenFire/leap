@@ -689,3 +689,8 @@ fn read_select_preserves_uncommitted_aux_registrations() {
 fn read_select_rebuilds_synth_cache_from_outer() {
     check_project(&[("Aeneas", include_str!("../fixtures/read_select_synth_cache.lean"))]);
 }
+
+#[test]
+fn application_mismatches_keep_local_and_private_bindings() {
+    check_project(&[("Aeneas", include_str!("../fixtures/builder_mismatch.lean"))]);
+}

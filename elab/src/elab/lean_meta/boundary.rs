@@ -3381,8 +3381,28 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
     let r = entered_try!(rt, old, r);
     let drawn = rt.elab().app_builder_fresh - fresh0;
     entered_try!(rt, old, advance_ngen(rt, m.csref, drawn));
+    use crate::elab::app_builder::Outcome;
     let built = match engine_err(rt, r) {
-        Ok(b) => b,
+        Ok(Outcome::Application(b)) => b,
+        Ok(Outcome::Mismatch(f, x, mut ctx)) => {
+            // Outer variables are read-only at a new depth. Extend the caller's persistent
+            // context with the builder's private bindings only for the throwing action.
+            ctx.exprs.retain(|(_, d, _, _)| d.depth >= ctx.depth);
+            ctx.levels.retain(|(_, depth, _)| *depth >= ctx.depth);
+            // Normal write-back numbers the private variables without exporting them.
+            leave(rt, old, &[])?;
+            let caller = m.sref.get_owned();
+            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &ctx)?;
+            let mut st = caller.into_mut();
+            st.set_mctx(local);
+            let temporary = rt.new_ref(st.into_obj());
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args: vec![f, x] };
+            let action = throw_action(rt, "", &msg)?;
+            return rt.apply_obj(action.into_obj(), [
+                m.ctx.to_owned().erase(), temporary.erase(), m.cctx.to_owned().erase(),
+                m.csref.to_owned().erase(), Obj::scalar(0),
+            ]);
+        }
         Err(e) => {
             leave(rt, old, &[])?;
             return e;
