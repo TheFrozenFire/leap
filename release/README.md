@@ -56,6 +56,8 @@ To check one file with a 20,000-heartbeat limit and treat warnings as errors, ru
 
 For the requested file, `leap lean` applies `-D` flags from `moreLeanArgs` first, then your command-line flags, then `leanOptions`. Later values win. A scoped `set_option` can override the result. Scratch files outside declared libraries use the root package’s settings. As in Lake, `weakLeanArgs` applies to builds and imported dependencies, but `leap lean` skips it for the requested file.
 
+To check a file with explicit flags even when the lakefile sets the same options, run `leap env lean -DmaxHeartbeats=20000 -DwarningAsError=true File.lean`. This uses Lean’s defaults plus your flags for that file. Imported modules keep their Lake settings.
+
 A new Mathlib project: `lake new NAME math` takes Mathlib's master, which may need a newer Lean than 4.36, so its `lake exe cache get` can fail. Pin Mathlib to a supported release in `lakefile.toml`, in its `[[require]]` entry: `rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"` (Mathlib v4.36.0) with `lean-toolchain` set to `leanprover/lean4:v4.36.0` (or `rev = "56a005855ea17e0b0958f73ec801ae140b0a1679"` with `leanprover/lean4:v4.35.0`), and run `lake update`.
 
 ## Editor
