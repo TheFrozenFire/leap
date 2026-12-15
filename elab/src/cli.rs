@@ -6072,6 +6072,7 @@ mod tests {
                 artifact: [id; 32],
                 messages: String::new(),
                 reads: Vec::new(),
+                missing_reads: Vec::new(),
                 stock_files: Vec::new(),
                 path_dependent,
             },
