@@ -16667,7 +16667,7 @@ private theorem flat_forall₂_choose {α β γ : Type} {xs : List α} {ys : Lis
     exact ⟨z :: zs, .cons hz hzs⟩
 
 private theorem block_flat_seeds {s₁ cur : parse.Input} {checks : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat} {b : BlockDecl}
+    {k : Model.K} {g : RepGhost} {b : BlockDecl}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
@@ -17684,7 +17684,7 @@ private theorem block_flat_generate_arenas {s₁ cur out : parse.Input} {k : Mod
   exact growBuilt.trans (grow.trans growInstalled)
 
 private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat} {b : BlockDecl}
+    {k : Model.K} {g : RepGhost} {b : BlockDecl}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
@@ -17889,7 +17889,7 @@ recursor vector to the generated member views. The installed formers, constructo
 have unique denotations by `denotesRow_functional_of_nonquot`, so `blockFlatRows` reads each row
 independently of the choice of its denotation witness. -/
 private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks outStore : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {k : Model.K} {g : RepGhost}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
@@ -18171,7 +18171,7 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input} {checks o
   sorry
 
 private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {k : Model.K} {g : RepGhost}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
@@ -18624,7 +18624,7 @@ private theorem block_route_flat_genRestore {rows₀ : List Model.Row} {b : Bloc
     · rw [dite_eq_right hc, dite_eq_right hc]
   · rfl
 
-private theorem block_route_flat_fresh {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem block_route_flat_fresh {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost}
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
@@ -20344,7 +20344,7 @@ private theorem nested_public_calls {reply : env.Environment → DeclMapReply} {
                   allocation, savedEq', zero, reset, declareFormers, originalCtors, occurrences,
                   declareCtors⟩⟩
 
-private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost}
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
@@ -20402,7 +20402,7 @@ private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} 
       exact hfront.stage.store.terms.levels.mem.some_lt hp
   exact ⟨hden, hfresh, hsafeb, hps, hhdr⟩
 
-private theorem block_nested_rec_facts {s₁ cur input2 : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem block_nested_rec_facts {s₁ cur input2 : parse.Input} {k : Model.K} {g : RepGhost}
     {checks checks2 : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
