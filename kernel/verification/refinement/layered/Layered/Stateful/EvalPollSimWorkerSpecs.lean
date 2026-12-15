@@ -5398,6 +5398,47 @@ private theorem Worker.Engine.declared_signature (own : Option InputId) (t : ter
   exact kept.trans ⟨fun t ht h => (tail.2.1 t ht h).2,
     fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
 
+set_option hygiene false in
+local macro "worker_stop_if_true" : tactic => `(tactic| (
+  obtain ⟨stop, _, run⟩ := bind_lift_ok run
+  by_cases yes : stop = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    worker_family_exit
+  replace run := (evalWith_dite_neg yes).symm.trans run))
+
+private theorem Worker.Engine.proof_irrelevant (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.proof_irrelevant.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.proof_irrelevant.index x)
+      (members Engine.proof_irrelevant.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.proof_irrelevant own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, x, y⟩
+  rw [show members Engine.proof_irrelevant.index = Engine.proof_irrelevant.member from member_eq% Engine.proof_irrelevant.index] at run
+  unfold Engine.proof_irrelevant.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  iterate 2
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    worker_stop_if_true
+  iterate 2
+    worker_frame_child (exact kept)
+    worker_stop_if_true
+  iterate 2 worker_frame_child (exact kept)
+  rename_i isProp _
+  by_cases yes : isProp = true
+  case neg =>
+    replace run := (evalWith_dite_neg yes).symm.trans run
+    worker_family_exit
+  replace run := (evalWith_dite_pos yes).symm.trans run
+  worker_frame_child (exact kept)
+  obtain ⟨⟨_, _⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+  obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -5617,6 +5658,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.declared_signature.index
   · subst i
     exact Worker.Engine.declared_signature own t e c hst x
+  by_cases member : i = Engine.proof_irrelevant.index
+  · subst i
+    exact Worker.Engine.proof_irrelevant own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
