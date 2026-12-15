@@ -1050,6 +1050,9 @@ impl<'a> Zygote<'a> {
     pub(super) fn publish_cached(&mut self) -> bool {
         if self.cache.is_none() { return false; }
         let mut changed = false;
+        let workspace = std::env::current_dir().unwrap_or_default();
+        let canon_ws = super::user_cache::canonical_path(&workspace);
+        let mut preloaded = false;
         // In waves: the modules ready now, their cache entries looked up at once (each a source and the files its
         // elaboration read, hashed), then published, which readies their importers.
         loop {
@@ -1059,13 +1062,24 @@ impl<'a> Zygote<'a> {
                 .collect();
             ready.sort_unstable();
             ready.dedup();
-            if ready.is_empty() { return changed; }
+            if ready.is_empty() {
+                if preloaded && let Some(c) = &self.cache {
+                    c.cache.flush_and_release_stamps();
+                    crate::elab::return_freed_memory();
+                }
+                return changed;
+            }
+            if !preloaded {
+                if let Some(c) = &self.cache {
+                    c.cache.preload_stamps(&canon_ws);
+                }
+                preloaded = true;
+            }
             changed = true;
             let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>)>> = ready.iter()
                 .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
             let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
             let module_keys = &self.module_keys;
-            let workspace = std::env::current_dir().unwrap_or_default();
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let module = module_keys[k].as_ref().expect("a selected module's module key");
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
