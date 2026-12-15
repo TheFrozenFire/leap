@@ -18,7 +18,6 @@ import Layered.Stateful.EnginePhysSlice15
 /-! Term-handle preservation for the evaluator's mutual fixpoint and its callers. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Lean Elab Meta Command Tactic
 open Aeneas Aeneas.Std Result Kernel
@@ -94,15 +93,13 @@ helper_phys_type Kernel.nbe.Engine.check_value_binders_loop0
 theorem Kernel.nbe.Engine.check_value_binders_loop0.phys_kept : Kernel.nbe.Engine.check_value_binders_loop0.PhysFrame := by
   unfold Kernel.nbe.Engine.check_value_binders_loop0.PhysFrame
   intro t
-  intro_fixed_phys Kernel.nbe.Engine.check_value_binders_loop0
   partial_induct Kernel.nbe.Engine.check_value_binders_loop0
   intro loop ih
   intros
   name_phys_call call
   simp only [packed_kind_ne, bind_ok, decide_eq_true_eq, ne_eq, ite_not,
     scope_backend.PackedNode.binary, scope_backend.PackedNode.impl.kind] at call
-  unwind call
-  all_goals finish_phys_loop call loop ih
+  walk_phys_loop call loop ih
 derive_phys_frame Kernel.nbe.Engine.check_value_binders
 derive_phys_frame Kernel.nbe.Engine.check_value
 derive_phys_frame Kernel.nbe.Engine.check_telescope_inner_loop0_loop0

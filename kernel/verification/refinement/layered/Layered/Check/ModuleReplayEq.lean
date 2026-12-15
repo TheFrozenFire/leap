@@ -1227,6 +1227,108 @@ theorem import_section_placed_of_externalBytesEq {LaterOp : Type → Type} {b : 
   rw [hVEq, hWEq] at hPlacedRaw
   exact ⟨D', hLe, hd', inv', (inv'.ok _ hd').1, hPlacedRaw⟩
 
+/-- `Placed` for one aligned source over a fixed diagram extension `D'` realizing
+`t₀.imported recv.localReturn.blocks`. -/
+private theorem placed_of_alignment {LaterOp : Type → Type} {b : BuildIdentity}
+    {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p}
+    {fullInd : Bool} {C : CaptureData Nat} {O : Origins Nat} {Base : BasePred}
+    (recv : ReceiverAt I a) {S : SectionSource}
+    {srcN srcD srcL srcT : WireRow → Nat}
+    (hWire : WireSourceAt S recv.localReturn.records srcN srcD srcL srcT)
+    (rel : SourceReloc recv S srcN srcD srcL srcT)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
+      Result.ok (.Ok (), t') → r = .Ok ())
+    (preInput : ModuleInputAt recv.localReturn.before a.event.val)
+    (unmasked : recv.localReturn.before.views.partial_definitions.val = [])
+    {D₀ D' : TDiagramM} {t₀ : ModuleCut Nat} (ht₀ : D₀.inDom t₀) (hLe : D₀.Le D')
+    (hd' : D'.inDom (t₀.imported recv.localReturn.blocks))
+    (inv' : Inv fullInd C O Base D') (hc : Coherent D' O)
+    {eTgt : Nat} (hTgtRoot : t₀.root = .fresh eTgt)
+    (al : SourceChainAlignment recv S O D₀ t₀) :
+    Placed S recv (D'.world t₀ (hLe.inDom ht₀)) (D'.world _ hd') := by
+  let l := recv.localReturn
+  let k := l.blocks.length
+  let tgt : Fin (k + 1) → ModuleCut Nat := fun j => t₀.imported (l.blocks.take j.val)
+  have tgtIn : ∀ j : Fin (k + 1), D'.inDom (tgt j) := by
+    intro j
+    have hSplit : l.blocks = l.blocks.take j.val ++ l.blocks.drop j.val :=
+      (List.take_append_drop j.val l.blocks).symm
+    have hPre : (tgt j).IsPrefix (t₀.imported l.blocks) := by
+      dsimp only [tgt]
+      conv_rhs => rw [hSplit, imported_append_eq]
+      exact imported_isPrefix_eq _ _
+    exact hPre.inDom hd'
+  have hTgtLastEq : tgt (Fin.last k) = t₀.imported l.blocks := by
+    simp [tgt, k, Fin.last]
+  have hTgtRootChain : ∀ j : Fin (k + 1), (tgt j).root = .fresh eTgt := by
+    intro j
+    dsimp only [tgt]
+    suffices ∀ (u : ModuleCut Nat) (rs : List (ReplayBlock Nat)), (u.imported rs).root = u.root from
+      (this t₀ (l.blocks.take j.val)).trans hTgtRoot
+    intro u rs
+    induction rs generalizing u with
+    | nil => rfl
+    | cons r rs ih => exact (ih (u.push (.replay r))).trans rfl
+  have srcIn : ∀ j, D'.inDom (al.src j) := fun j => hLe.inDom (al.srcIn₀ j)
+  have hSrcRootJ : ∀ j : Fin (k + 1), (al.src j).root = .fresh al.eSrc := by
+    intro j
+    suffices ∀ (m : Nat) (j : Fin (k + 1)), j.val + m = k →
+        (al.src j).root = (al.src (Fin.last k)).root from
+      (this (k - j.val) j (by omega)).trans al.hSrcRoot
+    intro m
+    induction m with
+    | zero =>
+      intro j hm
+      obtain rfl : j = Fin.last k := Fin.ext (by simpa using hm)
+      rfl
+    | succ m ih =>
+      intro j hm
+      obtain ⟨j', rfl⟩ : ∃ j' : Fin k, j = j'.castSucc := ⟨⟨j.val, by omega⟩, Fin.ext rfl⟩
+      have hStep : (al.src j'.succ).root = (al.src j'.castSucc).root := by
+        rw [al.srcPush j']; rfl
+      exact hStep.symm.trans (ih j'.succ (by simp at hm ⊢; omega))
+  have hMorEx : ∀ j : Fin (k + 1), Nonempty (WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) al.φ) :=
+    fun j => coherence hc inv'.fresh (al.src j) (srcIn j) (hSrcRootJ j)
+      (tgt j) (tgtIn j) (hTgtRootChain j) al.φ (al.hEmbed j)
+  let mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) al.φ :=
+    fun j => Classical.choice (hMorEx j)
+  have tgtPush : ∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (.replay (l.blocks[j])) := by
+    intro j
+    dsimp only [tgt]
+    have hTake : l.blocks.take (j.val + 1) = l.blocks.take j.val ++ [l.blocks[j.val]'j.isLt] :=
+      List.take_succ_eq_append_getElem j.isLt
+    rw [show j.succ.val = j.val + 1 from rfl, hTake, imported_append_eq]
+    rfl
+  obtain ⟨hChain⟩ := placedChain hc mor al.srcItem (fun j => .replay (l.blocks[j]))
+    al.srcPush tgtPush al.hSameRec al.hEmbed
+  have hWorldKeep : ∀ j : Fin (S.localBlocks.length + 1),
+      S.prefixes.atPrefix j =
+        D'.world _ (srcIn (j.cast (congrArg (· + 1) al.hShape.symm))) :=
+    fun j => (al.hPrefixWorld j).trans (hLe.world _ _).symm
+  have hAbsent : ∀ addr o_r, recv.placement.place addr = some o_r → S.role addr = none →
+      (D'.world _ (tgtIn (Fin.last k))).coord o_r = none := by
+    intro addr o_r hPlace hRole
+    have hNotSafe := al.hSafeMatches addr o_r hPlace hRole
+    cases hC : (D'.world _ (tgtIn (Fin.last k))).coord o_r with
+    | none => rfl
+    | some rc =>
+      exfalso
+      have hCat := (inv'.ok _ (tgtIn (Fin.last k))).1.2.2.1
+      have hIn := (hCat.dom o_r).mp ⟨rc, hC⟩
+      rw [hTgtLastEq] at hIn
+      exact hNotSafe hIn
+  have hPlacedRaw :=
+    placed_of_placedChain recv hWire rel arc mapErr mapErrOk preInput unmasked mor hChain
+      al.hShape hWorldKeep al.hSrcSteps al.hPlaceAgrees al.hLocalDom al.hDepDom
+      al.hInstalled hAbsent
+  have hVEq : D'.world _ (tgtIn 0) = D'.world t₀ (hLe.inDom ht₀) :=
+    world_eq_of_cut_eq D' (by simp [tgt, ModuleCut.imported]) _ _
+  have hWEq : D'.world _ (tgtIn (Fin.last k)) = D'.world _ hd' :=
+    world_eq_of_cut_eq D' hTgtLastEq _ _
+  rw [hVEq, hWEq] at hPlacedRaw
+  exact hPlacedRaw
+
 /-- **Multi-Node `ReplayEq` Theorem (`ReceiverAt` + `ExternalBytesEq` / eligible `WriterAt` + `module_arms`):**
 given any nonempty list of selected plan nodes `nodes : List (SelectedNode a)` (mixing external
 leaves and eligible earlier writers) aligned with `D₀`, stepping `ModuleTheory.module_arms` ONCE
@@ -1284,8 +1386,6 @@ theorem import_section_replayEq {LaterOp : Type → Type} {b : BuildIdentity}
       CutOKM fullInd C O Base D' (t₀.imported recv.localReturn.blocks) hd' ∧
       ReplayEq nodes recv (D'.world t₀ (hLe.inDom ht₀)) (D'.world _ hd') := by
   let l := recv.localReturn
-  let k := l.blocks.length
-  let tgt : Fin (k + 1) → ModuleCut Nat := fun j => t₀.imported (l.blocks.take j.val)
   obtain ⟨D', hLe, hd', inv'⟩ :=
     import_blocks_inv l.blocks ht₀ inv₀ hMono fun D pre blk suf hSplit hLe ht hInv => by
       obtain ⟨n, hn, φ, hFresh, hInput, hOrgInj, hInj, hNodup, hPair, hToReady⟩ :=
@@ -1300,27 +1400,7 @@ theorem import_section_replayEq {LaterOp : Type → Type} {b : BuildIdentity}
         externalBytesEq_block_itemPlaced recv hWire rel arc mapErr mapErrOk preInput unmasked
           hBlkIn hInj hNodup (aligns n hn).hLocalDom hPair
       exact ⟨hFresh, hInput, hOrgInj, hToReady rel.ρ hItem hRowPlaced⟩
-  have tgtIn : ∀ j : Fin (k + 1), D'.inDom (tgt j) := by
-    intro j
-    have hSplit : l.blocks = l.blocks.take j.val ++ l.blocks.drop j.val :=
-      (List.take_append_drop j.val l.blocks).symm
-    have hPre : (tgt j).IsPrefix (t₀.imported l.blocks) := by
-      dsimp only [tgt]
-      conv_rhs => rw [hSplit, imported_append_eq]
-      exact imported_isPrefix_eq _ _
-    exact hPre.inDom hd'
   have hc : Coherent D' O := inv'.coherent (fun _ x _ κ _ r hr r' hr' h => hSameOrigin x κ r hr r' hr' h)
-  have hTgtLastEq : tgt (Fin.last k) = t₀.imported l.blocks := by
-    simp [tgt, k, Fin.last]
-  have hTgtRootChain : ∀ j : Fin (k + 1), (tgt j).root = .fresh eTgt := by
-    intro j
-    dsimp only [tgt]
-    suffices ∀ (u : ModuleCut Nat) (rs : List (ReplayBlock Nat)), (u.imported rs).root = u.root from
-      (this t₀ (l.blocks.take j.val)).trans hTgtRoot
-    intro u rs
-    induction rs generalizing u with
-    | nil => rfl
-    | cons r rs ih => exact (ih (u.push (.replay r))).trans rfl
   have hNodePlaced : ∀ n (hn : n ∈ nodes),
       n.matchesAcquisition ∧
       Placed n.source recv (D'.world t₀ (hLe.inDom ht₀)) (D'.world _ hd') := by
@@ -1333,65 +1413,8 @@ theorem import_section_replayEq {LaterOp : Type → Type} {b : BuildIdentity}
     have hRecsEq : recs = l.records := Option.some.inj (hDec.symm.trans l.decoded)
     subst hRecsEq
     obtain ⟨rel⟩ := hRelocs n hn srcN srcD srcL srcT hWire
-    let al := aligns n hn
-    have srcIn : ∀ j, D'.inDom (al.src j) := fun j => hLe.inDom (al.srcIn₀ j)
-    have hSrcRootJ : ∀ j : Fin (k + 1), (al.src j).root = .fresh al.eSrc := by
-      intro j
-      suffices ∀ (m : Nat) (j : Fin (k + 1)), j.val + m = k →
-          (al.src j).root = (al.src (Fin.last k)).root from
-        (this (k - j.val) j (by omega)).trans al.hSrcRoot
-      intro m
-      induction m with
-      | zero =>
-        intro j hm
-        obtain rfl : j = Fin.last k := Fin.ext (by simpa using hm)
-        rfl
-      | succ m ih =>
-        intro j hm
-        obtain ⟨j', rfl⟩ : ∃ j' : Fin k, j = j'.castSucc := ⟨⟨j.val, by omega⟩, Fin.ext rfl⟩
-        have hStep : (al.src j'.succ).root = (al.src j'.castSucc).root := by
-          rw [al.srcPush j']; rfl
-        exact hStep.symm.trans (ih j'.succ (by simp at hm ⊢; omega))
-    have hMorEx : ∀ j : Fin (k + 1), Nonempty (WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) al.φ) :=
-      fun j => coherence hc inv'.fresh (al.src j) (srcIn j) (hSrcRootJ j)
-        (tgt j) (tgtIn j) (hTgtRootChain j) al.φ (al.hEmbed j)
-    let mor : ∀ j, WMor (D'.world _ (srcIn j)) (D'.world _ (tgtIn j)) al.φ :=
-      fun j => Classical.choice (hMorEx j)
-    have tgtPush : ∀ j : Fin k, tgt j.succ = (tgt j.castSucc).push (.replay (l.blocks[j])) := by
-      intro j
-      dsimp only [tgt]
-      have hTake : l.blocks.take (j.val + 1) = l.blocks.take j.val ++ [l.blocks[j.val]'j.isLt] :=
-        List.take_succ_eq_append_getElem j.isLt
-      rw [show j.succ.val = j.val + 1 from rfl, hTake, imported_append_eq]
-      rfl
-    obtain ⟨hChain⟩ := placedChain hc mor al.srcItem (fun j => .replay (l.blocks[j]))
-      al.srcPush tgtPush al.hSameRec al.hEmbed
-    have hWorldKeep : ∀ j : Fin (n.source.localBlocks.length + 1),
-        n.source.prefixes.atPrefix j =
-          D'.world _ (srcIn (j.cast (congrArg (· + 1) al.hShape.symm))) :=
-      fun j => (al.hPrefixWorld j).trans (hLe.world _ _).symm
-    have hAbsent : ∀ addr o_r, recv.placement.place addr = some o_r → n.source.role addr = none →
-        (D'.world _ (tgtIn (Fin.last k))).coord o_r = none := by
-      intro addr o_r hPlace hRole
-      have hNotSafe := al.hSafeMatches addr o_r hPlace hRole
-      cases hC : (D'.world _ (tgtIn (Fin.last k))).coord o_r with
-      | none => rfl
-      | some rc =>
-        exfalso
-        have hCat := (inv'.ok _ (tgtIn (Fin.last k))).1.2.2.1
-        have hIn := (hCat.dom o_r).mp ⟨rc, hC⟩
-        rw [hTgtLastEq] at hIn
-        exact hNotSafe hIn
-    have hPlacedRaw :=
-      placed_of_placedChain recv hWire rel arc mapErr mapErrOk preInput unmasked mor hChain
-        al.hShape hWorldKeep al.hSrcSteps al.hPlaceAgrees al.hLocalDom al.hDepDom
-        al.hInstalled hAbsent
-    have hVEq : D'.world _ (tgtIn 0) = D'.world t₀ (hLe.inDom ht₀) :=
-      world_eq_of_cut_eq D' (by simp [tgt, ModuleCut.imported]) _ _
-    have hWEq : D'.world _ (tgtIn (Fin.last k)) = D'.world _ hd' :=
-      world_eq_of_cut_eq D' hTgtLastEq _ _
-    rw [hVEq, hWEq] at hPlacedRaw
-    exact ⟨hMatch, hPlacedRaw⟩
+    exact ⟨hMatch, placed_of_alignment recv hWire rel arc mapErr mapErrOk preInput unmasked ht₀ hLe hd' inv' hc
+      hTgtRoot (aligns n hn)⟩
   have hSameSeed : SameSeed (D'.world t₀ (hLe.inDom ht₀)) (D'.world _ hd') := by
     cases nodes with
     | nil => exact (hNonempty rfl).elim

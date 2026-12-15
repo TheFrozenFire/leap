@@ -106,7 +106,7 @@ private theorem read_level_prefix (imported : Slice parse.artifact.InstalledRows
   generalize measured : levelsCount.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input reader rows index
       returned verdict final tail result with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call completed
     rw [parse.artifact.arena.read_tables_loop0_loop0] at call
     split at call
@@ -328,7 +328,7 @@ private theorem read_name_prefix (imported : Slice parse.artifact.InstalledRows)
   generalize measured : namesCount.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input reader rows index
       returned verdict final tail result with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call completed
     rw [parse.artifact.arena.read_tables_loop0] at call
     split at call

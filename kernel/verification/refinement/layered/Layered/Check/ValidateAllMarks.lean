@@ -19,15 +19,6 @@ namespace Layered.Check
 def RootMarked (a : parse.Input) (r : U32) : Prop :=
   DepMarked a r ∨ QuietLeaf (termCell a.t.scope) r
 
-private theorem owner_index' {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok x) :
-    v.val[i.val]? = some x := by
-  rw [alloc.vec.Vec.index_slice_index] at h
-  unfold alloc.vec.Vec.index_usize at h
-  cases hg : v.val[i.val]? with
-  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
-  | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
-
 /-- The monotonic walk's loop (`parse.rs`) keeps every mark of the stream memo. -/
 theorem dep_mono_loop_marks
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
@@ -52,11 +43,79 @@ theorem dep_mono_loop_marks
       MarkedS a.stream_memo u → MarkedS b.stream_memo u := by
     obtain ⟨_, rfl⟩ := string_literal_support_package call
     exact id
-  simp only [lift, bind_ok] at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; first | exact hu | contradiction)
-    | (apply ih _ _ _ h hok; solve_by_elim (maxDepth := 12) [keepBit, keepString])
+  obtain ⟨⟨o, todo1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact hu
+  | some e =>
+    obtain ⟨s, -, h⟩ := bind_eq_ok h
+    obtain ⟨nv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hk1 : ∀ x, s1 = .inr x → MarkedS (Sum.elim (fun p : parse.Input × alloc.vec.Vec U32 => p.1)
+        (fun p : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32 => p.2.1) x).stream_memo u := by
+      cases nv with
+      | Const n _ =>
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r <;> cases Result.ok_injective hs1 <;> intro x hx <;> cases hx <;> exact hu
+      | App _ _ | Lam _ _ | Pi _ _ =>
+        cases Result.ok_injective hs1
+        intro x hx
+        cases hx
+      | Let a b c =>
+        obtain ⟨⟨b1, sm⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨t2, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b2, sm1⟩, h2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨t3, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b3, sm2⟩, h3, hs1⟩ := bind_eq_ok hs1
+        have hm := keepBit h3 (keepBit h2 (keepBit h1 hu))
+        cases b3
+        · obtain ⟨t4, -, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1
+          intro x hx
+          cases hx
+          exact hm
+        · cases Result.ok_injective hs1
+          intro x hx
+          cases hx
+          exact hm
+      | Proj n _ a =>
+        obtain ⟨⟨b1, sm⟩, h1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨t2, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        have hm := keepBit h1 hu
+        cases r <;> cases Result.ok_injective hs1 <;> intro x hx <;> cases hx <;> exact hm
+      | Nat =>
+        obtain ⟨s2, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r <;> cases Result.ok_injective hs1 <;> intro x hx <;> cases hx <;> exact hu
+      | Str =>
+        obtain ⟨⟨r, self1⟩, h1, hs1⟩ := bind_eq_ok hs1
+        have hm := keepString h1 hu
+        cases r <;> cases Result.ok_injective hs1 <;> intro x hx <;> cases hx <;> exact hm
+      | Bound _ | Free _ | «Sort» _ =>
+        cases Result.ok_injective hs1
+        intro x hx
+        cases hx
+        exact hu
+    have hk2 : MarkedS (Sum.elim (fun p : parse.Input × alloc.vec.Vec U32 => p.1)
+        (fun p : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32 => p.2.1) s2).stream_memo u := by
+      rcases s1 with ⟨todo2, a, b⟩ | x
+      · obtain ⟨⟨b1, sm⟩, h1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨t3, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨b2, sm1⟩, h2, hs2⟩ := bind_eq_ok hs2
+        have hm := keepBit h2 (keepBit h1 hu)
+        cases b2
+        · obtain ⟨t4, -, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2
+          exact hm
+        · cases Result.ok_injective hs2
+          exact hm
+      · cases Result.ok_injective hs2
+        exact hk1 _ rfl
+    rcases s2 with ⟨self1, todo2⟩ | t
+    · exact ih todo2 self1 out h hok u hk2
+    · cases Result.ok_injective h
+      exact hk2
 
 /-- `check_dependencies_monotonic` (`parse.rs`) keeps every mark of the stream memo and marks its root. -/
 theorem dep_mono_marks {self self' : parse.Input} {root : U32}

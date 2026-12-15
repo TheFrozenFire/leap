@@ -35,18 +35,101 @@ theorem mark_dependency_rootFp {self self' : parse.Input} {e : U32} {b : Bool}
   unwind h
   all_goals (cases Result.ok_injective h; exact RootFp.refl _)
 
+private def depsS1RootFp (self : parse.Input) :
+    _root_.Sum (alloc.vec.Vec U32 × U32 × U32)
+      (_root_.Sum (parse.Input × alloc.vec.Vec U32)
+        (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)) → Prop
+  | .inl _ => True
+  | .inr (.inl p) => RootFp p.1 self
+  | .inr (.inr t) => RootFp t.2.1 self
+
+private def depsS2RootFp (self : parse.Input) :
+    _root_.Sum (parse.Input × alloc.vec.Vec U32)
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32) → Prop
+  | .inl p => RootFp p.1 self
+  | .inr t => RootFp t.2.1 self
+
 theorem check_dependencies_loop_rootFp :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok res → RootFp res.2.1 self := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; first | exact RootFp.refl _ | exact string_literal_support_rootFp ‹_›)
-    | (have h1 := ih _ _ _ h
-       first
-         | exact h1
-         | exact h1.trans (string_literal_support_rootFp ‹_›))
+  obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact RootFp.refl _
+  | some e =>
+    dsimp only at h
+    obtain ⟨s, _, h⟩ := bind_eq_ok h
+    obtain ⟨nv, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hfp1 : depsS1RootFp self s1 := by
+      cases nv with
+      | Const n _ =>
+        dsimp only at hs1
+        obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+        cases r <;> (cases Result.ok_injective hs1; exact RootFp.refl _)
+      | App a b | Lam a b | Pi a b =>
+        cases Result.ok_injective hs1; trivial
+      | Let a b c =>
+        dsimp only at hs1
+        obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b1, nm⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨nm1, v, todo2⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨i1, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b2, nm2⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨nm3, v1, todo3⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨i2, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b3, nm4⟩, _, hs1⟩ := bind_eq_ok hs1
+        cases b3 <;> simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Bool.false_eq_true] at hs1
+        · obtain ⟨v2, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨todo4, _, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1; exact RootFp.refl _
+        · cases Result.ok_injective hs1; exact RootFp.refl _
+      | Proj n _ a =>
+        dsimp only at hs1
+        obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b, nm⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨nm1, v, todo2⟩, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+        cases r <;> (cases Result.ok_injective hs1; exact RootFp.refl _)
+      | Nat =>
+        dsimp only at hs1
+        obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+        cases r <;> (cases Result.ok_injective hs1; exact RootFp.refl _)
+      | Str =>
+        dsimp only at hs1
+        obtain ⟨⟨r, self1⟩, hstr, hs1⟩ := bind_eq_ok hs1
+        have hfp := string_literal_support_rootFp hstr
+        cases r <;> (cases Result.ok_injective hs1; exact hfp)
+      | _ =>
+        cases Result.ok_injective hs1; exact RootFp.refl _
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hfp2 : depsS2RootFp self s2 := by
+      cases s1 with
+      | inl t =>
+        dsimp only at hs2
+        obtain ⟨i, _, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨b1, nm⟩, _, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨nm1, v, todo3⟩, _, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨i1, _, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨b2, nm2⟩, _, hs2⟩ := bind_eq_ok hs2
+        cases b2 <;> simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Bool.false_eq_true] at hs2
+        · obtain ⟨v1, _, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨todo4, _, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2; exact RootFp.refl _
+        · cases Result.ok_injective hs2; exact RootFp.refl _
+      | inr s3 =>
+        cases Result.ok_injective hs2
+        cases s2 <;> exact hfp1
+    cases s2 with
+    | inl p =>
+      exact (ih _ _ _ h).trans hfp2
+    | inr t =>
+      cases Result.ok_injective h
+      exact hfp2
 
 theorem check_dependencies_monotonic_loop_rootFp :
     ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
@@ -110,6 +193,23 @@ theorem check_dependencies_rootFp {self self' : parse.Input} {e : U32}
     · cases Result.ok_injective h
       exact hm
 
+private def ueS1RootFp (self : parse.Input) :
+    _root_.Sum
+      (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32 × U32 × U32)
+      (_root_.Sum
+        (parse.Input × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32)
+        (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)) → Prop
+  | .inl _ => True
+  | .inr (.inl t) => RootFp t.1 self
+  | .inr (.inr p) => RootFp p.2 self
+
+private def ueS2RootFp (self : parse.Input) :
+    _root_.Sum
+      (parse.Input × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32)
+      (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) → Prop
+  | .inl t => RootFp t.1 self
+  | .inr p => RootFp p.2 self
+
 theorem check_uninterpreted_expr_loop0_rootFp (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input)
@@ -119,10 +219,147 @@ theorem check_uninterpreted_expr_loop0_rootFp (params : Slice U32)
       RootFp (litOut res) self := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res h
-  unwind h using [string_literal_support_rootFp, check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut, RootFp, and_true])
-    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut, RootFp, and_true])
+  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact RootFp.refl _
+  | some expr =>
+    dsimp only at h
+    obtain ⟨⟨b, seen1⟩, _, h⟩ := bind_eq_ok h
+    cases b with
+    | false =>
+      exact ih _ _ _ _ h
+    | true =>
+      obtain ⟨s, _, h⟩ := bind_eq_ok h
+      obtain ⟨nv, _, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      have hfp1 : ueS1RootFp self s1 := by
+        cases nv with
+        | «Sort» level =>
+          dsimp only at hs1
+          obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
+          cases b1 <;> simp only [↓reduceIte, Bool.false_eq_true] at hs1
+          · obtain ⟨e, _, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1; exact RootFp.refl _
+          · cases Result.ok_injective hs1; exact RootFp.refl _
+        | Const nm empty =>
+          dsimp only at hs1
+          obtain ⟨a, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨o1, _, hs1⟩ := bind_eq_ok hs1
+          cases o1 <;> dsimp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at hs1
+          · obtain ⟨e, _, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1; exact RootFp.refl _
+          · obtain ⟨i1, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨o2, _⟩, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+            have hfp3 : match s3 with | .inl _ => True | .inr t => RootFp t.1 self := by
+              cases s2 with
+              | inr p =>
+                cases Result.ok_injective hs3; trivial
+              | inl t =>
+                dsimp only at hs3
+                obtain ⟨levels, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨i2, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+                have hfp4 : match s4 with | .inl _ => True | .inr t => RootFp t.1 self := by
+                  split at hs4
+                  · obtain ⟨i3, _, hs4⟩ := bind_eq_ok hs4
+                    obtain ⟨e, _, hs4⟩ := bind_eq_ok hs4
+                    cases Result.ok_injective hs4; trivial
+                  · obtain ⟨s5, _, hs4⟩ := bind_eq_ok hs4
+                    obtain ⟨iter, _, hs4⟩ := bind_eq_ok hs4
+                    obtain ⟨s6, hs6, hs4⟩ := bind_eq_ok hs4
+                    have h6 := check_uninterpreted_expr_loop0_loop0_eq' hs6
+                    cases s6 with
+                    | inl i3 =>
+                      cases Result.ok_injective hs4
+                      simp only [ueOut] at h6
+                      change RootFp i3 self
+                      rw [h6]; exact RootFp.refl _
+                    | inr p =>
+                      cases Result.ok_injective hs4; trivial
+                cases s4 with
+                | inl p =>
+                  cases Result.ok_injective hs3; trivial
+                | inr t1 =>
+                  cases Result.ok_injective hs3; exact hfp4
+            cases s3 with
+            | inl p =>
+              cases Result.ok_injective hs1; exact RootFp.refl _
+            | inr t =>
+              cases Result.ok_injective hs1; exact hfp3
+        | App a b1 | Lam a b1 | Pi a b1 =>
+          cases Result.ok_injective hs1; trivial
+        | Let a b1 c =>
+          dsimp only at hs1
+          obtain ⟨ret2, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨ret3, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨ret4, _, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1; exact RootFp.refl _
+        | Proj nm _ argument =>
+          dsimp only at hs1
+          obtain ⟨a, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨o1, _, hs1⟩ := bind_eq_ok hs1
+          cases o1 <;> dsimp only [core.option.Option.is_none, ↓reduceIte, Bool.false_eq_true] at hs1
+          · obtain ⟨e, _, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1; exact RootFp.refl _
+          · obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+            have hfp2 : match s2 with | .inl _ => True | .inr t => RootFp t.1 self := by
+              cases r with
+              | Err e =>
+                cases Result.ok_injective hs2; trivial
+              | Ok val =>
+                dsimp only at hs2
+                obtain ⟨s3, _, hs2⟩ := bind_eq_ok hs2
+                cases s3 with
+                | inl p =>
+                  dsimp only at hs2
+                  obtain ⟨todo1, _, hs2⟩ := bind_eq_ok hs2
+                  cases Result.ok_injective hs2; exact RootFp.refl _
+                | inr r1 =>
+                  cases Result.ok_injective hs2; trivial
+            cases s2 with
+            | inl r1 =>
+              cases Result.ok_injective hs1; exact RootFp.refl _
+            | inr t =>
+              cases Result.ok_injective hs1; exact hfp2
+        | Nat =>
+          dsimp only at hs1
+          obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+          cases r <;> (cases Result.ok_injective hs1; exact RootFp.refl _)
+        | Str =>
+          dsimp only at hs1
+          obtain ⟨⟨r, self1⟩, hstr, hs1⟩ := bind_eq_ok hs1
+          have hfp := string_literal_support_rootFp hstr
+          cases r <;> (cases Result.ok_injective hs1; exact hfp)
+        | _ =>
+          cases Result.ok_injective hs1; exact RootFp.refl _
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      have hfp2 : ueS2RootFp self s2 := by
+        cases s1 with
+        | inl t =>
+          dsimp only at hs2
+          obtain ⟨todo1, _, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨todo2, _, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2; exact RootFp.refl _
+        | inr s3 =>
+          cases Result.ok_injective hs2
+          cases s2 <;> exact hfp1
+      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+      cases s2 with
+      | inl t =>
+        cases Result.ok_injective hs3
+        exact (ih _ _ _ _ h).trans hfp2
+      | inr p =>
+        cases Result.ok_injective hs3
+        cases Result.ok_injective h
+        exact hfp2
 
 theorem check_uninterpreted_expr_rootFp {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}

@@ -939,13 +939,11 @@ private theorem restore_input_frame {before after : parse.Input}
   simp only [alloc.vec.Vec.is_empty, bind_ok] at call
   cases contents : before.views.partial_definitions.val with
   | nil =>
-    simp only [contents, List.isEmpty_nil, not_true_eq_false, decide_false, Bool.false_eq_true,
-      ↓reduceIte] at call
+    simp only [contents, List.isEmpty_nil] at call
     cases Result.ok_injective call
     exact ⟨.inl ⟨rfl, rfl⟩, rfl, rfl, rfl⟩
   | cons row rest =>
-    simp only [contents, List.isEmpty_cons, Bool.false_eq_true, not_false_eq_true,
-      decide_true, ↓reduceIte] at call
+    simp only [contents, List.isEmpty_cons] at call
     obtain ⟨⟨views, environment⟩, restored, call⟩ := bind_eq_ok call
     unfold parse.transaction.Input.clear_checking_stores_for_mask parse.views.Input.refresh_context at call
     iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call

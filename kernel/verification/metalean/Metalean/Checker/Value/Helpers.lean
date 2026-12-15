@@ -201,7 +201,7 @@ private theorem lift_denotes_aux {ζ : Sigs} {E : Env ζ} {ℓ k d : Nat} :
       KExpr.Denotes E ℓ (k + d + c) (e.lift c d) (e'.rename (Ren.liftN (Ren.wkN d) c)) := by
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro c e e' hsz h
     have recCall : ∀ {c' : Nat} {e₁ : KExpr} {e₁' : Expr ζ ℓ (k + c')},
         sizeOf e₁ < sizeOf e → KExpr.Denotes E ℓ (k + c') e₁ e₁' →
@@ -568,7 +568,7 @@ private theorem instSubst_denotes_aux {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ m 
         (Expr.subst (σ.liftN c) (e'.instL fun j => (⟦rls j⟧ : Level ℓ₂))) := by
   intro k
   induction k using Nat.strong_induction_on with
-  | h k ih =>
+  | ind k ih =>
     intro c e e' hsz he
     have recCall : ∀ {c' : Nat} {d : KExpr} {d' : Expr ζ ℓ₁ (m + c')},
         sizeOf d < sizeOf e → KExpr.Denotes E ℓ₁ (m + c') d d' →
