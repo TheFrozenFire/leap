@@ -595,15 +595,35 @@ send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
     "dependencyBuildMode": "never",
 }})
 diags = None
-while (m := recv(deadline)) is not None:
-    if m.get("method") == "textDocument/publishDiagnostics" and m["params"].get("uri") == top_path.as_uri():
-        diags = m["params"].get("diagnostics", [])
+saw_progress = False
+saw_empty_progress = False
+done = False
+while time.time() < deadline:
+    m = recv(deadline)
+    if m is None:
         break
-proc.terminate()
+    method = m.get("method")
+    if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == top_path.as_uri():
+        diags = m["params"].get("diagnostics", [])
+        if saw_empty_progress:
+            done = True
+            break
+    elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == top_path.as_uri():
+        proc_list = m["params"].get("processing", [])
+        if any(p.get("kind", 1) == 1 for p in proc_list):
+            saw_progress = True
+            saw_empty_progress = False
+        else:
+            saw_empty_progress = True
+            if saw_progress or any(p.get("kind") == 2 for p in proc_list):
+                done = True
+                break
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
 try: proc.wait(timeout=10)
 except subprocess.TimeoutExpired: proc.kill()
-print(json.dumps({"diags": diags}))
-sys.exit(0 if diags is not None else 1)
+print(json.dumps({"done": done, "diags": diags}))
+sys.exit(0 if done else 1)
 PY
 c_dep_lsp=$?
 cp "$w/po-dep/top/.lake/leap/deps/Base.messages" "$out/po-dep-lsp-Base.messages" 2>/dev/null || true
