@@ -1322,4 +1322,36 @@ mod tests {
             (std::path::PathBuf::from("/other/.lake/config/0/lakefile.olean"), false),
         );
     }
+
+    #[test]
+    fn observed_after_rename_separates_post_build_observations() {
+        let mut io = Io::default();
+        let meta = std::path::PathBuf::from("/tmp/leap-meta.json");
+        let natives = std::path::PathBuf::from("/tmp/leap-natives.json");
+        io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()));
+        assert!(io.is_observing());
+        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/lakefile.lean")); });
+        // Publishing meta freezes the first bucket; compiler spawns during buildNativesLines are ignored.
+        io.note_rename(&meta);
+        assert!(!io.is_observing());
+        io.record(|o| {
+            o.spawned.push(Spawn {
+                cmd: "cc".into(),
+                args: vec![],
+                cwd: std::path::PathBuf::from("/ws"),
+                env: vec![],
+                inherit_env: true,
+            });
+        });
+        // Publishing natives opens the second bucket for the read-only `nativesCheckLines` pass.
+        io.note_rename(&natives);
+        assert!(io.is_observing());
+        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/c/add.c")); });
+        let before = io.take_observed().expect("before observations");
+        let after = io.take_observed_after().expect("after observations");
+        assert!(before.read.contains(std::path::Path::new("/ws/lakefile.lean")));
+        assert!(before.spawned.is_empty());
+        assert!(after.read.contains(std::path::Path::new("/ws/c/add.c")));
+        assert!(after.spawned.is_empty());
+    }
 }

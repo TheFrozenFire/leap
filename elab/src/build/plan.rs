@@ -2687,4 +2687,141 @@ mod tests {
         assert!(ws_plan.root_server_options.is_none(), "empty [] rootServerOptions must normalize to None");
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn workspace_catalog_resolves_siblings_targets_kept_and_falls_back_cleanly() {
+        use super::{CatalogResolve, WorkspaceCatalog, resolve_targets_from_catalog};
+        let tmp = std::env::temp_dir().join(format!("leap-catalog-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("src/App")).unwrap();
+        std::fs::create_dir_all(tmp.join("dep/Dep")).unwrap();
+        std::fs::write(tmp.join("dep/Dep/Base.lean"), "def depBase := 1\n").unwrap();
+        std::fs::write(tmp.join("src/App/Common.lean"), "import Dep.Base\ndef c := depBase\n").unwrap();
+        std::fs::write(tmp.join("src/App/ModA.lean"), "import App.Common\ndef a := c\n").unwrap();
+        std::fs::write(tmp.join("src/App/ModB.lean"), "import App.Common\ndef b := c\n").unwrap();
+        std::fs::write(tmp.join("src/Main.lean"), "import App.ModA\ndef main : IO Unit := pure ()\n").unwrap();
+        std::fs::write(tmp.join("Scratch.lean"), "def s := 1\n").unwrap();
+
+        let catalog: WorkspaceCatalog = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "libs": [
+                {
+                    "pkgId": "ws",
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "pkgPrettyName": "ws",
+                    "pkgDir": tmp.display().to_string(),
+                    "name": "App",
+                    "srcDir": tmp.join("src").display().to_string(),
+                    "roots": ["App"],
+                    "globs": [{"kind": "submodules", "name": "App"}],
+                    "settings": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": true
+                },
+                {
+                    "pkgId": "dep",
+                    "pkgBaseName": "dep",
+                    "pkgKeyName": "dep",
+                    "pkgPrettyName": "dep",
+                    "pkgDir": tmp.join("dep").display().to_string(),
+                    "name": "Dep",
+                    "srcDir": tmp.join("dep").display().to_string(),
+                    "roots": ["Dep"],
+                    "globs": [{"kind": "submodules", "name": "Dep"}],
+                    "settings": [],
+                    "precompile": false,
+                    "allowNonModules": true,
+                    "requiresModuleSystem": false,
+                    "hasNatives": false
+                }
+            ],
+            "exes": [
+                {
+                    "pkgBaseName": "ws",
+                    "pkgKeyName": "ws",
+                    "name": "app_cli",
+                    "file": tmp.join(".lake/build/bin/app-cli").display().to_string(),
+                    "rootSrcStem": tmp.join("src/Main").display().to_string(),
+                    "root": {
+                        "name": "Main",
+                        "file": tmp.join("src/Main.lean").display().to_string(),
+                        "relFile": "src/Main.lean",
+                        "pkgId": "ws",
+                        "pkgBaseName": "ws",
+                        "pkgKeyName": "ws",
+                        "pkgPrettyName": "ws",
+                        "libName": "app_cli",
+                        "settings": [],
+                        "precompile": false,
+                        "allowNonModules": true,
+                        "requiresModuleSystem": false,
+                        "hasNatives": false
+                    }
+                }
+            ],
+            "packages": [
+                {"baseName": "ws", "keyName": "ws", "defaultTargets": ["App"], "customTargets": ["auditModules"]},
+                {"baseName": "dep", "keyName": "dep", "defaultTargets": ["Dep"], "customTargets": []}
+            ],
+            "env": [],
+            "rootLeanOptions": [],
+            "rootLeanArgs": [],
+            "moreGlobalServerArgs": [],
+            "rootServerOptions": []
+        }))
+        .unwrap();
+
+        let kept = tmp.join("dependencies.txt");
+        std::fs::write(&kept, "Dep.Base\n").unwrap();
+
+        // 1. Sibling file path resolves directly with preserved natives and kept external deps.
+        match resolve_targets_from_catalog(&catalog, &[tmp.join("src/App/ModB.lean").display().to_string()], &kept, &tmp) {
+            CatalogResolve::Resolved { plan, listed_dirs, .. } => {
+                assert_eq!(plan.targets.len(), 1);
+                assert_eq!(plan.targets[0].modules, vec!["App.ModB"]);
+                let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
+                assert_eq!(names, vec!["Dep.Base", "App.Common", "App.ModB"]);
+                assert_eq!(plan.natives.len(), 1);
+                assert_eq!(plan.natives[0].library, "App");
+                assert!(!listed_dirs.is_empty(), "root_modules glob dir must be tracked for invalidation");
+            }
+            _ => panic!("expected sibling file resolution"),
+        }
+
+        // 2. Named module target resolves directly.
+        match resolve_targets_from_catalog(&catalog, &[String::from("App.ModA")], &kept, &tmp) {
+            CatalogResolve::Resolved { plan, .. } => {
+                assert_eq!(plan.targets[0].modules, vec!["App.ModA"]);
+            }
+            _ => panic!("expected named module resolution"),
+        }
+
+        // 3. Executable target resolves with exe metadata.
+        match resolve_targets_from_catalog(&catalog, &[String::from("app_cli")], &kept, &tmp) {
+            CatalogResolve::Resolved { plan, .. } => {
+                assert_eq!(plan.targets[0].exe.as_ref().unwrap().root, "Main");
+            }
+            _ => panic!("expected exe resolution"),
+        }
+
+        // 4. Scratch file outside declared libs returns UnknownTarget (matching Lake) without spawning resolver.
+        assert!(matches!(
+            resolve_targets_from_catalog(&catalog, &[tmp.join("Scratch.lean").display().to_string()], &kept, &tmp),
+            CatalogResolve::UnknownTarget
+        ));
+
+        // 5. Facets (`:`), `@pkg`, custom targets, and unknown bare specs fall back cleanly to `LakeOptions`.
+        for spec in ["App.ModA:olean", "+App.ModA:olean", "@ws/App", "auditModules", "app-cli", "NoSuchTarget"] {
+            assert!(
+                matches!(resolve_targets_from_catalog(&catalog, &[spec.to_owned()], &kept, &tmp), CatalogResolve::Fallback),
+                "expected Fallback for `{spec}`"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
