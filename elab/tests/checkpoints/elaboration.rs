@@ -692,5 +692,5 @@ fn read_select_rebuilds_synth_cache_from_outer() {
 
 #[test]
 fn nested_projections_reduce_before_assigning_the_structure() {
-    check_project(&[("CompPoly", include_str!("../fixtures/projection_dependent_width.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/projection_dependent_width.lean"))]);
 }
