@@ -372,8 +372,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
     | inr _ => exact (MBody.evalWith_lift_ok run).1
     | inl _ =>
       obtain ⟨_, _, previous, run⟩ := bind_body_ok run
-      rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.2] at flat; cases flat)
-        legal previous, bind_ok]
+      rw [verified_interner.Interner.get_U32_src legal previous, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ previous
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨next, copied, run⟩ := bind_lift_ok run
@@ -467,8 +466,7 @@ private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storag
     obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
     rw [lifted, bind_ok]
   obtain ⟨_, _, heads, run⟩ := body_bind_ok run
-  rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.1] at flat; cases flat)
-    legal heads, bind_ok]
+  rw [verified_interner.Interner.get_U32_src legal heads, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ heads
   replace legal := allReplies_suffix (pre ▸ legal)
   obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
@@ -553,8 +551,7 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
       exact (MBody.evalWith_lift_ok finish).1
     | inl _ =>
       obtain ⟨_, _, prev, work⟩ := bind_body_ok work
-      rw [verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.2] at flat; cases flat)
-        legal prev, bind_ok]
+      rw [verified_interner.Interner.get_U32_src legal prev, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ prev
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
@@ -728,7 +725,7 @@ private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Stora
     by_cases included : inc = true
     · replace heads := (body_dite_pos included).symm.trans heads
       obtain ⟨_, _, entry, heads⟩ := body_bind_ok heads
-      have eq := verified_interner.Interner.get_U32_src (fun _ flat => by rw [bases.1] at flat; cases flat) legal entry
+      have eq := verified_interner.Interner.get_U32_src legal entry
       rw [ite_eq_left included, eq, bind_ok]
       exact (body_lift_ok heads).1
     · rw [ite_eq_right included]

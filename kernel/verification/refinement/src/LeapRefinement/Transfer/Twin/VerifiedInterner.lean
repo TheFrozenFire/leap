@@ -51,12 +51,11 @@ theorem verified_interner.Interner.get_src
   | some val => exact (body_lift_ok h).1
 
 /-- A returning pure run of `Interner::get` at the `U32`/`U32` instantiation (`TermHints`' interner) gives the
-source equation: the `tail` hash-map lookup, and on a miss the `base` deref and one `Map::get`. -/
+source equation: the `tail` hash-map lookup, and on a miss the `base` deref and one `Map::get`. No flat-base
+premise is needed because `PairU32U32` decodes to `.fail .panic`. -/
 theorem verified_interner.Interner.get_U32_src
     {self : verified_interner.Interner U32 U32} {key : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
-    (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11
         self key).eval
@@ -75,7 +74,7 @@ theorem verified_interner.Interner.get_U32_src
     have hm' : alloc.sync.Arc.deref self.base = m := Result.ok_injective hm
     subst hm'
     rw [hm, bind_ok]
-    exact mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
+    exact mapGet_panic_PairU32U32 hq h
   | some val => exact (body_lift_ok h).1
 
 /-- The exclusive borrow returns the same base it was given. -/

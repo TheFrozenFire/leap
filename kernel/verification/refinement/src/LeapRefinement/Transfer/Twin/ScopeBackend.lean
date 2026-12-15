@@ -1207,7 +1207,7 @@ theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag
   rw [hmi, bind_ok]
   obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
   have ho' := Leap.Host.Transfer.verified_interner.Interner.get_U32_src
-    (self := self.heads) (key := tag) hfmH hq ho
+    (self := self.heads) (key := tag) hq ho
   obtain ⟨p0, hp0⟩ := body_prefix _ _ ho
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
   rw [ho', bind_ok]
@@ -1794,7 +1794,7 @@ theorem scope_backend.TermHints.pop_src {hints : scope_backend.TermHints} {tag i
   unfold scope_backend.TermHints.pop
   obtain ⟨_, _, headRead, h⟩ := body_bind_ok h
   rw [verified_interner.Interner.get_U32_src (self := hints.heads) (key := tag)
-    hheads hq headRead, bind_ok]
+    hq headRead, bind_ok]
   obtain ⟨same, compare, h⟩ := body_bind_lift_ok h
   rw [compare, bind_ok]
   by_cases different : same = true
@@ -1806,7 +1806,7 @@ theorem scope_backend.TermHints.pop_src {hints : scope_backend.TermHints} {tag i
   replace hq := allReplies_suffix (before ▸ hq)
   obtain ⟨older, _, olderRead, h⟩ := body_bind_ok h
   rw [verified_interner.Interner.get_U32_src (self := hints.previous) (key := id)
-    hprev hq olderRead, bind_ok]
+    hq olderRead, bind_ok]
   obtain ⟨_, before⟩ := body_prefix _ _ olderRead
   replace hq := allReplies_suffix (before ▸ hq)
   cases older with
@@ -1908,30 +1908,6 @@ theorem scope_backend.Storage.rewind_loop_src
   · rw [ite_eq_right removing]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removing).symm.trans run)).1
 
-private theorem interner_get_U32_panic_src
-    {self : verified_interner.Interner U32 U32} {key : U32}
-    {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11
-        self key).eval
-      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11
-        self key).entry q = ok (r, rest)) :
-    verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord self key = ok r := by
-  unfold Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11 at h
-  unfold verified_interner.Interner.get
-  obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
-  rw [ho, bind_ok]
-  cases o with
-  | none =>
-    obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
-    have hm' : alloc.sync.Arc.deref self.base = m := Result.ok_injective hm
-    subst hm'
-    rw [hm, bind_ok]
-    exact mapGet_panic_PairU32U32 hq h
-  | some _ => exact (body_lift_ok h).1
-
 /-- A returning pure run of `Storage::find_hinted_loop0` gives the source equation. -/
 theorem scope_backend.Storage.find_hinted_loop0_src
     {next : Option U32} {s : scope_backend.Storage} {hash : U64} {includeBase leaf : Bool}
@@ -1998,7 +1974,7 @@ theorem scope_backend.Storage.find_hinted_loop0_src
       obtain ⟨_, preMatch⟩ := body_prefix _ _ check
       have legalMatch := allReplies_suffix (preMatch ▸ legal')
       obtain ⟨nextId, midNext, get, run'⟩ := bind_body_ok run'
-      rw [interner_get_U32_panic_src legalMatch get, bind_ok]
+      rw [verified_interner.Interner.get_U32_src legalMatch get, bind_ok]
       obtain ⟨_, preNext⟩ := body_prefix _ _ get
       exact ih () (nextId, s', hash', hInclude', node', leaf') _ _ _
         (MBody.evalWith_call_ok run') hpacked' hextra' hlevels' hnats' hstrs'
@@ -2032,7 +2008,7 @@ theorem scope_backend.Storage.find_hinted_src
           U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 s.hints.heads tag) = ok next := by
     by_cases hInclude : includeBase = true
     · rw [ite_eq_left hInclude]
-      exact interner_get_U32_panic_src hq ((body_dite_pos hInclude).symm.trans get)
+      exact verified_interner.Interner.get_U32_src hq ((body_dite_pos hInclude).symm.trans get)
     · rw [ite_eq_right hInclude]
       exact (body_lift_ok ((body_dite_neg hInclude).symm.trans get)).1
   rw [source, bind_ok]
