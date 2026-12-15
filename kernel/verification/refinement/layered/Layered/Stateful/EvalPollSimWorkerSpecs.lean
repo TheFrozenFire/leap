@@ -3287,6 +3287,65 @@ worker_member Engine.source_sort_level (en, ty, env₁, source) ih legal ready r
   exact ⟨fun t ht h _ => ⟨trivial, front.1 t ht h⟩, fun ctx ht hk h => ⟨trivial, front.2.1 ctx ht hk h⟩,
     fun k h => ⟨trivial, front.2.2.trans h⟩⟩
 
+local macro "return_pi_frame " kept:ident : tactic => `(tactic| (
+  refine ⟨fun t ht h bound => ⟨?_, $kept.1 t ht h⟩,
+    fun ctx ht hk h => ⟨trivial, $kept.2.1 ctx ht hk h⟩, fun k h => ⟨trivial, $kept.2.2.trans h⟩⟩
+  first | exact trivial | exact bound | exact bound.2))
+
+worker_member Engine.pi_apply (en, pi, a) ih legal ready run =>
+  obtain ⟨route, mid, step, finish⟩ := MBody.evalWith_bind_ok run
+  cases pi
+  case Value =>
+    obtain ⟨⟨r, last⟩, _, call, step⟩ := bind_call_ok step
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial, trivial⟩
+    obtain ⟨_, mapRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+    cases Result.ok_injective ret
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    have kept : WorkerKept en last :=
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    unfold core.result.Result.map at mapRun
+    cases r
+    case Ok =>
+      obtain ⟨_, value, mapRun⟩ := bind_eq_ok mapRun
+      cases Result.ok_injective value
+      cases Result.ok_injective mapRun
+      return_pi_frame kept
+    cases Result.ok_injective mapRun
+    return_pi_frame kept
+  all_goals
+    cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+    obtain ⟨_, _, finish⟩ := bind_lift_ok finish
+    obtain ⟨_, _, _, finish⟩ := bind_body_ok finish
+    have ret := (MBody.evalWith_lift_ok finish).1
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    have same := WorkerKept.refl en
+    split at ret
+    · iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      return_pi_frame same
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isFalse =>
+      obtain ⟨⟨_, last⟩, extend, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      have kept : WorkerKept en last :=
+        ⟨fun t ht h => (nbe.Engine.extend.phys_kept t _ _ _ _ extend ht h).2,
+          fun ctx ht hk h => (nbe.Engine.extend.names_kept ctx _ _ _ _ extend ht hk h).2,
+          (nbe.Engine.extend.key_kept _ _ _ _ _ extend rfl).2⟩
+      return_pi_frame kept
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    · cases Result.ok_injective ret
+      return_pi_frame same
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨r, last⟩, lookup, ret⟩ := bind_eq_ok ret
+    have kept : WorkerKept en last :=
+      ⟨fun t ht h => (nbe.Engine.lookup.phys_kept t _ _ _ _ lookup ht h).2,
+        fun ctx ht hk h => (nbe.Engine.lookup.names_kept ctx _ _ _ _ lookup ht hk h).2,
+        (nbe.Engine.lookup.key_kept _ _ _ _ _ lookup rfl).2⟩
+    cases r <;> cases Result.ok_injective ret <;> return_pi_frame kept
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3368,6 +3427,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.source_sort_level.index
   · subst i
     exact Worker.Engine.source_sort_level own t e c hst x
+  by_cases member : i = Engine.pi_apply.index
+  · subst i
+    exact Worker.Engine.pi_apply own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
