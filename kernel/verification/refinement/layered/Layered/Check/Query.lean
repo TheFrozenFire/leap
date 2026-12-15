@@ -263,14 +263,11 @@ theorem open_loop0_loop0_ok (n q : Usize) :
       simp only at hspec
       try dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
-      try dsimp only at hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
       · simp only [hq, ↓reduceIte] at hin
         obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
         obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
         exact .lamFirst hq hspec hsub hloc hpush hst
@@ -281,16 +278,12 @@ theorem open_loop0_loop0_ok (n q : Usize) :
       simp only at hspec
       try dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
-      try dsimp only at hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
       · simp only [hq, ↓reduceIte] at hin
         obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨vv, t2⟩, hsub2, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
         obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
         exact .letFirst hq hspec hsub hsub2 hloc hpush hst

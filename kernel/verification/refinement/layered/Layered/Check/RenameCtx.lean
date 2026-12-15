@@ -125,34 +125,35 @@ theorem exprDenotes_maxBound_le {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     | _ => simp_all
 
 
-private theorem rawTermDenotes_bound_inv {nodes : Nat → Option expr_ast.Node} {e idx : U32} {r : RawTerm}
+theorem rawTermDenotes_bound_inv {nodes : Nat → Option expr_ast.Node} {e idx : U32} {r : RawTerm}
     (hc : nodes e.val = some (.Bound idx)) (hr : RawTermDenotes nodes e r) : r = .bound idx.val := by
   cases hr with
   | bound hc' => rw [hc] at hc'; cases hc'; rfl
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem rawTermDenotes_app_inv {nodes : Nat → Option expr_ast.Node} {e f a : U32} {r : RawTerm}
+theorem rawTermDenotes_app_inv {nodes : Nat → Option expr_ast.Node} {e f a : U32} {r : RawTerm}
     (hc : nodes e.val = some (.App f a)) (hr : RawTermDenotes nodes e r) :
     ∃ rf ra, r = .app rf ra ∧ RawTermDenotes nodes f rf ∧ RawTermDenotes nodes a ra := by
   cases hr with
   | app hc' hrf hra => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, hrf, hra⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem rawTermDenotes_lam_inv {nodes : Nat → Option expr_ast.Node} {e t b : U32} {r : RawTerm}
+theorem rawTermDenotes_lam_inv {nodes : Nat → Option expr_ast.Node} {e t b : U32} {r : RawTerm}
     (hc : nodes e.val = some (.Lam t b)) (hr : RawTermDenotes nodes e r) :
     ∃ rt rb, r = .lam rt rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes b rb := by
   cases hr with
   | lam hc' hrt hrb => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, hrt, hrb⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem rawTermDenotes_pi_inv {nodes : Nat → Option expr_ast.Node} {e t b : U32} {r : RawTerm}
-    (hc : nodes e.val = some (.Pi t b)) (hr : RawTermDenotes nodes e r) :
-    ∃ rt rb, r = .pi rt rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes b rb := by
+/-- A raw Π node's reading decomposes into its domain's and body's readings. -/
+theorem rawTermDenotes_pi_inv {nodes : Nat → Option expr_ast.Node} {e a b : U32} {r : RawTerm}
+    (hr : RawTermDenotes nodes e r) (hc : nodes e.val = some (.Pi a b)) :
+    ∃ ra rb, r = .pi ra rb ∧ RawTermDenotes nodes a ra ∧ RawTermDenotes nodes b rb := by
   cases hr with
-  | pi hc' hrt hrb => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, hrt, hrb⟩
-  | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
+  | pi hc' ha hb => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, ha, hb⟩
+  | _ => rename_i hc'; rw [hc] at hc'; cases hc'
 
-private theorem rawTermDenotes_letE_inv {nodes : Nat → Option expr_ast.Node} {e t v b : U32} {r : RawTerm}
+theorem rawTermDenotes_letE_inv {nodes : Nat → Option expr_ast.Node} {e t v b : U32} {r : RawTerm}
     (hc : nodes e.val = some (.Let t v b)) (hr : RawTermDenotes nodes e r) :
     ∃ rt rv rb, r = .letE rt rv rb ∧
       RawTermDenotes nodes t rt ∧ RawTermDenotes nodes v rv ∧ RawTermDenotes nodes b rb := by
@@ -167,7 +168,7 @@ private theorem rawTermDenotes_proj_inv {nodes : Nat → Option expr_ast.Node} {
   | proj hc' hrs => rw [hc] at hc'; cases hc'; exact ⟨_, rfl, hrs⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e f a : U32} {f' a' : Expr ζ ℓ n}
     (hc : nodes e.val = some (.App f a)) (hpt : ExprProjTeleOK E B nodes e (.app f' a')) :
@@ -176,7 +177,7 @@ private theorem exprProjTeleOK_app_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.
   | app hcp hpf hpa => rw [hc] at hcp; cases hcp; exact ⟨hpf, hpa⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t b : U32} {t' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Lam t b)) (hpt : ExprProjTeleOK E B nodes e (.lam t' b')) :
@@ -185,7 +186,7 @@ private theorem exprProjTeleOK_lam_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.
   | lam hcp hpt' hpb => rw [hc] at hcp; cases hcp; exact ⟨hpt', hpb⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t b : U32} {t' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Pi t b)) (hpt : ExprProjTeleOK E B nodes e (.forallE t' b')) :
@@ -194,7 +195,7 @@ private theorem exprProjTeleOK_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.a
   | pi hcp hpt' hpb => rw [hc] at hcp; cases hcp; exact ⟨hpt', hpb⟩
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
-private theorem exprProjTeleOK_letE_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem exprProjTeleOK_letE_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat}
     {e t v b : U32} {t' v' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
     (hc : nodes e.val = some (.Let t v b)) (hpt : ExprProjTeleOK E B nodes e (.letE t' v' b')) :
@@ -399,7 +400,7 @@ theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
     exact ⟨.lam hc dt db, .lam hc pt pb⟩
   | @pi n₁ m₁ Ξ₁ φ₁ e t b t' b' hc _ _ iht ihb =>
     intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTy⟩
-    obtain ⟨rt, rb, rfl, hrt, hrb⟩ := rawTermDenotes_pi_inv hc hr
+    obtain ⟨rt, rb, rfl, hrt, hrb⟩ := rawTermDenotes_pi_inv hr hc
     obtain ⟨hpt', hpb⟩ := exprProjTeleOK_pi_inv hc hpt
     simp only [RawTerm.maxBound, Nat.max_le] at hmb
     rw [Expr.subst_forallE] at hTy
