@@ -1426,8 +1426,7 @@ private theorem slots_sound_quotLiftDF
     (ihβ : SlotsSound E₀ I K Γ β₁ β₂ (.sort l₂))
     (ihf : SlotsSound E₀ I K Γ f₁ f₂ (.forallE α₁ β₁.wk))
     (ihh : SlotsSound E₀ I K Γ h₁ h₂ (Quot.compatType ((E₀.snoc (.inductive I)).get η).eqHead l₂ α₁ r₁ β₁ f₁))
-    (iha : SlotsSound E₀ I K Γ a₁ a₂ (.quot η l₁ α₁ r₁))
-    (hr : K.allow η .quotLiftDF) :
+    (iha : SlotsSound E₀ I K Γ a₁ a₂ (.quot η l₁ α₁ r₁)) :
     SlotsSound E₀ I K Γ (.quotLift η l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁) (.quotLift η l₁ l₂ α₂ r₂ β₂ f₂ h₂ a₂) β₁ := by
   cases η with
   | there η₀ =>
@@ -1459,8 +1458,7 @@ private theorem slots_sound_quotIndDF
     (ihβ : SlotsSound E₀ I K Γ β₁ β₂ (Quot.motiveType η l α₁ r₁))
     (ihf : SlotsSound E₀ I K Γ f₁ f₂ (Quot.minorType η l α₁ r₁ β₁))
     (iha : SlotsSound E₀ I K Γ a₁ a₂ (.quot η l α₁ r₁))
-    (ihres : SlotsSound E₀ I K Γ (.app β₁ a₁) (.app β₂ a₂) .prop)
-    (hr : K.allow η .quotIndDF) :
+    (ihres : SlotsSound E₀ I K Γ (.app β₁ a₁) (.app β₂ a₂) .prop) :
     SlotsSound E₀ I K Γ (.quotInd η l α₁ r₁ β₁ f₁ a₁) (.quotInd η l α₂ r₂ β₂ f₂ a₂) (.app β₁ a₁) := by
   cases η with
   | there η₀ =>
@@ -1494,8 +1492,7 @@ private theorem slots_sound_quotIota
     (iha : SlotsSound E₀ I K Γ a a α)
     (ihl : SlotsSound E₀ I K Γ (.quotLift η l₁ l₂ α r β f h (.quotMk η l₁ α r a))
       (.quotLift η l₁ l₂ α r β f h (.quotMk η l₁ α r a)) β)
-    (ihrhs : SlotsSound E₀ I K Γ (.app f a) (.app f a) β)
-    (hr : K.allow η .quotIota) :
+    (ihrhs : SlotsSound E₀ I K Γ (.app f a) (.app f a) β) :
     SlotsSound E₀ I K Γ (.quotLift η l₁ l₂ α r β f h (.quotMk η l₁ α r a)) (.app f a) β := by
   cases η with
   | there η₀ =>
@@ -1630,12 +1627,12 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       simp only [slotInterp_relType] at hr'
       simp only [slotInterp_quotMk_there, slotInterp_quot_there, slotInterp_sort] at hα ⊢
       exact .quotMkDF hα hr' ha
-  | @quotLiftDF n Γ η l₁ l₂ α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ h₁ h₂ a₁ a₂ _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha =>
-    exact slots_sound_quotLiftDF ihα ihr ihβ ihf ihh iha hr
-  | @quotIndDF n Γ η l α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ a₁ a₂ _ _ _ _ _ _ hr ihα ihr ihβ ihf iha ihres =>
-    exact slots_sound_quotIndDF ihα ihr ihβ ihf iha ihres hr
-  | @quotIota n Γ η l₁ l₂ α r β f h a _ _ _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha ihl ihrhs =>
-    exact slots_sound_quotIota ihα ihr ihβ ihf ihh iha ihl ihrhs hr
+  | @quotLiftDF n Γ η l₁ l₂ α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ h₁ h₂ a₁ a₂ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    exact slots_sound_quotLiftDF ihα ihr ihβ ihf ihh iha
+  | @quotIndDF n Γ η l α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ a₁ a₂ _ _ _ _ _ _ _ ihα ihr ihβ ihf iha ihres =>
+    exact slots_sound_quotIndDF ihα ihr ihβ ihf iha ihres
+  | @quotIota n Γ η l₁ l₂ α r β f h a _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha ihl ihrhs =>
+    exact slots_sound_quotIota ihα ihr ihβ ihf ihh iha ihl ihrhs
   | @etaStruct n Γ ι' η s c ls ps is maj hs _ _ _ hr ihps ihmaj ihre =>
     cases η with
     | here => exact absurd (hK _ hr) (by simp)
