@@ -25,7 +25,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / 'bench/lean-tests'))
 sys.path.insert(0, str(HERE))
-from verdict import MILESTONE, MILESTONE_LIMITS, lean_version, milestone_regressions, previous_milestone
+from verdict import (MILESTONE, MILESTONE_LIMITS, MILESTONE_MEMORY, kernel_release, lean_version, milestone_regressions,
+                     previous_milestone, previous_wall, wall_comparable)
 MILESTONE_ITEMS = {label for label, _ in MILESTONE_LIMITS.values()}
 SPLIT, REPS, HOURS = 3, 4, 3
 # Each cold-build shard's workspace (nightly.sh's, the Lake projects' from nightly-lake.txt).
@@ -58,19 +59,26 @@ def signature(text):
     return re.sub(r'[0-9]+', 'N', re.sub(r'\b[\w.]*\.[\w.]+\b', 'X', text))[:80]
 
 
-# The previous night's milestone results ({shard: result.json}), each milestone probe's reference.
+# The earlier milestone results the night's own compared with ({(shard, 'memory' or 'wall'): result.json}), each
+# milestone probe's reference: verdict.py's previous_milestone and previous_wall.
 baseline = {}
 
 
 def judge(part, item, d):
     """Whether item fails in probe directory d: True, False, or None (no result: the probe did not get to it)."""
     if part in MILESTONE:
-        if part not in baseline:
-            return None
         result = json.loads((d / 'result.json').read_text()) if (d / 'result.json').is_file() else None
         if not result or result.get('exit') != 0:
             return None
-        return item in milestone_regressions(baseline[part], result)
+        # A probe measured on another CPU model or kernel than its reference does not compare with it (verdict.py's
+        # rules): its result is unknown, not a pass.
+        if item == 'wall':
+            ref = baseline.get((part, 'wall'))
+            return item in milestone_regressions(ref, result, ('wallSeconds',)) if ref and wall_comparable(ref, result) else None
+        ref = baseline.get((part, 'memory'))
+        if not ref or kernel_release(ref) != kernel_release(result):
+            return None
+        return item in milestone_regressions(ref, result, MILESTONE_MEMORY)
     if part == 'tests':
         import run
         deviations = dict(l.split('\t', 1) for l in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
@@ -155,9 +163,11 @@ def main():
     new = {k: v for k, v in failures(out).items() if k not in failures(previous)}
     for part in MILESTONE:
         path = out / part / 'result.json'
-        found = path.is_file() and previous_milestone(out, part, json.loads(path.read_text()))
-        if found:
-            baseline[part] = found[1]
+        if path.is_file():
+            result = json.loads(path.read_text())
+            for kind, find in (('memory', previous_milestone), ('wall', previous_wall)):
+                if (found := find(out, part, result)):
+                    baseline[(part, kind)] = found[1]
     # One representative per shard and signature, at most REPS per shard.
     groups, reps = {}, {}
     for (part, item), first in sorted(new.items()):
@@ -224,10 +234,13 @@ def main():
         return found, left
 
     ends = round_([(c, part, items) for part, items in by_part.items() for c in (head, prev)])
-    unreproduced = [k for k in reps if ends[(head, *k)] is not True]
+    unreproduced = [k for k in reps if ends[(head, *k)] is False]
+    # No result at the head that compares (a milestone probe on another CPU model or kernel than its reference, or a
+    # probe that did not finish): not bisected, and not taken for a pass.
+    unjudged = [k for k in reps if ends[(head, *k)] is None]
     data = [k for k in reps if ends[(head, *k)] is True and ends[(prev, *k)] is True]
     # Bisect main's first-parent line: each item's first failing commit on it, a landing's merge or a commit of main.
-    pending, unresolved = bisect_line(commits, prev, [k for k in reps if k not in unreproduced and k not in data])
+    pending, unresolved = bisect_line(commits, prev, [k for k in reps if k not in unreproduced and k not in unjudged and k not in data])
     pending = list(pending.items())
     # A merge on that line brings in its second parent's commits (land merges main into the branch it lands, which main
     # then takes): when an item fails at the second parent too, the change came in through it, and the merge only
@@ -291,6 +304,9 @@ def main():
         lines.append(f'unresolved between {lo[:12]} and {hi[:12]} (its {HOURS} hours ran out): {k[0]} {k[1]}')
     for k in unreproduced:
         lines.append(f'passing at {head[:12]} in a focused probe, not bisected: {k[0]} {k[1]}')
+    for k in unjudged:
+        lines.append(f'no comparable result at {head[:12]} in a probe (another CPU model or kernel than its reference, '
+                     f'or the probe did not finish), not bisected: {k[0]} {k[1]}')
     for k in data:
         lines.append(f'failing at the previous nightly ({prev[:12]}) too in a probe, not bisected: {k[0]} {k[1]}')
     lines.append(f'{len(new)} new failures against {previous.name}, {len(reps)} representatives, {len(commits)} commits')

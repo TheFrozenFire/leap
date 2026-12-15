@@ -82,7 +82,8 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(out / 'memory-milestone/result.json', cur)
             failures = []
             rep = verdict.milestone(out, 'memory-milestone', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual(failures, [])
+            # No earlier run to compare the wall time with: incomplete, not passed.
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'wall comparable run incomplete')])
             self.assertEqual(rep['metrics']['anon']['stock']['status'], 'pass')
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'pass')
 
@@ -90,7 +91,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(out / 'memory-milestone/result.json', make_result('leap', 'root', 3.05, 6.05, kernel=K70))
             failures = []
             rep = verdict.milestone(out, 'memory-milestone', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'pss over stock')])
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone', 'pss over stock'), ('memory-milestone', 'wall comparable run incomplete')])
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'fail')
 
     def test_insufficient_matched_stock_samples_is_incomplete_not_pass(self):
@@ -107,6 +108,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             self.assertEqual([(p, i) for p, i, _ in failures], [
                 ('memory-milestone', 'anon stock baseline incomplete'),
                 ('memory-milestone', 'pss stock baseline incomplete'),
+                ('memory-milestone', 'wall comparable run incomplete'),
             ])
             self.assertEqual(rep['stockMatched'], 0)
             self.assertEqual(rep['stockExcluded'], 2)
@@ -127,7 +129,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             write_json(out / 'memory-milestone-user/result.json', make_result('leap', 'user', 3.12, 5.78, kernel=K70))
             failures = []
             rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone-user', 'pss stock baseline incomplete')])
+            self.assertEqual([(p, i) for p, i, _ in failures], [('memory-milestone-user', 'pss stock baseline incomplete'), ('memory-milestone-user', 'wall comparable run incomplete')])
             self.assertEqual(rep['metrics']['anon']['stock']['status'], 'pass')
             self.assertEqual(rep['metrics']['pss']['stock']['status'], 'incomplete')
 
@@ -145,8 +147,9 @@ class MilestoneKernelMatchTest(unittest.TestCase):
 
             failures = []
             rep = verdict.milestone(out, 'memory-milestone-user', failures, stock_root=sroot, lean_of=lambda _: '4.36.0')
-            self.assertEqual(len(failures), 2)
+            self.assertEqual(len(failures), 3)
             self.assertTrue(all(i.endswith('incomplete') for _, i, _ in failures))
+            self.assertEqual(rep['wall']['previous']['status'], 'unavailable')
             self.assertEqual(rep['kernel'], None)
             self.assertEqual(rep['stockMatched'], 0)
             self.assertEqual(rep['stockExcluded'], 2)
@@ -316,3 +319,104 @@ class MilestoneKernelMatchTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# The root milestone's saved runs (nightly result.json values): wall seconds, calibrations, CPU and kernel.
+M2 = 'AMD EPYC family 26 model 2 L3 32 MiB'
+M68 = 'AMD EPYC family 26 model 68 L3 32 MiB'
+SAVED = {
+    'main-1213-1533-00ea92cb3': (822.625474751, (1.3384, 1.2718), M2, K70),
+    'main-1215-0300-634b9739e': (968.444814432, (1.2286, 1.2284), M2, K70),
+    'probe-7097715b2278': (815.854419189, (1.0433, 1.0181), M68, K70),
+    'probe-634b9739ed92': (1335.04202765, (1.4139, 1.2102), M68, K70),
+}
+
+
+def saved(name, rev=REV_B):
+    wall, cal, cpu, kernel = SAVED[name]
+    r = make_result('leap', 'root', 3.11, 4.43, kernel=kernel, wall=wall, rev=rev, cal=cal)
+    r['machine']['cpu'] = cpu
+    return r
+
+
+class MilestoneWallComparabilityTest(unittest.TestCase):
+    def nightly(self, tmp, runs):
+        nightly = Path(tmp) / 'nightly'
+        for name, result in runs:
+            write_json(nightly / name / 'memory-milestone/result.json', result)
+        return nightly
+
+    def judge(self, nightly, name):
+        failures = []
+        rep = verdict.milestone(nightly / name, 'memory-milestone', failures, stock_root=Path('/nonexistent'), lean_of=lambda _: '4.36.0')
+        return [(i, f) for _, i, f in failures if not i.endswith('stock baseline incomplete')], rep
+
+    def test_same_cpu_saved_runs_compare_and_fail_over_the_limit(self):
+        # 12-15 against 12-13 15:33, both on model 2 and kernel 7.0: the wall gate compares them, unchanged.
+        with tempfile.TemporaryDirectory() as tmp:
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', saved('main-1213-1533-00ea92cb3', REV_A)),
+                                   ('main-1215-0300-634b9739e', saved('main-1215-0300-634b9739e'))])
+            failures, rep = self.judge(n, 'main-1215-0300-634b9739e')
+            self.assertEqual([i for i, _ in failures], ['wall'])
+            self.assertIn('+25%', failures[0][1])
+            self.assertEqual(rep['wall']['previous']['run'], 'main-1213-1533-00ea92cb3')
+
+    def test_genuine_regression_on_the_same_cpu_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slower = saved('main-1213-1533-00ea92cb3')
+            slower['wallSeconds'] *= 1.3
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', saved('main-1213-1533-00ea92cb3', REV_A)), ('main-1214-0300-x', slower)])
+            failures, _ = self.judge(n, 'main-1214-0300-x')
+            self.assertEqual([i for i, _ in failures], ['wall'])
+            within = saved('main-1213-1533-00ea92cb3')
+            within['wallSeconds'] *= 1.05
+            n = self.nightly(tmp, [('main-1214-0300-x', within)])
+            self.assertEqual(self.judge(n, 'main-1214-0300-x')[0], [])
+
+    def test_another_cpu_model_is_skipped_for_the_same_model_further_back(self):
+        # A newer run on model 68 is not the 12-15 run's reference: the older model-2 run is.
+        with tempfile.TemporaryDirectory() as tmp:
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', saved('main-1213-1533-00ea92cb3', REV_A)),
+                                   ('main-1214-0300-m68', saved('probe-7097715b2278', REV_A)),
+                                   ('main-1215-0300-634b9739e', saved('main-1215-0300-634b9739e'))])
+            _, rep = self.judge(n, 'main-1215-0300-634b9739e')
+            self.assertEqual(rep['wall']['previous']['run'], 'main-1213-1533-00ea92cb3')
+
+    def test_no_comparable_run_is_incomplete_never_passed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Only a model-2 run before a model-68 one (the saved old probe, raw 1% faster yet +26% at its calibration).
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', saved('main-1213-1533-00ea92cb3', REV_A)),
+                                   ('main-1215-0300-m68', saved('probe-7097715b2278'))])
+            failures, rep = self.judge(n, 'main-1215-0300-m68')
+            self.assertEqual([i for i, _ in failures], ['wall comparable run incomplete'])
+            self.assertEqual(rep['wall']['previous']['status'], 'unavailable')
+            self.assertIn(M68, rep['wall']['previous']['reason'])
+            # The same CPU without calibrations is no comparison either.
+            uncalibrated = saved('main-1213-1533-00ea92cb3', REV_A)
+            del uncalibrated['calibrationSeconds']
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', uncalibrated), ('main-1215-0300-634b9739e', saved('main-1215-0300-634b9739e'))])
+            self.assertEqual([i for i, _ in self.judge(n, 'main-1215-0300-634b9739e')[0]], ['wall comparable run incomplete'])
+            # An unknown CPU model, likewise.
+            unknown = saved('main-1215-0300-634b9739e')
+            del unknown['machine']['cpu']
+            n = self.nightly(tmp, [('main-1213-1533-00ea92cb3', saved('main-1213-1533-00ea92cb3', REV_A)), ('main-1216-0300-x', unknown)])
+            self.assertEqual([i for i, _ in self.judge(n, 'main-1216-0300-x')[0]], ['wall comparable run incomplete'])
+
+    def test_bisect_probe_on_another_cpu_model_is_unknown_not_a_failure(self):
+        import runpy
+        bisect = runpy.run_path(str(GATE / 'nightly-bisect.py'), run_name='nightly_bisect')
+        with tempfile.TemporaryDirectory() as tmp:
+            bisect['baseline'][('memory-milestone', 'wall')] = saved('main-1213-1533-00ea92cb3', REV_A)
+            bisect['baseline'][('memory-milestone', 'memory')] = saved('main-1213-1533-00ea92cb3', REV_A)
+            probe = lambda name: (write_json(Path(tmp) / name / 'result.json', saved(name)), Path(tmp) / name)[1]
+            # Both saved probes ran on model 68 against the model-2 reference: neither compares.
+            for name in ('probe-7097715b2278', 'probe-634b9739ed92'):
+                self.assertIsNone(bisect['judge']('memory-milestone', 'wall', probe(name)))
+                # Memory compares on the same kernel, whatever the CPU.
+                self.assertFalse(bisect['judge']('memory-milestone', 'anon', probe(name)))
+            # A probe on the reference's model compares: the 12-15 run's own numbers fail it.
+            self.assertTrue(bisect['judge']('memory-milestone', 'wall', probe('main-1215-0300-634b9739e')))
+            other_kernel = saved('main-1215-0300-634b9739e')
+            other_kernel['machine']['kernel'] = K68
+            write_json(Path(tmp) / 'k68/result.json', other_kernel)
+            self.assertIsNone(bisect['judge']('memory-milestone', 'anon', Path(tmp) / 'k68'))

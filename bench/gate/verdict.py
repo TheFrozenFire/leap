@@ -239,18 +239,34 @@ def kernel_release(result):
     return k.strip() if isinstance(k, str) and k.strip() else None
 
 
-def milestone_regressions(before, after):
-    """{measure name: description} of AFTER's milestone measures (result.json's) over BEFORE's by more than their
-    limits (MILESTONE_LIMITS)."""
+def cpu_model(result):
+    """The CPU model recorded in RESULT (machine.cpu), or None when unknown."""
+    c = (result.get('machine') or {}).get('cpu')
+    return c.strip() if isinstance(c, str) and c.strip() else None
+
+
+def wall_comparable(before, after):
+    """Whether the wall times of two milestone results compare: both measured, with their calibrations, on the same CPU
+    model and running kernel release. A model's 8-core build speed is its own, which the single-core calibration does
+    not measure (one model calibrates faster and builds slower than another)."""
+    return all(r.get('wallSeconds') and r.get('calibrationSeconds') for r in (before, after)) and \
+        cpu_model(after) is not None and cpu_model(before) == cpu_model(after) and \
+        kernel_release(after) is not None and kernel_release(before) == kernel_release(after)
+
+
+def milestone_regressions(before, after, measures):
+    """{measure name: description} of AFTER's milestone MEASURES (result.json's keys) over BEFORE's by more than their
+    limits (MILESTONE_LIMITS). The wall time only between results whose wall times compare (wall_comparable)."""
     found = {}
-    for key, (label, percent) in MILESTONE_LIMITS.items():
+    for key in measures:
+        label, percent = MILESTONE_LIMITS[key]
         a, b = before.get(key), after.get(key)
         if not (a and b):
             continue
         if key == 'wallSeconds':
-            ca, cb = (sum(r['calibrationSeconds']) / 2 if r.get('calibrationSeconds') else None for r in (before, after))
-            if not (ca and cb):
+            if not wall_comparable(before, after):
                 continue
+            ca, cb = (sum(r['calibrationSeconds']) / 2 for r in (before, after))
             if 100 * (b / cb - a / ca) > percent * (a / ca):
                 found[label] = (f'{label} {a} s -> {b} s, at the VM\'s speed (calibration {ca:.2f} s -> {cb:.2f} s, steal '
                                 f'{after.get("stealPercent")}%) +{100 * (b / cb - a / ca) / (a / ca):.0f}%, over its {percent}%')
@@ -266,19 +282,30 @@ def lean_version(revision):
     return toolchain.removeprefix('leanprover/lean4:v')
 
 
-def previous_milestone(out, name, result, lean_of=lean_version):
+def earlier_milestone(out, name, result, matches, lean_of=lean_version):
     """(directory, result) of the newest nightly before OUT (beside it, by name) whose milestone shard NAME passed on
-    RESULT's Mathlib pin, Lean version and running kernel release (None when RESULT's kernel is unknown or unmatched)."""
-    kernel = kernel_release(result)
-    if kernel is None:
-        return None
+    RESULT's Mathlib pin and Lean version and `matches` it (a predicate on its result), or None."""
     lean = lean_of(result['revision'])
     for d in sorted((d for d in out.parent.iterdir() if d.is_dir() and d.name < out.name), reverse=True):
         r = json.loads((d / name / 'result.json').read_text()) if (d / name / 'result.json').is_file() else None
         if (r and r.get('exit') == 0 and r.get('mathlib') == result['mathlib']
-                and lean_of(r['revision']) == lean and kernel_release(r) == kernel):
+                and lean_of(r['revision']) == lean and matches(r)):
             return d, r
     return None
+
+
+def previous_milestone(out, name, result, lean_of=lean_version):
+    """The earlier milestone run RESULT's memory compares with: on its running kernel release (None when RESULT's kernel
+    is unknown or unmatched)."""
+    kernel = kernel_release(result)
+    if kernel is None:
+        return None
+    return earlier_milestone(out, name, result, lambda r: kernel_release(r) == kernel, lean_of=lean_of)
+
+
+def previous_wall(out, name, result, lean_of=lean_version):
+    """The earlier milestone run RESULT's wall time compares with (wall_comparable), or None."""
+    return earlier_milestone(out, name, result, lambda r: wall_comparable(r, result), lean_of=lean_of)
 
 
 def stock_lean_version(result):
@@ -326,7 +353,8 @@ def milestone(out, name, failures, stock_root=None, lean_of=lean_version):
     kernel = kernel_release(result)
     stock = stock_milestone(result, stock_root=stock_root, lean_of=lean_of)
     previous = previous_milestone(out, name, result, lean_of=lean_of)
-    regs = milestone_regressions(previous[1], result) if previous else {}
+    regs = milestone_regressions(previous[1], result, MILESTONE_MEMORY) if previous else {}
+    wall = previous_wall(out, name, result, lean_of=lean_of)
     report = {
         'shard': name,
         'shape': result.get('shape', 'root' if name == 'memory-milestone' else 'user'),
@@ -337,6 +365,7 @@ def milestone(out, name, failures, stock_root=None, lean_of=lean_version):
         'stockExcluded': stock['excluded'],
         'previousRun': previous[0].name if previous else None,
         'metrics': {},
+        'wall': {'seconds': result.get('wallSeconds'), 'cpu': cpu_model(result)},
     }
     for key in MILESTONE_MEMORY:
         label = MILESTONE_LIMITS[key][0]
@@ -388,6 +417,19 @@ def milestone(out, name, failures, stock_root=None, lean_of=lean_version):
     if previous:
         for label, text in regs.items():
             failures.append((name, label, f'{text} against {previous[0].name}'))
+    # The wall time compares only with a run on the same CPU model and kernel: without one it is not judged, and the
+    # milestone is incomplete, never passed.
+    if wall:
+        wall_regs = milestone_regressions(wall[1], result, ('wallSeconds',))
+        report['wall']['previous'] = {'status': 'comparable', 'run': wall[0].name, 'seconds': wall[1]['wallSeconds'],
+                                      'regression': 'wall' in wall_regs}
+        for label, text in wall_regs.items():
+            failures.append((name, label, f'{text} against {wall[0].name}'))
+    else:
+        why = (f'no earlier passing run with a calibrated wall time on the same pin, Lean version, kernel '
+               f'{kernel or "(unknown)"} and CPU {cpu_model(result) or "(unknown)"}')
+        report['wall']['previous'] = {'status': 'unavailable', 'reason': why}
+        failures.append((name, 'wall comparable run incomplete', f'incomplete: {why}: the wall time is not judged'))
     return report
 
 
@@ -417,6 +459,14 @@ def format_milestone_summary(reports):
             else:
                 pv_str = f'prev comparable Leap: unavailable ({pv.get("reason", "unmatched")})'
             lines.append(f'  {label:4s} {cur} | {st_str} | {pv_str}')
+        w = rep.get('wall', {})
+        pw = w.get('previous', {})
+        if pw.get('status') == 'comparable':
+            pw_str = f'prev {pw["run"]} on the same CPU: {pw["seconds"]:.0f} s' + (', REGRESSION' if pw['regression'] else '')
+        else:
+            pw_str = f'prev comparable wall: INCOMPLETE ({pw.get("reason", "unmatched")})'
+        seconds = f'{w["seconds"]:.0f} s' if w.get('seconds') else 'missing'
+        lines.append(f'  wall {seconds} on {w.get("cpu") or "an unknown CPU"} | {pw_str}')
     return lines
 
 
