@@ -6658,7 +6658,7 @@ theorem checker_telescope_param_domains_success_control
     cases Result.ok_injective eq
     exact front.thenRun (quiet_clear tail clean (by reads_within))
 
-private theorem ctor_ind_app_same {ck ck' : check.Checker} {e : U32}
+theorem ctor_ind_app_same {ck ck' : check.Checker} {e : U32}
     {inds : Slice inductive.Ind} {params levels : Slice U32}
     {res : Option (Usize × alloc.vec.Vec U32)} {q rest : Cursor pureSignature}
     (run : (Twin.Body.Kernel.inductive.ind_app ck e inds params levels).eval

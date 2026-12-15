@@ -337,6 +337,13 @@ theorem BodyRefuses.lift_bind {α β : Type} {v : Result α} {g : α → Body pu
   obtain ⟨a, hv, back⟩ := body_bind_lift_ok run
   exact h a hv q y rest back
 
+/-- A sequence of bodies rejects when its continuation rejects at every value. -/
+theorem BodyRefuses.bind {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β} {accept : β → Prop}
+    (h : ∀ a, BodyRefuses (g a) accept) : BodyRefuses (b.bind g) accept := by
+  intro q y rest run
+  obtain ⟨a, mid, _, back⟩ := body_bind_ok run
+  exact h a mid y rest back
+
 end BodySuccess
 
 end Layered.Stateful.EvalPollSim
