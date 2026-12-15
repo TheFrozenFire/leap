@@ -234,27 +234,36 @@ theorem extendFreeStack_two_runs (A B : List U32) (hnd : (A ++ B).Nodup) :
     simp only [List.length_reverse, Fin.val_cast]
     omega
 
-theorem maxBound_close_le (v : U32) : ∀ (r : RawTerm) (d : Nat), (r.close v d).maxBound ≤ max r.maxBound (d + 1)
-  | .bound _, _ => by simp [RawTerm.close, RawTerm.maxBound]
-  | .free w, d => by
+private theorem maxBounds_join {a b k a' b' : Nat}
+    (ha : a' ≤ max a k) (hb : b' ≤ max b k) :
+    max a' b' ≤ max (max a b) k := by omega
+
+private theorem maxBound_underBinder {a k a' : Nat} (ha : a' ≤ max a (k + 1)) :
+    a' - 1 ≤ max (a - 1) k := by omega
+
+theorem maxBound_close_le (v : U32) : ∀ (r : RawTerm) (d : Nat), (r.close v d).maxBound ≤ max r.maxBound (d + 1) := by
+  intro r
+  induction r with
+  | bound k => intro d; exact Nat.le_max_left (k + 1) (d + 1)
+  | free w =>
+    intro d
     unfold RawTerm.close
     split <;> simp [RawTerm.maxBound]
-  | .sort _, _ | .const _ _, _ | .natLit _, _ | .strLit _, _ => by simp [RawTerm.close, RawTerm.maxBound]
-  | .app f a, d => by
-    have := maxBound_close_le v f d; have := maxBound_close_le v a d
-    simp only [RawTerm.close, RawTerm.maxBound]; omega
-  | .lam t b, d => by
-    have := maxBound_close_le v t d; have := maxBound_close_le v b (d + 1)
-    simp only [RawTerm.close, RawTerm.maxBound]; omega
-  | .pi t b, d => by
-    have := maxBound_close_le v t d; have := maxBound_close_le v b (d + 1)
-    simp only [RawTerm.close, RawTerm.maxBound]; omega
-  | .letE t x b, d => by
-    have := maxBound_close_le v t d; have := maxBound_close_le v x d; have := maxBound_close_le v b (d + 1)
-    simp only [RawTerm.close, RawTerm.maxBound]; omega
-  | .proj _ _ s, d => by
-    have := maxBound_close_le v s d
-    simp only [RawTerm.close, RawTerm.maxBound]; omega
+  | sort l | const n us | natLit n | strLit s =>
+    intro d
+    simp [RawTerm.close, RawTerm.maxBound]
+  | app f a ihf iha =>
+    intro d
+    exact maxBounds_join (ihf d) (iha d)
+  | lam t b iht ihb | pi t b iht ihb =>
+    intro d
+    exact maxBounds_join (iht d) (maxBound_underBinder (ihb (d + 1)))
+  | letE t x b iht ihx ihb =>
+    intro d
+    exact maxBounds_join (iht d) (maxBounds_join (ihx d) (maxBound_underBinder (ihb (d + 1))))
+  | proj n f a ih =>
+    intro d
+    exact ih d
 
 theorem maxBound_bindRaw (lam : Bool) :
     ∀ (xs : List (U32 × RawTerm)) (b : RawTerm), (∀ q ∈ xs, q.2.maxBound = 0) → b.maxBound = 0 →
@@ -694,7 +703,7 @@ theorem tail_canon {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
       simp only [Option.map_some, vI, List.getElem_map, List.getElem_finRange]
       rfl
     have hMv : (Mv[s.val]'hlenS) = all[ι.nparams + s.val]'(by omega) := by
-      subst hall
+      rw [List.getElem_of_eq hall]
       rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega),
         List.getElem_append_right (by omega)]
       congr 1; omega
@@ -705,7 +714,7 @@ theorem tail_canon {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
     have hMaj : extendFreeStack (k := 0) (fun _ => none) (xMaj :: (all.map (·.1)).reverse) xMaj =
         some ⟨ce + ι.nindices s, by simp; omega⟩ := by
       rw [extendFreeStack_cons_self]
-      congr 1; apply Fin.ext; simp; omega
+      exact congrArg some (Fin.ext (by simp only [Nat.zero_add, List.length_reverse, List.length_map]; exact hlenAll))
     have hnd5 : (xMaj :: (all.map (·.1)).reverse).Nodup :=
       List.nodup_cons.mpr ⟨hxNot, List.nodup_reverse.mpr hndAll⟩
     have hb := recBody_read (L := L) (iq := (qsI, (xMaj, majorRaw nI us pqs qsI), Mv[s.val]'hlenS))

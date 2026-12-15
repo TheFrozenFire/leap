@@ -190,6 +190,101 @@ theorem string_literal_support_sp {self self' : parse.Input}
   unwind h
   all_goals (cases Result.ok_injective h; exact ⟨_, rfl⟩)
 
+private theorem ue_sp_node_const {params : Slice U32} {scope : Slice (U32 × Usize)}
+    {self : parse.Input} {root : U32} {rejects_unsafe : Bool}
+    {m : scope_backend.Meta} {ret1 : alloc.vec.Vec U32} {expr : U32}
+    {seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {s : scope_backend.Storage} {nm : U32} {empty : Bool} {s1 : _}
+    (h : UeInstC.node params scope self root rejects_unsafe m ret1 expr seen1 s (.Const nm empty) = Result.ok s1) :
+    (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+    (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+  unfold UeInstC.node at h
+  dsimp only at h
+  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨fun _ hp => (by cases hp), fun _ hq => by cases hq; exact ⟨_, rfl⟩⟩
+  · iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hs2_eq : ∀ p, s2 = .inr p → p.2 = self.t := by
+      intro p hp
+      split at hs2
+      · obtain ⟨r, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨s3, -, hs2⟩ := bind_eq_ok hs2
+        cases s3 with
+        | inl _ => cases Result.ok_injective hs2; cases hp; rfl
+        | inr _ => cases Result.ok_injective hs2; cases hp
+      · cases Result.ok_injective hs2; cases hp
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    have hs3_eq : (∀ p, s3 = .inl p → p.2 = self.t) ∧ (∀ p, s3 = .inr p → p.1 = self) := by
+      cases s2 with
+      | inr p =>
+        cases Result.ok_injective hs3
+        exact ⟨fun _ hq => by cases hq; exact hs2_eq p rfl, fun _ hq => (by cases hq)⟩
+      | inl t =>
+        dsimp only at hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+        have hs4_eq : (∀ p, s4 = .inl p → p.2 = self.t) ∧ (∀ p, s4 = .inr p → p.1 = self) := by
+          split at hs4
+          · iterate 2 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            exact ⟨fun _ hq => by cases hq; rfl, fun _ hq => (by cases hq)⟩
+          · iterate 2 obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            obtain ⟨s6, hs6, hs4⟩ := bind_eq_ok hs4
+            have hue := check_uninterpreted_expr_loop0_loop0_eq' hs6
+            cases s6 with
+            | inl i3 =>
+              cases Result.ok_injective hs4
+              exact ⟨fun _ hq => (by cases hq), fun _ hq => by cases hq; exact hue⟩
+            | inr p =>
+              cases Result.ok_injective hs4
+              exact ⟨fun _ hq => by cases hq; exact congrArg parse.Input.t hue, fun _ hq => (by cases hq)⟩
+        cases s4 with
+        | inl p =>
+          cases Result.ok_injective hs3
+          exact ⟨fun _ hq => by cases hq; exact hs4_eq.1 p rfl, fun _ hq => (by cases hq)⟩
+        | inr p =>
+          cases Result.ok_injective hs3
+          exact ⟨fun _ hq => (by cases hq), fun _ hq => by cases hq; exact hs4_eq.2 p rfl⟩
+    cases s3 with
+    | inl p =>
+      cases Result.ok_injective h
+      refine ⟨fun _ hp => (by cases hp), fun _ hq => ?_⟩
+      cases hq
+      exact ⟨self.string_package, by rw [hs3_eq.1 p rfl]⟩
+    | inr p =>
+      cases Result.ok_injective h
+      refine ⟨fun _ hp => ?_, fun _ hq => (by cases hq)⟩
+      cases hp
+      rw [hs3_eq.2 p rfl]
+      exact ⟨_, rfl⟩
+
+private theorem ue_sp_node_other {params : Slice U32} {scope : Slice (U32 × Usize)}
+    {self : parse.Input} {root : U32} {rejects_unsafe : Bool}
+    {m : scope_backend.Meta} {ret1 : alloc.vec.Vec U32} {expr : U32}
+    {seen1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {s : scope_backend.Storage} {nv : scope_backend.NodeView}
+    (hnc : ∀ nm empty, nv ≠ .Const nm empty) {s1 : _}
+    (h : UeInstC.node params scope self root rejects_unsafe m ret1 expr seen1 s nv = Result.ok s1) :
+    (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+    (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+  unfold UeInstC.node at h
+  cases nv with
+  | Const nm empty => exact (hnc nm empty rfl).elim
+  | _ =>
+    dsimp only at h
+    unwind h using [string_literal_support_sp]
+    all_goals cases Result.ok_injective h
+    all_goals constructor
+    all_goals intro _ hq
+    all_goals first
+      | (cases hq; done)
+      | (cases hq; exact ⟨_, rfl⟩)
+      | (cases hq; exact string_literal_support_sp ‹_›)
+
 theorem check_uninterpreted_expr_loop0_sp (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input)
@@ -199,14 +294,40 @@ theorem check_uninterpreted_expr_loop0_sp (params : Slice U32)
       SPOnly (litOut res) self := by
   partial_induct parse.Input.check_uninterpreted_expr_loop0
   intro loop ih todo self seen res h
-  unwind h using [string_literal_support_sp, check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨_, rfl⟩)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut]; exact ⟨_, rfl⟩)
-    | (cases Result.ok_injective h; obtain ⟨sp1, rfl⟩ := ‹SPOnly _ _›; exact ⟨_, rfl⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; exact ⟨sp, hsp⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; obtain ⟨sp1, rfl⟩ := ‹SPOnly _ _›; exact ⟨sp, hsp⟩)
-    | (obtain ⟨sp, hsp⟩ := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut]; exact ⟨sp, rfl⟩)
+  simp only [← UeInstC.node.eq_def, ← UeInstC.next.eq_def] at h
+  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
+  rcases o with _ | expr
+  · cases Result.ok_injective h
+    exact ⟨_, rfl⟩
+  obtain ⟨⟨b, seen1⟩, _, h⟩ := bind_eq_ok h
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · obtain ⟨s, _, h⟩ := bind_eq_ok h
+    obtain ⟨nv, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hnext, h⟩ := bind_eq_ok h
+    have ⟨hcont, hstop⟩ :
+        (∀ p, s1 = .inr (.inl p) → SPOnly p.1 self) ∧
+        (∀ q, s1 = .inr (.inr q) → SPOnly q.2 self) := by
+      cases nv with
+      | Const nm empty => exact ue_sp_node_const hnode
+      | _ => exact ue_sp_node_other (fun _ _ h => by cases h) hnode
+    unfold UeInstC.next at hnext
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    rcases s1 with t | p | q
+    · obtain ⟨_, _, hnext⟩ := bind_eq_ok hnext
+      obtain ⟨_, _, hnext⟩ := bind_eq_ok hnext
+      cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      exact ih _ _ _ _ h
+    · cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      exact (ih _ _ _ _ h).trans (hcont p rfl)
+    · cases Result.ok_injective hnext
+      cases Result.ok_injective hs3
+      cases Result.ok_injective h
+      exact hstop q rfl
+  · exact ih _ _ _ _ h
 
 theorem check_uninterpreted_expr_sp {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}

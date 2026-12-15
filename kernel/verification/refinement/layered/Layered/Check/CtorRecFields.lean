@@ -371,7 +371,7 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
   -- the field's sort along the telescope is the block's universe
   have hRsort0 : L.E[ΓF] ⊢ R ≡ .sort lv₀ typ := by
     obtain ⟨σR, -, hRσ⟩ := PiApps.tele L.hE hΓF Fin.elim0 Xs (.sort lv₀) hPA (by simp [hxsLen]) hPh
-    simpa [Expr.subst] using hRσ
+    simpa only [Expr.subst_sort] using hRσ
   obtain ⟨_, hWhF₀⟩ := derives_strengthen_stage1 hSubW hKn hWhF hLocSub cτF
   have ihW : MotiveWhnf W₀ g Δ₀ (maskVal W₀ S F τF) (maskVal W₀ S F (.sort x)) := derives_sound hkm₀ hWhF₀
   have hLW : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.whnf (maskVal W₀ S F τF) (maskVal W₀ S F (.sort x)))) L :=

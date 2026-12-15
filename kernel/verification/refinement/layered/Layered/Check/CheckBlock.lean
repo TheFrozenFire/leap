@@ -31,10 +31,65 @@ private theorem dependency_walk_context :
       out.2.1.context = a.context := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo a out h
-  unwind h using [string_support_context]
-  all_goals first
-    | (cases Result.ok_injective h; first | rfl | assumption)
-    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+  obtain ⟨⟨o, todo1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some e =>
+    obtain ⟨s, -, h⟩ := bind_eq_ok h
+    obtain ⟨nv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1_ctx : match s1 with
+        | .inl _ => True
+        | .inr (.inl p) => p.1.context = a.context
+        | .inr (.inr p) => p.2.1.context = a.context := by
+      cases nv with
+      | Let a1 b1 c1 =>
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b3, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        cases b3 with
+        | true => cases Result.ok_injective hs1; rfl
+        | false =>
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1; rfl
+      | Proj n _ a1 =>
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, _, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r <;> (cases Result.ok_injective hs1; rfl)
+      | _ =>
+        unwind hs1 using [string_support_context]
+        all_goals (cases Result.ok_injective hs1; trivial)
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hs2_ctx : match s2 with
+        | .inl p => p.1.context = a.context
+        | .inr t => t.2.1.context = a.context := by
+      cases s1 with
+      | inr s3 =>
+        cases Result.ok_injective hs2
+        cases s2 <;> exact hs1_ctx
+      | inl t =>
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨_, _⟩, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨_, _, _⟩, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨b2, _⟩, -, hs2⟩ := bind_eq_ok hs2
+        cases b2 with
+        | true => cases Result.ok_injective hs2; rfl
+        | false =>
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2; rfl
+    cases s2 with
+    | inl p => exact (ih _ _ _ h).trans hs2_ctx
+    | inr t => cases Result.ok_injective h; exact hs2_ctx
 
 private theorem monotonic_walk_context :
     ∀ todo a out, parse.Input.check_dependencies_monotonic_loop_loop todo a = Result.ok out →
@@ -104,7 +159,7 @@ private theorem validate_rules_context {n0 : U32} {iter1 : std.collections.hash.
   unwind h using [check_dependency_context]
   all_goals first
     | (cases Result.ok_injective h; first | rfl | assumption)
-    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+    | (have same := ih _ _ _ h; exact same.trans ‹_›)
 
 private theorem validate_rules_context' {n0 : U32}
     {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
@@ -119,11 +174,48 @@ private theorem validate_loop_context :
     ∀ iter inp out, inductive.validate_all_loop0 iter inp = Result.ok out → out.2.context = inp.context := by
   partial_induct inductive.validate_all_loop0
   intro loop ih iter inp out h
-  unwind h using [check_dependency_context, validate_rules_context']
-  all_goals try simp only [litOut] at *
-  all_goals first
-    | (cases Result.ok_injective h; first | rfl | solve_by_elim [Eq.trans])
-    | (have := ih _ _ _ h; solve_by_elim [Eq.trans])
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some _ =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨r, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+    | Ok _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
+      have h1 := check_dependency_context hdep
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; exact h1
+      | Ok _ =>
+        obtain ⟨d1, -, h⟩ := bind_eq_ok h
+        obtain ⟨s, hs, h⟩ := bind_eq_ok h
+        have hsCtx : match s with
+            | .inl p => p.1.context = input1.context
+            | .inr p => p.2.context = input1.context := by
+          rcases d1 with ⟨_, _, _, kind, _, _, _⟩
+          cases kind with
+          | Recursor _ _ _ _ _ _ _ =>
+            obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+            obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+            have hr := validate_rules_context' hs1
+            cases s1 <;> (cases Result.ok_injective hs; exact hr)
+          | _ => cases Result.ok_injective hs; rfl
+        cases s with
+        | inr p => cases Result.ok_injective h; exact hsCtx.trans h1
+        | inl p =>
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r2, _⟩, -, h⟩ := bind_eq_ok h
+          cases r2 with
+          | Ok _ => exact (ih _ _ _ h).trans (hsCtx.trans h1)
+          | Err _ => cases Result.ok_injective h; exact hsCtx.trans h1
 
 /-- Validating the block keeps its captured context. -/
 theorem validate_all_context {a b : parse.Input}

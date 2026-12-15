@@ -699,9 +699,11 @@ macro "vloopfinishP" : tactic => `(tactic| (
   vrun))
 
 /-- One step of `vrunP` on `h : b.eval b.entry _ = .ok (_, _)`. -/
-def vrunPCore : Nat → TacticM Unit
+def vrunPCore (fuel : Nat) (advance : TacticM Bool := pure true) : TacticM Unit :=
+  match fuel with
   | 0 => throwError "vrunP: out of fuel"
   | fuel + 1 => do
+  unless ← advance do return
   let done ← withMainContext do
     let some hd := (← getLCtx).findFromUserName? `h | throwError "vrunP: no h"
     let ty ← instantiateMVars hd.type
@@ -767,7 +769,7 @@ def vrunPCore : Nat → TacticM Unit
     for gl in gs do
       setGoals [gl]
       evalTactic (← `(tactic| vsome))
-      vrunPCore fuel
+      vrunPCore fuel advance
       rest := rest ++ (← getGoals)
     setGoals rest
 
@@ -834,9 +836,11 @@ def vstepPureCont : Nat → TacticM Unit
     setGoals out
 
 /-- One step of `vrunLoopP` on `h : MBody.evalWith calls m m.entry _ = .ok (_, _)`. -/
-def vrunLoopPCore : Nat → TacticM Unit
+def vrunLoopPCore (fuel : Nat) (advance : TacticM Bool := pure true) : TacticM Unit :=
+  match fuel with
   | 0 => throwError "vrunLoopP: out of fuel"
   | fuel + 1 => do
+  unless ← advance do return
   let done ← withMainContext do
     let some hd := (← getLCtx).findFromUserName? `h | throwError "vrunLoopP: no h"
     let ty ← instantiateMVars hd.type
@@ -868,7 +872,7 @@ def vrunLoopPCore : Nat → TacticM Unit
       return true
     if m.isAppOf ``Leap.Host.Occurrence.MBody.ofBody then
       evalTactic (← `(tactic| replace h := Leap.Host.Occurrence.MBody.evalWith_ofBody_ok h))
-      vrunPCore 200
+      vrunPCore 200 advance
       return true
     if m.isAppOfArity ``Leap.Host.Occurrence.MBody.bind 8 then
       let lhs := m.getAppArgs[6]!
@@ -929,12 +933,33 @@ def vrunLoopPCore : Nat → TacticM Unit
     for gl in gs do
       setGoals [gl]
       evalTactic (← `(tactic| vsome))
-      vrunLoopPCore fuel
+      vrunLoopPCore fuel advance
       rest := rest ++ (← getGoals)
     setGoals rest
 
 /-- Prove a `Twin.Body.Kernel.native.Verifier.*_loop` body inside `Body.mutual_spec`. -/
 elab "vrunLoopP" : tactic => vrunLoopPCore 200
+
+private def runVerifierFrameP (advance : TacticM Bool) : TacticM Unit := withMainContext do
+  let some h := (← getLCtx).findFromUserName? `h | throwError "verifier frame: no h"
+  let ty ← instantiateMVars h.type
+  if (getEvalBody? ty).isSome then
+    vrunPCore 200 advance
+  else
+    vrunLoopPCore 200 advance
+
+/-- Check the initial segment of a run-level verifier method or loop frame. -/
+elab "begin_verifier_frameP " decl:ident steps:num " : " ty:term " => " setup:tacticSeq : command =>
+  Command.liftTermElabM <| addVerifierFramePart runVerifierFrameP decl.getId steps.getNat
+    (some (ty, fun _ => evalTactic setup))
+
+/-- Check the next segment of a run-level verifier frame. -/
+elab "split_verifier_frameP " decl:ident steps:num : command =>
+  Command.liftTermElabM <| addVerifierFramePart runVerifierFrameP decl.getId steps.getNat none
+
+/-- Close a run-level frame with its saved proof and any remaining steps. -/
+elab "finish_verifier_frameP " decl:ident : tactic =>
+  finishVerifierFrame runVerifierFrameP decl.getId
 
 end
 
