@@ -1313,6 +1313,10 @@ private theorem siteEffect_preserves_staging_mutex {p : Nat} {owner : Activation
     obtain ⟨_, _, _, _, ht⟩ := heff; exact congrArg (fun c => c.stdMutexes.entries .staging) ht
   | senderClone _ =>
     obtain ⟨_, _, _, _, ht, _⟩ := heff; exact congrArg (fun c => c.stdMutexes.entries .staging) ht
+  | checkersPoolNew =>
+    obtain ⟨_, ht, _⟩ := heff
+    have hm := congrArg CellState.stdMutexes ht
+    rw [hm]; funext id; simp [StdMutexState.allocPrivateIdle, StdMutexState.set]
   | processId | fileOpen | fileSyncAll | fsRename | removeFile | bufNew
   | bufWriteAll | bufFlush | bufSeek | bufStreamPosition | bufIntoInner =>
     obtain ⟨_, _, ht, _⟩ := heff; exact congrArg (fun c => c.stdMutexes.entries .staging) ht
@@ -1381,7 +1385,7 @@ private theorem siteEffect_preserves_files_nonFile {p : Nat} {owner : Activation
   | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
     obtain ⟨_, _, ht, _⟩ := heff; have h := congrArg (fun c : CellState p => c.files) ht; exact h
   | localKeyGet | atomicBoolLoad | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
-  | onceLockNew _ _ | onceLockGetOrInit _ _ | channelNew _ =>
+  | onceLockNew _ _ | onceLockGetOrInit _ _ | channelNew _ | checkersPoolNew =>
     obtain ⟨_, ht, _⟩ := heff; have h := congrArg (fun c : CellState p => c.files) ht; exact h
   | send _ =>
     obtain ⟨_, _⟩ := arg
@@ -2837,7 +2841,7 @@ private theorem regSite_fineOp_readsWithin {k : PureSite} (hk : regSite k = true
   cases k with
   | vecCapacity vk => cases vk <;> reads_within
   | mapCapacity mk => cases mk <;> reads_within
-  | storeSize | claimRange | claimQueueNew | mappedAligned | arcPtrEqImage
+  | storeSize | claimRange | claimQueueNew | mappedAligned | arcPtrEqImage | checkerPoolNew
   | limitsDeclaring | cancelNever | cancelPoll => reads_within
   | arcGetMut ak => cases ak <;> reads_within
   | arcStrongCount ak => cases ak <;> reads_within
