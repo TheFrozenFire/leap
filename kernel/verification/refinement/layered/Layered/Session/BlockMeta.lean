@@ -104,7 +104,7 @@ theorem InputCore.replace {inp out : parse.Input} {rows : U32 → Option env.Dec
         by change e.name_intern.flat = none; rw [hi]; exact u13,
         by change e.decls.flat = none; rw [env_put_decls_flat hpu]; exact u14⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) }
   change lookupDeclInMap e.decls n = _ at hx
   rw [hrows.map n] at hx
   by_cases hnd : n = d.name
@@ -147,7 +147,7 @@ theorem install_metadata_loop_step {U : U32 → Prop} (recursive reflexive : Boo
   partial_induct inductive.install_inductive_metadata_loop
   intro loop ih iter inp res h rows k hc hfs
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
   · simp only at h1
     cases Result.ok_injective h1

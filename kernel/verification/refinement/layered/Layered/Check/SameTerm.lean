@@ -66,7 +66,7 @@ theorem universeArgs_eq_true {x y : expr_ast.universe_args.UniverseArgs}
 theorem node_eq_same {l r : expr_ast.Node} (h : expr_ast.Node.Insts.CoreCmpPartialEqNode.eq l r = Result.ok true) :
     NodeSame l r := by
   cases l <;> cases r <;>
-    (try simp only [expr_ast.Node.Insts.CoreCmpPartialEqNode.eq, expr_ast.Node.read_discriminant, NodeSame,
+    (simp only [expr_ast.Node.Insts.CoreCmpPartialEqNode.eq, expr_ast.Node.read_discriminant, NodeSame,
       ↓reduceIte] at h ⊢)
   all_goals first
     | (simp at h; done)

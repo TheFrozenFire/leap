@@ -221,7 +221,7 @@ theorem read_recs_loop_ok :
   partial_induct inductive.read_recs_loop
   intro loop ih iter input recs out h hrecs
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -230,7 +230,7 @@ theorem read_recs_loop_ok :
     exact ⟨rfl, hrecs⟩
   | some v =>
     obtain ⟨⟨r, input1⟩, hrr, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨rfl, hrc⟩ := read_rec_ok hrr
     cases r with
     | Err e =>
@@ -292,9 +292,9 @@ theorem VisibleOK.with_t {inp : parse.Input} {t' : term.Terms} (hV : VisibleOK i
 
 /-- `inductive::add` (`inductive.rs:474-482`) on an input satisfying the invariants: the block is
 `check_block`'s run with the supplied recursors on the input with the header's universe levels interned,
-which satisfies every invariant `check_block_front` reads; the safe records it reads have the facts that
+which satisfies the invariants required by the block front; the safe records it reads have the facts that
 make them admissible, and every supplied recursor is total with distinct universe parameters. -/
-theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+theorem add_export_block_ok {rows : U32 → Option env.Decl}
     {input out : parse.Input} {v : json.Value} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
@@ -352,12 +352,42 @@ theorem constant_eq_eval (a b : parse.Constant) :
 private theorem constant_axiom_ok {inp inp' : parse.Input} {v : json.Value}
     (h : parse.Input.constant inp v .Axiom = Result.ok (.Ok (), inp')) : ConstantArm inp inp' v := by
   unfold parse.Input.constant at h
-  simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
-  unwind h
-  all_goals first
-    | contradiction
-    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
-    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inl ⟨rfl, rfl, rfl⟩⟩, h⟩
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases Result.ok_injective h
+    obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+    cases r <;> cases Result.ok_injective hs
+  | inl c1 =>
+    have hc1 : c1 = .Axiom := by
+      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+      cases r <;> cases Result.ok_injective hs
+      rfl
+    subst hc1
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective hs1
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases Result.ok_injective hb
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    cases s2 with
+    | inr p =>
+      cases Result.ok_injective h
+      obtain ⟨r, -, hs2⟩ := bind_eq_ok hs2
+      cases r <;> cases Result.ok_injective hs2
+    | inl _ =>
+      simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
+      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+      cases Result.ok_injective hs3
+      obtain ⟨r, hr, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => cases Result.ok_injective h
+      | Ok val =>
+        simp only [↓reduceIte] at h
+        obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs4
+        exact .inl ⟨_, _, _, ⟨_, _, hr, .inl ⟨rfl, rfl, rfl⟩⟩, h⟩
 
 private theorem constant_opaque_ok {inp inp' : parse.Input} {v : json.Value} {c : parse.Constant}
     (hc : c = .Opaque ∨ c = .Theorem) (h : parse.Input.constant inp v c = Result.ok (.Ok (), inp')) :
@@ -365,35 +395,69 @@ private theorem constant_opaque_ok {inp inp' : parse.Input} {v : json.Value} {c 
   rcases hc with rfl | rfl
   all_goals
     unfold parse.Input.constant at h
-    simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
-    unwind h
-  all_goals first
-    | contradiction
-    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
-    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inr (.inr ⟨rfl, rfl, _, _, rfl, (by assumption)⟩)⟩, h⟩
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases s with
+    | inr p =>
+      cases Result.ok_injective h
+      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+      cases r <;> cases Result.ok_injective hs
+    | inl c1 =>
+      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+      cases r <;> cases Result.ok_injective hs
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases Result.ok_injective hs1
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      cases Result.ok_injective hb
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      cases s2 with
+      | inr p =>
+        cases Result.ok_injective h
+        unwind hs2
+        all_goals cases Result.ok_injective hs2
+      | inl _ =>
+        simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+        cases s3 with
+        | inr p =>
+          cases Result.ok_injective h
+          unwind hs3
+          all_goals cases Result.ok_injective hs3
+        | inl all =>
+          obtain ⟨r, hr, h⟩ := bind_eq_ok h
+          cases r with
+          | Err _ => cases Result.ok_injective h
+          | Ok val =>
+            obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+            cases Result.ok_injective hs4
+            obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+            cases r1 with
+            | Err _ => cases Result.ok_injective h
+            | Ok v1 =>
+              obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+              cases r2 with
+              | Err _ => cases Result.ok_injective h
+              | Ok val1 =>
+                exact .inl ⟨_, _, _, ⟨_, _, hr, .inr (.inr ⟨rfl, rfl, _, _, rfl, hr2⟩)⟩, h⟩
 
 private theorem constant_definition_ok {inp inp' : parse.Input} {v : json.Value}
     (h : parse.Input.constant inp v .Definition = Result.ok (.Ok (), inp')) : ConstantArm inp inp' v := by
   unfold parse.Input.constant at h
-  simp only [constant_eq_eval, bind_ok] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases s with
   | inr p =>
-    have hp : p.1 ≠ .Ok () := by
-      unwind hs
-      all_goals first
-        | (cases Result.ok_injective hs; exact err_ne_ok)
-        | cases Result.ok_injective hs
     cases Result.ok_injective h
-    exact absurd rfl hp
+    obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+    cases r <;> cases Result.ok_injective hs
   | inl c1 =>
   have hc1 : c1 = .Definition := by
-    unwind hs
-    all_goals first
-      | (cases Result.ok_injective hs; rfl)
-      | cases Result.ok_injective hs
+    obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+    obtain ⟨r, -, hs⟩ := bind_eq_ok hs
+    cases r <;> cases Result.ok_injective hs
+    rfl
   subst hc1
-  simp only at h
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
   cases s1 with
   | inr p =>
@@ -413,15 +477,105 @@ private theorem constant_definition_ok {inp inp' : parse.Input} {v : json.Value}
       | (cases Result.ok_injective hs1; exact ⟨rfl, _, _, _, rfl, (by assumption), (by assumption)⟩)
       | cases Result.ok_injective hs1
   obtain ⟨rfl, e, hints, wa, rfl, hfw, hew⟩ := hk
-  unwind h
-  all_goals first
-    | contradiction
-    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
-    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inr (.inl ⟨_, _, _, _, _, rfl, rfl, hew,
-        (by assumption), hfw, (by assumption), _, _, rfl⟩)⟩, h⟩
-    | (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-       exact .inr ⟨_, _, _, ⟨_, _, (by assumption)⟩, ⟨wa, e, hints, (base_decl_ok (by assumption)).1, hew⟩,
-         (by assumption)⟩)
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hb
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hs2
+  simp only [constant_eq_eval, bind_ok, decide_eq_true_eq, ↓reduceIte] at h
+  obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+  cases s3 with
+  | inr p =>
+    cases Result.ok_injective h
+    unwind hs3
+    all_goals cases Result.ok_injective hs3
+  | inl all =>
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases Result.ok_injective h
+  | Ok val =>
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  cases s4 with
+  | inr p =>
+    cases Result.ok_injective h
+    obtain ⟨r1, -, hs4⟩ := bind_eq_ok hs4
+    cases r1 with
+    | Err _ => cases Result.ok_injective hs4
+    | Ok _ =>
+      obtain ⟨r2, -, hs4⟩ := bind_eq_ok hs4
+      cases r2 with
+      | Err _ => cases Result.ok_injective hs4
+      | Ok _ =>
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨s6, hs6, hs4⟩ := bind_eq_ok hs4
+        cases s6 with
+        | inr p =>
+          cases Result.ok_injective hs4
+          unwind hs6
+          all_goals cases Result.ok_injective hs6
+        | inl safety =>
+          by_cases hcl : core.option.Option.is_some inp.clique = true
+          · simp only [hcl, ↓reduceIte] at hs4
+            obtain ⟨⟨_, _⟩, hcm, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            exact .inr ⟨val, all, safety, ⟨_, _, hr⟩, ⟨wa, e, hints, (base_decl_ok hr).1, hew⟩, hcm⟩
+          · simp only [hcl] at hs4
+            obtain ⟨b5, -, hs4⟩ := bind_eq_ok hs4
+            obtain ⟨s7, hs7, hs4⟩ := bind_eq_ok hs4
+            cases s7 with
+            | inl _ =>
+              obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+              cases safety <;> cases Result.ok_injective hs4
+            | inr p =>
+              cases Result.ok_injective hs4
+              cases b5 with
+              | true => simp only [↓reduceIte] at hs7; cases Result.ok_injective hs7
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs7
+                split at hs7
+                · obtain ⟨⟨_, _⟩, hcm, hs7⟩ := bind_eq_ok hs7
+                  cases Result.ok_injective hs7
+                  exact .inr ⟨val, all, safety, ⟨_, _, hr⟩, ⟨wa, e, hints, (base_decl_ok hr).1, hew⟩, hcm⟩
+                · cases Result.ok_injective hs7
+  | inl p1 =>
+    obtain ⟨self1, d⟩ := p1
+    have hp1 : self1 = inp ∧ ∃ u pa, d = { val with unsafe_ := u, «partial» := pa } := by
+      obtain ⟨r1, -, hs4⟩ := bind_eq_ok hs4
+      cases r1 with
+      | Err _ => cases Result.ok_injective hs4
+      | Ok _ =>
+        obtain ⟨r2, -, hs4⟩ := bind_eq_ok hs4
+        cases r2 with
+        | Err _ => cases Result.ok_injective hs4
+        | Ok _ =>
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨s6, -, hs4⟩ := bind_eq_ok hs4
+          cases s6 with
+          | inr _ => cases Result.ok_injective hs4
+          | inl safety =>
+            by_cases hcl : core.option.Option.is_some inp.clique = true
+            · simp only [hcl, ↓reduceIte] at hs4
+              obtain ⟨⟨_, _⟩, -, hs4⟩ := bind_eq_ok hs4
+              cases Result.ok_injective hs4
+            · simp only [hcl] at hs4
+              obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+              obtain ⟨s7, -, hs4⟩ := bind_eq_ok hs4
+              cases s7 with
+              | inr _ => cases Result.ok_injective hs4
+              | inl _ =>
+                obtain ⟨b6, -, hs4⟩ := bind_eq_ok hs4
+                cases safety <;> (cases Result.ok_injective hs4; exact ⟨rfl, b6, _, rfl⟩)
+    obtain ⟨rfl, u, pa, rfl⟩ := hp1
+    obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ => cases Result.ok_injective h
+    | Ok v1 =>
+      obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+      cases r2 with
+      | Err _ => cases Result.ok_injective h
+      | Ok val1 =>
+        exact .inl ⟨_, _, _, ⟨_, _, hr, .inr (.inl ⟨_, _, _, _, _, rfl, rfl, hew, hr2, hfw, hr1, _, _, rfl⟩)⟩, h⟩
 
 /-- `Input::constant` (`parse.rs:1141-1205`). -/
 theorem constant_ok {inp inp' : parse.Input} {v : json.Value} {c : parse.Constant}
@@ -537,15 +691,183 @@ theorem fast_declaration_ok {inp : parse.Input} {rest : Slice U8} {d : env.Decl}
       d.«partial» = false ∧ d.params.val.Nodup ∧
       ((d.kind = .Opaque ∧ thm = true) ∨ ∃ hints, d.kind = .Definition value hints ∧ d.identity = none) := by
   unfold parse.Input.fast_declaration at h
-  unwind h
-  all_goals cases Result.ok_injective h
-  all_goals
-    refine ⟨indexMap_next_ok hT.2.2 (by assumption), hV _ _ (indexMap_next_ok hT.1 (by assumption))
-      (by assumption), indexMap_next_ok hT.2.2 (by assumption), rfl, rfl,
-      by simpa [vec_deref_val] using nodup_of_dup (s := alloc.vec.Vec.deref _) (by assumption) (by assumption), ?_⟩
-  all_goals first
-    | exact .inl ⟨rfl, (by assumption)⟩
-    | exact .inr ⟨_, rfl, rfl⟩
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o, _⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases s1 with
+  | inr o1 =>
+    cases Result.ok_injective h
+    split at hs1
+    · cases Result.ok_injective hs1
+    · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨⟨o2, _⟩, -, hs1⟩ := bind_eq_ok hs1
+      cases o2 <;> cases Result.ok_injective hs1
+  | inl c2 =>
+  obtain ⟨⟨o1, _⟩, -, h⟩ := bind_eq_ok h
+  cases o1 with
+  | none => cases Result.ok_injective h
+  | some _ =>
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases s2 with
+  | inr o2 =>
+    cases Result.ok_injective h
+    split at hs2
+    · cases Result.ok_injective hs2
+    · obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨o3, _⟩, -, hs2⟩ := bind_eq_ok hs2
+      cases o3 with
+      | none => cases Result.ok_injective hs2
+      | some _ =>
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨o4, _⟩, -, hs2⟩ := bind_eq_ok hs2
+        cases o4 with
+        | some _ => simp only [core.option.Option.is_some] at hs2; cases Result.ok_injective hs2
+        | none =>
+          simp only [core.option.Option.is_some] at hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨⟨o5, _⟩, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨s6, hs6, hs2⟩ := bind_eq_ok hs2
+          cases s6 with
+          | inl _ => cases Result.ok_injective hs2
+          | inr o6 =>
+            cases Result.ok_injective hs2
+            cases o5 with
+            | some _ => cases Result.ok_injective hs6
+            | none =>
+              obtain ⟨_, -, hs6⟩ := bind_eq_ok hs6
+              obtain ⟨⟨o7, _⟩, -, hs6⟩ := bind_eq_ok hs6
+              cases o7 with
+              | none => cases Result.ok_injective hs6
+              | some _ =>
+                obtain ⟨⟨o8, _⟩, -, hs6⟩ := bind_eq_ok hs6
+                cases o8 with
+                | none => cases Result.ok_injective hs6
+                | some _ =>
+                  obtain ⟨_, -, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨o9, -, hs6⟩ := bind_eq_ok hs6
+                  cases o9 with
+                  | none => cases Result.ok_injective hs6
+                  | some _ =>
+                    obtain ⟨_, -, hs6⟩ := bind_eq_ok hs6
+                    obtain ⟨⟨o10, _⟩, -, hs6⟩ := bind_eq_ok hs6
+                    cases o10 <;> cases Result.ok_injective hs6
+  | inl p2 =>
+  obtain ⟨c4, hints⟩ := p2
+  have hhints : (core.option.Option.is_some o = true ∧ hints = none) ∨
+      (core.option.Option.is_some o = false ∧ ∃ h', hints = some h') := by
+    by_cases ht : core.option.Option.is_some o = true
+    · simp only [ht, ↓reduceIte] at hs2
+      cases Result.ok_injective hs2
+      exact .inl ⟨ht, rfl⟩
+    · simp only [ht] at hs2
+      have htf : core.option.Option.is_some o = false := Bool.eq_false_iff.mpr ht
+      obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨⟨o3, _⟩, -, hs2⟩ := bind_eq_ok hs2
+      cases o3 with
+      | none => cases Result.ok_injective hs2
+      | some _ =>
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨o4, _⟩, -, hs2⟩ := bind_eq_ok hs2
+        cases o4 with
+        | some _ => simp only [core.option.Option.is_some] at hs2; cases Result.ok_injective hs2; exact .inr ⟨htf, _, rfl⟩
+        | none =>
+          simp only [core.option.Option.is_some] at hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨⟨o5, _⟩, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨s6, -, hs2⟩ := bind_eq_ok hs2
+          cases s6 with
+          | inr _ => cases Result.ok_injective hs2
+          | inl p6 => cases Result.ok_injective hs2; exact .inr ⟨htf, p6.2, rfl⟩
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o2, _⟩, -, h⟩ := bind_eq_ok h
+  cases o2 with
+  | none => cases Result.ok_injective h
+  | some _ =>
+  obtain ⟨⟨o3, _⟩, -, h⟩ := bind_eq_ok h
+  cases o3 with
+  | none => cases Result.ok_injective h
+  | some val =>
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  by_cases hbt : b = true
+  · simp only [hbt, ↓reduceIte] at h; cases Result.ok_injective h
+  · simp only [hbt] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o4, _⟩, -, h⟩ := bind_eq_ok h
+    cases o4 with
+    | none => cases Result.ok_injective h
+    | some _ =>
+    obtain ⟨⟨o5, _⟩, -, h⟩ := bind_eq_ok h
+    cases o5 with
+    | none => cases Result.ok_injective h
+    | some val1 =>
+    obtain ⟨o6, ho6, h⟩ := bind_eq_ok h
+    cases o6 with
+    | none => cases Result.ok_injective h
+    | some val2 =>
+    obtain ⟨nm, hname, h⟩ := bind_eq_ok h
+    obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
+    cases s6 with
+    | inr o7 =>
+      cases Result.ok_injective h
+      split at hs6
+      · cases Result.ok_injective hs6
+      · obtain ⟨_, -, hs6⟩ := bind_eq_ok hs6
+        obtain ⟨⟨o8, _⟩, -, hs6⟩ := bind_eq_ok hs6
+        cases o8 <;> cases Result.ok_injective hs6
+    | inl c9 =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o7, _⟩, -, h⟩ := bind_eq_ok h
+    cases o7 with
+    | none => cases Result.ok_injective h
+    | some _ =>
+    obtain ⟨⟨o8, _⟩, -, h⟩ := bind_eq_ok h
+    cases o8 with
+    | none => cases Result.ok_injective h
+    | some val3 =>
+    obtain ⟨o9, ho9, h⟩ := bind_eq_ok h
+    cases o9 with
+    | none => cases Result.ok_injective h
+    | some val4 =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o10, _⟩, -, h⟩ := bind_eq_ok h
+    cases o10 with
+    | none => cases Result.ok_injective h
+    | some _ =>
+    obtain ⟨⟨o11, _⟩, -, h⟩ := bind_eq_ok h
+    cases o11 with
+    | none => cases Result.ok_injective h
+    | some val5 =>
+    obtain ⟨o12, ho12, h⟩ := bind_eq_ok h
+    cases o12 with
+    | none => cases Result.ok_injective h
+    | some val6 =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o13, _⟩, -, h⟩ := bind_eq_ok h
+    cases o13 with
+    | none => cases Result.ok_injective h
+    | some _ =>
+    obtain ⟨o14, -, h⟩ := bind_eq_ok h
+    cases o14 with
+    | none => cases Result.ok_injective h
+    | some val7 =>
+    obtain ⟨kind, hkind, h⟩ := bind_eq_ok h
+    rcases hhints with ⟨ht, rfl⟩ | ⟨ht, h', rfl⟩
+    · cases Result.ok_injective hkind
+      simp only [ht, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨indexMap_next_ok hT.2.2 ho9, hV _ _ (indexMap_next_ok hT.1 ho6) hname,
+        indexMap_next_ok hT.2.2 ho12, rfl, rfl,
+        by simpa [vec_deref_val] using nodup_of_dup (s := alloc.vec.Vec.deref _) hb hbt,
+        .inl ⟨rfl, rfl⟩⟩
+    · cases Result.ok_injective hkind
+      simp only [ht, Bool.false_eq_true, ↓reduceIte] at h
+      cases Result.ok_injective h
+      exact ⟨indexMap_next_ok hT.2.2 ho9, hV _ _ (indexMap_next_ok hT.1 ho6) hname,
+        indexMap_next_ok hT.2.2 ho12, rfl, rfl,
+        by simpa [vec_deref_val] using nodup_of_dup (s := alloc.vec.Vec.deref _) hb hbt,
+        .inr ⟨h', rfl, rfl⟩⟩
 
 #print axioms fast_declaration_ok
 

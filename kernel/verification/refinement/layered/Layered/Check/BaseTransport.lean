@@ -22,10 +22,7 @@ open Leap.EndStatement (arenaCell)
 
 namespace Layered.Check
 
-/-- Chunks that tile `[s, e)`: each starts where the previous one ends. -/
-def ChunksTile {T : Type} : Nat → List (storage.Chunk T) → Nat → Prop
-  | s, [], e => s = e
-  | s, c :: cs, e => c.start.val = s ∧ ChunksTile (s + c.values.val.length) cs e
+export Leap.Refinement.Terms (ChunksTile)
 
 /-- The value at `i` of the chunk covering `i`, if any. -/
 def tileGet {T : Type} : List (storage.Chunk T) → Nat → Option T
@@ -40,25 +37,6 @@ structure BaseLayout {T : Type} (b : storage.Base T) : Prop where
   len : BaseLenWF b
   tiles : ∀ f, b.flat = some f → f.prefix_len.val ≤ f.sealed_len.val ∧
     ChunksTile f.prefix_len.val f.chunks.val f.sealed_len.val
-
-theorem ChunksTile.le {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)}, ChunksTile s cs e → s ≤ e
-  | _, _, [], h => Nat.le_of_eq h
-  | _, _, _ :: _, ⟨_, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (ChunksTile.le h)
-
-theorem ChunksTile.start_ge {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)}, ChunksTile s cs e →
-    ∀ c ∈ cs, s ≤ c.start.val
-  | _, _, [], _, _, hc => absurd hc List.not_mem_nil
-  | _, _, d :: _, ⟨hd, h⟩, c, hc => by
-    rcases List.mem_cons.mp hc with rfl | hc
-    · exact Nat.le_of_eq hd.symm
-    · exact Nat.le_trans (Nat.le_add_right _ _) (ChunksTile.start_ge h c hc)
-
-theorem ChunksTile.append {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chunk T)} (c : storage.Chunk T),
-    ChunksTile s cs m → c.start.val = m → ChunksTile s (cs ++ [c]) (m + c.values.val.length)
-  | _, _, [], c, h, hc => by
-    simp only [ChunksTile] at h; subst h
-    exact ⟨hc, rfl⟩
-  | _, _, _ :: _, c, ⟨hd, h⟩, hc => ⟨hd, ChunksTile.append c h hc⟩
 
 theorem tileGet_append_old {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chunk T)}
     (c : storage.Chunk T) {i : Nat}, ChunksTile s cs m → c.start.val = m → i < m →
@@ -157,7 +135,7 @@ theorem get_flat {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} {
       cases f.pages <;> rfl
     · have h2 : ¬ i < f.prefix_len := by simp only [UScalar.lt_equiv]; omega
       simp only [h2, hp, ↓reduceIte]
-      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := htile.cut (i := i.val) (by omega) (by omega)
+      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := ChunksTile.cut htile (i := i.val) (by omega) (by omega)
       obtain ⟨r, hr, hrv⟩ := StdModel.partitionPoint_cut
         (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
         (alloc.vec.Vec.deref f.chunks) i ⟨k, by simp only [alloc.vec.Vec.deref, Slice.from_val]; omega⟩ (· = i) rfl
@@ -207,10 +185,11 @@ theorem get_plain {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} 
 /-- `seal` moves the materialized values, or a flat part's tail, into a chunk at the sealed length:
 it keeps the layout and every read, and leaves a flat part with no values and an empty tail whose
 cache is the input's. -/
-theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
+theorem seal_get_with_prefix {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
     (h : storage.Base.seal b = Result.ok b') :
-    BaseLayout b' ∧ b'.values.val = [] ∧
-      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
+    BaseLayout b' ∧ b'.values.val = [] ∧ b'.len = b.len ∧
+      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages) ∧
+        f'.prefix_len = (b.flat.map (·.prefix_len)).getD 0#usize) ∧
       ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
   have hlen := hl.len
   have hnew : ∀ (U : Type), (alloc.vec.Vec.new U).val = [] := fun _ => rfl
@@ -231,7 +210,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
           (some (storage.Flat.mk 0#usize (alloc.vec.Vec.new _) 0#usize (alloc.vec.Vec.new T) none))) :=
         ⟨⟨hve, by simp [hlen, hve, hnew]⟩, fun f hf' => by
           cases hf'; exact ⟨Nat.le_refl _, rfl⟩⟩
-      refine ⟨hl', hve, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hve, rfl, ⟨_, rfl, hnew T, rfl, rfl⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_plain inst hf, hve]
       simp [hnew]
     · have hne : b.values.val.isEmpty = false := by simpa using hve
@@ -255,7 +234,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
         refine ⟨Nat.zero_le _, ?_⟩
         simp only [hc2', ChunksTile, hw]
         exact ⟨trivial, by simp⟩
-      refine ⟨hl', hnew T, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hnew T, rfl, ⟨_, rfl, hnew T, rfl, rfl⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_plain inst hf]
       simp only [hw, hnew]
       by_cases hi : b.values.val.length ≤ i.val
@@ -272,7 +251,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
       cases Result.ok_injective h
       have hb : storage.Base.mk b.values b.len (some f) = b := by rw [← hf]
       rw [hb]
-      exact ⟨hl, hlen.1, ⟨f, hf, ht, by simp⟩, fun _ => rfl⟩
+      exact ⟨hl, hlen.1, rfl, ⟨f, hf, ht, by simp, by simp⟩, fun _ => rfl⟩
     · have hne : f.tail.val.isEmpty = false := by simpa using ht
       simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
@@ -289,7 +268,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
         refine ⟨by simp only [hw]; omega, ?_⟩
         simp only [hc2', hw]
         exact htile.append ⟨f.sealed_len, f.tail⟩ rfl
-      refine ⟨hl', hlen.1, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hlen.1, rfl, ⟨_, rfl, hnew T, by simp, by simp⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_flat inst hl hf]
       simp only [hw, hnew, hc2']
       by_cases h1 : f.sealed_len.val + f.tail.val.length ≤ i.val
@@ -302,6 +281,15 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
           rw [tileGet_append_new _ htile rfl h2]
         · simp only [h1, h2, ↓reduceIte]
           rw [tileGet_append_old _ htile rfl (by omega)]
+
+/-- Sealing preserves the base's layout and its reads. -/
+theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
+    (h : storage.Base.seal b = Result.ok b') :
+    BaseLayout b' ∧ b'.values.val = [] ∧
+      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
+      ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
+  obtain ⟨layout, values, _, ⟨flat, backed, empty, pages, _⟩, reads⟩ := seal_get_with_prefix inst hl h
+  exact ⟨layout, values, ⟨flat, backed, empty, pages⟩, reads⟩
 
 /-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
 records end, with a page, within `usize`. -/
@@ -428,12 +416,12 @@ theorem append_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base
 
 /-- `arc_exclusive_mut` of a base under the `Arc::get_mut` contract lends the base and writes back
 what it is given. -/
-theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Base T}
+theorem arc_exclusive_base {T : Type} {x b : storage.Base T}
     {back : storage.Base T → alloc.sync.Arc (storage.Base T)}
     (h : verified_exclusive.arc_exclusive_mut x = Result.ok (b, back)) : b = x ∧ ∀ y, back y = y := by
   unfold verified_exclusive.arc_exclusive_mut at h
   obtain ⟨⟨o, gback⟩, hgm, h1⟩ := bind_eq_ok h
-  rcases arc x o gback hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+  rcases arcBaseGetMutLaw x o gback hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
   · obtain ⟨_, hexp, _⟩ := bind_eq_ok h1
     simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
   · obtain ⟨⟨t0, expBack⟩, hexp, h2⟩ := bind_eq_ok h1
@@ -444,7 +432,7 @@ theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Ba
 
 /-- A returning `freeze` moves the arena's tail into its base: the base keeps the layout and the
 cache, and reads every cell of the arena. -/
-theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a)
+theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} (hl : ArenaLayout a)
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     BaseLayout a'.base ∧
       (∀ fl, a'.base.flat = some fl → ∃ f, a.base.flat = some f ∧ fl.pages = f.pages) ∧
@@ -455,7 +443,7 @@ theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verifi
 contract, sealed and shared. It keeps the layout and the cache family, and reads every cell of the
 arena. -/
 theorem seal_shared_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b1 : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
+    (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
     BaseLayout b1 ∧ CacheFamily Leap.EndStatement.ArenaRecord.record b1 ∧
       ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
@@ -504,7 +492,7 @@ theorem BaseKeeps.share {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verifi
   sorry
 
 theorem BaseKeeps.seal_shared {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
+    (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b, a')) : BaseKeeps a b := by
   sorry
 
@@ -549,7 +537,7 @@ structure FrozenKeeps (s : scope_backend.Storage) (fs : scope_backend.FrozenStor
   strs : BaseKeeps s.strs fs.strs
 
 /-- Sealing a term storage freezes bases that keep its reads. -/
-theorem FrozenKeeps.seal_shared (arc : ArcBaseGetMutLaw) {s s' : scope_backend.Storage}
+theorem FrozenKeeps.seal_shared {s s' : scope_backend.Storage}
     {fs : scope_backend.FrozenStorage} (hl : StorageLayout s)
     (h : scope_backend.Storage.seal_shared s = Result.ok (some fs, s')) : FrozenKeeps s fs := by
   sorry

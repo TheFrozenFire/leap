@@ -234,7 +234,7 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
     (authM authF : U32 → Prop)
     (hwF : WorldMatches { engineWorld F with authorized := authF } F)
     (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
-    (hnb : NodeOverlayOK M) (hdm : DeclMetaClassAgrees M.decl_meta M.env)
+    (hnb : NodeOverlayOK M) (hdm : DeclMetaAgrees M.decl_meta M.env)
     (hE : EnvOK M.t M.env M.context rows)
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
@@ -261,10 +261,10 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
     rw [view_eq hvw] at hd
     exact hwF.decl (engineView F) n d rfl (by rw [view_decl_env (show (engineView F).env = (engineView M).env from henv)]; exact hd)
   cls vw n c hvw hc := by
-    have h1 := engineWorld_cls hE.table vw n c hvw hc
+    have h1 := engineWorld_cls hE.table hdm vw n c hvw hc
     rw [h1]
     simp only [World.cls, engineWorld_decl_env henv]
-  declMetaClass := hdm
+  declMetaClass := hdm.classEq
   known := hkn.symm.trans hwF.known
   packedHasFreeFalse := world_packedHasFreeFalse (fun _ _ h => hxN.cells _ _ h) hok.terms hnb.1
   packedHasFreeTrue := world_packedHasFreeTrue (fun _ _ h => hxN.cells _ _ h) hok.terms hnb.1
@@ -305,21 +305,25 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
   stringSchemaSupported hs W₀ hX := by
     have grow := ext.trans hX
     exact stringSchemaSupported_of_check (fun _ _ h => grow.node _ _ h)
-      (fun _ _ h => grow.level _ _ (engineWorld_level.mpr h)) hE.table hok.terms.store hlw
+      (fun _ _ h => grow.level _ _ (engineWorld_level.mpr h)) hE.table hok.terms.store
       (fun n d hr => grow.decl _ _ (by change (engineWorld M).decl n = _; rw [engineWorld_decl_rows hE.table, hr]; rfl))
       grow.known hs
   nonrecStructure vw n hvw h := by
-    simpa only [NonrecStructure, engineWorld_decl_env henv] using engineWorld_nonrecStructure hE.table vw n hvw h
+    simpa only [NonrecStructure, engineWorld_decl_env henv] using engineWorld_nonrecStructure hE.table hdm vw n hvw h
   ctorFieldsFitU32 := hwF.ctorFieldsFitU32
   srcLevelCell _ _ h := hxL _ _ h
   srcLevelArenaWF := hlw
   nodeAvoids := hwF.nodeAvoids
+  storeWF := hok.terms.store
+  namesWF := hE.namesWF
+  declsFlat := hE.declsFlat
+  nameMapFlat := hE.nameMapFlat
 
 /-- The world of a later engine `F` matches an earlier engine `M` whose term arenas it extends. -/
 theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env.Decl}
     (hwF : WorldMatches (engineWorld F) F)
     (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
-    (hnb : NodeOverlayOK M) (hdm : DeclMetaClassAgrees M.decl_meta M.env)
+    (hnb : NodeOverlayOK M) (hdm : DeclMetaAgrees M.decl_meta M.env)
     (hE : EnvOK M.t M.env M.context rows)
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)

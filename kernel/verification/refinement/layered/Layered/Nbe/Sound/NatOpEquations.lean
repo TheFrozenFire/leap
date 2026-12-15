@@ -1087,7 +1087,7 @@ private theorem op2_congr_litN {ζ : Sigs} {E : Env ζ}
     Defeq.forallEDF hNat1 hR2Ty hR2Ty
   have hPiSub : ∀ w : Expr ζ 0 0,
       (Expr.forallE (Expr.nat ηNat) R2).inst w = Expr.forallE (Expr.nat ηNat) R1 := by
-    intro w; unfold Expr.inst; simp only [Expr.subst]; congr 1
+    intro w; unfold Expr.inst; rw [Expr.subst_forallE]; congr 1
     · simpa [wk_nat0] using subst_wk_id0 (Expr.nat ηNat : Expr ζ 0 0) w
     · exact hR2sub w
   have h1 : E[nil0 ζ] ⊢ .app (.const ηOp ![]) a' ≡
@@ -1188,16 +1188,16 @@ theorem nativeSound_of_all_natOpEq {W : World} {L : LogicalWorld}
   have hLit := litN_defeq_natLit hZeroLit hSuccLit hZeroEq hSuccTy hSuccBeta
   have hNatSub2 : ∀ w : Expr L.ζ 0 0,
       (Expr.nat ηNat : Expr L.ζ 0 2).subst (Subst.lift (Subst.extend Subst.id w)) = Expr.nat ηNat := by
-    intro w; simp [Expr.nat, Expr.subst, Fin.fun_vecEmpty]
+    intro w; simp only [Expr.nat, Expr.subst_ind, Fin.fun_vecEmpty]
   have hNatSub1 : ∀ w : Expr L.ζ 0 0,
       (Expr.nat ηNat : Expr L.ζ 0 1).subst (Subst.extend Subst.id w) = Expr.nat ηNat := by
-    intro w; simp [Expr.nat, Expr.subst, Fin.fun_vecEmpty]
+    intro w; simp only [Expr.nat, Expr.subst_ind, Fin.fun_vecEmpty]
   have hBoolSub2 : ∀ w : Expr L.ζ 0 0,
       (Expr.bool ηBool : Expr L.ζ 0 2).subst (Subst.lift (Subst.extend Subst.id w)) = Expr.bool ηBool := by
-    intro w; simp [Expr.bool, Expr.subst, Fin.fun_vecEmpty]
+    intro w; simp only [Expr.bool, Expr.subst_ind, Fin.fun_vecEmpty]
   have hBoolSub1 : ∀ w : Expr L.ζ 0 0,
       (Expr.bool ηBool : Expr L.ζ 0 1).subst (Subst.extend Subst.id w) = Expr.bool ηBool := by
-    intro w; simp [Expr.bool, Expr.subst, Fin.fun_vecEmpty]
+    intro w; simp only [Expr.bool, Expr.subst_ind, Fin.fun_vecEmpty]
   have hDenConst : ∀ (kd : ConstKind) (ηOp : Head L.ζ (.const kd 0)),
       denoteCoord (ℓ := 0) L.E L.B (.const kd 0 ηOp) List.nil = some (.const ηOp ![]) := by
     intro kd ηOp

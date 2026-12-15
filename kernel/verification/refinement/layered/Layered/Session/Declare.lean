@@ -133,7 +133,7 @@ private theorem env_insert_flat_compact {ev ev' : env.Environment} {d : env.Decl
               subst path
               intro _
               refine ⟨?_, rfl⟩
-              show (back (some m)).flat = ev.decls.flat
+              change (back (some m)).flat = ev.decls.flat
               rw [restore]
               exact map_insert_if_absent_flat insert
             | false =>
@@ -201,7 +201,7 @@ theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl}
       have hne : n ≠ d.name := fun hEq => by rw [hEq, habs] at hr; cases hr
       exact ⟨d', by rw [hrows'.map n, Function.update_of_ne hne, hr]⟩⟩
   exact ⟨hrows', hps, hkeys', hcomp.trans hc.compactNone, hc.store, hc.levels, hc.inst, hunp,
-    hc.views.congr rfl rfl, hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1⟩
+    hc.views.congr rfl rfl, hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl)⟩
 
 /-! ### Validation of a flagged row -/
 
@@ -358,6 +358,29 @@ elab "core_insert" : tactic => do
     unless added do return
 
 open Lean Elab Tactic Meta in
+private def coreFinishCongr (hs : Term) : TacticM (List (TSyntax `tactic)) := do
+  return [
+    ← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩),
+    ← `(tactic| exact ⟨_, InputCore.congr $hs rfl
+      ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl⟩)]
+
+open Lean Elab Tactic Meta in
+private def coreFinishClose (hs : Term) : TacticM (List (TSyntax `tactic)) := do
+  return [
+    ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
+      (by kind_side) rfl
+      ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
+    ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
+      (by kind_side) rfl rfl rfl rfl rfl)]
+
+open Lean Elab Tactic Meta in
+private def coreFinishCloseErr (hs : Term) : TacticM (List (TSyntax `tactic)) := do
+  return [
+    ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl
+      ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
+    ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl rfl rfl rfl rfl)]
+
+open Lean Elab Tactic Meta in
 /-- Close `∃ rows', InputCore X rows' k` from a core hypothesis, the recorded insertion facts and the flagged-row validation facts. -/
 elab "core_finish" : tactic => withMainContext do
   let tgt := (← instantiateMVars (← getMainTarget)).consumeMData
@@ -372,18 +395,7 @@ elab "core_finish" : tactic => withMainContext do
       let x := ty.getArg! 0
       unless (← sameInput x X) || (← sameInput x b) || (← sameInput (← inputBase x) b) do continue
       let hs ← Term.exprToSyntax ld.toExpr
-      let attempts : List (TSyntax `tactic) := [
-        ← `(tactic| exact ⟨_, InputCore.congr $hs rfl rfl rfl rfl rfl⟩),
-        ← `(tactic| exact ⟨_, InputCore.congr $hs rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl⟩),
-        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
-          (by kind_side) rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
-        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).close $hs rfl rfl
-          (by kind_side) rfl rfl rfl rfl rfl),
-        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl
-          ((‹FlaggedTerms _ _ _›).eq (by first | exact .inl rfl | exact .inr rfl | assumption)) rfl rfl rfl),
-        ← `(tactic| exact (‹CoreInsertFact _ _ _ _›).closeErr $hs rfl rfl rfl rfl rfl rfl rfl)]
+      let attempts := (← coreFinishCongr hs) ++ (← coreFinishClose hs) ++ (← coreFinishCloseErr hs)
       for a in attempts do
         if ← tryClean (evalTactic a) then return
   throwError "core_finish: no core hypothesis closes the goal"

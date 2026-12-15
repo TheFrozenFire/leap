@@ -258,6 +258,117 @@ theorem replay_binds {before after : parse.Input} {reader : parse.artifact.wire.
                   have returned := Prod.mk.inj (Result.ok_injective h)
                   exact ⟨fun _ => checked, by simp, core.result.Result.Ok.inj returned.1, returned.2⟩
 
+/-- On a failing replay the block reader may itself have failed, or a later
+read-only check may have rejected the input returned by the block reader. -/
+def ReplayBlockPrefix (imported : Slice parse.artifact.InstalledRows)
+    (directory : parse.artifact.decls.Directory) (needs : alloc.vec.Vec parse.artifact.arena.Needs)
+    (input output : parse.Input) (reader : parse.artifact.wire.Reader)
+    (rows : parse.artifact.arena.Rows) : Prop :=
+  ∃ status tail, parse.artifact.decls.read_blocks input reader imported rows directory
+    needs.deref = .ok (status, output, tail)
+
+/-- The term rows accepted before replay returns an error. -/
+def ReplayTermPrefix (imported : Slice parse.artifact.InstalledRows)
+    (directory : parse.artifact.decls.Directory) (input output : parse.Input)
+    (reader : parse.artifact.wire.Reader) (rows : parse.artifact.arena.Rows) : Prop :=
+  ∃ status next tail result, parse.artifact.arena.read_terms input reader imported rows
+    directory.blocks.deref directory.arities.deref = .ok (status, next, tail, result) ∧
+    match status with
+    | .Err _ => output = next
+    | .Ok (needs, _) => ReplayBlockPrefix imported directory needs next output tail result
+
+/-- The state and cursor at the first directory rejection, or at the term reader's entry. -/
+def ReplayDirectoryPrefix (imported : Slice parse.artifact.InstalledRows)
+    (tag : parse.artifact.manifest.Provenance) (input output : parse.Input)
+    (reader : parse.artifact.wire.Reader) (rows : parse.artifact.arena.Rows) : Prop :=
+  ∃ status next tail result,
+    parse.artifact.decls.read_directory input reader imported rows tag = .ok (status, next, tail, result) ∧
+    match status with
+    | .Err _ => output = next
+    | .Ok directory => ReplayTermPrefix imported directory next output tail result
+
+/-- The state and cursor at the first table rejection, or at the directory reader's entry. -/
+def ReplayTablePrefix (imported : Slice parse.artifact.InstalledRows)
+    (tag : parse.artifact.manifest.Provenance) (input output : parse.Input)
+    (reader : parse.artifact.wire.Reader) (rows : parse.artifact.arena.Rows) : Prop :=
+  ∃ status next tail result,
+    parse.artifact.arena.read_tables input reader imported rows = .ok (status, next, tail, result) ∧
+    match status with
+    | .Err _ => output = next
+    | .Ok () => ReplayDirectoryPrefix imported tag next output tail result
+
+/-- A failed replay either leaves the input untouched while reading the manifest
+references or returns the writes already performed by the reader pipeline. -/
+theorem replay_error_binds {before after : parse.Input} {reader : parse.artifact.wire.Reader}
+    {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
+    {error : error_ast.Error error.Diagnostic}
+    (call : parse.artifact.replay before reader arg tag = .ok (.Err error, after)) :
+    after = before ∨
+      ∃ (refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
+        (imported : alloc.vec.Vec parse.artifact.InstalledRows)
+        (initialRows : parse.artifact.arena.Rows) (refsTail : parse.artifact.wire.Reader),
+        parse.artifact.manifest.read_references reader before arg = .ok (.Ok refs, refsTail) ∧
+        imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) ∧
+        parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = .ok initialRows ∧
+        ReplayTablePrefix imported.deref tag before after refsTail initialRows := by
+  unfold parse.artifact.replay at call
+  obtain ⟨⟨refsResult, refsTail⟩, refsCall, call⟩ := bind_eq_ok call
+  cases refsResult with
+  | Err _ =>
+    cases Result.ok_injective call
+    exact .inl rfl
+  | Ok refs =>
+    obtain ⟨imported, importedCall, call⟩ := bind_eq_ok call
+    have order : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) := by
+      simpa [alloc.vec.Vec.with_capacity] using
+        replay_loop_spec refs (alloc.vec.Vec.with_capacity _ _) 0#usize imported importedCall
+    obtain ⟨init, initCall, call⟩ := bind_eq_ok call
+    obtain ⟨⟨tables, afterTables, tablesTail, tableRows⟩, tablesCall, call⟩ := bind_eq_ok call
+    refine .inr ⟨refs, imported, init, refsTail, refsCall, order, initCall,
+      tables, afterTables, tablesTail, tableRows, tablesCall, ?_⟩
+    cases tables with
+    | Err _ =>
+      cases Result.ok_injective call
+      rfl
+    | Ok ok =>
+      cases ok
+      obtain ⟨⟨directory, afterDirectory, dirTail, dirRows⟩, dirCall, call⟩ := bind_eq_ok call
+      refine ⟨directory, afterDirectory, dirTail, dirRows, dirCall, ?_⟩
+      cases directory with
+      | Err _ =>
+        cases Result.ok_injective call
+        rfl
+      | Ok directory =>
+        obtain ⟨⟨terms, afterTerms, termsTail, termRows⟩, termsCall, call⟩ := bind_eq_ok call
+        refine ⟨terms, afterTerms, termsTail, termRows, termsCall, ?_⟩
+        cases terms with
+        | Err _ =>
+          cases Result.ok_injective call
+          rfl
+        | Ok payload =>
+          obtain ⟨needs, literals⟩ := payload
+          obtain ⟨⟨blocks, afterBlocks, finalTail⟩, blockCall, call⟩ := bind_eq_ok call
+          have same : after = afterBlocks := by
+            cases blocks with
+            | Err _ => cases Result.ok_injective call; rfl
+            | Ok _ =>
+              obtain ⟨finished, _, call⟩ := bind_eq_ok call
+              cases finished with
+              | Err _ => cases Result.ok_injective call; rfl
+              | Ok _ =>
+                cases string : literals.string <;> simp only [string, Bool.false_eq_true, ↓reduceIte] at call
+                · cases nat : literals.nat <;> simp only [nat, Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at call
+                  · cases Result.ok_injective call
+                  · obtain ⟨checked, _, call⟩ := bind_eq_ok call
+                    cases checked <;> cases Result.ok_injective call
+                    rfl
+                · simp only [lift, bind_ok] at call
+                  obtain ⟨checked, _, call⟩ := bind_eq_ok call
+                  cases checked <;> cases Result.ok_injective call
+                  rfl
+          exact ⟨blocks, finalTail, same ▸ blockCall⟩
+
+
 structure ReaderBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher : H)
     (before after : parse.Input) (arg : parse.artifact.Module) (bytes : Slice U8)
     (expected : Array U8 32#usize) (tag : parse.artifact.manifest.Provenance) where

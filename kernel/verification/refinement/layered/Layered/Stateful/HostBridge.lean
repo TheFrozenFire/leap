@@ -386,17 +386,17 @@ theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : La
     intro _ hu hns; exact safeTerm_app h1 (ihf rfl hu hns) (iha rfl hu hns)
   | appFullLamClosed h1 h2 _ _ _ _ _ _ _ _ _ _ ihd _ _ ihb iha _ _ =>
     intro _ hu hns
-    exact safeTerm_app h1 (safeTerm_lam h2 (ihd rfl hu hns) (ihb rfl hu (by simpa using hns)))
+    exact safeTerm_app h1 (safeTerm_lam h2 (ihd rfl hu hns) (ihb rfl hu hns))
       (iha rfl hu hns)
   | inferAgree _ h2 _ ih =>
     intro hg hu hns; exact ih hg hu (by rw [h2.noSubst_eq]; exact hns)
   | lamFull h1 _ _ _ _ _ _ _ _ ihd _ _ ihb =>
-    intro _ hu hns; exact safeTerm_lam h1 (ihd rfl hu hns) (ihb rfl hu (by simpa using hns))
+    intro _ hu hns; exact safeTerm_lam h1 (ihd rfl hu hns) (ihb rfl hu hns)
   | inferPi h1 _ _ _ _ _ _ _ ihd _ _ ihb _ =>
-    intro hg hu hns; exact safeTerm_pi h1 (ihd hg hu hns) (ihb hg hu (by simpa using hns))
+    intro hg hu hns; exact safeTerm_pi h1 (ihd hg hu hns) (ihb hg hu hns)
   | letFull h1 _ _ _ _ _ _ _ _ iht _ ihv _ _ _ _ ihb =>
     intro _ hu hns
-    exact safeTerm_let h1 (iht rfl hu hns) (ihv rfl hu hns) (ihb rfl hu (by simpa using hns))
+    exact safeTerm_let h1 (iht rfl hu hns) (ihv rfl hu hns) (ihb rfl hu hns)
   | inferProj h1 _ _ h4 ihs _ _ =>
     intro hg hu hns
     subst hg
@@ -406,12 +406,12 @@ theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : La
   | checkValueLamSame h1 h2 _ _ _ _ _ ihb =>
     intro hu hns ht
     obtain ⟨ha, htb⟩ := safeTerm_pi_inv h2 ht
-    exact safeTerm_lam h1 ha (ihb hu (by simpa using hns) htb)
+    exact safeTerm_lam h1 ha (ihb hu hns htb)
   | checkValueLamDiff h1 h2 _ _ _ _ _ _ _ _ _ _ iha _ _ _ _ _ ihb =>
     intro hu hns ht
     obtain ⟨-, htb⟩ := safeTerm_pi_inv h2 ht
-    exact safeTerm_lam h1 (iha rfl hu hns) (ihb hu (by simpa using hns) htb)
-  | _ => first | trivial | (intro hg; cases hg)
+    exact safeTerm_lam h1 (iha rfl hu hns) (ihb hu hns htb)
+  | _ => first | exact True.intro | (intro hg; cases hg)
 
 theorem safeTerm_of_infer_full {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {e : U32} {τ : CVal}
     (hsafe : Δ.unsafe_ = false) (hd : Derives W Δ (.infer .full CEnv.empty e τ)) :
@@ -685,36 +685,16 @@ structure PhysRowCoupled (nodes : Nat → Option expr_ast.Node)
       (q = "lift" ↔ qk = .lift) ∧ (q = "ind" ↔ qk = .ind)
 
 /-- Whether `t : Model.Term` contains any `.natLit` leaf. -/
-def TermHasNatTree : Model.Term → Prop
-  | .natLit _ => True
-  | .app f a | .lam f a | .pi f a => TermHasNatTree f ∨ TermHasNatTree a
-  | .letE t v b => TermHasNatTree t ∨ TermHasNatTree v ∨ TermHasNatTree b
-  | .proj _ _ s => TermHasNatTree s
-  | _ => False
+abbrev TermHasNatTree : Model.Term → Prop := Model.TermHasNatTree
 
 /-- Whether `t : Model.Term` contains any `.strLit` leaf. -/
-def TermHasStrTree : Model.Term → Prop
-  | .strLit _ => True
-  | .app f a | .lam f a | .pi f a => TermHasStrTree f ∨ TermHasStrTree a
-  | .letE t v b => TermHasStrTree t ∨ TermHasStrTree v ∨ TermHasStrTree b
-  | .proj _ _ s => TermHasStrTree s
-  | _ => False
+abbrev TermHasStrTree : Model.Term → Prop := Model.TermHasStrTree
 
 /-- Whether any term stored in `r : Model.Row` contains a `.natLit` leaf. -/
-def RowHasNatTree (r : Model.Row) : Prop :=
-  TermHasNatTree r.type ∨
-  match r.kind with
-  | .definition v _ => TermHasNatTree v
-  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasNatTree rl.rhs
-  | _ => False
+abbrev RowHasNatTree : Model.Row → Prop := Model.RowHasNatTree
 
 /-- Whether any term stored in `r : Model.Row` contains a `.strLit` leaf. -/
-def RowHasStrTree (r : Model.Row) : Prop :=
-  TermHasStrTree r.type ∨
-  match r.kind with
-  | .definition v _ => TermHasStrTree v
-  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasStrTree rl.rhs
-  | _ => False
+abbrev RowHasStrTree : Model.Row → Prop := Model.RowHasStrTree
 
 /-- Keep predicate selecting exactly the physical declaration handles belonging to cone `C`. -/
 noncomputable def keepOfCone (C : List Model.Row) (decodeName : U32 → Option Model.Name)
@@ -928,16 +908,19 @@ theorem row_stringCoord {P : Model.Pred} {r : Model.Row} {text : String}
   obtain ⟨_, _, _, _, _, ty, _, _, _, defn, _, _, recur, _⟩ := P.denotes.reads r row
   rcases contains with tyStr | kindStr
   · exact reads_stringCoord ty tyStr
-  · cases kind : r.kind <;> simp only [kind] at kindStr <;> try contradiction
-    case definition val hints =>
+  · cases kind : r.kind with
+    | definition val hints =>
+      simp only [kind] at kindStr
       obtain ⟨hu, hp⟩ := P.denotes.safe r row
       obtain ⟨_, read, _⟩ := defn val hints kind hu hp
       exact reads_stringCoord read kindStr
-    case recursor np ni nm nmin rules k ind =>
+    | recursor np ni nm nmin rules k ind =>
+      simp only [kind] at kindStr
       obtain ⟨rule, mem, termStr⟩ := kindStr
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, reads⟩ := recur np ni nm nmin rules k ind kind
       obtain ⟨_, _, _, _, read, _⟩ := reads rule mem
       exact reads_stringCoord read termStr
+    | _ => simp only [kind] at kindStr
 
 /-- Static coupling between a physical world `W` (possibly holding extra post-`idx` or flagged rows),
 its spelling context `g`, its injective `decodeName`, and the logical cone `C ⊆ Model.logical before`. -/
@@ -954,7 +937,7 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
       r' ∈ rules.val → NoFree W.node r'.rhs)
   knownMatch : GenKnownMatch W g
   spellingsDecode : ∀ sp ∈ fixedSpellings, ∀ h, g.resolve sp = some h → decodeName h = some sp
-  spellingsInCone : ∀ sp ∈ fixedSpellings, ∀ h d, g.resolve sp = some h →
+  spellingsInCone : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ h d, g.resolve sp = some h →
     W.decl h = some d → d.Safe → ∃ r ∈ C, r.name = sp
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval (srcLevelsOfWorld W) l u
   /-- R2: `Nat`/`Bool` builtins that are both resolved in `W.known` and declared in `W.decl` are
@@ -994,7 +977,6 @@ private theorem node_eq_of {nodes : Nat → Option expr_ast.Node} {e : U32} {a b
 theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
     {srcLevels : Nat → Option level_ast.Univ} {decodeName : U32 → Option Model.Name}
     {e c : U32} {t : Model.Term}
-    (hnode : ∀ x : U32, x.val ≤ U32.max)
     (ht : PhysTermTree nodes srcLevels decodeName e t)
     (hc : CTermNames (fun x => nodes x.val) e c) :
     ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions := by
@@ -1086,22 +1068,22 @@ theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C) :
     KnownKept W (fun n => keepOfCone C decodeName n || (W.decl n).isNone) := by
-  have helper : ∀ sp ∈ fixedSpellings, ∀ n, g.resolve sp = some n →
+  have helper : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ n, g.resolve sp = some n →
       (∀ d, W.decl n = some d → d.Safe) →
       (keepOfCone C decodeName n || (W.decl n).isNone) = true := by
-    intro sp hsp n hres hsafe
+    intro sp hsp hfix n hres hsafe
     cases hd : W.decl n with
     | none => simp
     | some d =>
       simp only [Option.isNone_some, Bool.or_false, keepOfCone_eq_true_iff]
-      obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp n d hres hd (hsafe d hd)
+      obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp hfix n d hres hd (hsafe d hd)
       exact ⟨r, hrC, hrn ▸ hc.spellingsDecode sp hsp n hres⟩
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro n hn; exact helper `Nat (by decide) n (hc.knownMatch.nat ▸ hn) (fun d hd => hc.knownReservedSafe.1 n d hn hd)
-  · intro n hn; exact helper `Nat.zero (by decide) n (hc.knownMatch.nat_zero ▸ hn) (fun d hd => hc.knownReservedSafe.2.1 n d hn hd)
-  · intro n hn; exact helper `Nat.succ (by decide) n (hc.knownMatch.nat_succ ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.1 n d hn hd)
-  · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
-  · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
+  · intro n hn; exact helper `Nat (by decide) (by decide) n (hc.knownMatch.nat ▸ hn) (fun d hd => hc.knownReservedSafe.1 n d hn hd)
+  · intro n hn; exact helper `Nat.zero (by decide) (by decide) n (hc.knownMatch.nat_zero ▸ hn) (fun d hd => hc.knownReservedSafe.2.1 n d hn hd)
+  · intro n hn; exact helper `Nat.succ (by decide) (by decide) n (hc.knownMatch.nat_succ ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.true (by decide) (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.false (by decide) (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
 
 private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a}, a ∈ l1 → ∃ b ∈ l2, R a b
@@ -1112,38 +1094,40 @@ private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
     · obtain ⟨b, hb, hr⟩ := forall₂_mem_left hrest h
       exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
 
-/-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
-are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
-theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
-    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+/-- Close a keep predicate whose kept declarations come from the cone and which keeps every
+cone handle. Undeclared handles may also be kept. -/
+theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row} {keep : U32 → Bool}
     (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
+    (hkeep : ∀ n, keepOfCone C decodeName n = true → keep n = true)
+    (hrows : ∀ n d, keep n = true → W.decl n = some d → keepOfCone C decodeName n = true)
     (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
       (TermHasStr W.node d.ty ∨
        (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
        (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
          rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
-      StringKnownKept W (keepOfCone C decodeName)) :
-    KeepClosed W (keepOfCone C decodeName) := by
+      StringKnownKept W keep) :
+    KeepClosed W keep := by
   have hnodes : (fun x : U32 => nodesOfWorld W x.val) = W.node := funext (nodesOfWorld_u32 W)
   have names : ∀ {e c : U32} {t : Model.Term},
       PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t → CTermNames W.node e c →
       ∃ nm, decodeName c = some nm ∧ nm ∈ t.mentions :=
-    fun ht hc' => ctermNames_in_mentions (fun x => by scalar_tac)
+    fun ht hc' => ctermNames_in_mentions
       ht (hnodes ▸ hc')
-  have row : ∀ n d, keepOfCone C decodeName n = true → W.decl n = some d →
+  have row : ∀ n d, keep n = true → W.decl n = some d →
       ∃ r ∈ C, decodeName n = some r.name ∧
         PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r := by
     intro n d hk hd
-    obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp hk
+    obtain ⟨r, hrC, hdec⟩ := keepOfCone_eq_true_iff.mp (hrows n d hk hd)
     obtain ⟨d', hd', hcp⟩ := hc.coneRow n r hrC hdec
     rw [hd] at hd'
     cases hd'
     exact ⟨r, hrC, hdec, hcp⟩
   have keepOf : ∀ r ∈ C, ∀ m nm, decodeName m = some nm → nm ∈ r.refs →
-      keepOfCone C decodeName m = true := by
+      keep m = true := by
     intro r hrC m nm hm hnm
     obtain ⟨r', hr'C, hr'n⟩ := hclosed r hrC nm hnm
-    exact keepOfCone_eq_true_iff.mpr ⟨r', hr'C, hr'n ▸ hm⟩
+    exact hkeep m (keepOfCone_eq_true_iff.mpr ⟨r', hr'C, hr'n ▸ hm⟩)
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro n d m hk hd he
     obtain ⟨r, hrC, -, hcp⟩ := row n d hk hd
@@ -1221,6 +1205,20 @@ theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
     exact ⟨fun h => hs (.inl h), fun val hints hk' h => hs (.inr (.inl ⟨val, hints, hk', h⟩)),
       fun np ni nm nmin rules k ind rl hk' hr h =>
         hs (.inr (.inr ⟨np, ni, nm, nmin, rules, k, ind, rl, hk', hr, h⟩))⟩
+
+/-- Under `ConeRefsClosed C`, `keepOfCone C decodeName` satisfies `KeepClosed W` (all cone rows
+are safe, closed under `CRowEdge`, free-variable-free, and string-builtin-clean). -/
+theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
+    {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
+    (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
+      (TermHasStr W.node d.ty ∨
+       (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
+       (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
+         rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
+      StringKnownKept W (keepOfCone C decodeName)) :
+    KeepClosed W (keepOfCone C decodeName) :=
+  keepClosed_of_coneRefsClosed_of_keep hc hclosed (fun _ h => h) (fun _ _ h _ => h) hstrC
 
 /-! ### 3. `predBindingTable` and `predLogicalWorld` (0-sorry constructions!) -/
 
@@ -1334,7 +1332,7 @@ theorem predBindingTable_litC_eq {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     {h : U32} {d : DeclInfo} (hres : g.resolve sp = some h)
     (hdecl : W.decl h = some d) (hsafe : d.Safe) {ℓ : Nat} (us : List (Level ℓ)) :
     litC P.E (predBindingTable P ν g decodeName C hc.decodeInj) sp us = P.ρ.head sp us := by
-  obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp h d hres hdecl hsafe
+  obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp hfix h d hres hdecl hsafe
   have hdec : decodeName h = some r.name := hrn ▸ hc.spellingsDecode sp hsp h hres
   have hkeep : keepOfCone C decodeName h = true := keepOfCone_eq_true_iff.mpr ⟨r, hrC, hdec⟩
   have hsup : (predBindingTable P ν g decodeName C hc.decodeInj).support sp = some (handleOcc h) := by
@@ -1608,7 +1606,7 @@ theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
     have hφ : ∀ i : Fin psN.length, φ psN[i] = ν i := by
       intro i
       have hex : ∃ j : Fin psN.length, psN[j] = psN[i] := ⟨i, rfl⟩
-      simp only [φ, dif_pos hex]
+      simp only [φ, dite_eq_left hex]
       congr 1
       exact Fin.ext ((List.Nodup.getElem_inj_iff hndN).mp hex.choose_spec)
     rw [← hL ν φ hφ, ← hR ν φ hφ]
@@ -1801,7 +1799,6 @@ support hypotheses). -/
 theorem exprDenotes_to_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
-    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
     {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
@@ -2153,7 +2150,6 @@ constant to lie in `C`, every universe parameter of `t` to be among `psN`, and a
 theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
-    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
     {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
@@ -2244,7 +2240,6 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
 theorem exprProjTeleOK_iff_projTeleOK {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
-    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     {ℓ n : Nat} {e : U32} {t : Model.Term} {e' : Expr P.ζ ℓ n}
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
     (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) :
@@ -2626,7 +2621,7 @@ theorem lvlDenotes_of_model {decodeName : U32 → Option Model.Name}
   have hψ : ∀ p nm, decodeName p = some nm → φ p = ψ nm := by
     intro p nm hd
     have hx : ∃ p, decodeName p = some nm := ⟨p, hd⟩
-    simp only [ψ, dif_pos hx]
+    simp only [ψ, dite_eq_left hx]
     rw [hinj _ _ _ hx.choose_spec hd]
   rw [hlink φ ψ hψ, level_eval_cast]
   apply h
@@ -2830,9 +2825,9 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     {ps : List U32} {hnd : ps.Nodup} {u p : Bool}
     (hc : PhysWorldCoupled W g decodeName C)
-    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    (hClosed : ConeRefsClosed C)
     {h : U32} {r : Model.Row} {d : DeclInfo}
-    (hrC : r ∈ C) (hdec : decodeName h = some r.name) (hd : W.decl h = some d)
+    (hrC : r ∈ C) (hdec : decodeName h = some r.name)
     (hrow : PhysRowCoupled (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d r)
     (hreads : Model.RowReadsT P.E P.ρ (r.rename ν)) :
     RowReadsAsC (predLogicalWorld P ν W g decodeName C hc.decodeInj ps hnd u p) d (handleOcc h) := by
@@ -2848,9 +2843,9 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     (predBindingTable_ref (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj)
       ⟨r, hrC, rfl⟩ hdec).2.trans hco, ?_, ?_,
     typing_cast hrow.params.length_eq.symm hty, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · refine reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hrow.ty hment
+  · refine reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hrow.params hrow.ty hment
       (hc.coneLevelsScoped r hrC).1 hnat hstr (reads_cast_nil _ hrd)
-  · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hrow.ty hment).mpr
+  · exact (exprProjTeleOK_iff_projTeleOK hc hrow.ty hment).mpr
       (projTele_cast hrow.params.length_eq.symm hpt)
   · intro ℓ ls hlen
     obtain ⟨t, ht, htt⟩ := denote_cast (E := P.E) hrow.params.length_eq.symm
@@ -2866,11 +2861,11 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     have hmv : ∀ nm ∈ vT.mentions, ∃ r' ∈ C, r'.name = nm := fun nm hm =>
       hClosed r hrC nm (List.mem_append_right _ (by rw [hrk]; exact hm))
     refine ⟨hrow.params.length_eq.symm ▸ v₀, ?_, ?_, typing_cast' hrow.params.length_eq.symm htv, ?_⟩
-    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hvt hmv
+    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hrow.params hvt hmv
         ((hc.coneLevelsScoped r hrC).2.1 vT hT hrk)
         (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact hn)⟩)
         (fun text hs => hc.strLitInCone text ⟨r, hrC, .inr (by rw [hrk]; exact hs)⟩) (reads_cast_nil _ hrv)
-    · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hvt hmv).mpr
+    · exact (exprProjTeleOK_iff_projTeleOK hc hvt hmv).mpr
         (projTele_cast hrow.params.length_eq.symm hpv)
     · intro ℓ ls hlen t lsF ht
       exact conv_cast (E := P.E) hrow.params.length_eq.symm (fun ls => P.ρ.denote rc ls) hcv ls hlen t
@@ -2944,12 +2939,12 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
       (hrow.params.length_eq.trans hpsLen') htyc
     refine ⟨c, _, hrow.params.length_eq.symm ▸ rhs₀, hnf.trans hnfc, hresC, hcoC ▸ hcm, ?_, ?_,
       hty2.1, hty2.2⟩
-    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hrhs hmr
+    · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hrow.params hrhs hmr
         ((hc.coneLevelsScoped r hrC).2.2 _ _ _ _ _ _ _ hrk rm hrm)
         (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hn⟩)⟩)
         (fun text hs => hc.strLitInCone text ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hs⟩)⟩)
         (reads_cast_nil _ hrd')
-    · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hrhs hmr).mpr
+    · exact (exprProjTeleOK_iff_projTeleOK hc hrhs hmr).mpr
         (projTele_cast hrow.params.length_eq.symm hpt')
   · -- quotient
     intro q hk
@@ -3059,7 +3054,7 @@ theorem worldAgreesC_of_hosts {P : Model.Pred} {ν : Model.Renaming} {W : Layere
         simp only [restrictWorld, hk, ↓reduceIte] at hdecl
         rw [hd'] at hdecl; exact Option.some.inj hdecl
       subst hdEq
-      exact rowReadsT_to_rowReadsAsC hc hHosts hClosed hrC hdec hd' hrow
+      exact rowReadsT_to_rowReadsAsC hc hClosed hrC hdec hrow
         (P.denotes.reads (r.rename ν) (hHosts r hrC))
   · -- resolveSafe
     intro n occ hres
@@ -3285,7 +3280,7 @@ private theorem tree_hasNat {W : Layered.Nbe.World} {decodeName : U32 → Option
   | proj h _ _ ihs =>
     intro hn; rw [nodesOfWorld_u32] at h; simp only [TermHasNatTree] at hn
     exact .projRecv h (ihs hn)
-  | _ => intro hn; simp [TermHasNatTree] at hn
+  | _ => intro hn; simp [TermHasNatTree, Model.TermHasNatTree] at hn
 
 /-- A decoded model term with a `String` literal comes from a physical term with one. -/
 private theorem tree_hasStr {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
@@ -3317,7 +3312,7 @@ private theorem tree_hasStr {W : Layered.Nbe.World} {decodeName : U32 → Option
   | proj h _ _ ihs =>
     intro hn; rw [nodesOfWorld_u32] at h; simp only [TermHasStrTree] at hn
     exact .projRecv h (ihs hn)
-  | _ => intro hn; simp [TermHasStrTree] at hn
+  | _ => intro hn; simp [TermHasStrTree, Model.TermHasStrTree] at hn
 
 /-- Decoding along an injective `decodeName` keeps distinct parameters distinct. -/
 private theorem nodup_decoded {decodeName : U32 → Option Model.Name}
@@ -3367,7 +3362,7 @@ private theorem defeq_cast_sort_cancel {ζ : Sigs} {E : Env ζ} {a b : Nat} (h :
 private theorem level_zero_cast {a b : Nat} (h : b = a) : (h ▸ (Level.zero : Level b) : Level a) = .zero := by
   subst h; rfl
 
-/-- End-to-end constant checking bridge (feeds `Flush.check_typed_sound` and `Declare.quotient_declare_sim`):
+/-- End-to-end constant checking bridge (feeds `WorkerSoundP.worker_declDerivesCert_sound` and `Declare.quotient_declare_sim`):
 a worker certificate for a safe declaration `d` in `W` gives `Model.ConstCheckEv` in any host
 `(P, ν)` of a `ConeRefsClosed` cone `C` that holds every safe name `d` mentions and, when `d` has a
 `Nat` or `String` literal, the constants that literal reads through. The route is
@@ -3465,7 +3460,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
   have hmentT := hmentOf _ _ hty hsafeTy hmentionsTy
   have hlvT : sig.type.LevelsIn sig.params := physTermTree_levelsIn hps hty hsafeTy.2.1
   refine ⟨{ hnd := hndN, A := hlen ▸ ty', u := hlen ▸ lv, tyOk := ⟨?_, ?_, ?_⟩, prop := ?_, valOk := ?_ }⟩
-  · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hps hty hden
+  · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hps hty hden
     rw [tele_nil_cast] at hr
     exact hr
   · change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst :
@@ -3476,7 +3471,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
       r'.subst (LocalTele.nil).letSubst : .sort (hlen ▸ lv)
     rw [subst_nil_tele]; erw [subst_nil_tele]
-    have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hty hmentT hlvT
+    have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hps hty hmentT hlvT
       (fun hn => hnatTy (tree_hasNat hty hn))
       (fun text hs => (hstrTy (tree_hasStr hty (termHasString_to_tree hs))).toHeads text)
       (reads_cast_nil hlen hr')
@@ -3498,7 +3493,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
       have hmentV := hmentOf _ _ hpt (hsafeV vh hvh) hmn
       have hlvV : vt.LevelsIn sig.params := physTermTree_levelsIn hps hpt (hsafeV vh hvh).2.1
       refine ⟨hlen ▸ v', ?_, ?_, ?_⟩
-      · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hps hpt hdenV
+      · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hps hpt hdenV
         rw [tele_nil_cast] at hr
         exact hr
       · change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst :
@@ -3509,7 +3504,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
         change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
           r'.subst (LocalTele.nil).letSubst : (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
         rw [subst_nil_tele]; erw [subst_nil_tele]
-        have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hpt hmentV hlvV
+        have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hps hpt hmentV hlvV
           (fun hn => hnat (tree_hasNat hpt hn))
           (fun text hs => (hstr (tree_hasStr hpt (termHasString_to_tree hs))).toHeads text)
           (reads_cast_nil hlen hr')

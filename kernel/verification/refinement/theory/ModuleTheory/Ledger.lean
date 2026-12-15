@@ -79,7 +79,7 @@ theorem filterMap_occ_sublist {f : PlacedRow Nat → Option ModuleAxiom}
     | none => exact ih.cons _
     | some a =>
       rw [List.map_cons, List.map_cons, hf r a hr]
-      exact ih.cons₂ _
+      exact ih.cons_cons _
 
 /-- The occurrences of a cut's safe axioms are a sublist of its row occurrences. -/
 theorem safeAxioms_occ_sublist (C : CaptureData Nat) :

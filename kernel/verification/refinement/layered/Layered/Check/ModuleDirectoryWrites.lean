@@ -83,7 +83,63 @@ local macro "unpack_member " h:ident : tactic => `(tactic|
    try simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
    try dsimp! only at $h:ident))
 
-set_option maxHeartbeats 600000 in
+private theorem member_parent_written {parent : Option Usize}
+    {before flagEnd payload : parse.artifact.wire.Writer} {encoder : parse.artifact.arena.Encoder}
+    {result : parse.artifact.wire.Writer ⊕ BlockResult}
+    (parentAt : (match parent with
+      | none => Result.ok (.inl flagEnd)
+      | some index => do
+        let narrowed ← parse.artifact.wire.index32 index
+        match narrowed with
+        | .Ok word =>
+          let written ← flagEnd.u32 word
+          Result.ok (.inl written)
+        | .Err err => Result.ok (.inr (.Err err, encoder, flagEnd, payload))) = Result.ok result)
+    (flagAt : before.flag (core.option.Option.is_some parent) = Result.ok flagEnd) :
+    match result with
+    | .inl done => ParentWrite parent before done
+    | .inr (.Ok (), _, _, _) => False
+    | .inr (.Err _, _, _, _) => True := by
+  cases parent with
+  | none =>
+    cases Result.ok_injective parentAt
+    exact .none flagAt
+  | some index =>
+    dsimp! only at parentAt
+    obtain ⟨value, narrowed, parentAt⟩ := bind_eq_ok parentAt
+    cases value with
+    | Err err => cases Result.ok_injective parentAt; trivial
+    | Ok word =>
+      obtain ⟨_, written, parentAt⟩ := bind_eq_ok parentAt
+      cases Result.ok_injective parentAt
+      exact .some flagAt narrowed written
+
+private theorem member_writes_cons {names : Slice U32} {input : parse.Input}
+    {earlier nextEarlier : EarlierMembers} {index : Usize} {member : U32}
+    {encoder nextEncoder : parse.artifact.arena.Encoder}
+    {directory payload nextDirectory nextPayload : parse.artifact.wire.Writer} {result : BlockLoopResult}
+    (selected : names.index_usize index = Result.ok member)
+    (rest : memberWritesResult input nextEarlier (index.wrapping_add 1#usize) nextEncoder nextDirectory
+      nextPayload (names.val.drop (index.wrapping_add 1#usize).val) result)
+    (prepend : ∀ final outDir outPayload,
+      MemberWrites input nextEarlier (index.wrapping_add 1#usize) nextEncoder nextDirectory nextPayload
+        (names.val.drop (index.wrapping_add 1#usize).val) final outDir outPayload →
+      MemberWrites input earlier index encoder directory payload
+        (member :: names.val.drop (index.wrapping_add 1#usize).val) final outDir outPayload) :
+    memberWritesResult input earlier index encoder directory payload (names.val.drop index.val) result := by
+  obtain ⟨within, memberAt⟩ := slice_index_val selected
+  have advanced : (index.wrapping_add 1#usize).val = index.val + 1 :=
+    usize_wrapping_succ_val index within (by scalar_tac)
+  cases result with
+  | inl stopped =>
+    rcases stopped with ⟨status, rejectedEncoder, rejectedDirectory, rejectedPayload⟩
+    cases status <;> exact rest
+  | inr completed =>
+    rcases completed with ⟨final, outDir, outPayload⟩
+    change MemberWrites input earlier index encoder directory payload (names.val.drop index.val) final outDir outPayload
+    rw [List.drop_eq_getElem_cons within, ← memberAt, ← advanced]
+    exact prepend final outDir outPayload rest
+
 -- Invert the nested result and sum cases of the extracted member loop.
 private theorem write_block_loop_members (names : Slice U32) :
     ∀ input encoder directory payload row group earlier index first saved result,
@@ -196,23 +252,7 @@ private theorem write_block_loop_members (names : Slice U32) :
             unpack_member call
             obtain ⟨flagEnd, flagAt, call⟩ := bind_eq_ok call
             obtain ⟨parentResult, parentAt, call⟩ := bind_eq_ok call
-            have parentWritten : match parentResult with
-                | .inl done => ParentWrite parent displayEnd done
-                | .inr (.Ok (), _, _, _) => False
-                | .inr (.Err _, _, _, _) => True := by
-              cases parent with
-              | none =>
-                cases Result.ok_injective parentAt
-                exact .none flagAt
-              | some index =>
-                dsimp! only at parentAt
-                obtain ⟨value, narrowed, parentAt⟩ := bind_eq_ok parentAt
-                cases value with
-                | Err err => cases Result.ok_injective parentAt; trivial
-                | Ok word =>
-                  obtain ⟨_, written, parentAt⟩ := bind_eq_ok parentAt
-                  cases Result.ok_injective parentAt
-                  exact .some flagAt narrowed written
+            have parentWritten := member_parent_written (encoder := nextEncoder) (payload := payload) parentAt flagAt
             cases parentResult with
             | inr rejected =>
               rcases rejected with ⟨status, _, _, _⟩
@@ -238,20 +278,9 @@ private theorem write_block_loop_members (names : Slice U32) :
                   unpack_member call
                   obtain ⟨⟨_, _⟩, registered, call⟩ := bind_eq_ok call
                   simp only [bind_ok] at call
-                  let nextIndex := index.wrapping_add 1#usize
-                  obtain ⟨within, memberAt⟩ := slice_index_val selected
-                  have advanced : nextIndex.val = index.val + 1 :=
-                    usize_wrapping_succ_val index within (by scalar_tac)
-                  have rest := ih _ _ _ _ _ _ _ _ _ _ _ call
-                  cases result with
-                  | inl stopped =>
-                    rcases stopped with ⟨status, _, _, _⟩
-                    cases status <;> exact rest
-                  | inr final =>
-                    rcases final with ⟨_, _, _⟩
-                    change MemberWrites _ _ _ _ _ _ _ _ _ _ at rest ⊢
-                    rw [List.drop_eq_getElem_cons within, ← memberAt, ← advanced]
-                    exact .cons fetched spelling relocated namedAt displayAt parentOf parentWritten arityAt payloadAt registered rest
+                  exact member_writes_cons selected (ih _ _ _ _ _ _ _ _ _ _ _ call)
+                    (fun final outDir outPayload rest =>
+                      .cons fetched spelling relocated namedAt displayAt parentOf parentWritten arityAt payloadAt registered rest)
   · rename_i done
     cases Result.ok_injective call
     have past : names.val.length ≤ index.val := by
@@ -477,6 +506,14 @@ private theorem group_wire_tag_eq (g : parse.artifact.decls.Group) :
   cases g <;> simp [IScalar.hcast_val_eq, parse.artifact.decls.Group.read_discriminant,
     groupWireTag, UScalarTy.numBits]
 
+private theorem group_wire_tag_injective : Function.Injective groupWireTag := by
+  intro first second same
+  cases first <;> cases second <;> simp_all [groupWireTag]
+
+private theorem group_view_injective : Function.Injective groupView := by
+  intro first second same
+  cases first <;> cases second <;> cases same <;> rfl
+
 private theorem group_byte_reads {group : parse.artifact.decls.Group} {tag : U8}
     (exactTag : IScalar.hcast .U8 (parse.artifact.decls.Group.read_discriminant group) = tag)
     (tail : WireBytes) : reads readGroup (UInt8.ofNat tag.val :: tail) (groupView group) tail := by
@@ -537,16 +574,10 @@ theorem directoryGuards_of_pendingGroup {input : parse.Input} {names : Slice U32
       rfl
     intro g selectedGroup
     have same := Option.some.inj (selectedGroup.symm.trans atByte)
-    have groupEq : g = group := by cases g <;> cases group <;> simp_all [groupWireTag]
+    have groupEq : g = group := group_wire_tag_injective same
     subst g
-    refine ⟨?_, ?_⟩
-    · intro one
-      apply valid.1
-      cases group <;> simp_all [groupView]
-    · intro bootstrap
-      exfalso
-      apply valid.2
-      cases group <;> simp_all [groupView]
+    exact ⟨fun one => valid.1 (group_view_injective one),
+      fun bootstrap => False.elim (valid.2 (group_view_injective bootstrap))⟩
 
 /-- A block directory uses the actual count and digest of the producing call. -/
 theorem write_block_directory_decoded {input : parse.Input} {names : Slice U32} {address : Array U8 32#usize}

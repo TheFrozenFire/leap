@@ -17,21 +17,100 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-set_option maxHeartbeats 4000000 in
+private theorem siteEffect_mutexNext_le {p : Nat} {owner : Activation p} {tls : ThreadLocal p} {pos : Nat}
+    {s t : CellState p} {r : ReplyAt Generated.signature} {preds : List Nat}
+    (heff : SiteEffect owner tls pos s r t preds) : s.stdMutexes.nextId ≤ t.stdMutexes.nextId := by
+  obtain ⟨site, arg, val, tk⟩ := r
+  cases site with
+  | localKeyGet | atomicBoolLoad | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
+  | onceLockNew _ _ | onceLockGetOrInit _ _ | channelNew _ =>
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1).symm
+  | atomicUpdate | mappedAligned | storeSize | decodedBytes _
+  | arcStrongCount _ | arcPtrEqImage
+  | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0 =>
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.1).symm
+  | onceLockGetMut _ | onceLockGetMutBack _ | onceLockTake _ =>
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.2.1).symm
+  | mutexNew m =>
+    cases m with
+    | idle | staging =>
+      have ht := congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1
+      dsimp only at ht
+      split at ht
+      · exact Nat.le_of_eq ht.symm
+      · exact Nat.le_of_eq ht.symm
+    | residents _ | claimQueue | handle =>
+      have ht := congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1
+      dsimp only [StdMutexState.alloc, StdMutexState.set] at ht
+      omega
+  | mutexLock _ =>
+    obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | mutexUnlock _ =>
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | mutexIntoInner =>
+    obtain ⟨_, -, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | send _ =>
+    obtain ⟨tx, v⟩ := arg
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | recv _ =>
+    obtain ⟨_, _, -, -, ht⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | senderClone _ =>
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | spawn =>
+    obtain ⟨_, _⟩ := arg
+    cases val with
+    | Ok _ => exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1).symm
+    | Err _ => exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.1).symm
+  | processId | fileOpen | fileSyncAll | fsRename | removeFile
+  | bufNew | bufWriteAll | bufFlush | bufSeek | bufStreamPosition | bufIntoInner =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+
 /-- No row lowers the mutex cell counter. -/
 theorem cellEffect_mutexNext_le {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (heff : CellEffect s l pos t preds) : s.stdMutexes.nextId ≤ t.stdMutexes.nextId := by
-  obtain ⟨th, td, tt, tol, tm, tf⟩ := t
   obtain ⟨act, obs⟩ := l
-  cases obs
-  case envFile e =>
+  cases obs with
+  | envFile _ =>
     obtain ⟨_, -, ht, -⟩ := heff
     exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
-  all_goals obtain ⟨tls, -, heff⟩ := heff
-  all_goals try (rename_i r; obtain ⟨site, arg, val, tk⟩ := r; cases site)
-  all_goals try (rename_i m; cases m)
-  all_goals try unfold SiteEffect at heff
-  all_goals aesop (add norm unfold [StdMutexState.alloc, StdMutexState.set])
+  | returnSite _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    exact siteEffect_mutexNext_le heff
+  | worker _ _ =>
+    obtain ⟨_, -, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | pushScope _ _ _ _ =>
+    obtain ⟨_, -, _, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | popScope _ | flagWrite _ _ =>
+    obtain ⟨_, -, _, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | poll f _ _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    cases f with
+    | allocated _ => exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.2.1).symm
+    | never => exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) heff.1).symm
+  | dropPublic _ | enterABI _ _ | leaveABI _ _ _ _ | beginSite _ _ _ | draw _ _ _ | leaveThread _
+  | beginStagedDrop _ _ | endStagedDrop _ _ | leaveUnwoundSite _ _ _ | leaveUnwoundABI _ _ | leaveUnwoundThread _ =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | enterThread _ | onceLockInit _ _ _ _ _ =>
+    obtain ⟨_, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | dropBuffer _ _ =>
+    obtain ⟨_, -, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  | unwindMutex _ _ _ =>
+    obtain ⟨_, -, _, _, -, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
 
 /-- No reference row lowers the mutex cell counter. -/
 theorem RefStep.mutexNext_le {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat} {s t : CellState p}
@@ -47,7 +126,7 @@ theorem RefStep.mutexNew_handle {A : ABI} {p : Nat} {atom : AtomicExecution p} {
     (h : RefStep atom pos s (⟨act, .returnSite ⟨.mutexNew .handle, a, m, tk⟩⟩ : Label A p) t) :
     m.cell = s.stdMutexes.nextId ∧ t.stdMutexes.nextId = s.stdMutexes.nextId + 1 := by
   obtain ⟨-, ⟨preds, heff, -⟩, -⟩ := h
-  rw [if_neg (by simp [Label.group, Site.group])] at heff
+  rw [ite_eq_right (by simp [Label.group, Site.group])] at heff
   obtain ⟨tls, -, heff⟩ := heff
   unfold SiteEffect at heff
   obtain ⟨hm, ht, -⟩ := heff

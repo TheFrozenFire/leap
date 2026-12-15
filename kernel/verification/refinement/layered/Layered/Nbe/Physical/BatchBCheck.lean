@@ -67,13 +67,13 @@ theorem batch_b_sort_prop_steps {W : World} {fs : Proof.Core.Functions}
     TypeLevelClosureSpec W
       (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once (Proof.Core.body fs)) ∧
     TypeLevelInnerClosureSpec W
-      (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once (Proof.Core.body fs)) ∧
+      (Proof.Core.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once (Proof.Core.body fs)) ∧
     IsPropTypeSpec W
       (Proof.Core.is_prop_type (Proof.Core.body fs)) ∧
     IsPropTypeClosureSpec W
       (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once (Proof.Core.body fs)) ∧
     IsPropTypeInnerClosureSpec W
-      (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once (Proof.Core.body fs)) :=
+      (Proof.Core.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once (Proof.Core.body fs)) :=
   ⟨sort_level_step hc,
    value_sort_level_step hc,
    source_sort_level_step hc,

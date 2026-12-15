@@ -389,6 +389,7 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
   substs := h.substs
   blocks := h.blocks
   values := h.values
+  hints := h.hints
 
 /-! ### `subst_levels` -/
 

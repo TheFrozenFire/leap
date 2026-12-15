@@ -74,6 +74,15 @@ def fsRename : ∀ (a : std.path.PathBuf) (b : std.path.Path), BodyImplementatio
 def fsRemoveFile (p : Leap.Host.Twin.Arg PureSite.fsRemoveFile) : BodyImplementation Leap.Host.Twin.sourceCall (std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p) :=
   BodyImplementation.read (source := Leap.Host.Twin.sourceCall) PureSite.fsRemoveFile p
 
+def stagingLockNew : BodyImplementation Leap.Host.Twin.sourceCall (std.sync.poison.mutex.Mutex.new ()) :=
+  BodyImplementation.read (source := Leap.Host.Twin.sourceCall) PureSite.stagingLockNew ()
+
+def stagingLock (m : Leap.Host.Twin.Arg PureSite.stagingLock) : BodyImplementation Leap.Host.Twin.sourceCall (std.sync.poison.mutex.Mutex.lock m) :=
+  BodyImplementation.read (source := Leap.Host.Twin.sourceCall) PureSite.stagingLock m
+
+def stagingUnlock (g : Leap.Host.Twin.Arg PureSite.stagingUnlock) : BodyImplementation Leap.Host.Twin.sourceCall (storage.page_cache.unlock g) :=
+  BodyImplementation.read (source := Leap.Host.Twin.sourceCall) PureSite.stagingUnlock g
+
 def mappedAligned (s : Leap.Host.Twin.Arg PureSite.mappedAligned) : BodyImplementation Leap.Host.Twin.sourceCall (flat.mapped.aligned s) :=
   BodyImplementation.read (source := Leap.Host.Twin.sourceCall) PureSite.mappedAligned s
 

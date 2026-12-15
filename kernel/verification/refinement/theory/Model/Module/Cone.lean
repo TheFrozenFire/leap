@@ -121,7 +121,7 @@ theorem closureOfAt_trans {k : KM} (h : KM.Inv k) {o ow ow' : ModIdx}
     rw [hv] at hvok
     obtain ⟨_, _, hnoart, hclos, _⟩ := hvok
     have hnokey : ∀ p ∈ k.artifacts, p.1 ≠ v.module :=
-      fun p hp => hnoart p hp (h.artifactsMono.2 p hp)
+      fun p hp => hnoart p (by simpa [KM.artifactsAt_self] using hp)
     rw [closureOfAt_of_view_some hv] at h₁ h₂ ⊢
     by_cases ho : v.module = o
     · rw [ite_eq_left ho] at h₁ ⊢
@@ -134,8 +134,9 @@ theorem closureOfAt_trans {k : KM} (h : KM.Inv k) {o ow ow' : ModIdx}
           ?_ ow' h₂
         intro m ts art d hart hm hd
         have hne : m ≠ v.module := hnokey _ hart
-        obtain ⟨p, hp, hp1, _, hdir⟩ := hclos m hm hne
-        have hpeq : p = (m, ts, art) := eq_of_mem_of_key_nodup hkeys hp hart hp1
+        obtain ⟨p, hp, hp1, hdir⟩ := hclos m hm hne
+        have hp' : p ∈ k.artifacts := (KM.artifactsAt_sublist k k.artifacts.length).subset hp
+        have hpeq : p = (m, ts, art) := eq_of_mem_of_key_nodup hkeys hp' hart hp1
         subst hpeq
         exact hdir d hd
     · rw [ite_eq_right ho] at h₁ ⊢

@@ -42,7 +42,7 @@ theorem validate_rules_undo (n0 : U32)
     | Err _ => cases Result.ok_injective h; exact st
 
 /-- One revisited name: its dependency checks, a context capture and its signature's validation. -/
-theorem validate_all_loop_step (hArc : ArcGetMutLaw) {U : U32 → Prop} :
+theorem validate_all_loop_step {U : U32 → Prop} :
     ∀ (iter : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (input : parse.Input) res,
       inductive.validate_all_loop0 iter input = Result.ok res → input.recording_deps = false →
       TrackedFrame U res.2 input := by
@@ -91,7 +91,7 @@ theorem validate_all_loop_step (hArc : ArcGetMutLaw) {U : U32 → Prop} :
           obtain ⟨⟨r2, t⟩, hval, h⟩ := bind_eq_ok h
           have f4 : TrackedFrame U { input2 with t } input :=
             f2.trans (StepFrame.ofTerms cacheTracked_congr fun hok hlw hinst _ =>
-              let run := TermsRun.validate hArc hok hlw hinst hval
+              let run := TermsRun.validate hok hlw hinst hval
               ⟨run.store, run.levels, run.inst, run.xN, run.xL, run.backing⟩)
           cases r2 with
           | Ok _ => exact f4.trans (ih _ _ _ h (by exact hrec2))
@@ -100,13 +100,13 @@ theorem validate_all_loop_step (hArc : ArcGetMutLaw) {U : U32 → Prop} :
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) outside recording writes only dependency fields, the context
 fields and grown terms, on every outcome. -/
-theorem validate_all_step (hArc : ArcGetMutLaw) {U : U32 → Prop} {inp inp' : parse.Input}
+theorem validate_all_step {U : U32 → Prop} {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrec : inp.recording_deps = false) (h : inductive.validate_all inp used = Result.ok (r, inp')) :
     TrackedFrame U inp' inp := by
   unfold inductive.validate_all at h
   obtain ⟨iter, _, h⟩ := bind_eq_ok h
-  exact validate_all_loop_step hArc _ inp (r, inp') h hrec
+  exact validate_all_loop_step _ inp (r, inp') h hrec
 
 end Layered.Session

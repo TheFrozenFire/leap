@@ -153,12 +153,11 @@ private theorem quotient_member_loop_first (inp : parse.Input) (quot : U32) (kin
               subst branch
               simpa [miss] using (Result.ok_injective selected).symm
         | _ =>
-          all_goals
-            simp only [hk] at checked
-            cases Result.ok_injective checked
-            have miss : ¬ QuotientMemberAt inp quot kind cand := by simp [QuotientMemberAt, found, hk]
-            simp [bind_ok] at selected
-            simpa [miss] using selected.symm
+          simp only [hk] at checked
+          cases Result.ok_injective checked
+          have miss : ¬ QuotientMemberAt inp quot kind cand := by simp [QuotientMemberAt, found, hk]
+          simp [bind_ok] at selected
+          simpa [miss] using selected.symm
     obtain ⟨lt, eq⟩ := Leap.Refinement.Models.slice_index_val indexed
     rw [List.drop_eq_getElem_cons lt, ← eq]
     rw [hc] at call
@@ -328,7 +327,6 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
       cvis, primitive, fun ne => member (by simp [ne]), validate, call⟩
 
 
-set_option maxHeartbeats 1500000 in
 -- The primitive checker inlines the guards for the family, constructor and equality rows.
 theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk eq : U32}
@@ -539,8 +537,9 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
     simp only [core.option.Option.ok_or, bind_ok, alloc.string.String.as_str, encoded] at call
     obtain ⟨elim, kelim, call⟩ := bind_eq_ok call
     have eflags : elim = decide (kind = toStr "lift" ∨ kind = toStr "ind") := by
+      clear call
       by_cases lift : kind = toStr "lift" <;> by_cases ind : kind = toStr "ind" <;>
-        simp_all
+        simp [lift, ind] at kelim ⊢ <;> exact kelim
     subst elim
     obtain ⟨stage, choice, call⟩ := bind_eq_ok call
     have picked : (∃ e mk, stage = .inl (e, mk) ∧
@@ -684,10 +683,9 @@ private theorem bucketLoopScan (xs : Slice U32) (kind : Str) : ∀ inp seen i r,
           · exact .inr ⟨rfl, by simp [BucketKind, found, hk, same]⟩
           · exact .inl ⟨rfl, found, k, hk, same⟩
         | _ =>
-          all_goals
-            simp only [hk] at isKind
-            cases Result.ok_injective isKind
-            exact .inr ⟨rfl, by simp [BucketKind, found, hk]⟩
+          simp only [hk] at isKind
+          cases Result.ok_injective isKind
+          exact .inr ⟨rfl, by simp [BucketKind, found, hk]⟩
       rcases classified with ⟨rfl, relevant⟩ | ⟨rfl, absent⟩
       case inr => exact skip absent (Result.ok_injective selectRow).symm
       simp only [↓reduceIte] at selectRow

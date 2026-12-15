@@ -657,9 +657,9 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
   have h0 : (0#usize : Usize).val = 0 := by decide
   have hnew0 : (alloc.vec.Vec.new (std.sync.once_lock.OnceLock (Slice T))).val.length = 0 := rfl
   obtain ⟨sub_vec, hsub_vec, hsub_len⟩ := extendLoop_map_range_len
-    (storage.page_cache.Cache.get.closure.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice inst)
+    (storage.page_cache.Cache.get.closure.closure'.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice inst)
     (fun _ _ => ⟨⟨0⟩, (), by
-      simp [storage.page_cache.Cache.get.closure.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice.call_mut,
+      simp [storage.page_cache.Cache.get.closure.closure'.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice.call_mut,
         std.sync.once_lock.OnceLock.new.eq_source, std.sync.once_lock.OnceLock.new.source]⟩)
     { start := 0#usize, «end» := count }
     () (.new _)
@@ -710,7 +710,7 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
       let v ← StdModel.extendLoop
         (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
           (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-          (storage.page_cache.Cache.get.closure.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice inst))
+          (storage.page_cache.Cache.get.closure.closure'.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSlice inst))
         ⟨{ start := 0#usize, «end» := count }, ()⟩ (.new _)
       ok v.slice)
     let ol1 ← Slice.index_usize sub sub_idx

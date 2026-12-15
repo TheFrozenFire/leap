@@ -234,7 +234,11 @@ theorem reads_map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
     have hpsEq : (Expr.ind η sSort ls (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim).map ext.sigs =
         .ind (η.map ext.sigs) sSort ls
           (fun p => ((ps_raw p).map ext.sigs).subst (localTeleMap ext.sigs Ξ).letSubst) hi.elim := by
-      simp only [Expr.map]
+      change Expr.ind (η.map ext.sigs) sSort ls
+          (fun p => ((ps_raw p).subst Ξ.letSubst).map ext.sigs)
+          (fun i => (hi.elim i : Expr ζ₀ ps.length m).map ext.sigs) =
+        .ind (η.map ext.sigs) sSort ls
+          (fun p => ((ps_raw p).map ext.sigs).subst (localTeleMap ext.sigs Ξ).letSubst) hi.elim
       congr 1
       · funext p; rw [Expr.map_subst, localTeleMap_letSubst]; rfl
       · funext i; exact hi.elim i

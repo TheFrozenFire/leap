@@ -62,14 +62,25 @@ def sessionReturned : (c : Call) → CallReturn c → List SessionDrop
   | .checkpoint _, .Ok tid => [.token tid]
   | _, _ => []
 
-def sessionDiscipline : Leap.Statement.HandleDiscipline sessionABI := ⟨sessionUses, sessionReturned⟩
+/-- The receiver handle invalidated for later public calls if a session call leaves unwound:
+the call's receiver `Input` (never a borrowed `Checkpoint` token, and empty for `newInput`). -/
+def sessionRetiredOnUnwind : Call → List SessionDrop
+  | .newInput _ => []
+  | .inspect iid _ | .commitCp iid _ | .rollbackCp iid _
+  | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _
+  | .declare iid _ | .flush iid | .checkpoint iid
+  | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
+  | .viewOp iid _ | .releaseMem iid | .takeRelease iid => [.input iid]
+
+def sessionDiscipline : Leap.Statement.HandleDiscipline sessionABI :=
+  ⟨sessionUses, sessionReturned, sessionRetiredOnUnwind⟩
 
 /-- Update the list of open public activations on one log label. -/
 def openPublicStep {p : Nat} (openActs : List (Activation p × ReceiverAccess))
     (l : Label sessionABI p) : List (Activation p × ReceiverAccess) :=
   match l.observation with
   | .enterABI c _ => (l.activation, receiverAccess c) :: openActs
-  | .leaveABI _ _ _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
+  | .leaveABI _ _ _ _ | .leaveUnwoundABI _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
   | _ => openActs
 
 /-- Unmatched `(activation, receiverAccess)` pairs whose `enterABI` has no subsequent matching
@@ -106,7 +117,12 @@ def PublicWellBracketed {p : Nat} (log : List (Label sessionABI p)) : Prop :=
         ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false) ∧
   (∀ pre l, pre ++ [l] <+: log → l.isABI = true →
     ∀ pre' l', pre' ++ [l'] <+: pre → l'.activation.ticket = l.activation.ticket →
-      l'.activation.lane = l.activation.lane)
+      l'.activation.lane = l.activation.lane) ∧
+  (∀ pre l, pre ++ [l] <+: log →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      (l.activation, receiverAccess c) ∈ OpenPublic pre ∧
+      ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
+        ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
 /-! ### Public handle-table operations (`sessionPublicOps`) -/
 
@@ -217,18 +233,20 @@ structure ConcurrentRuntime where
   pinned : CodePinned code sessionEntryCode
   caller : Leap.Statement.WellBehavedCaller sessionDiscipline log
 
-/-- One step of `Leap.Statement.OpenCalls`, through its own compiled matcher so that the fold below
-is `rfl`-equal to `OpenCalls`. -/
+/-- One step of `Leap.Statement.OpenCalls`, matching its `foldl` body. -/
 private def ocStep {p : Nat} (acc : List (Activation p × Call)) (l : Label sessionABI p) :
     List (Activation p × Call) :=
-  Leap.Statement.OpenCalls.match_1 (p := p) (motive := fun _ => List (Activation p × Call))
-    l.observation
-    (fun c args => (l.activation, c) :: acc)
-    (fun call args ret outputs => acc.filter fun x => decide (x.1 ≠ l.activation))
-    (fun x => acc)
+  match l.observation with
+  | .enterABI c _ => (l.activation, c) :: acc
+  | .leaveABI .. | .leaveUnwoundABI .. => acc.filter fun x => decide (x.1 ≠ l.activation)
+  | _ => acc
 
 private theorem openCalls_eq {p : Nat} (l : List (Label sessionABI p)) :
-    Leap.Statement.OpenCalls l = l.foldl ocStep [] := rfl
+    Leap.Statement.OpenCalls l = l.foldl ocStep [] := by
+  unfold Leap.Statement.OpenCalls
+  congr 1
+  funext acc lbl
+  cases lbl with | mk _ obs => cases obs <;> rfl
 
 private theorem openPublicStep_map {p : Nat} (acc : List (Activation p × Call))
     (l : Label sessionABI p) :
@@ -237,8 +255,7 @@ private theorem openPublicStep_map {p : Nat} (acc : List (Activation p × Call))
   cases l with
   | mk act obs =>
     cases obs <;> simp only [openPublicStep, ocStep] <;> try rfl
-    simp only [List.filter_map]
-    congr 2
+    all_goals (simp only [List.filter_map]; congr 2)
 
 private theorem foldl_openPublic_map {p : Nat} (l : List (Label sessionABI p))
     (acc : List (Activation p × Call)) :
@@ -287,8 +304,8 @@ Route: by induction on `log` (`List.foldl`), `OpenPublic pre = (OpenCalls pre).m
 theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
     (h : Leap.Statement.WellBehavedCaller sessionDiscipline log) :
     DisjointLivePublic log ∧ PublicWellBracketed log := by
-  obtain ⟨⟨hbor1, hbor2⟩, hret1, hret2⟩ := h
-  refine ⟨⟨?_, ?_⟩, ?_, hret2⟩
+  obtain ⟨⟨hbor1, hbor2⟩, ⟨hret1, hret2, hretUnw⟩, _⟩ := h
+  refine ⟨⟨?_, ?_⟩, ?_, hret2, ?_⟩
   · intro pre l hpre c args hobs
     obtain ⟨hlane, huses⟩ := hbor1 pre l hpre c args hobs
     refine ⟨?_, ?_⟩
@@ -298,7 +315,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
     · cases hra : receiverAccess c with
       | none => trivial
       | shared id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
         intro act' hmem
         obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
         obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.shared
@@ -306,7 +323,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
         exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
           (uses_input_exclusive_of hr)).2 (by simp)
       | exclusive id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
           (act', ReceiverAccess.shared id) ∉ OpenPublic pre
         intro act'
         constructor
@@ -334,6 +351,9 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
   · intro pre l hpre c args ret out hobs
     obtain ⟨hmem, hpair⟩ := hret1 pre l hpre c args ret out hobs
     exact ⟨mem_openPublic.2 ⟨c, hmem, rfl⟩, hpair⟩
+  · intro pre l hpre c args hobs
+    obtain ⟨hmem, hpair⟩ := hretUnw pre l hpre c args hobs
+    exact ⟨mem_openPublic.2 ⟨c, hmem, rfl⟩, hpair⟩
 
 
 
@@ -348,7 +368,7 @@ theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracket
 private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l x : Label sessionABI p}
     (h : pre ++ [l] <+: [x]) : pre = [] ∧ l = x := by
   have hlen : (pre ++ [l]).length ≤ ([x] : List (Label sessionABI p)).length := List.IsPrefix.length_le h
-  simp only [List.length_append, List.length_singleton, List.length_cons, List.length_nil] at hlen
+  simp only [List.length_append, List.length_cons, List.length_nil] at hlen
   have h2 : pre.length = 0 := by omega
   have h3 : pre = [] := List.eq_nil_of_length_eq_zero h2
   subst h3
@@ -497,7 +517,7 @@ private theorem sessionArgsAt_input_some {st : HostState} {c : Call} {args : Ses
     (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
     (st.inputs iid).isSome := by
   cases c <;> simp only [receiverAccess, reduceCtorEq, or_self] at hacc
-  all_goals rcases hacc with h | h <;> try cases h
+  all_goals rcases hacc with h | h <;> cases h
   all_goals simp only [sessionArgsAt] at hargs
   all_goals try (rw [hargs]; rfl)
   all_goals
@@ -579,6 +599,11 @@ theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
       simp only [openPublicStep, hobs]
       exact List.mem_cons_of_mem _ hmem
     | leaveABI c args ret out =>
+      simp only [openPublicStep, hobs, List.mem_filter, decide_eq_true_eq]
+      refine ⟨hmem, fun heq => ?_⟩
+      have hfalse := hl heq.symm
+      simp [Label.isABI, hobs] at hfalse
+    | leaveUnwoundABI c args =>
       simp only [openPublicStep, hobs, List.mem_filter, decide_eq_true_eq]
       refine ⟨hmem, fun heq => ?_⟩
       have hfalse := hl heq.symm
@@ -761,6 +786,9 @@ theorem openPublic_no_exclusive_while_held {p : Nat} {code : CodeTable sessionAB
     | leaveABI c' args' ret' out' =>
       simp only [openPublicStep, hobs, List.mem_filter] at hmem
       exact ih hxsPref act' hmem.1
+    | leaveUnwoundABI c' args' =>
+      simp only [openPublicStep, hobs, List.mem_filter] at hmem
+      exact ih hxsPref act' hmem.1
     | _ =>
       simp only [openPublicStep, hobs] at hmem
       exact ih hxsPref act' hmem
@@ -871,6 +899,14 @@ private theorem boundaryReplay_open_input_lt {σ : ConcurrentRuntime}
           rw [OpenPublic_append] at hmem
           simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs] at hmem
           exact hopen act iid hmem
+      | leaveUnwoundABI _ _ =>
+        simp only [PublicStep, hobs] at hpub
+        rw [hpub]
+        refine ⟨hge, ?_⟩
+        intro act iid hmem
+        rw [OpenPublic_append] at hmem
+        simp only [List.foldl_cons, List.foldl_nil, openPublicStep, hobs, List.mem_filter] at hmem
+        exact hopen act iid hmem.1
       | _ =>
         simp only [PublicStep, hobs] at hpub
         rw [hpub]
@@ -1091,6 +1127,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
     | .thread start => threadEntryCode start
+    | .stagedDrop path => stagedDropEntryCode path
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }
@@ -1105,9 +1142,11 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
       replay := .nil _ _,
       start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
-      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
+      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩,
       caller := ⟨⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
-        ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }
+        ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l),
+          fun pre l h => absurd h (hnil pre l)⟩,
+        fun pre l post h => by simp at h⟩ }
   exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
     fun pre l h => absurd h (hnil pre l)⟩, rfl, rfl⟩
 
