@@ -137,6 +137,14 @@ private theorem make_max_extends {source source' : verified_arena.Arena level_as
     | exact verified_level_store_intern_extends hw h
     | (cases Result.ok_injective h; exact ⟨hw, ArenaExtends.refl _⟩)
 
+theorem universes_max_extends {u u' : term.Universes} {a b r : U32} (hw : ArenaWF u.levels)
+    (h : term.Universes.max u a b = Result.ok (r, u')) : ArenaExtends u.levels u'.levels := by
+  unfold term.Universes.max at h
+  obtain ⟨⟨o, src', hnt'⟩, hmx, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact (make_max_extends hw hmx).2
+
 private theorem make_imax_extends {source source' : verified_arena.Arena level_ast.Univ}
     {hints hints' : verified_interner.Interner level_ast.Univ U32}
     {a b : U32} {o : Option U32} (hw : ArenaWF source)

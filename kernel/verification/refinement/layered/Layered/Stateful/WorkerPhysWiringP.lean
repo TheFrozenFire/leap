@@ -139,11 +139,6 @@ private theorem WorkerVerdictPost.trans' {rows : U32 → Option env.Decl} {a b c
     h2.1.2.2.2.trans h1.1.2.2.2⟩,
    h2.2.trans h1.2⟩
 
-private theorem WorkerVerdictPost.termLenLe' {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    (hp : EngineTermsPhysOK en) (h : WorkerVerdictPost rows en en') :
-    termLen en.t.scope ≤ termLen en'.t.scope :=
-  termLen_le_of_prefix hp.terms.store.terms.store h.1.1.1.terms.store.terms.store h.1.1.2.1
-
 private theorem composeVerdict {α : Type} {own : Option InputId} {rows : U32 → Option env.Decl}
     {en mid en' : nbe.Engine} {r0 : core.result.Result α nbe.Fail}
     {r : core.result.Result α (error_ast.Error error.Diagnostic)}
@@ -362,13 +357,13 @@ private theorem sourceSortPost {rows : U32 → Option env.Decl} {own : Option In
 private theorem inferPost {rows : U32 → Option env.Decl} {own : Option InputId}
     {en out : nbe.Engine} {env : nbe.EnvId} {e : U32}
     {q rest : Cursor pureSignature} {res : core.result.Result nbe.V nbe.Fail}
-    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (bound : e.val < termLen en.t.scope)
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Engine.infer en true env e).eval (Engine.infer en true env e).entry q =
       .ok ((res, out), rest)) :
     FixedPost rows en out ∧ AllReplies (LegalReply pureClosures own) rest := by
   obtain ⟨used, rfl⟩ := body_prefix _ _ run
-  exact ⟨engine_infer_worker_phys_runP wf hp bound
+  exact ⟨engine_infer_worker_phys_runP wf hp
     (fun x hx => legal x (List.mem_append_left _ hx)) (body_truncate _ run), allReplies_suffix legal⟩
 
 private theorem extendLoopStores : ∀ iter s cur out,
@@ -558,7 +553,7 @@ private theorem telescopeLoop {rows : U32 → Option env.Decl} {own : Option Inp
   by_cases leaf : notPi = true
   · replace run := (evalWith_dite_pos leaf).symm.trans run
     obtain ⟨⟨inferred, e₁⟩, q₂, infer, run⟩ := bind_body_ok run
-    obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp bound legal infer
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp legal infer
     cases inferred with
     | Err _ =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
@@ -596,7 +591,7 @@ private theorem telescopeLoop {rows : U32 → Option env.Decl} {own : Option Inp
       exact depthFailurePost wf hp stopped
     · replace run := (evalWith_dite_neg overflow).symm.trans run
       obtain ⟨⟨inferred, e₁⟩, q₂, infer, run⟩ := bind_body_ok run
-      obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp bounds.1 legal infer
+      obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp legal infer
       cases inferred with
       | Err _ =>
         obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
@@ -764,7 +759,7 @@ theorem engine_check_telescope_worker_phys_runP {own : Option InputId} {used : C
         have cleared := fixedFailure (rows := rows) (pending := none) restored.1.2.2.1 restored.1.1.1
           (fun _ h => by cases h) (fun _ _ h => by cases h)
         obtain ⟨second, legal⟩ := inferPost (rows := rows) cleared.1.2.2.1 cleared.1.1.1
-          (by rw [cleared.2, restored.2]; exact hty) (allReplies_suffix (cut ▸ legal)) infer
+          (allReplies_suffix (cut ▸ legal)) infer
         have retry := cleared.trans second
         cases inferred with
         | Err _ =>
@@ -789,7 +784,7 @@ theorem engine_check_telescope_worker_phys_runP {own : Option InputId} {used : C
     exact fastPost
   | inl _ =>
     obtain ⟨⟨inferred, _⟩, _, infer, hrun⟩ := body_bind_ok hrun
-    obtain ⟨first, legal⟩ := inferPost (rows := rows) hwf hp hty legal infer
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) hwf hp legal infer
     cases inferred with
     | Err _ =>
       obtain ⟨finish, _⟩ := body_lift_ok hrun
@@ -912,7 +907,7 @@ private theorem valueBindersExit {rows : U32 → Option env.Decl} {own : Option 
     {I : Type} {In Out : I → Type} {calls : ∀ i, In i → Core pureSignature (Out i)}
     {en : nbe.Engine} {v ty : U32} {env : nbe.EnvId} {doms : PendingValues}
     {q₃ rest : Cursor pureSignature} {out : ValueReply}
-    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (bound : v.val < termLen en.t.scope)
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q₃)
     (run : let m : MBody pureSignature I In Out (core.result.Result Bool nbe.Fail × nbe.Engine) :=
       ((MBody.ofBody (Twin.Body.Kernel.nbe.Engine.infer en true env v)).bind fun a =>
@@ -926,7 +921,7 @@ private theorem valueBindersExit {rows : U32 → Option env.Decl} {own : Option 
       m.evalWith calls m.entry q₃ = Result.ok (out, rest)) :
     FixedPost rows en out.2 := by
   obtain ⟨⟨r, _⟩, _, infer, run⟩ := bind_body_ok run
-  obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp bound legal infer
+  obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp legal infer
   cases r with
   | Err _ =>
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
@@ -974,7 +969,7 @@ private theorem valueDomainPost {rows : U32 → Option env.Decl} {own : Option I
     · cases Result.ok_injective skipEq
   | inl _ =>
     obtain ⟨⟨r, _⟩, _, infer, domRun⟩ := bind_body_ok domRun
-    obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp domBound legal infer
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp legal infer
     cases r with
     | Err _ =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok domRun
@@ -1016,7 +1011,6 @@ private theorem valueBindersPost {rows : U32 → Option env.Decl} {own : Option 
   have src := Leap.Host.Transfer.nbe.View.impl.packed_src
     (hv.1 ▸ hp.terms.store.terms.store.packed) legal packed
   have cell := view_packed_cell src hv hp.terms
-  have bound := hp.terms.store.terms.store.packed.some_lt cell
   obtain ⟨_, cut⟩ := body_prefix _ _ packed
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨_, _, run⟩ := bind_lift_ok run
@@ -1089,7 +1083,7 @@ private theorem valueBindersPost {rows : U32 → Option env.Decl} {own : Option 
         exact deeper.trans (extendPost deeper.1.2.2.1 deeper.1.1.1 extend)
   have legal := allReplies_suffix (cut ▸ legal)
   cases next with
-  | inl _ => exact valueBindersExit wf hp bound legal run
+  | inl _ => exact valueBindersExit wf hp legal run
   | inr s =>
     cases s with
     | inr reply =>
@@ -1102,7 +1096,7 @@ private theorem valueBindersPost {rows : U32 → Option env.Decl} {own : Option 
 
 namespace EvalPollSim
 
-/-- The first packed read bounds the value. The binder loop recovers each new domain
+/-- The binder loop recovers each new domain
 from the lambda cell, and evaluation reads the expected type itself. -/
 theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {value ty : U32}
@@ -1114,12 +1108,8 @@ theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Curso
       .ok ((res, en'), [])) :
     WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
   rw [Engine.check_value.eq_body] at hrun
-  obtain ⟨vw, view, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨_, _, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨_, _, packed, hrun⟩ := body_bind_ok hrun
-  have hv := nbe.Engine.view.phys_kept en.t en vw view hp.terms hp.keeps
-  have src := Leap.Host.Transfer.nbe.View.impl.packed_src
-    (hv.1 ▸ hp.terms.store.terms.store.packed) hleg packed
-  have bound := hp.terms.store.terms.store.packed.some_lt (view_packed_cell src hv hp.terms)
   obtain ⟨_, cut⟩ := body_prefix _ _ packed
   have legal := allReplies_suffix (cut ▸ hleg)
   obtain ⟨_, _, hrun⟩ := body_bind_lift_ok hrun
@@ -1162,7 +1152,7 @@ theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Curso
     exact post
   | inl _ =>
     obtain ⟨⟨inferred, _⟩, _, infer, hrun⟩ := body_bind_ok hrun
-    obtain ⟨first, legal⟩ := inferPost (rows := rows) hwf hp bound legal infer
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) hwf hp legal infer
     cases inferred with
     | Err _ =>
       obtain ⟨finish, _⟩ := body_lift_ok hrun
@@ -1206,7 +1196,7 @@ theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Option env.
     {en en' : nbe.Engine} {checked : Bool} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.nbe.Engine.infer_term en checked e).eval
       (Twin.Body.Kernel.nbe.Engine.infer_term en checked e).entry q = .ok ((r, en'), rest)) :
@@ -1218,7 +1208,7 @@ theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Option env.
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
-  obtain ⟨hpost1, ht1⟩ := engine_infer_worker_phys_runP (rows := rows) hwf hp he hlegU (body_truncate _ inferRun)
+  obtain ⟨hpost1, ht1⟩ := engine_infer_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ inferRun)
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
@@ -1358,11 +1348,11 @@ namespace EvalPollSim
 
 /-- Returning sort inference preserves the checker frame and bounds any attached diagnostic. -/
 theorem checker_infer_sort_phys_run : CheckerInferSortPhysRunSpec := by
-  intro rows own used ck ck' e check1 res wf phys bounded legal run
+  intro rows own used ck ck' e check1 res wf phys legal run
   rw [Twin.Body.Kernel.check.Checker.infer_sort.eq_body] at run
   obtain ⟨⟨inferred, mid⟩, _, inferRun, run⟩ := body_bind_ok run
   obtain ⟨⟨inferPost, inferError⟩, legal⟩ :=
-    workerInferTerm_physP (rows := rows) wf phys bounded legal inferRun
+    workerInferTerm_physP (rows := rows) wf phys legal inferRun
   cases inferred with
   | Err err =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
@@ -1416,7 +1406,6 @@ theorem check_typed_worker_phys_runP
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (hval : ∀ v, value = some v → v.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.check.check_typed en d value isThm).eval
       (Twin.Body.Kernel.check.check_typed en d value isThm).entry q = .ok ((r, out), rest)) :
@@ -1548,11 +1537,10 @@ theorem check_typed_worker_phys_runP
               obtain ⟨hEO, hES⟩ := hErr3 (hp2.1.2.1 hW) _ rfl
               exact ⟨hEO, fun hU => hES (by simpa only [TermStringsUtf8, hp2.2] using hU)⟩
             | Invalid diag =>
-              have hv3 : v.val < termLen en3.t.scope := Nat.lt_of_lt_of_le (hval v rfl) (hp13.termLenLe' hp)
               obtain ⟨⟨rInf, en4⟩, qInf, infRun, nextRun⟩ := body_bind_ok nextRun
               obtain ⟨⟨hp4, hErr4⟩, legalInf⟩ :=
                 workerInferTerm_physP (rows := rows) hp13.1.2.2.1 hp13.1.1.1
-                  hv3 legal3 infRun
+                  legal3 infRun
               have hp14 := hp13.trans' hp4
               cases rInf with
               | Err eInf =>
@@ -1609,11 +1597,10 @@ theorem check_typed_worker_phys_runP
           obtain ⟨done, _⟩ := body_lift_ok run
           exact finish hp4 (hNextErr p.1 p.2 rfl) (Prod.mk.inj (Result.ok_injective done))
         | inl en4 =>
-          have hv4 : v.val < termLen en4.t.scope := Nat.lt_of_lt_of_le (hval v rfl) (hp4.termLenLe' hp)
           obtain ⟨⟨rInf, en5⟩, q5, infRun, run⟩ := body_bind_ok run
           obtain ⟨⟨hp5, hErr5⟩, legal5⟩ :=
             workerInferTerm_physP (rows := rows) hp4.1.2.2.1 hp4.1.1.1
-              hv4 legal4 infRun
+              legal4 infRun
           have hp15 := hp4.trans' hp5
           cases rInf with
           | Err eInf =>
