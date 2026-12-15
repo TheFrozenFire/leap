@@ -58,86 +58,6 @@ private theorem env_name_loop_tables (s : Str) (bytes : Slice U8) :
     | exact ih _ _ _ _ _ hnt hc h
     | exact ih _ _ _ _ _ (str_name_tables hnt hc ‹_›).1 (str_name_compact hc ‹_›) h
 
-private theorem env_name_tables {ev ev' : env.Environment} {s : Str} {n : U32}
-    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none) (h : env.Environment.name ev s = Result.ok (n, ev')) :
-    NameTablesOK ev' := by
-  unfold env.Environment.name at h
-  unwind h
-  · exact env_name_loop_tables s _ ev 0#u32 0#usize 0#usize (n, ev') hnt hc h
-  · cases Result.ok_injective h; exact hnt
-
-private theorem env_decls_mut_tables {ev : env.Environment}
-    {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment}
-    (h : env.Environment.decls_mut ev = Result.ok (m, back))
-    (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
-    (back m').names = ev.names ∧ (back m').name_map = ev.name_map ∧
-    (back m').name_keys = ev.name_keys ∧ (back m').name_intern = ev.name_intern := by
-  unfold env.Environment.decls_mut at h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _⟩, hmm, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold alloc.sync.Arc.make_mut at hmm
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-  exact ⟨rfl, rfl, rfl, rfl⟩
-
-private theorem env_insert_arc_tables {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
-    (h : env.Environment.insert_arc ev d = Result.ok (.Ok (), ev')) :
-    ev'.names = ev.names ∧ ev'.name_map = ev.name_map ∧
-    ev'.name_keys = ev.name_keys ∧ ev'.name_intern = ev.name_intern := by
-  sorry
-
-private theorem views_spelling_some_nameGet {self : parse.Input} {text : Str} {n : U32}
-    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.views.«local» = Result.ok 0#usize)
-    (h : parse.views.Input.spelling self text = Result.ok (some n)) :
-    nameGet self.env text = Result.ok (some n) := by
-  unfold parse.views.Input.spelling at h
-  simp only [env.Environment.impl.name_map, bind_ok] at h
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h
-  | some val =>
-    obtain ⟨vis, hvis, h⟩ := bind_eq_ok h
-    have hvisEq : vis = val := by
-      unfold parse.views.Input.visible_constant at hvis
-      rw [hNoLoc, bind_ok] at hvis
-      simp only [↓reduceIte] at hvis
-      exact (Result.ok_injective hvis).symm
-    subst hvisEq
-    simp only [↓reduceIte, env.Environment.impl.decls, bind_ok] at h
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    have hvalEq : vis = n := by
-      cases b with
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some] at h
-        cases Result.ok_injective h
-      | true =>
-        simp only [↓reduceIte] at h
-        obtain ⟨b1, _, h⟩ := bind_eq_ok h
-        unfold core.bool.Bool.then_some at h
-        cases b1 with
-        | false => simp at h
-        | true =>
-          simp only [↓reduceIte] at h
-          exact Option.some.inj (Result.ok_injective h)
-    subst hvalEq
-    unfold nameGet; exact ho
-
-private theorem refresh_context_loop_ok (self : parse.Input)
-    (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash self.views.«local» = Result.ok 0#usize) :
-    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
-      (names names' : Array (Option U32) spellingSlotCount),
-      (∀ (i : Nat) (n : U32), names.val[i]? = some (some n) →
-        ∃ text, synthetic.SPELLINGS.val[i]? = some text ∧ nameGet self.env text = Result.ok (some n)) →
-      (∀ (k : Nat) (t : Str), (sliceRest iter.iter)[k]? = some t →
-        synthetic.SPELLINGS.val[iter.count.val + k]? = some t) →
-      parse.views.Input.refresh_context_loop iter self names = Result.ok names' →
-      ∀ (i : Nat) (n : U32), names'.val[i]? = some (some n) →
-        ∃ text, synthetic.SPELLINGS.val[i]? = some text ∧ nameGet self.env text = Result.ok (some n) := by
-  sorry
-
 /-- Framing and invariant preservation of `parse.views.Input.refresh_context`: it changes only the context and the
 generation counter, keeping the context or building one at a new generation whose resolutions name interned names,
 and the new context is not live, with `KnownOK`, `nbe.Known.new` and `EnvOK` at it. -/
@@ -160,15 +80,6 @@ theorem refresh_context_ok {self self' : parse.Input} {force : Bool} {rows : U32
     KnownOK self'.env self'.context self'.context.known ∧
     nbe.Known.new self'.env self'.context = Result.ok self'.context.known ∧
     EnvOK self'.t self'.env self'.context rows := by
-  sorry
-
-/-- Framing of `parse.Input.install`: for every declaration (safe or unsafe/partial, deferred or
-not), `parse.Input.install` preserves `views`, `transaction`, and `transaction_failed`. -/
-theorem input_install_views_frame
-    {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
-    inp'.transaction_failed = inp.transaction_failed := by
   sorry
 
 /-- The successful safe installer validates the row's signature at the input's context, inserts the row and
@@ -574,18 +485,6 @@ private theorem validate_all_rules_outer_eq (n0 : U32)
   all_goals first
     | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, InputInstallCoreEq, InputOuterEq, and_self])
     | (have h1 := ih _ _ _ h; clear_steps; simp_all only [litOut, InputInstallCoreEq, InputOuterEq, and_self])
-
-private theorem validate_all_rules_outer_eq' {n0 : U32}
-    {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
-    {name1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize}
-    {rules : alloc.vec.Vec env.Rule} {b : Bool} {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32}
-    {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
-    {iter : core.slice.iter.Iter env.Rule} {input : parse.Input}
-    {s : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
-    (h : inductive.validate_all_loop0_loop0 iter input n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o
-        = Result.ok s) :
-    InputOuterEq (litOut s) input :=
-  validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
 
 theorem validate_all_outer_eq {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -1536,14 +1435,6 @@ private theorem nested_restore_recursors_outer_eq {ns : inductive.Nested} {s s' 
   unfold inductive.Nested.restore_recursors at hrr
   unwind hrr
   exact hRestAll _ s _ (r0, s') hrr
-
-private theorem with_saved_decls_outer_eq {T T1 : Type}
-    (inst : core.ops.function.FnOnce T1 parse.Input (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input))
-    {s s' : parse.Input} {f : T1} {r0}
-    (hcall : ∀ s0 s1 r1, inst.call_once f s0 = Result.ok (r1, s1) → GenFrame s1 s0)
-    (hs : parse.Input.with_saved_decls inst s f = Result.ok (r0, s')) :
-    GenFrame s' s := by
-  sorry
 
 private theorem generate_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0} {c c' : nbe.Store}
@@ -3194,9 +3085,18 @@ private theorem install_stage_frame {inp : parse.Input} {d : env.Decl} {value1 :
       | assumption
       | refine InputInstallCoreEq.trans (by assumption) ?_
 
-private theorem install_views_frame {i o : parse.Input} {decl value thm fp r}
-    (call : parse.Input.install i decl value thm fp = Result.ok (r, o)) :
-    o.views = i.views ∧ o.transaction = i.transaction ∧ o.transaction_failed = i.transaction_failed := by
+/-- Framing of `parse.Input.install`: for every declaration (safe or unsafe/partial, deferred or
+not), `parse.Input.install` preserves `views`, `transaction`, and `transaction_failed`. -/
+theorem input_install_views_frame
+    {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
+    inp'.transaction_failed = inp.transaction_failed := by
+  suffices ∀ {i o : parse.Input} {decl value thm fp r},
+      parse.Input.install i decl value thm fp = Result.ok (r, o) →
+      o.views = i.views ∧ o.transaction = i.transaction ∧ o.transaction_failed = i.transaction_failed from
+    this h
+  intro i o decl value thm fp r call
   have insertArc {i o decl r} (h : parse.Input.insert_decl_arc i decl = Result.ok (r, o)) :
       InputOuterEq o i := by
     have insert : parse.Input.insert_decl i decl = Result.ok (r, o) := by
@@ -3302,10 +3202,10 @@ theorem declare_inner_views_frame
   · cases d with
     | Axiom _ _ =>
       obtain ⟨_, _, run⟩ := arm
-      exact install_views_frame run
+      exact input_install_views_frame run
     | Definition _ _ _ _ | Theorem _ _ | Opaque _ _ _ =>
       obtain ⟨_, _, _, run⟩ := arm
-      exact install_views_frame run
+      exact input_install_views_frame run
     | Inductive _ =>
       obtain ⟨_, run, last⟩ := arm
       exact ((finish last).trans (inductive_add_typed_outer_eq run)).vtf
