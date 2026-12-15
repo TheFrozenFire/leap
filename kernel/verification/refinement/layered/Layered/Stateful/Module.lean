@@ -11434,7 +11434,7 @@ theorem intern_name_packed {s : parse.Input} {ev : env.Environment}
   have namesLe := arenaLen_le_of_extends prior.keys.keys.tables.1 keys.tables.1 grow.2.2.2.2.1
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   refine ⟨rfl, { prior with
-    envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
+    envRows := prior.envRows.kept ⟨rfl, cache⟩
     keys := ⟨keys, displaysUtf8_of_keys keys⟩
     bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
     termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
@@ -12155,7 +12155,7 @@ theorem envOK_nameStep {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
     (hnt' : NameTablesOK ev') (hxN : ArenaExtends ev.names ev'.names)
     (hlenLe : arenaLen ev.names ≤ arenaLen ev'.names) :
     EnvOK t ev' ctx rows where
-  table := hE.table.of_declsKept hdecls
+  table := hE.table.kept hdecls
   tyClosed := hE.tyClosed
   valueClosed := hE.valueClosed
   rhsClosed := hE.rhsClosed
