@@ -29,7 +29,6 @@ structure NamesKeyOK (rows : U32 → Option env.Decl) (t : term.Terms) (k : Name
   terms : TermNamesIn t k.env.names
   envRows : EnvRows k.env rows
   envNames : EnvNamesIn rows (arenaLen k.env.names)
-  keys : NameKeysOK k.env
   known : KnownNamesIn k.known k.env.names
   context : ContextNamesIn k.context k.env.names
   params : ∀ p ∈ k.params.val, p.val < arenaLen k.env.names
