@@ -98,10 +98,8 @@ private structure BodyWalk where
   pending : Array Name := #[]
   seen : NameSet := {}
 
-private initialize bodyWalk : IO.Ref BodyWalk ← IO.mkRef {}
-
 private def startBodies (env : Environment) (program : Name) (exportName : Option Name) :
-    CoreM Unit := do
+    CoreM (Array Name) := do
   let roots := bodyRoots env program
   if roots.isEmpty then
     throwError "{program} has no Twin entry bodies"
@@ -109,10 +107,9 @@ private def startBodies (env : Environment) (program : Name) (exportName : Optio
     match exportName with
     | none => logInfo m!"ROOT\t{root}"
     | some name => logInfo m!"EXPORT_ROOT\t{name}\t{root}"
-  bodyWalk.modify fun work => { work with pending := work.pending ++ roots }
+  return roots
 
-private def emitBodyBatch (env : Environment) : MetaM Unit := do
-  let work ← bodyWalk.get
+private def emitBodyBatch (env : Environment) (work : BodyWalk) : MetaM BodyWalk := do
   let mut pending := work.pending
   let mut seen := work.seen
   for _ in [:64] do
@@ -141,7 +138,7 @@ private def emitBodyBatch (env : Environment) : MetaM Unit := do
     let entries := members.map (·.getPrefix)
     for entry in entries do logInfo m!"ENTRY\t{declName}\t{entry}"
     pending := pending ++ deps ++ entries
-  bodyWalk.set { pending, seen }
+  return { pending, seen }
 where
   words (names : Array Name) : String := String.intercalate " " (names.toList.map Name.toString)
 
@@ -231,18 +228,12 @@ private def proofShape (env : Environment) (type : Expr) :
     let covers := !extraPremise && runCursors.size == 1 && runCursors.all legalCursors.contains
     return (sources, bodies, covers)
 
-private initialize proofTodo : IO.Ref (Array Name) ← IO.mkRef #[]
+private def proofNames (env : Environment) : Array Name :=
+  env.constants.toList.filterMap (fun (name, info) =>
+    if (isTransfer name || isAccessor name) && info.isTheorem then some name else none) |>.toArray
 
-private def startProofs (env : Environment) : CoreM Unit := do
-  let names := env.constants.toList.filterMap fun (name, info) =>
-    if (isTransfer name || isAccessor name) && info.isTheorem then some name else none
-  proofTodo.set names.toArray
-
-private def emitProofBatch (env : Environment) : MetaM Unit := do
-  let mut pending ← proofTodo.get
-  for _ in [:32] do
-    let some declName := pending.back? | break
-    pending := pending.pop
+private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit := do
+  for declName in names do
     let some (.thmInfo theoremInfo) := env.find? declName
       | throwError "missing transfer theorem {declName}"
     let (sources, bodies, covers) ← proofShape env theoremInfo.type
@@ -253,43 +244,35 @@ private def emitProofBatch (env : Environment) : MetaM Unit := do
     let names := String.intercalate " " (sources.toList.map Name.toString)
     let codes := String.intercalate " " (bodies.toList.map Name.toString)
     logInfo m!"PROOF\t{declName}\t{kind}\t{status}\t{names}\t{codes}"
-  proofTodo.set pending
-
--- Elaborate separate commands so a large reachable set does not share the budget
--- of a single run_cmd. Each batch removes entries from its own work list.
-elab "emit_transfer_inventory" : command => do
-  while !(← bodyWalk.get).pending.isEmpty do
-    Elab.Command.elabCommand (← `(run_cmd do
-      let env ← getEnv
-      Elab.Command.liftTermElabM (emitBodyBatch env)))
-    if (← get).messages.hasErrors then return
-  Elab.Command.elabCommand (← `(run_cmd do
-    let env ← getEnv
-    Elab.Command.liftCoreM (emitAliases env)
-    Elab.Command.liftCoreM (startProofs env)))
-  if (← get).messages.hasErrors then return
-  while !(← proofTodo.get).isEmpty do
-    Elab.Command.elabCommand (← `(run_cmd do
-      let env ← getEnv
-      Elab.Command.liftTermElabM (emitProofBatch env)))
-    if (← get).messages.hasErrors then return
+private def inventoryRoots (env : Environment) : CoreM (Array Name) := do
+  if (← IO.getEnv "LEAP_TRANSFER_EXPORTS") == some "both" then
+    let session := `Leap.Statement.kernel_sound
+    let dag := `Layered.Stateful.kernel_sound_dag
+    let sessionProgram ← programOfExport env session
+      `Layered.Stateful.pure_kernel_sound `Leap.Statement.pureSessionProgram
+    let dagProgram ← programOfExport env dag
+      `Layered.Stateful.pure_kernel_sound_multi_process `Leap.Statement.pureM6Program
+    return (← startBodies env sessionProgram (some session)) ++
+      (← startBodies env dagProgram (some dag))
+  startBodies env `Leap.Statement.pureSessionProgram none
 
 end TransferInventory
 
--- The Python driver classifies sites, deduplicates instances, and checks coverage.
+-- The command elaborator schedules bounded term elaboration tasks. The body
+-- work list retains visited nodes across batches, including recursive edges.
 run_cmd do
   let env ← getEnv
-  Elab.Command.liftCoreM do
-    if (← IO.getEnv "LEAP_TRANSFER_EXPORTS") == some "both" then
-      let session := `Leap.Statement.kernel_sound
-      let dag := `Layered.Stateful.kernel_sound_dag
-      let sessionProgram ← TransferInventory.programOfExport env session
-        `Layered.Stateful.pure_kernel_sound `Leap.Statement.pureSessionProgram
-      let dagProgram ← TransferInventory.programOfExport env dag
-        `Layered.Stateful.pure_kernel_sound_multi_process `Leap.Statement.pureM6Program
-      TransferInventory.startBodies env sessionProgram (some session)
-      TransferInventory.startBodies env dagProgram (some dag)
-    else
-      TransferInventory.startBodies env `Leap.Statement.pureSessionProgram none
+  let roots ← Elab.Command.liftCoreM (TransferInventory.inventoryRoots env)
+  let mut work : TransferInventory.BodyWalk := { pending := roots }
+  while !work.pending.isEmpty do
+    work ← Elab.Command.liftTermElabM (TransferInventory.emitBodyBatch env work)
 
-emit_transfer_inventory
+run_cmd do
+  let env ← getEnv
+  Elab.Command.liftCoreM (TransferInventory.emitAliases env)
+
+run_cmd do
+  let env ← getEnv
+  let names := TransferInventory.proofNames env
+  for offset in [:names.size:32] do
+    Elab.Command.liftTermElabM (TransferInventory.emitProofBatch env (names.extract offset (offset + 32)))
