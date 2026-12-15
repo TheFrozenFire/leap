@@ -2566,6 +2566,93 @@ theorem nested_replace_uncached_terms_frame {nst nst' : inductive.Nested} {s s' 
   have h := nestedReplaceUncachedTermsNeutral nst s e (r, nst', s') rows hcall her heh ht hnst hloc he
   exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
 
+private theorem replaceCtorLoopTerms (rows : U32 → Option env.Decl) :
+    ∀ (st : inductive.Nested) (input : parse.Input) (idx : Usize)
+      (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
+      inductive.Nested.replace_ctors_loop st input idx = .ok out →
+      EnvRows input.env rows → EnvHandlesIn input.t rows →
+      TermsPhysOK input.t → NestedTermsWF st input.t → st.local_names.isSome →
+      out.2.2 = { input with t := out.2.2.t } ∧
+      TermsPhysOK out.2.2.t ∧ TermsPrefix input.t out.2.2.t ∧
+      TermsMetaKept input.t out.2.2.t ∧ NestedTermsWF out.2.1 out.2.2.t ∧
+      out.2.1.local_names.isSome := by
+  partial_induct inductive.Nested.replace_ctors_loop
+  intro loop ih st input idx out run her heh ht wf hloc
+  dsimp only at run
+  split at run
+  · obtain ⟨ctor, index, run⟩ := bind_eq_ok run
+    obtain ⟨copied, clone, run⟩ := bind_eq_ok run
+    have ctorEq := ctorClone clone
+    subst copied
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    split at run
+    · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wf, hloc⟩
+    · have member : ctor ∈ st.ctors.val :=
+        List.mem_of_getElem? (Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at index))
+      obtain ⟨⟨applied, input1⟩, instCall, run⟩ := bind_eq_ok run
+      obtain ⟨shape1, phys1, pre1, meta1, appliedBound⟩ :=
+        nested_instantiate_params_frame ht (wf.ctors ctor member).1
+          (by simpa only [vec_deref_val] using wf.params) instCall
+      have shape1m : input1 = { input with t := input1.t } := shape1
+      have wf1 : NestedTermsWF st input1.t := nestedTermsWF_grow wf ht phys1 pre1
+      cases applied with
+      | Err _ =>
+        have e1 := Result.ok_injective run
+        subst out
+        exact ⟨shape1m, phys1, pre1, meta1, wf1, hloc⟩
+      | Ok appliedVal =>
+        have appliedIn : appliedVal.val < termLen input1.t.scope := appliedBound appliedVal rfl
+        have her1 : EnvRows input1.env rows := by rw [shape1m]; exact her
+        have heh1 : EnvHandlesIn input1.t rows :=
+          envHandlesIn_mono_terms ht.store.terms.store phys1.store.terms.store
+            ht.levels.mem phys1.levels.mem heh pre1
+        obtain ⟨⟨replaced, self1, sin'⟩, replaceCall, run⟩ := bind_eq_ok run
+        obtain ⟨shape2, phys2, pre2, meta2, wf2, loc2, bound2⟩ :=
+          nested_replace_terms_frame phys1 her1 heh1 wf1 hloc appliedIn replaceCall
+        have shape2m : sin' = { input1 with t := sin'.t } := shape2
+        have shape12 := input_shape_step shape1m shape2m
+        have pre12 := pre1.trans pre2
+        have meta12 := meta1.trans meta2
+        cases replaced with
+        | Err _ =>
+          have e1 := Result.ok_injective run
+          subst out
+          exact ⟨shape12, phys2, pre12, meta12, wf2, loc2⟩
+        | Ok replacedVal =>
+          have replacedIn : replacedVal.val < termLen sin'.t.scope := bound2 replacedVal rfl
+          obtain ⟨⟨tyRes, sout⟩, bindCall, run⟩ := bind_eq_ok run
+          obtain ⟨shape3, phys3, pre3, meta3, ctyBound⟩ :=
+            nested_bind_terms_frame phys2 wf2 replacedIn bindCall
+          have shape3m : sout = { sin' with t := sout.t } := shape3
+          have shape123 := input_shape_step shape12 shape3m
+          have pre123 := pre12.trans pre3
+          have meta123 := meta12.trans meta3
+          have wf3 : NestedTermsWF self1 sout.t := nestedTermsWF_grow wf2 phys2 phys3 pre3
+          obtain ⟨⟨c, back⟩, write, run⟩ := bind_eq_ok run
+          obtain ⟨_, _, run⟩ := bind_eq_ok run
+          have cIn := List.mem_of_getElem? (Layered.Nbe.vec_index_mut_val write).1
+          let updated := { c with d := { c.d with ty := tyRes } }
+          have wfUpdated : NestedTermsWF { self1 with ctors := back updated } sout.t := by
+            refine { wf3 with ctors := ?_ }
+            intro c' mem
+            rcases Layered.Nbe.vec_index_mut_mem write updated c' mem with rfl | old
+            · exact ⟨ctyBound, (wf3.ctors c cIn).2⟩
+            · exact wf3.ctors c' old
+          have herSout : EnvRows sout.env rows := by rw [shape123]; exact her
+          have hehSout : EnvHandlesIn sout.t rows :=
+            envHandlesIn_mono_terms ht.store.terms.store phys3.store.terms.store
+              ht.levels.mem phys3.levels.mem heh pre123
+          have locNew : ({ self1 with ctors := back updated } : inductive.Nested).local_names.isSome := by
+            simpa using loc2
+          obtain ⟨shapeR, physR, preR, metaR, wfR, locR⟩ :=
+            ih _ _ _ _ run herSout hehSout phys3 wfUpdated locNew
+          have shapeFinal := input_shape_step shape123 shapeR
+          exact ⟨shapeFinal, physR, pre123.trans preR, meta123.trans metaR, wfR, locR⟩
+  · cases Result.ok_injective run
+    exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wf, hloc⟩
+
 /-- Name-blind `Nested.replace_ctors` frame when `nst.local_names.isSome` (template run in
 `zero_rank_nested_family`): never mutates `s.env` and preserves `TermsPhysOK`, `TermsPrefix`,
 `TermsMetaKept`, and `NestedTermsWF`. -/
@@ -2578,7 +2665,9 @@ theorem nested_replace_ctors_terms_frame {nst nst' : inductive.Nested} {s s' : p
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
-  sorry
+  unfold inductive.Nested.replace_ctors at hcall
+  have h := replaceCtorLoopTerms rows nst s 0#usize (r, nst', s') hcall her heh ht hnst hloc
+  exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2⟩
 
 private abbrev FamilyEntry := Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor
 
