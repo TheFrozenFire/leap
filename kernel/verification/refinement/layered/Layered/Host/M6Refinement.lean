@@ -13,6 +13,7 @@ import LeapRefinement.Host.SessionPoolBody
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Host.SameCores
 import LeapRefinement.Host.ReadsCores
+import LeapRefinement.Host.SessionPagesABI
 import LeapRefinement.Host.WriteBootstrapPublication
 
 /-!
@@ -1057,12 +1058,428 @@ theorem m6CheckersRun_replyOK (σ : ConcurrentRuntimeM6)
 
 /-! ### 7. M6 Layer (B) obligations: page reads, handle balance, catch, draws, and publication -/
 
+/-! ### `PagesABI` instance for `m6ABI` -/
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private def m6HostStateOK (P : PagesPred) (st : HostStateM6) : Prop :=
+  (∀ iid inp, st.inputs iid = some inp → InputOK P inp) ∧
+  (∀ fid fr, st.frozens fid = some fr → FrozenOK P fr)
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_empty (P : PagesPred) : m6HostStateOK P HostStateM6.empty :=
+  ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q) {st : HostStateM6}
+    (hs : m6HostStateOK P st) : m6HostStateOK Q st :=
+  ⟨fun iid inp hi => InputOK.mono h (hs.1 iid inp hi),
+   fun fid fr hf => FrozenOK.mono h (hs.2 fid fr hf)⟩
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private def m6ArgsOK (P : PagesPred) : (c : CallM6) → ArgsM6 c → Prop
+  | .session c, args => sessionArgsOK P c args.down
+  | .newRoot _, _ => True
+  | .nameNativeModule .., args => InputOK P args.down.val
+  | .enterRootView .., args => InputOK P args.down.val
+  | .beginModuleArtifact .., args => InputOK P args.down.1
+  | .commitModuleArtifact .., args => InputOK P args.down.1
+  | .rollbackModuleArtifact .., args => InputOK P args.down.1
+  | .importModuleArtifact .., args => InputOK P args.down.1
+  | .writeBootstrap .., args => InputOK P args.down.1
+  | .loadBootstrapMapped .., _ => True
+  | .loadBootstrapMappedRoot .., _ => True
+  | .freeze _, args => InputOK P args.down
+  | .thaw .., args => FrozenOK P args.down
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6ArgsOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q)
+    {c : CallM6} {args : ArgsM6 c} (ha : m6ArgsOK P c args) :
+    m6ArgsOK Q c args := by
+  cases c with
+  | session sc => exact sessionArgsOK_mono h ha
+  | newRoot _ | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ => trivial
+  | thaw _ _ => exact FrozenOK.mono h ha
+  | _ => exact InputOK.mono h ha
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private def m6RetOK (P : PagesPred) :
+    (c : CallM6) → (args : ArgsM6 c) → (m6EntryCode c args).Output → Prop
+  | .session c, args, v => sessionRetOK P c args.down v
+  | .newRoot _, _, inp => InputOK P inp
+  | .nameNativeModule .., _, p => InputOK P p.2
+  | .enterRootView .., _, p => InputOK P p.2
+  | .beginModuleArtifact .., _, p => InputOK P p.2
+  | .commitModuleArtifact .., _, p => InputOK P p.2
+  | .rollbackModuleArtifact .., _, p => InputOK P p.2
+  | .importModuleArtifact .., _, p => InputOK P p.2
+  | .writeBootstrap .., _, _ => True
+  | .loadBootstrapMapped .., _, r => CoreResultOK (InputOK P) (fun _ => True) r
+  | .loadBootstrapMappedRoot .., _, r => CoreResultOK (InputOK P) (fun _ => True) r
+  | .freeze _, _, r => CoreResultOK (FrozenOK P) (ProdSndOK (InputOK P)) r
+  | .thaw .., _, inp => InputOK P inp
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
+    (ha : m6ArgsOK P c args) :
+    Body.RelOK (A_coarse P) (R_coarse P) (m6RetOK P c args) (m6CoarseBody c args) := by
+  cases c with
+  | session sc => exact sessionEntry_relOK P sc args.down ha
+  | newRoot threads =>
+    exact Leap.Host.PagesRel.Body.Kernel.parse.Input.new_root P threads
+  | nameNativeModule _ idx nm =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.name_native_module P
+        args.down.val ha idx (stringToStr nm args.down.property))
+  | enterRootView _ idx nm imports mask =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.enter_root_view P
+        args.down.val ha idx (stringToStr nm args.down.property.1)
+        (Layered.Stateful.abiSlice imports args.down.property.2.1)
+        (Layered.Stateful.abiSlice mask args.down.property.2.2))
+  | beginModuleArtifact _ _ =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.artifact.Input.begin_module_artifact P
+        args.down.1 ha args.down.2.val)
+  | commitModuleArtifact _ _ _ prov =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.artifact.io.Input.commit_module_artifact P
+        args.down.1 ha args.down.2.1 args.down.2.2.val (abiProvenance prov))
+  | rollbackModuleArtifact _ _ =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.artifact.Input.rollback_module_artifact P
+        args.down.1 ha args.down.2)
+  | importModuleArtifact _ _ bytes hash =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.artifact.io.Input.import_module_artifact P
+        args.down.1 ha args.down.2.1.val
+        (Layered.Stateful.abiBytes bytes args.down.2.2.down)
+        (Layered.Stateful.abiDigest hash))
+  | writeBootstrap _ path secs tc =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ _ => trivial)
+      (Leap.Host.PagesRel.Body.Kernel.snapshot.write_bootstrap P
+        args.down.1 ha (pathOfString path)
+        (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc))
+  | loadBootstrapMapped _ secs tc threads =>
+    exact Leap.Host.PagesRel.Body.Kernel.snapshot.load_bootstrap_mapped P
+      args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+  | loadBootstrapMappedRoot _ secs tc threads =>
+    exact Leap.Host.PagesRel.Body.Kernel.snapshot.load_bootstrap_mapped_root P
+      args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+  | freeze _ =>
+    exact Leap.Host.PagesRel.Body.Kernel.snapshot.thaw.freeze P args.down ha
+  | thaw _ threads =>
+    exact Leap.Host.PagesRel.Body.Kernel.snapshot.thaw.thaw' P args.down ha threads
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_updateInput {P : PagesPred} {st : HostStateM6}
+    (hs : m6HostStateOK P st) {iid : InputId} {inp : parse.Input} (hi : InputOK P inp) :
+    m6HostStateOK P (st.updateInput iid inp) := by
+  refine ⟨fun j x hj => ?_, hs.2⟩
+  unfold HostStateM6.updateInput setFnM6 at hj
+  by_cases hje : j = iid
+  · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hi
+  · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_allocInput {P : PagesPred} {st : HostStateM6}
+    (hs : m6HostStateOK P st) {inp : parse.Input} (hi : InputOK P inp) :
+    m6HostStateOK P (st.allocInput inp) := by
+  refine ⟨fun j x hj => ?_, hs.2⟩
+  unfold HostStateM6.allocInput setFnM6 at hj
+  by_cases hje : j = st.nextInputId
+  · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hi
+  · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_dropInput {P : PagesPred} {st : HostStateM6}
+    (hs : m6HostStateOK P st) {iid : InputId} :
+    m6HostStateOK P (st.dropInput iid) := by
+  refine ⟨fun j x hj => ?_, hs.2⟩
+  unfold HostStateM6.dropInput setFnM6 at hj
+  by_cases hje : j = iid
+  · simp only [hje, ↓reduceIte] at hj; cases hj
+  · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6HostStateOK_allocFrozen {P : PagesPred} {st : HostStateM6}
+    (hs : m6HostStateOK P st) {fr : alloc.sync.Arc snapshot.thaw.Frozen} (hf : FrozenOK P fr) :
+    m6HostStateOK P (st.allocFrozen fr) := by
+  refine ⟨hs.1, fun j x hj => ?_⟩
+  unfold HostStateM6.allocFrozen setFnM6 at hj
+  by_cases hje : j = st.nextFrozenId
+  · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hf
+  · simp only [hje, ↓reduceIte] at hj; exact hs.2 j x hj
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6SessionEnter_ok (P : PagesPred) {st : HostStateM6} {c : Call} {args : SessionArgs c}
+    (hs : m6HostStateOK P st) (hat : sessionArgsAtM6 st c = some args) :
+    sessionArgsOK P c args := by
+  cases c with
+  | newInput _ => trivial
+  | strName iid _ s =>
+    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+    obtain ⟨x, hx, hsub⟩ := hat
+    split at hsub
+    · cases Option.some.inj hsub; exact hs.1 iid x hx
+    · cases hsub
+  | whnfUnder iid ps _ _ | inferUnder iid ps _ _ | defEqUnder iid ps _ _ _ =>
+    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+    obtain ⟨x, hx, hsub⟩ := hat
+    split at hsub
+    · cases Option.some.inj hsub; exact hs.1 iid x hx
+    · cases hsub
+  | commitCp iid _ | rollbackCp iid _ =>
+    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+    obtain ⟨x, hx, _, _, hpair⟩ := hat
+    cases Option.some.inj hpair
+    exact hs.1 iid x hx
+  | numName iid _ _ | level iid _ | node iid _ | declare iid _ | flush iid
+  | checkpoint iid | releaseMem iid | inspect iid _ | viewOp iid _ | takeRelease iid =>
+    exact hs.1 iid args hat
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6Enter_ok (P : PagesPred) {st : HostStateM6} {c : CallM6} {args : ArgsM6 c}
+    (hs : m6HostStateOK P st) (hat : m6ArgsAt st c args) :
+    m6ArgsOK P c args := by
+  cases c with
+  | session sc => exact m6SessionEnter_ok P hs hat
+  | newRoot _ | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ => trivial
+  | nameNativeModule iid _ _ => exact hs.1 iid args.down.val hat
+  | enterRootView iid _ _ _ _ => exact hs.1 iid args.down.val hat
+  | beginModuleArtifact iid _ => exact hs.1 iid args.down.1 hat
+  | importModuleArtifact iid _ _ _ => exact hs.1 iid args.down.1 hat
+  | writeBootstrap iid _ _ _ => exact hs.1 iid args.down.1 hat
+  | commitModuleArtifact iid _ _ _ => exact hs.1 iid args.down.1 hat.1
+  | rollbackModuleArtifact iid _ => exact hs.1 iid args.down.1 hat.1
+  | freeze iid => exact hs.1 iid args.down hat
+  | thaw fid _ => exact hs.2 fid args.down hat
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6SessionLeave_ok (P : PagesPred) {st st' : HostStateM6} {c : Call}
+    {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
+    (hs : m6HostStateOK P st)
+    (hret : sessionRetOK P c args ((sessionEntryCode c args).pack ⟨ret, out⟩))
+    (hlv : m6SessionLeaveState st c args ret out = some st') :
+    m6HostStateOK P st' := by
+  cases c with
+  | newInput _ =>
+    dsimp only [m6SessionLeaveState] at hlv
+    split at hlv
+    · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
+    · cases hlv
+  | inspect _ _ =>
+    cases Option.some.inj hlv; exact hs
+  | checkpoint iid =>
+    cases ret with
+    | Ok tid =>
+      rcases out with ⟨inp', raw⟩
+      cases raw with
+      | Ok cp =>
+        dsimp only [m6SessionLeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+      | Err _ => cases hlv
+    | Err e₁ =>
+      rcases out with ⟨inp', raw⟩
+      cases raw with
+      | Ok _ => cases hlv
+      | Err e₂ =>
+        dsimp only [m6SessionLeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+  | commitCp iid _ =>
+    cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+  | rollbackCp iid _ =>
+    cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+  | viewOp iid op =>
+    cases op with
+    | declarationName _ | displayName _ =>
+      cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+  | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ | declare _ _ | flush _
+  | whnfUnder _ _ _ _ | inferUnder _ _ _ _ | defEqUnder _ _ _ _ _ | releaseMem _ | takeRelease _ =>
+    cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem loadLeaveState_ok (P : PagesPred) {st st' : HostStateM6}
+    {ret : core.result.Result InputId IoError}
+    {raw : core.result.Result parse.Input IoError}
+    (hs : m6HostStateOK P st)
+    (hret : CoreResultOK (InputOK P) (fun _ => True) raw)
+    (hlv : loadLeaveState st ret raw = some st') :
+    m6HostStateOK P st' := by
+  cases ret with
+  | Ok j =>
+    cases raw with
+    | Ok inp' =>
+      dsimp only [loadLeaveState] at hlv
+      split at hlv
+      · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
+      · cases hlv
+    | Err _ => cases hlv
+  | Err e =>
+    cases raw with
+    | Ok _ => cases hlv
+    | Err e' =>
+      dsimp only [loadLeaveState] at hlv
+      split at hlv
+      · cases Option.some.inj hlv; exact hs
+      · cases hlv
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
+    {args : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+    (hs : m6HostStateOK P st)
+    (hret : m6RetOK P c args ((m6EntryCode c args).pack ⟨ret, out⟩))
+    (hlv : m6LeaveState st c args ret out = some st') :
+    m6HostStateOK P st' := by
+  cases c with
+  | session sc => exact m6SessionLeave_ok P hs hret hlv
+  | newRoot _ | thaw _ _ =>
+    dsimp only [m6LeaveState] at hlv
+    split at hlv
+    · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
+    · cases hlv
+  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+    cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+  | beginModuleArtifact iid _ =>
+    rcases out with ⟨inp', raw⟩
+    cases ret with
+    | Ok m =>
+      cases raw with
+      | Ok cp =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+      | Err _ => cases hlv
+    | Err e =>
+      cases raw with
+      | Ok _ => cases hlv
+      | Err e' =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+  | commitModuleArtifact iid cp _ _ =>
+    rcases out with ⟨inp', raw⟩
+    cases ret with
+    | Ok r =>
+      cases raw with
+      | Ok sec =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+      | Err _ => cases hlv
+    | Err e =>
+      cases raw with
+      | Ok _ => cases hlv
+      | Err e' =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+  | importModuleArtifact iid _ _ _ =>
+    rcases out with ⟨inp', raw⟩
+    cases ret with
+    | Ok p =>
+      cases raw with
+      | Ok rp =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+      | Err _ => cases hlv
+    | Err e =>
+      cases raw with
+      | Ok _ => cases hlv
+      | Err e' =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+  | writeBootstrap _ _ _ _ =>
+    cases ret with
+    | Ok _ =>
+      cases out with
+      | Ok u => cases u; cases Option.some.inj hlv; exact hs
+      | Err _ => cases hlv
+    | Err e =>
+      cases out with
+      | Ok _ => cases hlv
+      | Err e' =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact hs
+        · cases hlv
+  | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ =>
+    exact loadLeaveState_ok P hs hret hlv
+  | freeze iid =>
+    cases ret with
+    | Ok fid =>
+      cases out with
+      | Ok fr =>
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv
+          exact m6HostStateOK_allocFrozen (m6HostStateOK_dropInput hs) hret
+        · cases hlv
+      | Err _ => cases hlv
+    | Err e =>
+      cases out with
+      | Ok _ => cases hlv
+      | Err p =>
+        rcases p with ⟨e', inp'⟩
+        dsimp only [m6LeaveState] at hlv
+        split at hlv
+        · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
+        · cases hlv
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private theorem m6Drop_ok (P : PagesPred) {st : HostStateM6} {d : DropM6}
+    (hs : m6HostStateOK P st) : m6HostStateOK P (m6DropState st d) := by
+  cases d with
+  | input iid => exact m6HostStateOK_dropInput hs
+  | token _ => exact hs
+  | modToken _ => exact hs
+  | frozen fid =>
+    refine ⟨hs.1, fun j x hj => ?_⟩
+    unfold m6DropState setFnM6 at hj
+    by_cases hje : j = fid
+    · simp only [hje, ↓reduceIte] at hj; cases hj
+    · simp only [hje, ↓reduceIte] at hj; exact hs.2 j x hj
+
+open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
+private noncomputable def m6PagesABI (p : Nat) :
+    PagesABI m6ABI p (m6PublicOps p) m6EntryCode where
+  StateOK := m6HostStateOK
+  stateOK_mono := fun h hs => m6HostStateOK_mono h hs
+  ArgsOK := m6ArgsOK
+  argsOK_mono := fun h ha => m6ArgsOK_mono h ha
+  RetOK := m6RetOK
+  coarseBody := m6CoarseBody
+  sameHistories := m6Entry_sameHistories
+  relOK := m6Entry_relOK
+  enter_ok P _ _ _ c args s t hs hent := by
+    dsimp only [m6PublicOps] at hent
+    split at hent
+    · rename_i hat
+      cases Option.some.inj hent
+      exact ⟨hs, m6Enter_ok P hs hat⟩
+    · cases hent
+  leave_ok P _ _ c args ret out s t hs hret hlv :=
+    m6Leave_ok P hs hret hlv
+  drop_ok P _ _ d s t hs hd := by
+    cases Option.some.inj hd
+    exact m6Drop_ok P hs
+
 /-- M6 §8.1 page-cache reply rule (`stateful-layer-m6.md` §8.1): at any realized `.pagesGet k` step
 along any activation `owner` (ABI, caught closure, or worker thread) at log prefix
 `σ.log.take p_start .. σ.log.take p_end`, the returned value satisfies
 `ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s`. -/
 theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end : Nat}
-    (hle : p_start ≤ p_end) (hp : p_end ≤ σ.log.length)
     {owner : Activation σ.p} {k : PageRecordKind}
     {arg : PureSite.Arg (.pagesGet k)} {reply : PureSite.Reply (.pagesGet k)} {tk : Nat}
     {pre_op : Cursor Generated.signature}
@@ -1070,8 +1487,10 @@ theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end : Nat}
     (hrun : (Twin.fineOp (.pagesGet k) arg).eval (Twin.fineOp (.pagesGet k) arg).entry pre_op =
       .ok (reply, List.nil))
     (own : Option InputId) (s : ReplyState) :
-    ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s := by
-  sorry
+    ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s :=
+  Leap.Host.PageCacheReplies.pagesGet_replyOK_of_replay (m6PagesABI σ.p) σ.start
+    (m6HostStateOK_empty (Leap.Host.PagesRel.PagesValid Leap.Host.PagesRel.PageTags.empty))
+    σ.pinned σ.replay hcur hrun own s
 
 private theorem sessionEntry_noFileSite (c : Call) (args : SessionArgs c) :
     (sessionEntryCode c args).body.ReadsWithin
@@ -1215,10 +1634,6 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
     hrep0 hpath_src0 (envFilePreservesStaging_to_envFilePreserves henv_mid) hstep_ren hrep_tail ?_
   intro k arg reply tk pre_op l1 seg' l2 hlog_seg hcur_seg hrun_seg s0
   have hlog_eq' : σ.log = l1 ++ seg' ++ l2 := hsplit.trans hlog_seg
-  have hle : l1.length ≤ l1.length + seg'.length := Nat.le_add_right _ _
-  have hp : l1.length + seg'.length ≤ σ.log.length := by
-    rw [hlog_eq', List.length_append, List.length_append]
-    exact Nat.le_add_right _ _
   have htake1 : σ.log.take l1.length = l1 := by
     rw [hlog_eq', List.append_assoc, List.take_left]
   have htake2 : σ.log.take (l1.length + seg'.length) = l1 ++ seg' := by
@@ -1227,7 +1642,7 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
   have hcur_eq : cursorFor owner (σ.log.take (l1.length + seg'.length)) =
       cursorFor owner (σ.log.take l1.length) ++ pre_op := by
     rw [htake2, htake1, ← hcur_seg, Leap.Host.WriteBootstrapPublication.cursorFor_append_eq]
-  exact m6_pagesGet_replyOK σ hle hp hcur_eq hrun_seg (some iid) s0
+  exact m6_pagesGet_replyOK σ hcur_eq hrun_seg (some iid) s0
 
 /-! #### 7a. M6 handle balance -/
 
@@ -1465,7 +1880,7 @@ theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ 
         have hrok : ReplyOK pureM6Program.closures own σ' ⟨k', a', v', t''⟩ σ' := by
           cases k' with
           | pagesGet rk =>
-            exact m6_pagesGet_replyOK σ h1 (by omega) hcur_next hrun0_pre own σ'
+            exact m6_pagesGet_replyOK σ hcur_next hrun0_pre own σ'
           | _ =>
             have hks : keepsReplyState _ = true :=
               m6KeepsReplyState_of_catchCoarseSite (hst0 _ List.mem_cons_self) (fun _ h => by cases h)
@@ -2843,7 +3258,7 @@ private theorem m6WaitOk_workRun (σ : ConcurrentRuntimeM6)
               hrow_work y (hcur_w ▸ List.mem_append_right _ hy)
             exact fineOp_replyOK_stateless pureM6Program.closures ownerInput hst run0 hrow0 σ' t'
           · exact m6_catchWorker_replyOK σ (by omega) run0 ⟨cursorFor thr (σ.log.take p_w), hcur_w.symm⟩ ownerInput σ'
-          · exact m6_pagesGet_replyOK σ hp_le1 (by omega) hcur_mid_w hrun_pre ownerInput σ'
+          · exact m6_pagesGet_replyOK σ hcur_mid_w hrun_pre ownerInput σ'
         exact .cons hrok (ih hp_le2 hrem_w (fun y hy => hs0 y (List.mem_cons_of_mem _ hy)) σ')
     exact hwalk hreal_work hp_start_le hcur_start_w hreal_sites ⟨d, List.nil, none, none⟩
 
@@ -2934,7 +3349,7 @@ private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj :
       have hhs : hs' = hs := by cases hps; rfl
       subst hs'
       refine ⟨p_adv, h1, h2, hrem_adv, ?_, fun base =>
-        m6_pagesGet_replyOK σ h1 (by omega) hcur_adv hrun_pre own ⟨base, hs, none, none⟩⟩
+        m6_pagesGet_replyOK σ hcur_adv hrun_pre own ⟨base, hs, none, none⟩⟩
       intro hw hhw
       obtain ⟨lh, hlt⟩ := hlives hw hhw
       exact ⟨lh, by omega⟩

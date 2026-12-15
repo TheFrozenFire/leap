@@ -3015,7 +3015,7 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
 `pure_kernel_sound` assembles into `SoundTranscript tr`. -/
-theorem pure_session_trace_sim (lib : StdLibraryLaws) {tr : Transcript}
+theorem pure_session_trace_sim {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
     ∃ ms : Nat → InputId → Meaning,
       Readable tr ms ∧
@@ -3044,9 +3044,9 @@ theorem pure_session_trace_sim (lib : StdLibraryLaws) {tr : Transcript}
 
 /-- end §1.3 (A), pure soundness: every transcript the simple host produces with the generated session program is
 sound. Assembled from the per-call rows through `pure_session_trace_sim` and `kernel_sound_of_trace_sim`. -/
-theorem pure_kernel_sound (lib : StdLibraryLaws) {tr : Transcript}
+theorem pure_kernel_sound {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) : SoundTranscript tr := by
-  obtain ⟨ms, hread, k, tids, hinit, hstep⟩ := pure_session_trace_sim lib hrun
+  obtain ⟨ms, hread, k, tids, hinit, hstep⟩ := pure_session_trace_sim hrun
   exact ⟨ms, hread, kernel_sound_of_trace_sim tr ms k tids hinit hstep⟩
 
 end Layered.Stateful
