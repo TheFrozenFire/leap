@@ -94,3 +94,5 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Screen M1 and M2a changes on CompPoly and Strata before full Mathlib. If either regresses, repeat with warmed, alternating builds and resolve any confirmed regression before proceeding to Mathlib.
 - For a release within days, rank work with the reviewers by its chance of shipping a faster plain `leap build` in that window. Fix release blockers first. Favor small, low-risk changes on main with repeatable gains across projects. Park large experiments with weak or mixed results. Confirm speed on both CPU widths, check cold and warm runs, and preserve correctness and peak memory.
 - Gregor (12-15) gives highest priority to fixing real workflows where the kernel team finds Leap much slower than stock. Judge progress by the time developers wait for the full command after an edit. Bring the speed advantage measured on project builds to that everyday workflow.
+
+- Gregor requires every release to come from main. Tag the exact commit on origin/main that passed CI and the nightly. Build and publish that commit.
