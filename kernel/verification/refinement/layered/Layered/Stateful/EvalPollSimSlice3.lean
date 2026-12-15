@@ -1,7 +1,6 @@
 import Layered.Stateful.EvalPollSimSolver
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
 
 namespace Layered.Stateful.EvalPollSim.L014
 
@@ -20,9 +19,40 @@ derive_l014_step Engine.same_family_instance
 derive_l014_step Engine.same_family_instance_loop
 derive_l014_step Engine.major_premise
 derive_l014_step Engine.major_premise_loop
+split_l014_step Engine.iota 8
+split_l014_step Engine.iota 8
+split_l014_step Engine.iota 8
+split_l014_step Engine.iota 8
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 16 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 48 including_lifts
+split_l014_step Engine.iota 48 including_lifts
 derive_l014_step Engine.iota
 derive_l014_step Engine.constructor_of_family
 derive_l014_step Engine.constructor_of_family_loop
+split_l014_step Engine.structure_eta 8
+split_l014_step Engine.structure_eta 8
+split_l014_step Engine.structure_eta 8
+split_l014_step Engine.structure_eta 8
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
+split_l014_step Engine.structure_eta 16 including_lifts
 derive_l014_step Engine.structure_eta
 derive_l014_step Engine.structure_eta_loop
 derive_l014_step Engine.proof_only_structure
@@ -34,9 +64,21 @@ derive_l014_step Engine.unfold
 derive_l014_step Engine.unfold_body
 derive_l014_step Engine.apply_spine
 derive_l014_step Engine.definition
+split_l014_step Engine.native_arithmetic 8
+split_l014_step Engine.native_arithmetic 8
+split_l014_step Engine.native_arithmetic 8
+split_l014_step Engine.native_arithmetic 8
+split_l014_step Engine.native_arithmetic 16 including_lifts
+split_l014_step Engine.native_arithmetic 16 including_lifts
+split_l014_step Engine.native_arithmetic 16 including_lifts
+split_l014_step Engine.native_arithmetic 16 including_lifts
+split_l014_step Engine.native_arithmetic 16 including_lifts
+split_l014_step Engine.native_arithmetic 16 including_lifts
 derive_l014_step Engine.native_arithmetic
 derive_l014_step Engine.native_operands
 derive_l014_step Engine.increment_operand
+split_l014_step Engine.increment_operand_loop 8
+split_l014_step Engine.increment_operand_loop 8
 derive_l014_step Engine.increment_operand_loop
 derive_l014_step Engine.nat_from_whnf
 derive_l014_step Engine.nat_from_whnf_loop
