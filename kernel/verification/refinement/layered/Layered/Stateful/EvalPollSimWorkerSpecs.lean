@@ -2705,6 +2705,142 @@ private theorem Worker.Engine.eval_memo (own : Option InputId) (t : term.Terms) 
     fun ctx ht hk h hp => tail.2.2.1 ctx ht hk (front.2.1 ctx ht hk h) hp,
     fun k h => tail.2.2.2 k (front.2.2.trans h)⟩
 
+private theorem worker_binder_bounds {p : scope_backend.PackedNode} {pk : scope_backend.PackedKind}
+    {dom body : U32} (read : scope_backend.PackedNode.impl.kind p = .ok pk)
+    (classify : (match pk with
+      | .Lam => Result.ok true
+      | .Pi => Result.ok true
+      | _ => Result.ok false) = .ok true)
+    (binary : scope_backend.PackedNode.binary p = .ok (dom, body)) :
+    ∀ t, KeepsPhys.keeps t p → dom.val < termLen t.scope ∧ body.val < termLen t.scope := by
+  intro t hp
+  obtain ⟨hd, hb⟩ := packed_binary_fact t binary
+  rw [← hd, ← hb]
+  have kind := packed_kind_fact t read
+  cases pk <;> cases Result.ok_injective classify
+  · exact hp.2.2.1 kind
+  · exact hp.2.2.2.1 kind
+
+private def workerBinderProbe (self : nbe.Engine) (key : nbe.EnvId) (p : scope_backend.PackedNode)
+    (eval_key : U64) : Result WorkerInferAnswer := do
+  let (p1, t) ←
+    table.Table.probe nbe.V.Insts.CoreMarkerCopy
+      nbe.V.Insts.CoreDefaultDefault self.s.eval eval_key
+  match p1 with
+  | table.Probe.Found v =>
+    Result.ok (.Ok v,
+      { self with s := { self.s with eval := t } })
+  | table.Probe.Vacant slot =>
+    if self.depth >= self.depth_limit
+    then
+      let (f, self1) ←
+        nbe.Engine.fail_depth_limit
+          { self with s := { self.s with eval := t } }
+      Result.ok (.Err f, self1)
+    else
+      let (d, b1) ← scope_backend.PackedNode.binary p
+      let pk1 ← scope_backend.PackedNode.impl.kind p
+      let b2 ←
+        scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq pk1
+          scope_backend.PackedKind.Lam
+      if b2
+      then
+        let (v, self1) ←
+          nbe.Engine.push { self with s := { self.s with eval := t } }
+            (nbe.Val.Lam d key b1)
+        let t1 ←
+          table.Table.insert_at nbe.V.Insts.CoreMarkerCopy
+            nbe.V.Insts.CoreDefaultDefault self1.s.eval slot eval_key v
+        Result.ok (.Ok v,
+          { self1 with s := { self1.s with eval := t1 } })
+      else
+        let (v, self1) ←
+          nbe.Engine.push { self with s := { self.s with eval := t } }
+            (nbe.Val.Pi d key b1)
+        let t1 ←
+          table.Table.insert_at nbe.V.Insts.CoreMarkerCopy
+            nbe.V.Insts.CoreDefaultDefault self1.s.eval slot eval_key v
+        Result.ok (.Ok v,
+          { self1 with s := { self1.s with eval := t1 } })
+
+private theorem worker_binder_probe_kept {en : nbe.Engine} {key : nbe.EnvId} {p : scope_backend.PackedNode}
+    {e : U32} {evalKey : U64} {out : WorkerInferAnswer}
+    (bounds : ∀ {dom body}, scope_backend.PackedNode.binary p = .ok (dom, body) →
+      ∀ t, KeepsPhys.keeps t p → dom.val < termLen t.scope ∧ body.val < termLen t.scope)
+    (probe : workerBinderProbe en key p evalKey = .ok out) :
+    workerPhys Engine.eval_memo_keyed.index (en, key, e, p) out ∧
+    workerNames Engine.eval_memo_keyed.index (en, key, e, p) out ∧
+    workerKey Engine.eval_memo_keyed.index (en, key, e, p) out := by
+  unfold workerBinderProbe at probe
+  obtain ⟨⟨slot, cache⟩, _, probe⟩ := bind_eq_ok probe
+  cases slot
+  case Found =>
+    cases Result.ok_injective probe
+    exact ⟨fun _ _ h _ => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  dsimp only at probe
+  split at probe
+  · obtain ⟨⟨_, _⟩, failRun, probe⟩ := bind_eq_ok probe
+    cases Result.ok_injective probe
+    exact ⟨fun t ht h _ => nbe.Engine.fail_depth_limit.phys_kept t _ _ failRun ht h,
+      fun ctx ht hk h _ => nbe.Engine.fail_depth_limit.names_kept ctx _ _ failRun ht hk h,
+      fun k h => nbe.Engine.fail_depth_limit.key_kept k _ _ failRun h⟩
+  obtain ⟨⟨dom, body⟩, binary, probe⟩ := bind_eq_ok probe
+  have bounds := bounds binary
+  iterate 2 obtain ⟨_, _, probe⟩ := bind_eq_ok probe
+  split at probe
+  all_goals
+    obtain ⟨⟨_, _⟩, push, probe⟩ := bind_eq_ok probe
+    obtain ⟨_, _, probe⟩ := bind_eq_ok probe
+    cases Result.ok_injective probe
+    exact ⟨fun t ht h hp => nbe.Engine.push.phys_kept t _ _ _ push ht h (bounds t hp),
+      fun ctx ht hk h _ => nbe.Engine.push.names_kept ctx _ _ _ push ht hk h trivial,
+      fun k h => nbe.Engine.push.key_kept k _ _ _ push h⟩
+
+private theorem worker_keyed_guard {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+    {c : synthetic.Context} {en : nbe.Engine} {key : nbe.EnvId} {p : scope_backend.PackedNode}
+    {e : U32} {calls : ∀ i, In i → Core pureSignature (Out i)} {q mid : Cursor pureSignature}
+    {out : WorkerInferAnswer}
+    (ih : ∀ i y, CoreSpec (workerSpec own t ev c i y) (calls i y))
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (ready : L014InTEUC t ev c Engine.eval_memo_keyed.index (en, key, e, p))
+    (guardRun :
+      let guard := workerInferGuard en (fun engine =>
+        MBody.call Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index
+          ((key, p), engine))
+      guard.evalWith calls guard.entry q = .ok (out, mid)) :
+    workerPhys Engine.eval_memo_keyed.index (en, key, e, p) out ∧
+    workerNames Engine.eval_memo_keyed.index (en, key, e, p) out ∧
+    workerKey Engine.eval_memo_keyed.index (en, key, e, p) out := by
+  dsimp only [workerInferGuard] at guardRun
+  worker_memo_guard
+
+worker_member Engine.eval_memo_keyed (en, key, e, p) ih legal ready run =>
+  by_cases trial : key >= en.first_trial_env
+  · replace run := (evalWith_dite_pos trial).symm.trans run
+    exact ((ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready).2
+  replace run := (evalWith_dite_neg trial).symm.trans run
+  obtain ⟨evalKey, _, run⟩ := bind_lift_ok run
+  obtain ⟨pk, read, run⟩ := bind_lift_ok run
+  obtain ⟨binder, classify, run⟩ := bind_lift_ok run
+  by_cases direct : binder = true
+  · replace run := (evalWith_dite_pos direct).symm.trans run
+    have probe := (MBody.evalWith_lift_ok run).1
+    exact worker_binder_probe_kept (en := en) (key := key) (p := p) (e := e) (evalKey := evalKey)
+      (fun binary => worker_binder_bounds read (direct ▸ classify) binary) probe
+  replace run := (evalWith_dite_neg direct).symm.trans run
+  obtain ⟨cached, _, run⟩ := bind_lift_ok run
+  cases cached
+  case some =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h _ => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
+  obtain ⟨⟨r, next⟩, mid, guardRun, run⟩ := MBody.evalWith_bind_ok run
+  have post := worker_keyed_guard (en := en) (key := key) (e := e) (p := p) ih legal ready guardRun
+  have ret := (MBody.evalWith_lift_ok run).1
+  cases r
+  case Ok => obtain ⟨_, _, ret⟩ := bind_eq_ok ret; cases Result.ok_injective ret; exact post
+  cases Result.ok_injective ret
+  exact post
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2744,6 +2880,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_memo.index
   · subst i
     exact Worker.Engine.eval_memo own t e c hst x
+  by_cases member : i = Engine.eval_memo_keyed.index
+  · subst i
+    exact Worker.Engine.eval_memo_keyed own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
