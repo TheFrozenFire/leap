@@ -14,7 +14,6 @@ import LeapRefinement.Transfer.Twin.Universe
 polling `check.Checker.telescope` false-poll simulation proofs (`EvalPollSimTelescope.lean`). -/
 
 set_option autoImplicit false
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim
 

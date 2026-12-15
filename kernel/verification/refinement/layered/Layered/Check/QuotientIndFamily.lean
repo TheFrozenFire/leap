@@ -237,7 +237,7 @@ private theorem raw_quot_type_spine {W : World} {Δ : Ctx} {g : Grade} {key : U3
     cases equation
     exact ih rfl
   all_goals cases equation
-  all_goals simp_all [IsPi]
+  simp_all [IsPi]
 
 private inductive RawApplicationHead (key : U32) : RawTerm → Nat → Prop where
   | const (us : List U32) : RawApplicationHead key (.const key us) 0
@@ -327,7 +327,7 @@ private theorem rigid_value_type {W : World} {Δ : Ctx} {g : Grade} {k : Nat} {d
     cases equation
     exact ih rfl
   all_goals cases equation
-  all_goals simp_all [CVal.rigidVar, IsPi]
+  simp_all [CVal.rigidVar, IsPi]
 private theorem infer_pi_readback {W : World} {Δ : Ctx} {σ : CEnv} {e dom body : U32}
     {τ : CVal} (node : W.node e = some (.Pi dom body))
     (infer : Derives W Δ (.infer .full σ e τ)) :
@@ -344,9 +344,8 @@ private theorem infer_pi_readback {W : World} {Δ : Ctx} {σ : CEnv} {e dom body
     cases equation
     obtain ⟨σ', value, k, domType, result, keep, eval, domain, bodyInfer⟩ := ih node rfl
     exact ⟨σ', value, k, domType, result, keep.trans smaller, eval, domain, bodyInfer⟩
-  all_goals
-    cases equation
-    all_goals simp_all
+  all_goals cases equation
+  all_goals simp_all
 
 private theorem with_direction {d : Bool} {P : Prop} (yes : d = true → P) (no : d = false → P) : P := by
   cases d
@@ -383,9 +382,8 @@ private theorem infer_app_readback {W : World} {Δ : Ctx} {σ : CEnv} {e fn arg 
     cases equation
     obtain ⟨σ', T, P, D, B, v, keep, rest⟩ := ih node rfl
     exact ⟨σ', T, P, D, B, v, keep.trans smaller, rest⟩
-  all_goals
-    cases equation
-    all_goals simp_all
+  all_goals cases equation
+  all_goals simp_all
 
 private theorem infer_bound_readback {W : World} {Δ : Ctx} {σ : CEnv} {e idx : U32}
     {τ : CVal} (node : W.node e = some (.Bound idx))
@@ -402,9 +400,8 @@ private theorem infer_bound_readback {W : World} {Δ : Ctx} {σ : CEnv} {e idx :
     cases equation
     obtain ⟨v, atCell, ty⟩ := ih node rfl
     exact ⟨v, smaller.2 _ _ atCell, ty⟩
-  all_goals
-    cases equation
-    all_goals simp_all
+  all_goals cases equation
+  all_goals simp_all
 
 private theorem infer_const_readback {W : World} {Δ : Ctx} {σ : CEnv} {e key : U32}
     {args : expr_ast.universe_args.UniverseArgs} {τ : CVal}
@@ -421,9 +418,8 @@ private theorem infer_const_readback {W : World} {Δ : Ctx} {σ : CEnv} {e key :
   case inferAgree _ _ _ ih =>
     cases equation
     exact ih node rfl
-  all_goals
-    cases equation
-    all_goals simp_all
+  all_goals cases equation
+  all_goals simp_all
 
 private theorem read_bound {W : World} {nodes : Nat → Option expr_ast.Node}
     (agrees : ∀ (key : U32) node, nodes key.val = some node → W.node key = some node)

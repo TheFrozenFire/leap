@@ -1149,5 +1149,41 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
     (fun _ p => close_atom_member reads intern memo p) () (store, e, target, depth) q out rest run).2 pre
     legal
 
+private theorem scope_intern_unpacked_replay {s : scope_backend.Storage} {shape : scope_store.Shape}
+    {out : CloseOut} {o : Option InputId} {q rest : Cursor pureSignature}
+    (pre : TermStoreWF s ∧ HintBasesUnpacked s.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
+      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
+        Result.ok (out, rest)) :
+    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
+      TermStoreWF out.2 ∧ HintBasesUnpacked out.2.hints := by
+  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src pre.1 pre.2 legal run
+  obtain ⟨index, next⟩ := out
+  exact ⟨source, scope_intern_storeWF pre.1 source,
+    Layered.Check.HintUnpacked.storage_intern_unpacked source pre.2⟩
+
+private theorem scope_save_abstract_unpacked {s s' : scope_backend.Storage} {e target depth x : U32}
+    (pre : TermStoreWF s ∧ HintBasesUnpacked s.hints)
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth x =
+      Result.ok s') : TermStoreWF s' ∧ HintBasesUnpacked s'.hints := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at call
+  obtain ⟨_, _, returns⟩ := bind_eq_ok call
+  cases Result.ok_injective returns
+  exact ⟨{ pre.1 with }, pre.2⟩
+
+/-- Replay `Storage.close` on a well-formed store with unpacked hint bases, keeping both facts. -/
+theorem close_unpacked_src {store : scope_backend.Storage} {e target depth : U32}
+    {out : Option U32 × scope_backend.Storage} {owner : Option InputId} {q rest : Cursor pureSignature}
+    (wf : TermStoreWF store) (hints : HintBasesUnpacked store.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).eval
+      (Twin.Body.Kernel.scope_backend.Storage.close store e target depth).entry q = Result.ok (out, rest)) :
+    scope_backend.Storage.close store e target depth = Result.ok out ∧
+      TermStoreWF out.2 ∧ HintBasesUnpacked out.2.hints :=
+  close_atom_of_intern_src (Inv := fun s => TermStoreWF s ∧ HintBasesUnpacked s.hints)
+    (fun _ h => ⟨h.1.packed, h.1.extra, h.1.free_bounds⟩)
+    scope_intern_unpacked_replay scope_save_abstract_unpacked ⟨wf, hints⟩ legal run
+
 
 end Leap.Host.Transfer
