@@ -9761,27 +9761,107 @@ private theorem BlockStagePhys.open_save {s₀ s : parse.Input} {k : Model.K}
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · simpa only [entry, hn] using h.store
 
-/-- m3-inductive §1.5: opening the save preserves the current stage's rows, context and checker store. -/
-private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {k : Model.K}
-    {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
+/-- m3-inductive §1.5, §1.8: saving the declarations keeps the packed storage; only the declaration map's journal and
+lease bookkeeping change. -/
+private theorem BlockPackedFrame.of_save_decls {s : parse.Input} {ev : env.Environment} {reply : DeclMapReply}
+    {saved : env.SavedDecls} (wf : TermStoreWF s.t.scope) (hreply : ArcReplyOK s.env.decls reply)
+    (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
+    BlockPackedFrame s { s with env := ev, transaction_failed := true } := by
+  have heq := save_decls_reply_environment hreply hsave
+  have hn : ev.names = s.env.names := by rw [heq]
+  have hk : ev.name_keys = s.env.name_keys := by rw [heq]
+  have hm : ev.name_map = s.env.name_map := by rw [heq]
+  have hi : ev.name_intern = s.env.name_intern := by rw [heq]
+  have hd : ev.decls.flat = s.env.decls.flat := by rw [heq]; rfl
+  have refl := BlockPackedFrame.refl s
+  refine ⟨refl.terms, refl.termBases, ?_, id, ?_, ?_, id, ?_⟩
+  · show ev.names.base.flat = _ ∧ ev.name_keys.base.flat = _ ∧ ev.name_map.flat = _ ∧ ev.name_intern.flat = _ ∧
+      ev.decls.flat = _
+    rw [hn, hk, hm, hi, hd]
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · intro old
+    show DisplaysUtf8 ev
+    unfold DisplaysUtf8
+    rw [hn]
+    exact old
+  · intro old
+    show HintIndexOK s.t.scope.hints s.t.scope ev.names
+    rw [hn]
+    exact old
+  · intro img old
+    exact extendingBase_of_arena_growth wf wf (TermArenasExtend.refl _) (ArenaExtends.refl _)
+      (show ArenaExtends s.env.names ev.names by rw [hn]; exact ArenaExtends.refl _)
+      (show ArenaExtends s.env.name_keys ev.name_keys by rw [hk]; exact ArenaExtends.refl _)
+      le_rfl (show arenaLen s.env.names ≤ arenaLen ev.names by rw [hn]) hd old
+
+/-- m3-inductive §1.5, §1.8: saving the declarations over the ordinary common core gives the core in the saved mode of
+the pre-save input at the same rows, and the during-save declaration journal. -/
+private theorem RepStoreCore.open_save {s : parse.Input} {g : RepGhost} {rows : U32 → Option env.Decl}
     {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
-    (h : BlockStageNeutral s₀ g (Model.allRows k.entries) ds s checks)
-    (phys₀ : RepPhysFailed s₀ g.rows) (marks₀ : RepMarks s₀ k g ctr)
+    (hp : RepStoreCore s rows) (journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
+    (hreply : ArcReplyOK s.env.decls reply) (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
+    let entry := { s with env := ev, transaction_failed := true }
+    SavedDeclsActive s saved entry ∧ RepStoreCoreIn (.saved s saved) entry rows ∧
+      EnvJournaledDuringSave s saved g ev := by
+  let entry := { s with env := ev, transaction_failed := true }
+  change SavedDeclsActive s saved entry ∧ RepStoreCoreIn (.saved s saved) entry rows ∧
+    EnvJournaledDuringSave s saved g ev
+  have unleased := hp.unleased
+  obtain ⟨mode, journal, envRows, _, _, _, _, _⟩ :=
+    save_decls_reply_spec (g := { g with rows := rows }) unleased.1
+      unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 hp.envRows journaled hreply hsave
+  have heq := save_decls_reply_environment hreply hsave
+  have hn : ev.names = s.env.names := by rw [heq]
+  have hk : ev.name_keys = s.env.name_keys := by rw [heq]
+  have hm : ev.name_map = s.env.name_map := by rw [heq]
+  have hi : ev.name_intern = s.env.name_intern := by rw [heq]
+  have reads : RepStoreReads entry rows :=
+    { envRows := envRows
+      keys := Layered.Session.NameKeysOK.congr_names hp.keys hn hm hk hi
+      terms := hp.terms
+      termNames := by simpa only [entry, hn] using hp.termNames
+      envNames := by simpa only [entry, hn] using hp.envNames
+      envHandles := hp.envHandles
+      quotValid := hp.quotValid
+      compactNone := by dsimp only [entry]; rw [heq]; exact hp.compactNone
+      depsTail := hp.depsTail
+      hintBasesUnpacked := hp.hintBasesUnpacked
+      declMap := by dsimp only [entry]; rw [heq]; exact hp.declMap
+      nameMap := by dsimp only [entry]; rw [hm]; exact hp.nameMap
+      nameIntern := by dsimp only [entry]; rw [hi]; exact hp.nameIntern
+      levelMap := hp.levelMap }
+  have names : NamesUnleased entry := by
+    dsimp only [NamesUnleased, entry]
+    rw [heq]
+    exact ⟨unleased.2.1, unleased.2.2.1, unleased.2.2.2.1⟩
+  obtain ⟨-, -, -, -, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, -⟩ := unleased
+  have terms : TermsUnleased entry := by
+    unfold TermsUnleased
+    exact ⟨t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11⟩
+  have lease : LeaseMode.holds (.saved s saved) entry := by
+    change SavedDeclsMode s saved entry.env ∧ NamesUnleased entry ∧ TermsUnleased entry
+    exact ⟨mode, names, terms⟩
+  refine ⟨⟨rfl, mode, rfl, hn, hk, ?_⟩, ⟨reads, lease⟩, journal⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- m3-inductive §1.5: opening the save at a stage gives the stage inside the save, entered at the save's entry, at
+the stage's own rows; the cached context and the checker store carry over. -/
+private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {ds : List env.Decl} {checks : nbe.Store}
+    {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
+    (h : BlockStageNeutral s₀ g rows ds s checks)
     (hreply : ArcReplyOK s.env.decls reply)
     (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
     let entry := { s with env := ev, transaction_failed := true }
-    SavedDeclsActive s saved entry ∧
-      BlockStageInvDuringSave s₀ s saved k g ctr entry ds entry checks ∧
-      ContextNamesIn entry.context entry.env.names := by
+    SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+      CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names := by
   classical
   let entry := { s with env := ev, transaction_failed := true }
-  change SavedDeclsActive s saved entry ∧
-    BlockStageInvDuringSave s₀ s saved k g ctr entry ds entry checks ∧
-    ContextNamesIn entry.context entry.env.names
+  change SavedDeclsActive s saved entry ∧ BlockStageNeutralDuringSave s₀ s saved g entry ds entry checks ∧
+    CachedContextOK entry ∧ ContextNamesIn entry.context entry.env.names
   have hp := h.store
-  have marksCur := h.repMarks marks₀ (rowsAfter g.rows ds)
-  obtain ⟨active, phys, journal, cache, store⟩ := (h.toPhys phys₀ marks₀).open_save hreply hsave
-  have rows := phys.envRows
+  obtain ⟨active, store, journal⟩ := hp.open_save (g := g) h.marks.journaled hreply hsave
+  have rows := store.reads.envRows
   have heq := save_decls_reply_environment hreply hsave
   have hn : ev.names = s.env.names := by rw [heq]
   have hk : ev.name_keys = s.env.name_keys := by rw [heq]
@@ -9801,6 +9881,23 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {k : Model.K}
     old.grow extend.2.2.1 extend.2.2.2.1 (by rw [hk]; exact .refl _)
       (by rw [hn]; exact .refl _) kept
   have total := h.nameMapTotal
+  have nameGetEq (text : Str) : nameGet ev text = nameGet s.env text := by
+    unfold nameGet
+    rw [hm]
+  have cache : CachedContextOK entry := by
+    refine ⟨?_, h.context.2.1, h.context.2.2.1, ?_⟩
+    · exact (ContextWellFormed.of_cached h.context).1 ev
+    · intro text htext o ho
+      obtain ⟨v, hv⟩ := total text
+      have hv' : nameGet entry.env text = Result.ok v := (nameGetEq text).trans hv
+      have hspell : parse.views.Input.spelling entry text = parse.views.Input.spelling s text := by
+        rw [spelling_rows rows hv', spelling_rows hp.envRows hv]
+        rfl
+      have resolve : synthetic.resolve entry.env entry.context text =
+          synthetic.resolve s.env s.context text := by
+        unfold synthetic.resolve env.Environment.impl.name_map
+        simp only [entry, hm]
+      exact resolve.trans (h.context.2.2.2 text htext o (hspell.symm ▸ ho))
   have storeInvariant : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
       Layered.Nbe.Physical.StoreInv W G checks ev ∧
       ((checks.generation = none ∨ checks.generation = some entry.context.generation) →
@@ -9858,19 +9955,66 @@ private theorem BlockStageNeutral.open_save {s₀ s : parse.Input} {k : Model.K}
       exact h.stageLive.reservedNamed text n reserved (same.symm.trans resolves)
     · simpa only [hn] using h.stageLive.rowsNamed
     · simpa only [hn] using h.stageLive.namesWF
-  refine ⟨active, ?_, ?_⟩
-  · refine ⟨h.arenas.trans extend, ArenasExtend.refl _, ?_, phys, ?_, journal, ?_,
-      ?_, ?_, live, marksCur.views.current, marksCur.views.localMap.1,
-      store, holder h.holder, storeInvariant, cache⟩
-    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    · intro r hr
-      obtain ⟨n, raw, present, den⟩ := h.forward r hr
-      exact ⟨n, raw, present, den.mono extend⟩
-    · exact ⟨holder h.caches.baseHolder, by dsimp only [entry]; rw [heq]; exact h.caches.constant⟩
-    · simpa only [entry, hn] using h.stageRows
-    · simpa only [DeclFacts, entry, hn] using h.stageFacts
+  have route : SpellingRouteTotal entry := fun text htext key hkey =>
+    h.spellingRoute text htext key ((nameGetEq text).symm.trans hkey)
+  refine ⟨active, ?_, cache, ?_⟩
+  · exact
+      { arenas₀ := h.arenas.trans extend
+        arenas₁ := ArenasExtend.refl _
+        store := store
+        packed := h.packed.trans (BlockPackedFrame.of_save_decls hp.terms.store.terms.store hreply hsave)
+        caches := ⟨holder h.caches.baseHolder, by dsimp only [entry]; rw [heq]; exact h.caches.constant⟩
+        frame := h.frame
+        outer := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        journal := journal
+        views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+        nameMapTotal := fun text => by
+          obtain ⟨o, found⟩ := total text
+          exact ⟨o, (nameGetEq text).trans found⟩
+        spellingRoute := route
+        context := ContextWellFormed.of_cached cache
+        checksPhys := by simpa only [entry, hn] using h.checksPhys
+        stageRows := by simpa only [entry, hn] using h.stageRows
+        stageFacts := by simpa only [DeclFacts, entry, hn] using h.stageFacts
+        stageLive := live
+        holder := holder h.holder
+        storeInv := storeInvariant }
   · simpa only [entry, hn] using
       cached_context_names_in h.context hp.envRows hp.keys.tables total h.spellingRoute
+
+/-- m3-inductive §1.5: in the session specialization, opening the save at a stage gives the session during-save stage
+invariant. -/
+private theorem BlockStageNeutral.open_save_session {s₀ s : parse.Input} {k : Model.K}
+    {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
+    {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
+    (h : BlockStageNeutral s₀ g (Model.allRows k.entries) ds s checks)
+    (phys₀ : RepPhysFailed s₀ g.rows) (marks₀ : RepMarks s₀ k g ctr)
+    (hreply : ArcReplyOK s.env.decls reply)
+    (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
+    let entry := { s with env := ev, transaction_failed := true }
+    SavedDeclsActive s saved entry ∧
+      BlockStageInvDuringSave s₀ s saved k g ctr entry ds entry checks ∧
+      ContextNamesIn entry.context entry.env.names := by
+  let entry := { s with env := ev, transaction_failed := true }
+  change SavedDeclsActive s saved entry ∧
+    BlockStageInvDuringSave s₀ s saved k g ctr entry ds entry checks ∧
+    ContextNamesIn entry.context entry.env.names
+  obtain ⟨active, stage, cache, names⟩ := h.open_save hreply hsave
+  obtain ⟨-, phys, -, -, -⟩ := (h.toPhys phys₀ marks₀).open_save hreply hsave
+  have marksCur := h.repMarks marks₀ (rowsAfter g.rows ds)
+  have heq := save_decls_reply_environment hreply hsave
+  have extend : ArenasExtend s entry := by
+    have hn : ev.names = s.env.names := by rw [heq]
+    have hk : ev.name_keys = s.env.name_keys := by rw [heq]
+    dsimp only [entry, ArenasExtend, NamesPrefix]
+    rw [hn, hk]
+    exact ArenasExtend.refl s
+  refine ⟨active, ⟨stage.arenas₀, stage.arenas₁, stage.outer, phys, ?_, stage.journal, stage.caches,
+    stage.stageRows, stage.stageFacts, stage.stageLive, marksCur.views.current, marksCur.views.localMap.1,
+    stage.checksPhys, stage.holder, stage.storeInv, cache⟩, names⟩
+  intro r hr
+  obtain ⟨n, raw, present, den⟩ := h.forward r hr
+  exact ⟨n, raw, present, den.mono extend⟩
 
 /-- Discarding the declaration save changes only declaration-map bookkeeping. -/
 private theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : env.SavedDecls}
@@ -9922,7 +10066,7 @@ private theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
   | Err auxErr =>
     obtain ⟨ev', hdiscard, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases Result.ok_injective hcall
-    obtain ⟨act, entryStage, _⟩ := hstage.open_save phys₀ marks₀ hreply hsave
+    obtain ⟨act, entryStage, _⟩ := hstage.open_save_session phys₀ marks₀ hreply hsave
     have henv := save_decls_reply_environment hreply hsave
     have names : ev.names = s.env.names := by rw [henv]
     have keys : ev.name_keys = s.env.name_keys := by rw [henv]
