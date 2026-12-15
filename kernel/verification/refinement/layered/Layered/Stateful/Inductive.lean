@@ -1236,6 +1236,33 @@ def IndFailCoreDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls)
     EnvJournaledDuringSave s saved g s₂.env ∧
     RepCachesFailed s₂
 
+/-- Holding a declaration ledger with no holders takes its own label with a single hold. -/
+private theorem mapLedger_hold_of_empty {ml ml' : env.MapLedger} {lbl : U64}
+    (empty : ml.holders.val = []) (h : env.MapLedger.hold ml = .ok (lbl, ml')) :
+    lbl = ml.label ∧ ml'.holders.val = [(lbl, 1#usize)] := by
+  unfold env.MapLedger.hold at h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have noEntry : o = none := by
+    unfold env.MapLedger.entry at ho
+    rw [env.MapLedger.entry_loop.eq_1] at ho
+    have len : ml.holders.len = 0#usize := by
+      apply UScalar.eq_of_val_eq
+      change ml.holders.val.length = 0
+      rw [empty]
+      rfl
+    simp [len] at ho
+    exact ho.symm
+  subst o
+  obtain ⟨v, pushed, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  refine ⟨rfl, ?_⟩
+  unfold alloc.vec.Vec.push at pushed
+  dsimp only at pushed
+  split at pushed
+  · cases Result.ok_injective pushed
+    simp [empty]
+  · simp at pushed
+
 /-- Body-level leaf spec for `saveDeclsReply` under `ArcReplyOK` with explicit entry preconditions
 (`s.env.decls_ledger.holders.val = []` and `s.env.saved_decls_undo = 0#usize`, both from
 `Unleased`): establishes `SavedDeclsMode` and `EnvJournaledDuringSave` on both the exclusive
@@ -1254,7 +1281,50 @@ theorem save_decls_reply_spec {s : parse.Input} {g : RepGhost} {reply : DeclMapR
     ev'.names = s.env.names ∧ ev'.name_keys = s.env.name_keys ∧
     ev'.written = s.env.written ∧ ev'.names_ledger = s.env.names_ledger ∧
     ev'.compact_name_intern = s.env.compact_name_intern := by
-  sorry
+  have rowsOf {ev : env.Environment} (decls : ∀ n, lookupDeclInMap ev.decls n = lookupDeclInMap s.env.decls n)
+      (cache : ev.checking_cache = s.env.checking_cache) : EnvRows ev g.rows :=
+    { map := fun n => (decls n).trans (hrows.map n)
+      names := hrows.names
+      dense := fun c ds e => hrows.dense c ds (cache ▸ e)
+      metaAbsent := fun c ms e => hrows.metaAbsent c ms (cache ▸ e)
+      metaClass := fun c ms e => hrows.metaClass c ms (cache ▸ e)
+      metaNonrec := fun c ms e => hrows.metaNonrec c ms (cache ▸ e)
+      metaPresent := fun c ms e => hrows.metaPresent c ms (cache ▸ e) }
+  obtain ⟨jDecls, jDeclsFlat, jMap, jMapFlat, jIntern, jInternFlat, jPrefixes⟩ := hjour
+  obtain ⟨o, back⟩ := reply
+  cases o with
+  | none =>
+    have hb : back none = s.env.decls := hreply.2 rfl
+    unfold saveDeclsReply at hcall
+    obtain ⟨⟨label, ledger⟩, hheld, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at hcall
+    cases Result.ok_injective hcall
+    obtain ⟨labelEq, holders⟩ := mapLedger_hold_of_empty hhold hheld
+    refine ⟨⟨labelEq, rfl, rfl, holders⟩, ?_, rowsOf (fun _ => rfl) rfl,
+      rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨jDecls, jDeclsFlat, jMap, jMapFlat, jIntern, jInternFlat, pairwise_snoc_replace jPrefixes rfl rfl⟩
+  | some decls =>
+    obtain ⟨heq, hb⟩ := hreply.1 decls rfl
+    change ∀ y, back (some y) = y at hb
+    subst decls
+    unfold saveDeclsReply at hcall
+    obtain ⟨begun, hbegin, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    simp only [hb, lift, bind_ok] at hcall
+    cases Result.ok_injective hcall
+    obtain ⟨journal, snapEq, flatEq⟩ := journaled_begin _ _ _ jDecls hbegin
+    have undo : (Usize.wrapping_add s.env.saved_decls_undo 1#usize).val = s.env.saved_decls_undo.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have zero : (0#usize).val = 0 := rfl
+        have one : (1#usize).val = 1 := rfl
+        rw [hundo, zero, one]
+        scalar_tac)
+    have lookups (n : U32) : lookupDeclInMap begun n = lookupDeclInMap s.env.decls n := by
+      obtain ⟨overlayEq, flat, -⟩ := map_begin_spec _ _ _ hbegin
+      exact map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        overlayEq flat n
+    refine ⟨⟨rfl, undo, hhold⟩, ?_, rowsOf lookups rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨journal, fun e member => (jDeclsFlat e member).trans flatEq.symm, flatEq.symm, jMap, jMapFlat,
+      jIntern, jInternFlat, pairwise_snoc_replace jPrefixes rfl rfl⟩
 
 private theorem savedDeclsUndo_pred {before after out : Usize}
     (depth : after.val = before.val + 1)
