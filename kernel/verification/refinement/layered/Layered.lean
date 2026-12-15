@@ -159,7 +159,6 @@ import Layered.Session.Import
 import Layered.Session.Install
 import Layered.Session.InstallFrames
 import Layered.Session.MapKeep
-import Layered.Session.Mutual
 import Layered.Session.Names
 import Layered.Session.Reach
 import Layered.Session.Rollback
