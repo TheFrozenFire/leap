@@ -594,8 +594,7 @@ theorem axMap_const_fam {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ n : Nat} (pre : ζ₀
     (j : Fin k) (ls : Fin ℓ₀ → Level ℓ) :
     axMap pre target (.const (famAxHeadOf ζ₀ ℓ₀ k j) ls : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ n) =
       (target j ls).wkClosed := by
-  unfold axMap
-  rw [classifyFamAxHead_fam]
+  rw [axMap_const, classifyFamAxHead_fam]
   rfl
 
 /-- Substitute a `TeleWFR` along a typed substitution `hσ`. -/
@@ -1304,14 +1303,14 @@ theorem recExit_spec {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r : Nat}
       intro ex heq; subst heq; exact ⟨hΔ, hconv⟩
     exact haux (ev.recExitAux g hg) (recExitAux_eq ev g hg hExit)
 
-private theorem ren_liftN_castAdd {m n : Nat} (ρ : Ren m n) :
+theorem ren_liftN_castAdd_apply {m n : Nat} (ρ : Ren m n) :
     ∀ (k : Nat) (v : Var m), ρ.liftN k (v.castAdd k) = (ρ v).castAdd k
   | 0, _ => rfl
   | k + 1, v => by
     change (ρ.liftN k).lift (v.castAdd k).castSucc = ((ρ v).castAdd k).castSucc
     have hlt : ((v.castAdd k).castSucc : Fin (m + k + 1)).val < m + k := by simp; omega
     simp only [Ren.lift, hlt, ↓reduceDIte]
-    exact congrArg Fin.castSucc (ren_liftN_castAdd ρ k v)
+    exact congrArg Fin.castSucc (ren_liftN_castAdd_apply ρ k v)
 
 /-- **IT §5.2 consequence 2b (`primary_recursive_indices_pre`):** The collapsed predecessor indices
 `primaryRecIdxPre` of recursive field `f` of primary constructor `(s, c)` form a `SubstWF` against
@@ -1427,7 +1426,8 @@ theorem primary_recursive_indices_pre (P : Pred) (b : BlockDecl) (syn : BlockSyn
     rw [Expr.subst_vars]
     cases u using Fin.addCases with
     | left p =>
-      simp only [Fin.append_left, paramVars, axMap]
+      rw [Fin.append_left]
+      dsimp only [paramVars]
       have hlift_p : ((collapseSubst P ev g.val g.isLt.le).liftN (ev.recArity f))
           (Fin.castLE (by omega) p) = .var ⟨p.val, by omega⟩ := by
         have h1 : (Fin.castLE (by omega) p : Var (bev.fe.np + g.val + ev.recArity f)) =
@@ -1441,7 +1441,7 @@ theorem primary_recursive_indices_pre (P : Pred) (b : BlockDecl) (syn : BlockSyn
       have hren : (ρ.liftN (ev.recArity f)) ⟨p.val, by omega⟩ = ⟨p.val, by omega⟩ := by
         have h1 : (⟨p.val, by omega⟩ : Var (bev.fe.np + (ev.ordBefore g.val).length + ev.recArity f)) =
             Fin.castAdd (ev.recArity f) ⟨p.val, by omega⟩ := Fin.ext rfl
-        rw [h1, ren_liftN_castAdd]
+        rw [h1, ren_liftN_castAdd_apply]
         rfl
       exact (congrArg Expr.var hren).trans
         (Fin.append_left (fun p : Fin bev.fe.np => Expr.var ⟨p.val, by dsimp [blockSig]; omega⟩)
@@ -1592,9 +1592,11 @@ theorem primary_targetIndices_idxWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       funext w
       cases w using Fin.addCases with
       | left p =>
-        simp only [Fin.append_left, paramVars, collapseExpr, axMap]
-        change ((collapseSubst P ev ev.nf (Nat.le_refl _)) ⟨p.val, by omega⟩).rename (Fin.cast hfull_len) = _
-        rw [collapseSubst_param P ev ev.nf (Nat.le_refl _) p]
+        rw [Fin.append_left]
+        change ((collapseSubst P ev ev.nf (Nat.le_refl _)) ⟨p.val, by omega⟩).rename (Fin.cast hfull_len) =
+          Fin.append (fun p : Fin bev.fe.np => Expr.var ⟨p.val, by dsimp only [blockSig]; omega⟩)
+            (I.ctors s c).targetIndices (Fin.castAdd _ p)
+        rw [collapseSubst_param P ev ev.nf (Nat.le_refl _) p, Fin.append_left]
         rfl
       | right i =>
         simp only [Fin.append_right, I, blockOf]

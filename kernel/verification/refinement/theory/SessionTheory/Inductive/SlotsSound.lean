@@ -73,6 +73,91 @@ theorem slotsSound_family {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {K : HeadR
 
 variable {N : Nat} (sl : Slot ι ℓ → Expr ζ₀ ℓ N)
 
+private theorem slotInterp_var {n : Nat} (v : Var n) :
+    slotInterp Level.param sl (.var v) = .var (Fin.natAdd N v) := rfl
+theorem slotInterp_sort {n : Nat} (u : Level ℓ) :
+    slotInterp Level.param sl (.sort u : Expr (ζ₀.snoc (.inductive ι)) ℓ n) = .sort u :=
+  congrArg Expr.sort (Level.inst_id u)
+private theorem slotInterp_const_there {kind : ConstKind} {nlevels n : Nat}
+    (η₀ : Head ζ₀ (.const kind nlevels)) (ls : Fin nlevels → Level ℓ) :
+    slotInterp Level.param sl (.const (.there η₀) ls : Expr (ζ₀.snoc (.inductive ι)) ℓ n) =
+      .const η₀ ls :=
+  congrArg (Expr.const η₀) (funext fun i => Level.inst_id (ls i))
+private theorem slotInterp_ind_there {ι' : IndSig} {n : Nat} (η₀ : Head ζ₀ (.inductive ι'))
+    (s : Fin ι'.nsorts) (ls : Fin ι'.nlevels → Level ℓ)
+    (ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι'.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.ind (.there η₀) s ls ps is) =
+      .ind η₀ s ls (fun p => slotInterp Level.param sl (ps p)) (fun i => slotInterp Level.param sl (is i)) :=
+  congrArg (fun u => Expr.ind η₀ s u _ _) (funext fun i => Level.inst_id (ls i))
+private theorem slotInterp_ctor_there {ι' : IndSig} {n : Nat} (η₀ : Head ζ₀ (.inductive ι'))
+    (s : Fin ι'.nsorts) (c : Fin (ι'.nctors s)) (ls : Fin ι'.nlevels → Level ℓ)
+    (ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (fds : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (recFds : Fin (ι'.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.ctor (.there η₀) s c ls ps fds recFds) =
+      .ctor η₀ s c ls (fun p => slotInterp Level.param sl (ps p))
+        (fun f => slotInterp Level.param sl (fds f)) (fun r => slotInterp Level.param sl (recFds r)) :=
+  congrArg (fun u => Expr.ctor η₀ s c u _ _ _) (funext fun i => Level.inst_id (ls i))
+private theorem slotInterp_recr_here {n : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (ms : ι.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι.allNindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (maj : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.recr .here s ls l ps ms mins is maj) =
+      ((sl (.recr s ls l)).wkN n).apps
+        (Inductive.recrSubst (fun p => slotInterp Level.param sl (ps p)) (fun t => slotInterp Level.param sl (ms t))
+          (fun t c => slotInterp Level.param sl (mins t c)) (fun i => slotInterp Level.param sl (is i))
+          (slotInterp Level.param sl maj)) :=
+  congrArg₂ (fun u v => ((sl (.recr s u v)).wkN n).apps _)
+    (funext fun i => Level.inst_id (ls i)) (Level.inst_id l)
+private theorem slotInterp_recr_there {ι' : IndSig} {n : Nat} (η₀ : Head ζ₀ (.inductive ι'))
+    (s : ι'.SortIdx) (ls : Fin ι'.nlevels → Level ℓ) (l : Level ℓ)
+    (ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (ms : ι'.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (mins : (t : ι'.SortIdx) → Fin (ι'.allNctors t) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι'.allNindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (maj : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.recr (.there η₀) s ls l ps ms mins is maj) =
+      .recr η₀ s ls l (fun p => slotInterp Level.param sl (ps p))
+        (fun t => slotInterp Level.param sl (ms t)) (fun t c => slotInterp Level.param sl (mins t c))
+        (fun i => slotInterp Level.param sl (is i)) (slotInterp Level.param sl maj) :=
+  congrArg₂ (fun u v => Expr.recr η₀ s u v _ _ _ _ _)
+    (funext fun i => Level.inst_id (ls i)) (Level.inst_id l)
+private theorem slotInterp_quot_there {n : Nat} (η₀ : Head ζ₀ .quot) (l : Level ℓ)
+    (α r : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.quot (.there η₀) l α r) =
+      .quot η₀ l (slotInterp Level.param sl α) (slotInterp Level.param sl r) :=
+  congrArg (fun v => Expr.quot η₀ v _ _) (Level.inst_id l)
+private theorem slotInterp_quotMk_there {n : Nat} (η₀ : Head ζ₀ .quot) (l : Level ℓ)
+    (α r a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.quotMk (.there η₀) l α r a) =
+      .quotMk η₀ l (slotInterp Level.param sl α) (slotInterp Level.param sl r)
+        (slotInterp Level.param sl a) :=
+  congrArg (fun v => Expr.quotMk η₀ v _ _ _) (Level.inst_id l)
+private theorem slotInterp_quotLift_there {n : Nat} (η₀ : Head ζ₀ .quot) (l₁ l₂ : Level ℓ)
+    (α r β f h a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.quotLift (.there η₀) l₁ l₂ α r β f h a) =
+      .quotLift η₀ l₁ l₂ (slotInterp Level.param sl α) (slotInterp Level.param sl r)
+        (slotInterp Level.param sl β) (slotInterp Level.param sl f) (slotInterp Level.param sl h)
+        (slotInterp Level.param sl a) :=
+  congrArg₂ (fun v₁ v₂ => Expr.quotLift η₀ v₁ v₂ _ _ _ _ _ _) (Level.inst_id l₁) (Level.inst_id l₂)
+private theorem slotInterp_quotInd_there {n : Nat} (η₀ : Head ζ₀ .quot) (l : Level ℓ)
+    (α r β f a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.quotInd (.there η₀) l α r β f a) =
+      .quotInd η₀ l (slotInterp Level.param sl α) (slotInterp Level.param sl r)
+        (slotInterp Level.param sl β) (slotInterp Level.param sl f) (slotInterp Level.param sl a) :=
+  congrArg (fun v => Expr.quotInd η₀ v _ _ _ _ _) (Level.inst_id l)
+private theorem slotInterp_app {n : Nat} (f a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
+    slotInterp Level.param sl (.app f a) = .app (slotInterp Level.param sl f) (slotInterp Level.param sl a) := rfl
+private theorem slotInterp_lamE {n : Nat} (t : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (b : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)) :
+    slotInterp Level.param sl (.lam t b) = .lam (slotInterp Level.param sl t) (slotInterp Level.param sl b) := rfl
+private theorem slotInterp_forallE {n : Nat} (t : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (b : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)) :
+    slotInterp Level.param sl (.forallE t b) = .forallE (slotInterp Level.param sl t) (slotInterp Level.param sl b) := rfl
+
 theorem slotSubst_inst {n : Nat} (a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotSubst Level.param sl (Subst.id.extend a) = Subst.id.extend (slotInterp Level.param sl a) := by
   funext v
@@ -85,7 +170,7 @@ theorem slotSubst_inst {n : Nat} (a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     · rename_i h'
       rw [show (⟨v.val - N, by omega⟩ : Fin (n + 1)) = Fin.castSucc ⟨v.val - N, by omega⟩ from Fin.ext rfl,
         Subst.extend_castSucc]
-      simp only [Subst.id, slotInterp]
+      simp only [Subst.id, slotInterp_var]
       congr 1
       apply Fin.ext
       simp
@@ -105,7 +190,7 @@ theorem slotInterp_inst {n : Nat} (e' : Expr (ζ₀.snoc (.inductive ι)) ℓ (n
 theorem slotInterp_var_last {n : Nat} :
     slotInterp Level.param sl (.var (Fin.last n) : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)) =
       .var (Fin.last (N + n)) := by
-  simp only [slotInterp]
+  rw [slotInterp_var]
   congr 1
 
 theorem slotSubst_eq_extSubst {k n : Nat} (xs : Subst (ζ₀.snoc (.inductive ι)) ℓ k n) :
@@ -161,7 +246,9 @@ theorem slotInterp_ind_here {n : Nat} (s : Fin ι.nsorts) (ls : Fin ι.nlevels �
     (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n) (is : Fin (ι.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (.ind .here s ls ps is) =
       ((sl (.fam s ls)).wkN n).apps (fun q => slotInterp Level.param sl (Fin.append ps is q)) := by
-  simp only [slotInterp, fun_instL_param, append_slotInterp]
+  change ((sl (.fam s ls{Level.param})).wkN n).apps
+      (Fin.append (fun p => slotInterp Level.param sl (ps p)) (fun i => slotInterp Level.param sl (is i))) = _
+  rw [fun_instL_param, append_slotInterp]
 
 theorem slotSpec_ctor_get_subst (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
     (ls : Fin ι.nlevels → Level ℓ) {n : Nat} (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
@@ -192,7 +279,10 @@ theorem slotInterp_ctor_here {n : Nat} (s : Fin ι.nsorts) (c : Fin (ι.nctors s
     (recFds : Fin (ι.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (.ctor .here s c ls ps fds recFds) =
       ((sl (.ctor s c ls)).wkN n).apps (fun q => slotInterp Level.param sl (Fin.append ps (Fin.append fds recFds) q)) := by
-  simp only [slotInterp, fun_instL_param, append_slotInterp]
+  change ((sl (.ctor s c ls{Level.param})).wkN n).apps
+      (Fin.append (fun p => slotInterp Level.param sl (ps p))
+        (Fin.append (fun f => slotInterp Level.param sl (fds f)) (fun r => slotInterp Level.param sl (recFds r)))) = _
+  rw [fun_instL_param, append_slotInterp, append_slotInterp]
 
 theorem slotInterp_apps {n k : Nat} (f : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
     (args : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
@@ -200,14 +290,14 @@ theorem slotInterp_apps {n k : Nat} (f : Expr (ζ₀.snoc (.inductive ι)) ℓ n
       (slotInterp Level.param sl f).apps fun i => slotInterp Level.param sl (args i) := by
   induction k with
   | zero => simp
-  | succ k ih => rw [Expr.apps_last, Expr.apps_last]; simp only [slotInterp, ih]
+  | succ k ih => rw [Expr.apps_last, Expr.apps_last, slotInterp_app, ih]
 
 theorem slotInterp_motiveResult {n k : Nat} (m : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
     (is : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n) (maj : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (Inductive.motiveResult m is maj) =
       Inductive.motiveResult (slotInterp Level.param sl m) (fun i => slotInterp Level.param sl (is i))
         (slotInterp Level.param sl maj) := by
-  simp only [Inductive.motiveResult, slotInterp, slotInterp_apps]
+  rw [Inductive.motiveResult, Inductive.motiveResult, slotInterp_app, slotInterp_apps]
 
 section OlderHeads
 
@@ -299,10 +389,10 @@ theorem slotInterp_rebuildTerm {I₁ : Inductive (ζ₀.snoc (.inductive ι)) ι
       ((h₀.rebuildTerm η₀ ls (fun q => (.var q.castSucc : Expr ζ₀ ℓ (ι'.nparams + 1))) (.var (Fin.last _))).map
         (.step .refl)).subst (Fin.snoc ps maj) := by
     rw [Inductive.IsStructure.rebuildTerm_map, Inductive.IsStructure.rebuildTerm_subst]
-    simp only [Expr.map, Expr.subst, Fin.snoc_castSucc, Fin.snoc_last]
+    simp only [Expr.map.var, Expr.subst_var, Fin.snoc_castSucc, Fin.snoc_last]
     rfl
   rw [key, slotInterp_map_subst, Inductive.IsStructure.rebuildTerm_subst]
-  simp only [Expr.subst, Fin.snoc_castSucc, Fin.snoc_last]
+  simp only [Expr.subst_var, Fin.snoc_castSucc, Fin.snoc_last]
 
 section Iota
 
@@ -386,11 +476,11 @@ theorem slotInterp_iotaRhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
       ((B.iotaRhs η₀ ls l (argPs (.inl s) _ _) (argMs (.inl s) _ _) (argMins (.inl s) _ _) s c (argFds (.inl s) _ _)
         (argRecFds (.inl s) _ _)).map (.step .refl)).subst (argSubst (.inl s) ps ms mins fds recFds) := by
     rw [Inductive.iotaRhs_map, Inductive.iotaRhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map, Expr.subst, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Inductive.iotaRhs_subst]
-  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst, argSubst_param, argSubst_motive, argSubst_case,
+  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst_var, argSubst_param, argSubst_motive, argSubst_case,
     argSubst_field, argSubst_recField]
 
 theorem slotInterp_iotaType (η₀ : Head ζ₀ (.inductive ι')) (ms : ι'.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
@@ -400,7 +490,7 @@ theorem slotInterp_iotaType (η₀ : Head ζ₀ (.inductive ι')) (ms : ι'.Sort
       B.iotaType η₀ ls (fun q => slotInterp Level.param sl (ps q)) (fun t => slotInterp Level.param sl (ms t)) s c
         (fun q => slotInterp Level.param sl (fds q)) (fun q => slotInterp Level.param sl (recFds q)) := by
   rw [Inductive.iotaType, Inductive.iotaType, slotInterp_motiveResult]
-  simp only [slotInterp, slotInterp_targetIndex, fun_instL_param]
+  simp only [slotInterp_ctor_there, slotInterp_targetIndex]
 
 theorem slotInterp_iotaLhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
     (ms : ι'.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
@@ -411,7 +501,7 @@ theorem slotInterp_iotaLhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
       B.iotaLhs η₀ ls l (fun q => slotInterp Level.param sl (ps q)) (fun t => slotInterp Level.param sl (ms t))
         (fun t c' => slotInterp Level.param sl (mins t c')) s c (fun q => slotInterp Level.param sl (fds q))
         (fun q => slotInterp Level.param sl (recFds q)) := by
-  simp only [Inductive.iotaLhs, slotInterp, slotInterp_targetIndex, fun_instL_param, Level.inst_id]
+  simp only [Inductive.iotaLhs, slotInterp_recr_there, slotInterp_ctor_there, slotInterp_targetIndex]
 
 end Iota
 
@@ -449,15 +539,15 @@ theorem slotInterp_instantiatedType {ιa : IndSig} (Ba : Inductive ζ₀ ιa) (h
       ((fd.instantiatedType Ba h₀ lvs (fun p => (Expr.var (Fin.castAdd _ p) : Expr ζ₀ ℓ (ιa.nparams + (ιa.nparams + nf))))
         (fun v => .var (Fin.natAdd _ v))).map (.step .refl)).subst (Fin.append ps' σ) := by
     rw [RecField.instantiatedType_map, RecField.instantiatedType_subst]
-    simp only [Expr.map, Expr.subst, Fin.append_left]
+    simp only [Expr.map.var, Expr.subst_var, Fin.append_left]
     congr 1
     funext v
-    simp only [Subst.comp, Subst.map, Expr.map, Expr.subst, Fin.append_right]
+    simp only [Subst.comp, Subst.map, Expr.map.var, Expr.subst_var, Fin.append_right]
   rw [key, slotInterp_map_subst, RecField.instantiatedType_subst]
-  simp only [Expr.subst, Fin.append_left]
+  simp only [Expr.subst_var, Fin.append_left]
   congr 1
   funext v
-  simp only [Subst.comp, Expr.subst, Fin.append_right]
+  simp only [Subst.comp, Expr.subst_var, Fin.append_right]
 
 variable (c : Fin (ι'.auxNctors a))
 
@@ -473,11 +563,11 @@ theorem slotInterp_auxIotaType (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η�
         (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms (fun _ _ => .sort .zero) fds recFds) := by
     erw [Env.auxIotaType_map (E₁ := E₀) (E₂ := E₀.snoc (.inductive I)) (pre := .step .refl), Env.auxIotaType_subst]
-    simp only [argPs, argMs, argFds, argRecFds, Expr.map, Expr.subst, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Env.auxIotaType_subst]
-  simp only [argPs, argMs, argFds, argRecFds, Expr.subst, argSubst_param, argSubst_motive, argSubst_field,
+  simp only [argPs, argMs, argFds, argRecFds, Expr.subst_var, argSubst_param, argSubst_motive, argSubst_field,
     argSubst_recField]
 
 theorem slotInterp_auxIotaLhs (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
@@ -494,11 +584,11 @@ theorem slotInterp_auxIotaLhs (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η₀
         (argFds (.inr a) _ _) (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms mins fds recFds) := by
     erw [Env.auxIotaLhs_map (E₁ := E₀) (E₂ := E₀.snoc (.inductive I)) (pre := .step .refl), Env.auxIotaLhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map, Expr.subst, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Env.auxIotaLhs_subst]
-  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst, argSubst_param, argSubst_motive, argSubst_case,
+  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst_var, argSubst_param, argSubst_motive, argSubst_case,
     argSubst_field, argSubst_recField]
 
 theorem slotInterp_auxIotaRhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level ℓ)
@@ -515,11 +605,11 @@ theorem slotInterp_auxIotaRhs (η₀ : Head ζ₀ (.inductive ι')) (l : Level �
         (argFds (.inr a) _ _) (argRecFds (.inr a) _ _)).map (.step .refl)).subst
           (argSubst (.inr a) ps ms mins fds recFds) := by
     rw [Inductive.auxIotaRhs_map, Inductive.auxIotaRhs_subst]
-    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map, Expr.subst, argSubst_param, argSubst_motive,
+    simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.map.var, Expr.subst_var, argSubst_param, argSubst_motive,
       argSubst_case, argSubst_field, argSubst_recField]
     rfl
   rw [key, slotInterp_map_subst, Inductive.auxIotaRhs_subst]
-  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst, argSubst_param, argSubst_motive, argSubst_case,
+  simp only [argPs, argMs, argMins, argFds, argRecFds, Expr.subst_var, argSubst_param, argSubst_motive, argSubst_case,
     argSubst_field, argSubst_recField]
 
 end AuxIota
@@ -553,7 +643,7 @@ theorem allRecrTele_map' {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ�
   change Tele.snoc (Ctx.map pre.sigs _) _ = Tele.snoc _ _
   simp only [Ctx.map_append, Ctx.map_instL, Ctx.ofTypes_map,
     Env.allMotiveType_map, Env.allCaseFnType_map, Env.allIndexTele_map,
-    Inductive.sortType_map, Expr.map_wkN, Expr.map, Env.get_map pre, Entry.block_map,
+    Inductive.sortType_map, Expr.map_wkN, Expr.map.var, Env.get_map pre, Entry.block_map,
     Inductive.map]
   refine congrArg (fun x => Tele.snoc x _) (congrArg (fun x => x ++ _) ?_)
   refine congrArg₂ (· ++ ·) (congrArg (fun x => _ ++ x) ?_) ?_
@@ -610,34 +700,35 @@ theorem slotInterp_wkClosed_map {n : Nat} (Y : Expr ζ₀ ℓ 0) :
 
 theorem slotInterp_relType {n : Nat} (α : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (Quot.relType α) = Quot.relType (slotInterp Level.param sl α) := by
-  simp only [Quot.relType, slotInterp, slotInterp_wk, Level.inst_id]
+  simp only [Quot.relType, slotInterp_forallE, slotInterp_sort, slotInterp_wk]
 
 theorem slotInterp_motiveType {n : Nat} (η₀ : Head ζ₀ .quot) (l : Level ℓ) (α r : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (Quot.motiveType (.there η₀) l α r) =
       Quot.motiveType η₀ l (slotInterp Level.param sl α) (slotInterp Level.param sl r) := by
-  simp only [Quot.motiveType, slotInterp, Level.inst_id]
+  simp only [Quot.motiveType, slotInterp_forallE, slotInterp_quot_there, slotInterp_sort]
 
 theorem slotInterp_minorType {n : Nat} (η₀ : Head ζ₀ .quot) (l : Level ℓ) (α r β : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (Quot.minorType (.there η₀) l α r β) =
       Quot.minorType η₀ l (slotInterp Level.param sl α) (slotInterp Level.param sl r) (slotInterp Level.param sl β) := by
-  simp only [Quot.minorType, Quot.minorQuotMk, slotInterp, slotInterp_wk, Level.inst_id, Fin.natAdd_last]
+  simp only [Quot.minorType, Quot.minorQuotMk, slotInterp_forallE, slotInterp_app, slotInterp_quotMk_there,
+    slotInterp_var, slotInterp_wk, Fin.natAdd_last]
 
 theorem slotInterp_compatType {n : Nat} (ηeq : Head ζ₀ (.inductive Eq.sig)) (l : Level ℓ)
     (α r β f : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     slotInterp Level.param sl (Quot.compatType (.there ηeq) l α r β f) =
       Quot.compatType ηeq l (slotInterp Level.param sl α) (slotInterp Level.param sl r)
         (slotInterp Level.param sl β) (slotInterp Level.param sl f) := by
-  simp only [Quot.compatType, Quot.eqApp, Expr.appList, List.foldl, slotInterp, slotInterp_wk,
-    fun_instL_param, Fin.natAdd_last, Fin.natAdd_castSucc]
+  simp only [Quot.compatType, Quot.eqApp, Expr.appList, List.foldl, slotInterp_forallE, slotInterp_app,
+    slotInterp_ind_there, slotInterp_var, slotInterp_wk, Fin.natAdd_last, Fin.natAdd_castSucc]
   congr 3
   congr 1 <;> funext ⟨i, hi⟩ <;> rcases i with _ | _ | i
   · change slotInterp Level.param sl β.wk.wk.wk = (slotInterp Level.param sl β).wk.wk.wk
     simp only [slotInterp_wk]
   · change slotInterp Level.param sl (f.wk.wk.wk.app (.var (Fin.last n).castSucc.castSucc)) = _
-    simp [slotInterp, slotInterp_wk, Fin.natAdd_castSucc, Fin.natAdd_last]
+    simp [slotInterp_app, slotInterp_var, slotInterp_wk, Fin.natAdd_castSucc, Fin.natAdd_last]
   · exact absurd hi (by simp)
   · change slotInterp Level.param sl (f.wk.wk.wk.app (.var (Fin.last (n + 1)).castSucc)) = _
-    simp [slotInterp, slotInterp_wk, Fin.natAdd_castSucc, Fin.natAdd_last]
+    simp [slotInterp_app, slotInterp_var, slotInterp_wk, Fin.natAdd_castSucc, Fin.natAdd_last]
     rfl
   · exact absurd hi (by simp)
   · exact absurd hi (by simp)
@@ -646,6 +737,247 @@ open Classical in
 theorem forall_mem_union {P : Slot ι ℓ → Prop} {S₁ S₂ : Finset (Slot ι ℓ)} (h₁ : ∀ x ∈ S₁, P x)
     (h₂ : ∀ x ∈ S₂, P x) : ∀ x ∈ S₁ ∪ S₂, P x :=
   fun x hx => (Finset.mem_union.mp hx).elim (h₁ x) (h₂ x)
+
+open Classical in
+private theorem slots_sound_iota {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {K : HeadRuleSet (ζ₀.snoc (.inductive ι))} {n : Nat}
+    {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n} {ι' : IndSig} {η₀ : Head ζ₀ (.inductive ι')}
+    {s : Fin ι'.nsorts} {c : Fin (ι'.nctors s)}
+    {ls : Fin ι'.nlevels → Level ℓ} {u : Level ℓ}
+    {ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {ms : ι'.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {mins : (t : ι'.SortIdx) → Fin (ι'.allNctors t) → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {fds : Fin (ι'.ctors s c).nfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {recFds : Fin (ι'.ctors s c).nrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hal : ((E₀.snoc (.inductive I)).get (.there η₀)).block.RecAllowed ls u)
+    (ihps : ∀ p, SlotsSound E₀ I K Γ (ps p) (ps p) (((E₀.snoc (.inductive I)).get (.there η₀)).block.paramType ls ps p))
+    (ihms : ∀ t, SlotsSound E₀ I K Γ (ms t) (ms t) ((E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls ps u t))
+    (ihmins : ∀ t c', SlotsSound E₀ I K Γ (mins t c') (mins t c')
+      ((E₀.snoc (.inductive I)).allCaseFnType (.there η₀) ls ps ms t c'))
+    (ihf : ∀ f, SlotsSound E₀ I K Γ (fds f) (fds f)
+      ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinaryFieldExpr ls ps fds f))
+    (ihr : ∀ f, SlotsSound E₀ I K Γ (recFds f) (recFds f)
+      ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursiveFieldExpr
+        ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls ps fds f))
+    (iht : SlotsSound E₀ I K Γ (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls ps ms s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls ps ms s c fds recFds) (.sort u))
+    (ihl : SlotsSound E₀ I K Γ (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaLhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaLhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls ps ms s c fds recFds))
+    (ihra : SlotsSound E₀ I K Γ (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaRhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaRhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls ps ms s c fds recFds)) :
+    SlotsSound E₀ I K Γ
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaLhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaRhs (.there η₀) ls u ps ms mins s c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls ps ms s c fds recFds) := by
+  obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
+  obtain ⟨Sm, hPm, hBm⟩ := slotsSound_family ihms
+  obtain ⟨Sc, hPc, hBc⟩ := slotsSound_family (α := (t : ι'.SortIdx) × Fin (ι'.allNctors t))
+    (fun x => ihmins x.1 x.2)
+  obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
+  obtain ⟨Sr, hPr, hBr⟩ := slotsSound_family ihr
+  obtain ⟨S₁, hP₁, g₁⟩ := iht
+  obtain ⟨S₂, hP₂, g₂⟩ := ihl
+  obtain ⟨S₃, hP₃, g₃⟩ := ihra
+  refine ⟨Sp ∪ Sm ∪ Sc ∪ Sf ∪ Sr ∪ S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union (forall_mem_union
+    (forall_mem_union (forall_mem_union (forall_mem_union (forall_mem_union hPp hPm) hPc) hPf) hPr) hP₁) hP₂)
+    hP₃, fun Ω sl hΓ hsl => ?_⟩
+  have hB : ((E₀.snoc (.inductive I)).get (.there η₀)).block = (E₀.get η₀).block.map (.step .refl) :=
+    Entry.block_map _ _
+  have hT := fun b => slotInterp_recrBinderType sl E₀ I η₀ ls u ps ms mins (s := .inl s)
+    (fun _ => .sort .zero) (.sort .zero) b
+  have hps := fun p => hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  simp only [hB, slotInterp_paramType] at hps
+  have hms : ∀ t, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (ms t) :
+      E₀.allMotiveType η₀ ls (fun q => slotInterp Level.param sl (ps q)) u t := fun t => by
+    have h := hBm t Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have e := hT (.motive t)
+    simp only [Env.recrBinderType] at e
+    rw [e] at h
+    exact h
+  have hmins : ∀ t c', E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (mins t c') :
+      E₀.allCaseFnType η₀ ls (fun q => slotInterp Level.param sl (ps q))
+        (fun v => slotInterp Level.param sl (ms v)) t c' := fun t c' => by
+    have h := hBc ⟨t, c'⟩ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have e := hT (.case t c')
+    simp only [Env.recrBinderType] at e
+    rw [e] at h
+    exact h
+  have hf : ∀ f, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (fds f) :
+      ((E₀.get η₀).block.ctors s c).ordinaryFieldExpr ls
+        (fun q => slotInterp Level.param sl (ps q)) (fun q => slotInterp Level.param sl (fds q)) f := by
+    intro f
+    have h := hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    rw [← slotInterp_ordinaryFieldExpr, ← hB]
+    exact h
+  have hr' : ∀ f, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (recFds f) :
+      ((E₀.get η₀).block.ctors s c).recursiveFieldExpr
+        (E₀.get η₀).block η₀ ls (fun q => slotInterp Level.param sl (ps q))
+        (fun q => slotInterp Level.param sl (fds q)) f := by
+    intro f
+    have h := hBr f Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    rw [← slotInterp_recursiveFieldExpr, ← hB]
+    exact h
+  have ht := g₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  have hl := g₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  have hra := g₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  simp only [hB, slotInterp_iotaType, slotInterp_iotaLhs, slotInterp_iotaRhs, slotInterp_sort] at ht hl hra
+  have hal' : (E₀.get η₀).block.RecAllowed ls u := by
+    rw [hB] at hal; exact (Inductive.recAllowed_map _ _ _ _).mp hal
+  have h := Defeq.iota hal' hps hms hmins hf hr' ht hl hra
+  simp only [hB, slotInterp_iotaType, slotInterp_iotaLhs, slotInterp_iotaRhs]
+  exact h
+
+open Classical in
+private theorem slots_sound_auxIota {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {K : HeadRuleSet (ζ₀.snoc (.inductive ι))} {n : Nat}
+    {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n} {ι' : IndSig} {η₀ : Head ζ₀ (.inductive ι')}
+    {a : Fin ι'.nnested} {c : Fin (ι'.auxNctors a)}
+    {ls : Fin ι'.nlevels → Level ℓ} {u : Level ℓ}
+    {ps : Fin ι'.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {ms : ι'.SortIdx → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {mins : (t : ι'.SortIdx) → Fin (ι'.allNctors t) → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {fds : Fin (ι'.auxCtors a c).ctorNfields → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {recFds : Fin (ι'.auxCtors a c).ctorNrecFields → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hal : ((E₀.snoc (.inductive I)).get (.there η₀)).block.RecAllowed ls u)
+    (ihps : ∀ p, SlotsSound E₀ I K Γ (ps p) (ps p) (((E₀.snoc (.inductive I)).get (.there η₀)).block.paramType ls ps p))
+    (ihms : ∀ t, SlotsSound E₀ I K Γ (ms t) (ms t) ((E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls ps u t))
+    (ihmins : ∀ t c', SlotsSound E₀ I K Γ (mins t c') (mins t c')
+      ((E₀.snoc (.inductive I)).allCaseFnType (.there η₀) ls ps ms t c'))
+    (ihf : ∀ f : Fin (ι'.auxCtors a c).ctorNfields, SlotsSound E₀ I K Γ (fds f) (fds f)
+      (let I₁ := ((E₀.snoc (.inductive I)).get (.there η₀)).block
+       let aux := I₁.auxSorts a
+       let I_a := ((E₀.snoc (.inductive I)).get aux.head).block
+       let c' := c.cast aux.nctors_eq.symm
+       ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I₁.auxLevels a ls}.subst
+         (Fin.append (I₁.auxParams (.there η₀) a ls ps)
+           fun previous : Fin f.val => fds (previous.castLE f.isLt.le))))
+    (ihr : ∀ f : Fin (ι'.auxCtors a c).ctorNrecFields, SlotsSound E₀ I K Γ (recFds f) (recFds f)
+      (let I₁ := ((E₀.snoc (.inductive I)).get (.there η₀)).block
+       let aux := I₁.auxSorts a
+       let I_a := ((E₀.snoc (.inductive I)).get aux.head).block
+       let c' := c.cast aux.nctors_eq.symm
+       ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
+         I_a aux.head (I₁.auxLevels a ls) (I₁.auxParams (.there η₀) a ls ps)
+         (Fin.append (I₁.auxParams (.there η₀) a ls ps) fun g => fds (g.cast (aux.ctorArity_eq c).1))))
+    (iht : SlotsSound E₀ I K Γ ((E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls ps ms a c fds recFds)
+      ((E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls ps ms a c fds recFds) (.sort u))
+    (ihl : SlotsSound E₀ I K Γ ((E₀.snoc (.inductive I)).auxIotaLhs (.there η₀) ls u ps ms mins a c fds recFds)
+      ((E₀.snoc (.inductive I)).auxIotaLhs (.there η₀) ls u ps ms mins a c fds recFds)
+      ((E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls ps ms a c fds recFds))
+    (ihra : SlotsSound E₀ I K Γ (((E₀.snoc (.inductive I)).get (.there η₀)).block.auxIotaRhs (.there η₀) ls u ps ms mins a c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.auxIotaRhs (.there η₀) ls u ps ms mins a c fds recFds)
+      ((E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls ps ms a c fds recFds)) :
+    SlotsSound E₀ I K Γ
+      ((E₀.snoc (.inductive I)).auxIotaLhs (.there η₀) ls u ps ms mins a c fds recFds)
+      (((E₀.snoc (.inductive I)).get (.there η₀)).block.auxIotaRhs (.there η₀) ls u ps ms mins a c fds recFds)
+      ((E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls ps ms a c fds recFds) := by
+  obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
+  obtain ⟨Sm, hPm, hBm⟩ := slotsSound_family ihms
+  obtain ⟨Sc, hPc, hBc⟩ := slotsSound_family (α := (t : ι'.SortIdx) × Fin (ι'.allNctors t))
+    (fun x => ihmins x.1 x.2)
+  obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
+  obtain ⟨Sr, hPr, hBr⟩ := slotsSound_family ihr
+  obtain ⟨S₁, hP₁, g₁⟩ := iht
+  obtain ⟨S₂, hP₂, g₂⟩ := ihl
+  obtain ⟨S₃, hP₃, g₃⟩ := ihra
+  refine ⟨Sp ∪ Sm ∪ Sc ∪ Sf ∪ Sr ∪ S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union (forall_mem_union
+    (forall_mem_union (forall_mem_union (forall_mem_union (forall_mem_union hPp hPm) hPc) hPf) hPr) hP₁) hP₂)
+    hP₃, fun Ω sl hΓ hsl => ?_⟩
+  have hB : ((E₀.snoc (.inductive I)).get (.there η₀)).block = (E₀.get η₀).block.map (.step .refl) :=
+    Entry.block_map _ _
+  have hIa : ((E₀.snoc (.inductive I)).get (((E₀.get η₀).block.map (.step .refl)).auxSorts a).head).block =
+      (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (.step .refl) := by
+    change ((E₀.snoc (.inductive I)).get (.there ((E₀.get η₀).block.auxSorts a).head)).block = _
+    rw [snoc_get_there]
+    exact Entry.block_map _ _
+  have hT := fun b => slotInterp_recrBinderType sl E₀ I η₀ ls u ps ms mins (s := .inr a)
+    (fun _ => .sort .zero) (.sort .zero) b
+  have hps := fun p => hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  simp only [hB, slotInterp_paramType] at hps
+  have hms : ∀ t, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (ms t) :
+      E₀.allMotiveType η₀ ls (fun q => slotInterp Level.param sl (ps q)) u t := fun t => by
+    have h := hBm t Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have e := hT (.motive t)
+    simp only [Env.recrBinderType] at e
+    rw [e] at h
+    exact h
+  have hmins : ∀ t c', E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (mins t c') :
+      E₀.allCaseFnType η₀ ls (fun q => slotInterp Level.param sl (ps q))
+        (fun v => slotInterp Level.param sl (ms v)) t c' := fun t c' => by
+    have h := hBc ⟨t, c'⟩ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    have e := hT (.case t c')
+    simp only [Env.recrBinderType] at e
+    rw [e] at h
+    exact h
+  have hf : ∀ f : Fin (ι'.auxCtors a c).ctorNfields, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢
+      slotInterp Level.param sl (fds f) :
+        let I₀ := (E₀.get η₀).block
+        let aux := I₀.auxSorts a
+        let I_a := (E₀.get aux.head).block
+        let c' := c.cast aux.nctors_eq.symm
+        ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I₀.auxLevels a ls}.subst
+          (Fin.append (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
+            fun previous : Fin f.val => slotInterp Level.param sl (fds (previous.castLE f.isLt.le))) := by
+    intro f
+    have h := hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    dsimp only at h ⊢
+    rw [hB] at h
+    rw [hIa] at h
+    have e := slotInterp_ordinaryType sl (E₀.get ((E₀.get η₀).block.auxSorts a).head).block
+      ((E₀.get η₀).block.auxSorts a).sort (c.cast ((E₀.get η₀).block.auxSorts a).nctors_eq.symm)
+      (f.cast (((E₀.get η₀).block.auxSorts a).ctorArity_eq c).1.symm) ((E₀.get η₀).block.auxLevels a ls)
+      (Fin.append (((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls ps)
+        fun previous : Fin f.val => fds (previous.castLE f.isLt.le))
+    refine (congrArg (fun T => E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (fds f) : T)
+      ?_).mp h
+    refine e.trans ?_
+    congr 1
+    funext v
+    refine Fin.addCases (fun q => ?_) (fun j => ?_) v
+    · erw [Fin.append_left, Fin.append_left]
+      exact slotInterp_auxParams sl _ ls ps a η₀ q
+    · erw [Fin.append_right, Fin.append_right]
+  have hr' : ∀ f : Fin (ι'.auxCtors a c).ctorNrecFields, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢
+      slotInterp Level.param sl (recFds f) :
+        let I₀ := (E₀.get η₀).block
+        let aux := I₀.auxSorts a
+        let I_a := (E₀.get aux.head).block
+        let c' := c.cast aux.nctors_eq.symm
+        ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
+          I_a aux.head (I₀.auxLevels a ls) (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
+          (Fin.append (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
+            fun g => slotInterp Level.param sl (fds (g.cast (aux.ctorArity_eq c).1))) := by
+    intro f
+    have h := hBr f Ω sl hΓ fun x hx => hsl x (by simp [hx])
+    dsimp only at h ⊢
+    rw [hB] at h
+    rw [hIa] at h
+    erw [slotInterp_instantiatedType] at h
+    have e1 : (fun p => slotInterp Level.param sl
+        (((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls ps p)) =
+        (E₀.get η₀).block.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)) :=
+      funext fun p => slotInterp_auxParams sl _ ls ps a η₀ p
+    rw [e1] at h
+    refine (congrArg (fun T => E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (recFds f) : T)
+      ?_).mp h
+    congr 1
+    funext v
+    refine Fin.addCases (fun q => ?_) (fun j => ?_) v
+    · erw [Fin.append_left, Fin.append_left]
+      exact slotInterp_auxParams sl _ ls ps a η₀ q
+    · erw [Fin.append_right, Fin.append_right]
+      rfl
+  have ht := g₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  have hl := g₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  have hra := g₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
+  simp only [hB, slotInterp_auxIotaType, slotInterp_auxIotaLhs, slotInterp_auxIotaRhs, slotInterp_sort] at ht hl hra
+  have hal' : (E₀.get η₀).block.RecAllowed ls u := by
+    rw [hB] at hal; exact (Inductive.recAllowed_map _ _ _ _).mp hal
+  have h := Defeq.auxIota hal' hps hms hmins hf hr' ht hl hra
+  simp only [hB, slotInterp_auxIotaType, slotInterp_auxIotaLhs, slotInterp_auxIotaRhs]
+  exact h
 
 open Classical in
 /-- L1: a judgment of the extension at a rule set allowing only formation rules at the new head reads in the
@@ -673,7 +1005,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       (hB₂ Ω sl hΓ fun x hx => hsl x (Finset.mem_union_right _ hx))
   | sortDF =>
     refine ⟨∅, by simp, fun Ω sl _ _ => ?_⟩
-    simp only [slotInterp, Level.inst_id]
+    simp only [slotInterp_sort]
     exact .sortDF
   | appDF _ _ _ _ _ iht iht' ihf iha ihr =>
     obtain ⟨S₁, hP₁, h₁⟩ := iht
@@ -711,7 +1043,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
     have hb₁ := h₂ Ω sl (hΓ.snoc ⟨_, ht.left⟩) fun x hx => hsl x (by simp [hx])
     have hb₂ := h₃ Ω sl (hΓ.snoc ⟨_, ht.right⟩) fun x hx => hsl x (by simp [hx])
-    simp only [slotInterp, Level.inst_id] at ht hb₁ hb₂ ⊢
+    simp only [slotInterp_forallE, slotInterp_sort] at ht hb₁ hb₂ ⊢
     exact .forallEDF ht hb₁ hb₂
   | defeqDF _ _ iht ihe =>
     obtain ⟨S₁, hP₁, h₁⟩ := iht
@@ -757,7 +1089,8 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     have hΓ₁ := hΓ.snoc ⟨_, ht⟩
     have h3 := h₃ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])
     have h4 := h₄ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])
-    simp only [slotInterp, Expr.wk, slotInterp_wkFrom] at h3 h4 ⊢
+    simp only [slotInterp_lamE, slotInterp_forallE, slotInterp_app, slotInterp_var, Expr.wk, slotInterp_wkFrom,
+      Fin.natAdd_last] at h3 h4 ⊢
     exact .eta ht (h₂ Ω sl hΓ₁ fun x hx => hsl x (by simp [hx])) h3 h4 (h₅ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
   | proofIrrel _ _ _ ihp ih₁ ih₂ =>
     obtain ⟨S₁, hP₁, h₁⟩ := ihp
@@ -765,7 +1098,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     obtain ⟨S₃, hP₃, h₃⟩ := ih₂
     refine ⟨S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union hP₁ hP₂) hP₃, fun Ω sl hΓ hsl => ?_⟩
     have hp := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-    simp only [slotInterp, Level.inst_id] at hp
+    simp only [slotInterp_sort] at hp
     exact .proofIrrel hp (h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])) (h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx]))
   | @indDF n Γ ι' η s ls ps₁ ps₂ is₁ is₂ _ _ hr ihps ihis =>
     obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
@@ -794,7 +1127,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have his := fun i => hBi i Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [hB, slotInterp_paramType, slotInterp_indexType] at hps his
       have h := Defeq.indDF hps his
-      simpa [slotInterp, hB, Inductive.map] using h
+      simpa [slotInterp_ind_there, slotInterp_sort, hB, Inductive.map] using h
   | @ctorDF n Γ ι' η s c ls ps₁ ps₂ fds₁ fds₂ recFds₁ recFds₂ _ _ _ _ _ _ _ _ hr ihps ihf ihr ihft ihrt iht =>
     obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
     obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
@@ -850,9 +1183,9 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have ht := hBt Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [hB, slotInterp_paramType] at hps
       simp only [hB, slotInterp_ordinaryFieldExpr, slotInterp_recursiveFieldExpr] at hft hrt
-      simp only [slotInterp, hB, slotInterp_targetIndex, Level.inst_id, fun_instL_param] at ht
+      simp only [slotInterp_ind_there, slotInterp_sort, hB, slotInterp_targetIndex] at ht
       have h := Defeq.ctorDF hps hf hr hft hrt ht
-      simp only [slotInterp, hB, slotInterp_targetIndex, fun_instL_param]
+      simp only [slotInterp_ctor_there, slotInterp_ind_there, hB, slotInterp_targetIndex]
       exact h
   | @recrDF n Γ ι' η s ls l ps₁ ps₂ ms₁ ms₂ mins₁ mins₂ is₁ is₂ maj₁ maj₂ hal _ _ _ _ _ _ hr ihps ihms ihmins ihis
       ihmaj ihres =>
@@ -898,7 +1231,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
           (Inductive.recrSubst ps₁ ms₁ mins₁ is₁ maj₁) (slotSpec E₀ I (.recr s ls l)).ret =
           Inductive.motiveResult (ms₁ s) is₁ maj₁ := IndSig.recrBody_subst ps₁ ms₁ mins₁ is₁ maj₁
       rw [hret] at h
-      simp only [slotInterp, fun_instL_param, Level.inst_id, recrSubst_slotInterp]
+      simp only [slotInterp_recr_here, recrSubst_slotInterp]
       exact h
     | there η₀ =>
       refine ⟨Sp ∪ Sm ∪ Sc ∪ Si ∪ Sj ∪ Sr, forall_mem_union hall hPr, fun Ω sl hΓ hsl => ?_⟩
@@ -948,11 +1281,11 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
         rw [e] at h
         exact h
       have hres := hBr Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [slotInterp_motiveResult, slotInterp, Level.inst_id] at hres
+      simp only [slotInterp_motiveResult, slotInterp_sort] at hres
       have hal' : (E₀.get η₀).block.RecAllowed ls l := by
         rw [hB] at hal; exact (Inductive.recAllowed_map _ _ _ _).mp hal
       have h := Defeq.recrDF hal' hps hms hmins his hmaj hres
-      simp only [slotInterp, fun_instL_param, Level.inst_id, slotInterp_motiveResult]
+      simp only [slotInterp_recr_there, slotInterp_motiveResult]
       exact h
   | @constDF n nlevels kind Γ η ls l _ hr ih =>
     cases η with
@@ -960,8 +1293,8 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       obtain ⟨S, hP, hB⟩ := ih
       refine ⟨S, hP, fun Ω sl hΓ hsl => ?_⟩
       have h := hB Ω sl hΓ hsl
-      simp only [snoc_constType, ← Expr.map_instL, slotInterp_wkClosed_map, slotInterp, Level.inst_id,
-        fun_instL_param] at h ⊢
+      simp only [snoc_constType, ← Expr.map_instL, slotInterp_wkClosed_map, slotInterp_const_there,
+        slotInterp_sort] at h ⊢
       exact .constDF h
   | @delta n nlevels Γ η ls u _ _ hr iht ihv =>
     cases η with
@@ -971,8 +1304,8 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       refine ⟨S₁ ∪ S₂, forall_mem_union hP₁ hP₂, fun Ω sl hΓ hsl => ?_⟩
       have ht := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       have hv := h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [snoc_constType, snoc_defValue, ← Expr.map_instL, slotInterp_wkClosed_map, slotInterp,
-        Level.inst_id, fun_instL_param] at ht hv ⊢
+      simp only [snoc_constType, snoc_defValue, ← Expr.map_instL, slotInterp_wkClosed_map, slotInterp_const_there,
+        slotInterp_sort] at ht hv ⊢
       exact .delta ht hv
   | @quotDF n Γ η l α₁ α₂ r₁ r₂ _ _ hr ihα ihr =>
     cases η with
@@ -983,7 +1316,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have hα := h₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       have hr' := h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [slotInterp_relType] at hr'
-      simp only [slotInterp, Level.inst_id] at hα ⊢
+      simp only [slotInterp_quot_there, slotInterp_sort] at hα ⊢
       exact .quotDF hα hr'
   | @quotMkDF n Γ η l α₁ α₂ r₁ r₂ a₁ a₂ _ _ _ hr ihα ihr iha =>
     cases η with
@@ -996,7 +1329,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have hr' := h₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       have ha := h₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [slotInterp_relType] at hr'
-      simp only [slotInterp, Level.inst_id] at hα ⊢
+      simp only [slotInterp_quotMk_there, slotInterp_quot_there, slotInterp_sort] at hα ⊢
       exact .quotMkDF hα hr' ha
   | @quotLiftDF n Γ η l₁ l₂ α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ h₁ h₂ a₁ a₂ _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha =>
     cases η with
@@ -1017,7 +1350,8 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have ha := g₆ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [snoc_eqHead, slotInterp_compatType] at hh
       simp only [slotInterp_relType] at hr'
-      simp only [slotInterp, slotInterp_wk, Level.inst_id] at hα hβ hf ha ⊢
+      simp only [slotInterp_quotLift_there, slotInterp_quot_there, slotInterp_forallE, slotInterp_sort,
+        slotInterp_wk] at hα hβ hf ha ⊢
       exact .quotLiftDF hα hr' hβ hf hh ha
   | @quotIndDF n Γ η l α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ a₁ a₂ _ _ _ _ _ _ hr ihα ihr ihβ ihf iha ihres =>
     cases η with
@@ -1038,7 +1372,7 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have hres := g₆ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [slotInterp_motiveType, slotInterp_minorType] at hβ hf
       simp only [slotInterp_relType] at hr'
-      simp only [slotInterp, Level.inst_id] at hα ha hres ⊢
+      simp only [slotInterp_quotInd_there, slotInterp_quot_there, slotInterp_app, slotInterp_sort] at hα ha hres ⊢
       exact .quotIndDF hα hr' hβ hf ha hres
   | @quotIota n Γ η l₁ l₂ α r β f h a _ _ _ _ _ _ _ _ hr ihα ihr ihβ ihf ihh iha ihl ihrhs =>
     cases η with
@@ -1064,7 +1398,8 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have hrhs := g₈ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [snoc_eqHead, slotInterp_compatType] at hh
       simp only [slotInterp_relType] at hr'
-      simp only [slotInterp, slotInterp_wk, Level.inst_id] at hα hβ hf ha hl hrhs ⊢
+      simp only [slotInterp_quotLift_there, slotInterp_quotMk_there, slotInterp_app, slotInterp_forallE,
+        slotInterp_sort, slotInterp_wk] at hα hβ hf ha hl hrhs ⊢
       exact .quotIota hα hr' hβ hf hh ha hl hrhs
   | @etaStruct n Γ ι' η s c ls ps is maj hs _ _ _ hr ihps ihmaj ihre =>
     cases η with
@@ -1081,177 +1416,15 @@ theorem slots_sound {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
       have hre := g₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
       simp only [hB, slotInterp_paramType] at hps
       rw [slotInterp_rebuildTerm sl _ ls ps hB] at hre ⊢
-      simp only [slotInterp, fun_instL_param] at hmaj hre ⊢
+      simp only [slotInterp_ind_there] at hmaj hre ⊢
       exact .etaStruct _ hps hmaj hre
   | @iota n Γ ι' η s c ls u ps ms mins fds recFds hal _ _ _ _ _ _ _ _ hr ihps ihms ihmins ihf ihr iht ihl ihra =>
     cases η with
     | here => exact absurd (hK _ hr) (by simp)
-    | there η₀ =>
-      obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
-      obtain ⟨Sm, hPm, hBm⟩ := slotsSound_family ihms
-      obtain ⟨Sc, hPc, hBc⟩ := slotsSound_family (α := (t : ι'.SortIdx) × Fin (ι'.allNctors t))
-        (fun x => ihmins x.1 x.2)
-      obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
-      obtain ⟨Sr, hPr, hBr⟩ := slotsSound_family ihr
-      obtain ⟨S₁, hP₁, g₁⟩ := iht
-      obtain ⟨S₂, hP₂, g₂⟩ := ihl
-      obtain ⟨S₃, hP₃, g₃⟩ := ihra
-      refine ⟨Sp ∪ Sm ∪ Sc ∪ Sf ∪ Sr ∪ S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union (forall_mem_union
-        (forall_mem_union (forall_mem_union (forall_mem_union (forall_mem_union hPp hPm) hPc) hPf) hPr) hP₁) hP₂)
-        hP₃, fun Ω sl hΓ hsl => ?_⟩
-      have hB : ((E₀.snoc (.inductive I)).get (.there η₀)).block = (E₀.get η₀).block.map (.step .refl) :=
-        Entry.block_map _ _
-      have hT := fun b => slotInterp_recrBinderType sl E₀ I η₀ ls u ps ms mins (s := .inl s)
-        (fun _ => .sort .zero) (.sort .zero) b
-      have hps := fun p => hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [hB, slotInterp_paramType] at hps
-      have hms : ∀ t, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (ms t) :
-          E₀.allMotiveType η₀ ls (fun q => slotInterp Level.param sl (ps q)) u t := fun t => by
-        have h := hBm t Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        have e := hT (.motive t)
-        simp only [Env.recrBinderType] at e
-        rw [e] at h
-        exact h
-      have hmins : ∀ t c', E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (mins t c') :
-          E₀.allCaseFnType η₀ ls (fun q => slotInterp Level.param sl (ps q))
-            (fun v => slotInterp Level.param sl (ms v)) t c' := fun t c' => by
-        have h := hBc ⟨t, c'⟩ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        have e := hT (.case t c')
-        simp only [Env.recrBinderType] at e
-        rw [e] at h
-        exact h
-      have hf : ∀ f, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (fds f) :
-          ((E₀.get η₀).block.ctors s c).ordinaryFieldExpr ls
-            (fun q => slotInterp Level.param sl (ps q)) (fun q => slotInterp Level.param sl (fds q)) f := by
-        intro f
-        have h := hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        rw [← slotInterp_ordinaryFieldExpr, ← hB]
-        exact h
-      have hr' : ∀ f, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (recFds f) :
-          ((E₀.get η₀).block.ctors s c).recursiveFieldExpr
-            (E₀.get η₀).block η₀ ls (fun q => slotInterp Level.param sl (ps q))
-            (fun q => slotInterp Level.param sl (fds q)) f := by
-        intro f
-        have h := hBr f Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        rw [← slotInterp_recursiveFieldExpr, ← hB]
-        exact h
-      have ht := g₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      have hl := g₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      have hra := g₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [hB, slotInterp_iotaType, slotInterp_iotaLhs, slotInterp_iotaRhs, slotInterp, Level.inst_id] at ht hl hra
-      have hal' : (E₀.get η₀).block.RecAllowed ls u := by
-        rw [hB] at hal; exact (Inductive.recAllowed_map _ _ _ _).mp hal
-      have h := Defeq.iota hal' hps hms hmins hf hr' ht hl hra
-      simp only [hB, slotInterp_iotaType, slotInterp_iotaLhs, slotInterp_iotaRhs]
-      exact h
+    | there η₀ => exact slots_sound_iota hal ihps ihms ihmins ihf ihr iht ihl ihra
   | @auxIota n Γ ι' η a c ls u ps ms mins fds recFds hal _ _ _ _ _ _ _ _ hr ihps ihms ihmins ihf ihr iht ihl ihra =>
     cases η with
     | here => exact absurd (hK _ hr) (by simp)
-    | there η₀ =>
-      obtain ⟨Sp, hPp, hBp⟩ := slotsSound_family ihps
-      obtain ⟨Sm, hPm, hBm⟩ := slotsSound_family ihms
-      obtain ⟨Sc, hPc, hBc⟩ := slotsSound_family (α := (t : ι'.SortIdx) × Fin (ι'.allNctors t))
-        (fun x => ihmins x.1 x.2)
-      obtain ⟨Sf, hPf, hBf⟩ := slotsSound_family ihf
-      obtain ⟨Sr, hPr, hBr⟩ := slotsSound_family ihr
-      obtain ⟨S₁, hP₁, g₁⟩ := iht
-      obtain ⟨S₂, hP₂, g₂⟩ := ihl
-      obtain ⟨S₃, hP₃, g₃⟩ := ihra
-      refine ⟨Sp ∪ Sm ∪ Sc ∪ Sf ∪ Sr ∪ S₁ ∪ S₂ ∪ S₃, forall_mem_union (forall_mem_union (forall_mem_union
-        (forall_mem_union (forall_mem_union (forall_mem_union (forall_mem_union hPp hPm) hPc) hPf) hPr) hP₁) hP₂)
-        hP₃, fun Ω sl hΓ hsl => ?_⟩
-      have hB : ((E₀.snoc (.inductive I)).get (.there η₀)).block = (E₀.get η₀).block.map (.step .refl) :=
-        Entry.block_map _ _
-      have hIa : ((E₀.snoc (.inductive I)).get (((E₀.get η₀).block.map (.step .refl)).auxSorts a).head).block =
-          (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (.step .refl) := by
-        change ((E₀.snoc (.inductive I)).get (.there ((E₀.get η₀).block.auxSorts a).head)).block = _
-        rw [snoc_get_there]
-        exact Entry.block_map _ _
-      have hT := fun b => slotInterp_recrBinderType sl E₀ I η₀ ls u ps ms mins (s := .inr a)
-        (fun _ => .sort .zero) (.sort .zero) b
-      have hps := fun p => hBp p Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [hB, slotInterp_paramType] at hps
-      have hms : ∀ t, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (ms t) :
-          E₀.allMotiveType η₀ ls (fun q => slotInterp Level.param sl (ps q)) u t := fun t => by
-        have h := hBm t Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        have e := hT (.motive t)
-        simp only [Env.recrBinderType] at e
-        rw [e] at h
-        exact h
-      have hmins : ∀ t c', E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (mins t c') :
-          E₀.allCaseFnType η₀ ls (fun q => slotInterp Level.param sl (ps q))
-            (fun v => slotInterp Level.param sl (ms v)) t c' := fun t c' => by
-        have h := hBc ⟨t, c'⟩ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        have e := hT (.case t c')
-        simp only [Env.recrBinderType] at e
-        rw [e] at h
-        exact h
-      have hf : ∀ f : Fin (ι'.auxCtors a c).ctorNfields, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢
-          slotInterp Level.param sl (fds f) :
-            let I₀ := (E₀.get η₀).block
-            let aux := I₀.auxSorts a
-            let I_a := (E₀.get aux.head).block
-            let c' := c.cast aux.nctors_eq.symm
-            ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I₀.auxLevels a ls}.subst
-              (Fin.append (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
-                fun previous : Fin f.val => slotInterp Level.param sl (fds (previous.castLE f.isLt.le))) := by
-        intro f
-        have h := hBf f Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        dsimp only at h ⊢
-        rw [hB] at h
-        rw [hIa] at h
-        have e := slotInterp_ordinaryType sl (E₀.get ((E₀.get η₀).block.auxSorts a).head).block
-          ((E₀.get η₀).block.auxSorts a).sort (c.cast ((E₀.get η₀).block.auxSorts a).nctors_eq.symm)
-          (f.cast (((E₀.get η₀).block.auxSorts a).ctorArity_eq c).1.symm) ((E₀.get η₀).block.auxLevels a ls)
-          (Fin.append (((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls ps)
-            fun previous : Fin f.val => fds (previous.castLE f.isLt.le))
-        refine (congrArg (fun T => E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢ slotInterp Level.param sl (fds f) : T)
-          ?_).mp h
-        refine e.trans ?_
-        congr 1
-        funext v
-        refine Fin.addCases (fun q => ?_) (fun j => ?_) v
-        · erw [Fin.append_left, Fin.append_left]
-          exact slotInterp_auxParams sl _ ls ps a η₀ q
-        · erw [Fin.append_right, Fin.append_right]
-      have hr' : ∀ f : Fin (ι'.auxCtors a c).ctorNrecFields, E₀[Ω ++ slotInterpCtx Level.param sl Γ] ⊢
-          slotInterp Level.param sl (recFds f) :
-            let I₀ := (E₀.get η₀).block
-            let aux := I₀.auxSorts a
-            let I_a := (E₀.get aux.head).block
-            let c' := c.cast aux.nctors_eq.symm
-            ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
-              I_a aux.head (I₀.auxLevels a ls) (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
-              (Fin.append (I₀.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)))
-                fun g => slotInterp Level.param sl (fds (g.cast (aux.ctorArity_eq c).1))) := by
-        intro f
-        have h := hBr f Ω sl hΓ fun x hx => hsl x (by simp [hx])
-        dsimp only at h ⊢
-        rw [hB] at h
-        rw [hIa] at h
-        erw [slotInterp_instantiatedType] at h
-        have e1 : (fun p => slotInterp Level.param sl
-            (((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls ps p)) =
-            (E₀.get η₀).block.auxParams η₀ a ls (fun q => slotInterp Level.param sl (ps q)) :=
-          funext fun p => slotInterp_auxParams sl _ ls ps a η₀ p
-        rw [e1] at h
-        convert h using 2
-        congr 1
-        funext v
-        refine Fin.addCases (fun q => ?_) (fun j => ?_) v
-        · erw [Fin.append_left, Fin.append_left]
-          exact (slotInterp_auxParams sl _ ls ps a η₀ q).symm
-        · erw [Fin.append_right, Fin.append_right]
-          rfl
-      have ht := g₁ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      have hl := g₂ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      have hra := g₃ Ω sl hΓ fun x hx => hsl x (by simp [hx])
-      simp only [hB, slotInterp_auxIotaType, slotInterp_auxIotaLhs, slotInterp_auxIotaRhs, slotInterp,
-        Level.inst_id] at ht hl hra
-      have hal' : (E₀.get η₀).block.RecAllowed ls u := by
-        rw [hB] at hal; exact (Inductive.recAllowed_map _ _ _ _).mp hal
-      have h := Defeq.auxIota hal' hps hms hmins hf hr' ht hl hra
-      simp only [hB, slotInterp_auxIotaType, slotInterp_auxIotaLhs, slotInterp_auxIotaRhs]
-      exact h
+    | there η₀ => exact slots_sound_auxIota hal ihps ihms ihmins ihf ihr iht ihl ihra
 
 end Leap.SessionTheory

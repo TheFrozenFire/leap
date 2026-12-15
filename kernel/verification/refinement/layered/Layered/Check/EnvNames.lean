@@ -183,7 +183,7 @@ theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.
           unfold nameGet
           simp only [alloc.sync.Arc.deref]
           rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
-            lawfulEq_str hm2 q, if_neg (show ¬ q = id display from hq)]
+            lawfulEq_str hm2 q, ite_eq_right (show ¬ q = id display from hq)]
         · unfold nameGet
           simp only [alloc.sync.Arc.deref]
           rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
@@ -233,7 +233,7 @@ theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.
         · refine .inl ?_
           unfold nameGet
           simp only [alloc.sync.Arc.deref, Option.getD]
-          rw [heq q, if_neg (show ¬ q = id display from hq)]
+          rw [heq q, ite_eq_right (show ¬ q = id display from hq)]
         · unfold nameGet
           simp only [alloc.sync.Arc.deref, Option.getD]
           rw [heq display]
@@ -313,7 +313,6 @@ private theorem intern_name_in_cases {ev ev' : env.Environment} {key : env.NameK
       cases Result.ok_injective hi1
       obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
       obtain ⟨entry2, -, h⟩ := bind_eq_ok h
-      try dsimp only at h
       obtain ⟨⟨found, self1⟩, hrec, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨rfl, hkeys, hnames, hget, -⟩ := record_new_name_spec hrec
@@ -459,7 +458,7 @@ private theorem u32_lt_usize_max {n : U32} (h : n < core.num.U32.MAX) : n.val < 
   have h1 : n.val < core.num.U32.MAX.val := h
   have h2 : core.num.U32.MAX.val ≤ Usize.max := by
     rcases System.Platform.numBits_eq with hb | hb <;>
-      simp [core.num.U32.MAX, U32.rMax, U32.max, Usize.max, U32.numBits, Usize.numBits, UScalarTy.numBits, hb]
+      simp [core.num.U32.MAX, U32.rMax, Usize.max, Usize.numBits, UScalarTy.numBits, hb]
   omega
 
 /-- `str_name_in`'s probe of the compact interning table either finds the text's name, leaving the name tables,

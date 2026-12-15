@@ -106,130 +106,454 @@ private theorem uninterpreted_args_src {params : Slice U32} {iter : core.slice.i
       exact (MBody.evalWith_lift_ok run).1
 
 
-local macro "uninterpreted_matches" : tactic => `(tactic|
-  try simp only [nbe.Engine.heartbeat.match_1,
-    quotient.check_primitive.match_1,
-    storage.words_hash_loop.match_1,
-    parse.Input.check_uninterpreted_expr_loop0.match_1,
-    parse.Input.check_uninterpreted_expr_loop0.match_4,
-    parse.Input.check_uninterpreted_expr_loop0.match_6,
-    parse.Input.check_uninterpreted_expr_loop0.match_8,
-    parse.Input.check_uninterpreted_expr_loop0.match_10,
-    parse.Input.check_uninterpreted_expr_loop0.match_12,
-    parse.Input.check_uninterpreted_expr_loop0.match_14,
-    parse.Input.check_uninterpreted_expr_loop0.match_16,
-    parse.Input.check_uninterpreted_expr_loop0.match_18,
-    parse.Input.check_uninterpreted_expr_loop0.match_20,
-    parse.Input.check_uninterpreted_expr_loop0.match_22,
-    parse.Input.check_uninterpreted_expr_loop0.match_24,
-    parse.Input.check_uninterpreted_expr_loop0.match_26]
-)
+#decompose Leap.Host.Twin.Body.Kernel.parse.Input.check_uninterpreted_expr_loop0 Uninterp.twin_split
+  argArg 4 (lam 2 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))) => Uninterp.twinSome
+#decompose Uninterp.twinSome Uninterp.twinSome_split
+  argArg 7 (lam 1 (argArg 3 (lam 1 (full)))) => Uninterp.twinFresh
+#decompose Uninterp.twinFresh Uninterp.twinFresh_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full))))) => Uninterp.twinNode
+#decompose Uninterp.twinNode Uninterp.twinNode_split
+  argArg 4 (lam 1 (full)) => Uninterp.twinSort
+  argArg 5 (lam 2 (full)) => Uninterp.twinConst
+  argArg 10 (lam 3 (full)) => Uninterp.twinProj
+  argArg 11 (full) => Uninterp.twinNat
+  argArg 12 (full) => Uninterp.twinStr
+#decompose Uninterp.twinConst Uninterp.twinConst_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))) => Uninterp.twinConstFound
+#decompose Uninterp.twinConstFound Uninterp.twinConstFound_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 3 (full)))))) => Uninterp.twinConstLookup
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (full))))))))) => Uninterp.twinConstArgs
+#decompose Uninterp.twinProj Uninterp.twinProj_split
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))) => Uninterp.twinProjDep
+
+#decompose parse.Input.check_uninterpreted_expr_loop0 Uninterp.source_split
+  afterLets (branch 1 (full)) => Uninterp.sourceSome
+#decompose Uninterp.sourceSome Uninterp.sourceSome_split
+  afterLets (branch 0 (full)) => Uninterp.sourceFresh
+#decompose Uninterp.sourceFresh Uninterp.sourceFresh_split
+  letAt 2 (full) => Uninterp.sourceNode
+#decompose Uninterp.sourceNode Uninterp.sourceNode_split
+  branch 0 (full) => Uninterp.sourceSort
+  branch 1 (full) => Uninterp.sourceConst
+  branch 6 (full) => Uninterp.sourceProj
+  branch 7 (full) => Uninterp.sourceNat
+  branch 8 (full) => Uninterp.sourceStr
+#decompose Uninterp.sourceConst Uninterp.sourceConst_split
+  afterLets (branch 1 (full)) => Uninterp.sourceConstFound
+#decompose Uninterp.sourceConstFound Uninterp.sourceConstFound_split
+  letAt 2 (branch 0 (full)) => Uninterp.sourceConstLookup
+  letAt 3 (branch 0 (full)) => Uninterp.sourceConstArgs
+#decompose Uninterp.sourceProj Uninterp.sourceProj_split
+  afterLets (branch 1 (full)) => Uninterp.sourceProjDep
+
+private abbrev ScanLegal (o : Option InputId) := AllReplies (LegalReply pureSessionProgram.closures o)
+private abbrev UArgs := Slice U32 × Slice (U32 × Usize) × alloc.vec.Vec U32 × parse.Input × U32 × Bool ×
+  scope_backend.Meta × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private theorem Uninterp.twinSort_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {l : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinSort p a a₁ l).evalWith cc (Uninterp.twinSort p a a₁ l).entry q = .ok (r, rest)) :
+    Uninterp.sourceSort p.1 p.2.2.2.1 a.2 a₁.2 l = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinSort at run
+  unfold Uninterp.sourceSort
+  obtain ⟨valid, _, read, run⟩ := bind_body_ok run
+  rw [term.Universes.level_allowed_src wf.levels legal read, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
+  replace legal := allReplies_suffix (pre ▸ legal)
+  by_cases yes : valid = true
+  · rw [ite_eq_left yes]
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos yes).symm.trans run)
+    exact ⟨done, legal⟩
+  · rw [ite_eq_right yes]
+    obtain ⟨_, _, report, run⟩ := bind_body_ok ((evalWith_dite_neg yes).symm.trans run)
+    rw [error.undefined_universe_src wf.names wf.levels legal report, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ report
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+
+private theorem Uninterp.twinNat_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinNat p a a₁).evalWith cc (Uninterp.twinNat p a a₁).entry q = .ok (r, rest)) :
+    Uninterp.sourceNat p.2.2.2.1 a.2 a₁.2 = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinNat at run
+  unfold Uninterp.sourceNat
+  obtain ⟨_, spellings, run⟩ := bind_lift_ok run
+  rw [spellings, bind_ok]
+  obtain ⟨_, _, lookup, run⟩ := bind_body_ok run
+  rw [parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal lookup,
+    bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+
+private theorem Uninterp.twinStr_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinStr p a a₁).evalWith cc (Uninterp.twinStr p a a₁).entry q = .ok (r, rest)) :
+    Uninterp.sourceStr p.2.2.2.1 a.2 a₁.2 = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinStr at run
+  unfold Uninterp.sourceStr
+  obtain ⟨⟨_, _⟩, _, lookup, run⟩ := bind_body_ok run
+  have source := parse.Input.string_literal_support_src (s := p.2.2.2.1) wf.terms.packed wf.terms.extra
+    wf.terms.level_args wf.levels wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal lookup
+  rw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
 
 set_option hygiene false in
-set_option hygiene false in
-local macro "uninterpreted_tail_eq " tailRun:ident reads:term : tactic => `(tactic| (
-  first
-  | (have pureStep : Result.ok _ = Result.ok step := stepEq
-     change (Aeneas.Std.bind (Result.ok _) _) = Result.ok out
-     rw [pureStep, bind_ok])
-  | erw [stepEq, bind_ok]
-  obtain ⟨action, finish, actionRun⟩ := bind_lift_ok $tailRun
-  change (Aeneas.Std.bind _ _) = Result.ok out
-  erw [finish, bind_ok]
-  cases action with
-  | inl triple =>
-    obtain ⟨s', seen', todo'⟩ := triple
-    obtain ⟨next, finish2, nextRun⟩ := bind_lift_ok actionRun
-    change (Aeneas.Std.bind _ _) = Result.ok out
-    erw [finish2, bind_ok]
-    have eq := Result.ok_injective finish2
-    subst next
-    change parse.Input.check_uninterpreted_expr_loop0 params scope todo' s' root
-      rejectsUnsafe nodeMeta seen' = Result.ok out
-    apply (ih () (params, scope, todo', s', root, rejectsUnsafe, nodeMeta, seen') _ _ _
-      (MBody.evalWith_call_ok nextRun)).2 _ legal
-    clear nextRun
-    unwind stepEq
-    all_goals
-      cases Result.ok_injective stepEq
-      first
-      | (cases Result.ok_injective finish <;> exact $reads)
-      | (unwind finish; all_goals (cases Result.ok_injective finish <;> exact $reads))
-  | inr result =>
-    obtain ⟨next, finish2, nextRun⟩ := bind_lift_ok actionRun
-    change (Aeneas.Std.bind _ _) = Result.ok out
-    erw [finish2, bind_ok]
-    have eq := Result.ok_injective finish2
-    subst next
-    exact (MBody.evalWith_lift_ok nextRun).1
-))
+/-- Replay the unsafe-dependency gate shared by projections and constants: on a rejecting scan of an unsafe
+dependency, read its name and format the rejection; otherwise pass the scan state through. -/
+local macro "unsafe_gate" : tactic => `(tactic| (
+  by_cases rejects : p.2.2.2.2.2.1 = true
+  · rw [ite_eq_left rejects]
+    replace gate := (evalWith_dite_pos rejects).symm.trans gate
+    by_cases flagged : d.unsafe_ = true
+    · rw [ite_eq_left flagged]
+      replace gate := (evalWith_dite_pos flagged).symm.trans gate
+      obtain ⟨pool, poolEq, gate⟩ := bind_lift_ok gate
+      have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
+      subst samePool
+      rw [poolEq, bind_ok]
+      obtain ⟨i, castEq, gate⟩ := bind_lift_ok gate
+      rw [castEq, bind_ok]
+      obtain ⟨text, _, read, gate⟩ := bind_body_ok gate
+      have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.2.2.2.1.env.names i = .ok text :=
+        arena_index_transfer .ArcStr wf.names.base legal read
+      rw [source, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok gate
+      rw [fmt, bind_ok, bind_ok_of eq]
+      exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+    · rw [ite_eq_right flagged]
+      obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg flagged).symm.trans gate)
+      rw [fmt, bind_ok, bind_ok_of eq]
+      exact ⟨done, legal⟩
+  · rw [ite_eq_right rejects]
+    obtain ⟨fmt, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg rejects).symm.trans gate)
+    rw [fmt, bind_ok, bind_ok_of eq]
+    exact ⟨done, legal⟩))
 
-set_option hygiene false in
-local macro "uninterpreted_tail " stepFinish:ident tailRun:ident reads:term : tactic => `(tactic| (
-  uninterpreted_matches
-  obtain ⟨stepEq, stepCursor⟩ := MBody.evalWith_lift_ok $stepFinish
-  try subst midStep
-  uninterpreted_tail_eq $tailRun $reads
-))
+private theorem Uninterp.twinProjDep_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinProjDep p a a₁ nm arg).evalWith cc
+      (Uninterp.twinProjDep p a a₁ nm arg).entry q = .ok (r, rest)) :
+    Uninterp.sourceProjDep p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinProjDep at run
+  unfold Uninterp.sourceProjDep
+  obtain ⟨res, _, dep, run⟩ := bind_body_ok run
+  rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ dep
+  replace legal := allReplies_suffix (pre ▸ legal)
+  obtain ⟨_, _, work, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases res with
+  | Err =>
+    dsimp only at work ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    rw [bind_ok_of eq]
+    exact ⟨done, legal⟩
+  | Ok d =>
+    dsimp only at work ⊢
+    obtain ⟨_, _, gate, work⟩ := MBody.evalWith_bind_ok work
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    unsafe_gate
 
-set_option hygiene false in
-local macro "uninterpreted_name" : tactic => `(tactic| (
-  obtain ⟨pool, poolRun, stepRun⟩ := bind_lift_ok stepRun
-  have poolEq : pool = s.env.names := (Result.ok_injective poolRun).symm
-  subst pool
-  rw [poolRun, bind_ok]
-  obtain ⟨i, cast, stepRun⟩ := bind_lift_ok stepRun
-  rw [cast, bind_ok]
-  obtain ⟨found, mid, inspect, namedRun⟩ := bind_body_ok stepRun
-  have source : verified_arena.Arena.try_get
-      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names i = Result.ok found :=
+private theorem Uninterp.twinProj_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {nm arg : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinProj p a a₁ nm arg).evalWith cc (Uninterp.twinProj p a a₁ nm arg).entry q = .ok (r, rest)) :
+    Uninterp.sourceProj p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm arg = .ok r ∧ ScanLegal o rest := by
+  rw [Uninterp.twinProj_split] at run
+  rw [Uninterp.sourceProj_split]
+  obtain ⟨pool, poolEq, run⟩ := bind_lift_ok run
+  have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
+  subst samePool
+  rw [poolEq, bind_ok]
+  obtain ⟨i, castEq, run⟩ := bind_lift_ok run
+  rw [castEq, bind_ok]
+  obtain ⟨found, _, inspect, run⟩ := bind_body_ok run
+  have source : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      p.2.2.2.1.env.names i = .ok found :=
     arena_try_get_transfer .ArcStr wf.names.base legal inspect
   rw [source, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ inspect
   replace legal := allReplies_suffix (pre ▸ legal)
-))
+  by_cases missing : core.option.Option.is_none found = true
+  · rw [ite_eq_left missing]
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos missing).symm.trans run)
+    exact ⟨done, legal⟩
+  · rw [ite_eq_right missing]
+    exact Uninterp.twinProjDep_src wf legal ((evalWith_dite_neg missing).symm.trans run)
 
-set_option hygiene false in
-local macro "uninterpreted_unsafe " ds:ident : tactic => `(tactic| (
-  by_cases rejects : rejectsUnsafe = true
+private theorem Uninterp.twinConstLookup_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32}
+    {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {nm : U32} {r} {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinConstLookup p a a₁ nm).evalWith cc
+      (Uninterp.twinConstLookup p a a₁ nm).entry q = .ok (r, rest)) :
+    Uninterp.sourceConstLookup p.2.2.2.1 p.2.2.2.2.2.1 a.2 a₁.2 nm = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinConstLookup at run
+  unfold Uninterp.sourceConstLookup
+  obtain ⟨res, _, dep, run⟩ := bind_body_ok run
+  rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ dep
+  replace legal := allReplies_suffix (pre ▸ legal)
+  obtain ⟨_, _, work, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases res with
+  | Err =>
+    dsimp only at work ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    rw [bind_ok_of eq]
+    exact ⟨done, legal⟩
+  | Ok d =>
+    dsimp only at work ⊢
+    obtain ⟨_, _, gate, work⟩ := MBody.evalWith_bind_ok work
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok work
+    unsafe_gate
+
+private theorem Uninterp.twinConstArgs_src {cc} {p : UArgs} {e : U32} {s : scope_backend.Storage} {nm : U32}
+    {empty : Bool} {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo : alloc.vec.Vec U32} {arity : Usize} {r} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinConstArgs p e s nm empty (seen, todo, arity)).evalWith cc
+      (Uninterp.twinConstArgs p e s nm empty (seen, todo, arity)).entry q = .ok (r, rest)) :
+    Uninterp.sourceConstArgs p.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 e s nm empty
+      (seen, todo, arity) = .ok r ∧ ScanLegal o rest := by
+  unfold Uninterp.twinConstArgs at run
+  unfold Uninterp.sourceConstArgs
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨levels, mid, levelsRun, run⟩ := MBody.evalWith_bind_ok run
+  have levelsSrc : (if empty = true then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32) else do
+      let s4 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref p.2.2.2.1.t
+      scope_backend.Storage.const_universe_args s4 e) = .ok levels ∧ ScanLegal o mid := by
+    by_cases mono : empty = true
+    · rw [ite_eq_left mono]
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos mono).symm.trans levelsRun)
+      exact ⟨eq, legal⟩
+    · rw [ite_eq_right mono]
+      obtain ⟨store, deref, read⟩ := bind_lift_ok ((evalWith_dite_neg mono).symm.trans levelsRun)
+      have sameStore : store = p.2.2.2.1.t.scope := (Result.ok_injective deref).symm
+      subst sameStore
+      rw [deref, bind_ok]
+      have read := MBody.evalWith_ofBody_ok read
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      exact ⟨scope_backend.Storage.const_universe_args_src wf.terms.packed wf.terms.level_args legal read,
+        allReplies_suffix (pre ▸ legal)⟩
+  obtain ⟨levelsEq, legal⟩ := levelsSrc
+  rw [levelsEq, bind_ok]
+  obtain ⟨count, lenEq, run⟩ := bind_lift_ok run
+  rw [lenEq, bind_ok]
+  obtain ⟨_, _, arityRun, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  by_cases mismatch : (arity != count) = true
+  · rw [ite_eq_left mismatch]
+    obtain ⟨again, lenEq', failRun⟩ := bind_lift_ok ((evalWith_dite_pos mismatch).symm.trans arityRun)
+    have same : again = count := Result.ok_injective (lenEq'.symm.trans lenEq)
+    subst same
+    rw [bind_ok]
+    obtain ⟨_, _, report, failRun⟩ := bind_body_ok failRun
+    rw [error.universe_arity_src wf.names legal report, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ report
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok failRun
+    rw [bind_ok_of eq]
+    exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+  · rw [ite_eq_right mismatch]
+    obtain ⟨_, sliceEq, arityRun⟩ := bind_lift_ok ((evalWith_dite_neg mismatch).symm.trans arityRun)
+    rw [sliceEq, bind_ok]
+    obtain ⟨_, iterEq, arityRun⟩ := bind_lift_ok arityRun
+    rw [iterEq, bind_ok]
+    obtain ⟨_, _, walk, arityRun⟩ := bind_body_ok arityRun
+    rw [uninterpreted_args_src wf.names wf.levels legal walk, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ walk
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok arityRun
+    rw [bind_ok_of eq]
+    exact ⟨done, allReplies_suffix (pre ▸ legal)⟩
+
+private theorem Uninterp.twinConstFound_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {e : U32}
+    {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {s : scope_backend.Storage} {nm : U32} {empty : Bool} {r} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinConstFound p a e a₁ s nm empty).evalWith cc
+      (Uninterp.twinConstFound p a e a₁ s nm empty).entry q = .ok (r, rest)) :
+    Uninterp.sourceConstFound p.1 p.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 a.2 e a₁.2 s nm
+      empty = .ok r ∧ ScanLegal o rest := by
+  rw [Uninterp.twinConstFound_split] at run
+  rw [Uninterp.sourceConstFound_split]
+  obtain ⟨_, iterEq, run⟩ := bind_lift_ok run
+  rw [iterEq, bind_ok]
+  obtain ⟨⟨found, _⟩, findEq, run⟩ := bind_lift_ok run
+  rw [findEq, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨route, _, lookup, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, _, argsRun, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok run
+  cases found with
+  | none =>
+    dsimp only at lookup ⊢
+    obtain ⟨eq, legal⟩ := Uninterp.twinConstLookup_src wf legal lookup
+    rw [eq, bind_ok]
+    cases route with
+    | inl args =>
+      rcases args with ⟨seen, todo, arity⟩
+      dsimp only at argsRun ⊢
+      obtain ⟨eq, legal⟩ := Uninterp.twinConstArgs_src wf legal argsRun
+      rw [eq, bind_ok]
+      exact ⟨done, legal⟩
+    | inr _ =>
+      dsimp only at argsRun ⊢
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok argsRun
+      rw [bind_ok_of eq]
+      exact ⟨done, legal⟩
+  | some pair =>
+    dsimp only at lookup ⊢
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok lookup
+    rw [bind_ok_of eq]
+    cases route with
+    | inl args =>
+      rcases args with ⟨seen, todo, arity⟩
+      dsimp only at argsRun ⊢
+      obtain ⟨eq, legal⟩ := Uninterp.twinConstArgs_src wf legal argsRun
+      rw [eq, bind_ok]
+      exact ⟨done, legal⟩
+    | inr _ =>
+      dsimp only at argsRun ⊢
+      obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok argsRun
+      rw [bind_ok_of eq]
+      exact ⟨done, legal⟩
+
+private theorem Uninterp.twinConst_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {e : U32}
+    {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {s : scope_backend.Storage} {nm : U32} {empty : Bool} {r} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinConst p a e a₁ s nm empty).evalWith cc
+      (Uninterp.twinConst p a e a₁ s nm empty).entry q = .ok (r, rest)) :
+    Uninterp.sourceConst p.1 p.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 a.2 e a₁.2 s nm
+      empty = .ok r ∧ ScanLegal o rest := by
+  rw [Uninterp.twinConst_split] at run
+  rw [Uninterp.sourceConst_split]
+  obtain ⟨pool, poolEq, run⟩ := bind_lift_ok run
+  have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
+  subst samePool
+  rw [poolEq, bind_ok]
+  obtain ⟨i, castEq, run⟩ := bind_lift_ok run
+  rw [castEq, bind_ok]
+  obtain ⟨found, _, inspect, run⟩ := bind_body_ok run
+  have source : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      p.2.2.2.1.env.names i = .ok found :=
+    arena_try_get_transfer .ArcStr wf.names.base legal inspect
+  rw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
+  replace legal := allReplies_suffix (pre ▸ legal)
+  by_cases missing : core.option.Option.is_none found = true
+  · rw [ite_eq_left missing]
+    obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos missing).symm.trans run)
+    exact ⟨done, legal⟩
+  · rw [ite_eq_right missing]
+    exact Uninterp.twinConstFound_src wf legal ((evalWith_dite_neg missing).symm.trans run)
+
+private theorem Uninterp.twinNode_src {cc} {p : UArgs} {a : Option U32 × alloc.vec.Vec U32} {e : U32}
+    {a₁ : Bool × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global} {s : scope_backend.Storage} {node : scope_backend.NodeView} {r}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf : DepsReads p.2.2.2.1) (legal : ScanLegal o q)
+    (run : (Uninterp.twinNode p a e a₁ s node).evalWith cc
+      (Uninterp.twinNode p a e a₁ s node).entry q = .ok (r, rest)) :
+    Uninterp.sourceNode p.1 p.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 a.2 e a₁.2 s node =
+      .ok r ∧ ScanLegal o rest := by
+  rw [Uninterp.twinNode_split] at run
+  rw [Uninterp.sourceNode_split]
+  cases node
+  all_goals dsimp only at run ⊢
+  case «Sort» => exact Uninterp.twinSort_src wf legal run
+  case Const => exact Uninterp.twinConst_src wf legal run
+  case Proj => exact Uninterp.twinProj_src wf legal run
+  case Nat => exact Uninterp.twinNat_src wf legal run
+  case Str => exact Uninterp.twinStr_src wf legal run
   all_goals
-    first
-    | have rejectNo : ¬rejectsUnsafe = true := rejects
-      uninterpreted_matches
-      rw [ite_eq_right rejectNo]
-      replace unsafeRun := (evalWith_dite_neg rejectNo).symm.trans unsafeRun
-    | have rejectYes : rejectsUnsafe = true := rejects
-      uninterpreted_matches
-      rw [ite_eq_left rejectYes]
-      replace unsafeRun := (evalWith_dite_pos rejectYes).symm.trans unsafeRun
-      by_cases flagged : ($ds).unsafe_ = true
-      all_goals
-        first
-        | have safe : ¬($ds).unsafe_ = true := flagged
-          rw [ite_eq_right safe]
-          replace unsafeRun := (evalWith_dite_neg safe).symm.trans unsafeRun
-        | have failure : ($ds).unsafe_ = true := flagged
-          rw [ite_eq_left failure]
-          replace unsafeRun := (evalWith_dite_pos failure).symm.trans unsafeRun
-          obtain ⟨pool, poolRun, unsafeRun⟩ := bind_lift_ok unsafeRun
-          have poolEq : pool = s.env.names := (Result.ok_injective poolRun).symm
-          subst pool
-          try rw [poolRun]
-          simp only [bind_ok]
-          obtain ⟨j, castAgain, unsafeRun⟩ := bind_lift_ok unsafeRun
-          have same : j = i := Result.ok_injective (castAgain.symm.trans cast)
-          subst j
-          obtain ⟨text, mid, read, unsafeRun⟩ := bind_body_ok unsafeRun
-          have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names i = Result.ok text :=
-            arena_index_transfer .ArcStr wf.names.base legal read
-          rw [source, bind_ok]
-          obtain ⟨_, pre⟩ := body_prefix _ _ read
-          replace legal := allReplies_suffix (pre ▸ legal)
-))
+    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok run
+    exact ⟨eq, legal⟩
 
-set_option maxHeartbeats 2500000 in
--- The emitted round has separate scope and diagnostic phases for constants.
+private theorem Uninterp.sourceConstArgs_frame {params : Slice U32} {self : parse.Input} {root : U32}
+    {rejects : Bool} {m : scope_backend.Meta} {e : U32} {s : scope_backend.Storage} {nm : U32} {empty : Bool}
+    {args : SeenExprs × ExprTodo × Usize} {t : parse.Input × SeenExprs × ExprTodo}
+    (h : Uninterp.sourceConstArgs params self root rejects m e s nm empty args = .ok (Sum.inr t)) :
+    t.1 = self := by
+  unfold Uninterp.sourceConstArgs at h
+  unwind h using [Layered.Check.check_uninterpreted_expr_loop0_loop0_eq']
+  all_goals cases Result.ok_injective h
+  all_goals exact ‹Layered.Check.ueOut _ = _›
+
+private theorem Uninterp.sourceNode_reads {params : Slice U32} {scope : ScopeMap} {self : parse.Input}
+    {root : U32} {rejects : Bool} {m : scope_backend.Meta} {ret : ExprTodo} {e : U32} {seen : SeenExprs}
+    {s : scope_backend.Storage} {node : scope_backend.NodeView} {t : parse.Input × SeenExprs × ExprTodo}
+    (wf : DepsReads self)
+    (h : Uninterp.sourceNode params scope self root rejects m ret e seen s node = .ok (Sum.inr (Sum.inl t))) :
+    DepsReads t.1 := by
+  rw [Uninterp.sourceNode_split] at h
+  cases node
+  all_goals dsimp only at h
+  case Str =>
+    unfold Uninterp.sourceStr at h
+    obtain ⟨⟨res, after⟩, support, h⟩ := bind_eq_ok h
+    have reads := string_support_reads wf support
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases res <;> cases Result.ok_injective h
+    exact reads
+  case Const =>
+    rw [Uninterp.sourceConst_split] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    dsimp only at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    · rw [Uninterp.sourceConstFound_split] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨route, _, h⟩ := bind_eq_ok h
+      obtain ⟨found, args, h⟩ := bind_eq_ok h
+      rcases found with _ | found
+      · cases Result.ok_injective h
+      · cases Result.ok_injective h
+        rcases route with route | _
+        · rw [Uninterp.sourceConstArgs_frame args]
+          exact wf
+        · cases Result.ok_injective args
+  case «Sort» =>
+    unfold Uninterp.sourceSort at h
+    unwind h
+    all_goals cases Result.ok_injective h
+    all_goals exact wf
+  case Proj =>
+    rw [Uninterp.sourceProj_split] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    dsimp only at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    · unfold Uninterp.sourceProjDep at h
+      unwind h
+      all_goals cases Result.ok_injective h
+      all_goals exact wf
+  case Nat =>
+    unfold Uninterp.sourceNat at h
+    unwind h
+    all_goals cases Result.ok_injective h
+    all_goals exact wf
+  all_goals
+    unwind h
+    all_goals cases Result.ok_injective h
+    all_goals exact wf
+
 private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {todo : ExprTodo}
     {s : parse.Input} {root : U32}
     {rejectsUnsafe : Bool} {nodeMeta : scope_backend.Meta} {seen : SeenExprs}
@@ -242,254 +566,74 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
         rejectsUnsafe nodeMeta seen).entry q = Result.ok (out, rest)) :
     parse.Input.check_uninterpreted_expr_loop0 params scope todo s root rejectsUnsafe nodeMeta seen =
       Result.ok out := by
-  rw [Twin.Body.Kernel.parse.Input.check_uninterpreted_expr_loop0.eq_body] at run
-  let spec (_ : Unit) (p : Slice U32 × ScopeMap × ExprTodo × parse.Input × U32 ×
-      Bool × scope_backend.Meta × SeenExprs)
-      (q : Cursor pureSignature) (out : Sum parse.Input (DepsResult × parse.Input))
-      (rest : Cursor pureSignature) :=
-    let (params, scope, todo, s, root, rejectsUnsafe, nodeMeta, seen) := p
-    (∃ pre, q = pre ++ rest) ∧
-      (DepsReads s → AllReplies (LegalReply pureSessionProgram.closures o) q →
-        parse.Input.check_uninterpreted_expr_loop0 params scope todo s root rejectsUnsafe nodeMeta seen =
-          Result.ok out)
-  refine (Body.mutual_spec (spec := spec) _ ?_ ()
-    (params, scope, todo, s, root, rejectsUnsafe, nodeMeta, seen) q out rest run).2 wf legal
-  intro _ ⟨params, scope, todo, s, root, rejectsUnsafe, nodeMeta, seen⟩ cc ih cursor out tail run
-  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro wf legal
-  rw [parse.Input.check_uninterpreted_expr_loop0.eq_def]
-  obtain ⟨⟨expr, todo⟩, pop, run⟩ := bind_lift_ok run
+  rw [Uninterp.twin_split] at run
+  let spec (_ : Unit) (p : UArgs) (q : Cursor pureSignature) (out : Sum parse.Input (DepsResult × parse.Input))
+      (_ : Cursor pureSignature) :=
+    DepsReads p.2.2.2.1 → ScanLegal o q →
+      parse.Input.check_uninterpreted_expr_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1
+        p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2 = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ ()
+    (params, scope, todo, s, root, rejectsUnsafe, nodeMeta, seen) q out rest run wf legal
+  intro _ p cc ih cursor out tail run wf legal
+  rw [Uninterp.source_split]
+  obtain ⟨⟨entry, todo⟩, pop, run⟩ := bind_lift_ok run
   rw [pop, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
-  cases expr with
-  | none => exact (MBody.evalWith_lift_ok run).1
+  cases entry with
+  | none =>
+    dsimp only at run ⊢
+    exact (MBody.evalWith_lift_ok run).1
   | some e =>
-    dsimp only
-    obtain ⟨⟨fresh, seen⟩, newEntry, run⟩ := bind_lift_ok run
-    rw [newEntry, bind_ok]
+    dsimp only at run ⊢
+    rw [Uninterp.twinSome_split] at run
+    rw [Uninterp.sourceSome_split]
+    obtain ⟨⟨fresh, seen'⟩, insert, run⟩ := bind_lift_ok run
+    rw [insert, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     by_cases new : fresh = true
     · rw [ite_eq_left new]
       replace run := (evalWith_dite_pos new).symm.trans run
-      obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
-      have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
-      subst store
-      rw [derefRun, bind_ok]
-      obtain ⟨node, mid, inspect, run⟩ := bind_body_ok run
+      rw [Uninterp.twinFresh_split] at run
+      rw [Uninterp.sourceFresh_split]
+      obtain ⟨store, deref, run⟩ := bind_lift_ok run
+      have sameStore : store = p.2.2.2.1.t.scope := (Result.ok_injective deref).symm
+      subst sameStore
+      rw [deref, bind_ok]
+      obtain ⟨node, _, inspect, run⟩ := bind_body_ok run
       rw [scope_backend.Storage.view_node_src wf.terms.packed wf.terms.extra legal inspect, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ inspect
       replace legal := allReplies_suffix (pre ▸ legal)
-      cases node
-      all_goals dsimp only at run ⊢
-      all_goals obtain ⟨step, midStep, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-      case Bound _ | Free _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ =>
-        uninterpreted_tail stepRun tailRun wf
-      case «Sort» l =>
-        obtain ⟨valid, mid, allowed, stepRun⟩ := bind_body_ok stepRun
-        rw [term.Universes.level_allowed_src wf.levels legal allowed, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ allowed
-        replace legal := allReplies_suffix (pre ▸ legal)
-        by_cases yes : valid = true
-        · rw [ite_eq_left yes]
-          replace stepRun := (evalWith_dite_pos yes).symm.trans stepRun
-          uninterpreted_tail stepRun tailRun wf
-        · rw [ite_eq_right yes]
-          replace stepRun := (evalWith_dite_neg yes).symm.trans stepRun
-          obtain ⟨_, mid, report, stepRun⟩ := bind_body_ok stepRun
-          rw [error.undefined_universe_src wf.names wf.levels legal report, bind_ok]
-          obtain ⟨_, pre⟩ := body_prefix _ _ report
-          replace legal := allReplies_suffix (pre ▸ legal)
-          uninterpreted_tail stepRun tailRun wf
-      case Nat =>
-        obtain ⟨_, spellings, stepRun⟩ := bind_lift_ok stepRun
-        rw [spellings, bind_ok]
-        obtain ⟨r, mid, lookup, stepRun⟩ := bind_body_ok stepRun
-        rw [parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal lookup, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-        replace legal := allReplies_suffix (pre ▸ legal)
-        cases r <;> uninterpreted_tail stepRun tailRun wf
-      case Str =>
-        obtain ⟨⟨r, next⟩, mid, lookup, stepRun⟩ := bind_body_ok stepRun
-        have source := parse.Input.string_literal_support_src wf.terms.packed wf.terms.extra wf.terms.level_args wf.levels
-          wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal lookup
-        have after := string_support_reads wf source
-        rw [source, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-        replace legal := allReplies_suffix (pre ▸ legal)
-        cases r <;> uninterpreted_tail stepRun tailRun after
-      case Proj nm _ expr =>
-        uninterpreted_name
-        by_cases missing : core.option.Option.is_none found = true
-        · rw [ite_eq_left missing]
-          replace namedRun := (evalWith_dite_pos missing).symm.trans namedRun
-          uninterpreted_tail namedRun tailRun wf
-        rw [ite_eq_right missing]
-        replace namedRun := (evalWith_dite_neg missing).symm.trans namedRun
-        obtain ⟨res, mid, dep, stepRun⟩ := bind_body_ok namedRun
-        obtain ⟨checked, midCheck, checkRun, projFinish⟩ := MBody.evalWith_bind_ok stepRun
-        rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ dep
-        replace legal := allReplies_suffix (pre ▸ legal)
-        cases res with
-        | Err err =>
-          obtain ⟨checkedEq, rfl⟩ := MBody.evalWith_lift_ok checkRun
-          uninterpreted_matches
-          erw [checkedEq, bind_ok]
-          have checkedValue := Result.ok_injective checkedEq
-          subst checked
-          uninterpreted_tail projFinish tailRun wf
-        | Ok owner =>
-          obtain ⟨action, midAction, unsafeRun, checkRun⟩ := MBody.evalWith_bind_ok checkRun
-          dsimp only
-          uninterpreted_unsafe owner
-          all_goals
-            obtain ⟨safeEq, rfl⟩ := MBody.evalWith_lift_ok unsafeRun
-            rw [safeEq, bind_ok]
-            unwind safeEq
-            all_goals cases Result.ok_injective safeEq
-            obtain ⟨checkedEq, rfl⟩ := MBody.evalWith_lift_ok checkRun
-            erw [checkedEq, bind_ok]
-            unwind checkedEq
-            all_goals cases Result.ok_injective checkedEq
-            uninterpreted_tail projFinish tailRun wf
-      case Const nm empty =>
-        uninterpreted_name
-        by_cases missing : core.option.Option.is_none found = true
-        · rw [ite_eq_left missing]
-          replace namedRun := (evalWith_dite_pos missing).symm.trans namedRun
-          uninterpreted_tail namedRun tailRun wf
-        rw [ite_eq_right missing]
-        replace namedRun := (evalWith_dite_neg missing).symm.trans namedRun
-        obtain ⟨_, scopeIter, findRun⟩ := bind_lift_ok namedRun
-        rw [scopeIter, bind_ok]
-        obtain ⟨⟨recursive, _⟩, findScope, chooseRun⟩ := bind_lift_ok findRun
-        rw [findScope, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        obtain ⟨choice, midChoice, choiceRun, parseArgsThen⟩ := MBody.evalWith_bind_ok chooseRun
-        cases recursive
-        case' some pair =>
-          obtain ⟨_, arity⟩ := pair
-          obtain ⟨choiceEq, rfl⟩ := MBody.evalWith_lift_ok choiceRun
-          uninterpreted_matches
-          erw [choiceEq, bind_ok]
-        case' none =>
-          uninterpreted_matches
-          obtain ⟨res, mid, lookup, choiceRun⟩ := bind_body_ok choiceRun
-          rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal lookup, bind_ok]
-          obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-          replace legal := allReplies_suffix (pre ▸ legal)
-          obtain ⟨checked, midCheck, checkRun, choiceFinish⟩ := MBody.evalWith_bind_ok choiceRun
-          cases res
-          case' Err err =>
-            uninterpreted_matches
-            obtain ⟨checkedEq, rfl⟩ := MBody.evalWith_lift_ok checkRun
-            erw [checkedEq, bind_ok]
-            unwind checkedEq
-            all_goals cases Result.ok_injective checkedEq
-            obtain ⟨choiceEq, rfl⟩ := MBody.evalWith_lift_ok choiceFinish
-            erw [choiceEq, bind_ok]
-          case' Ok row =>
-            obtain ⟨action, midAct, unsafeRun, checkRun⟩ := MBody.evalWith_bind_ok checkRun
-            dsimp only
-            uninterpreted_unsafe row
-            all_goals
-              obtain ⟨safeEq, rfl⟩ := MBody.evalWith_lift_ok unsafeRun
-              rw [safeEq, bind_ok]
-              unwind safeEq
-              all_goals cases Result.ok_injective safeEq
-              obtain ⟨checkedEq, rfl⟩ := MBody.evalWith_lift_ok checkRun
-              erw [checkedEq, bind_ok]
-              unwind checkedEq
-              all_goals cases Result.ok_injective checkedEq
-              obtain ⟨choiceEq, rfl⟩ := MBody.evalWith_lift_ok choiceFinish
-              erw [choiceEq, bind_ok]
+      obtain ⟨step, _, nodeRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨nodeEq, legal⟩ := Uninterp.twinNode_src wf legal nodeRun
+      rw [nodeEq, bind_ok]
+      obtain ⟨action, actionEq, run⟩ := bind_lift_ok run
+      obtain ⟨next, nextEq, run⟩ := bind_lift_ok run
+      rcases step with ⟨seen₂, todo₂, x, y⟩ | ⟨⟨self₁, seen₂, todo₂⟩ | finished⟩
+      · dsimp only at actionEq ⊢
+        rw [bind_ok_of actionEq, bind_ok_of nextEq]
+        unwind actionEq
         all_goals
-          obtain ⟨decoded, midArgs, argsRun, constFinish⟩ := MBody.evalWith_bind_ok parseArgsThen
-          cases choice with
-          | inr refusal =>
-            obtain ⟨r, t⟩ := refusal
-            uninterpreted_matches
-            obtain ⟨decodedEq, rfl⟩ := MBody.evalWith_lift_ok argsRun
-            erw [decodedEq, bind_ok]
-            cases Result.ok_injective decodedEq
-            uninterpreted_tail constFinish tailRun wf
-          | inl scopedResult =>
-            uninterpreted_matches
-            obtain ⟨scopeSeen, scopeTodo, arity⟩ := scopedResult
-            uninterpreted_matches
-            obtain ⟨levels, midLevels, levelsRun, checkArityRun⟩ := MBody.evalWith_bind_ok argsRun
-            try dsimp only
-            by_cases mono : empty = true
-            case' pos =>
-              rw [ite_eq_left mono]
-              replace levelsRun := (evalWith_dite_pos mono).symm.trans levelsRun
-              obtain ⟨levelsEq, rfl⟩ := MBody.evalWith_lift_ok levelsRun
-              erw [levelsEq]
-              simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-            case' neg =>
-              rw [ite_eq_right mono]
-              replace levelsRun := (evalWith_dite_neg mono).symm.trans levelsRun
-              obtain ⟨store, derefRun, levelsRun⟩ := bind_lift_ok levelsRun
-              have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
-              subst store
-              have read := MBody.evalWith_ofBody_ok levelsRun
-              simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-              erw [scope_backend.Storage.const_universe_args_src wf.terms.packed wf.terms.level_args legal read]
-              simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
-              obtain ⟨_, pre⟩ := body_prefix _ _ read
-              replace legal := allReplies_suffix (pre ▸ legal)
-            all_goals
-              obtain ⟨actual, lenRun, arityThen⟩ := bind_lift_ok checkArityRun
-              rw [lenRun, bind_ok]
-              obtain ⟨arityCase, midArity, arityRun, decodedRun⟩ := MBody.evalWith_bind_ok arityThen
-              by_cases mismatch : (arity != actual) = true
-              case' pos =>
-                rw [ite_eq_left mismatch]
-                replace arityRun := (evalWith_dite_pos mismatch).symm.trans arityRun
-                obtain ⟨again, lenAgain, arityRun⟩ := bind_lift_ok arityRun
-                have same : again = actual := Result.ok_injective (lenAgain.symm.trans lenRun)
-                subst again
-                rw [bind_ok]
-                obtain ⟨err, mid, report, arityRun⟩ := bind_body_ok arityRun
-                rw [error.universe_arity_src wf.names legal report, bind_ok]
-                obtain ⟨_, pre⟩ := body_prefix _ _ report
-                replace legal := allReplies_suffix (pre ▸ legal)
-                obtain ⟨arityEq, rfl⟩ := MBody.evalWith_lift_ok arityRun
-                erw [arityEq, bind_ok]
-                cases Result.ok_injective arityEq
-              case' neg =>
-                rw [ite_eq_right mismatch]
-                replace arityRun := (evalWith_dite_neg mismatch).symm.trans arityRun
-                obtain ⟨_, sliceRun, arityRun⟩ := bind_lift_ok arityRun
-                rw [sliceRun, bind_ok]
-                obtain ⟨_, iterRun, arityRun⟩ := bind_lift_ok arityRun
-                rw [iterRun, bind_ok]
-                obtain ⟨status, mid, walk, arityRun⟩ := bind_body_ok arityRun
-                have walkSource := uninterpreted_args_src wf.names wf.levels legal walk
-                have sameInput := Layered.Check.check_uninterpreted_expr_loop0_loop0_eq' walkSource
-                erw [walkSource, bind_ok]
-                obtain ⟨_, pre⟩ := body_prefix _ _ walk
-                replace legal := allReplies_suffix (pre ▸ legal)
-                cases status
-                case' inl after =>
-                  have unchanged : after = s := sameInput
-                  subst after
-                all_goals
-                  uninterpreted_matches
-                  obtain ⟨arityEq, rfl⟩ := MBody.evalWith_lift_ok arityRun
-                  dsimp only at arityEq
-                  erw [arityEq, bind_ok]
-                  cases Result.ok_injective arityEq
-              all_goals
-                obtain ⟨decodedEq, rfl⟩ := MBody.evalWith_lift_ok decodedRun
-                erw [decodedEq, bind_ok]
-                cases Result.ok_injective decodedEq
-                uninterpreted_tail constFinish tailRun wf
+          cases Result.ok_injective actionEq
+          dsimp only at nextEq
+          cases Result.ok_injective nextEq
+          dsimp only at run ⊢
+          exact ih () _ _ _ _ (MBody.evalWith_call_ok run) wf legal
+      · dsimp only at actionEq ⊢
+        cases Result.ok_injective actionEq
+        rw [bind_ok, bind_ok_of nextEq]
+        dsimp only at nextEq
+        cases Result.ok_injective nextEq
+        dsimp only at run ⊢
+        exact ih () _ _ _ _ (MBody.evalWith_call_ok run) (Uninterp.sourceNode_reads wf nodeEq) legal
+      · dsimp only at actionEq ⊢
+        cases Result.ok_injective actionEq
+        rw [bind_ok, bind_ok_of nextEq]
+        dsimp only at nextEq
+        cases Result.ok_injective nextEq
+        dsimp only at run ⊢
+        exact (MBody.evalWith_lift_ok run).1
     · rw [ite_eq_right new]
-      exact (ih () (params, scope, todo, s, root, rejectsUnsafe, nodeMeta, seen) _ _ _
-        (MBody.evalWith_call_ok ((evalWith_dite_neg new).symm.trans run))).2 wf legal
-
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_neg new).symm.trans run)) wf legal
 
 /-- Replay the structural expression scan using the backing for its declaration and spelling lookups. -/
 theorem parse.Input.check_uninterpreted_expr_src {s out : parse.Input}
@@ -574,7 +718,6 @@ theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
     rw [idle] at hc
     cases hc
 
-set_option maxHeartbeats 1500000 in
 /-- Replay declaration universe checking given the fast parameter test (any view/backing state). -/
 theorem parse.Input.check_universe_scope_of_params_src
     {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
@@ -616,7 +759,8 @@ theorem parse.Input.check_universe_scope_of_params_src
     replace legal := allReplies_suffix (pre ▸ legal)
     obtain ⟨⟨accepted, next⟩, _, scopeRun, run⟩ := body_bind_ok run
     have scopeSource := paramsSrc legal scopeRun
-    simp only [scopeSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    rw [scopeSource, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     by_cases valid : accepted = true
     · rw [ite_eq_left valid]
       exact (body_lift_ok ((body_dite_pos valid).symm.trans run)).1
@@ -633,7 +777,8 @@ theorem parse.Input.check_universe_scope_of_params_src
       (nextCore.1.symm ▸ terms) (nextCore.1.symm ▸ levels) (nextCore.2.1.symm ▸ names)
       (nextCore.2.1.symm ▸ nameMap) (nextCore.2.1.symm ▸ declMap)
       (views.symm ▸ localMap) (views.symm ▸ closures) legal exprRun
-    simp only [exprSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    rw [exprSource, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     cases checked <;> dsimp only at run ⊢
     · have failed := (body_lift_ok run).1
       simp [fail] at failed

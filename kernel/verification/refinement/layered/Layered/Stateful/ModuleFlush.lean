@@ -908,9 +908,9 @@ private theorem query_body_root_view {s s' : parse.Input}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params q n) used rest (r, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query' s params q n) used rest (r, s')) :
     s'.root_view = s.root_view := by
-  rw [Leap.Host.Twin.Body.Kernel.parse.query.Input.query.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.query.Input.query'.eq_body] at hrun
   obtain ⟨iter, _, hrun⟩ := BodyRun.lift_bind hrun
   let spec := fun (_ : Unit)
       (args : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize)

@@ -134,7 +134,7 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
       storage.Map.get_base_loop H E B P m2 key val slots hash s remaining bb sl := by
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro s remaining hn m1 m2
     rw [storage.Map.get_base_loop.eq_1, storage.Map.get_base_loop.eq_1]
     by_cases positive : remaining > 0#usize

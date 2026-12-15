@@ -107,15 +107,15 @@ theorem verifier_state_new {t : term.Terms} {ev : env.Environment} {ctx : synthe
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
   refine ⟨G, Δ, ⟨inv, ?_, ?_, ?_, ?_, ?_,
     (engine_new_declMetaAgrees envOK.table envOK.quotKind hnew : DeclMetaAgrees en1.decl_meta en1.env), ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
-  · show StoreOK en1.t.u.levels en1.t.scope
+  · change StoreOK en1.t.u.levels en1.t.scope
     rw [het]; exact store
-  · show LevelArenaWF en1.t.u.levels
+  · change LevelArenaWF en1.t.u.levels
     rw [het]; exact levels
-  · show InstOK en1.t
+  · change InstOK en1.t
     rw [het]; exact inst
-  · show EnvOK en1.t en1.env en1.context rows
+  · change EnvOK en1.t en1.env en1.context rows
     rw [het, heenv, hectx]; exact envOK
-  · show KnownOK en1.env en1.context en1.known
+  · change KnownOK en1.env en1.context en1.known
     rw [heenv, hectx, hkn']; exact resolutions.knownOK
 
 theorem VerifierState.empty_table {rows G Δ en} (state : VerifierState rows G Δ en) :

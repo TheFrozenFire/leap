@@ -146,7 +146,7 @@ def check(output, inventory, verified, templates, image):
         stream.writelines(f"{c}\t{n}\n" for c, n in edges)
     lean = output / "HelperEdges.lean"
     lean.write_text(CHECK.replace("{pairs}", ",\n    ".join(f"(`{c}, `{n})" for c, n in edges)))
-    proc = subprocess.run(["lake", "env", "lean", str(lean)], cwd=ROOT, text=True,
+    proc = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(lean)], cwd=ROOT, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (output / "helper-edges.log").write_text(proc.stdout)
     if proc.returncode:

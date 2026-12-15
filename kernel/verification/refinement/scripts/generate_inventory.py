@@ -10,7 +10,7 @@ Reads:
   - generated/Kernel/Monotonicity.lean
   - generated/Kernel/Generated.stamp
   - models/KernelModel/*.lean
-  - the output of `lake env lean scripts/dump_m1_deps.lean`
+  - the output of `lake env lean -DmaxHeartbeats=20000 scripts/dump_m1_deps.lean`
 
 Writes:
   - inventory/m1-closure.tsv      (per-symbol closure, dispositions, M1 & M1-M3 parents)
@@ -39,11 +39,11 @@ def sha256(p: pathlib.Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def closure_digest_names(models: list[str], patches: list[str]) -> list[str]:
+def closure_digest_names(models: list[str]) -> list[str]:
     """The files whose SHA-256 digests `inventory/m1-closure.stamp` records, relative to the refinement root: the
     generated kernel and its stamp, both external templates and the reviewed external declarations, the model root,
-    the two inventory tables, every model file in `models` and every Aeneas patch in `patches`, which shape the backend
-    the closure is elaborated against."""
+    the two inventory tables, every model file in `models`, and the Lake manifest, whose pinned Aeneas library is the
+    backend the closure is elaborated against."""
     return [
         "generated/Kernel/Generated.stamp",
         "generated/Kernel/Types.lean",
@@ -57,7 +57,7 @@ def closure_digest_names(models: list[str], patches: list[str]) -> list[str]:
         "inventory/m1-closure.tsv",
         "inventory/m1-callsites.tsv",
         *models,
-        *patches,
+        "lake-manifest.json",
     ]
 
 
@@ -153,7 +153,7 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if not reachable_m3:
         return ("U", "unreachable-from-roots")
 
-    # A sealed host-site stand-in (`aeneas/seal-stand-ins.py`): the opaque carries its definition's value, which the
+    # A sealed host-site stand-in (`seal` in `aeneas/selection.txt`): the opaque carries its definition's value, which the
     # theorem `<stand-in>.eq_source` states.
     if name.endswith(".sealed"):
         base = name.removesuffix(".sealed").removeprefix("Kernel.")
@@ -437,7 +437,6 @@ def main() -> int:
         pathlib.Path(os.path.normpath(ROOT / name))
         for name in closure_digest_names(
             [os.path.relpath(p, ROOT) for p in MODELS.glob("*.lean")],
-            [os.path.relpath(p, ROOT) for p in (ROOT.parent / "aeneas" / "patches").glob("*-aeneas-pp-*.patch")],
         )
     )
     for p in digest_files:

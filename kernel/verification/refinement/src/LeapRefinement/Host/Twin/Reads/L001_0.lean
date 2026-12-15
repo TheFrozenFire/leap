@@ -13,7 +13,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.builtins.ctors_match
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.check.declaration_error
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.declare.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Equal.level
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Fingerprints.constant
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Fingerprints.name_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0MutualDefinitionBool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.append_after_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.append_after_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.has_root
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L001_0

@@ -26,7 +26,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.dite_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.euclid_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_logic_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_measure_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_recursion_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fix_step_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_entry_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_step_branch_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.fuel_step_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.mod_branch_schemas
+derive_same_for LeapRefinement.Host.Twin.Bodies.L024_2 Kernel.native.Verifier.mod_unfold_schemas
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L024_2

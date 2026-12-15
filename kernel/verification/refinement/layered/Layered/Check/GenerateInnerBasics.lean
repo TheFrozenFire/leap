@@ -481,13 +481,11 @@ private theorem computationWhnfFields :
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at run
       peel run as ⟨node, read⟩
       cases node with
-      | Pi _ _ =>
-        unwind run
-        all_goals first
-          | exact False.elim (‹¬ True› trivial)
-          | obtain ⟨G', tail, outHandles, lastPresent⟩ :=
-              ih endCheck whnfBody fields' ev ctx _ run ck' fs last rfl G2 Δ post.inv post.outer present' handles
-            exact ⟨G', post.trans tail, outHandles, lastPresent⟩
+      | Pi domain codomain =>
+        simp only [bind_ok, ↓reduceIte] at run
+        obtain ⟨G', tail, outHandles, lastPresent⟩ :=
+          ih endCheck whnfBody fields' ev ctx _ run ck' fs last rfl G2 Δ post.inv post.outer present' handles
+        exact ⟨G', post.trans tail, outHandles, lastPresent⟩
       | _ =>
         all_goals
           unwind run
@@ -557,7 +555,6 @@ private theorem computationInferPost {ck ck' : check.Checker} {e w : U32}
           (use Δ (evalOrigin_allows_of_env allows)) quote
         exact ⟨G2, post.trans after⟩
 
-set_option maxHeartbeats 400000 in
 private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Rule}
     {ck ck' : check.Checker} {levels : List Lvl}
     (run : inductive.RecursorApp.check_rule app ck rule = Result.ok (.Ok (), ck'))
@@ -575,134 +572,136 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
   | Ok decl =>
     have hrow := (env_get_rows outer.env.table rule.ctor decl).mp lookup
     obtain ⟨tyRaw, tyDen, _⟩ := outer.env.tyClosed _ _ hrow
-    cases kind : decl.kind with
-    | Constructor induct ctorParams fields =>
-      simp only [kind] at run
-      by_cases differs : (induct != app.induct) = true
-      · simp only [differs, ↓reduceIte] at run
-        obtain ⟨_, _, run⟩ := bind_eq_ok run
+    have hctor : ∃ induct ctorParams fields, decl.kind = .Constructor induct ctorParams fields := by
+      cases kind : decl.kind with
+      | Constructor induct ctorParams fields => exact ⟨induct, ctorParams, fields, rfl⟩
+      | _ =>
+        all_goals
+          simp only [kind] at run
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          cases (Prod.mk.inj (Result.ok_injective run)).1
+    obtain ⟨induct, ctorParams, fields, kind⟩ := hctor
+    simp only [kind] at run
+    by_cases differs : (induct != app.induct) = true
+    · simp only [differs, ↓reduceIte] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+    simp only [differs] at run
+    by_cases short : app.induct_args.len < ctorParams
+    · simp only [short, ↓reduceIte] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+    simp only [short, ↓reduceIte] at run
+    obtain ⟨⟨cty, t⟩, instantiate, run⟩ := bind_eq_ok run
+    obtain ⟨xN, xL, store, levelWF, instOK, read⟩ :=
+      instantiate_levels_ok outer.store outer.levels levelsOK outer.inst instantiate
+    obtain ⟨raw, den, _⟩ := read tyRaw tyDen
+    obtain ⟨inv1, outer1, world⟩ := inv.term_step outer
+      (lv := ck.en.locals) (lb := ck.en.local_binders) (xs := []) (by simp) store levelWF instOK xN xL
+    have p1 := QuotePost.of_terms inv1 outer1 xN xL world
+    obtain ⟨⟨status, ck1⟩, opened, run⟩ := bind_eq_ok run
+    cases status with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+    | Ok val =>
+      obtain ⟨ps, cty1⟩ := val
+      obtain ⟨G2, p2, _, present⟩ :=
+        computationTelescope (ck := { ck with en := { ck.en with t } })
+          (available := fun scope next => RuleHandles scope next.1.val)
+          (fun growth h => RuleHandles.mono h growth) computationCtorStep
+          (argsOK.mono p1.xN) p1.inv p1.outer ⟨raw, den⟩ opened
+      change (if ps.len < ctorParams then _ else _) = Result.ok (core.result.Result.Ok (), ck') at run
+      split at run
+      · obtain ⟨_, -, run⟩ := bind_eq_ok run
         cases (Prod.mk.inj (Result.ok_injective run)).1
-      simp only [differs] at run
-      by_cases short : app.induct_args.len < ctorParams
-      · simp only [short, ↓reduceIte] at run
-        obtain ⟨_, _, run⟩ := bind_eq_ok run
-        cases (Prod.mk.inj (Result.ok_injective run)).1
-      simp only [short, ↓reduceIte] at run
-      obtain ⟨⟨cty, t⟩, instantiate, run⟩ := bind_eq_ok run
-      obtain ⟨xN, xL, store, levelWF, instOK, read⟩ :=
-        instantiate_levels_ok outer.store outer.levels levelsOK outer.inst instantiate
-      obtain ⟨raw, den, _⟩ := read tyRaw tyDen
-      obtain ⟨inv1, outer1, world⟩ := inv.term_step outer
-        (lv := ck.en.locals) (lb := ck.en.local_binders) (xs := []) (by simp) store levelWF instOK xN xL
-      have p1 := QuotePost.of_terms inv1 outer1 xN xL world
-      obtain ⟨⟨status, ck1⟩, opened, run⟩ := bind_eq_ok run
+      obtain ⟨⟨status, ck2⟩, fieldsRun, run⟩ := bind_eq_ok run
       cases status with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-      | Ok val =>
-        obtain ⟨ps, cty1⟩ := val
-        obtain ⟨G2, p2, _, present⟩ :=
-          computationTelescope (available := fun scope next => RuleHandles scope next.1.val)
-            (fun growth h => RuleHandles.mono h growth) computationCtorStep
-            (argsOK.mono p1.xN) p1.inv p1.outer ⟨raw, den⟩ opened
-        change (if ps.len < ctorParams then _ else _) = Result.ok (core.result.Result.Ok (), ck') at run
+      | Ok info =>
+        obtain ⟨fields, cty2⟩ := info
+        obtain ⟨G3, p3, fieldsOK, raw, hcty⟩ := computationWhnfFields _ _ _ _ _ _ fieldsRun _ _ _ rfl
+          G2 Δ p2.inv p2.outer present (by simp [RuleHandles, alloc.vec.Vec.new])
+        have post := (p1.trans p2).trans p3
+        obtain ⟨⟨_, retargs⟩, spine, run⟩ := bind_eq_ok run
+        obtain ⟨packed, _, retOK⟩ := terms_spine_spec hcty spine
+        obtain ⟨retSlice, retRead, run⟩ := bind_eq_ok run
         split at run
-        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        · obtain ⟨_, -, run⟩ := bind_eq_ok run
           cases (Prod.mk.inj (Result.ok_injective run)).1
-        obtain ⟨⟨status, ck2⟩, fieldsRun, run⟩ := bind_eq_ok run
+        obtain ⟨⟨cf, t1⟩, constant, run⟩ := bind_eq_ok run
+        obtain ⟨p4, denCf⟩ := constant_post post.inv post.outer constant
+        obtain ⟨args, argsRead, run⟩ := bind_eq_ok run
+        have hargs : RuleHandles t1.scope args.val := by
+          intro x hx
+          rw [(slice_range_to_val argsRead).1] at hx
+          exact (argsOK.mono (post.xN.trans p4.xN)) x (List.mem_of_mem_take hx)
+        obtain ⟨⟨cv, t2⟩, apps, run⟩ := bind_eq_ok run
+        obtain ⟨p5, rawCv, denCv⟩ := ruleAppsPost p4.inv p4.outer denCf hargs apps
+        obtain ⟨⟨cv1, t3⟩, apps, run⟩ := bind_eq_ok run
+        have fieldsOK3 : RuleHandles t2.scope (alloc.vec.Vec.deref fields).val := by
+          rw [vec_deref_val]
+          exact fieldsOK.mono (p4.xN.trans p5.xN)
+        obtain ⟨p6, rawCv1, denCv1⟩ := ruleAppsPost p5.inv p5.outer denCv fieldsOK3 apps
+        have throughCtor := ((post.trans p4).trans p5).trans p6
+        obtain ⟨⟨rf, t4⟩, constant, run⟩ := bind_eq_ok run
+        obtain ⟨p7, denRf⟩ := constant_post throughCtor.inv throughCtor.outer constant
+        obtain ⟨⟨lhs, t5⟩, apps, run⟩ := bind_eq_ok run
+        obtain ⟨p8, rawLhs, denLhs⟩ := ruleAppsPost p7.inv p7.outer denRf
+          (prefixOK.mono (throughCtor.xN.trans p7.xN)) apps
+        obtain ⟨retSlice', retRead', run⟩ := bind_eq_ok run
+        obtain ⟨indices, skipParams, run⟩ := bind_eq_ok run
+        have hindices : RuleHandles t5.scope indices.val := by
+          intro x hx
+          rw [(slice_range_from_val skipParams).1, args_deref packed retRead'] at hx
+          exact ((RuleHandles.of_forall₂ retOK).mono
+            (((p4.xN.trans p5.xN).trans p6.xN).trans (p7.xN.trans p8.xN))) x (List.mem_of_mem_drop hx)
+        obtain ⟨⟨lhs1, t6⟩, apps, run⟩ := bind_eq_ok run
+        obtain ⟨p9, rawLhs1, denLhs1⟩ := ruleAppsPost p8.inv p8.outer denLhs hindices apps
+        obtain ⟨⟨lhs2, t7⟩, appCall, run⟩ := bind_eq_ok run
+        obtain ⟨p10, _⟩ := app_post p9.inv p9.outer denLhs1
+          (denCv1.mono ((p7.xN.trans p8.xN).trans p9.xN).cells) appCall
+        have lhsPost := (((throughCtor.trans p7).trans p8).trans p9).trans p10
+        obtain ⟨⟨status, ck3⟩, infer, run⟩ := bind_eq_ok run
         cases status with
         | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-        | Ok info =>
-          obtain ⟨fields, cty2⟩ := info
-          obtain ⟨G3, p3, fieldsOK, raw, hcty⟩ := computationWhnfFields _ _ _ _ _ _ fieldsRun _ _ _ rfl
-            G2 Δ p2.inv p2.outer present (by simp [RuleHandles, alloc.vec.Vec.new])
-          have post := (p1.trans p2).trans p3
-          obtain ⟨⟨_, retargs⟩, spine, run⟩ := bind_eq_ok run
-          obtain ⟨packed, _, retOK⟩ := terms_spine_spec hcty spine
-          obtain ⟨retSlice, retRead, run⟩ := bind_eq_ok run
-          split at run
-          · obtain ⟨_, _, run⟩ := bind_eq_ok run
-            cases (Prod.mk.inj (Result.ok_injective run)).1
-          obtain ⟨⟨cf, t1⟩, constant, run⟩ := bind_eq_ok run
-          obtain ⟨p4, denCf⟩ := constant_post post.inv post.outer constant
-          obtain ⟨args, argsRead, run⟩ := bind_eq_ok run
-          have hargs : RuleHandles t1.scope args.val := by
-            intro x hx
-            rw [(slice_range_to_val argsRead).1] at hx
-            exact (argsOK.mono (post.xN.trans p4.xN)) x (List.mem_of_mem_take hx)
-          obtain ⟨⟨cv, t2⟩, apps, run⟩ := bind_eq_ok run
-          obtain ⟨p5, rawCv, denCv⟩ := ruleAppsPost p4.inv p4.outer denCf hargs apps
-          obtain ⟨⟨cv1, t3⟩, apps, run⟩ := bind_eq_ok run
-          have fieldsOK3 : RuleHandles t2.scope (alloc.vec.Vec.deref fields).val := by
+        | Ok lhsTy =>
+          obtain ⟨G4, p11⟩ := computationInferPost (ck := { ck2 with en := { ck2.en with t := t7 } })
+            lhsPost.inv lhsPost.outer infer
+          have throughLhs := lhsPost.trans p11
+          obtain ⟨rhsRaw, rhsDen⟩ := rhsOK
+          obtain ⟨⟨rhs, t8⟩, apps, run⟩ := bind_eq_ok run
+          obtain ⟨p12, ras1, denRhs⟩ := ruleAppsPost throughLhs.inv throughLhs.outer
+            (rhsDen.mono throughLhs.xN.cells) (prefixOK.mono throughLhs.xN) apps
+          obtain ⟨⟨rhs1, t9⟩, apps, run⟩ := bind_eq_ok run
+          have fieldsOK8 : RuleHandles t8.scope (alloc.vec.Vec.deref fields).val := by
             rw [vec_deref_val]
-            exact fieldsOK.mono (p4.xN.trans p5.xN)
-          obtain ⟨p6, rawCv1, denCv1⟩ := ruleAppsPost p5.inv p5.outer denCv fieldsOK3 apps
-          have throughCtor := ((post.trans p4).trans p5).trans p6
-          obtain ⟨⟨rf, t4⟩, constant, run⟩ := bind_eq_ok run
-          obtain ⟨p7, denRf⟩ := constant_post throughCtor.inv throughCtor.outer constant
-          obtain ⟨⟨lhs, t5⟩, apps, run⟩ := bind_eq_ok run
-          obtain ⟨p8, rawLhs, denLhs⟩ := ruleAppsPost p7.inv p7.outer denRf
-            (prefixOK.mono (throughCtor.xN.trans p7.xN)) apps
-          obtain ⟨retSlice', retRead', run⟩ := bind_eq_ok run
-          obtain ⟨indices, skipParams, run⟩ := bind_eq_ok run
-          have hindices : RuleHandles t5.scope indices.val := by
-            intro x hx
-            rw [(slice_range_from_val skipParams).1, args_deref packed retRead'] at hx
-            exact ((RuleHandles.of_forall₂ retOK).mono
-              (((p4.xN.trans p5.xN).trans p6.xN).trans (p7.xN.trans p8.xN))) x (List.mem_of_mem_drop hx)
-          obtain ⟨⟨lhs1, t6⟩, apps, run⟩ := bind_eq_ok run
-          obtain ⟨p9, rawLhs1, denLhs1⟩ := ruleAppsPost p8.inv p8.outer denLhs hindices apps
-          obtain ⟨⟨lhs2, t7⟩, appCall, run⟩ := bind_eq_ok run
-          obtain ⟨p10, _⟩ := app_post p9.inv p9.outer denLhs1
-            (denCv1.mono ((p7.xN.trans p8.xN).trans p9.xN).cells) appCall
-          have lhsPost := (((throughCtor.trans p7).trans p8).trans p9).trans p10
-          obtain ⟨⟨status, ck3⟩, infer, run⟩ := bind_eq_ok run
+            exact fieldsOK.mono (((((p4.trans p5).trans p6).trans p7).trans p8).trans
+              (((p9.trans p10).trans p11).trans p12)).xN
+          obtain ⟨p13, ras2, denRhs1⟩ := ruleAppsPost p12.inv p12.outer denRhs fieldsOK8 apps
+          obtain ⟨⟨status, ck4⟩, infer, run⟩ := bind_eq_ok run
           cases status with
           | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-          | Ok lhsTy =>
-            obtain ⟨G4, p11⟩ := computationInferPost lhsPost.inv lhsPost.outer infer
-            have throughLhs := lhsPost.trans p11
-            obtain ⟨rhsRaw, rhsDen⟩ := rhsOK
-            obtain ⟨⟨rhs, t8⟩, apps, run⟩ := bind_eq_ok run
-            obtain ⟨p12, ras1, denRhs⟩ := ruleAppsPost throughLhs.inv throughLhs.outer
-              (rhsDen.mono throughLhs.xN.cells) (prefixOK.mono throughLhs.xN) apps
-            obtain ⟨⟨rhs1, t9⟩, apps, run⟩ := bind_eq_ok run
-            have fieldsOK8 : RuleHandles t8.scope (alloc.vec.Vec.deref fields).val := by
-              rw [vec_deref_val]
-              exact fieldsOK.mono (((((p4.trans p5).trans p6).trans p7).trans p8).trans
-                (((p9.trans p10).trans p11).trans p12)).xN
-            obtain ⟨p13, ras2, denRhs1⟩ := ruleAppsPost p12.inv p12.outer denRhs fieldsOK8 apps
-            obtain ⟨⟨status, ck4⟩, infer, run⟩ := bind_eq_ok run
+          | Ok rhsTy =>
+            obtain ⟨G5, p14⟩ := computationInferPost (ck := { ck3 with en := { ck3.en with t := t9 } })
+              p13.inv p13.outer infer
+            have toRhs := (throughLhs.trans p12).trans p13
+            have heads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows rule.rhs := fun safe =>
+              (SafeHeads.of_apps (ras := ras1 ++ ras2) (rhsDen.mono toRhs.xN.cells)
+                (by rw [List.foldl_append]; exact denRhs1)
+                (computationInferHeads (ck := { ck3 with en := { ck3.en with t := t9 } })
+                  p13.inv p13.outer safe infer)).shrink toRhs.xN.cells
+            obtain ⟨⟨status, ck5⟩, defeq, run⟩ := bind_eq_ok run
             cases status with
             | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-            | Ok rhsTy =>
-              obtain ⟨G5, p14⟩ := computationInferPost p13.inv p13.outer infer
-              have toRhs := (throughLhs.trans p12).trans p13
-              have heads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows rule.rhs := fun safe =>
-                (SafeHeads.of_apps (ras := ras1 ++ ras2) (rhsDen.mono toRhs.xN.cells)
-                  (by rw [List.foldl_append]; exact denRhs1)
-                  (computationInferHeads p13.inv p13.outer safe infer)).shrink toRhs.xN.cells
-              obtain ⟨⟨status, ck5⟩, defeq, run⟩ := bind_eq_ok run
-              cases status with
-              | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-              | Ok agrees =>
-                cases agrees with
-                | false =>
-                  clear heads toRhs
-                  unwind run
-                  all_goals first
-                    | contradiction
-                    | cases (Prod.mk.inj (Result.ok_injective run)).1
-                | true =>
-                  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-                  obtain ⟨G6, _, _, final, _, _, _, _⟩ :=
-                    checker_defeq_true (engineWorld ck4.en) p14.inv defeq
-                  exact ⟨G6, (toRhs.trans p14).trans (QuotePost.of_engine p14.outer final), heads⟩
-
-    | _ =>
-      all_goals
-        simp only [kind] at run
-        obtain ⟨_, _, run⟩ := bind_eq_ok run
-        cases (Prod.mk.inj (Result.ok_injective run)).1
+            | Ok agrees =>
+              cases agrees with
+              | false =>
+                iterate 8 obtain ⟨_, -, run⟩ := bind_eq_ok run
+                cases (Prod.mk.inj (Result.ok_injective run)).1
+              | true =>
+                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+                obtain ⟨G6, _, _, final, _, _, _, _⟩ :=
+                  checker_defeq_true (engineWorld ck4.en) p14.inv defeq
+                exact ⟨G6, (toRhs.trans p14).trans (QuotePost.of_engine p14.outer final), heads⟩
 
 private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
     ∀ (iter : core.slice.iter.Iter env.Rule) ck out,
@@ -725,7 +724,7 @@ private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
     cases Result.ok_injective run
     rcases accepted with same | impossible
     · cases Sum.inl.inj same
-      exact ⟨G, .refl inv outer, fun _ rule mem => by simp [remaining] at mem⟩
+      exact ⟨G, .refl inv outer, fun _ rule mem => by simp at mem⟩
     · cases impossible
   | cons rule rest =>
     simp only [remaining, List.head?_cons, List.tail_cons] at head tail
@@ -790,97 +789,102 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
           d.kind = .Recursor params indices motives minors rules k owner →
           ∀ rule ∈ rules.val, SafeHeads (termCell ck.en.t.scope) rows rule.rhs) := by
   unfold inductive.recursor_rules_preserve_types at run
-  cases kind : d.kind with
-  | Recursor params indices motives minors rules k owner =>
-    simp only [kind] at run
-    obtain ⟨⟨levelHandles, t⟩, paramLevels, run⟩ := bind_eq_ok run
-    obtain ⟨scopeEq, _, levelWF, instOK, levelGrow⟩ :=
-      (terms_param_levels_steps paramLevels).ok outer.store outer.levels outer.inst
-    obtain ⟨inv1, outer1, world⟩ := inv.levels_step outer scopeEq levelWF levelGrow instOK
-    have p1 := QuotePost.of_terms inv1 outer1 (by rw [scopeEq]; exact TermArenasExtend.refl _) levelGrow world
-    obtain ⟨⟨status, ck1⟩, infer, run⟩ := bind_eq_ok run
+  have hrec : ∃ params indices motives minors rules k owner,
+      d.kind = .Recursor params indices motives minors rules k owner := by
+    cases kind : d.kind with
+    | Recursor params indices motives minors rules k owner =>
+      exact ⟨params, indices, motives, minors, rules, k, owner, rfl⟩
+    | _ =>
+      all_goals
+        simp only [kind] at run
+        exact (vis_not_ok run).elim
+  obtain ⟨params, indices, motives, minors, rules, k, owner, kind⟩ := hrec
+  simp only [kind] at run
+  obtain ⟨⟨levelHandles, t⟩, paramLevels, run⟩ := bind_eq_ok run
+  obtain ⟨scopeEq, _, levelWF, instOK, levelGrow⟩ :=
+    (terms_param_levels_steps paramLevels).ok outer.store outer.levels outer.inst
+  obtain ⟨inv1, outer1, world⟩ := inv.levels_step outer scopeEq levelWF levelGrow instOK
+  have p1 := QuotePost.of_terms inv1 outer1 (by rw [scopeEq]; exact TermArenasExtend.refl _) levelGrow world
+  obtain ⟨⟨status, ck1⟩, infer, run⟩ := bind_eq_ok run
+  cases status with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+    obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ :=
+      infer_sort_post (ck := { ck with en := { ck.en with t } }) p1.inv p1.outer infer
+    have tyHeads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty := fun safe =>
+      (tyReplay.safeHeads p2.outer.env.table safe).shrink (p1.trans p2).xN.cells
+    iterate 2 obtain ⟨_, -, run⟩ := bind_eq_ok run
+    obtain ⟨leading, -, run⟩ := bind_eq_ok run
+    obtain ⟨⟨status, ck2⟩, opened, run⟩ := bind_eq_ok run
     cases status with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-    | Ok _ =>
-      obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ := infer_sort_post p1.inv p1.outer infer
-      have tyHeads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty := fun safe =>
-        (tyReplay.safeHeads p2.outer.env.table safe).shrink (p1.trans p2).xN.cells
-      iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨leading, _, run⟩ := bind_eq_ok run
-      obtain ⟨⟨status, ck2⟩, opened, run⟩ := bind_eq_ok run
+    | Ok info =>
+      obtain ⟨binders, rest⟩ := info
+      have start : ∃ raw, RawTermDenotes (termCell ck1.en.t.scope) d.ty raw :=
+        (outer.store.terms.decodes d.ty hty).imp fun _ h => h.mono (p1.xN.trans p2.xN).cells
+      obtain ⟨G3, p3, hbinders, raw, hrest⟩ := computationTelescope (fun _ _ => True.intro)
+        computationLeadingStep True.intro p2.inv p2.outer start opened
+      change (if binders.len < leading then _ else _) = Result.ok (core.result.Result.Ok (), ck') at run
+      split at run
+      · obtain ⟨_, -, run⟩ := bind_eq_ok run
+        cases (Prod.mk.inj (Result.ok_injective run)).1
+      iterate 2 obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨prefix', trimmed, run⟩ := bind_eq_ok run
+      obtain ⟨⟨status, ck3⟩, piRun, run⟩ := bind_eq_ok run
       cases status with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-      | Ok info =>
-        obtain ⟨binders, rest⟩ := info
-        have start : ∃ raw, RawTermDenotes (termCell ck1.en.t.scope) d.ty raw :=
-          (outer.store.terms.decodes d.ty hty).imp fun _ h => h.mono (p1.xN.trans p2.xN).cells
-        obtain ⟨G3, p3, hbinders, raw, hrest⟩ := computationTelescope (fun _ _ => True.intro)
-          computationLeadingStep True.intro p2.inv p2.outer start opened
-        change (if binders.len < leading then _ else _) = Result.ok (core.result.Result.Ok (), ck') at run
-        split at run
-        · obtain ⟨_, _, run⟩ := bind_eq_ok run
-          cases (Prod.mk.inj (Result.ok_injective run)).1
-        iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
-        obtain ⟨prefix', trimmed, run⟩ := bind_eq_ok run
-        obtain ⟨⟨status, ck3⟩, piRun, run⟩ := bind_eq_ok run
-        cases status with
-        | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
-        | Ok pi =>
-          obtain ⟨arrow, majorTy, _⟩ := pi
-          obtain ⟨G4, p4, _, cell, _, _⟩ := checker_pi_ok p3.inv p3.outer
-            (rawTermDenotes_lt p3.outer.store.terms.store hrest) piRun
-          have post := ((p1.trans p2).trans p3).trans p4
-          have hArrow := termCell_some_lt p4.outer.store.terms.store.packed cell
-          obtain ⟨raw, den⟩ := p4.outer.store.terms.decodes arrow hArrow
-          obtain ⟨rawMajor, _, _, denMajor, _⟩ := raw_inv cell den
-          obtain ⟨⟨major, args⟩, spine, run⟩ := bind_eq_ok run
-          obtain ⟨argsPacked, majorDen, argsDen⟩ := terms_spine_spec denMajor spine
-          simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
-          obtain ⟨node, view, run⟩ := bind_eq_ok run
-          cases node <;> try
-            (obtain ⟨_, _, refused⟩ := bind_eq_ok run
-             cases (Prod.mk.inj (Result.ok_injective refused)).1)
-          obtain ⟨lvArgs, getLevels, run⟩ := bind_eq_ok run
-          obtain ⟨termsLevels, levelsOK⟩ := computationMajorLevels post.outer.store post.outer.levels ⟨_, majorDen⟩ view getLevels
-          obtain ⟨lvSlice, readLevels, run⟩ := bind_eq_ok run
-          obtain ⟨majorArgs, readArgs, run⟩ := bind_eq_ok run
-          obtain ⟨iter, intoIter, run⟩ := bind_eq_ok run
-          obtain ⟨result, rulesRun, run⟩ := bind_eq_ok run
-          have accepted : result = .inl ck' ∨ result = .inr (.Ok (), ck') := by
-            cases result with
-            | inl endCheck =>
-              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-              exact .inl rfl
-            | inr pair => exact .inr (congrArg Sum.inr (Result.ok_injective run))
-          obtain ⟨G5, tail, rulesSafe⟩ := computationRulesLoopPost _ _ _ rulesRun _ accepted G4 Δ post.inv post.outer
-            (by
-              intro x hx
-              rw [vec_deref_val] at hx
-              unfold alloc.vec.Vec.truncate at trimmed
-              cases Result.ok_injective trimmed
-              simp only [alloc.vec.Vec.from_val] at hx
-              exact (hbinders.mono p4.xN) x (List.mem_of_mem_take hx))
-            (by rw [args_deref argsPacked readArgs]; exact RuleHandles.of_forall₂ argsDen)
-            termsLevels (by rw [smallvec_deref_val readLevels]; exact levelsOK) (by
-              simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-                core.slice.Slice.iter] at intoIter
-              cases Result.ok_injective intoIter
-              intro rule mem
-              have rhs := hRhs params indices motives minors rules k owner kind rule (by
-                simpa [sliceRest, alloc.vec.Vec.val] using mem)
-              exact (outer.store.terms.decodes rule.rhs rhs).imp fun _ h => h.mono post.xN.cells)
-          refine ⟨G5, post.trans tail, fun safe => ⟨tyHeads safe, ?_⟩⟩
-          intro params' indices' motives' minors' rules' k' owner' kind' rule mem
-          cases kind'
-          simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-            core.slice.Slice.iter] at intoIter
-          cases Result.ok_injective intoIter
-          exact (rulesSafe safe rule (by simpa [sliceRest, alloc.vec.Vec.val] using mem)).shrink post.xN.cells
-
-  | _ =>
-    all_goals
-      simp only [kind] at run
-      exact (vis_not_ok run).elim
+      | Ok pi =>
+        obtain ⟨arrow, majorTy, _⟩ := pi
+        obtain ⟨G4, p4, _, cell, _, _⟩ := checker_pi_ok p3.inv p3.outer
+          (rawTermDenotes_lt p3.outer.store.terms.store hrest) piRun
+        have post := ((p1.trans p2).trans p3).trans p4
+        have hArrow := termCell_some_lt p4.outer.store.terms.store.packed cell
+        obtain ⟨raw, den⟩ := p4.outer.store.terms.decodes arrow hArrow
+        obtain ⟨rawMajor, _, _, denMajor, _⟩ := raw_inv cell den
+        obtain ⟨⟨major, args⟩, spine, run⟩ := bind_eq_ok run
+        obtain ⟨argsPacked, majorDen, argsDen⟩ := terms_spine_spec denMajor spine
+        simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+        obtain ⟨node, view, run⟩ := bind_eq_ok run
+        cases node <;> try
+          (obtain ⟨_, -, refused⟩ := bind_eq_ok run
+           cases (Prod.mk.inj (Result.ok_injective refused)).1)
+        obtain ⟨lvArgs, getLevels, run⟩ := bind_eq_ok run
+        obtain ⟨termsLevels, levelsOK⟩ := computationMajorLevels post.outer.store post.outer.levels ⟨_, majorDen⟩ view getLevels
+        obtain ⟨lvSlice, readLevels, run⟩ := bind_eq_ok run
+        obtain ⟨majorArgs, readArgs, run⟩ := bind_eq_ok run
+        obtain ⟨iter, intoIter, run⟩ := bind_eq_ok run
+        obtain ⟨result, rulesRun, run⟩ := bind_eq_ok run
+        have accepted : result = .inl ck' ∨ result = .inr (.Ok (), ck') := by
+          cases result with
+          | inl endCheck =>
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+            exact .inl rfl
+          | inr pair => exact .inr (congrArg Sum.inr (Result.ok_injective run))
+        obtain ⟨G5, tail, rulesSafe⟩ := computationRulesLoopPost _ _ _ rulesRun _ accepted G4 Δ post.inv post.outer
+          (by
+            intro x hx
+            rw [vec_deref_val] at hx
+            unfold alloc.vec.Vec.truncate at trimmed
+            cases Result.ok_injective trimmed
+            simp only [alloc.vec.Vec.from_val] at hx
+            exact (hbinders.mono p4.xN) x (List.mem_of_mem_take hx))
+          (by rw [args_deref argsPacked readArgs]; exact RuleHandles.of_forall₂ argsDen)
+          termsLevels (by rw [smallvec_deref_val readLevels]; exact levelsOK) (by
+            simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+              core.slice.Slice.iter] at intoIter
+            cases Result.ok_injective intoIter
+            intro rule mem
+            have rhs := hRhs params indices motives minors rules k owner kind rule (by
+              simpa [sliceRest, alloc.vec.Vec.val] using mem)
+            exact (outer.store.terms.decodes rule.rhs rhs).imp fun _ h => h.mono post.xN.cells)
+        refine ⟨G5, post.trans tail, fun safe => ⟨tyHeads safe, ?_⟩⟩
+        intro params' indices' motives' minors' rules' k' owner' kind' rule mem
+        rw [kind] at kind'
+        cases kind'
+        simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+          core.slice.Slice.iter] at intoIter
+        cases Result.ok_injective intoIter
+        exact (rulesSafe safe rule (by simpa [sliceRest, alloc.vec.Vec.val] using mem)).shrink post.xN.cells
 
 private theorem computationRecursorFrame {inp out : parse.Input} {checks checks' : nbe.Store}
     {d : env.Decl} (run : inductive.check_recursor_rules inp checks d = Result.ok (.Ok (), out, checks'))

@@ -118,23 +118,8 @@ private theorem InstantiationWF.of_scope_eq {t t' : term.Terms} (wf : Instantiat
 private theorem storage_node_unpacked_local {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
-    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints := by
-  intro hb
-  unfold scope_backend.Storage.node at h
-  split at h
-  · unfold scope_backend.Storage.free_variable at h
-    unfold scope_backend.Storage.record_free_bound scope_backend.Storage.record_free_bound_grow at h
-    wind_using h []
-    all_goals (subst_pairs; cases Result.ok_injective h; exact hb)
-  · wind_using h []
-    all_goals
-      subst_pairs
-      cases Result.ok_injective h
-      try dsimp only at *
-      try (refine Layered.Check.HintUnpacked.termHints_insert_unpacked (by assumption) ?_)
-      try (refine Layered.Check.HintUnpacked.storage_push_node_slow_unpacked (out := (_, _)) (by assumption) ?_)
-      try (refine Layered.Check.HintUnpacked.storage_try_push_inline_unpacked (out := (_, _)) (by assumption) ?_)
-      exact hb
+    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints :=
+  Layered.Check.HintUnpacked.scope_key_hints_unpacked (Layered.Check.HintUnpacked.storage_node_key h)
 
 private theorem terms_node_unpacked {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (run : t.node node = Result.ok (out, t')) :
@@ -172,7 +157,6 @@ local macro "instantiate_child " value:ident : tactic => `(tactic| (
   replace wf := childWF
 ))
 
-set_option maxHeartbeats 6000000 in
 -- Agreement follows the node-view dispatch and carries the updated store through each child.
 private theorem term.Terms.instantiate_levels.go_src_with_wf
     {t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstantiateCache}
@@ -549,7 +533,6 @@ local macro "scope_intern" : tactic => `(tactic| (
   replace wf := scope_intern_wf wf source
 ))
 
-set_option maxHeartbeats 6000000 in
 -- The recursive calls may extend the arenas before the parent interns its shifted node.
 private theorem verified_scope_engine.shift_src_with_wf
     {s : scope_backend.Storage} {e cutoff amount : U32}
@@ -631,7 +614,6 @@ local macro "scope_shift_argument" : tactic => `(tactic| (
   replace wf := shiftedWF
   scope_return step
 ))
-set_option maxHeartbeats 6000000 in
 -- The traversal carries the returned storage through recursive calls and the cache write.
 private theorem verified_scope_engine.subst_src_with_wf
     {s : scope_backend.Storage} {e argument depth : U32}
@@ -691,13 +673,13 @@ private theorem verified_scope_engine.subst_src_with_wf
           cases result with
           | none => scope_return run
           | some index =>
-            have source := (MBody.evalWith_lift_ok run).1
-            refine ⟨source, ?_⟩
-            obtain ⟨_, saved, source⟩ := bind_eq_ok source
-            cases Result.ok_injective source
-            exact scope_save_subst_wf (value := argument) wf saved
+            dsimp only at run ⊢
+            obtain ⟨store3, saved, run⟩ := bind_lift_ok run
+            have ret := (MBody.evalWith_lift_ok run).1
+            cases Result.ok_injective ret
+            rw [saved, bind_ok]
+            exact ⟨rfl, scope_save_subst_wf (value := argument) wf saved⟩
 
-set_option maxHeartbeats 6000000 in
 -- The traversal carries the returned storage through recursive calls and the cache write.
 private theorem verified_scope_engine.block_src_with_wf
     {s : scope_backend.Storage} {e depth : U32}
@@ -773,11 +755,12 @@ private theorem verified_scope_engine.block_src_with_wf
           cases result with
           | none => scope_return run
           | some index =>
-            have source := (MBody.evalWith_lift_ok run).1
-            refine ⟨source, ?_⟩
-            obtain ⟨_, saved, source⟩ := bind_eq_ok source
-            cases Result.ok_injective source
-            exact scope_save_block_wf wf saved
+            dsimp only at run ⊢
+            obtain ⟨store3, saved, run⟩ := bind_lift_ok run
+            have ret := (MBody.evalWith_lift_ok run).1
+            cases Result.ok_injective ret
+            rw [saved, bind_ok]
+            exact ⟨rfl, scope_save_block_wf wf saved⟩
 
 private theorem scope_set_arguments_wf {s s' : scope_backend.Storage} {values : alloc.vec.Vec U32}
     (wf : ScopeReplayOK s) (source : s.set_arguments values = Result.ok s') :

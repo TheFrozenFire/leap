@@ -35,7 +35,18 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.check.Checker.telescope01check_ctorclosure
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.Nested.zero_rank_nested_family_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.RecursorApp.check_rule
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.binder_locals
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.check_all_restored
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.check_ctor
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.check_type_formers_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.eliminates_only_into_prop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.instantiate_pis
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.inductive.minor_premises_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.native.Verifier.fix_common
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.native.Verifier.modulo
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L027_0 Kernel.parse.artifact.decls.BlockReader.read_block
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L027_0

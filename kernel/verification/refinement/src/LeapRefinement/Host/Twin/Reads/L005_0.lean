@@ -17,7 +17,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.check.Checker.consecutive
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.declaration.identical.Equal.expr
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.declaration.identical.Fingerprints.constant_expr_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.env.Environment.append_after
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.env.Environment.name
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.error.Diagnostic.attach_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.LevelCopy.level
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.Nested.recursor_names
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.Nested.zero_rank_ordinary_family
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.block_header
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.dependencies.check_loop8
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.generation_error_loop0
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_0

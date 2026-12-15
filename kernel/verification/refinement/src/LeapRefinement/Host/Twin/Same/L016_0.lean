@@ -20,7 +20,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.check.Checker.bind
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.Nested.instantiate_params_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop1_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.expose_head
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.verify_recs_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.app2
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.decidable
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.dite
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.eager
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L016_0

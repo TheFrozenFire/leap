@@ -21,7 +21,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.check.Checker.new
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.declaration.Input.valid_expr
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.declaration.identical.Fingerprints.expr_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.declaration.identical.Input.identical_constructor
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.Nested.auxiliary_name
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.Nested.check_container_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.Nested.has_own_prefix_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.check_ctor_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.check_ctor_params_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.declare_checked_inductives_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_0 Kernel.inductive.declare_constructors_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L007_0

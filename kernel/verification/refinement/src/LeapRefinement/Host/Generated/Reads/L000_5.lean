@@ -8,7 +8,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.get_level
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.join_abandoned_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.name_text
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.settle_batch_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.decls.check_relocation
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.decls.valid_universes_loop3
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.installed_import
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.Pool.new
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.Thread.Insts.CoreCloneClone.clone
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.level_mask_of_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_5

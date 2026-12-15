@@ -27,7 +27,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.inductive.package_error
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.inductive.param_locals_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.inductive.positive_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.inductive.restored_types_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.base
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.bits_function_schemas_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.bits_lam
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.dite_schemas_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.fuel_entry_branch_schemas
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.succ_succ
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.native.Verifier.typed
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L023_1 Kernel.parse.query.answer
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L023_1

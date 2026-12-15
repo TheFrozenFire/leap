@@ -3,6 +3,7 @@ import Layered.Check.RecordedStore
 import Layered.Check.HolderTransport
 import Layered.Check.QueryRetry
 import Layered.Check.MapJournal
+import Model.ProofParts
 
 /-!
 # Generating a Nested Inductive Block
@@ -19,6 +20,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
+open scoped Model.ProofParts
 
 namespace Layered.Check
 
@@ -1259,7 +1261,7 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases view with
     | Const container empty =>
-      try simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+      try simp only at h
       obtain ⟨args, hargs, h⟩ := bind_eq_ok h
       have argsBound (t : term.Terms) (scopeEq : t.scope = inp.t.scope)
           (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by
@@ -1609,7 +1611,7 @@ private theorem insert_decl_checkpoint {inp out : parse.Input} {d : env.Decl} {r
   unwind h using [env_insert_arc_checkpoint, refresh]
   all_goals
     cases Result.ok_injective h
-    first | exact DeclCheckpointKeeps.refl _ | assumption | solve_by_elim [DeclCheckpointKeeps.trans]
+    first | assumption | solve_by_elim [DeclCheckpointKeeps.trans]
 
 private theorem replace_checkpoint {inp out : parse.Input} {d : env.Decl}
     (h : inductive.replace inp d = Result.ok out) :
@@ -1800,8 +1802,7 @@ private abbrev RestoreResult (α : Type) :=
 private abbrev RestoreLoopResult := RestoreResult U32
 
 -- The mutual restoration induction splits the full extracted node traversal.
-set_option maxHeartbeats 1600000 in
-private theorem restore_env {ns : inductive.Nested} {inp out : parse.Input}
+start_proof restore_env_parts {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {recmap : Slice (U32 × U32)} {r}
     (h : inductive.Nested.restore ns inp e recmap = Result.ok (r, out)) :
     out.env = inp.env := by
@@ -1818,43 +1819,224 @@ private theorem restore_env {ns : inductive.Nested} {inp out : parse.Input}
     ∀ ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out,
       f ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter = Result.ok out →
       out.2.env = inp.env
-  have preserve : One (fun ns inp e => inductive.Nested.restore ns inp e recmap) := by
-    refine inductive.Nested.restore.fixpoint_induct recmap AllLoop One All Loop
-      (by unfold AllLoop; admissible_call_eq_ok) (by unfold One; admissible_call_eq_ok)
-      (by unfold All; admissible_call_eq_ok) (by unfold Loop; admissible_call_eq_ok) ?_ ?_ ?_ ?_
-    · intro allLoop one ihAllLoop ihOne iter ns inp acc out run
-      unwind run
-      all_goals
-        induction_frames allLoop ihAllLoop
-        induction_frames one ihOne
-        first
-        | exact False.elim (vis_not_ok run)
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_env_eq)
-        | (clear_steps; subst_pairs; chain_env_eq)
-    · intro one all loop ihOne ihAll ihLoop ns inp e out run
-      unwind run using [nested_bind_env]
-      all_goals
-        induction_frames one ihOne
-        induction_frames all ihAll
-        induction_frames loop ihLoop
-        first
-        | failed_step
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_env_eq)
-        | (clear_steps; subst_pairs; chain_env_eq)
-    · intro allLoop ihAllLoop ns inp values out run
-      unwind run
-      exact ihAllLoop _ _ _ _ _ run
-    · intro one all loop ihOne ihAll ihLoop ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out run
-      unwind run
-      all_goals
-        induction_frames one ihOne
-        induction_frames all ihAll
-        induction_frames loop ihLoop
-        first
-        | exact False.elim (vis_not_ok run)
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_env_eq)
-        | (clear_steps; subst_pairs; chain_env_eq)
-  exact preserve _ _ _ _ h
+  suffices preserve : One (fun ns inp e => inductive.Nested.restore ns inp e recmap) by
+    exact preserve _ _ _ _ h
+  refine inductive.Nested.restore.fixpoint_induct recmap AllLoop One All Loop
+    (by unfold AllLoop; admissible_call_eq_ok) (by unfold One; admissible_call_eq_ok)
+    (by unfold All; admissible_call_eq_ok) (by unfold Loop; admissible_call_eq_ok) ?_ ?_ ?_ ?_
+  · intro allLoop one ihAllLoop ihOne iter ns inp acc out run
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    cases o with
+    | none => cases Result.ok_injective run; rfl
+    | some a =>
+      obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+      have e1 := ihOne _ _ _ _ h1
+      cases r1 with
+      | Err _ => cases Result.ok_injective run; exact e1
+      | Ok _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        exact (ihAllLoop _ _ _ _ _ run).trans e1
+  rotate_left 1
+  · intro allLoop ihAllLoop ns inp values out run
+    obtain ⟨_, -, run⟩ := bind_eq_ok run
+    exact ihAllLoop _ _ _ _ _ run
+  · intro one all loop ihOne ihAll ihLoop ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out run
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    obtain ⟨s3, hs3, run⟩ := bind_eq_ok run
+    have hs3_env : match s3 with
+        | .inl p => p.2.env = inp.env
+        | .inr p => p.2.1.env = inp.env := by
+      cases o with
+      | none =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r1, inp1⟩, hall, hs3⟩ := bind_eq_ok hs3
+        have h1 := ihAll _ _ _ _ hall
+        obtain ⟨⟨r2, inp2⟩, h2, hs3⟩ := bind_eq_ok hs3
+        cases Result.ok_injective hs3
+        cases r1 with
+        | Err _ => cases Result.ok_injective h2; exact h1
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, h2⟩ := bind_eq_ok h2
+          cases Result.ok_injective h2; exact h1
+      | some a =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨nv, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+        have hs4_env : match s4 with
+            | .inl p => p.2.env = inp.env
+            | .inr p => p.2.1.env = inp.env := by
+          cases nv with
+          | Lam _ _ =>
+            obtain ⟨⟨r1, inp1⟩, h1, hs4⟩ := bind_eq_ok hs4
+            have e1 := ihOne _ _ _ _ h1
+            cases r1 with
+            | Err _ => cases Result.ok_injective hs4; exact e1
+            | Ok _ =>
+              obtain ⟨⟨_, _⟩, -, hs4⟩ := bind_eq_ok hs4
+              cases Result.ok_injective hs4; exact e1
+          | _ =>
+            obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4; rfl
+        cases s4 <;> (cases Result.ok_injective hs3; exact hs4_env)
+    cases s3 with
+    | inl p => cases Result.ok_injective run; exact hs3_env
+    | inr t =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
+      exact (ihLoop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run).trans hs3_env
+  intro one all loop ihOne ihAll ihLoop ns inp e out run
+  clear * - ihOne ihAll ihLoop run
+
+resume_proof restore_env_parts := by
+  obtain ⟨⟨f, args⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨nv, -, run⟩ := bind_eq_ok run
+  obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+  suffices hs1_env : match s1 with
+      | .inl _ => True
+      | .inr p => p.2.env = inp.env by
+    cases s1 with
+    | inr p => cases Result.ok_injective run; exact hs1_env
+    | inl p =>
+      obtain ⟨n, t⟩ := p
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨nv1, -, run⟩ := bind_eq_ok run
+      cases nv1 with
+      | App a b | Lam a b | Pi a b =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨r2, inp2⟩, h2, run⟩ := bind_eq_ok run
+          have e2 := (ihOne _ _ _ _ h2).trans e1
+          cases r2 with
+          | Err _ => cases Result.ok_injective run; exact e2
+          | Ok _ =>
+            obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run; exact e2
+      | Let a b c =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨r2, inp2⟩, h2, run⟩ := bind_eq_ok run
+          have e2 := (ihOne _ _ _ _ h2).trans e1
+          cases r2 with
+          | Err _ => cases Result.ok_injective run; exact e2
+          | Ok _ =>
+            obtain ⟨⟨r3, inp3⟩, h3, run⟩ := bind_eq_ok run
+            have e3 := (ihOne _ _ _ _ h3).trans e2
+            cases r3 with
+            | Err _ => cases Result.ok_injective run; exact e3
+            | Ok _ =>
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run; exact e3
+      | Proj _ _ a =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run; exact e1
+      | _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run; rfl
+  clear * - ihAll ihLoop hs1 nv
+
+resume_proof restore_env_parts := by
+  cases nv
+  all_goals try (cases Result.ok_injective hs1; trivial)
+  obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨o, _⟩, -, hs1⟩ := bind_eq_ok hs1
+  cases o
+  swap
+  · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨r1, inp1⟩, hall, hs1⟩ := bind_eq_ok hs1
+    have h1 := ihAll _ _ _ _ hall
+    cases r1 with
+    | Err _ => cases Result.ok_injective hs1; exact h1
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; exact h1
+  obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨o1, _⟩, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+  have hs3_env : match s3 with
+      | .inl _ => True
+      | .inr p => p.2.env = inp.env := by
+    cases o1 with
+    | some _ => cases Result.ok_injective hs3; trivial
+    | none =>
+      obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨⟨o2, _⟩, -, hs3⟩ := bind_eq_ok hs3
+      cases o2 with
+      | none => cases Result.ok_injective hs3; trivial
+      | some _ =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨o3, _⟩, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨r1, -, hs3⟩ := bind_eq_ok hs3
+        cases r1 with
+        | Err _ =>
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3; rfl
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨nv1, -, hs3⟩ := bind_eq_ok hs3
+          cases nv1 with
+          | Const _ _ =>
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3; trivial
+          | _ => exact False.elim (vis_not_ok hs3)
+  clear * - ihLoop hs3_env hs1 s3
+
+finish_proof restore_env_parts := by
+  cases s3 with
+  | inr p => cases Result.ok_injective hs1; exact hs3_env
+  | inl p =>
+    obtain ⟨t1, aux, nf⟩ := p
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+    split at hs1
+    · obtain ⟨s4, -, hs1⟩ := bind_eq_ok hs1
+      split at hs1
+      · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        cases b <;>
+          (obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           cases Result.ok_injective hs1; rfl)
+      · obtain ⟨⟨_, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
+        have hb := nested_bind_env hbind
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, inp2⟩, hloop, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ihLoop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop).trans hb
+    · cases Result.ok_injective hs1; trivial
+
+private theorem restore_env {ns : inductive.Nested} {inp out : parse.Input}
+    {e : U32} {recmap : Slice (U32 × U32)} {r}
+    (h : inductive.Nested.restore ns inp e recmap = Result.ok (r, out)) :
+    out.env = inp.env :=
+  restore_env_parts h
 
 private theorem restore_binders_env {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {recmap : Slice (U32 × U32)} {r}
@@ -1865,10 +2047,33 @@ private theorem restore_binders_env {ns : inductive.Nested} {inp out : parse.Inp
       out.2.env = inp.env := by
     partial_induct inductive.Nested.restore_binders_loop
     intro loop ih iter inp e out run
-    unwind run using [restore_env, nested_bind_env]
-    all_goals first
-      | (cases Result.ok_injective run; clear_steps; first | rfl | solve_by_elim [Eq.trans])
-      | (have next := ih _ _ _ _ run; clear_steps; solve_by_elim [Eq.trans])
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    cases o with
+    | none =>
+      obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+      have e1 := restore_env h1
+      cases r1 with
+      | Err _ => cases Result.ok_injective run; exact e1
+      | Ok _ =>
+        obtain ⟨⟨_, inp2⟩, h2, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact (nested_bind_env h2).trans e1
+    | some p =>
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨nv, -, run⟩ := bind_eq_ok run
+      obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+      cases s1 with
+      | inl p1 =>
+        obtain ⟨iter2, body⟩ := p1
+        obtain ⟨⟨e1, t1⟩, -, run⟩ := bind_eq_ok run
+        exact ih iter2 { inp with t := t1 } e1 out run
+      | inr q =>
+        cases Result.ok_injective run
+        cases nv with
+        | Lam _ _ | Pi _ _ => cases Result.ok_injective hs1
+        | _ =>
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1; rfl
   unfold inductive.Nested.restore_binders at h
   unwind h
   all_goals exact loopKeeps _ _ _ _ _ h

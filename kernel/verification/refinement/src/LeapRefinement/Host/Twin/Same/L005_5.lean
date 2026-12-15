@@ -24,7 +24,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.subsumes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.find_hinted
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.meta_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.snapshot.write_staged
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.head_arity
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.rewind
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.same_nested_key
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.spine
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.subst_level
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_5

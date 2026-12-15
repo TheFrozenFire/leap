@@ -12,7 +12,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.insert_arc
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.intern_name_in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.num_name_in_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.str_name_in_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.taken
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeArcStr.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.duplicate_mutual
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.duplicate_universe
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.undefined_universe
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.flat.Image.from_mapped
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.Nested.constructor_origin
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_1

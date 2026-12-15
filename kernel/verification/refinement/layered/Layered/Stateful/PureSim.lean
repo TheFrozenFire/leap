@@ -499,7 +499,7 @@ theorem commit_transaction_twin_src {e e' : env.Environment} {own : Option Input
   obtain ⟨hv, -⟩ := Leap.Host.PureRun.body_lift_ok h
   unfold env.Environment.commit_transaction
   simp only [hb, hu, hs1, bind_ok]
-  show Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
+  change Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
     Result.ok e'
   rw [hm1]
   first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
@@ -553,7 +553,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     cases u
     obtain ⟨hkFl, hgFl, hExt1', hjobs1, hrep1⟩ := hFlOk rfl
     have hFlOK : ({ k with marks := cut :: krest } : Model.K).FlushOK := by cases hstepFl; assumption
-    simp only [Bool.false_eq_true, ↓reduceDIte] at hcont
+    simp only at hcont
     obtain ⟨s2, hs2, hcont⟩ := BodyRun.lift_bind hcont
     cases Result.ok_injective hs2
     obtain ⟨e5, w₁, w₂, rfl, hct, hcont⟩ := BodyRun.bind hcont
@@ -600,11 +600,11 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
       rw [hclMod1, bind_ok]
       simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
       first
-        | show Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
+        | change Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
         | show Bind.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
       rw [hct']
       first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
-      simp only [hn1, hl1, hx1, hv1, bind_ok, Aeneas.Std.bind_tc_ok]
+      simp only [hn1, hl1, hx1, hv1, bind_ok]
       exact hfin
     have hrOk : r = .Ok () := by
       split at hfin
@@ -2034,10 +2034,10 @@ theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
     {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
     {out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input}
     (hfailed : s.transaction_failed = true)
-    (hrun : (Twin.Body.Kernel.parse.query.Input.query s params query n).eval
-      (Twin.Body.Kernel.parse.query.Input.query s params query n).entry q = .ok (out, rest)) :
+    (hrun : (Twin.Body.Kernel.parse.query.Input.query' s params query n).eval
+      (Twin.Body.Kernel.parse.query.Input.query' s params query n).entry q = .ok (out, rest)) :
     ∃ err, out = (.Err err, s) := by
-  unfold Twin.Body.Kernel.parse.query.Input.query at hrun
+  unfold Twin.Body.Kernel.parse.query.Input.query' at hrun
   obtain ⟨iter, _, loop⟩ := body_bind_lift_ok hrun
   exact failedQueryLoopRun hfailed loop
 
@@ -2047,8 +2047,8 @@ theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
     {finish : (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) →
       Result (core.result.Result α (error_ast.Error error.Diagnostic) × parse.Input)}
     (hfailed : s.transaction_failed = true)
-    (hrun : ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).eval
-      ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).entry q
+    (hrun : ((Twin.Body.Kernel.parse.query.Input.query' s params query n).bind fun x => Body.lift (finish x)).eval
+      ((Twin.Body.Kernel.parse.query.Input.query' s params query n).bind fun x => Body.lift (finish x)).entry q
       = .ok ((r, out), rest))
     (hfinish : ∀ err, finish (.Err err, s) = .ok (.Err err, s)) :
     ∃ err, r = .Err err ∧ out = s := by

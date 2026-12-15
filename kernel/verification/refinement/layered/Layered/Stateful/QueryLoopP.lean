@@ -914,7 +914,6 @@ local macro "strs_return " h:ident : tactic => `(tactic| (
   cases Result.ok_injective $h:ident
   simp_all only))
 
-set_option maxHeartbeats 4000000 in
 -- Unfolds all AST node constructors in `abstract_range.go`.
 private theorem terms_abstract_range_go_strs (bounds : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32)
@@ -966,7 +965,6 @@ private theorem save_abstract_strs_eq {s s' : scope_backend.Storage} {e target d
   wind_using h []
   all_goals strs_return h
 
-set_option maxHeartbeats 4000000 in
 -- Abstraction unfolds each node shape and its memo updates.
 private theorem scope_close_strs_eq (target : U32) :
     ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
@@ -1304,7 +1302,6 @@ private theorem parse_query_open_extra {ck ck' : check.Checker} {args : Slice U3
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   exact outer n _ ck _ _ _ h
 
-set_option maxHeartbeats 3800000 in
 -- Unfolding `Engine.weak_head` with `scopeBacking` and `quoteBacking`, mirroring `EngineBackingKeyP`.
 private theorem weak_head_backingP {o : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {v : nbe.V}

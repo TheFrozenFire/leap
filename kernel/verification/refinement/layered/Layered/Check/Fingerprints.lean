@@ -314,8 +314,9 @@ theorem ConstArgsFp.det {t : term.Terms} {ev : env.Environment} {us : List U32} 
 /-- Determinism of `ExprFp`. -/
 theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
     (h1 : ExprFp inp e h₁) (h2 : ExprFp inp e h₂) : h₁ = h₂ := by
-  induction h1 generalizing h₂ <;> cases h2 <;>
-    grind [ConstantFp.det, LevelFp.det, ConstArgsFp.det, Result.ok_injective]
+  induction h1 generalizing h₂ <;> cases h2 <;> first
+    | (exfalso; simp_all only [reduceCtorEq, Option.some.injEq]; done)
+    | grind [ConstantFp.det, LevelFp.det, ConstArgsFp.det, Result.ok_injective]
 
 /-- Structural fingerprint agreement (works for both unpacked and mapped inputs): `inp₂` agrees
 with `inp₁` on every occupied node/level/name-key read and every defined `declaration_identity`. -/
@@ -825,7 +826,6 @@ private theorem fp_try_view {s : scope_backend.Storage} {e : U32} {nv : scope_ba
   | none => cases Result.ok_injective h
   | some p =>
     simp only [core.option.Option.map,
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView,
       scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -923,7 +923,9 @@ private theorem fp_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : S
     apply congrArg Result.ok
     exact Slice.ext _ _ vals.symm
 
-set_option maxHeartbeats 900000 in
+#decompose declaration.identical.Fingerprints.expr_loop FpC.split
+  afterLets (branch 1 (letAt 2 (branch 1 (afterLets (branch 1 (branch 0 (letAt 0 (full)))))))) => FpC.view
+
 -- `expr_loop` unwinds across all 12 node constructors with packed-storage decoding
 theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t.scope) :
     ∀ todo f i root t ev r f',
@@ -934,6 +936,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
   partial_induct declaration.identical.Fingerprints.expr_loop
   intro loop ih todo f i root t ev r f' hi ht he inv call
   subst i t ev
+  simp only [← FpC.view.eq_def] at call
   peel call as ⟨step, pop⟩
   obtain ⟨next, rest⟩ := step
   cases next with
@@ -979,6 +982,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
               ⟨valid.1, valid.2.1, valid.2.2.1, fx_insert_preserves valid.2.2.2 sound ins⟩ restRun
           cases view with
           | Bound idx =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
@@ -986,6 +990,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Free idx =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
@@ -993,6 +998,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | «Sort» level =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨leveled, hl⟩
             obtain ⟨lv, fm⟩ := leveled
@@ -1003,9 +1009,10 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish okFm sound (by assumption) call
           | Const nm empty =>
+            simp only [FpC.view, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
             cases empty with
             | true =>
-              simp only [↓reduceIte, lift, bind_ok] at call
+              simp only [↓reduceIte] at call
               peel call as ⟨computed, hc⟩
               obtain ⟨verdict, fm⟩ := computed
               obtain ⟨okFm, soundC⟩ := fingerprints_constant_expr_sound inv hc
@@ -1043,6 +1050,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
                 unwind call
                 exact finish okFm sound (by assumption) call
           | App a b =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨fa, ha⟩
             peel call as ⟨mid, hm⟩
@@ -1054,6 +1062,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Lam a b =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨fa, ha⟩
             peel call as ⟨mid, hm⟩
@@ -1065,6 +1074,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Pi a b =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨fa, ha⟩
             peel call as ⟨mid, hm⟩
@@ -1076,6 +1086,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Let a b c =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨fa, ha⟩
             peel call as ⟨mid, hm⟩
@@ -1089,6 +1100,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Proj n idx a =>
+            simp only [FpC.view] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨computed, hc⟩
             obtain ⟨verdict, fm⟩ := computed
@@ -1109,6 +1121,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
               unwind call
               exact finish okFm sound (by assumption) call
           | Nat =>
+            simp only [FpC.view, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨n, hn⟩
             peel call as ⟨value, hv⟩
@@ -1117,6 +1130,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             unwind call
             exact finish inv sound (by assumption) call
           | Str =>
+            simp only [FpC.view, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
             peel call as ⟨seed, hs⟩
             peel call as ⟨s, hstr⟩
             peel call as ⟨bytes, hb⟩

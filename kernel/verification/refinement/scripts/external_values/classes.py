@@ -201,7 +201,7 @@ def unused_walk(output, names):
     structs = sorted({n.rsplit(".", 1)[0] for n in FIXTURE_FIELDS})
     lean.write_text(UNUSED_CHECK.replace("@NAMES@", ",\n    ".join(f"``{n}" for n in sorted(names)))
                     .replace("@STRUCTS@", ", ".join(f"``{n}" for n in structs)).replace("@CONTROL@", CONTROL))
-    proc = subprocess.run(["lake", "env", "lean", str(lean)], cwd=ROOT, text=True,
+    proc = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(lean)], cwd=ROOT, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     (output / "classed-unused.log").write_text(proc.stdout)
     return [] if proc.returncode == 0 else [f"classed-unused walk failed: {output / 'classed-unused.log'}"]
@@ -347,7 +347,7 @@ def refusal_premise(output):
     for label, body in REFUSAL_CONTROLS.items():
         control = output / f"RefusalControl{label}.lean"
         control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
-        proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
+        proc = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(control)], cwd=ROOT, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         expected = "alloc.sync.Arc.get_mut"
         if proc.returncode != 1 or (f"reaches the refused symbol {expected}" not in proc.stdout):

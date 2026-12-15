@@ -20,7 +20,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.exact_vars
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.level_eq
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.new
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.pi_uses_binder
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.subst_level
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.literal_dependency_names
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.of_list_shape
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.parse.Input.get_node
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.parse.Input.insert_decl_arc
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_2

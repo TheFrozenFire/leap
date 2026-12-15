@@ -280,9 +280,6 @@ private theorem view_node_leaf {sc : scope_backend.Storage} {e : U32} {nv : scop
       | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hn
          obtain ⟨_, _, _, _, rfl⟩ := hn
          simp only [RawOfNode] at hr; subst hr; rfl)
-      | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hn
-         obtain ⟨_, _, rfl⟩ := hn
-         simp only [RawOfNode] at hr; subst hr; rfl)
 
 private theorem succ_val {d d' : U32} {msg : Str}
     (h : core.option.Option.expect (U32.checked_add d 1#u32) msg = ok d') :

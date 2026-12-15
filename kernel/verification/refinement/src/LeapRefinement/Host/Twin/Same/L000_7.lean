@@ -9,7 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.add_module_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.includes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.name_precedes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.register
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.remove_last_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.share
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.restore_bootstrap_copy
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.renew_pages
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.shared_page_bytes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.Storage.extra_at_slow
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_7

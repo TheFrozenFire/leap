@@ -9,7 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.committed_display_name
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.declaration_identity
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.is_current_view_copy
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.name_native_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.native_module_index
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.native_module_name
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.repeated
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.visible_constant
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_6

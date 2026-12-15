@@ -6,7 +6,7 @@ import Layered.Nbe.Physical.Contracts
 # Physical-Gate Proof 1: `eval_leaf` (`Proof.Core.eval_leaf`)
 
 Proves `eval_leaf_step`: under `CoreContract W fs`, the body of `nbe.Engine.eval_leaf`
-in the 178-component `Proof.Core` block satisfies `EvalFnSpec W` (including `prop_val`
+in the `Proof.Core` block satisfies `EvalFnSpec W` (including `prop_val`
 caching, `s.consts` caching for `Sort` and `Const`, `Free` delegation to `local`, and
 `Nat`/`Str` literal interning, with uniform `EnginePost` on both `Ok` and `Err`).
 -/
@@ -41,12 +41,6 @@ private theorem substReads_functional {R : Rd} {s : U32} {f₁ f₂ : Assign →
       subst hus
       exact hf1.trans hf2.symm
 
-private theorem pack_inj_u32 {a b c d : U32}
-    (h : a.val * 2 ^ 32 + b.val = c.val * 2 ^ 32 + d.val) : a = c ∧ b = d := by
-  have hb : b.val < 2 ^ 32 := b.hBounds
-  have hd : d.val < 2 ^ 32 := d.hBounds
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
 private theorem eval_leaf_consts_hit {W G Δ} {en : nbe.Engine} {env1 : nbe.EnvId}
     {e : U32} {σ : CEnv} {v1 : nbe.V} {nd : nbe.EnvNode} {key : U64}
     (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ)
@@ -58,7 +52,7 @@ private theorem eval_leaf_consts_hit {W G Δ} {en : nbe.Engine} {env1 : nbe.EnvI
   obtain ⟨s0, e0, f0, a, hkEq, hsr0, hrV, hclA, hGv, hev⟩ :=
     hinv.cache.consts key v1 (table_get_has' hget)
   have hkv : key.val = nd.subst.val * 2 ^ 32 + e.val := pack_val hkey
-  obtain ⟨hsEq, heEq⟩ := pack_inj_u32 (hkEq.symm.trans hkv)
+  obtain ⟨hsEq, heEq⟩ := pack_inj (hkEq.symm.trans hkv)
   subst hsEq; subst heEq
   have hfEq : f0 = σ.subst := substReads_functional hsr0 (envRep_subst_reads hrep hgetE)
   refine ⟨G, EnginePost.refl hinv, a, hrV, fun k _ => hclA k,
@@ -298,7 +292,6 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndSta
 private noncomputable abbrev evalLeafMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_leaf.member
 
-set_option maxRecDepth 100000 in
 theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}

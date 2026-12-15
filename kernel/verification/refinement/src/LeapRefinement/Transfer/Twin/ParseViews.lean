@@ -157,7 +157,7 @@ theorem parse.views.Input.visible_constant_src {self : parse.Input} {n : U32} {o
     simp only [hz, ↓reduceIte]
     exact (body_lift_ok h).1
   · replace h := (body_dite_neg hz).symm.trans h
-    simp only [hz, ↓reduceIte, Bool.false_eq_true]
+    simp only [hz, ↓reduceIte]
     obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
     have hg' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 (hfm a ha hz) hq hg
     rw [hg', bind_ok]
@@ -327,7 +327,7 @@ theorem parse.views.Input.spelling_src {self : parse.Input} {text : Str} {own : 
         simp only [hb, ↓reduceIte, Bool.false_eq_true]
         exact (body_lift_ok h).1
     · replace h := (body_dite_neg hiv).symm.trans h
-      simp only [hiv, ↓reduceIte, Bool.false_eq_true]
+      simp only [hiv, ↓reduceIte]
       exact (body_lift_ok h).1
 
 /-- The display fallback looks up the captured name in the minted-name map. -/

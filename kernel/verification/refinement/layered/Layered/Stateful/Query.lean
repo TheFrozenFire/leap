@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Check.VerifierCalls
 import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
@@ -183,7 +184,7 @@ private theorem strSchema_bindings_map (ev : env.Environment) :
         exact ⟨rfl, fun _ hd => by cases hd⟩
       | some h =>
         simp only [core.option.Option.and_then,
-          nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
+          nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once,
           env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at hy1
         obtain ⟨o, ho, hy1⟩ := bind_eq_ok hy1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hy1)
@@ -767,7 +768,6 @@ private theorem query_view_child_bound {L : verified_arena.Arena level_ast.Univ}
   obtain ⟨_, hit⟩ := rawTermDenotes_cell hchild
   exact termCell_some_lt hok.store.packed hit
 
-set_option maxHeartbeats 1500000 in
 private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize) :
     ∀ (ck : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
       parse.query.open_loop0_loop0 ck n locals q e i = .ok out →
@@ -1078,13 +1078,11 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       exact ⟨hp1, pre1, (fun _ eq => by cases eq)⟩
     | Ok value =>
       obtain ⟨locals, bodies⟩ := value
-      have bodiesIn := (bounds locals bodies rfl).2.2.2
       peel hcall as ⟨a', readA⟩
       peel hcall as ⟨b', readB⟩
       peel hcall as ⟨answer, defeq⟩
       obtain ⟨answer, ck2⟩ := answer
-      obtain ⟨hp2, pre2, _⟩ :=
-        checker_defeq_phys_frame hp1 (bodiesIn _ (ofIndex readA)) (bodiesIn _ (ofIndex readB)) defeq
+      obtain ⟨hp2, pre2, _⟩ := checker_defeq_phys_frame hp1 defeq
       cases answer <;>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
         exact ⟨hp2, pre1.trans pre2, (fun _ eq => by cases eq)⟩
@@ -1107,11 +1105,10 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
       peel hcall as ⟨body, readBody⟩
       peel hcall as ⟨answer, answerRun⟩
       obtain ⟨answer, ck2⟩ := answer
-      have bodyIn := bodiesIn _ (ofIndex readBody)
       have framed := by
         first
-        | exact checker_reduce_phys_frame hp1 bodyIn answerRun
-        | exact checker_infer_phys_frame hp1 bodyIn answerRun
+        | exact checker_reduce_phys_frame hp1 (bodiesIn _ (ofIndex readBody)) answerRun
+        | exact checker_infer_phys_frame hp1 answerRun
       obtain ⟨hp2, pre2, answerIn, _⟩ := framed
       have pre12 := pre1.trans pre2
       cases answer with
@@ -1635,10 +1632,10 @@ private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
     obtain ⟨h, raw, present, den⟩ := rows.complete r mem
     obtain ⟨i, lit, lookup, named, installed⟩ := queryRowNatSpelled rows.envRows closed present den nat member
     have fixed : sp ∈ fixedSpellings := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl <;> decide
     have res : toStr (sp.toStringWithSep "." false) ∈ reservedTexts := by
-      simp only [natLitNames, List.mem_cons, List.not_mem_nil, or_false] at member
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl | rfl
       · change toStr "Nat" ∈ reservedTexts
         simp [reservedTexts]
@@ -2451,7 +2448,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
       cases ot with
       | none => cases Result.ok_injective run
       | some d =>
-        simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+        simp only [alloc.sync.Arc.deref] at run
         split at run
         · rename_i parent np nf kind
           peel run as ⟨ds', dsRead'⟩
@@ -2459,7 +2456,7 @@ private theorem queryBooleanSlots {ev : env.Environment} {kn : nbe.Known} {b ff 
           cases of_ with
           | none => cases Result.ok_injective run
           | some fDecl =>
-            simp only [lift, bind_ok, alloc.sync.Arc.deref] at run
+            simp only at run
             split at run
             · rename_i other np' nf' kind'
               by_cases eq : (parent != other) = true
@@ -2752,7 +2749,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
           rw [native.spelling_loop0]
           simp only [lift, bind_ok, readRoot]
         unfold native.spelling env.Environment.impl.name_keys
-        simp only [bind_ok, alloc.sync.Arc.deref, readKeys, Aeneas.Std.uncurry_apply_pair]
+        simp only [bind_ok, readKeys, Aeneas.Std.uncurry_apply_pair]
         have len : alloc.vec.Vec.len parts2 = 2#usize := by
           apply UScalar.eq_of_val_eq
           rfl
@@ -2782,7 +2779,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
             simp only [bv, toStr_ascii (s := "Nat") (lit_fits _ (by decide)) (by simp),
               toStr_ascii (s := "_private") (lit_fits _ (by decide)) (by simp)] at bytes
             cases bytes
-          simp [Str.Insts.CoreCmpPartialEqStr.eq, different]
+          simp [different]
         simp only [len, gt2, ↓reduceIte, lift, bind_ok, one, read1, Aeneas.Std.uncurry_apply_pair,
           Bool.false_eq_true, noPrivate, alloc.string.String.new]
         rw [native.spelling_loop2]
@@ -2796,7 +2793,7 @@ private theorem querySpellingTwoStrings {ev : env.Environment} {n : U32} {label 
           alloc.string.String.push_str, queryStringOfStr bytes, ngt0]
         change native.spelling_loop2 parts2 0#usize ("Nat." ++ label) = _
         rw [native.spelling_loop2]
-        simp [ngt0]
+        simp
 
 private def queryOpSuffix : native.Op → String
   | .Add => "add"
@@ -3940,7 +3937,6 @@ private def quoteSpineOutput : (nbe.Engine × U32) ⊕ QuoteBackingResult → nb
   | .inl out => out.1
   | .inr out => out.2
 
-set_option maxHeartbeats 3000000 in
 -- The mutual frame unfolds each readback branch and the spine loop.
 include laws in
 private theorem quote_terms_frame :
@@ -5160,7 +5156,6 @@ section VerifierBacking
 -- Some schema loops capture the parameters of all preceding checks.
 set_option maxRecDepth 8192
 -- Unwinding the largest schema checks traverses many dependent matches.
-set_option maxHeartbeats 3000000
 
 private theorem verifierConstBacking {t : term.Terms} {nm : U32} {levels : Slice U32}
     {out : U32 × term.Terms} (h : term.Terms.constant t nm levels = .ok out) :
@@ -5307,7 +5302,7 @@ local elab "intro_verifier_fixed " count:num : tactic => do
 elab "derive_verifier_backing " fn:ident : command => do
   let (fnName, sig, fixedCount, isLoop) ← liftTermElabM do
     let callee ← realizeGlobalConstNoOverloadWithInfo fn
-    let isLoop := (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome
+    let isLoop ← Leap.Refinement.Fixpoint.singletonFixpoint (← getEnv) callee
     let fixed ← if isLoop then verifierFixedParameters callee else pure #[]
     return (callee, ← verifierBackingType callee fixed, fixed.size, isLoop)
   let frameName := mkPrivateName (← getEnv) (`Layered.Stateful ++ verifierBackingName fnName ++ `Spec)
@@ -5492,7 +5487,6 @@ private theorem validation_succ_backing {t : term.Terms} {l : U32} {out : U32 ×
     (h : term.Terms.succ t l = .ok out) : TermsBackingKept t out.2 :=
   verifierSuccBacking (out := out.1) h
 
-set_option maxHeartbeats 3000000 in
 -- The expected type branches on every reserved name.
 private theorem validation_expected_type_backing {ck : check.Checker} {nm : Str} {u : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -5530,7 +5524,6 @@ private theorem validate_take_backing {t : term.Terms} {out : term.Terms × term
     (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : TermsBackingKept t out.1 :=
   queryBackingOfEqual (Layered.Session.mem_take_terms (z := out.2) h)
 
-set_option maxHeartbeats 3000000 in
 -- The validator branches on the declaration kind and reserved shape.
 /-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
 theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -5854,7 +5847,6 @@ private def minorOutTerms (out : MinorOut) : term.Terms :=
   match out with
   | .inl (_, ck) | .inr (_, _, ck) => ck.en.t
 
-set_option maxHeartbeats 6000000 in
 private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
     ∀ ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
       packed extra metas ev ctx packed' extra' metas' ev' ctx' out,

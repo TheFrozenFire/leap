@@ -9,7 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_pair
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.fingerprint_packed_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.flush_free_tail_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_bound_lookup_base_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_bounds_prefix_below_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_variable
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.from_frozen
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.from_image_parts_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.has_free_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.image_prefix_all.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.intern_binary_loop0_loop0
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_8

@@ -12,7 +12,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.ground_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnMutTupleOptionU32OptionShared0ArcDecl.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.nested_key.same_levels_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.check_closed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.declaration_scope_error
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.dispatch_batch.closure_2.Insts.CoreOpsFunctionFnOnceTupleUsizeMutexPairUsizeUsize.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.freeze_views
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_3 Kernel.parse.Input.join_abandoned
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L001_3

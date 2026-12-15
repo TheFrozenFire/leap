@@ -29,7 +29,22 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.builtins.check_signature
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.error.KernelException.import_exprs
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.Nested.add_auxiliary_ctor
+derive_reads_mutual_sites Generated Kernel.inductive.Nested.restore_all_loop
+derive_reads_mutual_member Generated Kernel.inductive.Nested.restore_all_loop 0
+derive_reads_mutual_member Generated Kernel.inductive.Nested.restore_all_loop 1
+derive_reads_mutual_member Generated Kernel.inductive.Nested.restore_all_loop 2
+derive_reads_mutual_member Generated Kernel.inductive.Nested.restore_all_loop 3
+derive_reads_mutual_finish Generated Kernel.inductive.Nested.restore_all_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.Nested.restore_all_loop Kernel.inductive.Nested.restore_all Kernel.inductive.Nested.restore_loop Kernel.inductive.Nested.restore
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.Recursors.rule
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.check_block_literals
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.inductive.validate_all_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.native.Verifier.descent
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.native.Verifier.euclid_on_false
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.native.Verifier.fix_go
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L018_0 Kernel.native.Verifier.if_true
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L018_0

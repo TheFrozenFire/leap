@@ -8,7 +8,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.polymorphic_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.same_packed_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.short_bound_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_literal
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_literal_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.str_uncached
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.trim_pass
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.wide_masks_uncached
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_10

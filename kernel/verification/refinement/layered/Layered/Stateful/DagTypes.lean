@@ -235,7 +235,7 @@ theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {c
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),
 parameterized over an arbitrary 10-bit `PtrEqReplies` record `r` via `Layered.Check.encodeReply r`
 (covering runs that answer two `Arc::ptr_eq` calls on equal images differently; the extracted
-`snapshot.encode.encode` call is included by `Layered.Check.encode_eq_some_reply`). -/
+`snapshot.encode.encode'` call is included by `Layered.Check.encode_eq_some_reply`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
   ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec Std.U8)

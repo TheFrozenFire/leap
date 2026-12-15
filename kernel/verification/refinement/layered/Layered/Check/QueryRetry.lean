@@ -250,13 +250,8 @@ private theorem engine_new_store {t : term.Terms} {frozen : Option term.Frozen} 
   unfold nbe.Engine.new at h
   unwind h using [keep_native]
   all_goals
-    subst_pairs
     cases Result.ok_injective h
-    refine ⟨rfl, ?_⟩
-    first
-      | assumption
-      | (simp_all; done)
-      | (rcases ‹_ ∨ _› with h1 | h1 <;> simp_all)
+    exact ⟨rfl, by assumption⟩
 
 /-- A fresh engine requests no native operation. -/
 theorem engine_new_wanted {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
@@ -502,7 +497,7 @@ theorem retry_open_first {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U3
     have hxl := hxs.length_eq
     have hloc2 : ck2.en.locals.val ≠ [] := by
       rw [hl2]
-      show c1.en.locals.val ≠ []
+      change c1.en.locals.val ≠ []
       rw [hloc1]
       intro hz
       apply hlsne

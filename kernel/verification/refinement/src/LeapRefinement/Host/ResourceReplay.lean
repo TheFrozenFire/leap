@@ -394,7 +394,7 @@ example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : 
   dsimp only [FileState.Fresh, CellState.empty, FileState.empty]
   refine ⟨?_, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_⟩
   · intro i hi
-    exact if_neg (by omega)
+    exact ite_eq_right (by omega)
   · intro q i h
     split at h
     · cases h; omega

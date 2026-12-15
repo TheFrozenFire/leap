@@ -366,11 +366,9 @@ theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : 
   peel ht as ⟨v, hv⟩
   peel ht as ⟨v1, hv1⟩
   unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv1
-  try peel hv1 as ⟨w0, hw0⟩
   cases Result.ok_injective hv1
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   try peel hhm as ⟨h1, hh1⟩
-  try peel hhm as ⟨h2, hh2⟩
   cases Result.ok_injective hhm
   cases Result.ok_injective ht
   unfold InstOK
@@ -488,8 +486,8 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
     rw [hEint, map_get_insert _ _ _ _ _ _ _ env.NameKey.Insts.CoreCloneClone lawfulEq_nameKey (f := id)
       (fun _ => rfl) lawfulEq_nameKey hm k]
     by_cases hk : k = .Root
-    · rw [if_pos hk, if_pos (show k = id env.NameKey.Root from hk)]
-    · rw [if_neg hk, if_neg (show ¬ k = id env.NameKey.Root from hk)]
+    · rw [ite_eq_left hk, ite_eq_left (show k = id env.NameKey.Root from hk)]
+    · rw [ite_eq_right hk, ite_eq_right (show ¬ k = id env.NameKey.Root from hk)]
       refine map_default_get (f := id) ?_ lawfulEq_nameKey hnint k
       intro _
       rfl
@@ -501,8 +499,8 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
     rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
       lawfulEq_str hm2 q]
     by_cases hq : q = toStr ""
-    · rw [if_pos hq, if_pos (show q = id (toStr "") from hq)]
-    · rw [if_neg hq, if_neg (show ¬ q = id (toStr "") from hq)]
+    · rw [ite_eq_left hq, ite_eq_left (show q = id (toStr "") from hq)]
+    · rw [ite_eq_right hq, ite_eq_right (show ¬ q = id (toStr "") from hq)]
       refine map_default_get (f := id) ?_ lawfulEq_str hnmap q
       intro _
       rfl

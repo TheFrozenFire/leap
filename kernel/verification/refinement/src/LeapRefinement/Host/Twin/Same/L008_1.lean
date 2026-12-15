@@ -25,7 +25,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.inductive.zero_rank_scan_ctor
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.nbe.Engine.eval_const_head
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.nbe.Engine.fast_key_env_inline
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.nbe.Engine.same_head
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.Input.dispatch_batch
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.Input.params_within_fast_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.artifact.arena.Encoder.record_term
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.artifact.decls.BlockReader.declaration
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.artifact.decls.Directory.read_block_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.artifact.decls.validate_inductive_links
+derive_same_for LeapRefinement.Host.Twin.Bodies.L008_1 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L008_1

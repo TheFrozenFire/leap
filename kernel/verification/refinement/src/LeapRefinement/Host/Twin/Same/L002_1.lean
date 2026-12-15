@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_block_closed_loop1_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.check_recursor_names_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.declare_supplied_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.fresh_universe_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_inductive_metadata_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.install_rules_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.inductive.reserve_names_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.absent_arguments_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.apply_many_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_1 Kernel.nbe.Engine.charge_probe
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_1

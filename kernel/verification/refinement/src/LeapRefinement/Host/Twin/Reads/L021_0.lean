@@ -21,7 +21,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.error.ErrorDiagnostic.refresh_storage
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.error.ErrorDiagnostic.with_provisional_constants
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Nested.replace_uncached_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Nested.restore_recursor_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Recursors.declarations_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.validate_all
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bits_context
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bits_on_false
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.euclid_lam
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.fix_context
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_type
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_value
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L021_0

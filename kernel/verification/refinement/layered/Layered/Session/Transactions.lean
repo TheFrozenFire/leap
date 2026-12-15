@@ -112,7 +112,7 @@ theorem interner_freeze_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.E
   obtain ⟨base1, hb1, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  show (back base1).flat = _
+  change (back base1).flat = _
   rw [hback]
   exact interner_freeze_loop_flat _ _ _ _ _ _ _ hb1
 
@@ -333,6 +333,115 @@ theorem interner_freeze_leases {K V : Type} {H : core.hash.Hash K} {E : core.cmp
   iterate 5 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h; rfl
 
+private theorem universes_freeze_backing {u u' : term.Universes}
+    (hu : term.Universes.freeze u = Result.ok u') :
+    u'.levels.leases = u.levels.leases ∧
+    u'.levels.base.flat.isNone = u.levels.base.flat.isNone ∧
+    u'.map.leases = u.map.leases ∧
+    u'.map.base.flat.isNone = u.map.base.flat.isNone := by
+  unfold term.Universes.freeze at hu
+  obtain ⟨⟨b1, a⟩, ha, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨⟨b2, i⟩, hi, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  cases Result.ok_injective hu
+  obtain ⟨hlL, hlF⟩ := arena_freeze_backing ha
+  exact ⟨hlL, hlF, interner_freeze_leases hi, congrArg Option.isNone (interner_freeze_flat hi)⟩
+
+private theorem freeze_step_ok {α β γ δ ε ζ η : Type} {c : Bool}
+    {k : Result (α × β × γ × δ × ε × ζ × η × Bool)}
+    {x1 : α} {x2 : β} {x3 : γ} {x4 : δ} {x5 : ε} {x6 : ζ} {x7 : η}
+    {a1 : α} {a2 : β} {a3 : γ} {a4 : δ} {a5 : ε} {a6 : ζ} {th : η}
+    (h : (if c then k else Result.ok (x1, x2, x3, x4, x5, x6, x7, false)) =
+      Result.ok (a1, a2, a3, a4, a5, a6, th, true)) :
+    k = Result.ok (a1, a2, a3, a4, a5, a6, th, true) := by
+  cases c with
+  | false =>
+    rw [ite_eq_right Bool.false_ne_true] at h
+    exact absurd (congrArg (fun p => p.2.2.2.2.2.2.2) (Result.ok_injective h)) Bool.false_ne_true
+  | true =>
+    rw [ite_eq_left rfl] at h
+    exact h
+
+private theorem storage_freeze_backing {sc sc' : scope_backend.Storage}
+    (hsc : scope_backend.Storage.freeze sc = Result.ok (true, sc')) :
+    sc'.packed.leases = sc.packed.leases ∧
+    sc'.extra.leases = sc.extra.leases ∧
+    sc'.level_args.leases = sc.level_args.leases ∧
+    sc'.wide_masks.leases = sc.wide_masks.leases ∧
+    sc'.nats.leases = sc.nats.leases ∧
+    sc'.strs.leases = sc.strs.leases ∧
+    sc'.free_bounds.leases = sc.free_bounds.leases ∧
+    sc'.packed.base.flat.isNone = sc.packed.base.flat.isNone ∧
+    sc'.extra.base.flat.isNone = sc.extra.base.flat.isNone ∧
+    sc'.level_args.base.flat.isNone = sc.level_args.base.flat.isNone ∧
+    sc'.wide_masks.base.flat.isNone = sc.wide_masks.base.flat.isNone ∧
+    sc'.nats.base.flat.isNone = sc.nats.base.flat.isNone ∧
+    sc'.strs.base.flat.isNone = sc.strs.base.flat.isNone ∧
+    sc'.free_bounds.base.flat.isNone = sc.free_bounds.base.flat.isNone ∧
+    sc'.hints.heads.leases = sc.hints.heads.leases ∧
+    sc'.hints.previous.leases = sc.hints.previous.leases ∧
+    sc'.hints.packed = sc.hints.packed ∧
+    sc'.base_len = sc.base_len ∧
+    (HintBasesUnpacked sc.hints → HintBasesUnpacked sc'.hints) := by
+  unfold scope_backend.Storage.freeze at hsc
+  obtain ⟨l0, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  cases l0
+  case true => rw [ite_eq_left rfl] at hsc; cases (Prod.mk.inj (Result.ok_injective hsc)).1
+  rw [ite_eq_right Bool.false_ne_true] at hsc
+  obtain ⟨l1, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  cases l1
+  case true => rw [ite_eq_left rfl] at hsc; cases (Prod.mk.inj (Result.ok_injective hsc)).1
+  rw [ite_eq_right Bool.false_ne_true] at hsc
+  obtain ⟨l2, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  cases l2
+  case true => rw [ite_eq_left rfl] at hsc; cases (Prod.mk.inj (Result.ok_injective hsc)).1
+  rw [ite_eq_right Bool.false_ne_true] at hsc
+  obtain ⟨s1, hs1, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  obtain ⟨⟨b3, pk⟩, hpk, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  obtain ⟨⟨a1, a2, a3, a4, a5, a6, th, ok1⟩, hrest, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsc)
+  obtain ⟨f1, f2, fb, ft, ftb, rfl⟩ := flush_free_tail_backing hs1
+  have hpkB := arena_freeze_backing hpk
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c1, x1⟩, h1, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c2, x2⟩, h2, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c3, x3⟩, h3, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c4, x4⟩, h4, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c5, x5⟩, h5, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c6, x6⟩, h6, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c7, x7⟩, h7, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have hrest := freeze_step_ok hrest
+  obtain ⟨⟨c8, x8⟩, h8, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
+  have htu := Result.ok_injective hrest
+  obtain ⟨hx1, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hx2, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hx3, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hx4, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hx5, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hx6, htu⟩ := Prod.mk.inj htu
+  obtain ⟨hth, -⟩ := Prod.mk.inj htu
+  subst hx1 hx2 hx3 hx4 hx5 hx6 hth
+  obtain ⟨e1, e1'⟩ := arena_freeze_backing h1
+  obtain ⟨e2, e2'⟩ := arena_freeze_backing h2
+  obtain ⟨e3, e3'⟩ := arena_freeze_backing h3
+  obtain ⟨e4, e4'⟩ := arena_freeze_backing h4
+  obtain ⟨e5, e5'⟩ := arena_freeze_backing h5
+  obtain ⟨e6, e6'⟩ := arena_freeze_backing h6
+  have e7 := interner_freeze_leases h7
+  have e8 := interner_freeze_leases h8
+  have f2' : fb.base.flat.isNone = sc.free_bounds.base.flat.isNone := by rw [f2]
+  have hh := interner_freeze_flat h7
+  have hp := interner_freeze_flat h8
+  exact ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2',
+    e7, e8, rfl, rfl, HintBasesUnpacked.of_isNone (congrArg Option.isNone hh) (congrArg Option.isNone hp)⟩
+
 /-- `Terms::freeze` keeps the representation a term store's leases and mappings describe. -/
 theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Result.ok t') :
     TermsBackingKept t t' := by
@@ -343,102 +452,11 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   cases Result.ok_injective h
   have hbt : b = true := massert_ok hb
   subst hbt
-  unfold term.Universes.freeze at hu
-  obtain ⟨⟨b1, a⟩, ha, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
-  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
-  obtain ⟨⟨b2, i⟩, hi, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
-  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
-  cases Result.ok_injective hu
-  obtain ⟨hlL, hlF⟩ := arena_freeze_backing ha
-  have hmL := interner_freeze_leases hi
-  have hmF := interner_freeze_flat hi
-  unfold scope_backend.Storage.freeze at hsc
-  obtain ⟨l0, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  cases l0
-  case true =>
-    rw [if_pos rfl] at hsc
-    cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
-  obtain ⟨l1, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  cases l1
-  case true =>
-    rw [if_pos rfl] at hsc
-    cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
-  obtain ⟨l2, -, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  cases l2
-  case true =>
-    rw [if_pos rfl] at hsc
-    cases (Prod.mk.inj (Result.ok_injective hsc)).1
-  rw [if_neg Bool.false_ne_true] at hsc
-  obtain ⟨s1, hs1, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  obtain ⟨⟨b3, pk⟩, hpk, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  obtain ⟨⟨a1, a2, a3, a4, a5, a6, th, ok1⟩, hrest, hsc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsc
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsc)
-  obtain ⟨f1, f2, fb, ft, ftb, rfl⟩ := flush_free_tail_backing hs1
-  have hpkB := arena_freeze_backing hpk
-  split at hrest
-  case isFalse => cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj
-    (Prod.mk.inj (Result.ok_injective hrest)).2).2).2).2).2).2).2
-  obtain ⟨⟨c1, x1⟩, h1, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c1
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c2, x2⟩, h2, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c2
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c3, x3⟩, h3, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c3
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c4, x4⟩, h4, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c4
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c5, x5⟩, h5, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c5
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c6, x6⟩, h6, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c6
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c7, x7⟩, h7, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  cases c7
-  case false =>
-    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
-    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
-  try simp only [↓reduceIte] at hrest
-  obtain ⟨⟨c8, x8⟩, h8, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  try dsimp only at hrest
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := by simpa only [Prod.mk.injEq] using Result.ok_injective hrest
-  obtain ⟨e1, e1'⟩ := arena_freeze_backing h1
-  obtain ⟨e2, e2'⟩ := arena_freeze_backing h2
-  obtain ⟨e3, e3'⟩ := arena_freeze_backing h3
-  obtain ⟨e4, e4'⟩ := arena_freeze_backing h4
-  obtain ⟨e5, e5'⟩ := arena_freeze_backing h5
-  obtain ⟨e6, e6'⟩ := arena_freeze_backing h6
-  have e7 := interner_freeze_leases h7
-  have e8 := interner_freeze_leases h8
-  have f2' : fb.base.flat.isNone = t.scope.free_bounds.base.flat.isNone := by rw [f2]
-  refine ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2', e7, e8, rfl, rfl,
-    hlL, hlF, hmL, by rw [hmF], ?_⟩
-  have hh := interner_freeze_flat h7
-  have hp := interner_freeze_flat h8
-  exact HintBasesUnpacked.of_isNone (congrArg Option.isNone hh) (congrArg Option.isNone hp)
+  obtain ⟨hlL, hlF, hmL, hmF⟩ := universes_freeze_backing hu
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19⟩ :=
+    storage_freeze_backing hsc
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18,
+    hlL, hlF, hmL, hmF, h19⟩
 
 
 end Layered.Stateful
@@ -593,7 +611,7 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
     ⟨copyMaps.1, (Leap.Image.map_begin_flat hm4).trans copyMaps.2⟩,
     localFlat, (Leap.Image.map_begin_flat hm3).trans copiesFlat, closuresUp⟩
-  show match om.undo with
+  change match om.undo with
     | none => k + 1 = 0
     | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
   rw [hu]
@@ -783,11 +801,11 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
   cases Result.ok_injective hb
   obtain ⟨hfr, u, hu, hcases⟩ := owner_commit_frame hom
-  refine ⟨v1, by simpa using v2, v3, v4, v5.commit hm3, v6.commit hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
+  refine ⟨v1, by simp, v3, v4, v5.commit hm3, v6.commit hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
     by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_,
     ⟨copyMaps.1, (Leap.Image.map_commit_flat hm4).trans copyMaps.2⟩,
     localFlat, (Leap.Image.map_commit_flat hm3).trans copiesFlat, closuresUp⟩
-  show match om.undo with
+  change match om.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
   rw [hu] at v13

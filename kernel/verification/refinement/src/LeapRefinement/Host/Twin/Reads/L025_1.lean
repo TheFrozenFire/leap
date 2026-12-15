@@ -31,7 +31,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.beq
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.bits_function_schemas
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.ble
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.decides_bool_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.decides_le
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.fix_schemas
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.power
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.shift_left
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.shift_right
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.native.Verifier.sub
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.quotient.check_replayed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L025_1 Kernel.quotient.declare
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L025_1

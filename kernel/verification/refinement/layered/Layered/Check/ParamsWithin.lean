@@ -210,7 +210,7 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
   cases Result.ok_injective hi
   have hall := any_false (Q := fun l => InScope (arenaCell t.u.levels) ps.val hnd l) (p0 := (t, ps)) slice_pops
     (fun x b p' hx => by
-      simp only [inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
+      simp only [inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
       obtain ⟨b0, hb0, hx⟩ := bind_eq_ok hx
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
       exact ⟨rfl, fun hb => allowed_inScope hnd hb0 (by simpa using hb)⟩) _ _ _ ha rfl
@@ -323,26 +323,26 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
           finish todo2 seen1 hl hsub1 (by rw [hv]; exact hwalk extra hcl hch)
             (fun x hx => by rw [hv]; exact List.mem_append_left _ hx) (.inl he1)
       cases view with
-      | App a b1 =>
+      | App a b1 | Lam a b1 | Pi a b1 =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
-      | Lam a b1 =>
-        subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
-      | Pi a b1 =>
-        subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        peel h as ⟨todo3, hpB⟩
+        exact key todo3 [a, b1] h (by
+          rw [Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA, List.append_assoc]
+          rfl) trivial (fun _ hc => hc)
       | Let a b1 c =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1, c] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        peel h as ⟨todo3, hpB⟩
+        peel h as ⟨todo4, hpC⟩
+        exact key todo4 [a, b1, c] h (by
+          rw [Layered.Nbe.vec_push hpC, Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA]
+          simp only [List.append_assoc, List.singleton_append]
+          rfl) trivial (fun _ hc => hc)
       | Proj n1 i a =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        exact key todo2 [a] h (Layered.Nbe.vec_push hpA) trivial (fun _ hc => hc)
       | «Sort» l =>
         subst n
         unwind h
@@ -358,8 +358,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         · simp only [hb, ↓reduceIte, bind_ok] at h
           exact key _ [] h (by simp) (by simp [NodeLevelsOK, hLvl, he hb]) (by simp [nodeChildren])
         · have hf : empty = false := Bool.eq_false_iff.mpr hb
-          simp only [hf, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
-            bind_ok, Aeneas.Std.bind_assoc] at h
+          simp only [hf, Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at h
           obtain ⟨bad, hArgs, h⟩ := bind_eq_ok h
           cases bad
           · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h

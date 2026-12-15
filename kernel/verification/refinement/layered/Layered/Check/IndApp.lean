@@ -96,7 +96,7 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
         have hlen : levels.val.length = 0 := by
           simpa [Slice.length] using Result.ok_injective hm
         exact (List.length_eq_zero_iff.mp hlen).symm
-      · simp only [he, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hm
+      · simp only [he] at hm
         obtain ⟨source, hsource, hcmp⟩ := with_const_universe_args_spec hw hp hls hm
         rw [← hsource]
         apply slice_u32_ne_false

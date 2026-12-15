@@ -233,19 +233,20 @@ structure ConcurrentRuntime where
   pinned : CodePinned code sessionEntryCode
   caller : Leap.Statement.WellBehavedCaller sessionDiscipline log
 
-/-- One step of `Leap.Statement.OpenCalls`, through its own compiled matcher so that the fold below
-is `rfl`-equal to `OpenCalls`. -/
+/-- One step of `Leap.Statement.OpenCalls`, matching its `foldl` body. -/
 private def ocStep {p : Nat} (acc : List (Activation p × Call)) (l : Label sessionABI p) :
     List (Activation p × Call) :=
-  Leap.Statement.OpenCalls.match_1 (p := p) (motive := fun _ => List (Activation p × Call))
-    l.observation
-    (fun c args => (l.activation, c) :: acc)
-    (fun call args ret outputs => acc.filter fun x => decide (x.1 ≠ l.activation))
-    (fun call args => acc.filter fun x => decide (x.1 ≠ l.activation))
-    (fun x => acc)
+  match l.observation with
+  | .enterABI c _ => (l.activation, c) :: acc
+  | .leaveABI .. | .leaveUnwoundABI .. => acc.filter fun x => decide (x.1 ≠ l.activation)
+  | _ => acc
 
 private theorem openCalls_eq {p : Nat} (l : List (Label sessionABI p)) :
-    Leap.Statement.OpenCalls l = l.foldl ocStep [] := rfl
+    Leap.Statement.OpenCalls l = l.foldl ocStep [] := by
+  unfold Leap.Statement.OpenCalls
+  congr 1
+  funext acc lbl
+  cases lbl with | mk _ obs => cases obs <;> rfl
 
 private theorem openPublicStep_map {p : Nat} (acc : List (Activation p × Call))
     (l : Label sessionABI p) :
@@ -314,7 +315,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
     · cases hra : receiverAccess c with
       | none => trivial
       | shared id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
         intro act' hmem
         obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
         obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.shared
@@ -322,7 +323,7 @@ theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
         exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
           (uses_input_exclusive_of hr)).2 (by simp)
       | exclusive id =>
-        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
+        change ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
           (act', ReceiverAccess.shared id) ∉ OpenPublic pre
         intro act'
         constructor
@@ -367,7 +368,7 @@ theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracket
 private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l x : Label sessionABI p}
     (h : pre ++ [l] <+: [x]) : pre = [] ∧ l = x := by
   have hlen : (pre ++ [l]).length ≤ ([x] : List (Label sessionABI p)).length := List.IsPrefix.length_le h
-  simp only [List.length_append, List.length_singleton, List.length_cons, List.length_nil] at hlen
+  simp only [List.length_append, List.length_cons, List.length_nil] at hlen
   have h2 : pre.length = 0 := by omega
   have h3 : pre = [] := List.eq_nil_of_length_eq_zero h2
   subst h3

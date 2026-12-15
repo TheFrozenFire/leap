@@ -30,82 +30,131 @@ theorem OnceLockState.alloc_page_super {p : Nat} (s : OnceLockState p) (k : Page
   unfold OnceLockState.alloc
   exact OnceLockState.set_page_super _ _ _ _ _ _
 
-set_option maxHeartbeats 4000000 in
+private theorem superNone_of_onceLocks_eq {p : Nat} {s t : CellState p}
+    (h : t.onceLocks = s.onceLocks) (hs : SuperNone s) : SuperNone t := by
+  intro k c
+  rw [h]
+  exact hs k c
+
+private theorem siteEffect_superNone {p : Nat} {owner : Activation p} {tls : ThreadLocal p} {pos : Nat}
+    {s t : CellState p} {r : ReplyAt Generated.signature} {preds : List Nat}
+    (heff : SiteEffect owner tls pos s r t preds)
+    (hnot : ∀ k a v tk, r ≠ ⟨.onceLockNew k .super, a, v, tk⟩)
+    (hs : SuperNone s) : SuperNone t := by
+  obtain ⟨site, arg, val, tk⟩ := r
+  cases site with
+  | onceLockNew k0 lv =>
+    cases lv with
+    | super => exact absurd rfl (hnot k0 arg val tk)
+    | page =>
+      have h := congrArg CellState.onceLocks heff.2.1
+      intro k c
+      rw [h, OnceLockState.alloc_page_super]
+      exact hs k c
+  | onceLockGetMut _ =>
+    obtain ⟨h1, -⟩ := heff
+    rw [hs] at h1
+    cases h1
+  | onceLockGetMutBack _ =>
+    obtain ⟨-, ⟨_, h1⟩, -⟩ := heff
+    rw [hs] at h1
+    cases h1
+  | onceLockTake _ =>
+    have h := congrArg CellState.onceLocks heff.2.2.1
+    intro k c
+    rw [h, OnceLockState.set_page_super]
+    exact hs k c
+  | localKeyGet | atomicBoolLoad | exclusive _ | vecCapacity _ | hintTailCapacity | cacheCapacity
+  | onceLockGetOrInit _ _ | channelNew _ =>
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.2.1) hs
+  | atomicUpdate | mappedAligned | storeSize | decodedBytes _
+  | arcStrongCount _ | arcPtrEqImage
+  | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0 =>
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.1) hs
+  | mutexNew m =>
+    cases m <;> exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.2.1) hs
+  | mutexLock _ =>
+    obtain ⟨_, _, _, _, -, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | mutexUnlock _ =>
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | mutexIntoInner =>
+    obtain ⟨_, -, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | send _ =>
+    obtain ⟨_, _⟩ := arg
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | recv _ =>
+    obtain ⟨_, _, -, -, ht⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | senderClone _ =>
+    obtain ⟨_, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | spawn =>
+    obtain ⟨_, _⟩ := arg
+    cases val with
+    | Ok _ => exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.2.1) hs
+    | Err _ => exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.1) hs
+  | processId | fileOpen | fileSyncAll | fsRename | removeFile
+  | bufNew | bufWriteAll | bufFlush | bufSeek | bufStreamPosition | bufIntoInner =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+
 /-- A cell effect that allocates no super cell keeps every super entry absent. -/
 theorem cellEffect_superNone {A : ABI} {p pos : Nat} {s t : CellState p} {l : Label A p} {preds : List Nat}
     (heff : CellEffect s l pos t preds)
     (hnot : ∀ k a v tk, l.observation ≠ .returnSite ⟨.onceLockNew k .super, a, v, tk⟩)
     (hs : SuperNone s) : SuperNone t := by
-  obtain ⟨th, td, tt, tol, tm, tf⟩ := t
   obtain ⟨act, obs⟩ := l
-  cases obs
-  case envFile e =>
+  cases obs with
+  | envFile _ =>
     obtain ⟨_, -, ht, -⟩ := heff
-    intro k c
-    have := congrArg (fun st : CellState p => st.onceLocks.entries k .super c) ht
-    simp only at this
-    rw [this]; exact hs k c
-  case returnSite r =>
-    obtain ⟨tls, -, heff⟩ := heff
-    obtain ⟨site, arg, val, tk⟩ := r
-    cases site
-    case onceLockNew k0 lv =>
-      cases lv
-      · exact absurd rfl (hnot k0 arg val tk)
-      · obtain ⟨-, ht, -⟩ := heff
-        simp only [CellState.mk.injEq] at ht
-        obtain ⟨-, -, -, rfl, -, -⟩ := ht
-        intro k c
-        rw [OnceLockState.alloc_page_super]
-        exact hs k c
-    case onceLockGetMut k0 =>
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | returnSite _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    exact siteEffect_superNone heff (fun k a v tk h => hnot k a v tk (congrArg Observation.returnSite h)) hs
+  | onceLockInit _ _ lv _ _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    cases lv with
+    | super =>
       obtain ⟨h1, -⟩ := heff
       rw [hs] at h1
       cases h1
-    case onceLockGetMutBack k0 =>
-      obtain ⟨-, ⟨held, h1⟩, -⟩ := heff
-      rw [hs] at h1
-      cases h1
-    case onceLockTake k0 =>
-      obtain ⟨-, -, ht, -⟩ := heff
-      simp only [CellState.mk.injEq] at ht
-      obtain ⟨-, -, -, rfl, -, -⟩ := ht
+    | page =>
+      have h := congrArg CellState.onceLocks heff.2.1
       intro k c
-      rw [OnceLockState.set_page_super]
+      rw [h, OnceLockState.set_page_super]
       exact hs k c
-    case mutexNew m =>
-      intro k c
-      cases m <;> (unfold SiteEffect at heff; aesop)
-    case send k0 =>
-      intro k c
-      obtain ⟨tx, v⟩ := arg
-      unfold SiteEffect at heff
-      aesop
-    case spawn =>
-      intro k c
-      obtain ⟨x, start⟩ := arg
-      unfold SiteEffect at heff
-      cases val <;> aesop
-    all_goals unfold SiteEffect at heff
-    all_goals intro k c
-    all_goals unfold SuperNone at hs
-    all_goals aesop
-  case onceLockInit t0 k0 lv c0 val =>
-    obtain ⟨tls, -, heff⟩ := heff
-    cases lv
-    · obtain ⟨h1, -⟩ := heff
-      rw [hs] at h1
-      cases h1
-    · obtain ⟨-, ht, -⟩ := heff
-      simp only [CellState.mk.injEq] at ht
-      obtain ⟨-, -, -, rfl, -, -⟩ := ht
-      intro k c
-      rw [OnceLockState.set_page_super]
-      exact hs k c
-  all_goals obtain ⟨tls, -, heff⟩ := heff
-  all_goals intro k c
-  all_goals unfold SuperNone at hs
-  all_goals aesop
+  | worker _ _ =>
+    obtain ⟨_, -, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | pushScope _ _ _ _ =>
+    obtain ⟨_, -, _, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | popScope _ | flagWrite _ _ =>
+    obtain ⟨_, -, _, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | poll f _ _ =>
+    obtain ⟨_, -, heff⟩ := heff
+    cases f with
+    | allocated _ => exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.2.1) hs
+    | never => exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks heff.1) hs
+  | dropPublic _ | enterABI _ _ | leaveABI _ _ _ _ | beginSite _ _ _ | draw _ _ _ | leaveThread _
+  | beginStagedDrop _ _ | endStagedDrop _ _ | leaveUnwoundSite _ _ _ | leaveUnwoundABI _ _ | leaveUnwoundThread _ =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | enterThread _ =>
+    obtain ⟨_, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | dropBuffer _ _ =>
+    obtain ⟨_, -, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
+  | unwindMutex _ _ _ =>
+    obtain ⟨_, -, _, _, -, -, ht, -⟩ := heff
+    exact superNone_of_onceLocks_eq (congrArg CellState.onceLocks ht) hs
 
 /-- The reference row keeps every super entry absent at a label that allocates no super cell. -/
 theorem refStep_superNone {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat} {s t : CellState p}

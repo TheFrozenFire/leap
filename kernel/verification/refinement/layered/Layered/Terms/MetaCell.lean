@@ -495,8 +495,8 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
     cases Result.ok_injective hg
     have hvv := tail_push_val hv
     rw [hemp, List.nil_append] at hvv
-    refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, by simp [cast_usize_val],
-      fun _ => .inr (by simp [cast_usize_val]), fun _ _ => by simp [hvv, cast_usize_val]⟩
+    refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, by simp,
+      fun _ => .inr (by simp), fun _ _ => by simp [hvv]⟩
     · unfold tailBound
       simp only [cast_usize_val, show ¬ index.val ≤ e by omega, ↓reduceIte, hemp]
       split <;> simp
@@ -849,7 +849,6 @@ theorem NodeLevelsOK.of_nodeSame {P : U32 → Prop} {old node : expr_ast.Node} (
     (h : NodeLevelsOK P node) : NodeLevelsOK P old := by
   cases old <;> cases node <;> simp only [NodeSame] at hs <;> simp only [NodeLevelsOK] at h ⊢
   all_goals first
-    | trivial
     | (subst hs; exact h)
     | (obtain ⟨rfl, hus⟩ := hs; rw [hus]; exact h)
 
@@ -938,7 +937,7 @@ private theorem pair_index {a : Std.Array U32 2#usize} {i : Usize} (hi : i.val <
   have hl : a.val.length = 2 := a.property
   unfold Std.Array.index_usize
   have hx : a[i]? = some (a.val[i.val]'(by omega)) := by
-    show a.val[i.val]? = _
+    change a.val[i.val]? = _
     exact List.getElem?_eq_getElem (by omega)
   rw [hx]
   simp [List.getD, List.getElem?_eq_getElem (show i.val < a.val.length by omega)]
@@ -979,7 +978,7 @@ theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bo
       pair_index (show (1#usize : Usize).val < 2 by decide), bind_ok]
     have hbid : boundId b = (b.val.getD 0 0#u32).val := rfl
     by_cases hc : b.val.getD (0#usize : Usize).val 0#u32 < e
-    · rw [if_pos hc]
+    · rw [ite_eq_left hc]
       have hcv : (b.val.getD 0 0#u32).val < e.val := (UScalar.lt_equiv _ _).mp hc
       have hmk : lo.val + (len.val - lo.val) / 2 < k := by
         by_contra hge
@@ -990,9 +989,9 @@ theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bo
           lo.val + (len.val - lo.val) / 2 + 1 := by
         rw [usize_wrapping_add_val _ _ (by rw [hmid]; simp; omega), hmid]; rfl
       exact ih _ _ (by rw [hval1]; omega) (by rw [hval1]; omega) hkl hlen
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       by_cases hc2 : b.val.getD (0#usize : Usize).val 0#u32 > e
-      · rw [if_pos hc2]
+      · rw [ite_eq_left hc2]
         have hcv : e.val < (b.val.getD 0 0#u32).val := (UScalar.lt_equiv _ _).mp hc2
         have hkm : k < lo.val + (len.val - lo.val) / 2 := by
           by_contra hge
@@ -1000,7 +999,7 @@ theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bo
           · have := hsorted _ _ _ _ hlt2 hb hk; omega
           · rw [← heq] at hk; rw [hk] at hb; cases hb; omega
         exact ih _ _ (by rw [hmid]; omega) hlo (by rw [hmid]; exact hkm) (by rw [hmid]; omega)
-      · rw [if_neg hc2]
+      · rw [ite_eq_right hc2]
         have h1 : ¬ (b.val.getD 0 0#u32).val < e.val := fun h => hc ((UScalar.lt_equiv _ _).mpr h)
         have h2 : ¬ e.val < (b.val.getD 0 0#u32).val := fun h => hc2 ((UScalar.lt_equiv _ _).mpr h)
         have hkeq : k = lo.val + (len.val - lo.val) / 2 := by

@@ -23,7 +23,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.subsumes
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.find_hinted
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.meta_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.snapshot.write_staged
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.head_arity
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.rewind
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.same_nested_key
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.spine
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.subst_level
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_5

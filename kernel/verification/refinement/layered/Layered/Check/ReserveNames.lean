@@ -155,7 +155,7 @@ theorem reserve_names_sound {inp : parse.Input} {inds : Slice inductive.Ind} {ct
     all_goals (cases Result.ok_injective hu0; simp [SetMem, KernelModel.FiniteMap.empty])
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default,
     core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain,
-    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain,
+    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain',
     core.iter.traits.collect.IntoIterator.Blanket.into_iter,
     bind_ok] at h
   obtain ⟨sres, hloop, h⟩ := bind_eq_ok h

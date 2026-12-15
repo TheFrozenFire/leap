@@ -328,7 +328,6 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
       cvis, primitive, fun ne => member (by simp [ne]), validate, call⟩
 
 
-set_option maxHeartbeats 1500000 in
 -- The primitive checker inlines the guards for the family, constructor and equality rows.
 theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk eq : U32}
@@ -539,8 +538,9 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
     simp only [core.option.Option.ok_or, bind_ok, alloc.string.String.as_str, encoded] at call
     obtain ⟨elim, kelim, call⟩ := bind_eq_ok call
     have eflags : elim = decide (kind = toStr "lift" ∨ kind = toStr "ind") := by
+      clear call
       by_cases lift : kind = toStr "lift" <;> by_cases ind : kind = toStr "ind" <;>
-        simp_all
+        simp [lift, ind] at kelim ⊢ <;> exact kelim
     subst elim
     obtain ⟨stage, choice, call⟩ := bind_eq_ok call
     have picked : (∃ e mk, stage = .inl (e, mk) ∧

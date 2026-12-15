@@ -149,7 +149,7 @@ theorems = [{ theorem = "Layered.Stateful.infer_under_simP" }]
 [contracts."Kernel.parse.query.Input.is_def_eq_under"]
 theorems = [{ theorem = "Layered.Stateful.is_def_eq_under_simP" }]
 
-[contracts."Kernel.parse.query.Input.query"]
+[contracts."Kernel.parse.query.Input.query'"]
 theorems = [{ theorem = "Layered.Stateful.query_simP" }]
 
 [contracts."Kernel.parse.query.Input.query_loop0_loop0"]

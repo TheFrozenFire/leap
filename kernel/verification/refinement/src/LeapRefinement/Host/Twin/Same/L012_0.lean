@@ -13,7 +13,18 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.check.Checker.local
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.declaration.identical.Input.identical_block
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.inductive.copy_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.inductive.copy_levels.go
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.inductive.copy_levels.go_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.arrow
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.hole
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.konst
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.lit
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.prop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.nbe.Engine.impl.string_expansion_supported
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.nbe.canonical_string_package
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.parse.Input.node
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L012_0

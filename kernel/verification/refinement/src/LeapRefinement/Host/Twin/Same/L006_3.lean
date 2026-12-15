@@ -19,7 +19,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.new_root
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.release_checking_memory
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.arena.Encoder.address_literal_support
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.term
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.validate_rules
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.reorder_jobs_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.check_quotient_members_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.quotient_member
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.register_installed_loop2
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.restore_partial_definitions
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L006_3

@@ -27,7 +27,14 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.parse.views.Input.view_declaration_name
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.parse.views.ModuleViews.canonical_ranks
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.quotient.prerequisite
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backend.Storage.try_meta_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.from_image
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.write_bootstrap
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L006_4

@@ -15,7 +15,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.Nested.source_error_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.Nested.source_error_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.computed_head
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.dependencies.check
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.find_nested_key_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.fresh_universe
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.ind_app.closure_3.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.independent
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.may_have_nested_loop0_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.params_within
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.reject_block_nested_names
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_1 Kernel.inductive.reject_omitted_reductions_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L006_1

@@ -3,6 +3,7 @@
 import csv
 from functools import cache
 import hashlib
+import json
 from pathlib import Path
 import re
 import textwrap
@@ -76,7 +77,7 @@ def refused_present():
     """The refused symbols the stamped image defines."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     return sorted(n for n in REFUSED
-                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"(?![\w.'])", text, re.M))
 
 
 def refusal(extra):
@@ -114,20 +115,151 @@ def check_arc_reads(bodies):
         },
     }
     for operation, callers in expected.items():
-        call = re.compile(r"(?<![.\w])" + re.escape(operation) + r"(?![.\w])")
+        call = re.compile(r"(?<![.\w'])" + re.escape(operation) + r"(?![.\w'])")
         counts = {}
-        for name, body in bodies.items():
-            uses = call.findall(body.partition(":=")[2])
+        open_helpers, owner_to_helper, _, _ = recursion_metadata()
+        for name in bodies:
+            if name in open_helpers:
+                continue
+            uses = call.findall(logical_rhs(bodies, owner_to_helper, name))
             if uses:
                 counts[name] = len(uses)
         if counts != callers:
             raise ValueError(f"{operation}: expected calls {callers}, found {counts}")
 
 
+
+# Qualified Lean identifier token: preserves apostrophes in primed names (e.g. `diagnostic'`, `closure'`).
+IDENT_TOKEN = re.compile(r"(?<![\w.'])([A-Za-z_][\w.«»']*)")
+
+
+def _no_dup_object_pairs(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate JSON key in aeneas-recursion metadata: {k!r}")
+        obj[k] = v
+    return obj
+
+
+@cache
+def recursion_metadata(funs_path=None):
+    """Parse and validate `-- aeneas-recursion <JSON>` metadata and `derive_fix_eq` callee lists from `Funs.lean`."""
+    path = Path(funs_path) if funs_path is not None else (GEN / "Funs.lean")
+    text = path.read_text()
+    open_helpers = {}
+    mutual_groups = []
+    fix_callees = {}
+    for line in text.splitlines():
+        if line.startswith("-- aeneas-recursion"):
+            m = re.fullmatch(r"-- aeneas-recursion (\{.*\})", line)
+            if not m:
+                raise ValueError(f"malformed aeneas-recursion metadata line: {line!r}")
+            data = json.loads(m.group(1), object_pairs_hook=_no_dup_object_pairs)
+            if not isinstance(data, dict):
+                raise ValueError(f"aeneas-recursion metadata must be a JSON object: {line!r}")
+            raw_helpers = data.get("open_helpers")
+            raw_groups = data.get("mutual_groups")
+            if not isinstance(raw_helpers, dict) or not isinstance(raw_groups, list):
+                raise ValueError(f"aeneas-recursion metadata missing open_helpers or mutual_groups: {line!r}")
+            for helper, owner in raw_helpers.items():
+                if not isinstance(helper, str) or not isinstance(owner, str) or not helper or not owner:
+                    raise ValueError(f"invalid open_helpers entry: {helper!r} -> {owner!r}")
+                if helper in open_helpers:
+                    raise ValueError(f"duplicate open_helpers entry for {helper}")
+                open_helpers[helper] = owner
+            for group in raw_groups:
+                if not isinstance(group, list) or len(group) < 2 or not all(isinstance(g, str) and g for g in group):
+                    raise ValueError(f"invalid mutual_groups entry: {group!r}")
+                mutual_groups.append(list(group))
+        elif line.startswith("derive_fix_eq"):
+            m = re.fullmatch(r"derive_fix_eq\s+(\S+)\s+(\S+)\s+\[([^\]]*)\]\s*", line)
+            if not m:
+                raise ValueError(f"malformed derive_fix_eq line: {line!r}")
+            owner, helper, callees_str = m.group(1), m.group(2), m.group(3).strip()
+            if owner in fix_callees:
+                raise ValueError(f"duplicate derive_fix_eq for {owner}")
+            if callees_str:
+                callees_list = [c.strip() for c in callees_str.split(",")]
+                if any(not c for c in callees_list):
+                    raise ValueError(f"empty callee entry in derive_fix_eq for {owner}: {line!r}")
+            else:
+                callees_list = []
+            fix_callees[owner] = (helper, callees_list)
+    owner_to_helper = {}
+    for helper, owner in open_helpers.items():
+        if owner in owner_to_helper:
+            raise ValueError(f"multiple open helpers for {owner}: {owner_to_helper[owner]}, {helper}")
+        owner_to_helper[owner] = helper
+    for owner, (helper, _) in fix_callees.items():
+        if open_helpers.get(helper) != owner:
+            raise ValueError(f"derive_fix_eq helper mismatch: {helper} -> {open_helpers.get(helper)} vs {owner}")
+    fix_callees = {owner: callees_list for owner, (_, callees_list) in fix_callees.items()}
+    seen_group_members = set()
+    for group in mutual_groups:
+        for member in group:
+            if member in seen_group_members:
+                raise ValueError(f"duplicate mutual_groups member: {member}")
+            seen_group_members.add(member)
+    if seen_group_members != set(owner_to_helper):
+        missing_helpers = sorted(seen_group_members - set(owner_to_helper))
+        orphan_owners = sorted(set(owner_to_helper) - seen_group_members)
+        raise ValueError(
+            f"inconsistent mutual_groups/open_helpers: missing helpers={missing_helpers}, orphan owners={orphan_owners}"
+        )
+    if set(fix_callees) != set(owner_to_helper):
+        missing_eq = sorted(set(owner_to_helper) - set(fix_callees))
+        extra_eq = sorted(set(fix_callees) - set(owner_to_helper))
+        raise ValueError(
+            f"inconsistent derive_fix_eq/open_helpers: missing={missing_eq}, extra={extra_eq}"
+        )
+    return open_helpers, owner_to_helper, mutual_groups, fix_callees
+
+
+def strip_recursion_scaffold(text):
+    """Strip explicit-fixpoint scaffold lines (`-- aeneas-recursion`, `derive_open_mono`, `aeneas_fix%` pack defs, and
+    `derive_fix_eq`) before splitting `Funs.lean` into declarations so none bleed into preceding bodies."""
+    pat = re.compile(r"(?m)^(?:@\[[^\]]*\]\n)*def\s+\S+\s*:=\s*aeneas_fix%\s*\[")
+    out, pos = [], 0
+    while m := pat.search(text, pos):
+        out.append(text[pos:m.start()])
+        i = m.end() - 1
+        depth = 0
+        while i < len(text):
+            if text[i] == "[":
+                depth += 1
+            elif text[i] == "]":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    if i < len(text) and text[i] == "\n":
+                        i += 1
+                    break
+            i += 1
+        else:
+            raise ValueError("unclosed aeneas_fix% block in Funs.lean")
+        pos = i
+    out.append(text[pos:])
+    stripped = "".join(out)
+    stripped = re.sub(r"(?m)^-- aeneas-recursion \{.*\}\n?", "", stripped)
+    stripped = re.sub(r"(?m)^derive_open_mono\s+.*\n?", "", stripped)
+    stripped = re.sub(r"(?m)^derive_fix_eq\s+.*\n?", "", stripped)
+    return stripped
+
+
+def logical_rhs(bodies, owner_to_helper, name):
+    """RHS text of `name`, following its registered open-body helper when `name` is an explicit fixpoint getter."""
+    helper = owner_to_helper.get(name)
+    target = helper if helper is not None else name
+    if target not in bodies:
+        raise ValueError(f"missing body for {target} (owner {name})")
+    return bodies[target].partition(":=")[2]
+
+
 def declarations():
     # Aeneas separates declarations by top-level documentation comments. Keep
     # the complete declaring body, including nested branches and line breaks.
-    text = (GEN / "Funs.lean").read_text()
+    text = strip_recursion_scaffold((GEN / "Funs.lean").read_text())
     result = {}
     for block in re.split(r"^/-- ", text, flags=re.M)[1:]:
         found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
@@ -142,7 +274,7 @@ def external_models(source):
     reach a site as the kernel's own code does, and a derivation unfolds them in place, as library functions, rather
     than deriving cores of their own. A boundary (`catch_worker` over `catch_unwind`) is a site itself."""
     result = {}
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     # The linked file puts commands in column zero and indents their bodies.
     for command in re.split(r"(?m)(?=^[A-Za-z#@])", strip_lean_comments(source)):
         found = re.match(r"^(?:@\[[^\n]*?\][ \t]*)*(?:noncomputable\s+)?def\s+([^\s:(]+)", command)
@@ -154,8 +286,10 @@ def external_models(source):
 
 
 def callees(bodies):
-    """The generated functions each generated body names."""
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    """The generated functions each generated body names (with explicit-fixpoint open helpers attributed to their
+    owners alongside the mutual callees from `derive_fix_eq`)."""
+    token = IDENT_TOKEN
+    open_helpers, _, _, fix_callees = recursion_metadata()
     result = {}
     for name, body in bodies.items():
         found = set()
@@ -167,6 +301,23 @@ def callees(bodies):
                     found.add(candidate)
                     break
         result[name] = found
+    for helper, owner in open_helpers.items():
+        if helper not in result:
+            raise ValueError(f"open helper {helper} for {owner} not found in Funs.lean bodies")
+        if owner not in bodies:
+            raise ValueError(f"open helper owner {owner} not found in Funs.lean bodies")
+        if owner not in fix_callees:
+            raise ValueError(f"missing derive_fix_eq callees for {owner}")
+        unknown = [c for c in fix_callees[owner] if c not in bodies]
+        if unknown:
+            raise ValueError(f"unknown derive_fix_eq callees for {owner}: {unknown}")
+        helper_callees = [c for c in fix_callees[owner] if c in open_helpers]
+        if helper_callees:
+            raise ValueError(f"derive_fix_eq callees for {owner} reference open helpers: {helper_callees}")
+        logical = {open_helpers.get(c, c) for c in result[helper]}
+        logical.update(fix_callees[owner])
+        logical.discard(owner)
+        result[owner] = logical
     return result
 
 
@@ -180,7 +331,7 @@ def pure_closure(bodies, roots, allowed, methods, label):
     refused or opaque symbol outside `allowed`, and calls no dictionary method outside `methods`."""
     graph = callees(bodies)
     _, linked = linked_declarations()
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     dictionary = {name for name, body in bodies.items() if body.partition(":=")[2].lstrip().startswith("{")}
     closure, stack = set(), list(roots)
     while stack:
@@ -191,7 +342,7 @@ def pure_closure(bodies, roots, allowed, methods, label):
         stack.extend(graph[name])
     for name in sorted(closure):
         body = bodies[name].partition(":=")[2]
-        if called := [m for m in re.findall(r"(?<![\w.])\w+Inst\d*\.(\w+)", body) if m not in methods]:
+        if called := [m for m in re.findall(r"(?<![\w.'])[\w']+Inst\d*\.([\w']+)", body) if m not in methods]:
             raise ValueError(f"{label} calls the dictionary methods {called} in {name}")
         for symbol in set(token.findall(body)) - dictionary - allowed - set(roots):
             if symbol in BOUNDARIES or symbol in REFUSED:
@@ -221,17 +372,17 @@ def check_site_functions(bodies):
     for name in wrappers:
         body = " ".join(bodies[name].partition(":=")[2].split())
         if not name.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes") or not re.fullmatch(
-                r"do snapshot\.pages\.decoded_bytes (?:[\w.]+|\([\w. ]+\)) page", body):
+                r"do snapshot\.pages\.decoded_bytes (?:[\w.']+|\([\w.' ]+\)) page", body):
             raise ValueError(f"{name} is not a page record's delegation to decoded_bytes: {body}")
     record_calls = sorted(name for name, body in bodies.items()
-                          if re.search(r"(?<![\w.])\w+Inst\d*\.decoded_bytes(?![\w.])", body.partition(":=")[2]))
+                          if re.search(r"(?<![\w.'])[\w']+Inst\d*\.decoded_bytes(?![\w.'])", body.partition(":=")[2]))
     if record_calls != ["storage.page_cache.Cache.decode_page"]:
         raise ValueError(f"PageRecord::decoded_bytes has callers besides Cache::decode_page: {record_calls}")
 
     # The write-back of `OnceLock::get_mut` is its borrow's end: `take_slot`, its one reader, applies the back
     # function exactly once on every returning arm, binds the result, and never returns the function itself.
     readers = sorted(n for n, b in bodies.items()
-                     if re.search(r"(?<![\w.])std\.sync\.once_lock\.OnceLock\.get_mut(?![\w.])", b.partition(":=")[2]))
+                     if re.search(r"(?<![\w.'])std\.sync\.once_lock\.OnceLock\.get_mut(?![\w.'])", b.partition(":=")[2]))
     if readers != ["storage.page_cache.take_slot"]:
         raise ValueError(f"OnceLock::get_mut has readers besides take_slot: {readers}")
     slot = bodies["storage.page_cache.take_slot"].partition(":=")[2]
@@ -248,7 +399,11 @@ def check_site_functions(bodies):
             raise ValueError(f"take_slot does not apply {back} exactly once on an arm: {arm}")
         if not re.search(rf"\b{applied[0]}\b", arm.split(f"let {applied[0]} :=", 1)[1]):
             raise ValueError(f"take_slot drops the write-back {applied[0]}: {arm}")
-        if any(back in line for line in arm.splitlines() if line.strip().startswith("ok ")):
+        ok_lines = [line for line in arm.splitlines()
+                    if re.match(r"^(?:(?:_root_\.)?Aeneas\.Std\.Result\.)?ok\b", line.strip())]
+        if not ok_lines:
+            raise ValueError(f"take_slot has no returning ok line on an arm: {arm}")
+        if any(re.search(rf"\b{re.escape(back)}\b", line) for line in ok_lines):
             raise ValueError(f"take_slot returns {back}: {arm}")
 
     unlock = " ".join(bodies["storage.page_cache.unlock.source"].partition(":=")[2].split())
@@ -262,14 +417,21 @@ def instructions(bodies):
     sites = []
     for target, label in BOUNDARIES.items():
         seen = set()
-        for caller, body in bodies.items():
-            uses = list(re.finditer(r"(?<![.\w])" + re.escape(target) + r"(?![.\w])", body))
+        open_helpers, owner_to_helper, _, _ = recursion_metadata()
+        for caller in bodies:
+            if caller in open_helpers:
+                continue
+            helper = owner_to_helper.get(caller)
+            body = bodies[helper] if helper is not None else bodies[caller]
+            uses = list(re.finditer(r"(?<![.\w'])" + re.escape(target) + r"(?![.\w'])", body))
             if not uses:
                 continue
             # The compiler tables name mutually recursive groups and their
             # generated proofs; the source body identifies the instruction.
-            identity = "Kernel." + caller
-            for key in (identity, identity + ".mutual"):
+            candidates = ["Kernel." + caller, "Kernel." + caller + ".mutual"]
+            if helper is not None:
+                candidates.append("Kernel." + helper)
+            for key in candidates:
                 if (target, key) in edges:
                     seen.add(key)
             for i, use in enumerate(uses):
@@ -358,7 +520,7 @@ def concrete_arguments(bodies, callee):
     for name, body in bodies.items():
         # Restrict to the RHS; the declaration header also names the callee.
         rhs = body.partition(":=")[2]
-        for m in re.finditer(re.escape(callee) + r"(?![.\w])\s+(\S+)", rhs):
+        for m in re.finditer(re.escape(callee) + r"(?![.\w'])\s+(\S+)", rhs):
             inst = m[1]
             if inst not in bodies:
                 raise ValueError(f"{name}: unresolved specialization of {callee}: {inst}")
@@ -371,7 +533,7 @@ def concrete_arguments(bodies, callee):
 
 def callback_instances(target, caller, body, bodies):
     if target == "parse.catch_worker":
-        m = re.search(r"parse\.catch_worker\s+(?:\(([\w.]+)\s+(\w+)\)|([\w.]+))", body)
+        m = re.search(r"parse\.catch_worker\s+(?:\(([\w.']+)\s+(\w+)\)|([\w.']+))", body)
         if not m:
             raise ValueError(f"{caller}: unrecognized catch dictionary")
         if m[3] in bodies:
@@ -697,6 +859,7 @@ namespace Leap.Host.Generated.Rule""")
     for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*), (\(\)|\([\w, ]+\)|\w+) => (.+)$", calls, re.M):
         ctor, _, pattern, rhs = m.groups()
         params = binders[ctor]
+        head = f"def {ctor} {params}".rstrip()
         kinds = " ".join(re.findall(r"\((\w+) :", params))
         site_expr = f"(Site.{ctor} {kinds})" if kinds else f"Site.{ctor}"
         if pattern in kinds.split():
@@ -705,17 +868,17 @@ namespace Leap.Host.Generated.Rule""")
         if ctor == "onceLockGetMutBack":
             # The write-back applies the back function the `onceLockGetMut` reply handed out.
             value = "Option (OnceLockLevel.super.Value k)"
-            print(f"\ndef {ctor} {params} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
+            print(f"\n{head} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
                   f" (v : {value}) :\n    BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} (back, v)")
         elif pattern == "()":
-            print(f"\ndef {ctor} {params} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
+            print(f"\n{head} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
-            print(f"\ndef {ctor} {params} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  fun {vs} => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
         else:
-            print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+            print(f"\n{head} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
                   f"  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
@@ -736,7 +899,7 @@ MODULE_ENTRIES = [
     "snapshot.load_bootstrap_mapped",
     "snapshot.load_bootstrap_mapped_root",
     "snapshot.thaw.freeze",
-    "snapshot.thaw.thaw",
+    "snapshot.thaw.thaw'",
 ]
 
 
@@ -751,7 +914,7 @@ def site_reaching(bodies):
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
     # A checking thread's start closure (`threadEntryCode`) and `Staged::drop` (`Entry.stagedDrop`) are roots no body calls directly.
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {THREAD_START, STAGED_DROP} | set(MODULE_ENTRIES)
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.']+)", calls)) | {THREAD_START, STAGED_DROP} | set(MODULE_ENTRIES)
                    if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)
@@ -762,10 +925,12 @@ def site_reaching(bodies):
         reach.add(n)
         if n not in barrier and not n.endswith(".Insts.Leap_kernelStoragePageRecord.decoded_bytes"):
             stack.extend(graph[n])
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    token = IDENT_TOKEN
     symbols = set(BOUNDARIES) | REFUSED | {"limits.Budget.from"}
-    direct = {n for n in reach if set(token.findall(bodies[n].partition(":=")[2])) & symbols
-              or re.search(r"Inst\d*\.decoded_bytes", bodies[n].partition(":=")[2])}
+    open_helpers, owner_to_helper, _, _ = recursion_metadata()
+    direct = {n for n in reach if n not in open_helpers and (
+        set(token.findall(logical_rhs(bodies, owner_to_helper, n))) & symbols
+        or re.search(r"Inst\d*\.decoded_bytes", logical_rhs(bodies, owner_to_helper, n)))}
     callers = {}
     for a, bs in graph.items():
         for b in bs:
@@ -794,10 +959,101 @@ def computes(body):
 
 # The Aeneas library's `partial_fixpoint`s a body derives through (`Vec::from_iter`'s `iterToList`) are not exposed by
 # their module: the derivation modules import its private scope to unfold them and realize their equations.
-# The heartbeat bound of each derivation and read check in a generated module: four times the most any one of them
-# measures (the evaluator component's recoveries, under 5000000), so a derivation that blows up fails within minutes.
-HEARTBEAT_CAP = "set_option maxHeartbeats 20000000 in"
 LIBRARY_FIXPOINTS = "import all Aeneas.Std.Alloc.Vec.IntoIter"
+
+
+def funs_mutual_blocks():
+    """Map each member of a Lean `mutual ... end` block in `Funs.lean` to `(first_member, members)` in order."""
+    text = (GEN / "Funs.lean").read_text()
+    blocks = re.findall(r"^mutual\n(.*?)^end\b", text, re.M | re.S)
+    by_member = {}
+    for b in blocks:
+        defs = re.findall(r"^(?:def|partial def|noncomputable def|private def)\s+([^\s(:{]+)", b, re.M)
+        if len(defs) > 1:
+            for d in defs:
+                by_member[d] = (defs[0], defs)
+    _, _, mutual_groups, _ = recursion_metadata()
+    for defs in mutual_groups:
+        if len(defs) > 1:
+            for d in defs:
+                if d in by_member:
+                    raise ValueError(f"mutual_groups member {d} already in another mutual block")
+                by_member[d] = (defs[0], defs)
+    return by_member
+
+
+def emit_derive_cmds(inst, refused, funcs, recovers, mutuals):
+    """Emit per-function and per-mutual-member derivation commands, each in its own command budget."""
+    cmd = "derive_host_recovers" if recovers else "derive_host_bodies"
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            lines.append(f"derive_host_mutual_setup {inst} Kernel.{f0}")
+            for j in range(n):
+                lines.append(f"derive_host_mutual_member {inst} {refused} Kernel.{f0} {j}")
+            lines.append(f"derive_host_mutual_members {inst} Kernel.{f0}")
+            for i in range(0, n, 12):
+                js = " ".join(str(j) for j in range(i, min(i + 12, n)))
+                lines.append(f"derive_host_mutual_wrap {inst} Kernel.{f0} {js}")
+        else:
+            lines.append(f"{cmd} {inst} {refused} {f}")
+    return lines
+
+
+def emit_reads_cmds(inst, mod, funcs, mutuals):
+    """Emit per-function and per-mutual-member read-site derivation commands (no heartbeat resets)."""
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            lines.append(f"derive_reads_mutual_sites {inst} Kernel.{f0}")
+            for j in range(n):
+                lines.append(f"derive_reads_mutual_member {inst} Kernel.{f0} {j}")
+            lines.append(f"derive_reads_mutual_finish {inst} Kernel.{f0}")
+            for i in range(0, n, 12):
+                fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
+                lines.append(f"derive_reads_for {inst} {mod} {fs}")
+        else:
+            lines.append(f"derive_reads_for {inst} {mod} {f}")
+    lines.append(f"derive_reads_within {inst} {mod}")
+    return lines
+
+
+def emit_same_cmds(mod, funcs, mutuals):
+    """Emit per-function and per-mutual-member twin-vs-fine comparison commands (no heartbeat resets)."""
+    lines = []
+    seen_mutual = set()
+    for f in funcs:
+        short = f[len("Kernel."):] if f.startswith("Kernel.") else f
+        if short in mutuals:
+            f0, members = mutuals[short]
+            if f0 in seen_mutual:
+                continue
+            seen_mutual.add(f0)
+            n = len(members)
+            for j in range(n):
+                lines.append(f"derive_same_mutual_member Kernel.{f0} {j}")
+            lines.append(f"derive_same_mutual_finish Kernel.{f0}")
+            for i in range(0, n, 12):
+                fs = " ".join(f"Kernel.{m}" for m in members[i:i + 12])
+                lines.append(f"derive_same_for {mod} {fs}")
+        else:
+            lines.append(f"derive_same_for {mod} {f}")
+    lines.append(f"derive_same_histories {mod}")
+    return lines
 
 
 def plan_modules(bodies, reaching, graph):
@@ -805,7 +1061,9 @@ def plan_modules(bodies, reaching, graph):
     groups, and the core modules of those groups: chunks of a topological layer, each importing the modules of the
     groups its functions reach through generic ones and external models."""
     external = external_models((GEN / "FunsExternal.lean").read_text())
-    mono = {n for n in reaching if n not in external and not generic(bodies[n]) and computes(bodies[n])}
+    open_helpers, _, _, _ = recursion_metadata()
+    mono = {n for n in reaching if n not in external and n not in open_helpers
+            and not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
         found, stack, seen = set(), list(graph[n]), set()
@@ -883,35 +1141,29 @@ def emit_bodies(out):
             old.unlink()
     refused = "[" + ", ".join(sorted(REFUSED)) + "]"
     header = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""]
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP,
-               "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
+    mutuals = funs_mutual_blocks()
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
     for name, gs in modules:
         imports = sorted({module_of[d] for g in gs for d in deps_of[g]} - {name})
-        functions = "  " + " ".join(f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g]))
+        func_list = [f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g])]
         core = header + ["public import LeapRefinement.Host.Generated.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
         core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.Refused"]
-        core += options + [f"derive_host_bodies Generated {refused}", functions]
+        core += section_hdr + emit_derive_cmds("Generated", refused, func_list, False, mutuals)
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
-                           "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
-                           "check_host_reads Generated"]
+        spec += section_hdr + emit_derive_cmds("Generated", refused, func_list, True, mutuals) + ["", "check_host_reads Generated"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
         rb = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}",
                        "public import LeapRefinement.Host.ReadsWithin"]
         rb += [f"public import LeapRefinement.Host.Generated.Reads.{m}" for m in imports]
-        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each core in the module once.",
-               "set_option maxRecDepth 100000 in",
-               f"derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.{name}"]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+        rb += emit_reads_cmds("Generated", f"LeapRefinement.Host.Generated.Bodies.{name}", func_list, mutuals)
         (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies", "",
@@ -922,7 +1174,7 @@ def emit_bodies(out):
             [f"public import LeapRefinement.Host.Generated.{what}.{name}" for name, _ in modules]) + "\n")
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
           f"{max(layer.values()) + 1} layers", file=sys.stderr)
-    emit_site_code(header, options, refused)
+    emit_site_code(header, section_hdr, refused)
     emit_unreached(header, bodies)
 
 
@@ -1013,8 +1265,8 @@ def session_sources():
     entry function."""
     text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
     code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
-    cores = set(re.findall(r"Leap\.Host\.Generated\.Body\.Kernel\.([\w.]+?)(?:\.recovers)?\s", code))
-    lifted = set(re.findall(r"Body\.lift \((?:Kernel\.)?([\w.]+)", code))
+    cores = set(re.findall(r"Leap\.Host\.Generated\.Body\.Kernel\.([\w.']+?)(?:\.recovers)?\s", code))
+    lifted = set(re.findall(r"Body\.lift \((?:Kernel\.)?([\w.']+)", code))
     if not cores or not lifted:
         raise ValueError("sessionEntryCode dispatches to no derived core or no lifted entry function")
     return cores | lifted
@@ -1052,7 +1304,6 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
-        "set_option maxHeartbeats 0 in", "-- The closure runs through the whole multi-module dispatch.",
         f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
 
 
@@ -1098,26 +1349,23 @@ def emit_site_code(header, options, refused):
                         f"  ({closures[l]} {records[k]}).call_once f ()"]
     sources += ["", "end SiteSource"]
     (ROOT / "src/LeapRefinement/Host/SiteSources.lean").write_text("\n".join(sources) + "\n")
-    functions = "  " + " ".join(f"SiteSource.{w}" for w in wrappers)
+    func_list = [f"SiteSource.{w}" for w in wrappers]
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.SiteSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Generated {refused}", functions]
+    core += options + emit_derive_cmds("Generated", refused, func_list, False, {})
     out = ROOT / "src/LeapRefinement/Host/Generated"
     (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
                      "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
-                       "-- The walk is linear in the module's recoveries.", "check_host_reads Generated"]
+    spec += options + emit_derive_cmds("Generated", refused, func_list, True, {}) + ["", "check_host_reads Generated"]
     (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                    "public import LeapRefinement.Host.Generated.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each site-closure core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.Sites"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Generated", "LeapRefinement.Host.Generated.Bodies.Sites", func_list, {})
     (out / "Reads/Sites.lean").write_text("\n".join(rb) + "\n")
     body = "Leap.Host.Generated.Body.SiteSource"
     init = "\n".join(f"  | .{k}, .{l}, f => {body}.onceLockInit_{k}_{l} f" for k in kinds for l in levels)
@@ -1207,9 +1455,14 @@ def emit_boundary():
     pair_ty = f"{input_ty} × {input_ty}"
     # The functions with a derived core: every site-reaching monomorphic function the body modules list.
     derived = set()
+    mutuals = funs_mutual_blocks()
     for module in sorted((ROOT / "src/LeapRefinement/Host/Generated/Bodies").glob("L*.lean")):
-        listed = re.search(r"^derive_host_bodies Generated \[.*?\]\n(.*?)\n", module.read_text(), re.M | re.S)
-        derived |= set(listed[1].split())
+        text = module.read_text()
+        for m in re.finditer(r"^derive_host_bodies Generated \[.*?\]\s+([^\n]+)", text, re.M):
+            derived |= set(m[1].split())
+        for m in re.finditer(r"^derive_host_mutual_setup Generated Kernel\.(\S+)", text, re.M):
+            if m[1] in mutuals:
+                derived |= {f"Kernel.{fn}" for fn in mutuals[m[1]][1]}
     # An arm calling `op.run` takes one equation per operation, so each operation's function gets its own core.
     operations = {}
     for kind in ("InspectOp", "ViewCallOp"):
@@ -1335,7 +1588,7 @@ theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received :
   exact recover fun r hr => hm r (by rw [eq, List.append_nil]; exact hr)""".rstrip())
     # The Boundary does not open `Kernel`: the kernel's own refused functions take their namespace.
     funs = (GEN / "Funs.lean").read_text()
-    qualified = ["Kernel." + n if re.search(r"^def " + re.escape(n) + r"\b", funs, re.M) else n for n in refused_present()]
+    qualified = ["Kernel." + n if re.search(r"^def " + re.escape(n) + r"(?![\w.'])", funs, re.M) else n for n in refused_present()]
     print("\nrefuse_in_arms [" + ", ".join(qualified) + "] at armEquation")
     print("\nend Leap.EndStatement")
 
@@ -1377,7 +1630,7 @@ def pure_table():
     arg_types = {m[1]: (m[2].split(), m[3].strip()) for m in re.finditer(r"^  \| \.(\w+)((?: \w+)*) => (.+)$", args_block, re.M)}
     calls = text.split(PURE_SOURCE_CALL, 1)[1].split("\n\n", 1)[0]
     arms = []
-    for m in re.finditer(r"^  \| \.(\w+)((?: [\w.]+)*), (\(\)|\([\w, ]+\)|\w+) =>(.*?)(?=^  \| |\Z)", calls, re.M | re.S):
+    for m in re.finditer(r"^  \| \.(\w+)((?: [\w.']+)*), (\(\)|\([\w, ]+\)|\w+) =>(.*?)(?=^  \| |\Z)", calls, re.M | re.S):
         ctor, kinds, pattern, rhs = m.groups()
         arms.append((ctor, kinds.split(), pattern, " ".join(rhs.split())))
     if len(arms) < len(binders):
@@ -1473,8 +1726,10 @@ def pure_reaching(bodies, heads):
         reach.add(n)
         if n not in heads:
             stack.extend(graph[n])
-    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
-    direct = {n for n in reach if n not in heads and set(token.findall(bodies[n].partition(":=")[2])) & heads}
+    token = IDENT_TOKEN
+    open_helpers, owner_to_helper, _, _ = recursion_metadata()
+    direct = {n for n in reach if n not in heads and n not in open_helpers
+              and set(token.findall(logical_rhs(bodies, owner_to_helper, n))) & heads}
     callers = {}
     for a, bs in graph.items():
         for b in bs:
@@ -1514,44 +1769,37 @@ def emit_pure():
     gates = ("\nrefuse_in_cores [" + ", ".join(present) + "] with []"
              "\n\ncheck_core_sites Twin within @id Leap.Host.Twin.Site")
     header = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", ""]
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP,
-               "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
+    mutuals = funs_mutual_blocks()
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
     for name, gs in modules:
         imports = sorted({module_of[d] for g in gs for d in deps_of[g]} - {name})
-        functions = "  " + " ".join(f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g]))
+        func_list = [f"Kernel.{f}" for f in sorted(v for g in gs for v in groups[g])]
         core = header + ["public import LeapRefinement.Host.Twin.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Twin.Bodies.{m}" for m in imports]
         core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.Refused"]
-        core += options + [f"derive_host_bodies Twin {refused}", functions]
+        core += section_hdr + emit_derive_cmds("Twin", refused, func_list, False, mutuals)
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + gates + "\n")
         spec = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Twin.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                  "meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
-                           "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
+        spec += section_hdr + emit_derive_cmds("Twin", refused, func_list, True, mutuals) + ["", "check_host_reads Twin"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
         # The comparisons of the module's cores with the fine host's (`Host/SameCores.lean`).
         compare = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
                             "public import LeapRefinement.Host.Generated.Bodies",
                             "public import LeapRefinement.Host.SameHistoriesCongr"]
         compare += [f"public import LeapRefinement.Host.Twin.Same.{m}" for m in imports]
-        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section",
-                    "", HEARTBEAT_CAP, "-- Comparing a module's cores against the fine host's unfolds each core once.",
-                    "set_option maxRecDepth 100000 in",
-                    f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
+        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section", ""]
+        compare += emit_same_cmds(f"LeapRefinement.Host.Twin.Bodies.{name}", func_list, mutuals)
         (same / f"{name}.lean").write_text("\n".join(compare) + "\n")
         rb = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
                        "public import LeapRefinement.Host.ReadsWithin"]
         rb += [f"public import LeapRefinement.Host.Twin.Reads.{m}" for m in imports]
-        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin core in the module once.",
-               "set_option maxRecDepth 100000 in",
-               f"derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.{name}"]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+        rb += emit_reads_cmds("Twin", f"LeapRefinement.Host.Twin.Bodies.{name}", func_list, mutuals)
         (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     # The closures' monomorphic wrappers: the worker loops' closures at each ranges instance and a page cache's decode
     # at each kind, derived in a module of their own.
@@ -1569,7 +1817,7 @@ def emit_pure():
         "def workerRunShared (s : parse.WorkerState parse.Shared) (o : parse.Progress) :=",
         "  parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges s o"]
     # Each kind's own record instance, not `PageRecordKind.record` (a lifted call would name every kind's instance).
-    instances = dict(re.findall(r"^  \| \.(\w+) => ([\w.]+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean")
+    instances = dict(re.findall(r"^  \| \.(\w+) => ([\w.']+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean")
                                 .read_text().split("def PageRecordKind.record", 1)[1], re.M))
     for k in kinds:
         sources += ["", f"/-- A `{k}` page cache's decode of a page. -/",
@@ -1577,25 +1825,22 @@ def emit_pure():
                     f"  storage.page_cache.Pages.decode_uncached {instances[k]} p i"]
     sources += ["", "end PureSource"]
     (ROOT / "src/LeapRefinement/Host/PureSources.lean").write_text("\n".join(sources) + "\n")
-    functions = "  " + " ".join(f"PureSource.{w}" for w in wrappers)
+    func_list = [f"PureSource.{w}" for w in wrappers]
     core = header + ["public import LeapRefinement.Host.Twin.Bodies", "public import LeapRefinement.Host.PureSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Twin {refused}", functions]
+    core += section_hdr + emit_derive_cmds("Twin", refused, func_list, False, {})
     (out / "Sites.lean").write_text("\n".join(core) + "\n" + gates + "\n")
     spec = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites", "public import LeapRefinement.Host.Twin.Recovers",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
-                       "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
+    spec += section_hdr + emit_derive_cmds("Twin", refused, func_list, True, {}) + ["", "check_host_reads Twin"]
     (recovers / "Sites.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites",
                    "public import LeapRefinement.Host.Twin.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin site-wrapper core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.Sites"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Twin", "LeapRefinement.Host.Twin.Bodies.Sites", func_list, {})
     (reads / "Sites.lean").write_text("\n".join(rb) + "\n")
     for d, what in ((out, "Bodies"), (recovers, "Recovers"), (same, "Same"), (reads, "Reads")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
@@ -1691,27 +1936,23 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
         arms_rec += [f"  {lhs} => Leap.Host.Generated.Body.TwinLower.{name}.recovers {args}".rstrip()]
     sources += ["", "end TwinLower"]
     (ROOT / "src/LeapRefinement/Host/Twin/LowerSources.lean").write_text("\n".join(sources) + "\n")
-    options = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", "",
-               HEARTBEAT_CAP, "-- Deriving a body unfolds its whole source and every instance it reaches.",
-               "set_option maxRecDepth 100000 in"]
-    functions = "  " + " ".join(f"TwinLower.{n}" for n in names)
+    section_hdr = ["", "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel", ""]
+    func_list = [f"TwinLower.{n}" for n in names]
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.Twin.LowerSources",
                      LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
                      "meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies Generated {refused}", functions]
+    core += section_hdr + emit_derive_cmds("Generated", refused, func_list, False, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Bodies/TwinLower.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
                      "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers Generated {refused}", functions]
+    spec += section_hdr + emit_derive_cmds("Generated", refused, func_list, True, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Recovers/TwinLower.lean").write_text("\n".join(spec) + "\n")
     rb = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
                    "public import LeapRefinement.Host.Generated.Reads",
                    "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
-                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
-                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each cut-key lowering core once.",
-                   "set_option maxRecDepth 100000 in",
-                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.TwinLower"]
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section", ""]
+    rb += emit_reads_cmds("Generated", "LeapRefinement.Host.Generated.Bodies.TwinLower", func_list, {})
     (ROOT / "src/LeapRefinement/Host/Generated/Reads/TwinLower.lean").write_text("\n".join(rb) + "\n")
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",
                     "public import LeapRefinement.Host.BodyExpand", "public import LeapRefinement.Host.Recorded",
@@ -1765,8 +2006,8 @@ def refused_present_of(names):
     out by the refused leaves it calls."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     return sorted(n for n in names
-                  if re.search(r"^(?:@\[[^\]]*\]\s*)*axiom\s+" + re.escape(n) + r"\b", text, re.M)
-                  or re.search(r"^opaque\s+" + re.escape(n) + r"\.sealed\b", text, re.M))
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*axiom\s+" + re.escape(n) + r"(?![\w.'])", text, re.M)
+                  or re.search(r"^opaque\s+" + re.escape(n) + r"\.sealed(?![\w.'])", text, re.M))
 
 
 def pure_impl(call, mono):
@@ -1794,16 +2035,17 @@ def emit_coarse_entry():
     text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
     code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
     lines = code.split("  cases c with\n", 1)[1].split("\n\n", 1)[0].rstrip().split("\n")
-    core = re.compile(r"exact ⟨_, \(BodyImplementation\.mk \(Leap\.Host\.Generated\.Body\.([\w.]+) (.*?)\) "
+    core = re.compile(r"exact ⟨_, \(BodyImplementation\.mk \(Leap\.Host\.Generated\.Body\.([\w.']+) (.*?)\) "
                       r"\(Leap\.Host\.Generated\.Body\.\1\.recovers .*?\)\)\.body, fun p => .*⟩$")
     lifted = re.compile(r"exact ⟨_, (Body\.lift \(.+?\)), fun p => .*⟩$")
     arms = []
     for line in lines:
+        dsimp = "by dsimp only [pureSessionProgram, SessionArgs.toSimple, SessionWriteback.toSimple, simplePack, sessionEntryCode] at h ⊢; "
         if m := core.search(line):
-            line = line[:m.start()] + f"exact ⟨Leap.Host.Twin.Body.{m[1]} {m[2]}, fun _ _ _ h => h⟩"
+            line = line[:m.start()] + f"exact ⟨Leap.Host.Twin.Body.{m[1]} {m[2]}, fun _ _ _ h => {dsimp}exact h⟩"
         elif m := lifted.search(line):
-            line = line[:m.start()] + (f"exact ⟨{m[1]}, fun _ _ _ h => "
-                                       "(congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩")
+            line = line[:m.start()] + (f"exact ⟨{m[1]}, fun _ _ _ h => {dsimp}"
+                                       "exact (congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩")
         elif "exact" in line:
             raise ValueError(f"sessionEntryCode arm neither a core nor a lifted function: {line}")
         arms.append(line)
@@ -1823,8 +2065,6 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
 
-{HEARTBEAT_CAP}
--- An arm's pure run is the body's run once the pure program's entry unfolds.
 def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
   cases c with
 """ + "\n".join(arms) + """

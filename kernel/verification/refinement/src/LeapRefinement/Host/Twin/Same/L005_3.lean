@@ -16,7 +16,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.literal_dependencies
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.live_known
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.new
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.pooled_store
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.release_checking_memory_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.stage_store
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.Encoder.term_key
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.Encoder.write_term_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.read_tables
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.valid_universes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.validate_rules_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_3

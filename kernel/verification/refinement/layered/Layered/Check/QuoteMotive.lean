@@ -295,9 +295,9 @@ theorem readsBack_bound {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : 
   have hv : (⟨k - 1 - i.val, by omega⟩ : Var k) = ⟨k - d + lvl, by omega⟩ := Fin.ext (by dsimp; omega)
   have hsub : sub ⟨k - 1 - i.val, by omega⟩ = .var x := by rw [hv]; exact hslot lvl x hlvl hx
   refine ⟨.var ⟨k - 1 - i.val, by omega⟩, .bound hlt hc, .bound hc, fun T h => ?_, fun r₂ h₂ T h => ?_⟩
-  · simp only [Expr.subst, hsub]; exact h
+  · rwa [Expr.subst_var, hsub]
   · obtain ⟨_, rfl⟩ := exprDenotes_bound_inv hc h₂
-    simp only [Expr.subst, hsub]; exact h
+    rwa [Expr.subst_var, hsub]
 
 /-- The `Free` node of a local reads back as the term the frame assigns the local. -/
 theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
@@ -308,10 +308,10 @@ theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
   obtain ⟨-, -, -, hfa, -⟩ := hfr
   obtain ⟨v, hv, hsv⟩ := hfa.2 fv e he
   refine ⟨.var v, .free hc hv, .free hc, fun T h => ?_, fun r₂ h₂ T h => ?_⟩
-  · simp only [Expr.subst, hsv]; exact h
+  · rwa [Expr.subst_var, hsv]
   · obtain ⟨v₂, hv₂, rfl⟩ := exprDenotes_free_inv hc h₂
     rw [hv] at hv₂; cases hv₂
-    simp only [Expr.subst, hsv]; exact h
+    rwa [Expr.subst_var, hsv]
 
 section
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
@@ -454,13 +454,13 @@ theorem QuoteFrame.snoc {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : 
     simp only [VarMap.extendRigid, Layered.Nbe.extendRigid, ↓reduceIte, Option.some.injEq] at hx
     subst hx
     have : (⟨k + 1 - (j + 1) + j, by omega⟩ : Var (k + 1)) = Fin.last k := Fin.ext (by simp; omega)
-    rw [this]; simp [Subst.lift]
+    rw [this, Subst.lift_last]
   · simp only [VarMap.extendRigid, Layered.Nbe.extendRigid, hjd, ↓reduceIte] at hx
     obtain ⟨x0, hx0, rfl⟩ := Option.map_eq_some_iff.mp hx
     have : (⟨k + 1 - (d + 1) + j, by omega⟩ : Var (k + 1)) = Fin.castSucc ⟨k - d + j, by omega⟩ :=
       Fin.ext (by simp only [Fin.val_castSucc]; omega)
     rw [this, Subst.lift_castSucc, hslot j x0 (by omega) hx0]
-    simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+    exact Expr.var_wk _
 
 /-- Read-back of `e₁` reads back every `e₂` convertible to it at every type of `e₂`. -/
 theorem readsBack_trans {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}

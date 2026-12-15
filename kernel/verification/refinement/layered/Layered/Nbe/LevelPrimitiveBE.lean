@@ -27,18 +27,8 @@ theorem LvlEval.zero_of_wf {a : verified_arena.Arena level_ast.Univ} (hw : Level
     LvlEval (arenaCell a) 0#u32 Lvl.zero :=
   .zero hw.zeroAt0
 
-private theorem u32_lt_2_32 (x : U32) : x.val < 2 ^ 32 := by
-  have := x.hBounds; scalar_tac
-
-private theorem pack_inj_u32 {a1 b1 a2 b2 : U32}
-    (h : a1.val * 2 ^ 32 + b1.val = a2.val * 2 ^ 32 + b2.val) : a1 = a2 ∧ b1 = b2 := by
-  have hb1 := u32_lt_2_32 b1
-  have hb2 := u32_lt_2_32 b2
-  exact ⟨UScalar.eq_of_val_eq (by omega), UScalar.eq_of_val_eq (by omega)⟩
-
 theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl}
-    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u)
     (h : verified_universe.definitely_positive source a = ok true) :
     u.Positive := by
@@ -191,7 +181,7 @@ theorem make_imax_lvlEval {source source' : verified_arena.Arena level_ast.Univ}
       · obtain ⟨bpos, hpos, h⟩ := bind_eq_ok h
         cases bpos with
         | true =>
-          have hvpos := definitely_positive_lvlEval hw.mem hb hpos
+          have hvpos := definitely_positive_lvlEval hb hpos
           obtain ⟨hw', hext, hd⟩ := make_max_lvlEval hw ha hb h
           have heq : u.max v = u.imax v := by
             funext φ
@@ -1263,7 +1253,7 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
       | some rv =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨s0, l0, f0, u0, hk0, hsf0, hlu0, hru0⟩ := hsub key rv (table_get_has' hget)
-        obtain ⟨hsEq, hlEq⟩ := pack_inj_u32 (hk0.symm.trans hkeyVal)
+        obtain ⟨hsEq, hlEq⟩ := pack_inj (hk0.symm.trans hkeyVal)
         subst hsEq; subst hlEq
         have hfEq : f0 = σ.subst := hsf0.functional hsubR
         have huEq : u0 = u := hlu0.functional hl
@@ -1533,7 +1523,7 @@ theorem subst_list_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
         | some rv =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨s0, l0, f0, us0, hk0, hsf0, hlu0, hru0⟩ := hsubL key rv (table_get_has' hget)
-          obtain ⟨hsEq, hlEq⟩ := pack_inj_u32 (hk0.symm.trans hkeyVal)
+          obtain ⟨hsEq, hlEq⟩ := pack_inj (hk0.symm.trans hkeyVal)
           subst hsEq; subst hlEq
           have hfEq : f0 = σ.subst := hsf0.functional hsubR
           have huEq : us0 = us := hlu0.functional hl
@@ -1652,7 +1642,7 @@ theorem never_zero_spec {W : World} {e e' : nbe.Engine} {n : U32}
       have hev : LvlEval (arenaCell e.t.u.levels) resLvl u := hsrc.2.2 resLvl u hlt hu
       unfold term.Terms.positive term.Universes.positive at hb
       exact ⟨di, np, ni, ctors, rec, refl, nst, all, resLvl, idx, u, hdi, hdk, hu,
-        definitely_positive_lvlEval hsrc.1 hev hb⟩
+        definitely_positive_lvlEval hev hb⟩
     | _ =>
       simp [hk] at h
       obtain ⟨rfl, rfl⟩ := h

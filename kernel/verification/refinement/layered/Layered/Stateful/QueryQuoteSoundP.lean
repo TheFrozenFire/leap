@@ -376,7 +376,6 @@ private theorem workerQuoteSound_member3 {o : Option InputId} {rows : U32 → Op
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
 
-set_option maxHeartbeats 1500000 in
 -- Mirrors `QuoteSound.quote_sound_call_step` over all 9 `nbe.Val` arms on Twin `MBody`.
 private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     MBodySpec (quoteSoundMemberSpec o rows) (quoteSoundMemberSpec o rows 1 x) (quoteMembers 1 x) := by
@@ -702,7 +701,7 @@ private theorem workerQuoteSound_member1 {o : Option InputId} {rows : U32 → Op
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     obtain ⟨⟨r0, en1⟩, q₁, hld, h⟩ := bind_body_ok h
     have domain : LamDomainSpec (engineWorld en) (fun en v => bodyAt (Twin.Body.Kernel.nbe.Engine.lam_domain en v) q) :=
-      Knot.of_post35 (fun x w mid h => (Knot.evaluator_twin_spec (engineWorld en) o 35 x q w mid h).2 legal)
+      Knot.engine_lam_domain_soundP (engineWorld en) o q legal
     obtain ⟨G1, hp1e, hdom⟩ := domain hinv hr hshape hb ha (bodyAt_of hld)
     obtain ⟨_, cut⟩ := body_prefix _ _ hld
     have legal := allReplies_suffix (cut ▸ legal)

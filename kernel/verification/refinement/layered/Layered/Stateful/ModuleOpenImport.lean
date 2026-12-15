@@ -391,7 +391,6 @@ private structure QuietCheckpointPost (s s' : parse.Input) (cp : parse.transacti
   inactive : cp.views.current = none → s'.views.current = none
 
 -- Invert the generated commit body through the root-view guard and empty flush.
-set_option maxHeartbeats 1500000 in
 private theorem checkpoint_commit_quiet
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -503,7 +502,6 @@ private theorem import_rollback_pair_source
     (shape : g.marks = smIn :: smOut :: saved)
     (innerToken : smIn.cp = mcp.module) (outerToken : smOut.cp = mcp.publication)
     (packed : RepPacked before rows) (marks : RepMarksM before k { g with rows } ctr)
-    (localFlat : before.views.«local».flat = none)
     (inReplies : AllReplies (LegalReply pureSessionProgram.closures o) uIn)
     (outReplies : AllReplies (LegalReply pureSessionProgram.closures o) uOut)
     (inRun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.rollback before mcp.module) uIn tIn (rIn, mid))
@@ -542,7 +540,7 @@ private theorem import_rollback_pair_source
   have publicationRun := outRun rInOk
   subst rIn
   have sourceOut := rollback_body_packed_src_after_one packed marked stack hIdleIn hIdleOut
-    localFlat sourceIn (by simpa only [List.append_nil] using outReplies) (truncate (outerToken.symm ▸ publicationRun))
+    sourceIn (by simpa only [List.append_nil] using outReplies) (truncate (outerToken.symm ▸ publicationRun))
   unfold parse.artifact.Input.rollback_module_artifact
   rw [← innerToken, sourceIn, bind_ok]
   exact outerToken ▸ sourceOut
@@ -591,7 +589,7 @@ private theorem import_refused_inner_commit
     (innerToken : smIn.cp = mcp.module) (outerToken : smOut.cp = mcp.publication)
     (savedGrow : ArenasExtend before smOut.inpC) (savedRows : smOut.rowsC = g₀.rows)
     (packed : RepPacked replayed rows) (marks : RepMarksM replayed k { g with rows } ctr)
-    (caches : RepCachesFailed replayed) (localFlat : replayed.views.«local».flat = none)
+    (caches : RepCachesFailed replayed)
     (healthy : replayed.transaction_failed = false) (empty : replayed.jobs.val = [])
     (complete : replayed.clique = none)
     (close : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed mcp.module)
@@ -614,7 +612,7 @@ private theorem import_refused_inner_commit
     simp [innerToken]
   obtain ⟨_, _, _, _, _, undoInner, innerReplies⟩ :=
     artifact_commit_refusal_rollback owner healthy empty complete closeReplies close
-  have undoBoth := import_rollback_pair_source inv rep shape innerToken outerToken packed marks localFlat
+  have undoBoth := import_rollback_pair_source inv rep shape innerToken outerToken packed marks
     (SimpleReplies.allLegal innerReplies) (SimpleReplies.allLegal undoReplies) undoInner (fun _ => undo)
   exact import_rollback_refused_step prior quot inv rep shape innerToken outerToken savedGrow savedRows
     tx packed marks caches undoBoth
@@ -2398,13 +2396,13 @@ private theorem replay_term_below {s : parse.Input} {root e : U32} {tm : Model.T
       Model.TermHasNatTree, Model.TermHasStrTree]
     all_goals repeat' first | (rcases child with rfl | child) | (cases child)
     all_goals
-      refine ⟨_, by assumption, ?_, ?_⟩
-      · intro hit
-        apply nat
-        tauto
-      · intro hit
-        apply str
-        tauto
+      refine ⟨_, by assumption, fun hit => nat ?_, fun hit => str ?_⟩
+      all_goals first
+      | exact hit
+      | exact Or.inl hit
+      | exact Or.inr hit
+      | exact Or.inr (Or.inl hit)
+      | exact Or.inr (Or.inr hit)
 
 private theorem replay_term_nat {s : parse.Input} {root e : U32} {tm : Model.Term}
     {value : alloc.sync.Arc num_bigint.biguint.BigUint}
@@ -2733,7 +2731,7 @@ theorem import_realizes
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
     levelBounds, canonical, call, fixedDisplays, replayLiterals⟩ :=
-    import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.nameEq hmod.toolchainEq
+    import_replay_sim_with_tables openedRep openedInv hmod.indexEq hmod.toolchainEq
       encoded manifest provEq replaySource
   have refsFlushed : Model.RefsInstalled k.flushed M σ := by
     rw [openedInv.2.2.2.2.2.2.2] at references
@@ -3254,13 +3252,13 @@ theorem import_module_artifact_sim
               import_replay_err_frame openRep openInv source
             exact ⟨transaction, localFlat, rows, packed, marks, caches⟩
           · exact frame
-        obtain ⟨transaction, localFlat, _, packed, marks, caches⟩ := rollbackInput
+        obtain ⟨transaction, -, _, packed, marks, caches⟩ := rollbackInput
         rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
         obtain ⟨⟨undoStatus, middle⟩, _, _, split, undoIn, undoOut⟩ := BodyRun.bind rollback
         rw [split] at rollbackLegal
         obtain ⟨_, repliesIn, repliesOut⟩ := SimpleReplies.split rollbackLegal
         have undo := import_rollback_pair_source openInv openRep shape innerToken outerToken
-          packed marks localFlat (SimpleReplies.allLegal repliesIn) (SimpleReplies.allLegal repliesOut)
+          packed marks (SimpleReplies.allLegal repliesIn) (SimpleReplies.allLegal repliesOut)
           undoIn (fun returned => by simpa only [returned] using undoOut)
         obtain ⟨_, growth, quot, step, restored⟩ :=
           import_rollback_refused_step hrep hquot openInv openRep shape innerToken outerToken
@@ -3274,7 +3272,7 @@ theorem import_module_artifact_sim
         obtain ⟨hrep, kOpen, gOpen, ctrOpen, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ :=
           import_late_open hrep hinv hmod hctr prep openRun openLegal
-        obtain ⟨replaySource, localFlat⟩ :=
+        obtain ⟨replaySource, -⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
         obtain ⟨_, _, _, _, _, packed, marks, caches, _, _, _, _⟩ :=
@@ -3282,7 +3280,7 @@ theorem import_module_artifact_sim
         obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨_, growth, quot, step, restored⟩ :=
           import_refused_inner_commit hrep hquot openInv openRep shape innerToken outerToken
-            savedGrow savedRows packed marks caches localFlat readyReplay idle noClique
+            savedGrow savedRows packed marks caches readyReplay idle noClique
             closeRun closeLegal rollback rollbackLegal
         have modelReady := restored.notFailed.2
         exact ⟨k.flushed, _, growth, quot, Or.inr rfl, step, by

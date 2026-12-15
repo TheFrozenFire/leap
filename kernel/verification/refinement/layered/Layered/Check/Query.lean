@@ -116,23 +116,6 @@ theorem vec_index_usize_val {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : 
   | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
   | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
 
-/-- `Input::is_def_eq_under` returns the definitional-equality answer of `Input::query`
-(`parse/query.rs:46-51`). -/
-theorem is_def_eq_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    {v : Bool} (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok v, inp')) :
-    parse.query.Input.query inp params (.DefEq a b) n = Result.ok (.Ok (.DefEq v), inp') := by
-  unfold parse.query.Input.is_def_eq_under at h
-  obtain ⟨⟨r, self1⟩, hq, h⟩ := bind_eq_ok h
-  cases r with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok ans =>
-    cases ans with
-    | Term _ => simp at h
-    | DefEq w =>
-      obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      cases h1
-      exact hq
-
 private theorem clone_u32_val {v v' : alloc.vec.Vec U32}
     (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v'.val = v.val := by
   unfold alloc.vec.CloneVec.clone at h
@@ -204,113 +187,6 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     hWo, hsinv', het, heenv, hectx, hkn, hloc, hvv, rfl, rfl, rfl⟩
 
 #print axioms query_checker_ok
-
-/-- A definitional-equality answer with no binders to open is `Checker::defeq` on the operands themselves
-(`parse/query.rs:83-102`). -/
-theorem answer_defeq_zero {ck ck' : check.Checker} {a b : U32} {n : Usize} {v : Bool} (hn : n.val = 0)
-    (h : parse.query.answer ck (.DefEq a b) n = Result.ok (.Ok (.DefEq v), ck')) :
-    check.Checker.defeq ck a b = Result.ok (.Ok v, ck') := by
-  unfold parse.query.answer at h
-  obtain ⟨sl, hsl, h1⟩ := bind_eq_ok h
-  obtain ⟨⟨r2, c2⟩, hop, h2⟩ := bind_eq_ok h1
-  obtain ⟨bodies, hr2, hbv, hck2⟩ := open_zero hn hop
-  rw [hr2, hck2] at h2
-  have hslv : sl.val = [a, b] := by
-    rw [← Result.ok_injective hsl]
-    rfl
-  obtain ⟨i3, hi3, h3⟩ := bind_eq_ok h2
-  obtain ⟨i4, hi4, h4⟩ := bind_eq_ok h3
-  have e3 := vec_index_usize_val hi3
-  have e4 := vec_index_usize_val hi4
-  rw [hbv, hslv] at e3 e4
-  have ha3 : a = i3 := Option.some.inj e3
-  have hb4 : b = i4 := Option.some.inj e4
-  subst ha3
-  subst hb4
-  obtain ⟨⟨r3, c3⟩, hdef, h5⟩ := bind_eq_ok h4
-  cases r3 with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h5)).1
-  | Ok w =>
-    obtain ⟨h6, rfl⟩ := Prod.mk.inj (Result.ok_injective h5)
-    cases h6
-    exact hdef
-
-/-- `Input::is_def_eq_under` with no binders to open (`parse/query.rs:46-51`) answers `true` only from
-`Checker::defeq` on the operands themselves in the last pass of its query, whose terms it keeps. -/
-theorem is_def_eq_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32}
-    {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
-    ∃ ready store t s ck ck', QueryStart inp (.DefEq a b) ready store ∧
-      QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧
-      QueryChecker ready.env params t s ck ∧ check.Checker.defeq ck a b = Result.ok (.Ok true, ck') ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hq, hans, hw⟩, hout⟩ :=
-    query_last_pass (is_def_eq_under_query h)
-  exact ⟨ready, store, t, s, ck, ck', start, passes, hq, answer_defeq_zero hn hans, hw, hout⟩
-
-#print axioms is_def_eq_under_zero_frame
-
-open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
-/-- `Input::is_def_eq_under` answering `true` with no binders to open (`parse/query.rs:46-51`): at the
-last pass of its query, over terms satisfying the term-store and environment invariants and any store
-invariant of the pass's store, any two typed readings of the operands are definitionally equal in every
-logical world agreeing with the pass's static world on the operands' names. The store invariant's native field
-is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
-(`VerdictsOK.nativeOK_static`). -/
-theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl} {kn : nbe.Known}
-    {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
-    ∃ ready store t s, QueryStart inp (.DefEq a b) ready store ∧
-      QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧ inp' = { ready with t := inp'.t } ∧
-      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-        EnvOK t ready.env synthetic.Context.LIVE rows →
-        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
-        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
-          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
-        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
-        GenKnownMatch (staticWorld t ready.env synthetic.Context.LIVE kn) g →
-        ∀ (L : LogicalWorld),
-          WorldAgreesC (staticWorld t ready.env synthetic.Context.LIVE kn) g
-            (fun c => CTermNames (staticWorld t ready.env synthetic.Context.LIVE kn).node a c ∨
-              CTermNames (staticWorld t ready.env synthetic.Context.LIVE kn).node b c) L →
-          ∀ (a' b' Ta Tb : Expr L.ζ L.ps.length 0),
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) a a' →
-            ExprProjTeleOK L.E L.B L.nodes a a' →
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) b b' →
-            ExprProjTeleOK L.E L.B L.nodes b b' →
-            (L.E[.nil] ⊢ a' : Ta) → (L.E[.nil] ⊢ b' : Tb) → L.E[.nil] ⊢ a' ≡ b' : Ta) := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, hq, hdef, -, hout⟩ := is_def_eq_under_zero_frame hn h
-  refine ⟨ready, store, t, s, start, passes, by rw [hout], ?_⟩
-  intro G hok hlw hinst hE hK hNat hst hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
-  obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ := query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  rw [hWe] at hinv
-  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hinv hdef
-  have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
-    cases hgl : G''.locals Δ.context lid with
-    | none => rfl
-    | some l =>
-      obtain ⟨_, hget, _⟩ := hpost.inv.extra.openLocals lid l hgl
-      rw [hpost.sameLocalsVec, hloc] at hget
-      cases hget
-  have hL' : WorldAgreesC (staticWorld t ready.env synthetic.Context.LIVE kn) g
-      (OpenPairNames (staticWorld t ready.env synthetic.Context.LIVE kn)
-        { Δ with locals := G''.locals Δ.context } a b) L :=
-    hL.of_sub fun c hc => by
-      rcases hc with hctx | ha | hb
-      · obtain ⟨lid, l, hl, _⟩ := hctx
-        change G''.locals Δ.context lid = some l at hl
-        rw [hnl] at hl
-        cases hl
-      · exact .inl ha
-      · exact .inr hb
-  have hEq := checker_defeq_sound hkm hEvA hEvB hConv L hL' 0 .nil VarMap.empty .nil (fun _ => none) Subst.id
-    a' b' Ta Tb .nil (fun v => v.elim0) (fun _ h => absurd rfl h) (fun _ _ _ _ h => by cases h)
-    FreeMapSound.empty (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
-    hdA hpA hdB hpB (by rwa [Expr.subst_id]) (by rwa [Expr.subst_id])
-  rw [Expr.subst_id, Expr.subst_id] at hEq
-  exact hEq.1
-
-#print axioms is_def_eq_under_zero_sound
 
 /-! ### Opening binders -/
 
@@ -387,14 +263,11 @@ theorem open_loop0_loop0_ok (n q : Usize) :
       simp only at hspec
       try dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
-      try dsimp only at hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
       · simp only [hq, ↓reduceIte] at hin
         obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
         obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
         exact .lamFirst hq hspec hsub hloc hpush hst
@@ -405,16 +278,12 @@ theorem open_loop0_loop0_ok (n q : Usize) :
       simp only at hspec
       try dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
-      try dsimp only at hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
       by_cases hq : q = 0#usize
       · simp only [hq, ↓reduceIte] at hin
         obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨vv, t2⟩, hsub2, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
-        try dsimp only at hin
         obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
         obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
         exact .letFirst hq hspec hsub hsub2 hloc hpush hst
@@ -942,72 +811,6 @@ theorem OpenRun.count_lt {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     omega
 
 #print axioms openSteps_first
-
-theorem openRun_bodies {n q : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32}
-    {es : List U32} (hr : OpenRun n c ls bs es q c' ls' bs') :
-    ∃ rs, bs'.val = bs.val ++ rs ∧ rs.length = es.length := by
-  induction hr with
-  | nil => exact ⟨[], by simp, rfl⟩
-  | @cons c ls bs e es q q' c1 ls1 body r t1 bs1 c' ls' bs' _ _ hpush _ _ ih =>
-    obtain ⟨rs, hrs, hl⟩ := ih
-    rw [vec_push_val hpush] at hrs
-    exact ⟨r :: rs, by simp [hrs], by simp [hl]⟩
-
-/-- A definitional-equality answer (`parse/query.rs:83-102`) opens the operands' first `n` binders and
-answers with `Checker::defeq` on the opened bodies. -/
-theorem answer_defeq {ck ck' : check.Checker} {a b : U32} {n : Usize} {v : Bool}
-    (h : parse.query.answer ck (.DefEq a b) n = Result.ok (.Ok (.DefEq v), ck')) :
-    ∃ ck1 ls bs ra rb,
-      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok v, ck') := by
-  unfold parse.query.answer at h
-  obtain ⟨sl, hsl, h1⟩ := bind_eq_ok h
-  obtain ⟨⟨r2, c2⟩, hop, h2⟩ := bind_eq_ok h1
-  cases r2 with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h2)).1
-  | Ok p =>
-    obtain ⟨ls, bs⟩ := p
-    have hrun := open_ok hop
-    have hslv : sl.val = a :: b :: List.nil := by
-      rw [← Result.ok_injective hsl]
-      rfl
-    rw [hslv] at hrun
-    obtain ⟨rs, hrs, hlen⟩ := openRun_bodies hrun
-    simp only [alloc.vec.Vec.new] at hrs
-    obtain ⟨i3, hi3, h3⟩ := bind_eq_ok h2
-    obtain ⟨i4, hi4, h4⟩ := bind_eq_ok h3
-    have e3 := vec_index_usize_val hi3
-    have e4 := vec_index_usize_val hi4
-    match rs, hlen with
-    | [ra, rb], _ =>
-      rw [hrs] at e3 e4
-      obtain rfl : ra = i3 := by simpa using e3
-      obtain rfl : rb = i4 := by simpa using e4
-      obtain ⟨⟨r3, c3⟩, hdef, h5⟩ := bind_eq_ok h4
-      cases r3 with
-      | Err e => cases (Prod.mk.inj (Result.ok_injective h5)).1
-      | Ok w =>
-        obtain ⟨h6, rfl⟩ := Prod.mk.inj (Result.ok_injective h5)
-        cases h6
-        exact ⟨c2, ls, bs, ra, rb, hrun, hrs, hdef⟩
-
-/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:46-51`): in the last pass of its query, the
-pass's checker opens the operands' first `n` binders and `Checker::defeq` answers `true` on the opened
-bodies. -/
-theorem is_def_eq_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32}
-    {n : Usize} (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
-    ∃ ready store t s ck ck1 ls bs ra rb ck', QueryStart inp (.DefEq a b) ready store ∧
-      QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧ QueryChecker ready.env params t s ck ∧
-      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [ra, rb] ∧
-      check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧ ck'.en.wanted = none ∧
-      inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hq, hans, hw⟩, hout⟩ :=
-    query_last_pass (is_def_eq_under_query h)
-  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef⟩ := answer_defeq hans
-  exact ⟨ready, store, t, s, ck, ck1, ls, bs, ra, rb, ck', start, passes, hq, hrun, hbs, hdef, hw, hout⟩
-
-#print axioms is_def_eq_under_frame
 
 /-! ### Reading opened bodies -/
 

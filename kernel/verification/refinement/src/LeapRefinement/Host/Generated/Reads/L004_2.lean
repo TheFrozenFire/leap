@@ -18,7 +18,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.inductive.verify_rec_loop0_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.inductive.zero_rank_peel_domains
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.native.Closure.of_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.absent_arguments_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.binds_unused
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.check_constant
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.check_telescope_inner_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.const_levels
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.exact_vars_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.nat_constructor
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.positive_instance
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_2 Kernel.nbe.Engine.same_closure
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_2

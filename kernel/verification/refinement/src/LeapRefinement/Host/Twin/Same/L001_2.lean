@@ -16,7 +16,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.inductive.literal_has_occ
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.inductive.offset
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.inductive.replace
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.native.spelling
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.Engine.constant
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.Engine.heartbeat
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.Engine.unknown_decl
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.View.decl
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.View.identity_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.View.impl.extra
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_2 Kernel.nbe.View.impl.packed
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_2

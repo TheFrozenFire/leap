@@ -137,7 +137,7 @@ def main():
         raise ValueError("the loader contract requires an unpatched whole extraction")
     subprocess.run(["lake", "build", "Kernel"], cwd=ROOT, check=True)
     for check in ("CastUses.lean", "UnusedExternals.lean"):
-        subprocess.run(["lake", "env", "lean", str(LOADER / check)], cwd=ROOT, check=True)
+        subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(LOADER / check)], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as workspace:
         temp = Path(workspace)
         archive = temp / "kernel.tar"
@@ -269,7 +269,7 @@ def main():
         commands = [f"#check_thaw_refusal Kernel.snapshot.thaw.{caller} {json.dumps(message)}"
                     for caller, message in sorted(refusals.items())]
         uses.write_text((LOADER / "RefusalUses.lean").read_text() + "\n" + "\n".join(commands) + "\n")
-        subprocess.run(["lake", "env", "lean", str(uses)], cwd=ROOT, check=True)
+        subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(uses)], cwd=ROOT, check=True)
         required_ranges = [(0, 0), (0, 16), (4, 12), (0, 3), (1, 5), (2, 6), (3, 7), (1, 1)]
         if sorted(dense_ranges) != sorted((a, b, "misaligned" if a % 4 else "aligned") for a, b in required_ranges):
             raise ValueError(f"unexpected dense index ranges: {dense_ranges}")
@@ -282,7 +282,7 @@ def main():
             raise ValueError(f"unexpected cast outcomes: {seen}")
         file = temp / "LoaderValues.lean"
         file.write_text("\n\n".join(equations) + "\n")
-        checked = subprocess.run(["lake", "env", "lean", str(file)], cwd=ROOT, text=True, stdout=subprocess.PIPE)
+        checked = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(file)], cwd=ROOT, text=True, stdout=subprocess.PIPE)
         print(checked.stdout, end="")
         checked.check_returncode()
         receipts = re.findall(r"^LoaderCaseReference (\S+) (\S+)$", checked.stdout, re.M)
@@ -295,7 +295,7 @@ def main():
         control = temp / "RejectionMessageControl.lean"
         control.write_text("import Kernel\nopen Aeneas Aeneas.Std Result Kernel\n"
                            'example : Kernel.flat.Rejection.into_io .Format = ok (flat.invalidDataError (toStr "mutated message")) := by simp [Kernel.flat.Rejection.into_io, flat.bad]\n')
-        proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, capture_output=True, text=True)
+        proc = subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(control)], cwd=ROOT, capture_output=True, text=True)
         if proc.returncode != 1 or re.findall(r"RejectionMessageControl.lean:(\d+):\d+: error", proc.stdout) != ["3"]:
             raise ValueError(f"changed rejection message control failed: {proc.stdout}")
         print("Negative control rejected the changed .Format display at its equation")

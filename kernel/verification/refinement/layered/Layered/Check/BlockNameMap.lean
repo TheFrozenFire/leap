@@ -1,6 +1,7 @@
 import Layered.Check.CheckBlockBasics
 import Layered.Check.GenerateNested
 import Layered.Check.ValidateAll
+import Model.ProofParts
 import Lean
 
 /-!
@@ -13,6 +14,7 @@ those lookups. The nested route uses these frames through auxiliary generation a
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
+open scoped Model.ProofParts
 
 namespace Layered.Check
 
@@ -379,7 +381,7 @@ private theorem insert_decl_name_map {inp out : parse.Input} {d : env.Decl} {r}
   unwind h using [env_insert_arc_name_map, refresh]
   all_goals
     cases Result.ok_injective h
-    first | rfl | assumption | solve_by_elim [Eq.trans]
+    first | assumption | solve_by_elim [Eq.trans]
 
 private theorem replace_name_map {inp out : parse.Input} {d : env.Decl}
     (h : inductive.replace inp d = Result.ok out) :
@@ -767,23 +769,110 @@ private theorem nested_replace_name_map_keeps {ns : inductive.Nested} {inp : par
       (by unfold NestedReplaceTotal; admissible_call_eq_ok)
       (by unfold NestedReplaceTotal; admissible_call_eq_ok) ?_ ?_
     · intro uncached ihUncached ns inp e out run total
-      unwind run
-      all_goals first
-        | (cases Result.ok_injective run; exact total)
-        | (have next := ihUncached _ _ _ _ (by assumption) total
-           cases Result.ok_injective run
-           exact next)
+      obtain ⟨o, -, run⟩ := bind_eq_ok run
+      cases o with
+      | some _ => cases Result.ok_injective run; exact total
+      | none =>
+        obtain ⟨⟨r, s1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have t1 := ihUncached _ _ _ _ h1 total
+        cases r with
+        | Err _ => cases Result.ok_injective run; exact t1
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run; exact t1
     · intro replace ihReplace ns inp e out run total
-      unwind run using [replace_uncached_loop_total']
-      all_goals
-        induction_frames replace ihReplace
-        first
-        | exact False.elim (vis_not_ok run)
-        | (cases Result.ok_injective run
-           clear_steps
-           name_map_frames
-           solve_by_elim (intro := false))
-        | exact (replace_uncached_loop_total' run).total total
+      obtain ⟨o, -, run⟩ := bind_eq_ok run
+      cases o with
+      | none =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨nv, -, run⟩ := bind_eq_ok run
+        cases nv with
+        | App a b | Lam a b | Pi a b =>
+          obtain ⟨⟨r, s1, inp1⟩, h1, run⟩ := bind_eq_ok run
+          have t1 := ihReplace _ _ _ _ h1 total
+          cases r with
+          | Err _ => cases Result.ok_injective run; exact t1
+          | Ok _ =>
+            obtain ⟨⟨r1, s2, inp2⟩, h2, run⟩ := bind_eq_ok run
+            have t2 := ihReplace _ _ _ _ h2 t1
+            cases r1 with
+            | Err _ => cases Result.ok_injective run; exact t2
+            | Ok _ =>
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run; exact t2
+        | Let a b c =>
+          obtain ⟨⟨r, s1, inp1⟩, h1, run⟩ := bind_eq_ok run
+          have t1 := ihReplace _ _ _ _ h1 total
+          cases r with
+          | Err _ => cases Result.ok_injective run; exact t1
+          | Ok _ =>
+            obtain ⟨⟨r1, s2, inp2⟩, h2, run⟩ := bind_eq_ok run
+            have t2 := ihReplace _ _ _ _ h2 t1
+            cases r1 with
+            | Err _ => cases Result.ok_injective run; exact t2
+            | Ok _ =>
+              obtain ⟨⟨r2, s3, inp3⟩, h3, run⟩ := bind_eq_ok run
+              have t3 := ihReplace _ _ _ _ h3 t2
+              cases r2 with
+              | Err _ => cases Result.ok_injective run; exact t3
+              | Ok _ =>
+                obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+                cases Result.ok_injective run; exact t3
+        | Proj _ _ a =>
+          obtain ⟨⟨r, s1, inp1⟩, h1, run⟩ := bind_eq_ok run
+          have t1 := ihReplace _ _ _ _ h1 total
+          cases r with
+          | Err _ => cases Result.ok_injective run; exact t1
+          | Ok _ =>
+            obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run; exact t1
+        | _ =>
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run; exact total
+      | some t =>
+        obtain ⟨f, n, empty, d, np, args⟩ := t
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨d2, -, run⟩ := bind_eq_ok run
+        rcases d2 with ⟨_, _, _, kind, _, _, _⟩
+        cases kind with
+        | Inductive _ _ _ _ _ _ _ _ _ =>
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          obtain ⟨_, -, run⟩ := bind_eq_ok run
+          obtain ⟨⟨b2, _⟩, -, run⟩ := bind_eq_ok run
+          cases b2 with
+          | true =>
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run; exact total
+          | false =>
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+            obtain ⟨_, -, run⟩ := bind_eq_ok run
+            obtain ⟨⟨o1, _⟩, -, run⟩ := bind_eq_ok run
+            cases o1 with
+            | none =>
+              obtain ⟨_, -, run⟩ := bind_eq_ok run
+              exact (replace_uncached_loop_total' run).total total
+            | some _ =>
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              obtain ⟨_, -, run⟩ := bind_eq_ok run
+              obtain ⟨_, -, run⟩ := bind_eq_ok run
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run; exact total
+        | _ => exact False.elim (vis_not_ok run)
   exact ⟨preserve _ _ _ _ h⟩
 
 private theorem nested_replace_ctors_total {ns ns' : inductive.Nested} {inp out : parse.Input} {r}
@@ -794,10 +883,30 @@ private theorem nested_replace_ctors_total {ns ns' : inductive.Nested} {inp out 
       NameMapTotal inp.env → NameMapTotal out.2.2.env := by
     partial_induct inductive.Nested.replace_ctors_loop
     intro loop ih ns inp idx out h total
-    unwind h using [instantiate_params_name_map_keeps, nested_replace_name_map_keeps, nested_bind_name_map_keeps]
-    all_goals first
-      | (cases Result.ok_injective h; clear_steps; name_map_frames; solve_by_elim (intro := false))
-      | (have next := ih _ _ _ _ h; clear_steps; name_map_frames; apply next; solve_by_elim (intro := false) (maxDepth := 6))
+    dsimp only at h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; exact total
+      · obtain ⟨⟨r1, inp1⟩, hinst, h⟩ := bind_eq_ok h
+        have t1 := (instantiate_params_name_map_keeps hinst).total total
+        cases r1 with
+        | Err _ => cases Result.ok_injective h; exact t1
+        | Ok _ =>
+          obtain ⟨⟨r2, s1, inp2⟩, hrep, h⟩ := bind_eq_ok h
+          have t2 := (nested_replace_name_map_keeps hrep).total t1
+          cases r2 with
+          | Err _ => cases Result.ok_injective h; exact t2
+          | Ok _ =>
+            obtain ⟨⟨_, inp3⟩, hbind, h⟩ := bind_eq_ok h
+            have t3 := (nested_bind_name_map_keeps hbind).total t2
+            obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+            obtain ⟨_, -, h⟩ := bind_eq_ok h
+            exact ih _ _ _ _ h t3
+    · cases Result.ok_injective h; exact total
   exact loopTotal _ _ _ _ h total
 private theorem check_dependency_env {inp out : parse.Input} {root : U32} {r}
     (h : parse.Input.check_dependencies inp root = Result.ok (r, out)) : out.env = inp.env :=
@@ -814,7 +923,7 @@ private theorem validate_rules_env {n0 : U32} {iter1 : std.collections.hash.set.
   unwind h using [check_dependency_env]
   all_goals first
     | (cases Result.ok_injective h; first | rfl | assumption)
-    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+    | (have same := ih _ _ _ h; exact same.trans ‹_›)
 
 private theorem validate_rules_env' {n0 : U32}
     {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
@@ -829,11 +938,48 @@ private theorem validate_loop_env :
     ∀ iter inp out, inductive.validate_all_loop0 iter inp = Result.ok out → out.2.env = inp.env := by
   partial_induct inductive.validate_all_loop0
   intro loop ih iter inp out h
-  unwind h using [check_dependency_env, validate_rules_env']
-  all_goals try simp only [litOut] at *
-  all_goals first
-    | (cases Result.ok_injective h; first | rfl | solve_by_elim [Eq.trans])
-    | (have := ih _ _ _ h; solve_by_elim [Eq.trans])
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some _ =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨r, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+    | Ok _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
+      have h1 := check_dependency_env hdep
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; exact h1
+      | Ok _ =>
+        obtain ⟨d1, -, h⟩ := bind_eq_ok h
+        obtain ⟨s, hs, h⟩ := bind_eq_ok h
+        have hsEnv : match s with
+            | .inl p => p.1.env = input1.env
+            | .inr p => p.2.env = input1.env := by
+          rcases d1 with ⟨_, _, _, kind, _, _, _⟩
+          cases kind with
+          | Recursor _ _ _ _ _ _ _ =>
+            obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+            obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+            have hr := validate_rules_env' hs1
+            cases s1 <;> (cases Result.ok_injective hs; exact hr)
+          | _ => cases Result.ok_injective hs; rfl
+        cases s with
+        | inr p => cases Result.ok_injective h; exact hsEnv.trans h1
+        | inl p =>
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r2, _⟩, -, h⟩ := bind_eq_ok h
+          cases r2 with
+          | Ok _ => exact (ih _ _ _ h).trans (hsEnv.trans h1)
+          | Err _ => cases Result.ok_injective h; exact hsEnv.trans h1
 
 private theorem validate_env {a b : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -998,8 +1144,7 @@ private abbrev RestoreResult (α : Type) :=
 private abbrev RestoreLoopResult := RestoreResult U32
 
 -- The mutual restoration induction splits the full extracted node traversal.
-set_option maxHeartbeats 1600000 in
-private theorem restore_name_map {ns : inductive.Nested} {inp out : parse.Input}
+start_proof restore_name_map_parts {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {recmap : Slice (U32 × U32)} {r}
     (h : inductive.Nested.restore ns inp e recmap = Result.ok (r, out)) :
     out.env.name_map = inp.env.name_map := by
@@ -1016,43 +1161,224 @@ private theorem restore_name_map {ns : inductive.Nested} {inp out : parse.Input}
     ∀ ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out,
       f ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter = Result.ok out →
       out.2.env.name_map = inp.env.name_map
-  have preserve : One (fun ns inp e => inductive.Nested.restore ns inp e recmap) := by
-    refine inductive.Nested.restore.fixpoint_induct recmap AllLoop One All Loop
-      (by unfold AllLoop; admissible_call_eq_ok) (by unfold One; admissible_call_eq_ok)
-      (by unfold All; admissible_call_eq_ok) (by unfold Loop; admissible_call_eq_ok) ?_ ?_ ?_ ?_
-    · intro allLoop one ihAllLoop ihOne iter ns inp acc out run
-      unwind run
-      all_goals
-        induction_frames allLoop ihAllLoop
-        induction_frames one ihOne
-        first
-        | exact False.elim (vis_not_ok run)
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_name_map_eq)
-        | (clear_steps; subst_pairs; chain_name_map_eq)
-    · intro one all loop ihOne ihAll ihLoop ns inp e out run
-      unwind run using [nested_bind_name_map]
-      all_goals
-        induction_frames one ihOne
-        induction_frames all ihAll
-        induction_frames loop ihLoop
-        first
-        | failed_step
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_name_map_eq)
-        | (clear_steps; subst_pairs; chain_name_map_eq)
-    · intro allLoop ihAllLoop ns inp values out run
-      unwind run
-      exact ihAllLoop _ _ _ _ _ run
-    · intro one all loop ihOne ihAll ihLoop ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out run
-      unwind run
-      all_goals
-        induction_frames one ihOne
-        induction_frames all ihAll
-        induction_frames loop ihLoop
-        first
-        | exact False.elim (vis_not_ok run)
-        | (cases Result.ok_injective run; clear_steps; subst_pairs; chain_name_map_eq)
-        | (clear_steps; subst_pairs; chain_name_map_eq)
-  exact preserve _ _ _ _ h
+  suffices preserve : One (fun ns inp e => inductive.Nested.restore ns inp e recmap) by
+    exact preserve _ _ _ _ h
+  refine inductive.Nested.restore.fixpoint_induct recmap AllLoop One All Loop
+    (by unfold AllLoop; admissible_call_eq_ok) (by unfold One; admissible_call_eq_ok)
+    (by unfold All; admissible_call_eq_ok) (by unfold Loop; admissible_call_eq_ok) ?_ ?_ ?_ ?_
+  · intro allLoop one ihAllLoop ihOne iter ns inp acc out run
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    cases o with
+    | none => cases Result.ok_injective run; rfl
+    | some a =>
+      obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+      have e1 := ihOne _ _ _ _ h1
+      cases r1 with
+      | Err _ => cases Result.ok_injective run; exact e1
+      | Ok _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        exact (ihAllLoop _ _ _ _ _ run).trans e1
+  rotate_left 1
+  · intro allLoop ihAllLoop ns inp values out run
+    obtain ⟨_, -, run⟩ := bind_eq_ok run
+    exact ihAllLoop _ _ _ _ _ run
+  · intro one all loop ihOne ihAll ihLoop ns inp e f0 args n1 empty n2 empty1 aux nf template template1 s1 s2 iter out run
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    obtain ⟨s3, hs3, run⟩ := bind_eq_ok run
+    have hs3_nm : match s3 with
+        | .inl p => p.2.env.name_map = inp.env.name_map
+        | .inr p => p.2.1.env.name_map = inp.env.name_map := by
+      cases o with
+      | none =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r1, inp1⟩, hall, hs3⟩ := bind_eq_ok hs3
+        have h1 := ihAll _ _ _ _ hall
+        obtain ⟨⟨r2, inp2⟩, h2, hs3⟩ := bind_eq_ok hs3
+        cases Result.ok_injective hs3
+        cases r1 with
+        | Err _ => cases Result.ok_injective h2; exact h1
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, h2⟩ := bind_eq_ok h2
+          cases Result.ok_injective h2; exact h1
+      | some a =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨nv, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+        have hs4_nm : match s4 with
+            | .inl p => p.2.env.name_map = inp.env.name_map
+            | .inr p => p.2.1.env.name_map = inp.env.name_map := by
+          cases nv with
+          | Lam _ _ =>
+            obtain ⟨⟨r1, inp1⟩, h1, hs4⟩ := bind_eq_ok hs4
+            have e1 := ihOne _ _ _ _ h1
+            cases r1 with
+            | Err _ => cases Result.ok_injective hs4; exact e1
+            | Ok _ =>
+              obtain ⟨⟨_, _⟩, -, hs4⟩ := bind_eq_ok hs4
+              cases Result.ok_injective hs4; exact e1
+          | _ =>
+            obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4; rfl
+        cases s4 <;> (cases Result.ok_injective hs3; exact hs4_nm)
+    cases s3 with
+    | inl p => cases Result.ok_injective run; exact hs3_nm
+    | inr t =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
+      exact (ihLoop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run).trans hs3_nm
+  intro one all loop ihOne ihAll ihLoop ns inp e out run
+  clear * - ihOne ihAll ihLoop run
+
+resume_proof restore_name_map_parts := by
+  obtain ⟨⟨f, args⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨nv, -, run⟩ := bind_eq_ok run
+  obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+  suffices hs1_nm : match s1 with
+      | .inl _ => True
+      | .inr p => p.2.env.name_map = inp.env.name_map by
+    cases s1 with
+    | inr p => cases Result.ok_injective run; exact hs1_nm
+    | inl p =>
+      obtain ⟨n, t⟩ := p
+      simp only [Aeneas.Std.uncurry_apply_pair] at run
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨nv1, -, run⟩ := bind_eq_ok run
+      cases nv1 with
+      | App a b | Lam a b | Pi a b =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨r2, inp2⟩, h2, run⟩ := bind_eq_ok run
+          have e2 := (ihOne _ _ _ _ h2).trans e1
+          cases r2 with
+          | Err _ => cases Result.ok_injective run; exact e2
+          | Ok _ =>
+            obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run; exact e2
+      | Let a b c =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨r2, inp2⟩, h2, run⟩ := bind_eq_ok run
+          have e2 := (ihOne _ _ _ _ h2).trans e1
+          cases r2 with
+          | Err _ => cases Result.ok_injective run; exact e2
+          | Ok _ =>
+            obtain ⟨⟨r3, inp3⟩, h3, run⟩ := bind_eq_ok run
+            have e3 := (ihOne _ _ _ _ h3).trans e2
+            cases r3 with
+            | Err _ => cases Result.ok_injective run; exact e3
+            | Ok _ =>
+              obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run; exact e3
+      | Proj _ _ a =>
+        obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+        have e1 := ihOne _ _ _ _ h1
+        cases r1 with
+        | Err _ => cases Result.ok_injective run; exact e1
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run; exact e1
+      | _ =>
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run; rfl
+  clear * - ihAll ihLoop hs1 nv
+
+resume_proof restore_name_map_parts := by
+  cases nv
+  all_goals try (cases Result.ok_injective hs1; trivial)
+  obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨o, _⟩, -, hs1⟩ := bind_eq_ok hs1
+  cases o
+  swap
+  · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨r1, inp1⟩, hall, hs1⟩ := bind_eq_ok hs1
+    have h1 := ihAll _ _ _ _ hall
+    cases r1 with
+    | Err _ => cases Result.ok_injective hs1; exact h1
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, -, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1; exact h1
+  obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨o1, _⟩, -, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+  have hs3_nm : match s3 with
+      | .inl _ => True
+      | .inr p => p.2.env.name_map = inp.env.name_map := by
+    cases o1 with
+    | some _ => cases Result.ok_injective hs3; trivial
+    | none =>
+      obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨⟨o2, _⟩, -, hs3⟩ := bind_eq_ok hs3
+      cases o2 with
+      | none => cases Result.ok_injective hs3; trivial
+      | some _ =>
+        obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨o3, _⟩, -, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨r1, -, hs3⟩ := bind_eq_ok hs3
+        cases r1 with
+        | Err _ =>
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3; rfl
+        | Ok _ =>
+          obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨nv1, -, hs3⟩ := bind_eq_ok hs3
+          cases nv1 with
+          | Const _ _ =>
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨_, _⟩, -, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3; trivial
+          | _ => exact False.elim (vis_not_ok hs3)
+  clear * - ihLoop hs3_nm hs1 s3
+
+finish_proof restore_name_map_parts := by
+  cases s3 with
+  | inr p => cases Result.ok_injective hs1; exact hs3_nm
+  | inl p =>
+    obtain ⟨t1, aux, nf⟩ := p
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+    split at hs1
+    · obtain ⟨s4, -, hs1⟩ := bind_eq_ok hs1
+      split at hs1
+      · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨b, _⟩, -, hs1⟩ := bind_eq_ok hs1
+        cases b <;>
+          (obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+           cases Result.ok_injective hs1; rfl)
+      · obtain ⟨⟨_, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
+        have hb := nested_bind_name_map hbind
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨_, inp2⟩, hloop, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        exact (ihLoop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop).trans hb
+    · cases Result.ok_injective hs1; trivial
+
+private theorem restore_name_map {ns : inductive.Nested} {inp out : parse.Input}
+    {e : U32} {recmap : Slice (U32 × U32)} {r}
+    (h : inductive.Nested.restore ns inp e recmap = Result.ok (r, out)) :
+    out.env.name_map = inp.env.name_map :=
+  restore_name_map_parts h
 
 private theorem restore_binders_name_map {ns : inductive.Nested} {inp out : parse.Input}
     {e : U32} {recmap : Slice (U32 × U32)} {r}
@@ -1063,10 +1389,33 @@ private theorem restore_binders_name_map {ns : inductive.Nested} {inp out : pars
       out.2.env.name_map = inp.env.name_map := by
     partial_induct inductive.Nested.restore_binders_loop
     intro loop ih iter inp e out run
-    unwind run using [restore_name_map, nested_bind_name_map]
-    all_goals first
-      | (cases Result.ok_injective run; clear_steps; first | rfl | solve_by_elim [Eq.trans])
-      | (have next := ih _ _ _ _ run; clear_steps; solve_by_elim [Eq.trans])
+    obtain ⟨⟨o, iter1⟩, -, run⟩ := bind_eq_ok run
+    cases o with
+    | none =>
+      obtain ⟨⟨r1, inp1⟩, h1, run⟩ := bind_eq_ok run
+      have e1 := restore_name_map h1
+      cases r1 with
+      | Err _ => cases Result.ok_injective run; exact e1
+      | Ok _ =>
+        obtain ⟨⟨_, inp2⟩, h2, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact (nested_bind_name_map h2).trans e1
+    | some p =>
+      obtain ⟨_, -, run⟩ := bind_eq_ok run
+      obtain ⟨nv, -, run⟩ := bind_eq_ok run
+      obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+      cases s1 with
+      | inl p1 =>
+        obtain ⟨iter2, body⟩ := p1
+        obtain ⟨⟨e1, t1⟩, -, run⟩ := bind_eq_ok run
+        exact ih iter2 { inp with t := t1 } e1 out run
+      | inr q =>
+        cases Result.ok_injective run
+        cases nv with
+        | Lam _ _ | Pi _ _ => cases Result.ok_injective hs1
+        | _ =>
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1; rfl
   unfold inductive.Nested.restore_binders at h
   unwind h
   all_goals exact loopKeeps _ _ _ _ _ h
@@ -1232,10 +1581,9 @@ private theorem check_occurrences_name_map {ns : inductive.Nested} {inp out : pa
       | (have next := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run; exact next)
   unfold inductive.Nested.check_occurrences at h
   unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (cases Result.ok_injective h
-       exact loopKeeps _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption))
+  all_goals
+    cases Result.ok_injective h
+    exact loopKeeps _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
 
 private theorem generate_nested_total {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}

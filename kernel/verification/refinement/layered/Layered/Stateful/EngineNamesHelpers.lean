@@ -4,20 +4,54 @@ import Layered.Check.Iter
 /-! Name frames for diagnostic, rollback, and sparse-environment helpers. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 20000
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Stateful Layered.Terms Layered.Check
 
-derive_names_frame Kernel.nbe.diagnostic.Engine.binder_failure
-derive_names_frame Kernel.nbe.diagnostic.Engine.source_binder
+helper_names_type Kernel.nbe.diagnostic.Engine.binder_failure
+theorem Kernel.nbe.diagnostic.Engine.binder_failure.names_kept : Kernel.nbe.diagnostic.Engine.binder_failure.NamesFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.binder_failure.NamesFrame
+  intros
+  name_phys_call call
+  unfold Kernel.nbe.diagnostic.Engine.binder_failure at call
+  simp only [core.option.Option.as_mut] at call
+  unwind call
+  all_goals finish_names_external call
+
+helper_names_type Kernel.nbe.diagnostic.Engine.source_binder
+theorem Kernel.nbe.diagnostic.Engine.source_binder.names_kept : Kernel.nbe.diagnostic.Engine.source_binder.NamesFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.source_binder.NamesFrame
+  intros
+  name_phys_call call
+  unfold Kernel.nbe.diagnostic.Engine.source_binder at call
+  simp only [core.option.Option.as_mut] at call
+  unwind call
+  all_goals finish_names_external call
+
 derive_names_frame Kernel.nbe.Engine.take_error_if_msg
-derive_names_frame Kernel.nbe.diagnostic.Engine.replace_invalid_proj
+helper_names_type Kernel.nbe.diagnostic.Engine.replace_invalid_proj
+theorem Kernel.nbe.diagnostic.Engine.replace_invalid_proj.names_kept : Kernel.nbe.diagnostic.Engine.replace_invalid_proj.NamesFrame := by
+  unfold Kernel.nbe.diagnostic.Engine.replace_invalid_proj.NamesFrame
+  intros
+  name_phys_call call
+  unfold Kernel.nbe.diagnostic.Engine.replace_invalid_proj at call
+  simp only [core.option.Option.as_mut] at call
+  unwind call
+  all_goals finish_names_external call
+
 derive_names_frame Kernel.nbe.Engine.complete_env_loop1
 derive_names_frame Kernel.nbe.Engine.complete_env
 derive_names_frame Kernel.nbe.Engine.check_constant
-derive_names_frame Kernel.nbe.Engine.impl.known
+helper_names_type Kernel.nbe.Engine.impl.known
+theorem Kernel.nbe.Engine.impl.known.names_kept : Kernel.nbe.Engine.impl.known.NamesFrame := by
+  unfold Kernel.nbe.Engine.impl.known.NamesFrame
+  intros
+  name_phys_call call
+  unfold Kernel.nbe.Engine.impl.known at call
+  unwind call
+  all_goals finish_names_external call
+
 derive_names_frame Kernel.nbe.Engine.impl.string_expansion_supported
 derive_names_frame Kernel.nbe.Engine.string_type
 derive_names_frame Kernel.nbe.Engine.nat_constructor
@@ -46,7 +80,6 @@ theorem Kernel.nbe.Engine.finish_increment_pending_loop.names_kept :
     Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame := by
   unfold Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame
   intro c
-  intro_fixed_phys Kernel.nbe.Engine.finish_increment_pending_loop
   partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
   intro loop ih pending en number out h ht hk hen
   dsimp only at h
@@ -55,7 +88,6 @@ theorem Kernel.nbe.Engine.finish_increment_pending_loop.names_kept :
   | none => cases Result.ok_injective h; exact ⟨trivial, hen, trivial⟩
   | some p =>
     obtain ⟨operand, application⟩ := p
-    try dsimp only at h
     obtain ⟨number1, -, h⟩ := bind_eq_ok h
     obtain ⟨bu, -, h⟩ := bind_eq_ok h
     obtain ⟨⟨result, self⟩, hnat, h⟩ := bind_eq_ok h
@@ -132,7 +164,6 @@ elab "sparse_scan_eq" : tactic => withMainContext do
     closeMainGoal `sparse_scan_eq proof
     return
   throwError "expected sparse environment scan"
-set_option maxHeartbeats 1500000 in
 -- Unwind the nested guards and the sparse environment scans.
 private theorem sparse_read_engine :
     ∀ en i e key vars values k offset node s ev ctx out,

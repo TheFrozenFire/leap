@@ -14,7 +14,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each twin core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.declare_inductives_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.declare_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.find_nested_key
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.ind_app.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.may_have_nested_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.reject_omitted_reductions
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.inductive.zero_rank_scan_ctor_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.nbe.Engine.fast_key_env_slow
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.nbe.Engine.levels_eq
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.nbe.Engine.subst_list
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L007_1 Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L007_1

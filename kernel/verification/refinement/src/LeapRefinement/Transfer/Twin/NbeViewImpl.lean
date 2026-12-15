@@ -252,10 +252,10 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
   unfold nbe.Engine.constant
   obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
   rw [h1]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   obtain ⟨a1, h2, h⟩ := body_bind_lift_ok h
   rw [h2]
-  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  rw [bind_ok]
   cases a1 with
   | none =>
     dsimp only at h ⊢
@@ -265,10 +265,10 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
     obtain ⟨u0, hu0⟩ := body_prefix _ _ hcd
     have hqm : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu0 ▸ hq)
     rw [hcd']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     obtain ⟨a3, h3, h⟩ := body_bind_lift_ok h
     rw [h3]
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     obtain ⟨a4, mid4, hcl, h⟩ := body_bind_ok h
     have henv : a3.env = self.env := by
       unfold nbe.Engine.view at h3
@@ -286,7 +286,7 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
       exact hfm'
     have hcl' : nbe.View.class a3 n = ok a4 := nbe.View.class_src hfm'' hqm hcl
     rw [hcl']
-    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    rw [bind_ok]
     exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
@@ -484,7 +484,7 @@ theorem nbe.Engine.absent_arguments_loop0_src {self : nbe.Engine} {t : term.Term
       obtain ⟨⟨_, body1⟩, hbinary, run⟩ := bind_lift_ok run
       obtain ⟨arity1, harity, run⟩ := bind_lift_ok run
       rw [hbinary, bind_ok, harity]
-      show Std.bind (Result.ok arity1) (fun i5 =>
+      change Std.bind (Result.ok arity1) (fun i5 =>
           nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4
             v4 o2 b4 o3 body1 i5) = Result.ok out
       rw [bind_ok]

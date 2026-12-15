@@ -22,7 +22,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.error.ErrorDiagnostic.refresh_storage
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.error.ErrorDiagnostic.with_provisional_constants
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Nested.replace_uncached_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Nested.restore_recursor_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.Recursors.declarations_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.inductive.validate_all
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bits_context
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bits_on_false
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.euclid_lam
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.fix_context
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_type
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_value
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L021_0

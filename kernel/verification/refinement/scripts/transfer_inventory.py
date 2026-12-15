@@ -287,7 +287,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="fail on missing transfers, invalid borrow records, or wholly unreached proofs")
     args = parser.parse_args()
     build = subprocess.run(
-        ["lake", "env", "lean", str(HERE / "TransferInventory.lean")],
+        ["lake", "env", "lean", "-DmaxHeartbeats=20000", str(HERE / "TransferInventory.lean")],
         cwd=HERE.parent, text=True, stdout=subprocess.PIPE,
     )
     if build.returncode:

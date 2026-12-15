@@ -1011,7 +1011,7 @@ theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl
   have hpf : RepPhysFailed { s with t := t, env := e, names := im, levels := im1, exprs := im2, transaction := some o, views := mv } rows :=
     ⟨hrF hp.core.envRows, hkF hp.core.keys, htP,
       ⟨fun i u hu => by rw [hlenN]; exact htN.levels i u hu, fun i nd hc => by rw [hlenN]; exact htN.nodes i nd hc⟩,
-      by show EnvNamesIn rows (arenaLen e.names); rw [hlenN]; exact hp.core.envNames,
+      by change EnvNamesIn rows (arenaLen e.names); rw [hlenN]; exact hp.core.envNames,
       envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpreT,
       hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk (terms_freeze_backing hfz),
       ⟨hhp.trans hp.core.freshBase.1, hbl.trans hp.core.freshBase.2⟩, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
@@ -1048,7 +1048,7 @@ private theorem views_begin_fields {v mv : parse.views.ModuleViews} {mark : pars
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   obtain ⟨hfr, -⟩ := owner_begin_frame hom
   refine ⟨rfl, rfl, rfl, fun n => ?_, rfl⟩
-  show storage.packed.OwnerMap.owner om n = _
+  change storage.packed.OwnerMap.owner om n = _
   rw [hfr]
   rfl
 
@@ -1190,7 +1190,7 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
       nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
     intro vw n hvw hdm
     have hmap := lookupDeclInMap_agree hE n
-    simp only [lookupDeclInMap, alloc.sync.Arc.deref] at hmap
+    simp only [lookupDeclInMap] at hmap
     have hempty : core.slice.Slice.is_empty vw.decl_meta = Result.ok true := by
       simp [core.slice.Slice.is_empty, hdm]
     simp only [nbe.View.class]
@@ -1409,8 +1409,8 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     hpar, fun i m' hi => hm.parents (i + 1) m' hi,
     ⟨(List.nodup_cons.mp hm.owners.1).2, fun m' hm' => hm.owners.2 m' (List.mem_cons_of_mem _ hm')⟩,
     hjour, pairwise_drop_last_mid hchain (fun _ h => h),
-    pairwise_drop_last_mid hnchain (fun a ha => ⟨by show arenaVals a.names <+: arenaVals e.names; rw [hnames]; exact ha.1,
-      by show arenaVals a.name_keys <+: arenaVals e.name_keys; rw [hkeys]; exact ha.2⟩),
+    pairwise_drop_last_mid hnchain (fun a ha => ⟨by change arenaVals a.names <+: arenaVals e.names; rw [hnames]; exact ha.1,
+      by change arenaVals a.name_keys <+: arenaVals e.name_keys; rw [hkeys]; exact ha.2⟩),
     fun m' hm' => ?_, fun hnil => ?_, (List.pairwise_cons.mp hm.depUndoDesc).2,
     fun m' hlast => ?_, fun m' hm' => hm.constant m' (List.mem_cons_of_mem _ hm'),
     RepMarksModel.tail rfl rfl hm.model⟩
@@ -1418,7 +1418,7 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     rw [show (m :: rest).length - 1 - (i + 1) = rest.length - 1 - i by simp only [List.length_cons]; omega] at this
     exact this
   · have hne : rest ≠ [] := List.ne_nil_of_mem hm'
-    show DepUndoAt { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } m'
+    change DepUndoAt { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } m'
     rw [hundo' hne]
     exact hm.depUndo m' (List.mem_cons_of_mem _ hm')
   · subst hnil
@@ -1498,7 +1498,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
   · cases i with
     | zero =>
       cases hi
-      show s.transaction = _
+      change s.transaction = _
       rw [hm.transaction]
       cases g.marks <;> rfl
     | succ i => exact hm.parents i m' (by simpa using hi)
@@ -1520,7 +1520,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
       (fun a ha => ⟨ha.1.trans hpreN.1, ha.2.trans hpreN.2⟩)
   · rcases List.mem_cons.mp hm' with rfl | hm'
     · refine ⟨by rw [hlenU], fun j => ?_⟩
-      show memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
+      change memoFlag s.dependencies j = (memoFlag s.dependencies j && !(s.dependency_undo.val.drop
         (alloc.vec.Vec.len s.dependency_undo).val).any (fun e => e.val == j))
       rw [hlenU, List.drop_length]
       simp
@@ -1528,7 +1528,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
   · rw [List.map_cons, List.pairwise_cons]
     refine ⟨fun x hx => ?_, hm.depUndoDesc⟩
     obtain ⟨m'', hm'', rfl⟩ := List.mem_map.mp hx
-    show (alloc.vec.Vec.len s.dependency_undo).val ≥ _
+    change (alloc.vec.Vec.len s.dependency_undo).val ≥ _
     rw [hlenU]
     exact (hm.depUndo m'' hm'').1
   · intro m' hlast
@@ -1536,7 +1536,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     | nil =>
       rw [hg] at hlast
       cases hlast
-      show (alloc.vec.Vec.len s.dependency_undo).val = 0
+      change (alloc.vec.Vec.len s.dependency_undo).val = 0
       rw [hlenU, hm.outermost hg]
       rfl
     | cons a rest' =>
@@ -1566,15 +1566,15 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hTB : TermsBackingKept s1.t s1.t := by simp [TermsBackingKept]
   have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
     ⟨⟨hrF hp.core.envRows, hkF hp.core.keys, hp.core.terms,
-      by show TermNamesIn s1.t e.names; rw [hnames]; try exact hp.core.termNames,
-      by show EnvNamesIn rows (arenaLen e.names); rw [hnames]; try exact hp.core.envNames,
+      by change TermNamesIn s1.t e.names; rw [hnames]; try exact hp.core.termNames,
+      by change EnvNamesIn rows (arenaLen e.names); rw [hnames]; try exact hp.core.envNames,
       hp.core.envHandles, hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk hTB,
       hp.core.freshBase, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
       Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail, hp.core.hintBasesUnpacked⟩,
       hpsF hp.partialShape, heF _ _ hp.live⟩
   exact ⟨hphys, arenasExtend_of_prefix_wf hp.core hphys.core (Layered.Check.TermsPrefix.refl _)
-    ⟨by show arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; try exact List.prefix_refl _,
-      by show arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]; try exact List.prefix_refl _⟩⟩
+    ⟨by change arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; try exact List.prefix_refl _,
+      by change arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]; try exact List.prefix_refl _⟩⟩
 
 /-- `ModuleViews::commit` to a mark saved with no view current, while no view is current, keeps the
 local views, the current view and the closures. -/
@@ -1584,8 +1584,7 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
     mv.local = v.local ∧ mv.current = v.current ∧ mv.closures = v.closures := by
   unfold parse.views.ModuleViews.commit at h
   iterate 6 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  simp only [hm, hcur, core.option.Option.is_none, core.option.Option.is_some, ↓reduceIte,
-    Bool.false_eq_true] at h
+  simp only [hm, hcur, core.option.Option.is_none, core.option.Option.is_some] at h
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
@@ -1688,7 +1687,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       hp.core.keys.tables.2.1 hwK,
     fun st hst => ?_, fun st hst => by
       obtain ⟨hin, hnm⟩ := hc.poolPhys st hst
-      exact ⟨hin, by show StoreNamesOK st e.names; rw [hnames]; exact hnm⟩,
+      exact ⟨hin, by change StoreNamesOK st e.names; rw [hnames]; exact hnm⟩,
     ⟨⟨⟨(indexMap_commit_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h, indexMap_commit_ok hbl hT.2.1,
       indexMap_commit_ok hbx hT.2.2⟩,
     hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN (fun n hn =>
@@ -1700,9 +1699,9 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd hl)⟩,
     ⟨fun enabled nm hnm => by
       obtain ⟨text, h, d, hsp', hcell, hspell0, hdecl, hu, hp', hden⟩ := hc.stringPackageSafe.1 enabled nm hnm
-      exact ⟨text, h, d, hsp', by show arenaCell e.names h.val = some text; rw [hnames]; exact hcell,
+      exact ⟨text, h, d, hsp', by change arenaCell e.names h.val = some text; rw [hnames]; exact hcell,
         (hspell text).trans hspell0, (lookupDeclInMap_agree hag h).trans hdecl, hu, hp',
-        nameKeyDenotes_mono (fun i x hx => by show arenaCell e.name_keys i = some x; rw [hkeys]; exact hx) hden⟩,
+        nameKeyDenotes_mono (fun i x hx => by change arenaCell e.name_keys i = some x; rw [hkeys]; exact hx) hden⟩,
      fun u x hm hc' => hc.stringPackageSafe.2 u x hm hc'⟩,
     NatLiteralVisibleOK.of_idle_literals (hcur.trans hm.views.current)
       ⟨fun hpk nm hm' => hspelled nm (hc.literals.cached hpk nm hm'),
@@ -1714,7 +1713,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
     · exact .inl ⟨hgen, Layered.Session.HolderOK.agree hh hxN hxL hag hp.core.keys.tables.1 hwN
         hp.core.keys.tables.2.1 hwK, hall⟩
     · refine .inr ⟨tag, hgen, hlive, hle, Layered.Session.HolderOK.agree hh hxN hxL hag hp.core.keys.tables.1 hwN
-        hp.core.keys.tables.2.1 hwK, fun n hn => by show n.val < arenaLen e.names; rw [hnames]; exact hnamesB n hn,
+        hp.core.keys.tables.2.1 hwK, fun n hn => by change n.val < arenaLen e.names; rw [hnames]; exact hnamesB n hn,
         fun reader ctx hel htag => ?_⟩
       cases hel with
       | queued hj' =>
@@ -2026,7 +2025,7 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
   have hdeps' : j < m.cp.dependencies.val → memoFlag deps' j = memoFlag nm j := by
     intro hj
     by_cases hlt : m.cp.dependencies.val < nm.len.val
-    · rw [hT2 hlt j, if_pos hj]
+    · rw [hT2 hlt j, ite_eq_left hj]
     · rw [hT1 (by omega)]
   rw [hflag j]
   by_cases hj : j < m.cp.dependencies.val
@@ -2047,7 +2046,7 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
     rw [hflag j] at hm0
     have hd0 : memoFlag deps' j = false := by
       by_cases hlt : m.cp.dependencies.val < nm.len.val
-      · rw [hT2 hlt j, if_neg hj]
+      · rw [hT2 hlt j, ite_eq_right hj]
       · rw [hT1 (by omega)]
         apply Bool.eq_false_iff.mpr
         intro hnm
@@ -2108,7 +2107,7 @@ theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
   have hdeps' : j < m.cp.dependencies.val → memoFlag deps' j = memoFlag nm j := by
     intro hj
     by_cases hlt : m.cp.dependencies.val < nm.len.val
-    · rw [hT2 hlt j, if_pos hj]
+    · rw [hT2 hlt j, ite_eq_left hj]
     · rw [hT1 (by omega)]
   rw [hflag j]
   by_cases hj : j < m.cp.dependencies.val
@@ -2124,8 +2123,7 @@ theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
           cases hA : memoFlag s.dependencies j <;>
           cases hany : (s.dependency_undo.val.drop m.cp.dependency_undo.val).any
             (fun e => e.val == j) <;>
-          simp_all [hj, hlt, List.any_eq_true, beq_iff_eq, not_exists, not_forall, not_not,
-            exists_prop] <;> grind
+          simp_all [List.any_eq_true, beq_iff_eq, not_exists, not_forall] <;> grind
       rw [hboth, hsplit j, bool_and_not_or]
     · -- beyond `nm`'s length both flags are clear
       have hlen : s.dependencies.len.val ≤ j := by omega
@@ -2142,7 +2140,7 @@ theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
     -- before that flag was set
     have hd0 : memoFlag deps' j = false := by
       by_cases hlt : m.cp.dependencies.val < nm.len.val
-      · rw [hT2 hlt j, if_neg hj]
+      · rw [hT2 hlt j, ite_eq_right hj]
       · rw [hT1 (by omega)]
         apply Bool.eq_false_iff.mpr
         intro hnm
@@ -2344,7 +2342,7 @@ theorem rollback_depsTail {s s' : parse.Input} {cp : parse.transaction.Checkpoin
   rw [hlen] at hj
   by_cases hlt : cp.dependencies.val < nm.len.val
   · rw [Nat.min_eq_right (le_of_lt hlt)] at hj
-    rw [ht2 hlt j, if_neg (by omega)]
+    rw [ht2 hlt j, ite_eq_right (by omega)]
   · have hle : nm.len.val ≤ cp.dependencies.val := by omega
     rw [ht1 hle]
     have hslen : s.dependencies.len.val ≤ j := by
@@ -2500,7 +2498,7 @@ theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     · have hcut : s'.dependencies.len.val = m.cp.dependencies.val := by
         rw [hlen']
         exact min_eq_right (by omega)
-      rw [hT2 hlt j, if_neg (by omega)]
+      rw [hT2 hlt j, ite_eq_right (by omega)]
     · have hcut : s'.dependencies.len.val = nm.len.val := by
         rw [hlen']
         exact min_eq_left (by omega)
@@ -2963,8 +2961,8 @@ private theorem query_loop0_failed {s : parse.Input} {ps : alloc.vec.Vec U32} {q
 private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
     {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
-  unfold parse.query.Input.query at h
+    (h : parse.query.Input.query' s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
+  unfold parse.query.Input.query' at h
   obtain ⟨iter, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact query_loop0_failed hfail iter r s' h
 

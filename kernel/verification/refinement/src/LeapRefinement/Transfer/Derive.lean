@@ -26,6 +26,13 @@ private initialize agreementRules : SimplePersistentEnvExtension (Name × Name) 
       modules.foldl (fun rules entries => entries.foldl addAgreementRule rules) {}
   }
 
+private initialize manualAgreements : SimplePersistentEnvExtension Name NameSet ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun s n => s.insert n
+    addImportedFn := fun modules =>
+      modules.foldl (fun s entries => entries.foldl (fun acc n => acc.insert n) s) {}
+  }
+
 private def attempt (action : TacticM Unit) : TacticM Bool := do
   let before ← saveState
   try
@@ -344,6 +351,96 @@ private def exposeCaptureEq (firstRun : Ident) (firstCode firstAgreement : Expr)
   let (_, next) ← goal.intro1P
   setGoals [next]
 
+private def solveBind (code : Expr) (localBody : Bool) (action : TacticM Unit) : TacticM Unit := do
+  if localBody then
+    evalTactic (← `(tactic| apply PrefixAgreement.mbind))
+  else
+    evalTactic (← `(tactic| apply PrefixAgreement.bind))
+  let first :: next :: _ ← getGoals | throwError "expected two bind agreement goals"
+  setGoals [first]
+  action
+  setGoals [next]
+  let firstRun := mkIdent (← mkFreshUserName `firstRun)
+  evalTactic (← `(tactic| intro value cursor rest $firstRun:ident))
+  let arguments := code.getAppArgs
+  let firstCode := arguments[arguments.size - 2]!
+  if localBody then
+    evalTactic (← `(tactic| intro firstLegal))
+    exposeCaptureEq firstRun code.getAppArgs[6]! (← instantiateMVars (.mvar first))
+    if firstCode.getAppFn.constName? == some ``MBody.lift &&
+        firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
+      evalTactic (← `(tactic| have hval := as_ref_ok (MBody.evalWith_lift_ok $firstRun:ident).1; subst value))
+    evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok $firstRun:ident).1
+                                 simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
+                                   Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
+                                 cases Result.ok_injective hval)))
+  else
+    if firstCode.getAppFn.constName? == some ``Body.lift &&
+        firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
+      evalTactic (← `(tactic| have hval := as_ref_ok (body_lift_ok $firstRun:ident).1; subst value))
+    evalTactic (← `(tactic| try (have hval := (body_lift_ok $firstRun:ident).1
+                                 simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
+                                   Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
+                                 cases Result.ok_injective hval)))
+  action
+
+private def solveEqBody (goal core code : Expr) (head : Name) (localBody : Bool)
+    (action : TacticM Unit) : TacticM Unit := do
+  let equation := mkIdent (head ++ `eq_body)
+  let saved ← saveState
+  try
+    evalTactic (← `(tactic| rw [$equation:term]))
+  catch _ =>
+    saved.restore
+    let eqTerm ← mkConstWithFreshMVarLevels (head ++ `eq_body)
+    let eqType ← inferType (mkAppN eqTerm code.getAppArgs)
+    let some (_, _, rhs) := eqType.eq? | throwError "body equation at {head}"
+    changeBody goal core rhs localBody
+  action
+
+private def solveCases (discr : Expr) (action : TacticM Unit) : TacticM Unit := do
+  let goal ← getMainGoal
+  let (chosen, goal) ← if let .fvar id := discr then
+      pure (id, goal)
+    else
+      let (vars, generalized) ← goal.generalize #[{expr := discr, hName? := some `caseEq}]
+      pure (vars[0]!, generalized)
+  let sides ← goal.cases chosen
+  for side in sides do
+    setGoals [side.mvarId]
+    action
+
+private def solveCall (goal core code : Expr) : TacticM Unit := do
+  let args := code.getAppArgs
+  let ih ← namedLocal `oracle
+  let oracle := mkApp2 ih args[4]! args[5]!
+  let oracleType ← inferType oracle
+  let invariant := oracleType.getAppArgs[2]!.getAppArgs[4]!
+  let own := goal.getAppArgs[3]!.appArg!
+  let rule := mkAppN (mkConst ``PrefixAgreement.mcall)
+    #[args[1]!, args[2]!, args[3]!, own, invariant, core.getAppArgs[5]!,
+      args[4]!, args[5]!, oracle]
+  setGoals (← (← getMainGoal).apply rule)
+  solveInvariant
+
+private def solveMutual (goal code : Expr) (action : TacticM Unit) : TacticM Unit := do
+  let selected ← exposeSelectedFlatBases
+  let args := code.getAppArgs
+  unless ← isDefEq args[1]! (mkConst ``Unit) do throwError "non-Unit loop family"
+  let invariant ← withMainContext <| invariantFor args[2]! args[6]! args[1]! selected
+  let own := goal.getAppArgs[3]!.appArg!
+  let rule := mkAppN (mkConst ``PrefixAgreement.mutual)
+    #[args[1]!, args[2]!, args[3]!, own, args[4]!, args[5]!, args[6]!, invariant]
+  let [member, start] ← (← getMainGoal).apply rule | throwError "expected member and initial invariant"
+  setGoals [start]
+  solveInvariant
+  setGoals [member]
+  evalTactic (← `(tactic| intro i state; cases i; intro calls oracle))
+  evalTactic (← `(tactic| apply MemberAgreement.introCore))
+  evalTactic (← `(tactic| intro invariantFacts))
+  exposeFacts (← namedLocal `invariantFacts)
+  action
+
 private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContext do
   if fuel == 0 then throwError "agreement recursion limit"
   let goal ← whnfR (← getMainTarget).consumeMData.headBeta
@@ -368,63 +465,11 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
       let arg := mkIdent ctor
       if ← attempt (evalTactic (← `(tactic| exact PrefixAgreement.packed $arg (by transfer_input_base)))) then return
   if head == ``Body.bind || head == ``MBody.bind then
-    if localBody then
-      evalTactic (← `(tactic| apply PrefixAgreement.mbind))
-    else
-      evalTactic (← `(tactic| apply PrefixAgreement.bind))
-    let first :: next :: _ ← getGoals | throwError "expected two bind agreement goals"
-    setGoals [first]
-    action
-    setGoals [next]
-    let firstRun := mkIdent (← mkFreshUserName `firstRun)
-    evalTactic (← `(tactic| intro value cursor rest $firstRun:ident))
-    let arguments := code.getAppArgs
-    let firstCode := arguments[arguments.size - 2]!
-    if localBody then
-      evalTactic (← `(tactic| intro firstLegal))
-      exposeCaptureEq firstRun code.getAppArgs[6]! (← instantiateMVars (.mvar first))
-      if firstCode.getAppFn.constName? == some ``MBody.lift &&
-          firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
-        evalTactic (← `(tactic| have hval := as_ref_ok (MBody.evalWith_lift_ok $firstRun:ident).1; subst value))
-      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok $firstRun:ident).1
-                                   simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
-                                     Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
-                                   cases Result.ok_injective hval)))
-    else
-      if firstCode.getAppFn.constName? == some ``Body.lift &&
-          firstCode.appArg!.isAppOf ``core.option.Option.as_ref then
-        evalTactic (← `(tactic| have hval := as_ref_ok (body_lift_ok $firstRun:ident).1; subst value))
-      evalTactic (← `(tactic| try (have hval := (body_lift_ok $firstRun:ident).1
-                                   simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
-                                     Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
-                                   cases Result.ok_injective hval)))
-    action
-    return
+    solveBind code localBody action; return
   if (← getEnv).contains (head ++ `eq_body) then
-    let equation := mkIdent (head ++ `eq_body)
-    let saved ← saveState
-    try
-      evalTactic (← `(tactic| rw [$equation:term]))
-    catch _ =>
-      saved.restore
-      let eqTerm ← mkConstWithFreshMVarLevels (head ++ `eq_body)
-      let eqType ← inferType (mkAppN eqTerm code.getAppArgs)
-      let some (_, _, rhs) := eqType.eq? | throwError "body equation at {head}"
-      changeBody goal core rhs localBody
-    action
-    return
+    solveEqBody goal core code head localBody action; return
   if let some discr ← caseDiscriminant code then
-    let goal ← getMainGoal
-    let (chosen, goal) ← if let .fvar id := discr then
-        pure (id, goal)
-      else
-        let (vars, generalized) ← goal.generalize #[{expr := discr, hName? := some `caseEq}]
-        pure (vars[0]!, generalized)
-    let sides ← goal.cases chosen
-    for side in sides do
-      setGoals [side.mvarId]
-      action
-    return
+    solveCases discr action; return
   if head == ``dite then
     if localBody then
       evalTactic (← `(tactic| apply PrefixAgreement.mdite))
@@ -440,36 +485,9 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     action
     return
   if head == ``MBody.call then
-    let args := code.getAppArgs
-    let ih ← namedLocal `oracle
-    let oracle := mkApp2 ih args[4]! args[5]!
-    let oracleType ← inferType oracle
-    let invariant := oracleType.getAppArgs[2]!.getAppArgs[4]!
-    let own := goal.getAppArgs[3]!.appArg!
-    let rule := mkAppN (mkConst ``PrefixAgreement.mcall)
-      #[args[1]!, args[2]!, args[3]!, own, invariant, core.getAppArgs[5]!,
-        args[4]!, args[5]!, oracle]
-    setGoals (← (← getMainGoal).apply rule)
-    solveInvariant
-    return
+    solveCall goal core code; return
   if head == ``Body.mutual then
-    let selected ← exposeSelectedFlatBases
-    let args := code.getAppArgs
-    unless ← isDefEq args[1]! (mkConst ``Unit) do throwError "non-Unit loop family"
-    let invariant ← withMainContext <| invariantFor args[2]! args[6]! args[1]! selected
-    let own := goal.getAppArgs[3]!.appArg!
-    let rule := mkAppN (mkConst ``PrefixAgreement.mutual)
-      #[args[1]!, args[2]!, args[3]!, own, args[4]!, args[5]!, args[6]!, invariant]
-    let [member, start] ← (← getMainGoal).apply rule | throwError "expected member and initial invariant"
-    setGoals [start]
-    solveInvariant
-    setGoals [member]
-    evalTactic (← `(tactic| intro i state; cases i; intro calls oracle))
-    evalTactic (← `(tactic| apply MemberAgreement.introCore))
-    evalTactic (← `(tactic| intro invariantFacts))
-    exposeFacts (← namedLocal `invariantFacts)
-    action
-    return
+    solveMutual goal code action; return
   if ← attempt do
     evalTactic (← `(tactic| split))
     let goals ← getGoals
@@ -545,8 +563,71 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
             addDecl (.thmDecl (TheoremVal.mk ⟨output, [], type⟩ value [output]))
             let axioms ← collectAxioms output
             if axioms.contains `sorryAx then throwError "generated equation depends on sorryAx"
+            if (manualAgreements.getState (← getEnv)).contains bodyName then
+              throwError "manual agreement already registered for {bodyName}"
             modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
 
+
+private def solveAgreementGoal (fuel : Nat) : TacticM Unit := withMainContext do
+  let goal ← whnfR (← getMainTarget).consumeMData.headBeta
+  unless goal.isAppOf ``PrefixAgreement do
+    throwError "expected prefix agreement: {goal}"
+  setGoals [← (← getMainGoal).change goal]
+  let _ ← exposeSelectedFlatBases
+  solveAgreement fuel
+
+/-- Prove a `PureReplyAgreement` or `PrefixAgreement` goal using the transfer agreement solver,
+reusing local `FlatBaseOK` / guarded flat-backing facts, registered callee agreements, and an
+optional local `oracle` hypothesis matching `solveMutual`. -/
+elab "transfer_agreement" : tactic => Tactic.focus (solveAgreementGoal 180)
+
+private def validAgreementTarget (bodyName : Name) (target : Expr) : Bool :=
+  if !target.isAppOf ``PrefixAgreement then false
+  else
+    let args := target.getAppArgs
+    match args[2]?, args[3]?, args[4]? with
+    | some callArg, some legalArg, some coreArg =>
+      let legalArg := legalArg.consumeMData.headBeta
+      let core := coreArg.consumeMData.headBeta
+      if !callArg.consumeMData.isConstOf ``pureSourceCall then false
+      else if !legalArg.isAppOf ``LegalReply then false
+      else if legalArg.getAppArgs[0]?.map (·.consumeMData.isConstOf ``pureClosures) != some true then false
+      else if !core.isAppOf ``Body.eval then false
+      else
+        match core.getAppArgs[2]?, core.getAppArgs[3]? with
+        | some codeArg, some entryArg =>
+          let code := codeArg.consumeMData.headBeta
+          let entry := entryArg.consumeMData.headBeta
+          code.getAppFn.constName? == some bodyName &&
+            entry.isAppOf ``Body.entry &&
+            entry.appArg!.consumeMData.headBeta == code
+        | _, _ => false
+    | _, _, _ => false
+
+private def registerAgreement (agreementName bodyName : Name) : MetaM Unit := do
+  unless (`Leap.Host.Twin.Body).isPrefixOf bodyName do
+    throwError "expected a generated Twin body under Leap.Host.Twin.Body, got {bodyName}"
+  let .thmInfo info ← getConstInfo agreementName
+    | throwError "expected a theorem declaration, got {agreementName}"
+  forallTelescope info.type fun _ target => do
+    let target ← whnfR target.consumeMData.headBeta
+    unless validAgreementTarget bodyName target do
+      throwError "expected PureReplyAgreement for Body.eval ({bodyName} ...) at Body.entry, got {target}"
+  let axioms ← collectAxioms agreementName
+  if axioms.contains `sorryAx then
+    throwError "registered agreement depends on sorryAx"
+  if (agreementRules.getState (← getEnv)).contains bodyName then
+    throwError "agreement already registered for {bodyName}"
+  modifyEnv fun env =>
+    manualAgreements.addEntry (agreementRules.addEntry env (bodyName, agreementName)) bodyName
+
+/-- Register a proved `PureReplyAgreement` / `PrefixAgreement` theorem for a generated Twin body
+so downstream `derive_transfer_source` and `transfer_agreement` proofs reuse it via `reuseAgreement`.
+Rejects axioms, non-Twin bodies, non-entry cores, `sorryAx`, and duplicate body registrations. -/
+elab "register_transfer_agreement " agreement:ident " for " body:ident : command => do
+  let agreementName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload agreement)
+  let bodyName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload body)
+  Elab.Command.liftTermElabM (registerAgreement agreementName bodyName)
 
 /-- Derive a source equation from the generated recovery and checked page-reply agreement.
 Each field path starts with the zero-based source argument number and selects a base or a map.

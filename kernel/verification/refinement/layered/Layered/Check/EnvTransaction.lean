@@ -365,8 +365,8 @@ theorem arena_wf_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' :
   refine ⟨hw', List.ext_getElem? fun j => ?_⟩
   rw [← Leap.Refinement.Terms.arenaCell_eq_vals hw', List.getElem?_take]
   by_cases hj : j < arenaLen a'
-  · rw [if_pos hj, hc j hj, Leap.Refinement.Terms.arenaCell_eq_vals hwf]
-  · rw [if_neg hj, hw'.past j (by omega)]
+  · rw [ite_eq_left hj, hc j hj, Leap.Refinement.Terms.arenaCell_eq_vals hwf]
+  · rw [ite_eq_right hj, hw'.past j (by omega)]
 
 /-- Cutting an arena's tail to a prefix keeps the cells below the new length. -/
 theorem arena_tail_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}
@@ -376,7 +376,7 @@ theorem arena_tail_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
   have hbd := hwf.bounded
   have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
   have hlenA' : arenaLen a' = a.base.len.val + (a.tail.val.take k).length := by
-    show a'.base.len.val + a'.tail.val.length = _
+    change a'.base.len.val + a'.tail.val.length = _
     rw [hbase, ht]
   rw [List.length_take] at hlenA'
   refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
@@ -393,7 +393,7 @@ theorem arena_tail_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
         rw [hw, show idx.val + (UScalar.size .Usize - a.base.len.val) =
           (idx.val - a.base.len.val) + UScalar.size .Usize by omega, Nat.add_mod_right,
           Nat.mod_eq_of_lt (by omega)]
-      rw [hj, List.getElem?_take, if_pos (by omega)]
+      rw [hj, List.getElem?_take, ite_eq_left (by omega)]
     · have hj : (core.num.Usize.wrapping_sub idx a.base.len).val =
           idx.val + (UScalar.size .Usize - a.base.len.val) := by
         rw [hw, Nat.mod_eq_of_lt (by omega)]
@@ -412,7 +412,7 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
     Leap.Refinement.Terms.FlatBaseOK Leap.EndStatement.ArenaRecord.record a'.base ∧
       ∀ i < arenaLen a', arenaCell a' i = arenaCell a i := by
   have hlenA' : arenaLen a' = n := by
-    show a'.base.len.val + a'.tail.val.length = n
+    change a'.base.len.val + a'.tail.val.length = n
     rw [hl', ht']; rfl
   rcases hshape with ⟨hf, hf1, hvals⟩ | ⟨fl, t', hf, hvals, hf1, hsn, htv⟩
   · have hml := hwf.base.memLen hf
@@ -420,7 +420,7 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
       fun _ => by rw [hvals, hl', List.length_take]; omega,
       fun fl hfl => by rw [hf1] at hfl; cases hfl⟩, fun i hi => ?_⟩
     refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
-    rw [try_get_eq, try_get_eq, hvals, List.getElem?_take, if_pos (by omega), ht, ht']
+    rw [try_get_eq, try_get_eq, hvals, List.getElem?_take, ite_eq_left (by omega), ht, ht']
     cases a.base.values.val[idx.val]? with
     | some x => rfl
     | none => simp only [List.getElem?_nil, get_packed_none _ hf, get_packed_none _ hf1]
@@ -442,7 +442,7 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
         · exact get_packed_lt_sealed _ hf hf1 hs
         · rw [get_packed_ge_sealed _ hf (by omega), get_packed_ge_sealed _ hf1 (show fl.sealed_len.val ≤ idx.val by omega)]
           dsimp only
-          rw [htv, List.getElem?_take, if_pos (by omega)]
+          rw [htv, List.getElem?_take, ite_eq_left (by omega)]
 
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
@@ -465,7 +465,7 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a'
     have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
       rw [← ha']; simp [alloc.vec.Vec.from_val, hsub]
     have hlen : arenaLen a' = min n.val (arenaLen a) := by
-      show a'.base.len.val + a'.tail.val.length = _
+      change a'.base.len.val + a'.tail.val.length = _
       rw [hbase, ht, List.length_take]
       omega
     obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
@@ -498,17 +498,19 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a'
                   core.cmp.impls.OrdUsize.min] at htr
                 cases Result.ok_injective htr
                 refine ⟨by simp [alloc.vec.Vec.from_val], rfl, ?_⟩
-                split <;> simp_all [UScalar.lt_equiv] <;> omega,
+                split <;> simp_all [UScalar.lt_equiv]
+                omega,
               fun fl hf i hi => by
                 simp only [storage.Base.truncate, hf, bind_ok, lift, hi, core.option.Option.expect,
                   ofOption, alloc.vec.Vec.truncate, core.cmp.impls.OrdUsize.min] at htr
                 cases Result.ok_injective htr
                 refine ⟨rfl, _, rfl, by simp [alloc.vec.Vec.from_val], ?_⟩
-                split <;> simp_all [UScalar.lt_equiv] <;> omega⟩
+                split <;> simp_all [UScalar.lt_equiv]
+                omega⟩
             rw [← hbase'] at hl' hshape
             obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
             have hlen : arenaLen a' = n.val := by
-              show a'.base.len.val + a'.tail.val.length = _
+              change a'.base.len.val + a'.tail.val.length = _
               rw [hl', ht']; rfl
             obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
             exact ⟨hw', by rw [hv', hlen]⟩
@@ -1272,7 +1274,7 @@ theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
     · simp only [held, ↓reduceIte] at stepRun
       cases Result.ok_injective stepRun
       exact hj
-    · simp only [held, ↓reduceIte] at stepRun
+    · simp only [held] at stepRun
       obtain ⟨path, choosePath, stepRun⟩ := bind_eq_ok stepRun
       have pathKept : EnvJournaled (match path with | .inl m => { ev with decls := m } | .inr out => out.2) snaps := by
         by_cases noWrites : core.option.Option.is_none ev.written = true
@@ -1297,7 +1299,7 @@ theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
             all_goals
               cases Result.ok_injective choosePath
               exact journal.congr rfl rfl rfl rfl rfl
-        · simp only [noWrites, ↓reduceIte] at choosePath
+        · simp only [noWrites] at choosePath
           cases Result.ok_injective choosePath
           exact hj
       cases path <;> (cases Result.ok_injective stepRun; exact pathKept)
@@ -1307,7 +1309,7 @@ theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
     cases Result.ok_injective hi
     exact kept
   | inl out =>
-    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hi
+    simp only at hi
     obtain ⟨present, _, hi⟩ := bind_eq_ok hi
     cases present
     · simp only [Bool.false_eq_true, ↓reduceIte] at hi
@@ -1537,7 +1539,7 @@ theorem mapLedger_release_singleton {ledger ledger' : env.MapLedger} {label : U6
     apply UScalar.eq_of_val_eq
     simp [alloc.vec.Vec.len, holders]
   have entryEq : env.MapLedger.entry ledger label = Result.ok (some 0#usize) := by
-    show Kernel.env.MapLedger.entry_loop ledger label 0#usize = _
+    change Kernel.env.MapLedger.entry_loop ledger label 0#usize = _
     rw [Kernel.env.MapLedger.entry_loop.eq_def, lenEq]
     rw [ite_eq_left (show 0#usize < 1#usize by decide)]
     change Std.bind (Slice.index_usize ledger.holders.slice 0#usize) _ = _

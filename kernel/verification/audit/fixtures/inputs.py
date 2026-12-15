@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Every file check-image.py, check-closure-stamp.py, the host graph controls and the gate's binder lists read lies under
-an entry of inputs.txt.
+"""Every file check-image.py, check-closure-stamp.py and the host graph controls read lies under an entry of inputs.txt.
 
 inputs.txt keys the cached audit (bench/remote/kernel-audit.sh), so a checked input outside it could change without
-invalidating a cached verdict. An edit to required-binders.tsv changes that key: the tree entries of inputs.txt's paths.
+invalidating a cached verdict. An edit to root-exclusions.tsv changes that key: the tree entries of inputs.txt's paths.
 """
 from pathlib import Path
 import posixpath
@@ -27,15 +26,14 @@ def ls(directory):
 
 
 models = [p for p in ls("models/KernelModel") if posixpath.dirname(p) == "models/KernelModel" and p.endswith(".lean")]
-patches = [p for p in ls("../aeneas/patches") if posixpath.dirname(p) == "../aeneas/patches"]
 paths = [image["STAMP"], image["TRANSLATE"], image["CALLS"], *image["KERNEL_PATHS"],
          image["ROOT"] + "/generated/Kernel/Types.lean", image["ROOT"] + "/generated/Kernel/Funs.lean",
          image["ROOT"] + "/generated/Kernel/FunsExternal.lean", posixpath.normpath(f"{refinement}/{stamp['STAMP']}"),
-         *(posixpath.normpath(f"{refinement}/{name}") for name in stamp["closure_digest_names"](models, patches)),
-         "kernel/verification/audit/required-binders.tsv", "kernel/verification/audit/premise-families.txt"]
+         *(posixpath.normpath(f"{refinement}/{name}") for name in stamp["closure_digest_names"](models))]
 paths.extend([
     "kernel/verification/audit/fixtures/host-graph.py",
     "kernel/verification/aeneas/gen-host-graph.py",
+    "kernel/verification/aeneas/selection.txt",
     "kernel/verification/aeneas/unused-opaque.tsv",
     f"{refinement}/scripts/check_external_templates.py",
 ])
@@ -56,8 +54,8 @@ with tempfile.TemporaryDirectory() as tmp:
     os.mkdir(f"{tmp}/objects")
     git = lambda *args, **kw: subprocess.check_output(["git", "-C", top, *args], env=env, **kw)
     git("read-tree", "HEAD")
-    blob = git("hash-object", "-w", "--stdin", input=b"file\tdeclaration\tvariable\tcount\n").decode().strip()
-    git("update-index", "--add", "--cacheinfo", f"100644,{blob},kernel/verification/audit/required-binders.tsv")
+    blob = git("hash-object", "-w", "--stdin", input=b"Edited\n").decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},kernel/verification/audit/root-exclusions.tsv")
     edited = git("write-tree").decode().strip()
     # Every object the edited tree reaches exists (`fsck --full` would check the whole shared repository).
     if subprocess.run(["git", "-C", top, "rev-list", "--objects", "--missing=error", edited], env=env,
@@ -65,5 +63,5 @@ with tempfile.TemporaryDirectory() as tmp:
         raise SystemExit("the edited tree reaches a missing object")
     changed = git("ls-tree", "-r", edited, "--", *entries) != git("ls-tree", "-r", "HEAD", "--", *entries)
 if not changed:
-    raise SystemExit("an edit to required-binders.tsv leaves the audit inputs key unchanged")
-print("an edit to required-binders.tsv changes the audit inputs key")
+    raise SystemExit("an edit to root-exclusions.tsv leaves the audit inputs key unchanged")
+print("an edit to root-exclusions.tsv changes the audit inputs key")

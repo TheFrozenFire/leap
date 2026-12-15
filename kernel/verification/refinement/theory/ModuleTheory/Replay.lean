@@ -462,10 +462,9 @@ theorem stepM_of_stepR {t₀ : ModuleCut Nat} {q' : RecordView Nat} {W₀ W₁ :
   cases hs : q'.submittedSafe <;> rcases hq : q'.submitted with ⟨sig, _ | _⟩ | ⟨d, _ | _ | _⟩ |
     ⟨sig, v⟩ | ⟨sig, v, _ | _⟩ | ⟨np, ts⟩ | ⟨sig, k⟩ | ⟨ds, _ | _ | _⟩ <;>
     simp only [StepRecordAt, hs, hq, ↓reduceIte] at st ⊢
-  all_goals first
+  all_goals try first
     | exact st
     | (cases k <;> exact st)
-    | skip
   · have hk : keepsBody q' = false := by simp [keepsBody, hq]
     simp only [hk, Bool.false_eq_true, ↓reduceIte] at st
     exact st.withBody (body q' rfl hk hs sig v true (.inl ⟨hq, rfl⟩)) wf₀ cat₀ sem₀

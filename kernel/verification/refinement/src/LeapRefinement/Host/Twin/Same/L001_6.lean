@@ -12,7 +12,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.fingerprint_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.flush_free_tail
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.free_bound_lookup_base
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.free_bounds_prefix_below
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.from_image_parts
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.image_prefix_all
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.level_args_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.mask_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.nodes_equal
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.same_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.unpack_uncached
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_6

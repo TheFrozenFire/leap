@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.EvalPollSimPure
 import Lean
 
@@ -517,7 +518,7 @@ elab "derive_teuc_wf " fnIdent:ident : command => liftTermElabM do
         let fullTy ← mkForallFVars (#[t₀, env₀, ctx₀] ++ xs) fullBody
         let fnParamNames ← xs.mapM fun x => return (← x.fvarId!.getDecl).userName
         pure (fullTy, xs.size, wfDecls.size, fnParamNames)
-  let isPartial := (Lean.Elab.PartialFixpoint.eqnInfoExt.find? env fnName).isSome
+  let isPartial ← Leap.Refinement.Fixpoint.singletonFixpoint env fnName
   let mvar ← mkFreshExprSyntheticOpaqueMVar fullTy
   let mut g := mvar.mvarId!
   if isPartial then
@@ -588,7 +589,6 @@ elab "derive_teuc_wf " fnIdent:ident : command => liftTermElabM do
 
 /-! ### 4. All 105 transitive `Engine` / `Store` / `Budget` helpers in topological order -/
 
-set_option maxHeartbeats 1200000 in
 -- Deriving `t`/`env`/`context`/`s.u` frame & WF preservation across all 105 pure/external helpers.
 derive_teuc_wf Kernel.nbe.Engine.absent_arguments_loop0
 derive_teuc_wf Kernel.nbe.Engine.absent_arguments_loop1
@@ -648,7 +648,7 @@ derive_teuc_wf Kernel.nbe.Engine.literal
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_head
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_slice
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic_state
-derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic
+derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_teuc_wf Kernel.nbe.Engine.major_function_expected
 derive_teuc_wf Kernel.nbe.Engine.named
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply

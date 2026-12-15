@@ -19,7 +19,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Comparing a module's cores against the fine host's unfolds each core once.
-set_option maxRecDepth 100000 in
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.Nested.new
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.Nested.new_template
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.binder_locals_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.check_all_restored_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.check_ctor_param_domains
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.has_unfixed_data_field
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.index_locals
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.instantiate_pis_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.minor_premise
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.recursive_argument
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.type_former_telescope
+derive_same_for LeapRefinement.Host.Twin.Bodies.L026_0 Kernel.inductive.whnf_fields
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L026_0

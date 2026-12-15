@@ -1,3 +1,4 @@
+import LeapRefinement.Fixpoint
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
@@ -248,7 +249,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
   | ⟨.thaw fid threads, pre, ret, post, _⟩ =>
       ∃ arcFr inp',
         pre.frozens fid = some arcFr ∧
-        snapshot.thaw.thaw arcFr threads = .ok inp' ∧
+        snapshot.thaw.thaw' arcFr threads = .ok inp' ∧
         ret = pre.nextInputId ∧
         post = pre.allocInput inp'
 
@@ -271,8 +272,6 @@ def heldOwners (st : HostStateM6) (o : U64) : Prop :=
 section HeldOwnersDistinctSection
 set_option autoImplicit false
 set_option maxRecDepth 20000
-set_option linter.unusedTactic false
-set_option linter.dupNamespace false
 namespace HeldOwnersDistinctProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session Leap.Refinement.Fixpoint
@@ -330,7 +329,7 @@ private partial def findTxInput (x : Expr) (ty : Expr) : MetaM (Option Expr) := 
 private def txFrameParameters (fnName : Name) : MetaM (Array Bool) := do
   let fn ← mkConstWithFreshMVarLevels fnName
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
-  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+  let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) fnName
     | return Array.replicate arity false
   if info.declNames.size != 1 then return Array.replicate arity false
   let fiName := fnName ++ `fixpoint_induct
@@ -528,9 +527,6 @@ local elab_rules : tactic
   | `(tactic| finish_tx_mutual $call:ident [ $[$fns:ident $ihs:ident],* ]) =>
     finishTxFrame call (fns.zip ihs |>.map fun (a, b) => (a.getId, b.getId))
 
-private def elabTxWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
-  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
-
 local elab "derive_tx_frame " fn:ident : command => do
   let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
   let thmName := txFramePrefix ++ declName ++ `kept
@@ -538,7 +534,7 @@ local elab "derive_tx_frame " fn:ident : command => do
   let frameName := txFramePrefix ++ declName ++ `Type
   let frameIdent := mkIdent (`_root_ ++ frameName)
   let recursive ← liftTermElabM do
-    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) declName | return false
+    let some info ← Leap.Refinement.Fixpoint.fixInfo? (← getEnv) declName | return false
     return info.declNames.size == 1
   liftTermElabM do
     let levels := (← getConstInfo declName).levelParams
@@ -551,7 +547,7 @@ local elab "derive_tx_frame " fn:ident : command => do
       hints := .regular 0
       safety := .safe })
   if recursive then
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         tx_intro_fixed $fn
@@ -562,7 +558,7 @@ local elab "derive_tx_frame " fn:ident : command => do
         tx_unwind call
         all_goals finish_tx_loop call loop ih))
   else
-    elabTxWithHeartbeats 3000000 (← `(command|
+    elabCommand (← `(command|
       theorem $thmIdent:ident : $frameIdent := by
         unfold $frameIdent
         intros
@@ -653,7 +649,7 @@ derive_tx_frame Kernel.parse.Input.check_string_literals_loop
 derive_tx_frame Kernel.parse.Input.check_string_literals
 derive_tx_frame Kernel.parse.query.Input.query_loop0_loop0
 derive_tx_frame Kernel.parse.query.Input.query_loop0
-derive_tx_frame Kernel.parse.query.Input.query
+derive_tx_frame Kernel.parse.query.Input.query'
 derive_tx_frame Kernel.parse.query.Input.whnf_under
 derive_tx_frame Kernel.parse.query.Input.infer_under
 derive_tx_frame Kernel.parse.query.Input.is_def_eq_under
@@ -935,7 +931,6 @@ derive_tx_frame Kernel.inductive.Nested.replace_uncached_loop
 private abbrev NestedReplaceOut :=
   core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
 
-set_option maxHeartbeats 4000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.replace.kept :
     ∀ self input e (out : NestedReplaceOut),
       inductive.Nested.replace self input e = Result.ok out → KeepsTx.keeps input.transaction out := by
@@ -1002,7 +997,6 @@ private abbrev RestoreP4 := fun (fn : inductive.Nested → parse.Input → U32 �
     fn n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok out →
     KeepsTx.keeps input.transaction out
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore_all.kept
     (self : inductive.Nested) (input : parse.Input) (es : Slice U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreAllOut)
@@ -1072,7 +1066,6 @@ theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductiv
       all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
   exact hAll self input es out h
 
-set_option maxHeartbeats 6000000 in
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore.kept
     (self : inductive.Nested) (input : parse.Input) (e : U32) (recmap : Slice (U32 × U32))
     (out : NestedRestoreOut)
@@ -1392,9 +1385,9 @@ private theorem from_image_tx {img threads inp'}
   · cases Result.ok_injective h
 
 private theorem thaw_tx {fr threads inp'}
-    (h : snapshot.thaw.thaw fr threads = Result.ok inp') :
+    (h : snapshot.thaw.thaw' fr threads = Result.ok inp') :
     inp'.transaction = none := by
-  unfold snapshot.thaw.thaw at h
+  unfold snapshot.thaw.thaw' at h
   unwind h
   have h1 := F.refresh_context _ false inp' h
   dsimp only at h1
@@ -2502,7 +2495,7 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     (try (simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
       HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
       HostStateM6.dropInput, HostStateM6.allocFrozen, setFnM6, Nat.le_succ, le_refl,
-      EventM6.frozen?, true_and, false_and, reduceCtorEq, not_true_eq_false])) <;>
+      EventM6.frozen?, true_and, reduceCtorEq])) <;>
     (try (refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
           first
           | exact h.elim
@@ -2513,11 +2506,11 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     · by_cases hf : fid = st.nextFrozenId
       · right
         refine ⟨hf, by rw [hf], ?_⟩
-        show (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
+        change (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
         simp only [EventM6.frozen?]
         rw [hf, ← hidx]
       · left
-        rw [if_neg hf] at hfr
+        rw [ite_eq_right hf] at hfr
         exact hfr
     · change some fid0 = some fid at hf2
       have hff : fid0 = fid := Option.some.inj hf2
@@ -3054,7 +3047,7 @@ private theorem cpStackAt_succ (tr : TranscriptM6) (i : Nat) (iid : InputId) :
       rw [hget] at h'; cases h'
     rw [List.take_of_length_le (by omega), List.take_of_length_le hle]
   | some ev =>
-    rw [List.take_succ, hget, Option.toList_some, List.foldl_append]
+    rw [List.take_add_one, hget, Option.toList_some, List.foldl_append]
     rfl
 
 private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (st : AcceptedStateM6)
@@ -4012,7 +4005,7 @@ theorem dag_step_thaw {emitted : List (List UInt8)}
     {kF : Model.FrozenK} {mF : Meaning}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
     (hcertF : CertFrozen emitted kF mF fr)
-    (hcall : snapshot.thaw.thaw fr threads = .ok s') :
+    (hcall : snapshot.thaw.thaw' fr threads = .ok s') :
     ∃ (g' : RepGhost),
       kF.Quiescent ∧
       meaningOfInput s' = mF ∧
@@ -13072,8 +13065,8 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     · rename_i hjEq; subst hjEq
       have hpost : post = pre.allocInput s' := (Option.some.inj leave).symm
       let fr : alloc.sync.Arc snapshot.thaw.Frozen := args.down
-      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).eval
-          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw fr th).entry used = .ok (s', []) := run
+      have hrun' : (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).eval
+          (Leap.Host.Twin.Body.Kernel.snapshot.thaw.thaw' fr th).entry used = .ok (s', []) := run
       obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr hfrLive
       obtain ⟨_, hcertF⟩ := hsim.frozenCert fid fr hfrLive
       obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
@@ -15491,8 +15484,8 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     ∀ r ∈ Model.allRows k.toK.entries, r ∈ Model.allRows k'.toK.entries := by
   unfold ModelEventSimM6 at hsim
   by_cases hinp : ev.input? ≠ some iid
-  · rw [if_pos hinp] at hsim; subst hsim; exact fun _ h => h
-  · rw [if_neg hinp] at hsim
+  · rw [ite_eq_left hinp] at hsim; subst hsim; exact fun _ h => h
+  · rw [ite_eq_right hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
     match c, ret with
@@ -15554,7 +15547,7 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       have hnoOwn : ¬ OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
-      rw [if_neg hnoOwn] at hsim
+      rw [ite_eq_right hnoOwn] at hsim
       rcases hsim.1 with h | h
       · rw [h]; exact fun _ h => h
       · rw [h, Model.allRows_flushed]; exact fun _ h => h
@@ -15591,8 +15584,8 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     k'.failed = true ∧ k'.toK.entries = k.toK.entries := by
   unfold ModelEventSimM6 at hsim
   by_cases hinp : ev.input? ≠ some iid
-  · rw [if_pos hinp] at hsim; subst hsim; exact ⟨hf, rfl⟩
-  · rw [if_neg hinp] at hsim
+  · rw [ite_eq_left hinp] at hsim; subst hsim; exact ⟨hf, rfl⟩
+  · rw [ite_eq_right hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
     match c, ret with
@@ -15645,7 +15638,7 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
       have hnoOwn : ¬ OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
-      rw [if_neg hnoOwn] at hsim
+      rw [ite_eq_right hnoOwn] at hsim
       exact hsim.2 hf
     | .rollbackModuleArtifact iid' cp, .Ok () =>
       exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
@@ -15686,7 +15679,7 @@ private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       have hna : ¬ IsAllocEventM6 tr[t] := hsim.2.1 iid j t evJ tr[t] (by omega) hevJ hevt hinpJ hinpt
       exact modelEventSimM6_allRows hstep hnr hna hevt r ih'
     · unfold ModelEventSimM6 at hstep
-      rw [if_pos hinpt] at hstep
+      rw [ite_eq_left hinpt] at hstep
       rw [hstep]
       exact ih'
 
@@ -15711,7 +15704,7 @@ private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       obtain ⟨hf'', he''⟩ := modelEventSimM6_failed_frozen hstep hnr hna hevt hf'
       exact ⟨hf'', he''.trans he'⟩
     · unfold ModelEventSimM6 at hstep
-      rw [if_pos hinpt] at hstep
+      rw [ite_eq_left hinpt] at hstep
       rw [hstep]
       exact ⟨hf', he'⟩
 

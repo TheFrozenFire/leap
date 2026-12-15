@@ -119,7 +119,7 @@ private theorem map_insert_unflat {m m' : storage.Map U32 U32} {k v : U32}
     m'.flat = none ∧ m'.undo = none ∧
     ∀ x, m'.local.contents.lookup x = if x = k then some v else m.local.contents.lookup x := by
   unfold storage.Map.insert at h
-  simp only [hflat, hundo, core.option.Option.is_none, ↓reduceIte] at h
+  simp only [hflat, hundo, core.option.Option.is_none] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨⟨old, hm⟩, hins, hs⟩ := bind_eq_ok hs
   cases Result.ok_injective hs
@@ -133,7 +133,7 @@ private theorem map_remove_unflat {m m' : storage.Map U32 U32} {k : U32} {b : Bo
     m'.flat = none ∧ m'.undo = none ∧
     ∀ x, m'.local.contents.lookup x = if x = k then none else m.local.contents.lookup x := by
   unfold storage.Map.remove at h
-  simp only [hflat, hundo, core.option.Option.is_none, ↓reduceIte] at h
+  simp only [hflat, hundo, core.option.Option.is_none] at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨⟨old, hm⟩, hrem, hs⟩ := bind_eq_ok hs
   cases Result.ok_injective hs
@@ -218,7 +218,7 @@ theorem interner_insert_spec {m m' : verified_interner.Interner U32 U32} {k v : 
         unfold internerLookup
         simp only [hback, KernelModel.FiniteMap.lookup, hnil, List.find?_nil, Option.map_none]
         exact hlu1 x
-    · simp only [hemp, ↓reduceIte] at h
+    · simp only [hemp] at h
       obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       have hlu := hm_insert_u32 hins
@@ -268,10 +268,10 @@ theorem interner_remove_exact_spec {m m' : verified_interner.Interner U32 U32} {
     rw [map_get_unflat hflat k, bind_ok] at h
     cases hbk : m.base.local.contents.lookup k with
     | some v =>
-      simp only [hbk, core.option.Option.is_some, ↓reduceIte] at h
+      simp only [hbk, core.option.Option.is_some] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
     | none =>
-      simp only [hbk, core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at h
+      simp only [hbk, core.option.Option.is_some] at h
       obtain ⟨⟨old, hm⟩, hrem, h⟩ := bind_eq_ok h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hluT := (hm_remove_u32 hrem).1
@@ -409,7 +409,7 @@ theorem interner_freeze_spec {m m' : verified_interner.Interner U32 U32}
   · simp only [hemp, ↓reduceIte] at h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨hflat, hundo, rfl, List.isEmpty_iff.mp hemp, fun _ => rfl, fun _ => rfl⟩
-  · simp only [hemp, ↓reduceIte] at h
+  · simp only [hemp] at h
     by_cases hpriv : m.private = true
     · simp only [hpriv, ↓reduceIte] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -498,7 +498,7 @@ private theorem entries_cloned_loop1_val :
   | cons p rest =>
     rw [hrem] at hnext
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [core.clone.CloneU32, bind_ok] at h
+    simp only [bind_ok] at h
     obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
     have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
     rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
@@ -560,7 +560,7 @@ private theorem interner_entries_loop1_val :
   | cons p rest =>
     rw [hrem] at hnext
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [core.clone.CloneU32, bind_ok] at h
+    simp only [bind_ok] at h
     obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
     have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
     rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
@@ -674,7 +674,7 @@ theorem interner_fork_leased_spec {m mFork mOwn : verified_interner.Interner U32
     · obtain ⟨_, hm, _⟩ := bind_eq_ok h
       exact absurd (massert_ok hm) hemp
   obtain ⟨hemp, hpf⟩ := h1
-  simp only [hemp, hpf, Bool.not_false, massert, ↓reduceIte, bind_ok] at h
+  simp only [hemp, hpf, massert, ↓reduceIte, bind_ok] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨i1, -, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.clone, bind_ok] at h
@@ -724,7 +724,7 @@ private theorem usize_wrapping_add_val (a b : Usize) (h : a.val + b.val ≤ Usiz
       have : Usize.max = 2 ^ 64 - 1 := by scalar_tac
       omega
   have : (a.wrapping_add b).val = (a.val + b.val) % 2 ^ System.Platform.numBits := by
-    show (a.bv + b.bv).toNat = _; simp [BitVec.toNat_add]
+    change (a.bv + b.bv).toNat = _; simp [BitVec.toNat_add]
   rw [this, Nat.mod_eq_of_lt hlt]
 
 private theorem usize_max_ge_pow31 : 2 ^ 31 ≤ Usize.max := by
@@ -930,7 +930,7 @@ private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls :
       cases System.Platform.numBits_eq <;> simp [*] <;> omega
     simpa [nLen, UScalar.val, UScalarTy.numBits] using Nat.mod_eq_of_lt hlt
   have hlenSl : (Slice.len sl).val = ls.length := by
-    show sl.val.length = ls.length; rw [hsl]
+    change sl.val.length = ls.length; rw [hsl]
   by_cases hlt : i.val < ls.length
   · have hlt1 : i < Slice.len sl := by rw [UScalar.lt_equiv, hlenSl]; exact hlt
     have hlt2 : i < nLen := by rw [UScalar.lt_equiv, hlenv]; exact hlt
@@ -966,9 +966,9 @@ private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls :
   · have hlt1 : ¬ i < Slice.len sl := by rw [UScalar.lt_equiv, hlenSl]; exact hlt
     have hlt2 : ¬ i < nLen := by rw [UScalar.lt_equiv, hlenv]; exact hlt
     dsimp only at h
-    rw [if_neg hlt1] at h
+    rw [ite_eq_right hlt1] at h
     change (if i < nLen then _ else _) = ok res
-    rw [if_neg hlt2]
+    rw [ite_eq_right hlt2]
     exact h
 
 private theorem fp_loop1_eq_node (digits : alloc.vec.Vec U32) :
@@ -1023,7 +1023,7 @@ private theorem mapM_range_len_cells {α : Type} {f : Nat → Option α} {n : Na
     | none => simp [hr] at h
     | some pre =>
       rw [hr] at h
-      simp only [Option.bind_some, List.mapM_cons, List.mapM_nil] at h
+      simp only [List.mapM_cons, List.mapM_nil] at h
       cases fk : f k with
       | none => simp [fk] at h
       | some v =>
@@ -1118,21 +1118,21 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
             subst hcl
             simp only [h1, ↓reduceIte, bind_ok]
             rw [verified_node_eq.fingerprint_loop0] at hfp
-            have hlen0 : (Slice.len sl).val = 0 := by show sl.val.length = 0; rw [hslVal]; rfl
+            have hlen0 : (Slice.len sl).val = 0 := by change sl.val.length = 0; rw [hslVal]; rfl
             have hnot : ¬ (0#usize < Slice.len sl) := by rw [UScalar.lt_equiv, hlen0]; omega
             simpa [hnot] using hfp
-          · rw [if_neg h1] at hcl ⊢
+          · rw [ite_eq_right h1] at hcl ⊢
             rw [wide_bit_val, bind_ok]
             simp only [lift, bind_ok]
             by_cases h2 : (p.b &&& 0x80000000#u32) ≠ 0#u32
-            · rw [if_pos h2] at hcl
+            · rw [ite_eq_left h2] at hcl
               cases hcl
               have h2b : ((p.b &&& 0x80000000#u32) != 0#u32) = true := by
                 simp only [bne_iff_ne, ne_eq]; exact h2
-              rw [if_pos h2b]
-              simp only [not_wide_bit_eq, lift, bind_ok]
+              rw [ite_eq_left h2b]
+              simp only [not_wide_bit_eq, bind_ok]
               rw [verified_node_eq.fingerprint_loop0] at hfp
-              have hlen1 : (Slice.len sl).val = 1 := by show sl.val.length = 1; rw [hslVal]; rfl
+              have hlen1 : (Slice.len sl).val = 1 := by change sl.val.length = 1; rw [hslVal]; rfl
               have h0v : (0#usize).val = 0 := rfl
               have h1v' : (1#usize).val = 1 := rfl
               have h0lt : 0#usize < Slice.len sl := by rw [UScalar.lt_equiv, hlen1, h0v]; omega
@@ -1154,14 +1154,14 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
               rw [ite_eq_right h1not] at hfp
               cases Result.ok_injective hfp
               rw [← cast_u64_eq_from]; exact hh1'
-            · rw [if_neg h2] at hcl
+            · rw [ite_eq_right h2] at hcl
               have h2b : ((p.b &&& 0x80000000#u32) != 0#u32) = false := by
                 simp only [bne_eq_false_iff_eq]; exact Classical.not_not.mp h2
-              rw [if_neg (by simp [h2b])]
-              simp only [lift, bind_ok]
+              rw [ite_eq_right (by simp [h2b])]
+              simp only [bind_ok]
               have hpbPos : 1 ≤ p.b.val := by
                 by_contra h0
-                exact h1 (UScalar.eq_of_val_eq (by show p.b.val = 0; omega))
+                exact h1 (UScalar.eq_of_val_eq (by change p.b.val = 0; omega))
               have hoffVal : (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)).val = p.b.val - 1 := by
                 rw [cast_usize_u32_val]
                 have := Leap.Refinement.Models.uscalar_wrapping_sub_val p.b 1#u32 (by
@@ -1232,9 +1232,9 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
           arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
-          unfold Array.index_usize; simp [h0p]
+          unfold Array.index_usize; simp
         have hi1 : Array.index_usize pair 1#usize = ok (pair.val[1]'(by omega)) := by
-          unfold Array.index_usize; simp [h1p]
+          unfold Array.index_usize; simp
         rw [hi0, bind_ok, hi1, bind_ok]
         simpa [verified_node_eq.fingerprint, lift, bind_ok, cast_u64_eq_from] using hfp
     · cases he : arenaCell s.extra p.b.val with
@@ -1254,9 +1254,9 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
           arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
-          unfold Array.index_usize; simp [h0p]
+          unfold Array.index_usize; simp
         have hi1 : Array.index_usize pair 1#usize = ok (pair.val[1]'(by omega)) := by
-          unfold Array.index_usize; simp [h1p]
+          unfold Array.index_usize; simp
         rw [hi0, bind_ok, hi1, bind_ok]
         simpa [verified_node_eq.fingerprint, lift, bind_ok, cast_u64_eq_from] using hfp
     · cases hn : arenaCell s.nats p.a.val with
@@ -1357,7 +1357,7 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
               subst hclt
               simp only [h2, ↓reduceIte] at hcl
               have hpbPos : 1 ≤ p.b.val := by
-                by_contra h0; exact h1 (UScalar.eq_of_val_eq (by show p.b.val = 0; omega))
+                by_contra h0; exact h1 (UScalar.eq_of_val_eq (by change p.b.val = 0; omega))
               have hoffVal : (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)).val = p.b.val - 1 := by
                 rw [cast_usize_u32_val]
                 have := Leap.Refinement.Models.uscalar_wrapping_sub_val p.b 1#u32 (by
@@ -1779,7 +1779,7 @@ theorem HintMapsOK.pop {fp : U32 → U64 → Prop} {minId : U32}
   by_cases hHit : heads tag = some id
   · cases hPrev : prev id with
     | none =>
-      simp only [hHit, ↓reduceIte, hPrev]
+      simp only [hHit, ↓reduceIte]
       refine ⟨?_, h.prevDown, ?_, h.prevInj, ?_, ?_, ?_, h.prevTag, ?_, ?_, h.prevMin, h.prevValMin⟩
       · intro k n hn
         split at hn
@@ -1820,7 +1820,7 @@ theorem HintMapsOK.pop {fp : U32 → U64 → Prop} {minId : U32}
         · cases hn
         · exact h.headsMin k n hn
     | some older =>
-      simp only [hHit, ↓reduceIte, hPrev]
+      simp only [hHit, ↓reduceIte]
       have holderLt : older.val < id.val := h.prevDown id older hPrev
       have htagOlder : ∃ w, fp older w ∧ UScalar.cast .U32 w = tag := by
         obtain ⟨wn, wp, hfn, hfp', heq⟩ := h.prevTag id older hPrev
@@ -2150,7 +2150,7 @@ theorem HintChainsOK.of_fork_leased {s fork owner : scope_backend.Storage}
   unfold scope_backend.TermHints.fork_leased at hfork
   obtain ⟨⟨⟨hF, _⟩, hO⟩, hh, hfork⟩ := bind_eq_ok hfork
   obtain ⟨⟨⟨pF, _⟩, pO⟩, hp, hfork⟩ := bind_eq_ok hfork
-  simp only [lift, core.option.Option.Insts.CoreCloneClone.clone, bind_ok] at hfork
+  simp only [core.option.Option.Insts.CoreCloneClone.clone, bind_ok] at hfork
   obtain ⟨oPk, -, hfork⟩ := bind_eq_ok hfork
   obtain ⟨hpair, hOwnEq⟩ := Prod.mk.inj (Result.ok_injective hfork)
   obtain ⟨hForkEq, -⟩ := Prod.mk.inj hpair
@@ -2430,7 +2430,7 @@ theorem rewind_loop_hints_spec (sc : scope_backend.StorageCheckpoint) (keep : Us
         exact hmaps1.mono le_rfl (fun x w _ hf => (fingerprint_packed_with_hints_iff s th x w).mpr hf) le_rfl
       obtain ⟨hfH2, huH2, hfP2, huP2, hmin2, hpr2, hprH2, hprP2, hbaseH2, hbaseP2, hmaps2⟩ :=
         ih { s with hints := th } (id.wrapping_sub 1#usize) s'
-          (by show (id.wrapping_sub 1#usize).val ≤ termLen s; omega)
+          (by change (id.wrapping_sub 1#usize).val ≤ termLen s; omega)
           hbound hfH1 huH1 hfP1 huP1 hmaps1' h
       have hminEq : min (id.wrapping_sub 1#usize).val sc.packed.val = min id.val sc.packed.val := by omega
       refine ⟨hfH2, huH2, hfP2, huP2, hmin2.trans hmin1, hpr2.trans hpr1, hprH2.trans hprH1,
@@ -2474,134 +2474,192 @@ theorem free_variable_hints {s s' : scope_backend.Storage} {var : U32} {o : Opti
   all_goals first
     | (cases Result.ok_injective h; exact KeepsHints.refl _)
     | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-       first
-         | exact KeepsHints.refl _
-         | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩))
+       have hk := record_free_bound_hints ‹_›
+       exact ⟨hk.1, hk.2⟩)
 
-set_option maxHeartbeats 8000000 in
--- `wind` splits the inline push cases of `push_binary_inline` in one step.
+/-- A returning path of a write keeps the hints: it left the store alone, changed only its arenas, or
+then recorded a free bound. -/
+macro "hints_close" : tactic => `(tactic| first
+  | exact KeepsHints.refl _
+  | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩))
+
+theorem binWide_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {combined : U64} {p : Option (Option U32) × scope_backend.Storage}
+    (h : binWide sc kind binder a b pa pb combined = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold binWide at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals hints_close
+
+theorem binMask_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {p : Option (Option U32) × scope_backend.Storage}
+    (h : binMask sc kind binder a b pa pb = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold binMask at h
+  unwind h
+  all_goals first
+    | exact binWide_hints h
+    | cases Result.ok_injective h
+
+theorem binPlan_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {pa pb : scope_backend.PackedNode} {i4 : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (h : binPlan sc kind binder a b pa pb i4 = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold binPlan at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals first | exact KeepsHints.refl _ | exact binMask_hints ‹_›
+
+theorem binCommit_hints {sc : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool}
+    {a b : U32} {t : scope_backend.PackedNode × scope_backend.PackedNode × U32}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (h : binCommit sc kind binder a b t = ok r) : KeepsHints sc r.2 := by
+  unfold binCommit at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals hints_close
+
 theorem push_binary_inline_hints {sc s' : scope_backend.Storage}
     {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32} {o : Option (Option U32)}
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok (o, s')) : KeepsHints sc s' := by
-  unfold scope_backend.Storage.push_binary_inline at h
-  unwind h
+  rw [push_binary_inline_split] at h
+  peel h as ⟨pa, hpa⟩
+  peel h as ⟨pb, hpb⟩
+  simp only [bind_ok, wide_bit_eq] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl t =>
-    wind h
-    all_goals
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      first
-        | exact KeepsHints.refl _
-        | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    wind hst
-    all_goals try (cases Result.ok_injective hst; done)
-    all_goals
-      have h2 := Sum.inr.inj (Result.ok_injective hst)
-      cases h2
-      first
-        | exact KeepsHints.refl _
-        | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+  rcases st with t | p
+  · exact binCommit_hints h
+  · cases Result.ok_injective h
+    exact binPlan_hints hst
 
-set_option maxHeartbeats 8000000 in
--- `wind` splits the inline push cases of `try_push_inline` in one step.
+theorem tryBound_hints {sc : scope_backend.Storage} {i : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryBound sc i = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryBound at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
+theorem tryConst_hints {sc : scope_backend.Storage} {leaf : Bool} {n : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryConst sc leaf n us = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryConst at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
+theorem tryLetPlan_hints {sc : scope_backend.Storage} {pt pv pb : scope_backend.PackedNode} {i6 : U32}
+    {p : Option (Option U32) × scope_backend.Storage} (h : tryLetPlan sc pt pv pb i6 = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryLetPlan at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
+theorem tryLetCommit_hints {sc : scope_backend.Storage} {t v b : U32}
+    {q : scope_backend.PackedNode × scope_backend.PackedNode × scope_backend.PackedNode × U32}
+    {p : Option (Option U32) × scope_backend.Storage} (h : tryLetCommit sc t v b q = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryLetCommit at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals hints_close
+
+theorem tryLet_hints {sc : scope_backend.Storage} {t v b : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryLet sc t v b = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryLet at h
+  unwind h
+  all_goals first
+    | exact tryLetCommit_hints h
+    | (cases Result.ok_injective h; exact tryLetPlan_hints ‹_›)
+
+theorem tryProj_hints {sc : scope_backend.Storage} {n i s : U32} {p : Option (Option U32) × scope_backend.Storage}
+    (h : tryProj sc n i s = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryProj at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals hints_close
+
+theorem tryNat_hints {sc : scope_backend.Storage} {v : alloc.sync.Arc num_bigint.biguint.BigUint}
+    {p : Option (Option U32) × scope_backend.Storage} (h : tryNat sc v = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryNat at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
+theorem tryStr_hints {sc : scope_backend.Storage} {v : alloc.sync.Arc String}
+    {p : Option (Option U32) × scope_backend.Storage} (h : tryStr sc v = ok (.inr p)) : KeepsHints sc p.2 := by
+  unfold tryStr at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
+theorem tryCommit_hints {sc : scope_backend.Storage} {pn : scope_backend.PackedNode}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (h : tryCommit sc pn = ok r) : KeepsHints sc r.2 := by
+  unfold tryCommit at h
+  unwind h <;> cases Result.ok_injective h
+  all_goals exact KeepsHints.refl _
+
 theorem try_push_inline_hints {sc s' : scope_backend.Storage}
     {node : expr_ast.Node} {leaf : Bool} {o : Option (Option U32)}
     (h : scope_backend.Storage.try_push_inline sc node leaf = ok (o, s')) : KeepsHints sc s' := by
-  unfold scope_backend.Storage.try_push_inline at h
+  rw [try_push_inline_split] at h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl pn =>
+  rcases st with pn | p
+  · exact tryCommit_hints h
+  · cases Result.ok_injective h
     cases node with
-    | App x y | Lam x y | Pi x y =>
-      obtain ⟨⟨o0, s1⟩, -, hst⟩ := bind_eq_ok hst
+    | Bound i => exact tryBound_hints hst
+    | Free _ =>
       cases Result.ok_injective hst
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hpn := Sum.inl.inj (Result.ok_injective hst)
-        subst hpn
-        wind h
-        all_goals
-          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          first
-            | exact KeepsHints.refl _
-            | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    cases node with
+      exact KeepsHints.refl _
+    | «Sort» l =>
+      unfold trySort at hst
+      unwind hst
+      cases Result.ok_injective hst
+    | Const n us => exact tryConst_hints hst
     | App x y | Lam x y | Pi x y =>
       obtain ⟨⟨o0, s1⟩, hb, hst⟩ := bind_eq_ok hst
       cases Sum.inr.inj (Result.ok_injective hst)
       exact push_binary_inline_hints hb
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have h2 := Sum.inr.inj (Result.ok_injective hst)
-        cases h2
-        first
-          | exact KeepsHints.refl _
-          | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+    | Let t v b => exact tryLet_hints hst
+    | Proj n i s => exact tryProj_hints hst
+    | Nat v => exact tryNat_hints hst
+    | Str v => exact tryStr_hints hst
+
+theorem packPush_hints {sc s' : scope_backend.Storage} {mt : scope_backend.Meta} {index : U32}
+    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pl : Option expr_ast.universe_args.UniverseArgs} {pn : Option (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    {ps : Option (alloc.sync.Arc String)} {rng : U16} {u : U32} {pw : Option U64} {i1 : U16}
+    {o : Option U32} (h : packPush sc mt index kind a b pe pl pn ps rng (.inl (u, pw, i1)) = ok (o, s')) :
+    KeepsHints sc s' := by
+  unfold packPush at h
+  dsimp only at h
+  obtain ⟨a1, -, h⟩ := bind_eq_ok h
+  obtain ⟨a2, -, h⟩ := bind_eq_ok h
+  obtain ⟨a3, -, h⟩ := bind_eq_ok h
+  obtain ⟨a4, -, h⟩ := bind_eq_ok h
+  obtain ⟨a5, -, h⟩ := bind_eq_ok h
+  obtain ⟨flags, -, h⟩ := bind_eq_ok h
+  obtain ⟨a6, -, h⟩ := bind_eq_ok h
+  simp only [lift, bind_ok] at h
+  split at h
+  · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hk := record_free_bound_hints hrec
+    exact ⟨hk.1, hk.2⟩
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨rfl, rfl⟩
 
 theorem pack_and_push_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {o : Option U32}
     (h : scope_backend.Storage.pack_and_push sc node mt = ok (o, s')) : KeepsHints sc s' := by
-  cases o with
-  | none =>
-    rw [pack_and_push_none h]
+  rw [pack_and_push_split] at h
+  obtain ⟨len, -, h⟩ := bind_eq_ok h
+  obtain ⟨o0, -, h⟩ := bind_eq_ok h
+  rcases o0 with _ | val
+  · cases (Prod.mk.inj (Result.ok_injective h)).2
     exact KeepsHints.refl _
-  | some i =>
-    unfold scope_backend.Storage.pack_and_push at h
-    obtain ⟨len, -, h⟩ := bind_eq_ok h
-    obtain ⟨o0, -, h⟩ := bind_eq_ok h
-    cases o0 with
-    | none => cases (Prod.mk.inj (Result.ok_injective h)).1
-    | some val =>
-      dsimp only at h
-      obtain ⟨st, hst, h⟩ := bind_eq_ok h
-      cases st with
-      | inr p =>
-        have hp : p.1 = none := by
-          cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
-            first | (cases Result.ok_injective hst <;> rfl) | skip
-        cases Result.ok_injective h
-        cases hp
-      | inl t =>
-        obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
-        dsimp only at h
-        obtain ⟨rngv, -, h⟩ := bind_eq_ok h
-        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-        cases s1 with
-        | inr p =>
-          have hp : p.1 = none := by
-            split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
-              first | (cases Result.ok_injective hs1 <;> rfl) | skip
-          cases Result.ok_injective h
-          cases hp
-        | inl t1 =>
-          obtain ⟨u, pw, i1⟩ := t1
-          dsimp only at h
-          obtain ⟨a1, -, h⟩ := bind_eq_ok h
-          obtain ⟨a2, -, h⟩ := bind_eq_ok h
-          obtain ⟨a3, -, h⟩ := bind_eq_ok h
-          obtain ⟨a4, -, h⟩ := bind_eq_ok h
-          obtain ⟨a5, -, h⟩ := bind_eq_ok h
-          obtain ⟨flags, -, h⟩ := bind_eq_ok h
-          obtain ⟨a6, -, h⟩ := bind_eq_ok h
-          simp only [lift, bind_ok] at h
-          split at h
-          · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
-            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hk := record_free_bound_hints hrec
-            exact ⟨hk.1, hk.2⟩
-          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨rfl, rfl⟩
+  dsimp only at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  rcases st with ⟨index, kind, a, b, pe, pl, pn, ps⟩ | p
+  · dsimp only at h
+    obtain ⟨rngv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    rcases s1 with ⟨u, pw, i1⟩ | p
+    · exact packPush_hints h
+    · cases packRange_inr hs1
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact KeepsHints.refl _
+  · cases packPlan_inr hst
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact KeepsHints.refl _
 
 theorem push_node_slow_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
     {leaf : Bool} {o : Option U32}

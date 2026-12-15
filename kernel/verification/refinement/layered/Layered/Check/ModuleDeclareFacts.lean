@@ -1606,7 +1606,159 @@ private theorem checker_into_parts_terms {ck : check.Checker} {t : term.Terms} {
   cases Result.ok_injective call
   rfl
 
-private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d : env.Decl}
+/-- A successful `if` returns the result of one of its branches. -/
+private theorem guard_ite_ok {α : Type} {p : Prop} [Decidable p] {x y : Result α} {z : α}
+    (h : (if p then x else y) = Result.ok z) : x = Result.ok z ∨ y = Result.ok z := by
+  by_cases hp : p
+  · exact .inl ((ite_eq_left hp).symm.trans h)
+  · exact .inr ((ite_eq_right hp).symm.trans h)
+
+/-- A successful primitive check other than `Quot` itself finds the `Quot` row. -/
+private theorem check_primitive_quot_prereq {input output : parse.Input} {d : env.Decl}
+    {kind : Str} {quot mk eq : U32}
+    (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
+    kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq) := by
+  unfold quotient.check_primitive at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨count, _, run⟩ := bind_eq_ok run
+  rcases guard_ite_ok run with run | run
+  · obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases (Prod.mk.inj (Result.ok_injective run)).1
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨b3, hb3, run⟩ := bind_eq_ok run
+  obtain ⟨first, guardQ, run⟩ := bind_eq_ok run
+  cases first with
+  | inr p =>
+    cases Result.ok_injective run
+    cases b3 with
+    | false => cases Result.ok_injective guardQ
+    | true =>
+      simp only [↓reduceIte] at guardQ
+      obtain ⟨r1, _, guardQ⟩ := bind_eq_ok guardQ
+      cases r1 with
+      | Err _ => cases Result.ok_injective guardQ
+      | Ok _ =>
+        obtain ⟨⟨_, b⟩, _, guardQ⟩ := bind_eq_ok guardQ
+        cases b
+        · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
+        · rcases guard_ite_ok guardQ with guardQ | guardQ
+          · rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            cases Result.ok_injective guardQ
+          obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
+  | inl _ =>
+  intro hne
+  have hbt : b3 = true := by
+    simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
+      Str.Insts.CoreCmpPartialEqStr.eq, bind_tc_ok] at hb3
+    rw [← Result.ok_injective hb3]
+    simp [hne]
+  rw [ite_eq_left_of_eq_true _ _ (eq_true hbt)] at guardQ
+  obtain ⟨r1, hr1, guardQ⟩ := bind_eq_ok guardQ
+  cases r1 with
+  | Err _ => cases Result.ok_injective guardQ
+  | Ok dq => exact ⟨dq, hr1⟩
+
+/-- A successful primitive check of `Quot.lift` or `Quot.ind` finds the `Quot.mk` row. -/
+private theorem check_primitive_mk_prereq {input output : parse.Input} {d : env.Decl}
+    {kind : Str} {quot mk eq : U32}
+    (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
+    (kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, env.Environment.get input.env mk = Result.ok (.Ok dm) := by
+  unfold quotient.check_primitive at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨count, _, run⟩ := bind_eq_ok run
+  rcases guard_ite_ok run with run | run
+  · obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases (Prod.mk.inj (Result.ok_injective run)).1
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨b3, _, run⟩ := bind_eq_ok run
+  obtain ⟨first, guardQ, run⟩ := bind_eq_ok run
+  cases first with
+  | inr p =>
+    cases Result.ok_injective run
+    cases b3 with
+    | false => cases Result.ok_injective guardQ
+    | true =>
+      simp only [↓reduceIte] at guardQ
+      obtain ⟨r1, _, guardQ⟩ := bind_eq_ok guardQ
+      cases r1 with
+      | Err _ => cases Result.ok_injective guardQ
+      | Ok _ =>
+        obtain ⟨⟨_, b⟩, _, guardQ⟩ := bind_eq_ok guardQ
+        cases b
+        · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
+        · rcases guard_ite_ok guardQ with guardQ | guardQ
+          · rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            cases Result.ok_injective guardQ
+          obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
+  | inl _ =>
+  obtain ⟨bLift, hbLift, run⟩ := bind_eq_ok run
+  have kbLift := str_eq_ok hbLift
+  obtain ⟨b4, hb4, run⟩ := bind_eq_ok run
+  obtain ⟨second, guardMk, run⟩ := bind_eq_ok run
+  cases second with
+  | inr p =>
+    cases Result.ok_injective run
+    cases b4 with
+    | false => cases Result.ok_injective guardMk
+    | true =>
+      simp only [↓reduceIte] at guardMk
+      obtain ⟨r1, _, guardMk⟩ := bind_eq_ok guardMk
+      cases r1 with
+      | Err _ => cases Result.ok_injective guardMk
+      | Ok _ =>
+        obtain ⟨⟨_, b⟩, _, guardMk⟩ := bind_eq_ok guardMk
+        cases b
+        · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+          cases Result.ok_injective guardMk
+        · rcases guard_ite_ok guardMk with guardMk | guardMk
+          · rcases guard_ite_ok guardMk with guardMk | guardMk
+            · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+              cases Result.ok_injective guardMk
+            rcases guard_ite_ok guardMk with guardMk | guardMk
+            · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+              cases Result.ok_injective guardMk
+            cases Result.ok_injective guardMk
+          obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+          cases Result.ok_injective guardMk
+  | inl _ =>
+  intro hli
+  have hbt : b4 = true := by
+    split at hb4
+    · exact (Result.ok_injective hb4).symm
+    · rename_i hb2f
+      have hnl : kind ≠ toStr "lift" := fun h' => hb2f (kbLift ▸ decide_eq_true h')
+      have hind : kind = toStr "ind" := hli.resolve_left hnl
+      obtain ⟨b6, hb6, hb4⟩ := bind_eq_ok hb4
+      have k6 := str_eq_ok hb6
+      have h6t : b6 = true := by rw [k6, hind]; simp
+      simp only [h6t, ↓reduceIte] at hb4
+      exact (Result.ok_injective hb4).symm
+  rw [ite_eq_left_of_eq_true _ _ (eq_true hbt)] at guardMk
+  obtain ⟨r1, hr1, guardMk⟩ := bind_eq_ok guardMk
+  cases r1 with
+  | Err _ => cases Result.ok_injective guardMk
+  | Ok dm => exact ⟨dm, hr1⟩
+
+/-- A successful primitive check validates the canonical signature and finds the `Eq` row. -/
+private theorem check_primitive_sig_eq {input output : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk eq : U32}
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
@@ -1615,17 +1767,13 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     {T : RawTerm} (hT : RawTermDenotes (termCell input.t.scope) d.ty T)
     (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
     (∃ u v, T = quotSigRaw kind quot mk eq u v) ∧
-    (kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq)) ∧
-    ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, env.Environment.get input.env mk = Result.ok (.Ok dm)) ∧
     (∃ eqi, env.Environment.get input.env eq = Result.ok (.Ok eqi)) := by
   unfold quotient.check_primitive at run
   obtain ⟨_, _, run⟩ := bind_eq_ok run
   obtain ⟨count, _, run⟩ := bind_eq_ok run
-  by_cases wrong : (alloc.vec.Vec.len d.params != count) = true
-  · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at run
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
+  rcases guard_ite_ok run with run | run
+  · obtain ⟨_, _, run⟩ := bind_eq_ok run
     cases (Prod.mk.inj (Result.ok_injective run)).1
-  rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at run
   obtain ⟨_, _, run⟩ := bind_eq_ok run
   obtain ⟨⟨u, tA⟩, levelU, run⟩ := bind_eq_ok run
   obtain ⟨⟨t1, v⟩, levelV, run⟩ := bind_eq_ok run
@@ -1638,53 +1786,63 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     · cases Result.ok_injective levelV
       exact .step .refl levelU
   obtain ⟨scope1, store1, levels1, inst1, _⟩ := levelSteps.ok store levels inst
-  obtain ⟨b3, hb3, run⟩ := bind_eq_ok run
+  obtain ⟨b3, _, run⟩ := bind_eq_ok run
   obtain ⟨first, guardQ, run⟩ := bind_eq_ok run
   cases first with
   | inr p =>
     cases Result.ok_injective run
-    unwind guardQ <;> cases Result.ok_injective guardQ
+    cases b3 with
+    | false => cases Result.ok_injective guardQ
+    | true =>
+      simp only [↓reduceIte] at guardQ
+      obtain ⟨r1, _, guardQ⟩ := bind_eq_ok guardQ
+      cases r1 with
+      | Err _ => cases Result.ok_injective guardQ
+      | Ok _ =>
+        obtain ⟨⟨_, b⟩, _, guardQ⟩ := bind_eq_ok guardQ
+        cases b
+        · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
+        · rcases guard_ite_ok guardQ with guardQ | guardQ
+          · rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            rcases guard_ite_ok guardQ with guardQ | guardQ
+            · obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+              cases Result.ok_injective guardQ
+            cases Result.ok_injective guardQ
+          obtain ⟨_, _, guardQ⟩ := bind_eq_ok guardQ
+          cases Result.ok_injective guardQ
   | inl _ =>
-  have hDq : kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq) := by
-    intro hne
-    have hbt : b3 = true := by
-      simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
-        Str.Insts.CoreCmpPartialEqStr.eq, bind_tc_ok] at hb3
-      rw [← Result.ok_injective hb3]
-      simp [hne]
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hbt)] at guardQ
-    obtain ⟨r1, hr1, guardQ⟩ := bind_eq_ok guardQ
-    cases r1 with
-    | Err _ => cases Result.ok_injective guardQ
-    | Ok dq => exact ⟨dq, hr1⟩
-  obtain ⟨bLift, hbLift, run⟩ := bind_eq_ok run
-  have kbLift := str_eq_ok hbLift
-  obtain ⟨b4, hb4, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨b4, _, run⟩ := bind_eq_ok run
   obtain ⟨second, guardMk, run⟩ := bind_eq_ok run
   cases second with
   | inr p =>
     cases Result.ok_injective run
-    unwind guardMk <;> cases Result.ok_injective guardMk
+    cases b4 with
+    | false => cases Result.ok_injective guardMk
+    | true =>
+      simp only [↓reduceIte] at guardMk
+      obtain ⟨r1, _, guardMk⟩ := bind_eq_ok guardMk
+      cases r1 with
+      | Err _ => cases Result.ok_injective guardMk
+      | Ok _ =>
+        obtain ⟨⟨_, b⟩, _, guardMk⟩ := bind_eq_ok guardMk
+        cases b
+        · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+          cases Result.ok_injective guardMk
+        · rcases guard_ite_ok guardMk with guardMk | guardMk
+          · rcases guard_ite_ok guardMk with guardMk | guardMk
+            · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+              cases Result.ok_injective guardMk
+            rcases guard_ite_ok guardMk with guardMk | guardMk
+            · obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+              cases Result.ok_injective guardMk
+            cases Result.ok_injective guardMk
+          obtain ⟨_, _, guardMk⟩ := bind_eq_ok guardMk
+          cases Result.ok_injective guardMk
   | inl _ =>
-  have hDm : (kind = toStr "lift" ∨ kind = toStr "ind") →
-      ∃ dm, env.Environment.get input.env mk = Result.ok (.Ok dm) := by
-    intro hli
-    have hbt : b4 = true := by
-      split at hb4
-      · exact (Result.ok_injective hb4).symm
-      · rename_i hb2f
-        have hnl : kind ≠ toStr "lift" := fun h' => hb2f (kbLift ▸ decide_eq_true h')
-        have hind : kind = toStr "ind" := hli.resolve_left hnl
-        obtain ⟨b6, hb6, hb4⟩ := bind_eq_ok hb4
-        have k6 := str_eq_ok hb6
-        have h6t : b6 = true := by rw [k6, hind]; simp
-        simp only [h6t, ↓reduceIte] at hb4
-        exact (Result.ok_injective hb4).symm
-    rw [ite_eq_left_of_eq_true _ _ (eq_true hbt)] at guardMk
-    obtain ⟨r1, hr1, guardMk⟩ := bind_eq_ok guardMk
-    cases r1 with
-    | Err _ => cases Result.ok_injective guardMk
-    | Ok dm => exact ⟨dm, hr1⟩
   obtain ⟨third, guardEq, run⟩ := bind_eq_ok run
   have noError (err : error_ast.Error error.Diagnostic) (state : parse.Input) :
       third ≠ .inr (.Err err, state) := by
@@ -1707,22 +1865,14 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     case h_2 => obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
     obtain ⟨_, _, guardEq⟩ := bind_eq_ok guardEq
     obtain ⟨wrongBlock, _, guardEq⟩ := bind_eq_ok guardEq
-    by_cases hwb : wrongBlock = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hwb)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hwb)] at guardEq
-    by_cases hnst : (nested != 0#usize) = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hnst)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hnst)] at guardEq
-    by_cases hpl : (alloc.vec.Vec.len former.params != 1#usize) = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hpl)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hpl)] at guardEq
-    by_cases hcl : (alloc.vec.Vec.len ctors != 1#usize) = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hcl)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hcl)] at guardEq
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
     obtain ⟨ctorKey, _, guardEq⟩ := bind_eq_ok guardEq
     obtain ⟨foundC, ctor, guardEq⟩ := bind_eq_ok guardEq
     cases foundC with
@@ -1738,27 +1888,18 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
         · exact (Prod.mk.inj (Result.ok_injective rowCheck)).1.symm
       · exact (Prod.mk.inj (Result.ok_injective rowCheck)).1.symm
     subst row
-    change (if good = true then _ else _) = _ at guardEq
-    split at guardEq
+    rcases guard_ite_ok guardEq with guardEq | rejected
     swap
-    · obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected
       exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    by_cases hu1 : former.unsafe_ = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hu1)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hu1)] at guardEq
-    by_cases hp1 : former.partial = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hp1)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hp1)] at guardEq
-    by_cases hu2 : con.unsafe_ = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hu2)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hu2)] at guardEq
-    by_cases hp2 : con.partial = true
-    · rw [ite_eq_left_of_eq_true _ _ (eq_true hp2)] at guardEq
-      obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim
-    rw [ite_eq_right_of_eq_false _ _ (eq_false hp2)] at guardEq
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
+    rcases guard_ite_ok guardEq with rejected | guardEq
+    · obtain ⟨_, _, rejected⟩ := bind_eq_ok rejected; exact (noError _ _ (Result.ok_injective rejected).symm).elim
     obtain ⟨_, _, guardEq⟩ := bind_eq_ok guardEq
     obtain ⟨⟨_, startEq⟩, level, guardEq⟩ := bind_eq_ok guardEq
     obtain ⟨⟨_, _⟩, took, guardEq⟩ := bind_eq_ok guardEq
@@ -1809,7 +1950,22 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     rw [hckt]
     exact hT.mono nodes2.cells
   obtain ⟨hTsig, _⟩ := check_quotient_type_sig (hckt ▸ store2) hTck checkedAt
-  exact ⟨⟨u, v, hTsig⟩, hDq, hDm, hEqRow⟩
+  exact ⟨⟨u, v, hTsig⟩, hEqRow⟩
+
+private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d : env.Decl}
+    {kind : Str} {quot mk eq : U32}
+    (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
+    (inst : InstOK input.t)
+    (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (hT : RawTermDenotes (termCell input.t.scope) d.ty T)
+    (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
+    (∃ u v, T = quotSigRaw kind quot mk eq u v) ∧
+    (kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq)) ∧
+    ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, env.Environment.get input.env mk = Result.ok (.Ok dm)) ∧
+    (∃ eqi, env.Environment.get input.env eq = Result.ok (.Ok eqi)) := by
+  obtain ⟨hSig, hEqRow⟩ := check_primitive_sig_eq store levels inst rows hT run
+  exact ⟨hSig, check_primitive_quot_prereq run, check_primitive_mk_prereq run, hEqRow⟩
 
 /-- `quotient::declare` keeps `DeclsClosed`, `DepClosed`, and `LiteralAdmission` on both
 session (`inp.root = false`) and import-root (`inp.root = true`) inputs whenever `d` is a
@@ -2002,15 +2158,19 @@ private theorem insert_arc_rows {ev ev' : env.Environment} {rows : U32 → Optio
     simpa only [lift, bind_ok] using h
   exact (env_insert_rows hRows hins).2.1
 
-theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.Input} {d : env.Decl}
-    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
-    (hRows : EnvRows inp.env rows)
-    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+/-- A successful `install` of an unsafe or partial declaration: its core frame, signature validation, and insertion. -/
+private theorem install_ok_steps_uninterp {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool}
+    (hU : (if d.unsafe_ = true then Result.ok true else Result.ok d.partial : Result Bool) = Result.ok true)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    NameTablesOK inp'.env ∧ inp'.env.compact_name_intern = inp.env.compact_name_intern ∧
-    StoreOK inp'.t.u.levels inp'.t.scope ∧ ∃ rows', EnvRows inp'.env rows' := by
-  have _ : ArcBaseGetMutLaw := hArc
+    ∃ (self2 self3 : parse.Input) (k : env.Kind) (o : Option (alloc.sync.Arc env.Identity))
+      (ctx : synthetic.Context) (t1 : term.Terms),
+      InputInstallCoreEq self2 inp ∧
+      parse.validate_signature self2.t self2.env ctx { d with kind := k, identity := o } =
+        Result.ok (.Ok (), t1) ∧
+      parse.Input.insert_decl_arc { self2 with t := t1 } { d with kind := k, identity := o } =
+        Result.ok (.Ok (), self3) ∧
+      inp'.env = self3.env ∧ inp'.t = self3.t := by
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
   cases r0 with
@@ -2050,94 +2210,138 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
                 cases (Prod.mk.inj (Result.ok_injective h)).1
           | inl value1 =>
             obtain ⟨unint, hun, h⟩ := bind_eq_ok h
+            have hUnint := Result.ok_injective (hun.symm.trans hU)
+            clear hun hU
             obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
             cases s1 with
             | inr p =>
               have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
-              cases unint <;> (
-                simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                unwind hs1
-                all_goals first
-                  | contradiction
-                  | (simp at hs1; done)
-                  | (have h0 := Sum.inr.inj (Result.ok_injective hs1); rw [← h0] at hp1; cases hp1))
+              subst hUnint
+              simp only [↓reduceIte] at hs1
+              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨r3, _, hs1⟩ := bind_eq_ok hs1
+              cases r3 with
+              | Err _ =>
+                cases Result.ok_injective hs1
+                cases hp1
+              | Ok _ =>
+                cases value1 with
+                | none => cases Result.ok_injective hs1
+                | some _ =>
+                  obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨r5, _, hs1⟩ := bind_eq_ok hs1
+                  cases r5 with
+                  | Ok _ => cases Result.ok_injective hs1
+                  | Err _ =>
+                    cases Result.ok_injective hs1
+                    cases hp1
             | inl tup =>
               rcases tup with ⟨self1, k1, value2⟩
               have hCore1 : InputInstallCoreEq self1 inp := by
-                cases unint <;> (
-                  simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
-                    check_dependencies_install_core, check_universe_scope_install_core]
-                  all_goals first
-                    | (simp at hs1; done)
-                    | (cases Result.ok_injective hs1; done)
-                    | (have h0 := Sum.inl.inj (Result.ok_injective hs1)
-                       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj h0
-                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true]))
+                rw [hUnint] at hs1
+                simp only [↓reduceIte] at hs1
+                obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨⟨_, _⟩, hA, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨r3, _, hs1⟩ := bind_eq_ok hs1
+                cases r3 with
+                | Err _ => cases Result.ok_injective hs1
+                | Ok _ =>
+                  cases value1 with
+                  | none =>
+                    cases Result.ok_injective hs1
+                    exact check_uninterpreted_expr_install_core hA
+                  | some _ =>
+                    obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨⟨_, _⟩, hB, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨r5, _, hs1⟩ := bind_eq_ok hs1
+                    cases r5 with
+                    | Ok _ =>
+                      cases Result.ok_injective hs1
+                      exact (check_uninterpreted_expr_install_core hB).trans (check_uninterpreted_expr_install_core hA)
+                    | Err _ => cases Result.ok_injective hs1
               obtain ⟨b2, _, h⟩ := bind_eq_ok h
               obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
               cases s2 with
               | inr p =>
                 have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
-                unwind hs2
-                all_goals first
-                  | (simp at hs2; done)
-                  | (cases Result.ok_injective hs2; done)
-                  | (have h0 := Sum.inr.inj (Result.ok_injective hs2); rw [← h0] at hp1; cases hp1)
+                rcases guard_ite_ok hs2 with hs2 | hs2
+                · rcases guard_ite_ok hs2 with hs2 | hs2
+                  · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                    obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+                    rcases s3 with ⟨_, _⟩ | q
+                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                      cases Result.ok_injective hs2
+                    cases Result.ok_injective hs2
+                    rcases guard_ite_ok hs3 with hs3 | hs3
+                    · obtain ⟨⟨r2, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                      cases r2 with
+                      | Ok _ => cases Result.ok_injective hs3
+                      | Err _ =>
+                        cases Result.ok_injective hs3
+                        cases hp1
+                    cases Result.ok_injective hs3
+                  cases Result.ok_injective hs2
+                cases Result.ok_injective hs2
               | inl tup2 =>
                 rcases tup2 with ⟨self2, idOpt⟩
                 have hCore2 : InputInstallCoreEq self2 self1 := by
-                  unwind hs2 using [fingerprint_of_install_core]
-                  all_goals first
-                    | (simp at hs2; done)
-                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
-                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
-                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
-                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-                have hT2 : self2.t = inp.t := (hCore2.trans hCore1).1
-                have hEnv2 : self2.env = inp.env := (hCore2.trans hCore1).2.1
+                  rcases guard_ite_ok hs2 with hs2 | hs2
+                  · rcases guard_ite_ok hs2 with hs2 | hs2
+                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                      obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+                      rcases s3 with ⟨_, _⟩ | _
+                      · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                        cases Result.ok_injective hs2
+                        rcases guard_ite_ok hs3 with hs3 | hs3
+                        · obtain ⟨⟨r2, _⟩, hfp, hs3⟩ := bind_eq_ok hs3
+                          cases r2 with
+                          | Ok _ =>
+                            cases Result.ok_injective hs3
+                            exact fingerprint_of_install_core hfp
+                          | Err _ => cases Result.ok_injective hs3
+                        cases Result.ok_injective hs3
+                        exact InputInstallCoreEq.refl _
+                      cases Result.ok_injective hs2
+                    cases Result.ok_injective hs2
+                    exact InputInstallCoreEq.refl _
+                  cases Result.ok_injective hs2
+                  exact InputInstallCoreEq.refl _
                 simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
                 obtain ⟨ctx3, _, h⟩ := bind_eq_ok h
                 obtain ⟨⟨r2, t1⟩, hval1, h⟩ := bind_eq_ok h
                 cases r2 with
                 | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                 | Ok _ =>
-                  have hOkT1 : StoreOK t1.u.levels t1.scope :=
-                    validate_signature_store_ok (hT2.symm ▸ hok) (hT2.symm ▸ hlw) (hT2.symm ▸ hinst) hval1
-                  cases unint with
-                  | true =>
-                    simp only [↓reduceIte, lift, bind_ok] at h
-                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
-                    cases r3 with
-                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | Ok _ =>
-                      cases (Prod.mk.inj (Result.ok_injective h)).2
-                      have hinsArc : parse.Input.insert_decl_arc { self2 with t := t1 }
-                          { d with kind := k1, identity := idOpt } = Result.ok (.Ok (), self3) := by
-                        unfold parse.Input.insert_decl at hins
-                        simpa only [lift, alloc.sync.Arc.new, bind_ok] using hins
-                      obtain ⟨insEnv, _, insT, _, _, insComp⟩ := insert_decl_arc_all_frame hinsArc
-                      obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables insEnv
-                      exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
-                        insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
-                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
-                    cases r3 with
-                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | Ok _ =>
-                      obtain ⟨_, -, h⟩ := bind_eq_ok h
-                      obtain ⟨_, -, h⟩ := bind_eq_ok h
-                      cases (Prod.mk.inj (Result.ok_injective h)).2
-                      obtain ⟨insEnv, _, insT, _, _, insComp⟩ := insert_decl_arc_all_frame hins
-                      obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables insEnv
-                      exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
-                        insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
+                  subst hUnint
+                  simp only [↓reduceIte] at h
+                  obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
+                  cases r3 with
+                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                  | Ok _ =>
+                    cases (Prod.mk.inj (Result.ok_injective h)).2
+                    have hinsArc : parse.Input.insert_decl_arc { self2 with t := t1 }
+                        { d with kind := k1, identity := idOpt } = Result.ok (.Ok (), self3) := by
+                      unfold parse.Input.insert_decl at hins
+                      simpa only [lift, alloc.sync.Arc.new, bind_ok] using hins
+                    exact ⟨self2, self3, k1, idOpt, ctx3, t1, hCore2.trans hCore1, hval1, hinsArc, rfl, rfl⟩
 
-private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
+/-- A successful `install` of a safe total declaration: its core frame, signature validation, and insertion. -/
+private theorem install_ok_steps_interp {inp inp' : parse.Input} {d : env.Decl}
     {value : Option U32} {thm fp : Bool}
+    (hU : (if d.unsafe_ = true then Result.ok true else Result.ok d.partial : Result Bool) = Result.ok false)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    inp'.env.compact_name_intern = inp.env.compact_name_intern := by
+    ∃ (self2 self3 : parse.Input) (k : env.Kind) (o : Option (alloc.sync.Arc env.Identity))
+      (ctx : synthetic.Context) (t1 : term.Terms),
+      InputInstallCoreEq self2 inp ∧
+      parse.validate_signature self2.t self2.env ctx { d with kind := k, identity := o } =
+        Result.ok (.Ok (), t1) ∧
+      parse.Input.insert_decl_arc { self2 with t := t1 } { d with kind := k, identity := o } =
+        Result.ok (.Ok (), self3) ∧
+      inp'.env = self3.env ∧ inp'.t = self3.t := by
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
   cases r0 with
@@ -2172,82 +2376,194 @@ private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
               obtain ⟨r2, _, hsVal⟩ := bind_eq_ok hsVal
               cases r2 with
               | Ok _ => cases Result.ok_injective hsVal
-              | Err _ =>
+              | Err e =>
                 cases Sum.inr.inj (Result.ok_injective hsVal)
                 cases (Prod.mk.inj (Result.ok_injective h)).1
-          | inl _ =>
-            obtain ⟨unint, _, h⟩ := bind_eq_ok h
+          | inl value1 =>
+            obtain ⟨unint, hun, h⟩ := bind_eq_ok h
+            have hUnint := Result.ok_injective (hun.symm.trans hU)
+            clear hun hU
             obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
             cases s1 with
-            | inr _ =>
+            | inr p =>
               have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
-              cases unint <;> (
-                simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                unwind hs1
-                all_goals first
-                  | contradiction
-                  | (simp at hs1; done)
-                  | (have h0 := Sum.inr.inj (Result.ok_injective hs1); rw [← h0] at hp1; cases hp1))
+              subst hUnint
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+              obtain ⟨⟨r2, _⟩, _, hs1⟩ := bind_eq_ok hs1
+              cases r2 with
+              | Err _ =>
+                cases Result.ok_injective hs1
+                cases hp1
+              | Ok _ =>
+                obtain ⟨⟨r3, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                cases r3 with
+                | Err _ =>
+                  cases Result.ok_injective hs1
+                  cases hp1
+                | Ok _ =>
+                  cases value1 with
+                  | none => cases Result.ok_injective hs1
+                  | some _ =>
+                    obtain ⟨⟨r4, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                    cases r4 with
+                    | Err _ =>
+                      cases Result.ok_injective hs1
+                      cases hp1
+                    | Ok _ =>
+                      obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                      rcases guard_ite_ok hs1 with hs1 | hs1
+                      · obtain ⟨⟨r5, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                        cases r5 with
+                        | Ok _ => cases Result.ok_injective hs1
+                        | Err _ =>
+                          cases Result.ok_injective hs1
+                          cases hp1
+                      cases Result.ok_injective hs1
             | inl tup =>
               rcases tup with ⟨self1, k1, value2⟩
               have hCore1 : InputInstallCoreEq self1 inp := by
-                cases unint <;> (
-                  simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
-                    check_dependencies_install_core, check_universe_scope_install_core]
-                  all_goals first
-                    | (simp at hs1; done)
-                    | (cases Result.ok_injective hs1; done)
-                    | (have h0 := Sum.inl.inj (Result.ok_injective hs1)
-                       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj h0
-                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true]))
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
+                rw [hUnint] at hs1
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+                obtain ⟨⟨r2, _⟩, hA, hs1⟩ := bind_eq_ok hs1
+                cases r2 with
+                | Err _ => cases Result.ok_injective hs1
+                | Ok _ =>
+                  obtain ⟨⟨r3, _⟩, hB, hs1⟩ := bind_eq_ok hs1
+                  cases r3 with
+                  | Err _ => cases Result.ok_injective hs1
+                  | Ok _ =>
+                    have hAB := (check_universe_scope_install_core hB).trans (check_dependencies_install_core hA)
+                    cases value1 with
+                    | none =>
+                      cases Result.ok_injective hs1
+                      exact hAB
+                    | some _ =>
+                      obtain ⟨⟨r4, _⟩, hC, hs1⟩ := bind_eq_ok hs1
+                      cases r4 with
+                      | Err _ => cases Result.ok_injective hs1
+                      | Ok _ =>
+                        have hABC := (check_dependencies_install_core hC).trans hAB
+                        obtain ⟨⟨_, _⟩, _, hs1⟩ := bind_eq_ok hs1
+                        rcases guard_ite_ok hs1 with hs1 | hs1
+                        · obtain ⟨⟨r5, _⟩, hD, hs1⟩ := bind_eq_ok hs1
+                          cases r5 with
+                          | Ok _ =>
+                            cases Result.ok_injective hs1
+                            exact (check_universe_scope_install_core hD).trans hABC
+                          | Err _ => cases Result.ok_injective hs1
+                        cases Result.ok_injective hs1
+                        exact hABC
+              obtain ⟨b2, _, h⟩ := bind_eq_ok h
               obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
               cases s2 with
-              | inr _ =>
+              | inr p =>
                 have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
-                unwind hs2
-                all_goals first
-                  | (simp at hs2; done)
-                  | (cases Result.ok_injective hs2; done)
-                  | (have h0 := Sum.inr.inj (Result.ok_injective hs2); rw [← h0] at hp1; cases hp1)
+                rcases guard_ite_ok hs2 with hs2 | hs2
+                · rcases guard_ite_ok hs2 with hs2 | hs2
+                  · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                    obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+                    rcases s3 with ⟨_, _⟩ | q
+                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                      cases Result.ok_injective hs2
+                    cases Result.ok_injective hs2
+                    rcases guard_ite_ok hs3 with hs3 | hs3
+                    · obtain ⟨⟨r2, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                      cases r2 with
+                      | Ok _ => cases Result.ok_injective hs3
+                      | Err _ =>
+                        cases Result.ok_injective hs3
+                        cases hp1
+                    cases Result.ok_injective hs3
+                  cases Result.ok_injective hs2
+                cases Result.ok_injective hs2
               | inl tup2 =>
                 rcases tup2 with ⟨self2, idOpt⟩
                 have hCore2 : InputInstallCoreEq self2 self1 := by
-                  unwind hs2 using [fingerprint_of_install_core]
-                  all_goals first
-                    | (simp at hs2; done)
-                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
-                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
-                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
-                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-                have hEnv2 : self2.env = inp.env := (hCore2.trans hCore1).2.1
+                  rcases guard_ite_ok hs2 with hs2 | hs2
+                  · rcases guard_ite_ok hs2 with hs2 | hs2
+                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                      obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+                      rcases s3 with ⟨_, _⟩ | _
+                      · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                        cases Result.ok_injective hs2
+                        rcases guard_ite_ok hs3 with hs3 | hs3
+                        · obtain ⟨⟨r2, _⟩, hfp, hs3⟩ := bind_eq_ok hs3
+                          cases r2 with
+                          | Ok _ =>
+                            cases Result.ok_injective hs3
+                            exact fingerprint_of_install_core hfp
+                          | Err _ => cases Result.ok_injective hs3
+                        cases Result.ok_injective hs3
+                        exact InputInstallCoreEq.refl _
+                      cases Result.ok_injective hs2
+                    cases Result.ok_injective hs2
+                    exact InputInstallCoreEq.refl _
+                  cases Result.ok_injective hs2
+                  exact InputInstallCoreEq.refl _
                 simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-                obtain ⟨_, _, h⟩ := bind_eq_ok h
-                obtain ⟨⟨r2, t1⟩, _, h⟩ := bind_eq_ok h
+                obtain ⟨ctx3, _, h⟩ := bind_eq_ok h
+                obtain ⟨⟨r2, t1⟩, hval1, h⟩ := bind_eq_ok h
                 cases r2 with
                 | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                 | Ok _ =>
-                  cases unint with
-                  | true =>
-                    simp only [↓reduceIte, lift, bind_ok] at h
-                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
-                    cases r3 with
-                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | Ok _ =>
-                      cases (Prod.mk.inj (Result.ok_injective h)).2
-                      exact (insert_decl_compact hins).trans (congrArg env.Environment.compact_name_intern hEnv2)
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
-                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
-                    cases r3 with
-                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | Ok _ =>
-                      obtain ⟨_, -, h⟩ := bind_eq_ok h
-                      obtain ⟨_, -, h⟩ := bind_eq_ok h
-                      cases (Prod.mk.inj (Result.ok_injective h)).2
-                      exact (insert_decl_arc_all_frame hins).2.2.2.2.2.trans
-                        (congrArg env.Environment.compact_name_intern hEnv2)
+                  subst hUnint
+                  simp only [Bool.false_eq_true, ↓reduceIte, alloc.sync.Arc.new, alloc.sync.Arc.clone] at h
+                  obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
+                  cases r3 with
+                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                  | Ok _ =>
+                    obtain ⟨_, -, h⟩ := bind_eq_ok h
+                    obtain ⟨_, -, h⟩ := bind_eq_ok h
+                    cases (Prod.mk.inj (Result.ok_injective h)).2
+                    exact ⟨self2, self3, k1, idOpt, ctx3, t1, hCore2.trans hCore1, hval1, hins, rfl, rfl⟩
+
+/-- A successful `install`: its core frame, signature validation, and insertion. -/
+private theorem install_ok_steps {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool}
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    ∃ (self2 self3 : parse.Input) (k : env.Kind) (o : Option (alloc.sync.Arc env.Identity))
+      (ctx : synthetic.Context) (t1 : term.Terms),
+      InputInstallCoreEq self2 inp ∧
+      parse.validate_signature self2.t self2.env ctx { d with kind := k, identity := o } =
+        Result.ok (.Ok (), t1) ∧
+      parse.Input.insert_decl_arc { self2 with t := t1 } { d with kind := k, identity := o } =
+        Result.ok (.Ok (), self3) ∧
+      inp'.env = self3.env ∧ inp'.t = self3.t := by
+  have hU : (if d.unsafe_ = true then Result.ok true else Result.ok d.partial : Result Bool) =
+      Result.ok (d.unsafe_ || d.partial) := by
+    cases d.unsafe_ <;> rfl
+  cases hb : (d.unsafe_ || d.partial)
+  · exact install_ok_steps_interp (hU.trans (congrArg Result.ok hb)) h
+  · exact install_ok_steps_uninterp (hU.trans (congrArg Result.ok hb)) h
+
+theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
+    (hRows : EnvRows inp.env rows)
+    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    NameTablesOK inp'.env ∧ inp'.env.compact_name_intern = inp.env.compact_name_intern ∧
+    StoreOK inp'.t.u.levels inp'.t.scope ∧ ∃ rows', EnvRows inp'.env rows' := by
+  have _ : ArcBaseGetMutLaw := hArc
+  obtain ⟨self2, self3, _, _, _, t1, hCore, hval1, hins, hEnv, hT⟩ := install_ok_steps h
+  have hT2 : self2.t = inp.t := hCore.1
+  have hEnv2 : self2.env = inp.env := hCore.2.1
+  have hOkT1 : StoreOK t1.u.levels t1.scope :=
+    validate_signature_store_ok (hT2.symm ▸ hok) (hT2.symm ▸ hlw) (hT2.symm ▸ hinst) hval1
+  obtain ⟨insEnv, _, insT, _, _, insComp⟩ := insert_decl_arc_all_frame hins
+  obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables insEnv
+  rw [hEnv, hT]
+  exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
+    insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
+
+private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool}
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    inp'.env.compact_name_intern = inp.env.compact_name_intern := by
+  obtain ⟨_, _, _, _, _, _, hCore, -, hins, hEnv, -⟩ := install_ok_steps h
+  rw [hEnv]
+  exact (insert_decl_arc_all_frame hins).2.2.2.2.2.trans
+    (congrArg env.Environment.compact_name_intern hCore.2.1)
 
 private theorem insert_decl_nameMap_local {inp out : parse.Input} {d : env.Decl}
     (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :

@@ -14,7 +14,18 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-set_option maxHeartbeats 20000000 in
--- Deriving read-site bounds walks each core in the module once.
-set_option maxRecDepth 100000 in
+derive_reads_mutual_sites Generated Kernel.nbe.Engine.quote
+derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 0
+derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 1
+derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 2
+derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 3
+derive_reads_mutual_finish Generated Kernel.nbe.Engine.quote
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.parse.Input.check_dependencies_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.parse.Input.check_dependencies_monotonic_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.parse.Input.check_string_literals
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.parse.Input.check_uninterpreted_expr
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.term.Terms.subst
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.term.Terms.subst_many
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L015_1

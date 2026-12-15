@@ -44,6 +44,15 @@ derive_transfer_source Leap.Host.Transfer.storage.Map.get.i1040473751_L000_11_sr
   from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_11
   with "0"
 
+-- Map.get_base and Map.get specializations for `env.decls` in `L000_1` (used by `contains_key` below).
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base.i668714140_L000_1_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_1
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get.i1676951880_L000_1_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_1
+  with "0"
+
 -- Map.contains_key specialization for `env.decls` in `parse.views.Input.spelling`.
 derive_transfer_source Leap.Host.Transfer.storage.Map.contains_key.i2632023131_L000_1_src
   from Leap.Host.Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_1
@@ -83,6 +92,40 @@ local macro "unpacked_map_insert_post" eqName:ident hflat:ident : tactic =>
         exact AgreePost.lift fun r hr => by
           obtain ⟨_, _, hr⟩ := bind_eq_ok hr
           obtain ⟨uk, _, hr⟩ := bind_eq_ok hr
+          obtain ⟨_, _, hr⟩ := bind_eq_ok hr
+          obtain ⟨_, _, hr⟩ := bind_eq_ok hr
+          cases uk with
+          | none => cases Result.ok_injective hr; exact $hflat
+          | some _ =>
+            obtain ⟨_, _, hr⟩ := bind_eq_ok hr
+            obtain ⟨_, _, hr⟩ := bind_eq_ok hr
+            obtain ⟨_, _, hr⟩ := bind_eq_ok hr
+            cases Result.ok_injective hr; exact $hflat))
+
+local macro "unpacked_map_insert_split_post" eqName:ident hflat:ident : tactic =>
+  `(tactic| (
+    rw [$eqName:ident]
+    refine AgreePost.bind (P := fun a => a = Sum.inl () ∨ ∃ m, a = Sum.inr m ∧ m.flat = none)
+      (AgreePost.lift fun a ha => ?_) fun a ha => ?_
+    · simp only [$hflat:ident, core.option.Option.is_none, Option.isNone, ↓reduceIte] at ha
+      split_ifs at ha
+      · obtain ⟨_, _, ha⟩ := bind_eq_ok ha
+        cases Result.ok_injective ha
+        exact .inr ⟨_, rfl, rfl⟩
+      · cases Result.ok_injective ha; exact .inl rfl
+    · cases a with
+      | inr m =>
+        rcases ha with h | ⟨m', hm', hmFlat⟩
+        · cases h
+        · cases Sum.inr.inj hm'
+          exact AgreePost.lift fun r hr => by cases Result.ok_injective hr; exact hmFlat
+      | inl _ =>
+        refine AgreePost.bind (P := fun _ => True)
+          (AgreePost.dite (fun hsome => by exfalso; simp [$hflat:ident, core.option.Option.is_some] at hsome)
+            fun _ => AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
+        refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun _ _ => ?_
+        refine AgreePost.bind (AgreePost.lift fun _ _ => trivial) fun uk _ => ?_
+        exact AgreePost.lift fun r hr => by
           obtain ⟨_, _, hr⟩ := bind_eq_ok hr
           obtain ⟨_, _, hr⟩ := bind_eq_ok hr
           cases uk with
@@ -181,7 +224,7 @@ private theorem mapInsert_i3505436252_L000_6_unpacked {own : Option InputId}
       ((Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m k v).eval
        (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m k v).entry)
       (fun m' => m'.flat = none) := by
-  unpacked_map_insert_post Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body hflat
+  unpacked_map_insert_split_post Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body hflat
 
 private theorem mapInsert_i3266835177_L000_7_unpacked {own : Option InputId}
     {m : storage.Map U32 U32} {k v : U32} (hflat : m.flat = none) :
@@ -1029,13 +1072,16 @@ theorem parse.artifact.io.bootstrap.decode_bootstrap_registry_src {input : parse
                   rw [Twin.Body.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0.eq_body]
                   refine (AgreePost.mutualUnit (Q := fun _ => True) (fun st => st.2.2.1 = input) ?_ rfl).agree
                   intro st calls oracle hst
+                  rcases st with ⟨_, _, inp, _⟩
+                  dsimp only at hst
+                  subst hst
                   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun a _ => ?_
                   cases a.1 with
                   | some _ =>
-                    refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle _) hst) fun _ => ?_
+                    refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle _) rfl) fun _ => ?_
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
-                    exact AgreePost.mdite (fun _ => AgreePost.mcall (oracle _) hst)
+                    exact AgreePost.mdite (fun _ => AgreePost.mcall (oracle _) rfl)
                       (fun _ => AgreePost.mlift fun _ _ => trivial)
                   | none =>
                     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -1046,7 +1092,7 @@ theorem parse.artifact.io.bootstrap.decode_bootstrap_registry_src {input : parse
                     refine AgreePost.mbind
                       (AgreePost.membed (AgreePost.of_agree
                         (hLoop2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-                          (hst ▸ hv) (by rw [hst]) (by rw [hst]))))
+                          hv rfl rfl)))
                       fun _ _ => AgreePost.mlift fun _ _ => trivial
   exact PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry.recovers input image sections toolchain)
