@@ -767,7 +767,7 @@ impl<C: Core> Elab<C> {
         // The reverted variables' names in the goal's context.
         let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g2) = self.revert(g, &[h], true)?;
-        let gt = self.goal_type(g2);
+        let gt = self.raw_goal_type(g2);
         let nt = match self.m.st_ref().get(gt) {
             E::Pi(n, bi, _, b) => self.m.st().pi(n, bi, t, b),
             E::Let(n, _, v, b, nondep) => self.m.st().mk(E::Let(n, t, v, b, nondep)),
@@ -775,7 +775,13 @@ impl<C: Core> Elab<C> {
         };
         let ng = self.replace_target_def_eq(g2, nt)?;
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
-        Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
+        let (reintroduced, g3) = self.intro_n(ng, reverted.len(), &names, false, true)?;
+        let g3_lctx = self.m.mdecl(g3).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(g3_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
+        Ok(g3)
     }
 
     /// Lean's `replaceLocalDeclDefEq`. Keep the context prefix and independent declarations.
@@ -1108,7 +1114,12 @@ impl<C: Core> Elab<C> {
         let (reverted, g1) = self.revert(g, &revert, true)?;
         let (_, g2) = self.generalize(g1, &args)?;
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
-        let (_, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        let (reintroduced, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        let g3_lctx = self.m.mdecl(g3).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(g3_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
         goals[0] = g3;
         Ok(())
     }
