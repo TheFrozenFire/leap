@@ -914,13 +914,14 @@ make_psym_ws "$w/psym-ws-3" "from-ws-1" 1
 (cd "$w/psym-ws-1" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws1.log" 2>&1; c_sym_lk1=$?
 (cd "$w/psym-ws-checkout-2" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws2.log" 2>&1; c_sym_lk2=$?
 HOME_NAME=psym-shared build psym-ws1 "$w/psym-ws-1" --no-olean; c_sym_w1=$?
-HOME_NAME=psym-shared build psym-ws2 "$w/psym-ws-checkout-2" --no-olean; c_sym_w2=$?
-cp "$w/psym-ws-checkout-2/.lake/leap/build/status.jsonl" "$out/psym-ws2.status.jsonl" 2>/dev/null || true
 HOME_NAME=psym-shared build psym-ws3 "$w/psym-ws-3" --no-olean; c_sym_w3=$?
 cp "$w/psym-ws-3/.lake/leap/build/status.jsonl" "$out/psym-ws3.status.jsonl" 2>/dev/null || true
+HOME_NAME=psym-shared build psym-ws2 "$w/psym-ws-checkout-2" --no-olean; c_sym_w2=$?
+cp "$w/psym-ws-checkout-2/.lake/leap/build/status.jsonl" "$out/psym-ws2.status.jsonl" 2>/dev/null || true
 rm -rf "$w/psym-ws-1/.lake/leap" "$w/psym-ws-checkout-2/.lake/leap"
-HOME_NAME=psym-shared build psym-ws1-warm "$w/psym-ws-1" --no-olean; c_sym_w1w=$?
 HOME_NAME=psym-shared build psym-ws2-warm "$w/psym-ws-checkout-2" --no-olean; c_sym_w2w=$?
+HOME_NAME=psym-shared build psym-ws1-warm "$w/psym-ws-1" --no-olean; c_sym_w1w=$?
+cp "$w/psym-ws-1/.lake/leap/build/status.jsonl" "$out/psym-ws1-warm.status.jsonl" 2>/dev/null || true
 
 # 3. Retargeting both `.lean` source symlink (identical bytes!) and adjacent `data.txt` symlink while old targets remain on disk.
 mkdir -p "$w/psym-ret/SymPkg"
@@ -1129,7 +1130,9 @@ assert not s2["SymPkg.Embed"].get("cached") and not s2["SymPkg.EmbedLen"].get("c
 assert s3["SymPkg.Pure"].get("cached") is True and s3["SymPkg.IncludeOnly"].get("cached") is True, f"ws3 Pure+IncludeOnly must portably hit from ws1: {s3}"
 assert not s3["SymPkg.Embed"].get("cached") and not s3["SymPkg.EmbedLen"].get("cached"), f"ws3 Embed/EmbedLen must rebuild: {s3}"
 assert lp1w == lk1 and lp2w == lk2
-assert "Workspace modules up to date" in (out / "psym-ws1-warm.log").read_text() and "Workspace modules up to date" in (out / "psym-ws2-warm.log").read_text()
+assert "Workspace modules up to date" in (out / "psym-ws2-warm.log").read_text(), "ws2-warm did not hit all cached modules"
+s1w = status("psym-ws1-warm")
+assert s1w["SymPkg.Pure"].get("cached") is True and s1w["SymPkg.Embed"].get("cached") is True and s1w["SymPkg.EmbedLen"].get("cached") is True, f"ws1-warm thrashed path-dependent modules: {s1w}"
 
 # 3. Retargeting both `.lean` source symlink (identical bytes) and `data.txt` symlink while old targets remain on disk.
 r1_txt = (out / "psym-ret-1.log").read_text()
