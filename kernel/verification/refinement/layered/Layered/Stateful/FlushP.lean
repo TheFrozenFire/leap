@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.ErrorImportP
 import Layered.Stateful.PackedPhys
 import Layered.Stateful.WorkerTypedP
@@ -52,6 +53,8 @@ The site-free coverage, settlement, store-pool, and batch-release frames are in
 -/
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
@@ -3610,8 +3613,7 @@ private theorem ActiveBatch.withPool
   obtain ⟨witness⟩ := active.extendsImage img same prior
   exact ⟨{ witness with all := witness.all }⟩
 
-/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
-theorem recheck_phys_frameP
+start_proof recheck_phys_frame_proof
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
     {k : Model.K}
@@ -3640,10 +3642,24 @@ theorem recheck_phys_frameP
   obtain ⟨reply, read, tail⟩ := run.bind_lift
   obtain ⟨ticket, cursor⟩ := body_read_ok read.truncate
   subst qcatch
-  cases catchReplies with
-  | cons hreply hrest =>
-    cases hreply with
-    | @catchOk _ _ _ result progress qr _ _ caught caughtRun =>
+  clear * - catchReplies fork checkpoint store act core poolPhys storePool remaining tail hact
+
+resume_proof recheck_phys_frame_proof := by
+  cases catchReplies
+  case' cons hreply hrest =>
+    cases hreply
+    case catchErr =>
+      obtain ⟨err, plain, tail⟩ := bind_eq_ok tail
+      obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
+      have restored := terms_retire_after_fork fork retire
+      subst terms
+      cases Result.ok_injective tail
+      refine ⟨act.withPool remaining, ?_⟩
+      intro e he
+      cases Option.some.inj he
+      have storage : errorStorage err = none := error_str_fact s₀.t plain
+      exact SettlementErrorOK.without_storage storage
+    case' catchOk _ _ _ _ result caughtRun caught =>
       obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
         terms_fork_leased_phys_frame act.termsPhys act.termNames act.freeTailEmpty fork
       have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork).trans
@@ -3686,57 +3702,53 @@ theorem recheck_phys_frameP
           exact rawTermDenotes_lt core.terms.store.terms.store den
       have childHints := forkHintIndexOK act.hintIndex fork
         (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork) (envLen.trans curLen.symm)
-      have replay := recheck_run_phys_frameP (hrep := act.entry)
-        (hjobsSub := jobsSub) (ht := childPhys)
-        childBatchNames childFork childHints act.batchEnvRows envBatchNames act.batchEnvKeys act.batchEnvSnap
-        physInBatch storePool checkpoint jobChecks (Leap.Host.PureRun.SimpleReplies.allLegal caught)
-        (bodyAt_of caughtRun)
-      obtain ⟨physical, pooled, diagnostics, strings⟩ := replay
-      obtain ⟨stores, push, tail⟩ := bind_eq_ok tail
-      obtain ⟨err, map, tail⟩ := bind_eq_ok tail
-      obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
-      have restored := terms_retire_after_fork fork retire
-      subst terms
-      cases Result.ok_injective tail
-      have poolOK : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧
-          StorePhysOK st s₀.t.scope s₀.env.names := by
-        intro st mem
-        rw [Layered.Check.vec_push_val push, List.mem_append] at mem
-        rcases mem with mem | mem
-        · exact remaining st mem
-        · have eq := List.mem_singleton.mp mem
-          subst st
-          refine ⟨pooled, storePhysOK_mono core.terms.store.terms.store core.terms.store.terms.store
-            act.batchEnvKeys.tables.1 core.keys.tables.1 physical (Layered.Check.TermsPrefix.refl _) ?_⟩
-          exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
-      refine ⟨act.withPool poolOK, ?_⟩
-      · intro e he
-        cases found : result.1 with
-        | none =>
-          rw [found] at map
-          change Result.ok none = .ok oerr at map
-          have impossible := (Result.ok_injective map).trans he
-          cases impossible
-        | some pair =>
-          rcases pair with ⟨idx, diag⟩
-          rw [found] at map
-          unfold Aeneas.Std.core.option.Option.map at map
-          change Std.bind (Result.ok diag) (fun d => Result.ok (some d)) = .ok oerr at map
-          rw [bind_ok] at map
-          have eq := Option.some.inj ((Result.ok_injective map).trans he)
-          subst e
-          exact ⟨diagnostics idx diag found, fun utf8 => strings utf8 idx diag found⟩
-    | catchErr =>
-      obtain ⟨err, plain, tail⟩ := bind_eq_ok tail
-      obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
-      have restored := terms_retire_after_fork fork retire
-      subst terms
-      cases Result.ok_injective tail
-      refine ⟨act.withPool remaining, ?_⟩
-      intro e he
-      cases Option.some.inj he
-      have storage : errorStorage err = none := error_str_fact s₀.t plain
-      exact SettlementErrorOK.without_storage storage
+      clear * - result act core fork tail jobsSub childPhys childBatchNames childFork childHints
+        envBatchNames physInBatch storePool checkpoint jobChecks caught caughtRun remaining
+
+resume_proof recheck_phys_frame_proof := by
+  have replay := recheck_run_phys_frameP (hrep := act.entry)
+    (hjobsSub := jobsSub) (ht := childPhys)
+    childBatchNames childFork childHints act.batchEnvRows envBatchNames act.batchEnvKeys act.batchEnvSnap
+    physInBatch storePool checkpoint jobChecks (Leap.Host.PureRun.SimpleReplies.allLegal caught)
+    (bodyAt_of caughtRun)
+  obtain ⟨physical, pooled, diagnostics, strings⟩ := replay
+  clear * - physical pooled diagnostics strings result fork tail act core remaining
+
+finish_proof recheck_phys_frame_proof := by
+  obtain ⟨stores, push, tail⟩ := bind_eq_ok tail
+  obtain ⟨err, map, tail⟩ := bind_eq_ok tail
+  obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
+  have restored := terms_retire_after_fork fork retire
+  subst terms
+  cases Result.ok_injective tail
+  have poolOK : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧
+      StorePhysOK st s₀.t.scope s₀.env.names := by
+    intro st mem
+    rw [Layered.Check.vec_push_val push, List.mem_append] at mem
+    rcases mem with mem | mem
+    · exact remaining st mem
+    · have eq := List.mem_singleton.mp mem
+      subst st
+      refine ⟨pooled, storePhysOK_mono core.terms.store.terms.store core.terms.store.terms.store
+        act.batchEnvKeys.tables.1 core.keys.tables.1 physical (Layered.Check.TermsPrefix.refl _) ?_⟩
+      exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
+  refine ⟨act.withPool poolOK, ?_⟩
+  · intro e he
+    cases found : result.1 with
+    | none =>
+      rw [found] at map
+      change Result.ok none = .ok oerr at map
+      have impossible := (Result.ok_injective map).trans he
+      cases impossible
+    | some pair =>
+      rcases pair with ⟨idx, diag⟩
+      rw [found] at map
+      unfold Aeneas.Std.core.option.Option.map at map
+      change Std.bind (Result.ok diag) (fun d => Result.ok (some d)) = .ok oerr at map
+      rw [bind_ok] at map
+      have eq := Option.some.inj ((Result.ok_injective map).trans he)
+      subst e
+      exact ⟨diagnostics idx diag found, fun utf8 => strings utf8 idx diag found⟩
 
 private theorem internerEntriesLoop0_tail
     {K V : Type} (hash : core.hash.Hash K) (eq : core.cmp.Eq K) :
@@ -4057,6 +4069,23 @@ private theorem settleErrors_phys {entry : term.Terms} {names : verified_arena.A
       obtain ⟨new, hnew, hout⟩ := bind_eq_ok hrun
       cases Result.ok_injective hout
       exact ⟨he, keep_earliest_ok hp (hf idx err rfl) hnew⟩
+
+/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
+theorem recheck_phys_frameP
+    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s₀ s s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {batch : parse.Batch}
+    {seen : Slice Bool}
+    {before : Usize}
+    {oerr : Option (error_ast.Error error.Diagnostic)}
+    (hact : ActiveBatch s₀ k g batch s 0)
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.recheck s batch seen before) used rest (oerr, s')) :
+    ActiveBatch s₀ k g batch s' 0 ∧
+    (∀ err, oerr = some err → SettlementErrorOK s₀.t batch.env.names err) :=
+  recheck_phys_frame_proof hact hq hrun
 
 /-- frame §4, plan §4 row 5: Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
@@ -6360,7 +6389,7 @@ private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
   induction xs with
   | nil => rfl
   | cons p ps ih =>
-    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow',
+    simp only [KernelModel.FiniteMap.search, core.borrow.Borrow.Blanket, core.borrow.Borrow.Blanket.borrow,
       core.cmp.EqU32, core.cmp.PartialEqU32, liftFun2, core.cmp.impls.PartialEqU32.eq,
       bind_ok, List.find?]
     by_cases hpk : p.1 = k
@@ -8344,7 +8373,7 @@ private theorem unpackedVisitLevelInterner {o : Option InputId} {q rest : Cursor
       alloc.sync.Arc.deref, lift, bind_ok, storage.Map.Insts.Leap_kernelStoragePageCachePair.pages,
       hf, core.option.Option.as_ref]
 
-private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
+start_proof unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
     {s : parse.Input} {budget : parse.pages.Budget} {out} (hu : InputUnpacked s)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : evalReleaseBody (Twin.Body.Kernel.scope_backend.Storage.trim_pass s.t.scope budget)
@@ -8366,6 +8395,9 @@ private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pure
       i1458559391.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.extra, legal₁, he
   subst a
   obtain ⟨a, q₃, run, h⟩ := body_bind_ok h
+  clear * - ha hw hn hs hb h run legal₂
+
+resume_proof unpackedScopeTrimPass := by
   have legal₃ := releaseCursorSuffix legal₂ run
   have eq : a = (budget, s.t.scope.level_args) := by
     unpacked_arena_visit i1273455923.LeapRefinement.Host.Twin.Bodies.L000_10
@@ -8373,6 +8405,9 @@ private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pure
       i1685856456.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.level_args, legal₂, ha
   subst a
   obtain ⟨a, q₄, run, h⟩ := body_bind_ok h
+  clear * - hw hn hs hb h run legal₃
+
+resume_proof unpackedScopeTrimPass := by
   have legal₄ := releaseCursorSuffix legal₃ run
   have eq : a = (budget, s.t.scope.wide_masks) := by
     unpacked_arena_visit i3390629112.LeapRefinement.Host.Twin.Bodies.L000_10
@@ -8387,6 +8422,9 @@ private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pure
       i1688405007.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.nats, legal₄, hn
   subst a
   obtain ⟨a, q₆, run, h⟩ := body_bind_ok h
+  clear * - hs hb h run legal₅
+
+finish_proof unpackedScopeTrimPass := by
   have legal₆ := releaseCursorSuffix legal₅ run
   have eq : a = (budget, s.t.scope.strs) := by
     unpacked_arena_visit i4170767556.LeapRefinement.Host.Twin.Bodies.L000_10
@@ -8401,7 +8439,7 @@ private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pure
   subst a
   exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
 
-private theorem unpackedEnvTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
+start_proof unpackedEnvTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
     {s : parse.Input} {budget : parse.pages.Budget} {out} (hu : InputUnpacked s)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : evalReleaseBody (Twin.Body.Kernel.env.Environment.trim_pass s.env budget) q = .ok (out, rest)) :
@@ -8423,6 +8461,9 @@ private theorem unpackedEnvTrimPass {o : Option InputId} {q rest : Cursor pureSi
       i2267234824.LeapRefinement.Host.Twin.Bodies.L000_1 at run with s.env.name_keys, legal₁, hk
   subst a
   obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  clear * - hm hi hd h run legal₂
+
+finish_proof unpackedEnvTrimPass := by
   have legal₃ := releaseCursorSuffix legal₂ run
   have eq : a = (budget, s.env.name_map) := by
     unfold i3755350970.LeapRefinement.Host.Twin.Bodies.L000_1 at run
@@ -9592,10 +9633,75 @@ private theorem query_withVerdicts_src {o : Option InputId} {q rest : Cursor pur
   rw [hdef, bind_ok]
   exact done
 
-/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules.
-The body validates the parameters and operands, flushes (`flush_with_order_simP` through the nested run),
-checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
-theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+private theorem query_bound_of_terms_eq {before after : term.Terms} {qry : parse.query.Query}
+    (same : after = before)
+    (bounds : match (generalizing := false) qry with
+      | .Whnf e | .Infer e => e.val < termLen before.scope
+      | .DefEq a b => a.val < termLen before.scope ∧ b.val < termLen before.scope) :
+    match (generalizing := false) qry with
+    | .Whnf e | .Infer e => e.val < termLen after.scope
+    | .DefEq a b => a.val < termLen after.scope ∧ b.val < termLen after.scope := by
+  subst after
+  exact bounds
+
+private theorem query_parameter_names_extend {s s' : parse.Input}
+    {ids : List U32} {ns : List Model.Name} (growth : ArenasExtend s s')
+    (names : List.Forall₂ (DenotesName s) ids ns) : List.Forall₂ (DenotesName s') ids ns :=
+  names.imp fun _ _ h => h.mono growth
+
+private theorem query_post_of_loop {s self3 outS : parse.Input} {k : Model.K} {g : RepGhost}
+    {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize} {ps : List Model.Name}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (hfr13 : FlushFrame s self3 g) (hflushOK : k.FlushOK)
+    (hrep3 : FlushInput self3 k.flushed g)
+    (hps3 : List.Forall₂ (DenotesName self3) params.val ps) (hnd : ps.Nodup)
+    (hqBound3 : match qry with
+      | .Whnf e | .Infer e => e.val < termLen self3.t.scope
+      | .DefEq a b => a.val < termLen self3.t.scope ∧ b.val < termLen self3.t.scope)
+    (qlp : QueryLoopPost self3 outS k.flushed g qry n ps r) :
+    QueryPost s outS k g params qry n r := by
+  have hfrAll : FlushFrame s outS g := hfr13.trans qlp.toFlushFrame
+  refine ⟨hfrAll.growth, ?_, ?_⟩
+  · intro a ha
+    refine ⟨hfrAll, hflushOK, qlp.state, ps, ?_⟩
+    have hpsOut : List.Forall₂ (DenotesName outS) params.val ps :=
+      query_parameter_names_extend qlp.growth hps3
+    have hma : ∃ ma, AnswerDenotes outS a ma := by
+      cases a with
+      | Term e =>
+        obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+          (flushPhysical_denotationArenas qlp.state.phys) (qlp.bounds e ha)
+        exact ⟨.term tm, htm⟩
+      | DefEq b => exact ⟨.flag b, rfl⟩
+    obtain ⟨ma, hma⟩ := hma
+    cases qry with
+    | Whnf e =>
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+        (flushPhysical_denotationArenas hrep3.phys) hqBound3
+      have hqDen : QueryDenotes self3 ps n (.Whnf e) (.whnf ps tm n.val) := ⟨rfl, htm, rfl⟩
+      exact ⟨.whnf ps tm n.val, ma, hpsOut, hnd,
+        ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
+    | Infer e =>
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+        (flushPhysical_denotationArenas hrep3.phys) hqBound3
+      have hqDen : QueryDenotes self3 ps n (.Infer e) (.infer ps tm n.val) := ⟨rfl, htm, rfl⟩
+      exact ⟨.infer ps tm n.val, ma, hpsOut, hnd,
+        ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
+    | DefEq a0 b0 =>
+      obtain ⟨ta, hta⟩ := denotesTerm_total_of_arenas
+        (flushPhysical_denotationArenas hrep3.phys) hqBound3.1
+      obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas
+        (flushPhysical_denotationArenas hrep3.phys) hqBound3.2
+      have hqDen : QueryDenotes self3 ps n (.DefEq a0 b0) (.defEq ps ta tb n.val) :=
+        ⟨rfl, hta, htb, rfl⟩
+      exact ⟨.defEq ps ta tb n.val, ma, hpsOut, hnd,
+        ⟨rfl, hta.mono qlp.growth, htb.mono qlp.growth, rfl⟩, hma,
+        qlp.answer a ha _ ma hqDen hma⟩
+  · intro err herr
+    subst herr
+    exact .afterFlush hfrAll hflushOK qlp.state
+
+start_proof query_simP_proof {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
@@ -9636,8 +9742,8 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
   dsimp only at run
   obtain ⟨⟨opt, iter1⟩, hnext, run0⟩ := bind_lift_ok run
   rcases out with ⟨outR, outS⟩
-  cases opt with
-  | some param =>
+  cases opt
+  case some param =>
     dsimp only at run0
     have hstep : ∃ hlt : iter.i < params.val.length, param = params.val[iter.i]'hlt ∧
         iter1.slice.val = params.val ∧ iter1.i = iter.i + 1 := by
@@ -9682,7 +9788,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
           exact ⟨nm, hx ▸ hparamEq ▸ hnm⟩
       exact (ih () (iter1, s, params, qry, n) mid (outR, outS) tail (MBody.evalWith_call_ok run1)).2
         uRest σMid σ' hrest hqRest rfl rfl rfl rfl hslice1 hseen1
-  | none =>
+  case' none =>
     dsimp only at run0
     have hge : params.val.length ≤ iter.i := by
       unfold core.slice.iter.IteratorSliceIter.next at hnext
@@ -9812,8 +9918,8 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
             have hsrcB := Leap.Host.Transfer.declaration.Input.valid_expr_src wfS hlegB (body_truncate _ (hmidB ▸ vRun2))
             have hbdB := query_validExpr_bound hrep.phys hsrcB
             exact ⟨(fun _ h => by cases h; exact ⟨rfl, hbdA, hbdB⟩), (fun _ _ h => by cases h)⟩
-    cases s1 with
-    | inr p =>
+    cases s1
+    case inr p =>
       rcases p with ⟨res1, out1⟩
       dsimp only at run2
       obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run2
@@ -9821,7 +9927,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
       obtain ⟨hout1, err, herr⟩ := hS1.2 res1 out1 rfl
       subst out1; subst herr
       exact ⟨ArenasExtend.refl s, (fun _ h => by cases h), fun _ _ => .beforeFlush rfl⟩
-    | inl query1 =>
+    case' inl query1 =>
       dsimp only at run2
       obtain ⟨hq1eq, hqBound⟩ := hS1.1 query1 rfl
       subst query1
@@ -9839,19 +9945,18 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
         dsimp only [BodyRun] at hflushRunBody ⊢
         rwa [Twin.Body.Kernel.parse.Input.flush.eq_body] at hflushRunBody
       have fpost := flush_with_order_simP hrep hsafe hinv hflushLegal hflushOrd
-      cases rFlush with
-      | Err err =>
+      cases rFlush
+      case Err err =>
         dsimp only at run3
         obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run3
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
         exact ⟨fpost.frame.growth, (fun _ h => by cases h),
           fun _ _ => .inFlush fpost.frame (fpost.refusal err rfl)⟩
-      | Ok u =>
+      case' Ok u =>
         cases u
         dsimp only at run3
         obtain ⟨hflushOK, _, hjobs1, hrep1⟩ := fpost.success rfl
         have hinv1 : Model.Inv k.flushed := Model.inv_step hinv (.flush hrep.notFailed.2 hflushOK)
-        have hsafe1 : SafeRowsFor self1 k.flushed g := safeRows_flushed_mono hsafe fpost.frame.growth
         have hps1 : List.Forall₂ (DenotesName self1) params.val ps :=
           hps.imp fun _ _ h => h.mono fpost.frame.growth
         have hlenLe : termLen s.t.scope ≤ termLen self1.t.scope :=
@@ -9909,8 +10014,8 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                 | cons b tl' => rw [hlst] at hle; simp at hle
             exact ⟨(fun _ h => by cases h; exact ⟨rfl, query_params_nodup_denotes hrep1.phys.keys hps1 hndU⟩),
               (fun _ _ h => by cases h)⟩
-        cases s2 with
-        | inr p =>
+        cases s2
+        case inr p =>
           rcases p with ⟨res2, out2⟩
           dsimp only at run4
           obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run4
@@ -9918,7 +10023,7 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
           obtain ⟨hout2, err, herr⟩ := hS2.2 res2 out2 rfl
           subst out2; subst herr
           exact ⟨fpost.frame.growth, (fun _ h => by cases h), fun _ _ => .afterFlush fpost.frame hflushOK hrep1⟩
-        | inl self2 =>
+        case' inl self2 =>
           dsimp only at run4
           obtain ⟨hself2, hnd⟩ := hS2.1 self2 rfl
           subst self2
@@ -10142,8 +10247,8 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
                       have ht14 : s4'.t = self1.t := by have := congrArg parse.Input.t same14; exact this
                       exact ⟨rfl, same14, hrep4, hframe3.trans hframe4,
                         ⟨ht14.symm ▸ hfree1, ht14.symm ▸ hfree2⟩⟩
-          cases s4 with
-          | inr p =>
+          cases s4
+          case inr p =>
             rcases p with ⟨res4, out4⟩
             dsimp only at run6
             obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run6
@@ -10152,96 +10257,69 @@ theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
             subst herr
             have hfr := fpost.frame.trans hframe4
             exact ⟨hfr.growth, (fun _ h => by cases h), fun _ _ => .afterFlush hfr hflushOK hrep4⟩
-          | inl p =>
+          case' inl p =>
             rcases p with ⟨self3, query2⟩
             dsimp only at run6
             obtain ⟨hq2eq, same3, hrep3, hframe3, hnoFree3⟩ := hS4.1 self3 query2 rfl
             subst query2
-            have hfr13 : FlushFrame s self3 g := fpost.frame.trans hframe3
-            obtain ⟨known, qKn, knRun, run7⟩ := bind_body_ok run6
-            obtain ⟨uKn, hqKn⟩ := body_prefix _ _ knRun
-            obtain ⟨uAfterKn, hafterKn⟩ := member_prefix hpre _ _ run7
-            have huAfter4 : uAfter4 = uKn ++ uAfterKn :=
-              List.append_cancel_right (by simpa [List.append_assoc, hafterKn, hafter4] using hqKn)
-            subst huAfter4
-            have hlegKn : AllReplies (LegalReply pureSessionProgram.closures o) uKn :=
-              fun x hx => hlegalAfter4 x (List.mem_append_left _ hx)
-            have hlegAfterKn : AllReplies (LegalReply pureSessionProgram.closures o) uAfterKn :=
-              fun x hx => hlegalAfter4 x (List.mem_append_right _ hx)
-            have hkn := query_liveKnown_src hrep3.phys.nameMapFlat hlegKn (body_truncate _ (hqKn ▸ knRun))
-            have hliveKn : self3.live_known = .ok known := hkn
-            have hkr := knownResolutions_of_live_known hliveKn
-            obtain ⟨hm, hpool, run8⟩ := bind_lift_ok run7
-            obtain ⟨store, qSt, stRun, run9⟩ := bind_body_ok run8
-            obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
-            obtain ⟨uLoop, hloopTail⟩ := member_prefix hpre _ _ run9
-            have huAfterKn : uAfterKn = uSt ++ uLoop :=
-              List.append_cancel_right (by simpa [List.append_assoc, hloopTail, hafterKn] using hqSt)
-            subst huAfterKn
-            have hlegSt : AllReplies (LegalReply pureSessionProgram.closures o) uSt :=
-              fun x hx => hlegAfterKn x (List.mem_append_left _ hx)
-            have hlegLoop : AllReplies (LegalReply pureSessionProgram.closures o) uLoop :=
-              fun x hx => hlegAfterKn x (List.mem_append_right _ hx)
-            have hstSrc := query_withVerdicts_src hlegSt (body_truncate _ (hqSt ▸ stRun))
-            have hstPhys : StorePhysOK store self3.t.scope self3.env.names := storePhysOK_with_verdicts hstSrc
-            obtain ⟨_, hreceipts, hhold⟩ := query_store_verdicts hrep3.caches.baseHolder
-              (fun st mem => (hrep3.caches.pool st mem).holder) hliveKn hpool hstSrc
-            have hstate : QueryState g.rows self3.env known self3.t store :=
-              ⟨hrep3.phys.terms.store, hrep3.phys.terms.levels, hrep3.phys.terms.inst,
-               hrep3.live, hrep3.caches.declsClosed, hreceipts, Ghost.init,
-               with_verdicts_storeInv hstSrc (VerdictsOK.nativeOK_static hreceipts)⟩
-            have hsafe3 : SafeRowsFor self3 k.flushed g := safeRows_flushed_mono hsafe hfr13.growth
-            have hjobs3 : self3.jobs.val = [] := by have := congrArg (fun x => x.jobs.val) same3; exact this.trans hjobs1
-            have htSelf3 : self3.t = self1.t := by have := congrArg parse.Input.t same3; exact this
-            have hps3 : List.Forall₂ (DenotesName self3) params.val ps :=
-              hps1.imp fun _ _ h => h.mono hframe3.growth
-            have hqBound3 : match (generalizing := false) qry with
-                | .Whnf e | .Infer e => e.val < termLen self3.t.scope
-                | .DefEq a b => a.val < termLen self3.t.scope ∧ b.val < termLen self3.t.scope := by
-              rw [htSelf3]; exact hqBound1
-            have hloopBody := MBody.evalWith_ofBody_ok run9
-            have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
-              hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
-            have hfrAll : FlushFrame s outS g := hfr13.trans qlp.toFlushFrame
-            refine ⟨hfrAll.growth, ?_, ?_⟩
-            · intro a ha
-              refine ⟨hfrAll, hflushOK, qlp.state, ps, ?_⟩
-              have hpsOut : List.Forall₂ (DenotesName outS) params.val ps :=
-                hps3.imp fun _ _ h => h.mono qlp.growth
-              have hma : ∃ ma, AnswerDenotes outS a ma := by
-                cases a with
-                | Term e =>
-                  obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
-                    (flushPhysical_denotationArenas qlp.state.phys) (qlp.bounds e ha)
-                  exact ⟨.term tm, htm⟩
-                | DefEq b => exact ⟨.flag b, rfl⟩
-              obtain ⟨ma, hma⟩ := hma
-              cases qry with
-              | Whnf e =>
-                obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
-                  (flushPhysical_denotationArenas hrep3.phys) hqBound3
-                have hqDen : QueryDenotes self3 ps n (.Whnf e) (.whnf ps tm n.val) := ⟨rfl, htm, rfl⟩
-                exact ⟨.whnf ps tm n.val, ma, hpsOut, hnd,
-                  ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
-              | Infer e =>
-                obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
-                  (flushPhysical_denotationArenas hrep3.phys) hqBound3
-                have hqDen : QueryDenotes self3 ps n (.Infer e) (.infer ps tm n.val) := ⟨rfl, htm, rfl⟩
-                exact ⟨.infer ps tm n.val, ma, hpsOut, hnd,
-                  ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
-              | DefEq a0 b0 =>
-                obtain ⟨ta, hta⟩ := denotesTerm_total_of_arenas
-                  (flushPhysical_denotationArenas hrep3.phys) hqBound3.1
-                obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas
-                  (flushPhysical_denotationArenas hrep3.phys) hqBound3.2
-                have hqDen : QueryDenotes self3 ps n (.DefEq a0 b0) (.defEq ps ta tb n.val) :=
-                  ⟨rfl, hta, htb, rfl⟩
-                exact ⟨.defEq ps ta tb n.val, ma, hpsOut, hnd,
-                  ⟨rfl, hta.mono qlp.growth, htb.mono qlp.growth, rfl⟩, hma,
-                  qlp.answer a ha _ ma hqDen hma⟩
-            · intro err herr
-              subst herr
-              exact .afterFlush hfrAll hflushOK qlp.state
+            clear * - fpost hframe3 hpre same3 run6 hlegalAfter4 hafter4 hrep3 hsafe hps1 hnd hqBound1
+              hinv1 hjobs1 hflushOK hnoFree3
+
+finish_proof query_simP_proof := by
+  have hfr13 : FlushFrame s self3 g := fpost.frame.trans hframe3
+  obtain ⟨known, qKn, knRun, run7⟩ := bind_body_ok run6
+  obtain ⟨uKn, hqKn⟩ := body_prefix _ _ knRun
+  obtain ⟨uAfterKn, hafterKn⟩ := member_prefix hpre _ _ run7
+  have huAfter4 : uAfter4 = uKn ++ uAfterKn :=
+    List.append_cancel_right (by simpa [List.append_assoc, hafterKn, hafter4] using hqKn)
+  subst huAfter4
+  have hlegKn : AllReplies (LegalReply pureSessionProgram.closures o) uKn :=
+    fun x hx => hlegalAfter4 x (List.mem_append_left _ hx)
+  have hlegAfterKn : AllReplies (LegalReply pureSessionProgram.closures o) uAfterKn :=
+    fun x hx => hlegalAfter4 x (List.mem_append_right _ hx)
+  have hkn := query_liveKnown_src hrep3.phys.nameMapFlat hlegKn (body_truncate _ (hqKn ▸ knRun))
+  have hliveKn : self3.live_known = .ok known := hkn
+  have hkr := knownResolutions_of_live_known hliveKn
+  obtain ⟨hm, hpool, run8⟩ := bind_lift_ok run7
+  obtain ⟨store, qSt, stRun, run9⟩ := bind_body_ok run8
+  obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
+  obtain ⟨uLoop, hloopTail⟩ := member_prefix hpre _ _ run9
+  have huAfterKn : uAfterKn = uSt ++ uLoop :=
+    List.append_cancel_right (by simpa [List.append_assoc, hloopTail, hafterKn] using hqSt)
+  subst huAfterKn
+  have hlegSt : AllReplies (LegalReply pureSessionProgram.closures o) uSt :=
+    fun x hx => hlegAfterKn x (List.mem_append_left _ hx)
+  have hlegLoop : AllReplies (LegalReply pureSessionProgram.closures o) uLoop :=
+    fun x hx => hlegAfterKn x (List.mem_append_right _ hx)
+  have hstSrc := query_withVerdicts_src hlegSt (body_truncate _ (hqSt ▸ stRun))
+  have hstPhys : StorePhysOK store self3.t.scope self3.env.names := storePhysOK_with_verdicts hstSrc
+  obtain ⟨_, hreceipts, hhold⟩ := query_store_verdicts hrep3.caches.baseHolder
+    (fun st mem => (hrep3.caches.pool st mem).holder) hliveKn hpool hstSrc
+  have hstate : QueryState g.rows self3.env known self3.t store :=
+    ⟨hrep3.phys.terms.store, hrep3.phys.terms.levels, hrep3.phys.terms.inst,
+     hrep3.live, hrep3.caches.declsClosed, hreceipts, Ghost.init,
+     with_verdicts_storeInv hstSrc (VerdictsOK.nativeOK_static hreceipts)⟩
+  have hsafe3 : SafeRowsFor self3 k.flushed g := safeRows_flushed_mono hsafe hfr13.growth
+  have hjobs3 : self3.jobs.val = [] := (congrArg (fun x => x.jobs.val) same3).trans hjobs1
+  have hps3 := query_parameter_names_extend hframe3.growth hps1
+  have hqBound3 := query_bound_of_terms_eq (qry := qry) (congrArg parse.Input.t same3) hqBound1
+  have hloopBody := MBody.evalWith_ofBody_ok run9
+  have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
+    hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
+  exact query_post_of_loop hfr13 hflushOK hrep3 hps3 hnd hqBound3 qlp
+
+/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules.
+The body validates the parameters and operands, flushes (`flush_with_order_simP` through the nested run),
+checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
+theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query' s params qry n) used rest (r, s')) :
+    QueryPost s s' k g params qry n r := by
+  exact query_simP_proof hrep hsafe hinv hq hrun
 
 theorem session_query_refusal {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (entry : Rep s k g ctr) (refusal : QueryRefusal s out k g) (q : Model.Query) :
