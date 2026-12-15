@@ -544,6 +544,134 @@ private theorem LoweredBlock.inputsWF {s₀ s : parse.Input} {block : declaratio
     rw [env]; exact n.1
   · rw [env]; exact psBound p (by simpa [vec_deref_val] using mem)
 
+/-- m3-inductive §1.7, §2.1: an accepting generated `check_block_with_store` run (`.Generated`) splits into the
+actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:788-853`. The
+stage bodies are kept as runs: the front stages are source calls through their row T transfers, while
+`generate_nested` and `validate_all` reach the cancellation poll. -/
+private theorem check_block_with_store_accepted_runs {s s' : parse.Input} {checks checks' : nbe.Store}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
+    {q rest : Cursor pureSignature}
+    (hrun : (Twin.Body.Kernel.inductive.check_block_with_store s checks inds ctors header .Generated).eval
+      (Twin.Body.Kernel.inductive.check_block_with_store s checks inds ctors header .Generated).entry q =
+        .ok ((.Ok (), s', checks'), rest)) :
+    ∃ (first : inductive.Ind) (input1 input3 input4 input5 : parse.Input) (used : NameSet)
+      (recnames : alloc.vec.Vec U32) (generated : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize)
+      (result : U32) (idx : alloc.vec.Vec U32) (used' : NameSet) (recs : Slice inductive.Rec)
+      (q₁ q₂ q₃ q₄ q₅ q₆ q₇ q₈ q₉ : Cursor pureSignature),
+      inds.val[0]? = some first ∧ recs.val = List.nil ∧
+      (Twin.Body.Kernel.inductive.check_block_closed s inds.deref ctors.deref .Generated).eval
+        (Twin.Body.Kernel.inductive.check_block_closed s inds.deref ctors.deref .Generated).entry q =
+          .ok (.Ok (), q₁) ∧
+      (Twin.Body.Kernel.inductive.check_block_literals s inds.deref ctors.deref .Generated).eval
+        (Twin.Body.Kernel.inductive.check_block_literals s inds.deref ctors.deref .Generated).entry q₁ =
+          .ok ((.Ok (), input1), q₂) ∧
+      (Twin.Body.Kernel.inductive.reserve_names input1 inds.deref ctors.deref recs).eval
+        (Twin.Body.Kernel.inductive.reserve_names input1 inds.deref ctors.deref recs).entry q₂ =
+          .ok (.Ok used, q₃) ∧
+      inductive.check_ind_metadata inds.deref header.np header.ps.deref header.names.deref first.d.unsafe_ =
+        .ok (.Ok ()) ∧
+      (Twin.Body.Kernel.inductive.check_ctor_params input1 ctors.deref header.ps.deref header.np header.names.deref
+          header.levels.deref first.d.unsafe_).eval
+        (Twin.Body.Kernel.inductive.check_ctor_params input1 ctors.deref header.ps.deref header.np header.names.deref
+          header.levels.deref first.d.unsafe_).entry q₃ = .ok (.Ok (), q₄) ∧
+      (Twin.Body.Kernel.inductive.reject_block_nested_names input1 inds.deref ctors.deref).eval
+        (Twin.Body.Kernel.inductive.reject_block_nested_names input1 inds.deref ctors.deref).entry q₄ =
+          .ok (.Ok (), q₅) ∧
+      (Twin.Body.Kernel.inductive.reserved_recursor_names input1 header.names.deref).eval
+        (Twin.Body.Kernel.inductive.reserved_recursor_names input1 header.names.deref).entry q₅ =
+          .ok ((recnames, input3), q₆) ∧
+      (Twin.Body.Kernel.inductive.check_recursor_names input3 recnames.deref header.names.deref ctors.deref).eval
+        (Twin.Body.Kernel.inductive.check_recursor_names input3 recnames.deref header.names.deref ctors.deref).entry
+          q₆ = .ok (.Ok (), q₇) ∧
+      (Twin.Body.Kernel.inductive.generate_nested input3 checks inds.deref ctors.deref recnames.deref
+          .Generated).eval
+        (Twin.Body.Kernel.inductive.generate_nested input3 checks inds.deref ctors.deref recnames.deref
+          .Generated).entry q₇ =
+          .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), input4, checks'), q₈) ∧
+      (∀ n, used'.Mem n ↔ used.Mem n ∨ ∃ d ∈ generated.val, d.«name» = n) ∧
+      (Twin.Body.Kernel.inductive.install_inductive_metadata input4 inds.deref recursive reflexive nested result
+          idx.deref).eval
+        (Twin.Body.Kernel.inductive.install_inductive_metadata input4 inds.deref recursive reflexive nested result
+          idx.deref).entry q₈ = .ok (input5, q₉) ∧
+      (Twin.Body.Kernel.inductive.validate_all input5 used').eval
+        (Twin.Body.Kernel.inductive.validate_all input5 used').entry q₉ = .ok ((.Ok (), s'), rest) := by
+  rw [Twin.Body.Kernel.inductive.check_block_with_store.eq_body] at hrun
+  obtain ⟨rClosed, q₁, closed, hrun⟩ := body_bind_ok hrun
+  cases rClosed with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨⟨rLit, input1⟩, q₂, lit, hrun⟩ := body_bind_ok hrun
+  cases rLit with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨s4, q₃, front, hrun⟩ := body_bind_ok hrun
+  obtain ⟨recs, hrecs, front⟩ := body_bind_lift_ok front
+  obtain ⟨rNames, q₃', names, front⟩ := body_bind_ok front
+  obtain ⟨hs4, hq₃⟩ := body_lift_ok front
+  subst hq₃
+  cases rNames with
+  | Err _ =>
+    cases Result.ok_injective hs4
+    obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok used =>
+  cases Result.ok_injective hs4
+  dsimp only at hrun
+  obtain ⟨first, hfirst, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨rMeta, hmeta, hrun⟩ := body_bind_lift_ok hrun
+  cases rMeta with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨rParams, q₄, params, hrun⟩ := body_bind_ok hrun
+  cases rParams with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨rNested, q₅, noNested, hrun⟩ := body_bind_ok hrun
+  cases rNested with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨⟨recnames, input3⟩, q₆, recRun, hrun⟩ := body_bind_ok hrun
+  obtain ⟨rRec, q₇, validRec, hrun⟩ := body_bind_ok hrun
+  cases rRec with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨⟨answer, input4, outChecks⟩, q₈, generate, hrun⟩ := body_bind_ok hrun
+  cases answer with
+  | Err _ => obtain ⟨h, -⟩ := body_lift_ok hrun; cases Result.ok_injective h
+  | Ok package =>
+  obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
+  dsimp only at hrun
+  obtain ⟨iter, startIter, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨used', extend, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨input5, q₉, install, hrun⟩ := body_bind_ok hrun
+  obtain ⟨⟨answer, out⟩, q₁₀, validate, hrun⟩ := body_bind_ok hrun
+  obtain ⟨mapped, q₁₁, map, hrun⟩ := body_bind_ok hrun
+  obtain ⟨h, hq⟩ := body_lift_ok hrun
+  subst hq
+  cases Result.ok_injective h
+  cases answer with
+  | Err _ =>
+    obtain ⟨_, _, _, map⟩ := body_bind_ok map
+    obtain ⟨h, -⟩ := body_lift_ok map; cases Result.ok_injective h
+  | Ok _ =>
+  obtain ⟨h, hq⟩ := body_lift_ok map
+  subst hq
+  cases Result.ok_injective h
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at startIter
+  cases Result.ok_injective startIter
+  refine ⟨first, input1, input3, input4, input5, used, recnames, generated, recursive, reflexive, nested, result,
+    idx, used', recs, q₁, q₂, q₃, q₄, q₅, q₆, q₇, q₈, q₉, Layered.Check.vec_index_usize_val hfirst, ?_, closed, lit,
+    names, hmeta, params, noNested, recRun, validRec, generate, ?_, install, validate⟩
+  · unfold lift at hrecs
+    cases Result.ok_injective hrecs
+    rfl
+  · intro n
+    have mem (set : NameSet) : set.Mem n ↔ SetMem set n := by
+      simp only [NameSet.Mem, SetMem, KernelModel.FiniteMap.lookup, Option.isSome_map,
+        List.find?_isSome, decide_eq_true_eq, List.mem_map]
+    rw [mem used', mem used]
+    have hn := check_block_with_store_loop_mem _ _ _ extend n
+    simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val, List.mem_map] using hn
+
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block_with_store` run
 (`.Generated`) from the recorded input of the split keeps the failed core without the views and the packed storage. -/
 private theorem check_block_with_store_run_frame {s taken checked : parse.Input} {k : Model.K} {g : RepGhost}
