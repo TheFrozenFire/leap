@@ -7177,6 +7177,33 @@ private theorem l014_cancel_is_prop_closure_step (own : Option InputId) (x : In 
     exact innerPost
   all_goals reject_lifted_error
 
+private theorem l014_cancel_projection_type_loop0_step (own : Option InputId) (x : In Engine.projection_type_loop0.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.projection_type_loop0.index x) (members Engine.projection_type_loop0.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨iter, en, tail⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (out.elim (fun p => cancelExit (resultFailed p.1) p.2) (fun p => cancelExit false p.2)) q rest
+  rw [show members Engine.projection_type_loop0.index = Engine.projection_type_loop0.member from
+    member_eq% Engine.projection_type_loop0.index] at run
+  unfold Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member at run
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    obtain ⟨s, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ready
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases s <;> cases Result.ok_injective ret <;> exact post
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  checked_child
+  rename_i piOpt _
+  cases piOpt
+  case none => reject_lifted_error
+  checked_child
+  exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -7374,6 +7401,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index
   · subst i
     exact l014_cancel_is_prop_closure_step own x
+  by_cases member : i = Engine.projection_type_loop0.index
+  · subst i
+    exact l014_cancel_projection_type_loop0_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
