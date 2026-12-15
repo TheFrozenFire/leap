@@ -605,7 +605,8 @@ theorem Perm.teleMatch_id {ζ : Sigs} {ℓ a k : Nat} (Δ : Ctx ζ ℓ a (a + k)
     (Perm.id k).TeleMatch Δ Δ := by
   intro j
   have hren : (Perm.id k).toRen (a := a) = Ren.id := by
-    funext v; unfold Perm.toRen Perm.id; split <;> (apply Fin.ext; simp [Ren.id]; try omega)
+    funext v; unfold Perm.toRen Perm.id; split <;> (apply Fin.ext; simp [Ren.id])
+    omega
   rw [hren, Expr.rename_id]
   rfl
 
