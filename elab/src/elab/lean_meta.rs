@@ -6555,14 +6555,16 @@ impl<C: Core> Elab<C> {
         supersede_hidden(&mut meta.rt, names).map_err(crate::meta::Ex::error)
     }
 
-    pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+    pub(super) fn publish_lean_const(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported, limit: crate::kernel::worker::CheckLimit,
+    ) -> R<()> {
         let name = c.name;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
-        self.install_const(c, export)?;
+        self.install_const_with_limit(c, export, limit)?;
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");

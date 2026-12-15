@@ -1878,6 +1878,16 @@ fn frame_options_of<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_, lean::Options>, tr
     Ok(v)
 }
 
+/// Lean's addDecl reads the options, independently of Core's running heartbeat
+/// counter. In particular withOptions does not reset Core.Context.maxHeartbeats.
+pub(super) fn declaration_limit<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_, lean::Options>) -> R<crate::kernel::worker::CheckLimit> {
+    let traces = Obj::<List<lean::Name>>::list_of(std::iter::empty());
+    let frame = frame_options_of(rt, opts, traces.borrow())?;
+    let max_rec_depth = frame.borrow().field(1).downcast::<Nat>().map_err(Trap)?.to_machine().unwrap_or(u32::MAX);
+    let heartbeats = frame.borrow().field(2).downcast::<Nat>().map_err(Trap)?.to_machine().unwrap_or(u64::MAX);
+    Ok(crate::kernel::worker::CheckLimit { heartbeats, max_rec_depth })
+}
+
 /// `Leap.keptKeyedConfig key`: `Leap.keyedConfigOf`, kept for each key.
 pub(super) fn keyed_config_of<C: Core>(rt: &mut Rt<H<C>>, key: u64) -> R<Obj<lean::MetaConfigWithKey>> {
     if let Some(v) = rt.host.keyed_configs.get(&key) {
