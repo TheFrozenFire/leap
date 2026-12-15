@@ -10012,7 +10012,7 @@ theorem BlockStageCore.of_input_names {s₀ s s' : parse.Input} {g : RepGhost} {
           transaction := by rw [shape]; exact h.marks.transaction
           depUndo := by rw [shape]; exact h.marks.depUndo
           outermost := by rw [shape]; exact h.marks.outermost }
-      views := by rw [shape]; exact ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+      views := by rw [shape]; exact ⟨h.views.localMap, h.views.closures⟩
       nameMapTotal := pass.env.total h.nameMapTotal
       spellingRoute := h.spellingRoute.of_frame (by rw [shape]) pass.env.spelling
       context := pass.cached h.context
@@ -10044,7 +10044,7 @@ theorem BlockStageCore.of_terms_growth {s₀ s s' : parse.Input} {g : RepGhost} 
       kept := h.kept
       marks := ⟨h.marks.holders, h.marks.savedUndo, h.marks.journaled, h.marks.readers, h.marks.transaction,
         h.marks.depUndo, h.marks.outermost⟩
-      views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+      views := ⟨h.views.localMap, h.views.closures⟩
       nameMapTotal := h.nameMapTotal
       spellingRoute := h.spellingRoute
       context := h.context
@@ -10590,7 +10590,7 @@ private theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {
         frame := h.frame
         outer := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
         journal := journal
-        views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+        views := ⟨h.views.localMap, h.views.closures⟩
         nameMapTotal := fun text => by
           obtain ⟨o, found⟩ := total text
           exact ⟨o, (nameGetEq text).trans found⟩
@@ -10868,7 +10868,7 @@ theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} 
       kept := h.kept
       marks := ⟨h.marks.holders, h.marks.savedUndo, h.marks.journaled, h.marks.readers, h.marks.transaction,
         h.marks.depUndo, h.marks.outermost⟩
-      views := ⟨h.views.localMap, h.views.closures, h.views.copyMapsUnpacked⟩
+      views := ⟨h.views.localMap, h.views.closures⟩
       nameMapTotal := h.nameMapTotal
       spellingRoute := h.spellingRoute
       context := h.context
@@ -11989,7 +11989,7 @@ private theorem BlockStageCore.restore_saved {s₀ s entry mid out : parse.Input
             rw [depEq, undoEq]
             exact atMark
           outermost := by rw [outShape]; exact undo.symm ▸ hstage.marks.outermost }
-      views := by rw [outShape]; exact ⟨hmid.views.localMap, hmid.views.closures, hmid.views.copyMapsUnpacked⟩
+      views := by rw [outShape]; exact ⟨hmid.views.localMap, hmid.views.closures⟩
       nameMapTotal := fun text => by
         obtain ⟨o, found⟩ := hmid.nameMapTotal text
         exact ⟨o, (nameGetEq text).trans found⟩
@@ -17272,8 +17272,7 @@ theorem BlockInputNeutral.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} 
       context := ContextWellFormed.of_cached caches.cached,
       views :=
         { localMap := fun len hlen hne => absurd (Result.ok_injective (hlen.symm.trans idle.localMap.1)) hne
-          closures := fun current hc => by rw [idle.current] at hc; cases hc
-          copyMapsUnpacked := idle.copyMapsUnpacked },
+          closures := fun current hc => by rw [idle.current] at hc; cases hc },
       nameMapTotal := total, spellingRoute := route }
 
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe

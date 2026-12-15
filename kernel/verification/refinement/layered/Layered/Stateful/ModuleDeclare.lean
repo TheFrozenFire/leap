@@ -4434,8 +4434,7 @@ theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost
       context := ContextWellFormed.of_cached hrep.caches.cached
       views :=
         { localMap := fun _ _ _ fm hfm => by rw [hrep.views.localFlatNone] at hfm; cases hfm
-          closures := fun _ _ => hrep.views.viewsBases.2
-          copyMapsUnpacked := hrep.views.copyMapsUnpacked }
+          closures := fun _ _ => hrep.views.viewsBases.2 }
       nameMapTotal := nameTotal
       spellingRoute := routeTotal }
 
