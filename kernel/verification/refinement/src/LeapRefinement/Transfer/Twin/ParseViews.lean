@@ -423,20 +423,25 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
   dsimp only at h ⊢
   cases hk : d.kind with
   | Definition value _ =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
   | Inductive _ _ _ _ _ _ _ _ _ =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
   | Constructor _ _ _ =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
   | Recursor _ _ _ _ _ _ _ =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
   | Quot kind =>
+    rw [hk] at h
     dsimp only at h ⊢
-    obtain ⟨o, mid1, ho, h⟩ := bind_body_ok h
+    obtain ⟨o, mid1, ho, h⟩ := body_bind_ok h
     have ho' : quotient.prerequisite_of input (toStr "Eq") = ok o :=
       quotient.prerequisite_of_src hnm hloc hq ho
     obtain ⟨pre, hpre⟩ := body_prefix _ _ ho
@@ -446,25 +451,23 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
     cases o with
     | none =>
       dsimp only at h ⊢
-      obtain ⟨t, ht, h⟩ := bind_lift_ok h
+      obtain ⟨t, ht, h⟩ := body_bind_lift_ok h
       rw [ht, bind_ok]
-      dsimp only at h ⊢
-      exact (MBody.evalWith_lift_ok h).1
-    | some name =>
-      dsimp only at h ⊢
-      obtain ⟨t, ht, h⟩ := bind_lift_ok h
-      rw [ht, bind_ok]
-      by_cases hm : t.2.2.2 ≠ 0#usize
-      · rw [ite_eq_left hm] at h ⊢
-        obtain ⟨s, hs, h⟩ := bind_lift_ok h
+      obtain ⟨v1, sn1, n1, m1⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      by_cases hm : (m1 != 0#usize) = true
+      · replace h := (body_dite_pos hm).symm.trans h
+        rw [ite_eq_left hm]
+        obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
         rw [hs, bind_ok]
-        obtain ⟨b, hb, h⟩ := bind_lift_ok h
+        obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
         rw [hb, bind_ok]
-        obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
+        obtain ⟨b1, hb1, h⟩ := body_bind_lift_ok h
         rw [hb1, bind_ok]
         by_cases hb1' : b1 = true
-        · rw [ite_eq_left hb1'] at h ⊢
-          obtain ⟨o1, mid2, ho1, h⟩ := bind_body_ok h
+        · replace h := (body_dite_pos hb1').symm.trans h
+          rw [ite_eq_left hb1']
+          obtain ⟨o1, mid2, ho1, h⟩ := body_bind_ok h
           have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
             quotient.prerequisite_of_src hnm hloc hq1 ho1
           obtain ⟨pre2, hpre2⟩ := body_prefix _ _ ho1
@@ -474,25 +477,64 @@ theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
           cases o1 with
           | none =>
             dsimp only at h ⊢
-            exact (MBody.evalWith_lift_ok h).1
-          | some name2 =>
-            dsimp only at h ⊢
-            obtain ⟨t2, ht2, h⟩ := bind_lift_ok h
-            rw [ht2, bind_ok]
-            dsimp only at h ⊢
-            exact (MBody.evalWith_lift_ok h).1
-        · rw [ite_eq_right hb1'] at h ⊢
+            exact (body_lift_ok h).1
+          | some nm2 =>
+            exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hb1').symm.trans h
+          rw [ite_eq_right hb1']
           dsimp only at h ⊢
-          exact (MBody.evalWith_lift_ok h).1
-      · rw [ite_eq_right hm] at h ⊢
+          exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hm).symm.trans h
+        rw [ite_eq_right hm]
         dsimp only at h ⊢
-        exact (MBody.evalWith_lift_ok h).1
+        exact (body_lift_ok h).1
+    | some nm =>
+      dsimp only at h ⊢
+      obtain ⟨t, ht, h⟩ := body_bind_lift_ok h
+      rw [ht, bind_ok]
+      obtain ⟨v1, sn1, n1, m1⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      by_cases hm : (m1 != 0#usize) = true
+      · replace h := (body_dite_pos hm).symm.trans h
+        rw [ite_eq_left hm]
+        obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+        rw [hs, bind_ok]
+        obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+        rw [hb, bind_ok]
+        obtain ⟨b1, hb1, h⟩ := body_bind_lift_ok h
+        rw [hb1, bind_ok]
+        by_cases hb1' : b1 = true
+        · replace h := (body_dite_pos hb1').symm.trans h
+          rw [ite_eq_left hb1']
+          obtain ⟨o1, mid2, ho1, h⟩ := body_bind_ok h
+          have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
+            quotient.prerequisite_of_src hnm hloc hq1 ho1
+          obtain ⟨pre2, hpre2⟩ := body_prefix _ _ ho1
+          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := by
+            rw [hpre2] at hq1; exact allReplies_suffix hq1
+          rw [ho1', bind_ok]
+          cases o1 with
+          | none =>
+            dsimp only at h ⊢
+            exact (body_lift_ok h).1
+          | some nm2 =>
+            exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hb1').symm.trans h
+          rw [ite_eq_right hb1']
+          dsimp only at h ⊢
+          exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hm).symm.trans h
+        rw [ite_eq_right hm]
+        dsimp only at h ⊢
+        exact (body_lift_ok h).1
   | Axiom =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
   | Opaque =>
+    rw [hk] at h
     dsimp only at h ⊢
-    exact (MBody.evalWith_lift_ok h).1
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
 
