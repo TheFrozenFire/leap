@@ -1467,10 +1467,9 @@ private theorem read_payload_kind_no_early_success
     reject_replay readKindAt
   · unfold readPayloadRecursor at readKindAt
     reject_replay readKindAt
-    all_goals
-      cases Result.ok_injective readKindAt
-      exact declaration_loop_not_ok block row tail _ _ _ _ _ _ _ _ _ _ _
-        _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
+    cases Result.ok_injective readKindAt
+    exact declaration_loop_not_ok block row tail _ _ _ _ _ _ _ _ _ _ _
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
   · unfold readPayloadQuotient at readKindAt
     reject_replay readKindAt
   · obtain ⟨err, errAt, readKindAt⟩ := bind_eq_ok readKindAt
