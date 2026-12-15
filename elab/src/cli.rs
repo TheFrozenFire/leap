@@ -2372,29 +2372,38 @@ fn run_leap_lean(
         let mut announced_resolving = false;
         let mut cached_default_plan: Option<Plan> = None;
         if file_in_ws.starts_with(&ws_abs) || file_canon.starts_with(&ws_abs) {
-            // Only hit the cached default plan on an exact lexical match; never fall back to canonical
+            // Only hit a cached plan on an exact lexical match; never fall back to canonical
             // matching here, or a non-default library file symlinked to a default library's target would be hijacked.
-            if let Some(mut plan) = ws.try_cached_plan(&[], cfg) {
-                if let Some((target_name, target_is_root)) = plan
+            let mut matched_plan: Option<Plan> = None;
+            if let Some(plan) = ws.try_cached_plan(&[], cfg) {
+                if plan.modules.iter().any(|m| m.file == file_in_ws) {
+                    matched_plan = Some(plan);
+                } else {
+                    cached_default_plan = Some(plan);
+                }
+            }
+            if matched_plan.is_none() {
+                matched_plan = ws.try_cached_plan_for_file(&file_in_ws, cfg, &[&[]]);
+            }
+            if let Some(mut plan) = matched_plan
+                && let Some((target_name, target_is_root)) = plan
                     .modules
                     .iter()
                     .find(|m| m.file == file_in_ws)
                     .map(|m| (m.name.clone(), m.package == plan.root))
-                {
-                    let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
-                        plan.strip_target_weak_lean_args(&target_name)
-                    } else {
-                        false
-                    };
-                    let keep_external_deps = (!is_ad_hoc && !stripped_weak) || target_is_root;
-                    restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
-                    if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
-                        apply_lean_invocation(target_mod, mode, defines);
-                    }
-                    log_progress(cfg, "Using cached workspace plan.");
-                    return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak) { 1 } else { 0 };
+            {
+                let stripped_weak = if mode == LeanInvocationMode::LakeSetup {
+                    plan.strip_target_weak_lean_args(&target_name)
+                } else {
+                    false
+                };
+                let keep_external_deps = (!is_ad_hoc && !stripped_weak) || target_is_root;
+                restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
+                if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
+                    apply_lean_invocation(target_mod, mode, defines);
                 }
-                cached_default_plan = Some(plan);
+                log_progress(cfg, "Using cached workspace plan.");
+                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, update_set && !stripped_weak) { 1 } else { 0 };
             }
             // Resolve by the workspace-rebased lexical path so `LakeOptions` resolves default/non-default libraries,
             // nontrivial `srcDir`, and individual symlinked `.lean` files to their own lexical module.
@@ -2747,6 +2756,27 @@ impl Workspace {
         cached
     }
 
+    /// Look up any valid cached plan in `.lake/leap/plans` for this workspace/toolchain context that already
+    /// contains a module with exact lexical path `file` (e.g. reusing a prior `leap build TARGET` plan for
+    /// `leap lean FILE` without re-running `LakeOptions`).
+    fn try_cached_plan_for_file(&self, file: &Path, cfg: BuildCfg, skip_targets: &[&[String]]) -> Option<Plan> {
+        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
+            return None;
+        }
+        let leap = std::env::current_exe().expect("this executable");
+        let resolver = resolver(&self.base, &[]);
+        let ctx = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
+        let skip_owned: Vec<String> = skip_targets
+            .iter()
+            .map(|t| plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, t))
+            .collect();
+        let skip_refs: Vec<&str> = skip_owned.iter().map(String::as_str).collect();
+        let cached = plan_cache::lookup_for_file(&self.state.join("plans"), &ctx, file, &resolver_given(&resolver), &skip_refs);
+        self.cached_plan.set(cached.is_some());
+        *self.inline_natives.borrow_mut() = None;
+        cached
+    }
+
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
     /// `announced_resolving` ensures `"Resolving workspace..."` is logged at most once across fallback attempts.
     fn try_plan_inner(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Result<Plan, PlanError> {
@@ -2910,6 +2940,7 @@ impl Workspace {
             if plan_cache::can_cache(&observed) {
                 self.flush_plan_store();
                 let entry_bg = entry.clone();
+                let ctx_bg = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
                 let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
                 let given_bg: Vec<(String, String)> = resolver_given(&resolver)
                     .into_iter()
@@ -2917,7 +2948,7 @@ impl Workspace {
                     .collect();
                 self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
                     let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                    let _ = plan_cache::store_bytes(&entry_bg, &plan_bytes, &sources, &observed, &given_ref);
+                    let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &observed, &given_ref);
                 }));
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
@@ -6088,8 +6119,9 @@ fn try_workspace_plan_with_progress(
             obs.real.insert(file);
         }
         let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
+        let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
         let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store_bytes(&entry, &json, &sources, obs, &given);
+        plan_cache::store_bytes_in_context(&entry, Some(&ctx), &json, &sources, obs, &given);
     }
     Ok(plan)
 }
