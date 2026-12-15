@@ -362,11 +362,44 @@ private def txFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
       let implication ← mkArrow eq keeps
       mkForallFVars ((txFrameArgs xs parameters).push out) implication
 
+private theorem tx_bind_step {α : Type u} {β : Type v} {a : Result α} {k : α → Result β} {out : β} {P : Prop}
+    (call : Aeneas.Std.bind a k = Result.ok out) (next : ∀ x, a = Result.ok x → k x = Result.ok out → P) : P := by
+  obtain ⟨x, step, run⟩ := tx_bind_eq_ok call
+  exact next x step run
+
+private theorem tx_bind_frame {α : Type u} {β : Type v} [KeepsTx α] [KeepsTx β] {tx : Option U64}
+    {a : Result α} {k : α → Result β} {out : β}
+    (call : Aeneas.Std.bind a k = Result.ok out)
+    (step : ∀ x, a = Result.ok x → KeepsTx.keeps tx x)
+    (rest : ∀ x, KeepsTx.keeps tx x → k x = Result.ok out → KeepsTx.keeps tx out) :
+    KeepsTx.keeps tx out := by
+  obtain ⟨x, run, next⟩ := tx_bind_eq_ok call
+  exact rest x (step x run) next
+
 private def txUnwindStep (h : Ident) : TacticM Unit := withMainContext do
   let ld ← getLocalDeclFromUserName h.getId
   let ty ← instantiateMVars ld.type
   let some (_, lhs, _) := ty.eq? | throwError "tx_unwind: expected equation"
   let lhs := lhs.consumeMData
+  if lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind then
+    let x := (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData
+    -- Keep the run equation for opaque steps. For a branch returning an input,
+    -- prove its frame once so the continuation need not split over its alternatives.
+    let tracksInput := ((← inferType x).find? (·.isConstOf ``parse.Input)).isSome
+    if !x.isAppOf ``Result.ok && !tracksInput then
+      evalTactic (← `(tactic| refine tx_bind_step $h:ident ?_; clear $h:ident; intro _ _ $h:ident))
+      return
+    if x.isAppOf ``dite || x.isAppOf ``ite || (← isMatcherApp x) then
+      let v := mkIdent (← mkFreshUserName `bound)
+      let frame := mkIdent (← mkFreshUserName `boundFrame)
+      evalTactic (← `(tactic| refine tx_bind_frame $h:ident ?_ ?_ <;> clear $h:ident))
+      evalTactic (← `(tactic| intro _ $h:ident))
+      let step :: rest ← getGoals | failure
+      setGoals rest
+      evalTactic (← `(tactic| intro $v:ident $frame:ident $h:ident))
+      Layered.Check.unwindDestruct v
+      setGoals (step :: (← getGoals))
+      return
   if lhs.isAppOf ``Aeneas.Std.uncurry then
     let args := lhs.getAppArgs
     let step ← mkAppM ``tx_uncurry_projections #[args[3]!, args[4]!]
@@ -461,6 +494,7 @@ private def finishTxFrame (call : Ident) (localFrames : Array (Name × Name)) : 
     pure ((← getLCtx).decls.toArray.filterMap id)
   for ld in decls do
     if ld.isImplementationDetail then continue
+    if ld.type.isAppOf ``KeepsTx.keeps then facts := facts.push (mkIdent ld.userName)
     if let some f ← applyTxRuleToHyp ld localFrames then
       facts := facts.push f
   let casesAt ← withMainContext do
@@ -675,212 +709,14 @@ derive_tx_frame Kernel.parse.Input.mutual_definitions_loop0
 derive_tx_frame Kernel.parse.Input.mutual_definitions
 derive_tx_frame Kernel.declaration.Input.mutual_definition_block_loop
 derive_tx_frame Kernel.declaration.Input.mutual_definition_block
-private theorem quotient_check_primitive_tx_core
-    (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) (out)
-    (h : quotient.check_primitive input d kind quot mk eq = Result.ok out) :
-    out.2.transaction = input.transaction := by
-  unfold quotient.check_primitive at h
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  obtain ⟨count, _, h⟩ := bind_eq_ok h
-  dsimp only at h
-  cases hc : (alloc.vec.Vec.len d.params != count) with
-  | true =>
-    rw [hc] at h; simp only [↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; rfl
-  | false =>
-    rw [hc] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨i1, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨u, t⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨t1, v⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨b1, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have hs_tx : ∀ p, s = Sum.inr p → p.2.transaction = input.transaction := by
-      intro p hp; subst hp
-      cases b1 with
-      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
-      | true =>
-        simp only [↓reduceIte] at hs
-        obtain ⟨r, _, hs⟩ := bind_eq_ok hs
-        cases r with
-        | Err _ => dsimp only at hs; cases Result.ok_injective hs; rfl
-        | Ok val =>
-          dsimp only at hs
-          obtain ⟨⟨d1, b2⟩, _, hs⟩ := bind_eq_ok hs
-          simp only [Aeneas.Std.uncurry_apply_pair] at hs
-          cases b2 with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hs
-            obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
-          | true =>
-            simp only [↓reduceIte] at hs
-            cases hu : d1.unsafe_ with
-            | true =>
-              rw [hu] at hs; simp only [↓reduceIte] at hs
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
-            | false =>
-              rw [hu] at hs; simp only [Bool.false_eq_true, ↓reduceIte] at hs
-              cases hp' : d1.partial with
-              | true =>
-                rw [hp'] at hs; simp only [↓reduceIte] at hs
-                obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
-              | false =>
-                rw [hp'] at hs; simp only [Bool.false_eq_true, ↓reduceIte] at hs
-                cases Result.ok_injective hs
-    cases s with
-    | inr p => dsimp only at h; cases Result.ok_injective h; exact hs_tx out rfl
-    | inl _ =>
-      dsimp only at h
-      obtain ⟨b2, _, h⟩ := bind_eq_ok h
-      obtain ⟨b3, _, h⟩ := bind_eq_ok h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
-        intro p hp; subst hp
-        cases b3 with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs1; cases Result.ok_injective hs1
-        | true =>
-          simp only [↓reduceIte] at hs1
-          obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
-          cases r with
-          | Err _ => dsimp only at hs1; cases Result.ok_injective hs1; rfl
-          | Ok val =>
-            dsimp only at hs1
-            obtain ⟨⟨d1, b4⟩, _, hs1⟩ := bind_eq_ok hs1
-            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-            cases b4 with
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
-            | true =>
-              simp only [↓reduceIte] at hs1
-              cases hu : d1.unsafe_ with
-              | true =>
-                rw [hu] at hs1; simp only [↓reduceIte] at hs1
-                obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
-              | false =>
-                rw [hu] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-                cases hp' : d1.partial with
-                | true =>
-                  rw [hp'] at hs1; simp only [↓reduceIte] at hs1
-                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
-                | false =>
-                  rw [hp'] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-                  cases Result.ok_injective hs1
-      cases s1 with
-      | inr p => dsimp only at h; cases Result.ok_injective h; exact hs1_tx out rfl
-      | inl _ =>
-        dsimp only at h
-        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
-        have hs2_tx : ∀ p, s2 = Sum.inr p → p.2.transaction = input.transaction := by
-          intro p hp; subst hp
-          cases eq with
-          | none => dsimp only at hs2; cases Result.ok_injective hs2
-          | some eq1 =>
-            dsimp only at hs2
-            obtain ⟨r, _, hs2⟩ := bind_eq_ok hs2
-            cases r with
-            | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
-            | Ok val =>
-              dsimp only at hs2
-              cases hk : val.kind with
-              | Inductive i2 i3 ctors _ _ nested all _ _ =>
-                rw [hk] at hs2; dsimp only at hs2
-                cases hi2 : i2.val with
-                | zero => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                | succ n =>
-                  cases n with
-                  | zero => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                  | succ n =>
-                    cases n with
-                    | succ _ => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                    | zero =>
-                      rw [hi2] at hs2
-                      cases hi3 : i3.val with
-                      | zero => rw [hi3] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                      | succ m =>
-                        cases m with
-                        | succ _ => rw [hi3] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                        | zero =>
-                          rw [hi3] at hs2
-                          obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                          obtain ⟨b4, _, hs2⟩ := bind_eq_ok hs2
-                          cases b4 with
-                          | true => simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                          | false =>
-                            simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                            cases hn : (nested != 0#usize) with
-                            | true => rw [hn] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                            | false =>
-                              rw [hn] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                              cases hl1 : (alloc.vec.Vec.len val.params != 1#usize) with
-                              | true => rw [hl1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                              | false =>
-                                rw [hl1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                cases hl2 : (alloc.vec.Vec.len ctors != 1#usize) with
-                                | true => rw [hl2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                | false =>
-                                  rw [hl2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                  obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                                  obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
-                                  cases r1 with
-                                  | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
-                                  | Ok val1 =>
-                                    dsimp only at hs2
-                                    obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
-                                    simp only [Aeneas.Std.uncurry_apply_pair] at hs2
-                                    cases b5 with
-                                    | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                    | true =>
-                                      simp only [↓reduceIte] at hs2
-                                      cases hu1 : val.unsafe_ with
-                                      | true => rw [hu1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                      | false =>
-                                        rw [hu1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                        cases hp1 : val.partial with
-                                        | true => rw [hp1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                        | false =>
-                                          rw [hp1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                          cases hu2 : d1.unsafe_ with
-                                          | true => rw [hu2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                          | false =>
-                                            rw [hu2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                            cases hp2 : d1.partial with
-                                            | true => rw [hp2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-                                            | false =>
-                                              rw [hp2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨⟨r2, _⟩, _, hs2⟩ := bind_eq_ok hs2
-                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
-                                              cases r2 with
-                                              | Ok _ => dsimp only at hs2; cases Result.ok_injective hs2
-                                              | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
-              | _ =>
-                rw [hk] at hs2; dsimp only at hs2
-                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
-        cases s2 with
-        | inr p => dsimp only at h; cases Result.ok_injective h; exact hs2_tx out rfl
-        | inl p =>
-          dsimp only at h
-          obtain ⟨t2, eq1⟩ := p
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h; rfl
-
 
 theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.quotient.check_primitive.kept
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) (out)
     (h : quotient.check_primitive input d kind quot mk eq = Result.ok out) :
-    KeepsTx.keeps input.transaction out :=
-  ⟨trivial, quotient_check_primitive_tx_core input d kind quot mk eq out h⟩
+    KeepsTx.keeps input.transaction out := by
+  unfold quotient.check_primitive at h
+  tx_unwind h
+  all_goals finish_tx_frame h
 
 derive_tx_frame Kernel.quotient.check_replayed
 derive_tx_frame Kernel.quotient.prerequisite
@@ -1010,56 +846,11 @@ theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductiv
       tx_unwind call
       all_goals finish_tx_mutual call [ral ihRal, r ihR]
     · intro r ra rl ihR ihRa ihRl self input e out call
-      obtain ⟨⟨f, args⟩, _, call⟩ := tx_bind_eq_ok call
-      simp only [Aeneas.Std.uncurry_apply_pair] at call
-      obtain ⟨s, _, call⟩ := tx_bind_eq_ok call
-      obtain ⟨nv, _, call⟩ := tx_bind_eq_ok call
-      obtain ⟨s1, hs1, call⟩ := tx_bind_eq_ok call
-      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
-        intro p hp; subst hp
-        cases nv with
-        | Const n empty =>
-          dsimp only at hs1
-          obtain ⟨i, _, hs1⟩ := tx_bind_eq_ok hs1
-          obtain ⟨⟨o, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
-          simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-          cases o with
-          | some p0 =>
-            tx_unwind hs1
-            all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
-          | none =>
-            dsimp only at hs1
-            obtain ⟨i1, _, hs1⟩ := tx_bind_eq_ok hs1
-            obtain ⟨⟨o1, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
-            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-            obtain ⟨s3, hs3, hs1⟩ := tx_bind_eq_ok hs1
-            cases s3 with
-            | inr p3 =>
-              dsimp only at hs1
-              have heq := Sum.inr.inj (Result.ok_injective hs1)
-              subst heq
-              cases o1 with
-              | some _ => dsimp only at hs3; cases Result.ok_injective hs3
-              | none =>
-                tx_unwind hs3
-                all_goals first
-                  | (exact (vis_not_ok hs3).elim)
-                  | (cases Result.ok_injective hs3; try rfl)
-            | inl t =>
-              tx_unwind hs1
-              all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
-        | _ => dsimp only at hs1; cases Result.ok_injective hs1
-      cases s1 with
-      | inr p =>
-        dsimp only at call
-        cases Result.ok_injective call
-        exact ⟨trivial, hs1_tx out rfl⟩
-      | inl p =>
-        tx_unwind call
-        all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+      tx_unwind call
+      all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
     · intro ral ihRal self input es out call
       tx_unwind call
-      all_goals finish_tx_mutual call [ral ihRal]
+      finish_tx_mutual call [ral ihRal]
     · intro r ra rl ihR ihRa ihRl n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter out call
       tx_unwind call
       all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
@@ -1079,56 +870,11 @@ theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductiv
       tx_unwind call
       all_goals finish_tx_mutual call [ral ihRal, r ihR]
     · intro r ra rl ihR ihRa ihRl self input e out call
-      obtain ⟨⟨f, args⟩, _, call⟩ := tx_bind_eq_ok call
-      simp only [Aeneas.Std.uncurry_apply_pair] at call
-      obtain ⟨s, _, call⟩ := tx_bind_eq_ok call
-      obtain ⟨nv, _, call⟩ := tx_bind_eq_ok call
-      obtain ⟨s1, hs1, call⟩ := tx_bind_eq_ok call
-      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
-        intro p hp; subst hp
-        cases nv with
-        | Const n empty =>
-          dsimp only at hs1
-          obtain ⟨i, _, hs1⟩ := tx_bind_eq_ok hs1
-          obtain ⟨⟨o, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
-          simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-          cases o with
-          | some p0 =>
-            tx_unwind hs1
-            all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
-          | none =>
-            dsimp only at hs1
-            obtain ⟨i1, _, hs1⟩ := tx_bind_eq_ok hs1
-            obtain ⟨⟨o1, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
-            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
-            obtain ⟨s3, hs3, hs1⟩ := tx_bind_eq_ok hs1
-            cases s3 with
-            | inr p3 =>
-              dsimp only at hs1
-              have heq := Sum.inr.inj (Result.ok_injective hs1)
-              subst heq
-              cases o1 with
-              | some _ => dsimp only at hs3; cases Result.ok_injective hs3
-              | none =>
-                tx_unwind hs3
-                all_goals first
-                  | (exact (vis_not_ok hs3).elim)
-                  | (cases Result.ok_injective hs3; try rfl)
-            | inl t =>
-              tx_unwind hs1
-              all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
-        | _ => dsimp only at hs1; cases Result.ok_injective hs1
-      cases s1 with
-      | inr p =>
-        dsimp only at call
-        cases Result.ok_injective call
-        exact ⟨trivial, hs1_tx out rfl⟩
-      | inl p =>
-        tx_unwind call
-        all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+      tx_unwind call
+      all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
     · intro ral ihRal self input es out call
       tx_unwind call
-      all_goals finish_tx_mutual call [ral ihRal]
+      finish_tx_mutual call [ral ihRal]
     · intro r ra rl ihR ihRa ihRl n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter out call
       tx_unwind call
       all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
@@ -2404,7 +2150,7 @@ theorem held_owners_distinct_of_frames {b p} (hrun : ExecPinnedM6 b p) :
 end StepAndMain
 
 
-private def nonCpTxFramesInst : NonCpTxFrames where
+private theorem nonCpTxFramesInst : NonCpTxFrames := {
   str_name s pfx part out h := (TxFrames.Kernel.parse.Input.str_name.kept s pfx part out h).2
   num_name s pfx k out h := (TxFrames.Kernel.parse.Input.num_name.kept s pfx k out h).2
   level s u out h := (TxFrames.Kernel.parse.Input.level.kept s u out h).2
@@ -2426,7 +2172,7 @@ private def nonCpTxFramesInst : NonCpTxFrames where
   freeze s e s' h := TxFrames.Kernel.snapshot.thaw.freeze.kept s (.Err (e, s')) h
   refresh_context s f out h := TxFrames.Kernel.parse.views.Input.refresh_context.kept s f out h
   thaw_views s v out h := TxFrames.Kernel.parse.Input.thaw_views.kept s v out h
-  into_root s out h := TxFrames.Kernel.parse.Input.into_root.kept s out h
+  into_root s out h := TxFrames.Kernel.parse.Input.into_root.kept s out h }
 
 /-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`
 (`stateful-layer-m6.md` §4.1). -/
