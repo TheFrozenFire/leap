@@ -60,6 +60,9 @@ jobs:
       - name: Build LeapMeta
         working-directory: elab/lean-meta
         run: lake build
+      - name: Build executables used by kernel worker tests
+        working-directory: elab
+        run: cargo build --locked --release --bins
       - name: Elaborator unit tests
         working-directory: elab
         run: cargo test --locked --release --no-fail-fast --lib --bins
