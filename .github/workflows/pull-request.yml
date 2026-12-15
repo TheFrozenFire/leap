@@ -1,0 +1,84 @@
+name: Leap PR
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leap-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  BASE: ${{ github.event.pull_request.base.sha }}
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  guards:
+    name: Landing guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check for unintended reversions
+        run: git show "$BASE:bench/remote/reverts.py" | python3 - "$BASE" HEAD
+        shell: bash
+      - name: Check generated calls
+        if: ${{ !cancelled() }}
+        run: git show "$BASE:bench/gate/calls-check.py" | python3 - HEAD
+        shell: bash
+      - name: Check heartbeat accounting
+        if: ${{ !cancelled() }}
+        run: git show "$BASE:bench/gate/heartbeat-check.py" | python3 - check "$BASE" HEAD
+        shell: bash
+      - name: Check unsafe budgets
+        if: ${{ !cancelled() }}
+        run: git show "$BASE:bench/gate/unsafe-budget.py" | python3 - check "$BASE" HEAD
+        shell: bash
+
+  tests:
+    name: Compilation and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean and Rust
+        run: bash bench/gate/pr-toolchains.sh
+      - name: Check all Rust targets
+        working-directory: elab
+        run: cargo check --locked --all-targets
+      - name: Build LeapMeta
+        working-directory: elab/lean-meta
+        run: lake build
+      - name: Elaborator unit tests
+        working-directory: elab
+        run: cargo test --locked --release --no-fail-fast --lib --bins
+      - name: Runtime unit and integration tests
+        if: ${{ !cancelled() }}
+        working-directory: elab/lean-rt
+        run: cargo test --locked --release --no-fail-fast --lib --bins --tests
+
+  performance:
+    name: CLI smoke and performance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install pinned Lean and Rust
+        run: bash bench/gate/pr-toolchains.sh
+      - name: Build both revisions against the same published toolchain
+        run: bash bench/gate/pr-build.sh
+      - name: Exercise dependency builds, native calls and invalidation
+        run: bash bench/leap-build/smoke.sh
+      - name: Compare edits and warm builds
+        run: python3 bench/gate/pr-performance.py
