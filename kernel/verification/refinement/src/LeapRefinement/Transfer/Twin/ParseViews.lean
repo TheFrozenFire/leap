@@ -815,8 +815,8 @@ theorem StdModel.all.i827400028_src
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
       exact (MBody.evalWith_lift_ok hrun).1
 
-/-- The `bootstrap_layout_writable` second closure tests whether a module's ordinal is the closure's captured
-ordinal. -/
+/-- The `bootstrap_layout_writable` second closure tests whether the module's ordinal in `views.modules`
+equals the enumerated ordinal supplied in `tupled_args.1`. -/
 theorem parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut_src
     {c : parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1}
     {tupled_args : Usize × (U32 × Array U8 32#usize)} {own : Option InputId}
@@ -1011,6 +1011,48 @@ theorem parse.views.bootstrap.Input.bootstrap_layout_writable_src {self : parse.
   · replace h := (body_dite_neg hbase).symm.trans h
     simp only [hbase, ↓reduceIte]
     exact (body_lift_ok h).1
+
+/-- A returning pure run of `ModuleViews::remove_last_module` on a cursor of legal replies gives the source
+equation: popping the base vectors is site-free, and the two map removals go on `storage.Map.remove`. -/
+theorem parse.views.ModuleViews.remove_last_module_src
+    {self : parse.views.ModuleViews} {module : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : parse.views.ModuleViews}
+    (hmod : ∀ fm, self.modules.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hord : ∀ fm, self.ordinals_by_name.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module self module).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module self module).entry q =
+        ok (r, rest)) :
+    parse.views.ModuleViews.remove_last_module self module = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module.eq_body] at h
+  unfold parse.views.ModuleViews.remove_last_module
+  obtain ⟨⟨o, b⟩, hpop, h⟩ := body_bind_lift_ok h
+  rw [hpop, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  dsimp only at h ⊢
+  obtain ⟨nm, hexp, h⟩ := body_bind_lift_ok h
+  rw [hexp, bind_ok]
+  obtain ⟨⟨bm, m⟩, mid1, hrem1, h⟩ := body_bind_ok h
+  have hrem1' : storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord self.modules module = ok (bm, m) :=
+    storage.Map.remove.i457470440_src hmod hq hrem1
+  rw [hrem1', bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  dsimp only at h ⊢
+  obtain ⟨u1, hu1⟩ := body_prefix _ _ hrem1
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu1 ▸ hq)
+  obtain ⟨⟨bo, m1⟩, _, hrem2, h⟩ := body_bind_ok h
+  have hrem2' : storage.Map.remove
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord self.ordinals_by_name nm = ok (bo, m1) :=
+    storage.Map.remove.i3831448445_src hord hq1 hrem2
+  rw [hrem2', bind_ok]
+  exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
 
