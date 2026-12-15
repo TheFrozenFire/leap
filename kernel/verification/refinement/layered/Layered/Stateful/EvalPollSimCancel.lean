@@ -4323,6 +4323,19 @@ private theorem l014_cancel_instantiate_step (own : Option InputId) (x : In Engi
     exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode.2.2.2.1.trans ready)
   | _ => exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
 
+private theorem neutral_slice_abort (en : nbe.Engine) (h : nbe.Head) (sp : U32) (a : nbe.V)
+    (out : core.result.Result nbe.V nbe.Fail × nbe.Engine)
+    (run : (do
+      let s ← lift (Array.to_slice (Array.make 1#usize (List.cons a List.nil)))
+      let (v, next) ← nbe.Engine.neutral_apply_slice en h sp s
+      Result.ok (core.result.Result.Ok v, next)) = Result.ok out) :
+    out.2.aborted = en.aborted := by
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok run
+  cases Result.ok_injective done
+  exact (Rec.nbe.Engine.neutral_apply_slice.rec_mode en.native en.wanted en.aborted en.probe
+    en _ _ _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1
+
 private theorem l014_cancel_apply_step (own : Option InputId) (x : In Engine.apply.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.apply.index x)
       (members Engine.apply.index x) := by
@@ -4344,19 +4357,30 @@ private theorem l014_cancel_apply_step (own : Option InputId) (x : In Engine.app
     obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok run
     apply CancelMemberPost.noReads _ same.symm
     intro _
-    cases h
-    all_goals
-      repeat' first
-        | (obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok ret
-           cases Result.ok_injective done
-           first
-           | exact (Rec.nbe.Engine.neutral_apply_slice.rec_mode en.native en.wanted en.aborted en.probe
-               en _ _ _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1.trans ready
-           | exact (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
-               en _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1.trans ready)
-        | obtain ⟨_, _, ret⟩ := bind_eq_ok ret
-        | split at ret
-        | dsimp only at ret
+    change out.2.aborted = false
+    cases h with
+    | Const n ls cls =>
+      dsimp only at ret
+      split at ret
+      · cases cls with
+        | Constructor =>
+          obtain ⟨isSucc, _, ret⟩ := bind_eq_ok ret
+          by_cases succ : isSucc = true
+          · rw [ite_eq_left succ] at ret
+            obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            split at ret
+            · iterate 5 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+              obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok ret
+              cases Result.ok_injective done
+              exact (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
+                en _ _ ⟨rfl, rfl, rfl, rfl⟩ step).2.2.2.1.trans ready
+            · exact (neutral_slice_abort en _ _ a out ret).trans ready
+          · rw [ite_eq_right succ] at ret
+            exact (neutral_slice_abort en _ _ a out ret).trans ready
+        | _ => exact (neutral_slice_abort en _ _ a out ret).trans ready
+      · exact (neutral_slice_abort en _ _ a out ret).trans ready
+    | _ => exact (neutral_slice_abort en _ _ a out ret).trans ready
   | _ =>
     obtain ⟨ret, same⟩ := MBody.evalWith_lift_ok run
     obtain ⟨_, _, ret⟩ := bind_eq_ok ret
