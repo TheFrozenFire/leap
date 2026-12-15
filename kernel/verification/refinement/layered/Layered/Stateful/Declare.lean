@@ -6114,6 +6114,63 @@ theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.C
     (pre.inRange body found) run).2.2.1
   exact pre.add phys pref env (checker_bind_backing run) bound
 
+/-- A returning `named_const` adds the resolved constant to the build: the resolved name has a present row, whose name
+is in range. A refusal returns its input checker. -/
+theorem QuotBuild.named_const {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+    {nm : Str} {us : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (pre : QuotBuild rows start ck roots) (run : check.Checker.named_const ck nm us = .ok (r, next)) :
+    (∀ out, r = .Ok out → QuotBuild rows start next (out :: roots)) ∧ (∀ err, r = .Err err → next = ck) := by
+  unfold check.Checker.named_const at run
+  obtain ⟨resolved, -, run⟩ := bind_eq_ok run
+  cases resolved with
+  | Err _ =>
+    cases Result.ok_injective run
+    exact ⟨fun _ hit => (by cases hit), fun _ _ => rfl⟩
+  | Ok n =>
+    obtain ⟨found, found_run, run⟩ := bind_eq_ok run
+    cases found with
+    | Err _ =>
+      cases Result.ok_injective run
+      exact ⟨fun _ hit => (by cases hit), fun _ _ => rfl⟩
+    | Ok d =>
+      obtain ⟨⟨root, t⟩, made, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      have present := (env_get_rows pre.phys.names.envRows n d).mp found_run
+      have named := pre.phys.names.envRows.names n d present
+      have bound : n.val < arenaLen start.en.env.names := by
+        rw [← pre.env, ← named]
+        exact (pre.phys.names.envNames n d present).1
+      refine ⟨fun out hit => ?_, fun _ hit => by cases hit⟩
+      cases hit
+      exact pre.constant bound made
+
+/-- A `named_const` on either verdict keeps a build. -/
+theorem QuotBuild.named_const_any {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+    {nm : Str} {us : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (pre : QuotBuild rows start ck roots) (run : check.Checker.named_const ck nm us = .ok (r, next)) :
+    ∃ roots', QuotBuild rows start next roots' := by
+  cases r with
+  | Ok out => exact ⟨_, (pre.named_const run).1 out rfl⟩
+  | Err err => exact ⟨roots, (pre.named_const run).2 err rfl ▸ pre⟩
+
+/-- Interning a successor level keeps a build and its roots. -/
+theorem QuotBuild.succ {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {l one : U32} (pre : QuotBuild rows start ck roots)
+    (run : term.Terms.succ ck.en.t l = .ok (one, t)) :
+    QuotBuild rows start { ck with en := { ck.en with t } } roots := by
+  unfold term.Terms.succ term.Universes.succ at run
+  obtain ⟨step, call, run⟩ := bind_eq_ok run
+  obtain ⟨i, u⟩ := step
+  have leveled : term.Terms.level ck.en.t (.Succ l) = .ok (i, { ck.en.t with u }) := by
+    simp only [term.Terms.level, call, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  cases Result.ok_injective run
+  obtain ⟨phys, names, pref, -⟩ :=
+    terms_level_phys_frame pre.phys.terms.terms pre.phys.names.tNames (u := .Succ l) trivial leveled
+  refine ⟨⟨pre.phys.terms.withTerms phys pref, pre.phys.names.withTerms names⟩, pre.pref.trans pref, pre.env,
+    pre.backing.trans (terms_level_backing leveled).2, fun x mem => ?_⟩
+  exact (pre.inRange x mem).trans_le (termLen_le_of_prefix pre.phys.terms.terms.store.terms.store
+    phys.store.terms.store pref)
+
 private theorem roots_cons {x : U32} {xs ys : List U32} (first : x ∈ ys)
     (tail : ∀ v ∈ xs, v ∈ ys) : ∀ v ∈ x :: xs, v ∈ ys := by
   intro v mem

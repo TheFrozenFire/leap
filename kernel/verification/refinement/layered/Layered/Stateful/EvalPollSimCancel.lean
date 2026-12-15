@@ -5779,6 +5779,29 @@ private theorem local_reads_no_poll (ck : check.Checker) (ty : U32) (binder : Op
       (fun site : PureSite => site ≠ .cancelPoll) := by
   reads_within
 
+/-- A local declaration without a value reads no cancellation poll and keeps the checker's abort flag. -/
+theorem checker_local_success_control {q rest used : Cursor pureSignature}
+    {ck ck' : check.Checker} {ty i : U32} {binder : Option U32}
+    (run : (Twin.Body.Kernel.check.Checker.local ck ty none binder).eval
+      (Twin.Body.Kernel.check.Checker.local ck ty none binder).entry q = .ok ((i, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used ∧ ck'.en.aborted = ck.en.aborted := by
+  obtain ⟨pre, split, noPoll⟩ := (local_reads_no_poll ck ty binder).eval_consumed run
+  have same : used = pre := List.append_cancel_right (cut.symm.trans split)
+  subst same
+  exact ⟨(allFalsePolls_iff_not_hasTruePoll _).mpr (no_true_poll_of_no_poll noPoll), local_abort run⟩
+
+/-- `inductive.unannotated` keeps the checker's engine. -/
+theorem inductive_unannotated_en {ck : check.Checker} {ty : U32} {r : U32 × check.Checker}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.inductive.unannotated ck ty).eval
+      (Twin.Body.Kernel.inductive.unannotated ck ty).entry q = .ok (r, rest)) :
+    r.2.en = ck.en := by
+  rw [Twin.Body.Kernel.inductive.unannotated.eq_body] at run
+  obtain ⟨⟨g, gadgets⟩, _, _, run⟩ := body_bind_ok run
+  obtain ⟨eOut, _, _, run⟩ := body_bind_ok run
+  cases Result.ok_injective (body_lift_ok run).1
+  rfl
+
 /-- Only the inference prefix of a successful local declaration can poll. -/
 theorem checker_checked_local_success_control
     {own : Option InputId} {q rest used : Cursor pureSignature}

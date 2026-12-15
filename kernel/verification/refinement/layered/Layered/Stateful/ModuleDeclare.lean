@@ -10015,108 +10015,6 @@ private theorem declare_flagged_inner_run {s s₁ : parse.Input}
 /-! ### Unflagged single-constant generated declaration arms (`Axiom false`, `Definition Safe`,
 `Theorem`, `Opaque false`) under `RepM` (`stateful-layer-m6.md` §5.2) -/
 
-private theorem string_support_root_view : ∀ {a b : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
-    parse.Input.string_literal_support a = .ok (r, b) → b.root_view = a.root_view := by
-  intro a b r hs
-  unfold parse.Input.string_literal_support at hs
-  unwind hs
-  all_goals cases Result.ok_injective hs; rfl
-
-/-- `check_dependencies` preserves `root_view` in non-recording mode. -/
-private theorem check_dependencies_loop_root_view :
-    ∀ (todo : alloc.vec.Vec U32) (s : parse.Input) out,
-      parse.Input.check_dependencies_loop_loop todo s = .ok out → out.2.1.root_view = s.root_view := by
-  partial_induct parse.Input.check_dependencies_loop_loop
-  intro loop ih todo s out h
-  obtain ⟨⟨item, todo1⟩, _, h⟩ := bind_eq_ok h
-  cases item with
-  | none => cases Result.ok_injective h; rfl
-  | some e =>
-    obtain ⟨st, _, h⟩ := bind_eq_ok h
-    obtain ⟨nv, _, h⟩ := bind_eq_ok h
-    obtain ⟨action, select, h⟩ := bind_eq_ok h
-    have preserves : match action with
-        | .inl _ => True
-        | .inr (.inl (a, _)) => a.root_view = s.root_view
-        | .inr (.inr (_, a, _)) => a.root_view = s.root_view := by
-      cases nv <;> dsimp only at select
-      case Let =>
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
-        unwind select
-        all_goals cases Result.ok_injective select; rfl
-      case Proj =>
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨⟨_, _, _⟩, _, select⟩ := bind_eq_ok select
-        obtain ⟨r, _, select⟩ := bind_eq_ok select
-        cases r <;> cases Result.ok_injective select <;> rfl
-      case Str =>
-        obtain ⟨⟨r, a⟩, hs, select⟩ := bind_eq_ok select
-        cases r <;> cases Result.ok_injective select <;> exact string_support_root_view hs
-      case Const =>
-        obtain ⟨r, _, select⟩ := bind_eq_ok select
-        cases r <;> cases Result.ok_injective select <;> rfl
-      case Nat =>
-        obtain ⟨_, _, select⟩ := bind_eq_ok select
-        obtain ⟨r, _, select⟩ := bind_eq_ok select
-        cases r <;> cases Result.ok_injective select <;> rfl
-      all_goals cases Result.ok_injective select
-      all_goals trivial
-    rcases action with ⟨todo2, a, b⟩ | (⟨state, pending⟩ | done)
-    all_goals simp only [bind_ok] at h
-    · obtain ⟨step, expandStep, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, expandStep⟩ := bind_eq_ok expandStep
-      obtain ⟨⟨_, _⟩, _, expandStep⟩ := bind_eq_ok expandStep
-      obtain ⟨⟨_, _, _⟩, _, expandStep⟩ := bind_eq_ok expandStep
-      obtain ⟨_, _, expandStep⟩ := bind_eq_ok expandStep
-      obtain ⟨⟨_, _⟩, _, expandStep⟩ := bind_eq_ok expandStep
-      unwind expandStep
-      all_goals cases Result.ok_injective expandStep
-      all_goals dsimp only at h
-      all_goals have hr := ih _ _ _ h; exact hr
-    · exact (ih _ _ _ h).trans preserves
-    · cases Result.ok_injective h; exact preserves
-
-private theorem check_dependencies_root_view {s s' : parse.Input} {e : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrec : s.recording_deps = false)
-    (hcall : parse.Input.check_dependencies s e = .ok (r, s')) :
-    s'.root_view = s.root_view := by
-  have hmark : ∀ {a b : parse.Input} {e0 : U32} {old : Bool},
-      parse.Input.mark_dependency a e0 = .ok (old, b) → b.root_view = a.root_view := by
-    intro a b e0 old hm
-    unfold parse.Input.mark_dependency at hm
-    simp only [lift, bind_ok] at hm
-    obtain ⟨_, _, hm⟩ := bind_eq_ok hm
-    unwind hm
-    all_goals cases Result.ok_injective hm; rfl
-  unfold parse.Input.check_dependencies at hcall
-  rw [ite_eq_right (by rw [hrec]; decide)] at hcall
-  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
-  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨deps, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨old, marked⟩, hm, hcall⟩ := bind_eq_ok hcall
-  have hmr : marked.root_view = s.root_view := hmark (a := { s with dependencies := deps }) hm
-  cases old with
-  | true =>
-    cases Result.ok_injective hcall
-    exact hmr
-  | false =>
-    simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
-    obtain ⟨⟨_, _⟩, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨⟨_, visited, _⟩, hwalk, hcall⟩ := bind_eq_ok hcall
-    cases Result.ok_injective hcall
-    exact (check_dependencies_loop_root_view _ _ _ hwalk).trans hmr
-
 /-- `check_universe_scope` preserves `root_view`. -/
 private theorem check_universe_scope_root_view {s s' : parse.Input}
     {root nm : U32} {params : Slice U32}
@@ -10347,7 +10245,7 @@ private theorem check_dependencies_repM_frame {s s' : parse.Input} {k : Model.KM
   have plain := hrep.caches.constant.1
   obtain ⟨ht, he, hn, hl, hx, th, jobs, plain', st, pk, base, ctx, gen, tx, tf, cl, views, fp, rt, tail, undo⟩ :=
     check_dependencies_rep_fields plain hrep.packed.depsTail hcall
-  have hrv : s'.root_view = s.root_view := check_dependencies_root_view plain hcall
+  have hrv : s'.root_view = s.root_view := check_dependencies_root_view hcall
   let mid : parse.Input := { s with
     dependencies := s'.dependencies
     dependency_undo := s'.dependency_undo

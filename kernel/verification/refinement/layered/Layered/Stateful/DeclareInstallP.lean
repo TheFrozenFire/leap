@@ -1589,52 +1589,14 @@ finish_proof quotientCheckTypeFrame := by
   intro value lastArgs run
   frame_finish lastArgs
 
-/-- Keeping the verdicts of a context leaves a store's universes. -/
-theorem QuotientReplay.keepVerdictsUniverses {s s' : nbe.Store} {known : nbe.Known}
-    (call : nbe.Store.keep_verdicts_for s known = .ok s') : s'.u = s.u := by
-  unfold nbe.Store.keep_verdicts_for at call
-  obtain ⟨value, step, call⟩ := bind_eq_ok call
-  split at call
-  · obtain ⟨value, step, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    rfl
-  · cases Result.ok_injective call
-    rfl
-
-/-- A default store's universes are the default universes. -/
-theorem QuotientReplay.defaultStoreUniverseSource {s : nbe.Store}
-    (call : nbe.Store.Insts.CoreDefaultDefault.default = .ok s) :
-    term.Universes.Insts.CoreDefaultDefault.default = .ok s.u := by
-  unfold nbe.Store.Insts.CoreDefaultDefault.default at call
-  obtain ⟨u, defaulted, call⟩ := bind_eq_ok call
-  iterate 51 obtain ⟨value, step, call⟩ := bind_eq_ok call
-  unfold nbe.Store.init at call
-  simp only [nbe.Slot.new, lift, bind_ok] at call
-  iterate 4 obtain ⟨value, step, call⟩ := bind_eq_ok call
-  obtain ⟨⟨verdicts, store⟩, step, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  exact defaulted
-
 /-- A fresh checker on the live context keeps the universes of its store. -/
 theorem QuotientReplay.quotientCheckerNewUniverses
     {t : term.Terms} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {st : nbe.Store} {ck : check.Checker}
     (call : check.Checker.new t ev synthetic.Context.LIVE st params = .ok ck) :
     ck.en.s.u = st.u := by
-  unfold check.Checker.new check.Checker.with_safety at call
-  obtain ⟨s₁, localAt, call⟩ := bind_eq_ok call
-  obtain ⟨en, engine, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  have kept : s₁.u = st.u := by
-    unfold nbe.Store.new_local_context at localAt
-    iterate 3 obtain ⟨value, step, localAt⟩ := bind_eq_ok localAt
-    cases Result.ok_injective localAt
-    rfl
-  unfold nbe.Engine.new at engine
-  unwind engine using [keepVerdictsUniverses]
-  all_goals
-    cases Result.ok_injective engine
-    exact Eq.trans ‹_ = s₁.u› kept
+  unfold check.Checker.new at call
+  exact checker_with_safety_universes call
 
 /-- A fresh checker on a represented input replays with the source token and is recorded and well formed. -/
 private theorem quotientCheckerNewRun
@@ -1657,7 +1619,7 @@ private theorem quotientCheckerNewRun
       cases packed) usedLegal newRun
   have sourceU := quotientCheckerNewUniverses built
   have sameU : ck.en.s.u = src.en.s.u := by rw [token.1]
-  have store := defaultStoreUniverseSource defaulted
+  have store := store_default_universes defaulted
   refine ⟨src, built, token, ready, ?_, terms, environment⟩
   exact EvalTransferWF.of_repPhysFailed terms environment phys
     ((sameU.trans sourceU).symm ▸ (Layered.Nbe.Physical.universes_default_wf store).mem)
