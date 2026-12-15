@@ -148,7 +148,7 @@ theorem packPlan_unary {sc : scope_backend.Storage} {node : expr_ast.Node} {val 
   | _ =>
     dsimp only [packPlan] at hst
     unwind hst <;> cases Result.ok_injective hst
-    all_goals first
+    first
       | (intro _; rfl)
       | (intro hk; rcases hk with hk | hk | hk | hk | hk <;> cases hk)
 
@@ -269,7 +269,7 @@ theorem packPush_meta {L : verified_arena.Arena level_ast.Univ} {s s' : scope_ba
   have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
   have hwb := hwf.wideMasksBound
   unfold packPush at h
-  try dsimp only at h
+  dsimp only at h
   obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
   obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
   obtain ⟨a3, ha3, h⟩ := bind_eq_ok h
@@ -404,7 +404,8 @@ theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
   | inr q =>
     have hq : q.2 = s := by
       cases o <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
-        (cases Result.ok_injective hst; try rfl)
+        cases Result.ok_injective hst
+      rfl
     cases Result.ok_injective h
     exact .inl hq
   | inl _ =>

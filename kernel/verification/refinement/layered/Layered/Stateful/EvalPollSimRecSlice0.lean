@@ -1,121 +1,84 @@
 import Layered.Stateful.EvalPollSimRecL014
 
 set_option autoImplicit false
-set_option synthInstance.maxSize 2048
-set_option maxRecDepth 4000
 
 namespace Layered.Stateful.EvalPollSim.RecL014
 
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 0.
-derive_l014_rec 0
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 1.
-derive_l014_rec 1
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 2.
-derive_l014_rec 2
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 3.
-derive_l014_rec 3
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 4.
-derive_l014_rec 4
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 5.
-derive_l014_rec 5
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 6.
-derive_l014_rec 6
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 7.
-derive_l014_rec 7
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 8.
-derive_l014_rec 8
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 9.
-derive_l014_rec 9
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 10.
-derive_l014_rec 10
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 11.
-derive_l014_rec 11
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 12.
-derive_l014_rec 12
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 13.
-derive_l014_rec 13
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 14.
-derive_l014_rec 14
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 15.
-derive_l014_rec 15
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 16.
-derive_l014_rec 16
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 17.
-derive_l014_rec 17
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 18.
-derive_l014_rec 18
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 19.
-derive_l014_rec 19
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 20.
-derive_l014_rec 20
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 21.
-derive_l014_rec 21
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 22.
-derive_l014_rec 22
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 23.
-derive_l014_rec 23
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 24.
-derive_l014_rec 24
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 25.
-derive_l014_rec 25
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 26.
-derive_l014_rec 26
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 27.
-derive_l014_rec 27
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 28.
-derive_l014_rec 28
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 29.
-derive_l014_rec 29
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 30.
-derive_l014_rec 30
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 31.
-derive_l014_rec 31
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 32.
-derive_l014_rec 32
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 33.
-derive_l014_rec 33
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 34.
-derive_l014_rec 34
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 35.
-derive_l014_rec 35
-set_option maxHeartbeats 2000000 in
--- Unconditional TEUC + HasRecMode step for L014_0 member 36.
-derive_l014_rec 36
+derive_l014_rec reduction.Engine.scoped_whnf
+derive_l014_rec Engine.whnf_walk
+derive_l014_rec Engine.whnf_walk_loop0
+derive_l014_rec Engine.step
+derive_l014_rec Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
+split_l014_rec Engine.quot 72
+split_l014_rec Engine.quot 72
+split_l014_rec Engine.quot 56
+derive_l014_rec Engine.quot
+derive_l014_rec Engine.apply_many
+split_l014_rec Engine.apply_many_loop0 32
+derive_l014_rec Engine.apply_many_loop0
+split_l014_rec Engine.apply 8
+derive_l014_rec Engine.apply
+derive_l014_rec Engine.eval_under_args
+derive_l014_rec Engine.eval_under_args_mut
+derive_l014_rec Engine.eval_memo
+split_l014_rec Engine.eval_memo_keyed 16
+derive_l014_rec Engine.eval_memo_keyed
+derive_l014_rec Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+derive_l014_rec Engine.eval_compound
+split_l014_rec Engine.project 120
+split_l014_rec Engine.project 80
+split_l014_rec Engine.project 24
+derive_l014_rec Engine.project
+split_l014_rec Engine.projection_type 88
+split_l014_rec Engine.projection_type 80
+split_l014_rec Engine.projection_type 64
+derive_l014_rec Engine.projection_type
+derive_l014_rec Engine.projection_type_loop0
+derive_l014_rec Engine.pi_apply
+derive_l014_rec Engine.instantiate
+split_l014_rec Engine.infer 8
+split_l014_rec Engine.infer 80
+split_l014_rec Engine.infer 64
+split_l014_rec Engine.infer 88
+split_l014_rec Engine.infer 48
+split_l014_rec Engine.infer 88
+split_l014_rec Engine.infer 56
+split_l014_rec Engine.infer 80
+split_l014_rec Engine.infer 48
+split_l014_rec Engine.infer 80
+split_l014_rec Engine.infer 48
+split_l014_rec Engine.infer 72
+split_l014_rec Engine.infer 72
+derive_l014_rec Engine.infer
+derive_l014_rec Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
+split_l014_rec Engine.infer_compound 8
+split_l014_rec Engine.infer_compound 56
+split_l014_rec Engine.infer_compound 40
+split_l014_rec Engine.infer_compound 48
+split_l014_rec Engine.infer_compound 88
+split_l014_rec Engine.infer_compound 64
+derive_l014_rec Engine.infer_compound
+derive_l014_rec Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
+derive_l014_rec Engine.source_sort_level
+derive_l014_rec Engine.sort_level
+split_l014_rec Engine.whnf 48
+split_l014_rec Engine.whnf 32
+derive_l014_rec Engine.whnf
+derive_l014_rec Engine.observe_whnf
+derive_l014_rec Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+split_l014_rec Engine.infer_compound_loop1 62
+split_l014_rec Engine.infer_compound_loop1 98
+derive_l014_rec Engine.infer_compound_loop1
+derive_l014_rec Engine.ty_value
+derive_l014_rec Engine.eval
+split_l014_rec Engine.eval_leaf 40
+derive_l014_rec Engine.eval_leaf
+derive_l014_rec Engine.local
+derive_l014_rec Engine.make_local
+derive_l014_rec Engine.lam_domain
+split_l014_rec Engine.infer_compound_loop1_loop2 68
+split_l014_rec Engine.infer_compound_loop1_loop2 44
+split_l014_rec Engine.infer_compound_loop1_loop2 80
+derive_l014_rec Engine.infer_compound_loop1_loop2
 
 end Layered.Stateful.EvalPollSim.RecL014

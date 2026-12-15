@@ -1480,7 +1480,8 @@ theorem tryLetPlan_inr_none {s : scope_backend.Storage} {pt pv pb : scope_backen
     {p : Option (Option U32) × scope_backend.Storage} (hs1 : tryLetPlan s pt pv pb i6 = ok (.inr p)) :
     p = (none, s) := by
   unfold tryLetPlan at hs1
-  unwind hs1 <;> (cases Result.ok_injective hs1; try rfl)
+  unwind hs1 <;> cases Result.ok_injective hs1
+  all_goals rfl
 
 /-- A `let` cell planned by `try_push_inline` reuses its children's cells and encodes the mask. -/
 theorem tryLetPlan_meta_inl {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage} {t v b : U32}

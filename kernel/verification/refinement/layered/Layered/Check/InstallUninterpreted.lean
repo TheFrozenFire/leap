@@ -410,7 +410,7 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h ht he hsub hcov inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨ho, hrest⟩ := slice_next_rest hn
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases hsl : sliceRest iter with
@@ -599,11 +599,11 @@ theorem mutual_block_loop_ok :
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter s sf u p ds res h inp' hres
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases intoIter_next hn with ⟨rfl, he⟩ | ⟨m, rfl, he⟩
   · simp only at h
     obtain ⟨⟨r, self1⟩, hmd, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
     cases hres
     exact ⟨ds, [], by simp, by rw [he]; exact .nil, hmd⟩

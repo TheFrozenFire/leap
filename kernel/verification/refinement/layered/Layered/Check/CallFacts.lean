@@ -384,13 +384,15 @@ theorem snapshot_for_checking_nameMap {ev : env.Environment} {p}
     (h : env.Environment.snapshot_for_checking ev = Result.ok p) : p.2.name_map = ev.name_map := by
   unfold env.Environment.snapshot_for_checking at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 theorem retire_snapshot_nameMap {ev ev' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot ev lease = Result.ok ev') : ev'.name_map = ev.name_map := by
   unfold env.Environment.retire_snapshot at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  cases Result.ok_injective h
+  rfl
 
 theorem release_batch_nameMap {inp out : parse.Input} {b : parse.Batch}
     (h : parse.Input.release_batch inp b = Result.ok out) : out.env.name_map = inp.env.name_map := by

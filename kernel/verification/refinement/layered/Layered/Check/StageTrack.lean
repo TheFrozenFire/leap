@@ -252,7 +252,7 @@ theorem declare_checked_inductives_loop_trackP {P : parse.Input → Prop} (hP : 
     exact T
   | some p =>
     obtain ⟨i1, index⟩ := p
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨v, -, h⟩ := bind_eq_ok h
     obtain ⟨b, -, h⟩ := bind_eq_ok h
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
@@ -520,7 +520,7 @@ theorem install_inductive_metadata_loop_trackP {P : parse.Input → Prop} (hP : 
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
   · cases Result.ok_injective h; exact T
-  · try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  · simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨d, hd, h⟩ := bind_eq_ok h
     have := decl_clone_eq hd
     subst this
@@ -568,7 +568,7 @@ theorem declare_loop_present : ∀ (iter : core.slice.iter.Iter env.Decl) (inp :
   intro loop ih iter inp res h hok rows hrows
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨hnx, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none =>
     cases Result.ok_injective h
@@ -582,7 +582,7 @@ theorem declare_loop_present : ∀ (iter : core.slice.iter.Iter env.Decl) (inp :
     simp only at h
     obtain ⟨d1, hd1, hA⟩ := bind_eq_ok h
     obtain ⟨⟨r, input1⟩, hins, hB⟩ := bind_eq_ok hA
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hB
+    simp only [Aeneas.Std.uncurry_apply_pair] at hB
     have := decl_clone_eq hd1
     subst d1
     cases r with
@@ -680,7 +680,7 @@ private theorem declare_constructors_loop_compact (np : Usize) :
   intro loop ih iter inp res h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨-, -⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases o with
   | none => cases Result.ok_injective h; rfl
   | some c =>
@@ -704,7 +704,7 @@ private theorem declare_checked_inductives_loop_compact (inds : Slice inductive.
   partial_induct inductive.declare_checked_inductives_loop
   intro loop ih iter inp out h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
   · cases Result.ok_injective h
     exact ⟨(fun i hi => by cases hi; rfl), (fun p hp => by cases hp)⟩

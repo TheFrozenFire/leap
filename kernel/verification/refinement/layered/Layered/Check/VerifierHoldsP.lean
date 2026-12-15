@@ -3119,9 +3119,6 @@ open Leap.Host.Occurrence Leap.Host.Accessors Layered.Session Layered.Stateful.V
 
 /-! ### `Terms.abstract_free` and `Verifier.holds_loop` source replay without `LevelMapBaseOK` -/
 
-private abbrev ScopeHintsOK (s : scope_backend.Storage) : Prop :=
-  TermStoreWF s ∧ HintBasesUnpacked s.hints
-
 private theorem scope_free_at_src' {s : scope_backend.Storage}
     {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -3137,29 +3134,6 @@ private theorem scope_free_at_src' {s : scope_backend.Storage}
   obtain ⟨_, pre⟩ := body_prefix _ _ read
   exact Leap.Host.Transfer.FixedInputReplay.scope_backend.Storage.free_from_packed_src wf.free_bounds.base
     (allReplies_suffix (pre ▸ legal)) run
-
-private theorem scope_intern_replay' {s : scope_backend.Storage} {shape : scope_store.Shape}
-    {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (pre : ScopeHintsOK s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
-      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
-        Result.ok (out, rest)) :
-    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
-      ScopeHintsOK out.2 := by
-  have source := Leap.Host.Transfer.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
-    pre.1 pre.2 legal run
-  obtain ⟨index, next⟩ := out
-  exact ⟨source, Leap.Host.Transfer.scope_intern_storeWF pre.1 source,
-    Layered.Check.HintUnpacked.storage_intern_unpacked source pre.2⟩
-
-private theorem scope_save_abstract_replay' {s s' : scope_backend.Storage} {e target depth x : U32}
-    (pre : ScopeHintsOK s)
-    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth x =
-      Result.ok s') : ScopeHintsOK s' := by
-  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at call
-  obtain ⟨_, _, returns⟩ := bind_eq_ok call
-  cases Result.ok_injective returns
-  exact ⟨{ pre.1 with }, pre.2⟩
 
 /-- `Terms.abstract_free` replays to its source equation under `StoreOK` + `LevelArenaWF` alone. -/
 theorem term_abstract_free_srcP {t : term.Terms} {e var depth : U32}
@@ -3196,10 +3170,8 @@ theorem term_abstract_free_srcP {t : term.Terms} {e var depth : U32}
     replace legal := allReplies_suffix (before ▸ legal)
     obtain ⟨store1, _, _, _⟩ := terms_node_store_ok store nodeEq
     obtain ⟨⟨opt, s2⟩, _, closeRun, run⟩ := body_bind_ok run
-    have closeEq := (Leap.Host.Transfer.close_atom_of_intern_src (Inv := ScopeHintsOK)
-      (fun s h => ⟨h.1.packed, h.1.extra, h.1.free_bounds⟩)
-      scope_intern_replay' scope_save_abstract_replay'
-      ⟨store1.terms.store, store1.hints.hintBasesUnpacked⟩ legal closeRun).1
+    have closeEq := (Leap.Host.Transfer.close_unpacked_src store1.terms.store
+      store1.hints.hintBasesUnpacked legal closeRun).1
     simp only [closeEq, bind_ok, Aeneas.Std.uncurry_apply_pair]
     exact (body_lift_ok run).1
 

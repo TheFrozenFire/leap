@@ -144,10 +144,10 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho he
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r0 with
   | Err _ =>
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>
@@ -349,10 +349,10 @@ theorem recursive_argument_loop_scope (rows : U32 → Option env.Decl)
   partial_induct inductive.recursive_argument_loop
   intro loop ih c e xs e1 c1 r ck' h o hro G Δ hinv ho he F hFlt hLS hRS
   obtain ⟨⟨r0, ck⟩, hwh, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r0 with
   | Err _ =>
-    try simp only [bind_ok] at h
+    simp only [bind_ok] at h
     cases Result.ok_injective h
     cases hro
   | Ok val =>

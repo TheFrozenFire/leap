@@ -826,7 +826,7 @@ theorem fingerprint_flag {self self' : parse.Input} {e : U32}
     self'.string_package = self.string_package := by
   unfold declaration.identical.fingerprint_of at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  (cases Result.ok_injective h; rfl)
 
 /-! ### `install` -/
 
