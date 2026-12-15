@@ -19,7 +19,7 @@ calls made by `WorkerTypedP`, `nbe.diagnostic.exception_loop0`, and `Checker.red
 4. `nbe.Engine.quote` (`engine_quote_worker_phys_runP` — `TermsPrefix`, `scope.strs` preserved,
    quoted expression bound on `.Ok`)
 5. `nbe.Engine.check_telescope` (`engine_check_telescope_worker_phys_runP` in `WorkerPhysWiringP`)
-6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP`)
+6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP` in `WorkerPhysWiringP`)
 7. `nbe.Engine.ty_value` (`engine_ty_value_worker_phys_runP` — split `.Value` identity vs `.Term`
    delegating directly to `engine_eval_worker_phys_runP`)
 8. `nbe.Engine.whnf` (`engine_whnf_worker_phys_runP` — weak-head reduction for `Checker.reduce`)
@@ -168,20 +168,6 @@ theorem engine_quote_worker_phys_runP {own : Option InputId} {used : Cursor pure
     WorkerEnginePhysRunPost rows en en' ∧
       en'.t.scope.strs = en.t.scope.strs ∧
       (∀ e, res = .Ok e → e.val < termLen en'.t.scope) := by
-  sorry
-
-/-- Worker pre-verdict physical run frame for `nbe.Engine.check_value en value ty` (`stateful-layer-plan.md` §4 row 4–5).
-Takes `value.val < termLen en.t.scope` and `ty.val < termLen en.t.scope`. Leaves `en.t` unchanged. -/
-theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
-    {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {value ty : U32}
-    {res : core.result.Result Bool nbe.Fail}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (hval : value.val < termLen en.t.scope) (hty : ty.val < termLen en.t.scope)
-    (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value en value ty).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value en value ty).entry used =
-      .ok ((res, en'), [])) :
-    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
   sorry
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,

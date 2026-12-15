@@ -815,12 +815,374 @@ private theorem workerCheckDeclType_physP {own : Option InputId} {rows : U32 →
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
+/-! ### Declaration value checking -/
+
+private theorem evalPost {rows : U32 → Option env.Decl} {own : Option InputId}
+    {en out : nbe.Engine} {env : nbe.EnvId} {e : U32}
+    {q rest : Cursor pureSignature} {res : core.result.Result nbe.V nbe.Fail}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Engine.eval en env e).eval (Engine.eval en env e).entry q = .ok ((res, out), rest)) :
+    FixedPost rows en out ∧ AllReplies (LegalReply pureClosures own) rest := by
+  obtain ⟨used, rfl⟩ := body_prefix _ _ run
+  exact ⟨engine_eval_worker_phys_runP wf hp (fun x hx => legal x (List.mem_append_left _ hx))
+    (body_truncate _ run), allReplies_suffix legal⟩
+
+private theorem convPost {rows : U32 → Option env.Decl} {own : Option InputId}
+    {en out : nbe.Engine} {v w : nbe.V}
+    {q rest : Cursor pureSignature} {res : core.result.Result Bool nbe.Fail}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Engine.conv_types en v w).eval (Engine.conv_types en v w).entry q = .ok ((res, out), rest)) :
+    FixedPost rows en out ∧ AllReplies (LegalReply pureClosures own) rest := by
+  obtain ⟨used, rfl⟩ := body_prefix _ _ run
+  exact ⟨engine_conv_types_worker_phys_runP wf hp (fun x hx => legal x (List.mem_append_left _ hx))
+    (body_truncate _ run), allReplies_suffix legal⟩
+
+private abbrev ValueReply := core.result.Result Bool nbe.Fail × nbe.Engine
+
+private theorem pendingPost {rows : U32 → Option env.Decl} {own : Option InputId}
+    {en : nbe.Engine} {iter : core.slice.iter.Iter (nbe.V × nbe.EnvId × U32)}
+    {t : U32} {env : nbe.EnvId} {v : nbe.V}
+    {q rest : Cursor pureSignature} {out : ValueReply ⊕ ValueReply}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Engine.check_value_binders_loop0_loop0 iter en t env v).eval
+      (Engine.check_value_binders_loop0_loop0 iter en t env v).entry q = .ok (out, rest)) :
+    FixedPost rows en (out.elim id id).2 := by
+  rw [Engine.check_value_binders_loop0_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : core.slice.iter.Iter (nbe.V × nbe.EnvId × U32) × nbe.Engine × U32 × nbe.EnvId × nbe.V)
+      qc (out : ValueReply ⊕ ValueReply) _ =>
+      EvalTransferWF p.2.1 → EngineTermsPhysOK p.2.1 →
+      AllReplies (LegalReply pureClosures own) qc → FixedPost rows p.2.1 (out.elim id id).2)
+    _ ?_ () _ q out rest run wf hp legal
+  intro _ ⟨iter, en, t, env, v⟩ calls ih q out rest run wf hp legal
+  obtain ⟨⟨next, iter'⟩, _, run⟩ := bind_lift_ok run
+  cases next with
+  | none =>
+    obtain ⟨⟨ev, _⟩, _, step, run⟩ := bind_body_ok run
+    obtain ⟨first, legal⟩ := evalPost (rows := rows) wf hp legal step
+    cases ev with
+    | Err _ =>
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective finish
+      exact first
+    | Ok _ =>
+      obtain ⟨⟨_, _⟩, _, conv, run⟩ := bind_body_ok run
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective finish
+      exact first.trans (convPost (rows := rows) first.1.2.2.1 first.1.1.1 legal conv).1
+  | some triple =>
+    obtain ⟨_, _, _⟩ := triple
+    obtain ⟨⟨ev, _⟩, _, step, run⟩ := bind_body_ok run
+    obtain ⟨first, legal⟩ := evalPost (rows := rows) wf hp legal step
+    cases ev with
+    | Err _ =>
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective finish
+      exact first
+    | Ok _ =>
+      obtain ⟨⟨agree, _⟩, mid, conv, run⟩ := bind_body_ok run
+      obtain ⟨second, legal⟩ := convPost (rows := rows) first.1.2.2.1 first.1.1.1 legal conv
+      have prior := first.trans second
+      cases agree with
+      | Err _ =>
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+        cases Result.ok_injective finish
+        exact prior
+      | Ok b =>
+        by_cases same : b = true
+        · replace run := (evalWith_dite_pos same).symm.trans run
+          exact prior.trans (ih () _ mid out rest (MBody.evalWith_call_ok run)
+            prior.1.2.2.1 prior.1.1.1 legal)
+        · replace run := (evalWith_dite_neg same).symm.trans run
+          obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+          cases Result.ok_injective finish
+          exact prior
+
+private abbrev PendingValues :=
+  smallvec.SmallVec (Array (nbe.V × nbe.EnvId × U32) 8#usize) (nbe.V × nbe.EnvId × U32)
+
+private theorem valueBindersExit {rows : U32 → Option env.Decl} {own : Option InputId}
+    {I : Type} {In Out : I → Type} {calls : ∀ i, In i → Core pureSignature (Out i)}
+    {en : nbe.Engine} {v ty : U32} {env : nbe.EnvId} {doms : PendingValues}
+    {q₃ rest : Cursor pureSignature} {out : ValueReply}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (bound : v.val < termLen en.t.scope)
+    (legal : AllReplies (LegalReply pureClosures own) q₃)
+    (run : let m : MBody pureSignature I In Out (core.result.Result Bool nbe.Fail × nbe.Engine) :=
+      ((MBody.ofBody (Twin.Body.Kernel.nbe.Engine.infer en true env v)).bind fun a =>
+        core.result.Result.casesOn a.1
+          (fun val =>
+            (MBody.lift (SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIter.into_iter
+              (ArrayT8.Insts.SmallvecArray (nbe.V × nbe.EnvId × U32)) doms)).bind fun iter =>
+              (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.check_value_binders_loop0_loop0 iter a.2 ty env val)).bind fun answer =>
+                MBody.lift (match answer with | Sum.inl p => Result.ok p | Sum.inr p => Result.ok p))
+          (fun f => MBody.lift (Result.ok (core.result.Result.Err f, a.2))))
+      m.evalWith calls m.entry q₃ = Result.ok (out, rest)) :
+    FixedPost rows en out.2 := by
+  obtain ⟨⟨r, _⟩, _, infer, run⟩ := bind_body_ok run
+  obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp bound legal infer
+  cases r with
+  | Err _ =>
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective finish
+    exact first
+  | Ok _ =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨answer, _, pending, run⟩ := bind_body_ok run
+    have last := pendingPost (rows := rows) first.1.2.2.1 first.1.1.1 legal pending
+    cases answer <;> obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run <;>
+      cases Result.ok_injective finish <;> exact first.trans last
+
+private theorem valueDomainPost {rows : U32 → Option env.Decl} {own : Option InputId}
+    {I : Type} {In Out : I → Type} {calls : ∀ i, In i → Core pureSignature (Out i)}
+    {q₂ mid : Cursor pureSignature} {en : nbe.Engine} {dom expected : U32} {env : nbe.EnvId}
+    {same : Bool} {skip : Unit ⊕ nbe.Engine} {checked : nbe.Engine ⊕ ValueReply}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (domBound : dom.val < termLen en.t.scope)
+    (legal : AllReplies (LegalReply pureClosures own) q₂)
+    (domRun : let m : MBody pureSignature I In Out (nbe.Engine ⊕ (core.result.Result Bool nbe.Fail × nbe.Engine)) :=
+      (Sum.casesOn skip
+        (fun _ =>
+          (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.infer en true env dom)).bind fun p =>
+            core.result.Result.casesOn p.1
+              (fun val =>
+                (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.source_sort_level p.2 val env dom)).bind fun p1 =>
+                  MBody.lift (match p1.1 with
+                    | core.result.Result.Ok _ => Result.ok (Sum.inl p1.2)
+                    | core.result.Result.Err e1 => Result.ok (Sum.inr (core.result.Result.Err e1, p1.2))))
+              (fun e1 => MBody.lift (Result.ok (Sum.inr (core.result.Result.Err e1, p.2)))))
+        (fun e1 => MBody.lift (Result.ok (Sum.inl e1))))
+      m.evalWith calls m.entry q₂ = Result.ok (checked, mid))
+    (skipEq : (if same = true then if (dom != expected) = true then Result.ok (Sum.inl ()) else Result.ok (Sum.inr en)
+      else Result.ok (Sum.inl ())) = Result.ok skip) :
+    (match checked with
+      | .inl e => FixedPost rows en e
+      | .inr p => FixedPost rows en p.2) := by
+  cases skip with
+  | inr e =>
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok domRun
+    cases Result.ok_injective finish
+    split at skipEq
+    · split at skipEq
+      · cases Result.ok_injective skipEq
+      · cases Result.ok_injective skipEq; exact fixedSelf wf hp
+    · cases Result.ok_injective skipEq
+  | inl _ =>
+    obtain ⟨⟨r, _⟩, _, infer, domRun⟩ := bind_body_ok domRun
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) wf hp domBound legal infer
+    cases r with
+    | Err _ =>
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok domRun
+      cases Result.ok_injective finish
+      exact first
+    | Ok _ =>
+      obtain ⟨⟨sorted, _⟩, _, sort, domRun⟩ := bind_body_ok domRun
+      have second := first.trans (sourceSortPost first.1.2.2.1 first.1.1.1
+        (by rw [first.2]; exact domBound) legal sort)
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok domRun
+      cases sorted <;> cases Result.ok_injective finish <;> exact second
+
+private theorem valueBindersPost {rows : U32 → Option env.Decl} {own : Option InputId}
+    {en : nbe.Engine} {v ty saved : U32} {env env' : nbe.EnvId} {same : Bool}
+    {doms : PendingValues} {ev : Kernel.env.Environment} {ctx : synthetic.Context}
+    {q rest : Cursor pureSignature} {out : ValueReply}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : let b := Engine.check_value_binders_loop0 en v ty saved env same doms env' ev ctx
+      b.eval b.entry q = .ok (out, rest)) : FixedPost rows en out.2 := by
+  dsimp only at run
+  rw [Engine.check_value_binders_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : nbe.Engine × U32 × U32 × U32 × nbe.EnvId × Bool × PendingValues ×
+        nbe.EnvId × Kernel.env.Environment × synthetic.Context)
+      qc (out : ValueReply) tail =>
+      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
+      (EvalTransferWF p.1 → EngineTermsPhysOK p.1 →
+        AllReplies (LegalReply pureClosures own) qc → FixedPost rows p.1 out.2))
+    _ ?_ () _ q out rest run |>.2 wf hp legal
+  intro _ ⟨en, v, ty, saved, env, same, doms, env', ev, ctx⟩ calls ih q out rest run
+  dsimp only at run
+  have prefixRun := fun i x q w mid call => (ih i x q w mid call).1
+  refine ⟨member_prefix prefixRun _ _ run, ?_⟩
+  intro wf hp legal
+  obtain ⟨vw, view, run⟩ := bind_lift_ok run
+  obtain ⟨pv, q₁, packed, run⟩ := bind_body_ok run
+  have hv := nbe.Engine.view.phys_kept en.t en vw view hp.terms hp.keeps
+  have src := Leap.Host.Transfer.nbe.View.impl.packed_src
+    (hv.1 ▸ hp.terms.store.terms.store.packed) legal packed
+  have cell := view_packed_cell src hv hp.terms
+  have bound := hp.terms.store.terms.store.packed.some_lt cell
+  obtain ⟨_, cut⟩ := body_prefix _ _ packed
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, q₂, packed₂, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ packed₂
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨kind, kindEq, run⟩ := bind_lift_ok run
+  have kindExact : kind = pv.kind := (Result.ok_injective kindEq).symm
+  subst kind
+  obtain ⟨notLam, notLamEq, run⟩ := bind_lift_ok run
+  obtain ⟨next, q₃, phase, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, cut⟩ := member_prefix prefixRun _ _ phase
+  have frame : match next with
+    | .inl _ => True
+    | .inr (.inl p) => FixedPost rows en p.1
+    | .inr (.inr p) => FixedPost rows en p.2 := by
+    by_cases nonLam : notLam = true
+    · replace phase := (evalWith_dite_pos nonLam).symm.trans phase
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
+      cases Result.ok_injective finish
+      trivial
+    replace phase := (evalWith_dite_neg nonLam).symm.trans phase
+    obtain ⟨_, _, phase⟩ := bind_lift_ok phase
+    obtain ⟨notPi, _, phase⟩ := bind_lift_ok phase
+    by_cases nonPi : notPi = true
+    · replace phase := (evalWith_dite_pos nonPi).symm.trans phase
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
+      cases Result.ok_injective finish
+      trivial
+    replace phase := (evalWith_dite_neg nonPi).symm.trans phase
+    obtain ⟨⟨dom, body⟩, binary, phase⟩ := bind_lift_ok phase
+    obtain ⟨⟨expected, _⟩, _, phase⟩ := bind_lift_ok phase
+    obtain ⟨_, _, phase⟩ := bind_lift_ok phase
+    obtain ⟨depth, _, phase⟩ := bind_lift_ok phase
+    by_cases overflow : depth ≥ en.depth_limit
+    · replace phase := (evalWith_dite_pos overflow).symm.trans phase
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
+      obtain ⟨⟨_, _⟩, failed, finish⟩ := bind_eq_ok finish
+      cases Result.ok_injective finish
+      exact depthFailurePost wf hp failed
+    replace phase := (evalWith_dite_neg overflow).symm.trans phase
+    obtain ⟨skip, skipEq, phase⟩ := bind_lift_ok phase
+    obtain ⟨checked, mid, domRun, phase⟩ := MBody.evalWith_bind_ok phase
+    obtain ⟨_, domCut⟩ := member_prefix prefixRun _ _ domRun
+    have lam := packedKind_ne_false (notLamEq.trans (congrArg Result.ok (Bool.eq_false_of_not_eq_true nonLam)))
+    have domBound := ((packedChildrenIn_of_cell hp.terms.store.terms cell).2.1 lam).1
+    rw [(packed_binary_fact en.t binary).1] at domBound
+    have checkedPost := valueDomainPost (rows := rows) wf hp domBound legal domRun skipEq
+    cases checked with
+    | inr _ =>
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
+      cases Result.ok_injective finish
+      exact checkedPost
+    | inl start =>
+      change FixedPost rows en start at checkedPost
+      obtain ⟨⟨evaluated, _⟩, _, evalRun, phase⟩ := bind_body_ok phase
+      have second := checkedPost.trans (evalPost (rows := rows) checkedPost.1.2.2.1 checkedPost.1.1.1
+        (allReplies_suffix (domCut ▸ legal)) evalRun).1
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok phase
+      cases evaluated with
+      | Err _ => cases Result.ok_injective finish; exact second
+      | Ok _ =>
+        obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨⟨_, _⟩, fresh, finish⟩ := bind_eq_ok finish
+        obtain ⟨d, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨⟨_, _⟩, extend, finish⟩ := bind_eq_ok finish
+        cases Result.ok_injective finish
+        have third := second.trans (freshPost second.1.2.2.1 second.1.1.1 fresh)
+        have deeper := third.trans (fixedDepth (d := d) third.1.2.2.1 third.1.1.1)
+        exact deeper.trans (extendPost deeper.1.2.2.1 deeper.1.1.1 extend)
+  have legal := allReplies_suffix (cut ▸ legal)
+  cases next with
+  | inl _ => exact valueBindersExit wf hp bound legal run
+  | inr s =>
+    cases s with
+    | inr reply =>
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective finish
+      exact frame
+    | inl next =>
+      change FixedPost rows en next.1 at frame
+      exact frame.trans ((ih () _ q₃ out rest (MBody.evalWith_call_ok run)).2 frame.1.2.2.1 frame.1.1.1 legal)
+
+namespace EvalPollSim
+
+/-- The first packed read bounds the value. The binder loop recovers each new domain
+from the lambda cell, and evaluation reads the expected type itself. -/
+theorem engine_check_value_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
+    {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {value ty : U32}
+    {res : core.result.Result Bool nbe.Fail}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value en value ty).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value en value ty).entry used =
+      .ok ((res, en'), [])) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  rw [Engine.check_value.eq_body] at hrun
+  obtain ⟨vw, view, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨_, _, packed, hrun⟩ := body_bind_ok hrun
+  have hv := nbe.Engine.view.phys_kept en.t en vw view hp.terms hp.keeps
+  have src := Leap.Host.Transfer.nbe.View.impl.packed_src
+    (hv.1 ▸ hp.terms.store.terms.store.packed) hleg packed
+  have bound := hp.terms.store.terms.store.packed.some_lt (view_packed_cell src hv hp.terms)
+  obtain ⟨_, cut⟩ := body_prefix _ _ packed
+  have legal := allReplies_suffix (cut ▸ hleg)
+  obtain ⟨_, _, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨notLam, _, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨fast, after, phase, hrun⟩ := body_bind_ok hrun
+  have post : match fast with
+    | .inl _ => True
+    | .inr p => FixedPost rows en p.2 := by
+    by_cases nonLam : notLam = true
+    · replace phase := (body_dite_pos nonLam).symm.trans phase
+      obtain ⟨finish, _⟩ := body_lift_ok phase
+      cases Result.ok_injective finish
+      trivial
+    replace phase := (body_dite_neg nonLam).symm.trans phase
+    obtain ⟨_, _, phase⟩ := body_bind_lift_ok phase
+    obtain ⟨_, _, packed, phase⟩ := body_bind_ok phase
+    obtain ⟨_, cut⟩ := body_prefix _ _ packed
+    have legal := allReplies_suffix (cut ▸ legal)
+    obtain ⟨_, _, phase⟩ := body_bind_lift_ok phase
+    obtain ⟨notPi, _, phase⟩ := body_bind_lift_ok phase
+    by_cases nonPi : notPi = true
+    · replace phase := (body_dite_pos nonPi).symm.trans phase
+      obtain ⟨finish, _⟩ := body_lift_ok phase
+      cases Result.ok_injective finish
+      trivial
+    replace phase := (body_dite_neg nonPi).symm.trans phase
+    obtain ⟨⟨_, _⟩, _, inner, phase⟩ := body_bind_ok phase
+    rw [Engine.check_value_binders.eq_body] at inner
+    obtain ⟨_, _, inner⟩ := body_bind_lift_ok inner
+    obtain ⟨finish, _⟩ := body_lift_ok phase
+    cases Result.ok_injective finish
+    have first := valueBindersPost (rows := rows) hwf hp legal inner
+    exact first.trans (fixedDepth first.1.2.2.1 first.1.1.1)
+  obtain ⟨_, cut⟩ := body_prefix _ _ phase
+  have legal := allReplies_suffix (cut ▸ legal)
+  cases fast with
+  | inr _ =>
+    obtain ⟨finish, _⟩ := body_lift_ok hrun
+    cases Result.ok_injective finish
+    exact post
+  | inl _ =>
+    obtain ⟨⟨inferred, _⟩, _, infer, hrun⟩ := body_bind_ok hrun
+    obtain ⟨first, legal⟩ := inferPost (rows := rows) hwf hp bound legal infer
+    cases inferred with
+    | Err _ =>
+      obtain ⟨finish, _⟩ := body_lift_ok hrun
+      cases Result.ok_injective finish
+      exact first
+    | Ok _ =>
+      obtain ⟨⟨ev, _⟩, _, step, hrun⟩ := body_bind_ok hrun
+      obtain ⟨second, legal⟩ := evalPost (rows := rows) first.1.2.2.1 first.1.1.1 legal step
+      have prior := first.trans second
+      cases ev with
+      | Err _ =>
+        obtain ⟨finish, _⟩ := body_lift_ok hrun
+        cases Result.ok_injective finish
+        exact prior
+      | Ok _ =>
+        exact prior.trans (convPost (rows := rows) prior.1.2.2.1 prior.1.1.1 legal hrun).1
+
+end EvalPollSim
+
 private theorem workerCheckDeclValue_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {value ty : U32}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (hval : value.val < termLen en.t.scope) (hty : ty.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.nbe.Engine.check_decl_value en value ty).eval
       (Twin.Body.Kernel.nbe.Engine.check_decl_value en value ty).entry q = .ok ((r, en'), rest)) :
@@ -832,7 +1194,7 @@ private theorem workerCheckDeclValue_physP {own : Option InputId} {rows : U32 �
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
-  obtain ⟨hpost1, ht1⟩ := engine_check_value_worker_phys_runP (rows := rows) hwf hp hval hty hlegU (body_truncate _ valRun)
+  obtain ⟨hpost1, ht1⟩ := engine_check_value_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ valRun)
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
@@ -1151,12 +1513,9 @@ theorem check_typed_worker_phys_runP
         obtain ⟨done, _⟩ := body_lift_ok run
         exact finish hp2 (fun _ _ h => by cases h) (Prod.mk.inj (Result.ok_injective done))
       | some v =>
-        have hv2 : v.val < termLen en2.t.scope := Nat.lt_of_lt_of_le (hval v rfl) (hp2.termLenLe' hp)
-        have hty2 : d.ty.val < termLen en2.t.scope := Nat.lt_of_lt_of_le hty (hp2.termLenLe' hp)
         obtain ⟨⟨valRes, en3⟩, q3, valRun, run⟩ := body_bind_ok run
         obtain ⟨⟨hp3, hErr3⟩, legal3⟩ :=
-          workerCheckDeclValue_physP (rows := rows) hp2.1.2.2.1 hp2.1.1.1
-            hv2 hty2 legal2 valRun
+          workerCheckDeclValue_physP (rows := rows) hp2.1.2.2.1 hp2.1.1.1 legal2 valRun
         have hp13 := hp2.trans' hp3
         obtain ⟨nextRes, q4, nextRun, run⟩ := body_bind_ok run
         have hNext : WorkerVerdictPost rows en (nextRes.elim id Prod.snd) ∧
