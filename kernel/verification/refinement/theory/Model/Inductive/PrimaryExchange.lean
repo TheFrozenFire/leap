@@ -1490,7 +1490,8 @@ private theorem ordBefore_lt_of_lt {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ p r
       simp only [CtorEv.ordBefore, List.filter_filter]
       congr 1; funext x
       by_cases h1 : x.val < a <;> by_cases h2 : x.val < b <;> by_cases hr : ev.isRec x <;>
-        (simp_all; try omega)
+        simp_all
+      omega
     rw [hEq]; exact List.length_filter_le _ _
   have h2 := hmono (g.val + 1) m hg
   omega

@@ -1083,7 +1083,8 @@ private theorem collapseSubst_ordField (P : Pred) {ℓ₀ p r : Nat} {fe : Forme
                 have : ev.ordBefore a = (ev.ordBefore b).filter (fun i => decide (i.val < a)) := by
                   simp only [CtorEv.ordBefore, List.filter_filter]
                   congr 1; funext x; by_cases h1 : x.val < a <;> by_cases h2 : x.val < b <;>
-                    by_cases hr : ev.isRec x <;> (simp_all; try omega)
+                    by_cases hr : ev.isRec x <;> simp_all
+                  omega
                 rw [this]; exact List.length_filter_le _ _
               exact hmono (g.val + 1) m hg)) fe.np⟩
   | 0, _, _, hg, _ => absurd hg (Nat.not_lt_zero _)

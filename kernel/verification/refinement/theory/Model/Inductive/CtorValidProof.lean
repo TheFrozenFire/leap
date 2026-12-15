@@ -3288,7 +3288,8 @@ private theorem reads_scopedT_cv {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     generalize hcu : OpenTerm.close priv u = cu at hr'
     induction hr' generalizing u with
     | bound _ | sort _ | const _ _ | natLit _ | strLit _ =>
-      cases u <;> (simp [OpenTerm.close] at hcu; try trivial)
+      cases u <;> simp [OpenTerm.close] at hcu
+      trivial
     | @free _ _ _ φ' x _ hsome =>
       cases u with
       | free y =>

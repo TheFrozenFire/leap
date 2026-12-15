@@ -248,12 +248,14 @@ private theorem adaptMinor_subst_eq_wkN {ζ : Sigs} {E : Env ζ} {ι : IndSig}
     intro s₀; cases t' with
     | inl s₁ =>
       have := (Fin.encodeSigma ι.nctors ⟨s₁, c₁⟩).isLt
-      constructor <;> (simp only [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd,
-        Fin.val_castAdd, Fin.val_natAdd, Fin.val_castSucc]; try omega)
+      constructor <;> simp only [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd,
+        Fin.val_castAdd, Fin.val_natAdd, Fin.val_castSucc]
+      omega
     | inr a₁ =>
       have := (Fin.encodeSigma ι.auxNctors ⟨a₁, c₁⟩).isLt
-      constructor <;> (simp only [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd,
-        Fin.val_castAdd, Fin.val_natAdd, Fin.val_castSucc]; try omega)
+      constructor <;> simp only [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd,
+        Fin.val_castAdd, Fin.val_natAdd, Fin.val_castSucc]
+      omega
   have hmsVal : ∀ (s₀ : ι.SortIdx) (t'' : ι.SortIdx),
       (IndSig.RecrBinder.motive (s := s₀) t'').resolve.val < ι.casesEnd ∧
       (IndSig.RecrBinder.motive (s := s₀) t'').resolve.val =
@@ -261,10 +263,12 @@ private theorem adaptMinor_subst_eq_wkN {ζ : Sigs} {E : Env ζ} {ι : IndSig}
     intro s₀ t''; cases t'' with
     | inl s₁ =>
       have := s₁.isLt
-      constructor <;> (simp [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd]; try omega)
+      constructor <;> simp [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd]
+      omega
     | inr a₁ =>
       have := a₁.isLt
-      constructor <;> (simp [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd]; try omega)
+      constructor <;> simp [IndSig.RecrBinder.resolve, IndSig.casesEnd, IndSig.motivesEnd]
+      omega
   let kLen := ι.allCtorNfields t' c₁ + ι.allCtorNrecFields t' c₁ + ι.allCtorNIhs t' c₁
   have hlamSub : ∀ (s₀ : ι.SortIdx) {m : Nat} (hm : ι.casesEnd ≤ m)
       (σ : Subst ζ ℓ (ι.recrEnd s₀) m)

@@ -710,7 +710,7 @@ private theorem check_value_domain {W : World} {G : Ghost} {Δ : Ctx} {σ : CEnv
         simp only [↓reduceIte, bne_iff_ne, ne_eq, hab, not_false_eq_true] at hs1'
         exact (Result.ok_injective hs1').symm
     subst hs1Eq
-    try dsimp only at hs2
+    dsimp only at hs2
     obtain ⟨⟨r, e2⟩, hinf, hs2⟩ := bind_eq_ok hs2
     obtain ⟨G2, hp2, hinfOut⟩ := hInfer hinv hrep hσB hei hinf
     cases r with
@@ -832,7 +832,7 @@ private theorem check_value_loop {W : World}
     · -- Depth limit exceeded.
       obtain ⟨⟨fd, ed⟩, hfd, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       have hpF := EnginePost.of_fail_depth_limit hinv hfd
       exact ⟨G, hpF.withD_self, (fun hc => by cases hc), (fun _ hf => by cases hf; exact FailureIn.of_plain (fun f hf => fail_depth_limit_plain hfd f hf))⟩
@@ -843,12 +843,12 @@ private theorem check_value_loop {W : World}
       | inr t =>
         obtain ⟨G2, hp2, hne, hfail⟩ := hdomOut
         cases Result.ok_injective hs
-        try dsimp only at h
+        dsimp only at h
         cases Result.ok_injective h
         exact ⟨G2, hp2.withD_self, fun hOk => absurd hOk hne, hfail⟩
       | inl e2' =>
         obtain ⟨G2, hp2, hdom⟩ := hdomOut
-        try dsimp only at hs
+        dsimp only at hs
         obtain ⟨⟨r, e3⟩, hev, hs⟩ := bind_eq_ok hs
         have heiA2 : (G2.handles.env ei).Allows Δ := by rw [hp2.ghost.envOrigin hrep]; exact hei
         obtain ⟨G3, hp3, hevOut⟩ := hEval hp2.inv (hrep.mono hp2.ext)
@@ -857,7 +857,7 @@ private theorem check_value_loop {W : World}
         cases r with
         | Err _ =>
           cases Result.ok_injective hs
-          try dsimp only at h
+          dsimp only at h
           cases Result.ok_injective h
           exact ⟨G3, hp23.withD_self, (fun hc => by cases hc), (fun _ hf => by cases hf; exact hevOut)⟩
         | Ok val =>
@@ -867,7 +867,7 @@ private theorem check_value_loop {W : World}
           obtain ⟨i5, hi5, hs⟩ := bind_eq_ok hs
           obtain ⟨⟨ei1, e5⟩, hext, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
-          try dsimp only at h
+          dsimp only at h
           have haA3 : (evalOrigin W Δ G3.handles ei a).Allows Δ :=
             evalOrigin_allows_of_env (by rw [hp23.ghost.envOrigin hrep]; exact hei)
           have hvalA : (G3.handles.val val).Allows Δ := hvalUs Δ haA3
@@ -1021,7 +1021,7 @@ theorem check_value_sound (W : World)
     · cases Result.ok_injective hs
     obtain ⟨⟨res, e1⟩, hcvb, hs⟩ := bind_eq_ok hs
     cases Result.ok_injective hs
-    try dsimp only at h
+    dsimp only at h
     cases Result.ok_injective h
     unfold nbe.Engine.check_value_binders at hcvb
     obtain ⟨doms, hdoms, hl⟩ := bind_eq_ok hcvb
@@ -1030,7 +1030,7 @@ theorem check_value_sound (W : World)
       CEnv.empty hinv hroot hrootB hrootA (fun p hm => by cases (show p ∈ ([] : List (nbe.V × nbe.EnvId × U32)) from hm))
     refine ⟨G', hp, fun hOk => ScopedEvidence.of_replay hp.inv.frame.scopeEntry (hout hOk).2, hfail⟩
   | inl u =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨⟨r1, e1⟩, hinf, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1, hinfOut⟩ := hInfer hinv hroot hrootB hrootA hinf
     cases r1 with
@@ -1630,7 +1630,7 @@ theorem check_telescope_sound (W : World)
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases s with
   | inl _ =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨⟨r1, e1⟩, hinf, h⟩ := bind_eq_ok h
     cases r1 with
     | Err _ =>
@@ -1641,7 +1641,7 @@ theorem check_telescope_sound (W : World)
       obtain ⟨G2, hp2, hok2, herr2, -⟩ := tele_infer_sort hInfer hSL hinv (EnginePost.refl hinv) hinf h
       exact ⟨G2, hp2, hok2, herr2⟩
   | inr q =>
-    try dsimp only at h
+    dsimp only at h
     cases Result.ok_injective h
     split at hs
     · cases Result.ok_injective hs
@@ -1693,7 +1693,7 @@ theorem check_telescope_sound (W : World)
       have hr0 : nbe.ROOT.val = 0 := by unfold nbe.ROOT; rfl
       have hm : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
       rw [hr0, hm]; omega
-    try dsimp only at hs
+    dsimp only at hs
     obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
     obtain ⟨og, hog, hs⟩ := bind_eq_ok hs
     obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
@@ -1739,7 +1739,7 @@ theorem check_telescope_sound (W : World)
         · simp only [hs2, ↓reduceIte] at hs1'
           cases Result.ok_injective hs1'
     | inl _ =>
-      try dsimp only at hs
+      dsimp only at hs
       obtain ⟨⟨res, self1⟩, hinner, hs⟩ := bind_eq_ok hs
       unfold nbe.Engine.check_telescope_inner at hinner
       obtain ⟨sorts, hsorts, hinner⟩ := bind_eq_ok hinner
@@ -1786,14 +1786,14 @@ theorem check_telescope_sound (W : World)
         obtain ⟨hfo, rfl⟩ := take_failure_ok htf
         have hfeOK : FailureOK G1 Δ (EngineRd { self1 with d := en.d }) (fun e => (W.node e).isSome) err :=
           hfail f rfl err hfo
-        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
         have hpT : EnginePost W G1 Δ { self1 with d := en.d }
             { { self1 with d := en.d } with failure := none } G1 := EnginePost.of_failure hp1.inv
         have hp1T := hp1.trans hpT
         rcases err with (e | e) | dg
         all_goals
-          try simp only at hs
-          try simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hs
+          simp only at hs
+          simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hs
         all_goals first
           | (cases Result.ok_injective hs
              -- An unsupported-feature failure is final.

@@ -154,7 +154,7 @@ theorem ext_of_stepRecord (m : WMor Ws₀ Wt₀ φ)
     refine snocCase (.inductive I) hζ hE hb' ?_
     intro p hp
     exact (blockRoles_entryIndex hp).trans (cast_here_position hζ)
-  all_goals exact step.elim
+  exact step.elim
 
 end
 

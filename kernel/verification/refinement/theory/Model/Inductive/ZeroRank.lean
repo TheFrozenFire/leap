@@ -1016,7 +1016,7 @@ theorem toClosedDExpr_spineHead :
     simp only [OpenTerm.toClosedDExpr, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at he
     obtain ⟨rf, hf, ra, _, rfl⟩ := he
     rw [OpenTermH.spineHead_app, ← toClosedDExpr_spineHead hf]
-    try simp [DExpr.spineHead, DExpr.spine]
+    simp [DExpr.spineHead, DExpr.spine]
   | .const _ _, r, he => by
     simp only [OpenTerm.toClosedDExpr, Option.some.injEq] at he; subst he; rfl
   | .free _, r, he => by simp [OpenTerm.toClosedDExpr] at he

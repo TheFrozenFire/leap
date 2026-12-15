@@ -591,7 +591,7 @@ theorem intern_bound_key {s : scope_backend.Storage} {i : U32}
     (h : scope_backend.Storage.intern_bound s i = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.intern_bound at h
   wind_using h []
-  all_goals exact intern_bound_loop0_key _ _ _ _ _ _ h
+  exact intern_bound_loop0_key _ _ _ _ _ _ h
 
 theorem intern_binary_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
