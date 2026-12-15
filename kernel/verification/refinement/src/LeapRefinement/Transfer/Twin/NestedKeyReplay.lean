@@ -439,7 +439,6 @@ private abbrev SourceErrorState :=
     (std.collections.hash.map.HashMap U32 (Option U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     error.LocalContext × Usize
 
-
 /-- A returning `source_error_loop2` run agrees with the source walk over `context.locals`: it rewrites each
 declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
 recurses on the updated context at the next index, returning the context at exhaustion. -/
@@ -474,123 +473,43 @@ theorem inductive.Nested.source_error_loop2_src
     dsimp only at run ⊢
     cases hbo : ld.binder_origin with
     | none =>
-      rw [hbo] at run ⊢
-      dsimp only at run ⊢
+      rw [hbo] at run
+      dsimp only at ⊢
       obtain ⟨v, hv, run⟩ := bind_lift_ok run
       rw [hv, bind_ok]
-      dsimp only at run ⊢
       obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
       rw [hld1, bind_ok]
-      dsimp only at run ⊢
-      cases hbd : ld1.binder with
-      | none =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-        rw [hv1, bind_ok]
-        dsimp only at run ⊢
-        obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-        rw [hidx, bind_ok]
-        dsimp only at run ⊢
-        exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-          (MBody.evalWith_call_ok run) flat legal
-      | some binder =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨o, ho, run⟩ := bind_lift_ok run
-        rw [ho, bind_ok]
-        dsimp only at run ⊢
-        cases o with
-        | none =>
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legal
-        | some original =>
-          dsimp only at run ⊢
-          obtain ⟨a, ha, run⟩ := bind_lift_ok run
-          rw [ha, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legal
-    | some origin =>
-      rw [hbo] at run ⊢
-      dsimp only at run ⊢
-      obtain ⟨p, midP, hp, run⟩ := bind_body_ok run
-      have hp' := inductive.Nested.constructor_origin_src flat legal hp
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legal
+    | some val =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨s', midS, sRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨p_1, midP, hp, sRun⟩ := bind_body_ok sRun
+      have hp' : inductive.Nested.constructor_origin n input val = ok p_1 :=
+        inductive.Nested.constructor_origin_src flat legal hp
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
       have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
         rw [hpre] at legal; exact allReplies_suffix legal
+      obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok sRun
+      have legalS : AllReplies (LegalReply pureClosures own) midS := hmid ▸ legalAfter
       rw [hp', bind_ok]
-      obtain ⟨a, ha, run⟩ := bind_lift_ok run
-      rw [ha, bind_ok]
-      dsimp only at run ⊢
-      obtain ⟨v, hv, run⟩ := bind_lift_ok run
       rw [hv, bind_ok]
-      dsimp only at run ⊢
       obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
       rw [hld1, bind_ok]
-      dsimp only at run ⊢
-      cases hbd : ld1.binder with
-      | none =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-        rw [hv1, bind_ok]
-        dsimp only at run ⊢
-        obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-        rw [hidx, bind_ok]
-        dsimp only at run ⊢
-        exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-          (MBody.evalWith_call_ok run) flat legalAfter
-      | some binder =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨o, ho, run⟩ := bind_lift_ok run
-        rw [ho, bind_ok]
-        dsimp only at run ⊢
-        cases o with
-        | none =>
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legalAfter
-        | some original =>
-          dsimp only at run ⊢
-          obtain ⟨a, ha, run⟩ := bind_lift_ok run
-          rw [ha, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legalAfter
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { context with locals := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legalS
   · replace run := (evalWith_dite_neg inRange).symm.trans run
     rw [ite_eq_right inRange]
-    obtain ⟨stepEq, _⟩ := MBody.evalWith_lift_ok run
-    cases Result.ok_injective stepEq
     exact (MBody.evalWith_lift_ok run).1
-
-
 
 /-- A returning `source_error_loop3` run agrees with the source walk over `lc.bound`: it rewrites each
 declaration's binder origin through `constructor_origin` and its binder through the recorded `origins`, and
@@ -626,120 +545,42 @@ theorem inductive.Nested.source_error_loop3_src
     dsimp only at run ⊢
     cases hbo : ld.binder_origin with
     | none =>
-      rw [hbo] at run ⊢
-      dsimp only at run ⊢
+      rw [hbo] at run
+      dsimp only at ⊢
       obtain ⟨v, hv, run⟩ := bind_lift_ok run
       rw [hv, bind_ok]
-      dsimp only at run ⊢
       obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
       rw [hld1, bind_ok]
-      dsimp only at run ⊢
-      cases hbd : ld1.binder with
-      | none =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-        rw [hv1, bind_ok]
-        dsimp only at run ⊢
-        obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-        rw [hidx, bind_ok]
-        dsimp only at run ⊢
-        exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-          (MBody.evalWith_call_ok run) flat legal
-      | some binder =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨o, ho, run⟩ := bind_lift_ok run
-        rw [ho, bind_ok]
-        dsimp only at run ⊢
-        cases o with
-        | none =>
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legal
-        | some original =>
-          dsimp only at run ⊢
-          obtain ⟨a, ha, run⟩ := bind_lift_ok run
-          rw [ha, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legal
-    | some origin =>
-      rw [hbo] at run ⊢
-      dsimp only at run ⊢
-      obtain ⟨p, midP, hp, run⟩ := bind_body_ok run
-      have hp' := inductive.Nested.constructor_origin_src flat legal hp
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legal
+    | some val =>
+      rw [hbo] at run
+      dsimp only at ⊢
+      obtain ⟨s', midS, sRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨p_1, midP, hp, sRun⟩ := bind_body_ok sRun
+      have hp' : inductive.Nested.constructor_origin n input val = ok p_1 :=
+        inductive.Nested.constructor_origin_src flat legal hp
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
       have legalAfter : AllReplies (LegalReply pureClosures own) midP := by
         rw [hpre] at legal; exact allReplies_suffix legal
+      obtain ⟨hv, hmid⟩ := MBody.evalWith_lift_ok sRun
+      have legalS : AllReplies (LegalReply pureClosures own) midS := hmid ▸ legalAfter
       rw [hp', bind_ok]
-      obtain ⟨a, ha, run⟩ := bind_lift_ok run
-      rw [ha, bind_ok]
-      dsimp only at run ⊢
-      obtain ⟨v, hv, run⟩ := bind_lift_ok run
       rw [hv, bind_ok]
-      dsimp only at run ⊢
       obtain ⟨ld1, hld1, run⟩ := bind_lift_ok run
       rw [hld1, bind_ok]
-      dsimp only at run ⊢
-      cases hbd : ld1.binder with
-      | none =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-        rw [hv1, bind_ok]
-        dsimp only at run ⊢
-        obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-        rw [hidx, bind_ok]
-        dsimp only at run ⊢
-        exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-          (MBody.evalWith_call_ok run) flat legalAfter
-      | some binder =>
-        rw [hbd] at run ⊢
-        dsimp only at run ⊢
-        obtain ⟨o, ho, run⟩ := bind_lift_ok run
-        rw [ho, bind_ok]
-        dsimp only at run ⊢
-        cases o with
-        | none =>
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legalAfter
-        | some original =>
-          dsimp only at run ⊢
-          obtain ⟨a, ha, run⟩ := bind_lift_ok run
-          rw [ha, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
-          rw [hv1, bind_ok]
-          dsimp only at run ⊢
-          obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
-          rw [hidx, bind_ok]
-          dsimp only at run ⊢
-          exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
-            (MBody.evalWith_call_ok run) flat legalAfter
+      obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+      rw [hv1, bind_ok]
+      obtain ⟨index1, hidx, run⟩ := bind_lift_ok run
+      rw [hidx, bind_ok]
+      exact ih () (n, input, origins, { lc with bound := v1 }, index1) _ _ _
+        (MBody.evalWith_call_ok run) flat legalS
   · replace run := (evalWith_dite_neg inRange).symm.trans run
     rw [ite_eq_right inRange]
-    obtain ⟨stepEq, _⟩ := MBody.evalWith_lift_ok run
-    cases Result.ok_injective stepEq
     exact (MBody.evalWith_lift_ok run).1
 
 end Leap.Host.Transfer
