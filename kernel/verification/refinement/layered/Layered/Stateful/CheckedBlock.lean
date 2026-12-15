@@ -629,12 +629,10 @@ private theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {
   refine ⟨deviceReply, deviceReply_arcReplyOK, ?_⟩
   rw [generate_nested_eq_deviceReply]
   have hterms : EvalPollSim.TermsFlatWF s.t :=
-    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem,
-      ⟨fun fm h => (by rw [hstage.store.hintBasesUnpacked.1] at h; cases h),
-       fun fm h => (by rw [hstage.store.hintBasesUnpacked.2] at h; cases h)⟩⟩
+    ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem⟩
   exact EvalPollSim.inductive_generate_nested_flat_accepted hterms hstage.store.levelMap hstage.store.keys.tables.1
     hstage.store.keys.tables.2.1.base hstage.store.nameIntern hstage.store.declMap hstage.store.nameMap
-    hstage.views.localMap hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
+    hstage.views.closures hstoreLevels hstoreMap hflat hq hrun
 
 /-- m3-inductive §2.2 S0: the recorded input of the package-store split is the block's entry stage, with no rows
 declared yet. -/
