@@ -152,8 +152,9 @@ theorem inductive.Nested.recursor_names_src {n : inductive.Nested} {inds : Slice
     rw [stepEq, bind_ok]
   exact inductive.Nested.recursor_names_loop_src names keys intern nameMap decls legal run
 
-/-- `validate_all`'s formatting closure (`inductive.rs:1041`): the captured environment's names arena holds the
-record's name at the closure's captured index; the rest is pure formatting. -/
+/-- `validate_all`'s formatting closure (`inductive.rs:1041`): when no declaration was found, it reads the
+captured name from the environment's names arena to format the unknown-constant error; the rest is pure
+formatting. -/
 theorem
     inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once_src
     {c : inductive.validate_all.closure} {u : Unit}
@@ -246,8 +247,8 @@ theorem StdModel.any.i2652679222_src {self : core.slice.iter.Iter U32}
       exact hcall () (self_it, a1.2) mid1 r' mid' (MBody.evalWith_call_ok hrun) (ha12 ▸ hw') hq1
 
 /-- A returning pure run of `inductive::fresh_universe_loop` on a cursor of legal replies gives the source
-equation. The loop iterates the predicate over the slice and, while it holds, extends the name with the decimal
-index and recurses in tail position; the captured environment is unchanged throughout. -/
+equation. The loop iterates the predicate over the slice and, on each collision, builds a new candidate from
+`"u_"` and the decimal index and recurses in tail position; the captured environment is unchanged throughout. -/
 theorem inductive.fresh_universe_loop_src {ps : Slice U32} {env1 : env.Environment}
     {s : String} {idx : U64} {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
     (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord env1.names.base)
