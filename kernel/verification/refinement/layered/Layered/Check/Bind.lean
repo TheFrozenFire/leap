@@ -284,6 +284,32 @@ private theorem cast_usize_u32_val' {x : Usize} (h : x.val < 2 ^ 32) :
   rw [BitVec.toNat_setWidth]
   exact Nat.mod_eq_of_lt h
 
+/-- One pass of `consecutive`'s loop body: the free variables it compares are the ones at positions
+`i5` and `i5 - 1` of the bound variables. -/
+private theorem consecutive_step {ck : check.Checker} {vars : Slice U32} {xs : List (U32 × RawTerm)}
+    {i5 i9 : Usize} {i7 i8 i10 i11 i12 : U32}
+    (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
+    (hvar : ∀ (n : Usize) (h : U32) (hn : n.val < xs.length), Slice.index_usize vars n = Result.ok h →
+      termCell ck.en.t.scope h.val = some (.Free (xs[n.val]).1))
+    (hlt : i5.val < xs.length) (h1 : 1 ≤ i5.val)
+    (hi7 : Slice.index_usize vars i5 = Result.ok i7) (hi8 : check.Checker.free ck i7 = Result.ok i8)
+    (hi9 : lift (Std.Usize.wrapping_sub i5 1#usize) = Result.ok i9)
+    (hi10 : Slice.index_usize vars i9 = Result.ok i10) (hi11 : check.Checker.free ck i10 = Result.ok i11)
+    (hi12 : lift (Std.U32.wrapping_add i11 1#u32) = Result.ok i12) :
+    ∃ hv9 : i9.val = i5.val - 1, i8 = (xs[i5.val]).1 ∧ i11 = (xs[i9.val]'(by omega)).1 ∧
+      i12.val = i11.val + 1 := by
+  have hv9 : i9.val = i5.val - 1 := by
+    simp only [lift] at hi9
+    rw [← Result.ok_injective hi9]
+    exact usize_wrapping_pred_val i5 (by omega)
+  have e11 := checker_free_ok hok (hvar i9 i10 (by omega) hi10) hi11
+  refine ⟨hv9, checker_free_ok hok (hvar i5 i7 hlt hi7) hi8, e11, ?_⟩
+  have hroom := free_index_lt hok.terms (hvar i9 i10 (by omega) hi10)
+  rw [← e11] at hroom
+  simp only [lift] at hi12
+  rw [← Result.ok_injective hi12]
+  exact u32_wrapping_add_val _ _ (by change i11.val + 1 < 2 ^ 32; omega)
+
 /-- `consecutive`'s loop (`check.rs:258-265`): `true` means each variable from position `i5` on is
 one above its predecessor. -/
 theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.Terms) (s : nbe.Store)
@@ -323,18 +349,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     obtain ⟨i10, hi10, h⟩ := bind_eq_ok h
     obtain ⟨i11, hi11, h⟩ := bind_eq_ok h
     obtain ⟨i12, hi12, h⟩ := bind_eq_ok h
-    have hv9 : i9.val = i5.val - 1 := by
-      simp only [lift] at hi9
-      rw [← Result.ok_injective hi9]
-      exact usize_wrapping_pred_val i5 (by omega)
-    have e8 := checker_free_ok hok (hvar i5 i7 hlt' hi7) hi8
-    have e11 := checker_free_ok hok (hvar i9 i10 (by omega) hi10) hi11
-    have hv12 : i12.val = i11.val + 1 := by
-      have hroom := free_index_lt hok.terms (hvar i9 i10 (by omega) hi10)
-      rw [← e11] at hroom
-      simp only [lift] at hi12
-      rw [← Result.ok_injective hi12]
-      exact u32_wrapping_add_val _ _ (by change i11.val + 1 < 2 ^ 32; omega)
+    obtain ⟨hv9, e8, e11, hv12⟩ := consecutive_step hok hvar hlt' h1 hi7 hi8 hi9 hi10 hi11 hi12
     split at h
     · cases Result.ok_injective h
     · rename_i hne

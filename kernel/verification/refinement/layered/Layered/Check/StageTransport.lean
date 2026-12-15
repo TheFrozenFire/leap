@@ -276,7 +276,7 @@ displaying `Nat` has no parameters and constructors displaying `Nat.zero` and `N
 theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {dsMeta : List env.Decl}
     {base : U32 → Option env.Decl} {ev : env.Environment} {recursive reflexive : Bool} {res : U32}
     (hMeta : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.zip ils) dsMeta)
-    (hils : ils.length = inds.length) (hw : ArenaWF ev.names)
+    (hils : ils.length = inds.length)
     (hval : ∀ n ∈ inds.map (·.d.name), ∃ d,
       dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) base n =
         some d ∧ ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
@@ -309,11 +309,11 @@ theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {d
     refine family_text_not_ctor (d := { ik.1.d with
         kind := (env.Kind.Inductive ik.1.params ik.1.indices ik.1.ctors recursive reflexive 0#usize ik.1.all res ik.2),
         identity := some ident })
-      (Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+      (Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
       ⟨_, _, _, _, _, _, _, _, _, rfl⟩
   · obtain ⟨ik, hik, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn
     obtain ⟨cs, r1, r2, r3, all, r4, r5, hk, z, s, hzs, hz, hs⟩ :=
-      nat_family_shape (Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+      nat_family_shape (Layered.Terms.arena_index_of_cell (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
     simp only [env.Kind.Inductive.injEq] at hk
     obtain ⟨hp, -, hc, -⟩ := hk
     refine ⟨ik.1, (List.of_mem_zip hik).1, hp, z, s, ?_, ?_, ?_⟩

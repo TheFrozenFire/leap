@@ -17,7 +17,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
+variable {rows : U32 → Option env.Decl}
 
 /-- The raw data of a recursive field: the field local, the family index, the index arguments of
 its family, and its argument locals. -/
@@ -165,7 +165,6 @@ theorem forall₂_getElem?_some {α β : Type} {R : α → β → Prop} :
   | _, _, .cons hr _, 0, _, hx => by simp at hx; subst hx; exact ⟨_, rfl, hr⟩
   | _, _, .cons _ hrest, _ + 1, _, hx => by simpa using forall₂_getElem?_some hrest (by simpa using hx)
 
-include hF in
 /-- `Terms::app` on the engine's terms as a checker step. -/
 theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : term.Terms} {rf ra : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
@@ -174,7 +173,7 @@ theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : te
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
   unfold term.Terms.app at h
   obtain ⟨hinv', ho', hX, hxN, hxL, hr⟩ :=
-    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
+    hinv.node_step ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
   exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
 
 /-- `inductive.rs:minor_premise`'s loop over the fields and their shapes: each recursive field
@@ -209,7 +208,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
     hihpos rmt hrmt
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨f, shape, rfl, hfst, hsnd⟩
   · -- end of the fields: bind the hypotheses, then the fields, and open the minor premise
@@ -220,11 +219,11 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
     obtain ⟨rfl, rfl⟩ := hR
     simp only at hs6
     obtain ⟨⟨mt2, ckA⟩, hb1, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs6
     obtain ⟨⟨mt3, ckB⟩, hb2, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs6
     obtain ⟨⟨r, ckC⟩, hcl, hs6⟩ := bind_eq_ok hs6
-    try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs6
     have hdi : (alloc.vec.Vec.deref ihs).val = ihs.val := by simp [alloc.vec.Vec.deref]
     have hdf : (alloc.vec.Vec.deref fields).val = fields.val := by simp [alloc.vec.Vec.deref]
     obtain ⟨hqA, hrA⟩ := checker_bind_post hinv ho hne (by rw [hdi]; exact hih.1)
@@ -243,7 +242,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       simp only [Sum.inr.injEq, Prod.mk.injEq] at h'
       obtain ⟨rfl, rfl, rfl⟩ := h'
       obtain ⟨x, hxlen, hlocC, -, hxC, -, hcellx, -, -, -, hgCl, GC, hqC, -⟩ :=
-        checked_local_ok nativeAuthorizedFrame hqB.inv hqB.outer hcl
+        checked_local_ok hqB.inv hqB.outer hcl
       have hgC : ckC.gadgets = c.gadgets := by
         obtain ⟨_, hckA, -⟩ := checker_bind_scope hb1
         obtain ⟨_, hckB, -⟩ := checker_bind_scope hb2
@@ -277,10 +276,10 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       | some _ => exact hvs.elim
       | none =>
       cases Result.ok_injective hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs6
       obtain ⟨opened1, hop1, hs6⟩ := bind_eq_ok hs6
       cases Result.ok_injective hs6
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       have hop1v := Layered.Nbe.vec_push hop1
       obtain ⟨G', w, zq, new, hq', hgR, hstR, hw, hrecs, hnew, hz, hzq, hhs, hord, hfr⟩ :=
         ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h z recs ck' rfl G Δ hinv ho hne hgI mqs hmq pqs hps
@@ -294,9 +293,9 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       | some sh =>
       obtain ⟨rsh, n0⟩ := sh
       obtain ⟨hrsh, hn0⟩ := hvs
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs7
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs7
       obtain ⟨⟨rT, ckT⟩, htel, hs7⟩ := bind_eq_ok hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs7
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs7
       obtain ⟨s8, hs8, hs7⟩ := bind_eq_ok hs7
       cases rT with
       | Err _ =>
@@ -306,7 +305,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         cases Result.ok_injective h
       | Ok val =>
       obtain ⟨values, family⟩ := val
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs8
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs8
       obtain ⟨i3, hi3, hs8⟩ := bind_eq_ok hs8
       obtain ⟨s9, hs9, hs8⟩ := bind_eq_ok hs8
       split at hs9
@@ -351,7 +350,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         rw [hxs, WP.spec_ok] at hsp
         rw [← hs10v]; exact (congrArg Slice.val hsp).symm
       obtain ⟨⟨o1, ck1⟩, hia, hs9⟩ := bind_eq_ok hs9
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs9
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs9
       obtain ⟨r1, hr1o, hs9⟩ := bind_eq_ok hs9
       obtain ⟨s11, hs11, hs9⟩ := bind_eq_ok hs9
       cases o1 with
@@ -371,19 +370,19 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       obtain ⟨hck1, ind, hind, hhead, hlenS, hpS, hisS, -⟩ :=
         ind_app_some hq1.outer.store.terms.store hr1 hia
       subst ck1
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       obtain ⟨i5, hi5, hs11⟩ := bind_eq_ok hs11
       have hi5v := Layered.Nbe.slice_index_usize_eq hi5
       obtain ⟨⟨m, t⟩, hm, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       obtain ⟨⟨fx, t1⟩, hfx, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       obtain ⟨⟨it, t2⟩, hit, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       obtain ⟨⟨it1, ck2⟩, hbd, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       obtain ⟨⟨r2, ck3⟩, hcl, hs11⟩ := bind_eq_ok hs11
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs11
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs11
       cases r2 with
       | Err _ =>
         cases Result.ok_injective hs11
@@ -399,24 +398,24 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       cases Result.ok_injective hs9
       cases Result.ok_injective hs8
       cases Result.ok_injective hs7
-      try simp only [Aeneas.Std.uncurry_apply_pair] at hs6
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs6
       obtain ⟨opened1, hop1, hs6⟩ := bind_eq_ok hs6
       cases Result.ok_injective hs6
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
       -- the motive application, the field application and the hypothesis type
       have hmq1 := hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals
       obtain ⟨mq, hmqi, hvm⟩ := forall₂_getElem?_some hmq1 hi5v
       have hlocT : ckT.en.locals.val ≠ [] := by
         obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
       obtain ⟨-, -, hcm, -, -⟩ := hvm
-      obtain ⟨hqM, hrM⟩ := apps_post nativeAuthorizedFrame hq1.inv hq1.outer (fun _ => hlocT) (.free hcm)
+      obtain ⟨hqM, hrM⟩ := apps_post hq1.inv hq1.outer (fun _ => hlocT) (.free hcm)
         (by simpa [alloc.vec.Vec.deref] using hisS) hm
       obtain ⟨-, -, hcf, -, -⟩ := hvf.grow hq1.xN hq1.locals
       have hdxs : (alloc.vec.Vec.deref xs).val = ws := by simp [alloc.vec.Vec.deref, hxsv]
-      obtain ⟨hqX, hrX⟩ := apps_post nativeAuthorizedFrame hqM.inv hqM.outer (fun _ => hlocT)
+      obtain ⟨hqX, hrX⟩ := apps_post hqM.inv hqM.outer (fun _ => hlocT)
         ((RawTermDenotes.free hcf).mono hqM.xN.cells)
         (by rw [hdxs]; exact (varOK_args hrun.1).imp fun _ _ h => h.mono hqM.xN.cells) hfx
-      obtain ⟨hqA, hrA⟩ := app_post nativeAuthorizedFrame hqX.inv hqX.outer (hrM.mono hqX.xN.cells) hrX hit
+      obtain ⟨hqA, hrA⟩ := app_post hqX.inv hqX.outer (hrM.mono hqX.xN.cells) hrX hit
       have hxT := (hqM.trans hqX).trans hqA
       have hxqpos : ∀ q ∈ xq, 0 < q.1.val := by
         intro q hq
@@ -428,7 +427,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         (by rw [hdxs]; exact (hrun.grow hxT.xN hxT.locals).1)
         (by rw [hdxs, hrun.1.length_eq]; exact length_lt_of_pairwise_pos hrun.2 hxqpos) hrA hbd
       obtain ⟨x2, hx2len, hloc3, -, hx3, -, hcellx2, -, -, -, hg3, G3, hq3, -⟩ :=
-        checked_local_ok nativeAuthorizedFrame hqB.inv hqB.outer hcl
+        checked_local_ok hqB.inv hqB.outer hcl
       have hg3eq : ck3.gadgets = ckT.gadgets := by
         obtain ⟨_, hck2, -⟩ := checker_bind_scope hbd
         rw [hg3, hck2]
@@ -530,16 +529,15 @@ theorem minor_premise_loop_err (inds : Slice inductive.Ind) (params levels motiv
   intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 s4 e c2 s5 sq6 sq7 e1 c3
     out h0 r ck' hout
   obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hA
+  simp only [Aeneas.Std.uncurry_apply_pair] at hA
   obtain ⟨s6, hs6, hB⟩ := bind_eq_ok hA
   cases s6 with
   | inl r0 =>
     cases Result.ok_injective hB
     cases hout
     unwind hs6
-    all_goals
-      cases Result.ok_injective hs6
-      try exact ⟨_, rfl⟩
+    all_goals cases Result.ok_injective hs6
+    all_goals exact ⟨_, rfl⟩
   | inr s7 =>
     cases s7 with
     | inl t => exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hB r ck' hout
@@ -547,7 +545,6 @@ theorem minor_premise_loop_err (inds : Slice inductive.Ind) (params levels motiv
       cases Result.ok_injective hB
       cases hout
 
-include hF in
 /-- `inductive.rs:minor_premise`: the constructor's fields are opened after its parameters, its return
 type is the block type `inds[idx]` at the levels, and the minor premise is a fresh checked local whose
 type binds the fields, then the induction hypotheses of `MinorWalk`, over the motive `motives[idx]` at
@@ -594,7 +591,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
       ∀ q ∈ minorOpened fqs w zq, ck.en.locals.val.length ≤ q.1.val := by
   unfold inductive.minor_premise at h
   obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val =>
@@ -605,7 +602,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     cases (Prod.mk.inj (Result.ok_injective h)).1
   rename_i hlen
   obtain ⟨⟨o, ck2⟩, hia, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
   cases o with
   | none =>
@@ -616,18 +613,18 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   | some v =>
   cases Result.ok_injective hr1
   obtain ⟨idx, is⟩ := v
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨cf, t⟩, hcfn, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨cv, t1⟩, hcv, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨cv1, t2⟩, hcv1, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
   obtain ⟨⟨mt, t3⟩, hmt, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨⟨mt1, t4⟩, hmt1, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨opened, hop, h⟩ := bind_eq_ok h
   obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
   unfold core.slice.Slice.iter at hi3
@@ -650,26 +647,26 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   obtain ⟨⟨hz, hf, hv⟩, hck⟩ := h'
   subst i4 fields0 v ck3
   -- the fields and the return type
-  obtain ⟨G1, rbP, fqs, rbF, hq1, hg1I, hst1, hpeel, ⟨hP, hhP⟩, hrun, hfresh, hfp, -, hret⟩ := ctor_fields_ok nativeAuthorizedFrame hcf hinv ho hrc hps
+  obtain ⟨G1, rbP, fqs, rbF, hq1, hg1I, hst1, hpeel, ⟨hP, hhP⟩, hrun, hfresh, hfp, -, hret⟩ := ctor_fields_ok hcf hinv ho hrc hps
   obtain ⟨hck2, ind, hind, hhead, hlenS, hpS, hisS, -⟩ := ind_app_some hq1.outer.store.terms.store hret hia
   subst ck2
   have hloc1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
-  obtain ⟨hqC, hrC⟩ := constant_post nativeAuthorizedFrame hq1.inv hq1.outer hcfn
+  obtain ⟨hqC, hrC⟩ := constant_post hq1.inv hq1.outer hcfn
   have hps1 := hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals
-  obtain ⟨hqP, hrP⟩ := apps_post nativeAuthorizedFrame hqC.inv hqC.outer (fun _ => hloc1) hrC
+  obtain ⟨hqP, hrP⟩ := apps_post hqC.inv hqC.outer (fun _ => hloc1) hrC
     ((varOK_args hps1).imp fun _ _ h => h.mono hqC.xN.cells) hcv
   have hdf : (alloc.vec.Vec.deref fields).val = fields.val := by simp [alloc.vec.Vec.deref]
   have hxCP := hqC.trans hqP
-  obtain ⟨hqF, hrF⟩ := apps_post nativeAuthorizedFrame hqP.inv hqP.outer (fun _ => hloc1)
+  obtain ⟨hqF, hrF⟩ := apps_post hqP.inv hqP.outer (fun _ => hloc1)
     hrP (by rw [hdf]; exact (varOK_args hrun.1).imp fun _ _ h => h.mono hxCP.xN.cells) hcv1
   have hi2v := Layered.Nbe.slice_index_usize_eq hi2
   obtain ⟨mq, hmqi, hvm⟩ := forall₂_getElem?_some (hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals) hi2v
   obtain ⟨-, -, hcm, -, -⟩ := hvm
   have hxCF := hxCP.trans hqF
-  obtain ⟨hqM, hrM⟩ := apps_post nativeAuthorizedFrame hqF.inv hqF.outer (fun _ => hloc1)
+  obtain ⟨hqM, hrM⟩ := apps_post hqF.inv hqF.outer (fun _ => hloc1)
     ((RawTermDenotes.free hcm).mono hxCF.xN.cells)
     (by simpa [alloc.vec.Vec.deref] using hisS.imp fun _ _ h => h.mono hxCF.xN.cells) hmt
-  obtain ⟨hqA, hrA⟩ := app_post nativeAuthorizedFrame hqM.inv hqM.outer hrM (hrF.mono hqM.xN.cells) hmt1
+  obtain ⟨hqA, hrA⟩ := app_post hqM.inv hqM.outer hrM (hrF.mono hqM.xN.cells) hmt1
   have hx1 := ((hxCF.trans hqM).trans hqA)
   have h04 := hq1.trans hx1
   have hopv : opened.val = params.val := by
@@ -806,7 +803,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
   intro loop ih iter ck minors ctor_args out h ms cas ck' hout G Δ hinv ho hne hgI pqs hps mqs hmq crs hcr hlen
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨c, sv, rfl, hfst, hsnd⟩
   · simp only at h
     have h' := Result.ok_injective h
@@ -830,16 +827,16 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
     dsimp only at h
     obtain ⟨⟨r, ck1⟩, hmp, h⟩ := bind_eq_ok h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok val =>
     obtain ⟨minor, fields, recursive⟩ := val
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
     obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
     obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hgI1, hst1, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
-      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok nativeAuthorizedFrame hmp hinv ho hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
+      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok hmp hinv ho hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
     have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
     obtain ⟨G', newM, newA, hq', hgR, hstR, hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
       ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hne1 hgI1 pqs
@@ -873,8 +870,6 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       · exact hfr _ (by simp [minorOpened])
       · exact le_trans hl01 (hMqf q hq)
 
-include hF in
-include hF in
 /-- `inductive.rs:minor_premises`: every constructor's minor premise and arguments satisfy `MinorCert`. -/
 theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}

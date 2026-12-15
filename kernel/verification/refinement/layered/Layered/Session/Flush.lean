@@ -23,7 +23,7 @@ theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k 
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
     (hinst : InstOK t') (hcN : ∀ i, termCell t'.scope i = termCell inp.t.scope i)
     (hcL : ∀ i, arenaCell t'.u.levels i = arenaCell inp.t.u.levels i)
-    (hback : TermsBackingKept inp.t t') :
+    (hback : TermsFlatBasesKept inp.t t') :
     InputCore { inp with t := t' } rows k := by
   sorry
 
@@ -41,6 +41,28 @@ theorem terms_retire_map_flat {t t' : term.Terms} {lease : term.TermsLease}
   obtain ⟨_, _, hi⟩ := bind_eq_ok hi
   obtain ⟨_, _, hi⟩ := bind_eq_ok hi
   cases Result.ok_injective hi
+  rfl
+
+/-- The worker shares the caller’s universe map base. -/
+theorem terms_fork_leased_child_map_base {t child parent' : term.Terms} {lease : term.TermsLease}
+    (h : term.Terms.fork_leased t = .ok ((child, lease), parent')) :
+    child.u.map.base = t.u.map.base := by
+  unfold term.Terms.fork_leased at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨⟨u, lv, mp⟩, u1⟩, hu, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).1).1
+  unfold term.Universes.fork_leased at hu
+  obtain ⟨_, _, hu⟩ := bind_eq_ok hu
+  obtain ⟨⟨⟨m, ml⟩, i⟩, hi, hu⟩ := bind_eq_ok hu
+  cases (Prod.mk.inj (Result.ok_injective hu)).1
+  unfold verified_interner.Interner.fork_leased at hi
+  iterate 5 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
+  obtain ⟨base, cloned, hi⟩ := bind_eq_ok hi
+  change Result.ok t.u.map.base = .ok base at cloned
+  cases Result.ok_injective cloned
+  obtain ⟨_, _, hi⟩ := bind_eq_ok hi
+  cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hi)).1).1
   rfl
 
 theorem terms_fork_leased_map_flat {t child parent' : term.Terms} {lease : term.TermsLease}
@@ -74,7 +96,7 @@ theorem settle_loop_terms (batch : parse.Batch) :
       StoreOK out.1.t.u.levels out.1.t.scope ∧ LevelArenaWF out.1.t.u.levels ∧ InstOK out.1.t ∧
       (∀ k, termCell out.1.t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell out.1.t.u.levels k = arenaCell inp.t.u.levels k) ∧
-      TermsBackingKept inp.t out.1.t := by
+      TermsFlatBasesKept inp.t out.1.t := by
   sorry
 
 /-! ### Steps of a settlement -/
@@ -89,7 +111,7 @@ structure SettleFrame (a b : parse.Input) : Prop where
   inst : InstOK b.t
   nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
   levelCells : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
-  termsBacking : TermsBackingKept a.t b.t
+  termsBacking : TermsFlatBasesKept a.t b.t
   env : EnvAgrees b.env a.env
   cache : b.env.checking_cache = a.env.checking_cache
   compact : b.env.compact_name_intern = a.env.compact_name_intern
@@ -114,18 +136,11 @@ theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
     (hcN : ∀ k, termCell b.t.scope k = termCell a.t.scope k)
     (hcL : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k)
-    (hback : TermsBackingKept a.t b.t) : SettleFrame a b := by
-  sorry
-
-/-- Retiring the batch's environment snapshot is a settlement step. -/
-theorem release_batch_frame {a b : parse.Input} {batch : parse.Batch}
-    (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
-    (hnt : FlushNameTablesOK a.env) (h : parse.Input.release_batch a batch = Result.ok b) :
-    SettleFrame a b ∧ FlushNameTablesOK b.env := by
+    (hback : TermsFlatBasesKept a.t b.t) : SettleFrame a b := by
   sorry
 
 /-- Rechecking a reordered batch on a forked copy of the frozen terms is a settlement step. -/
-theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.Batch} {seen : Slice Bool}
+theorem recheck_frame {a b : parse.Input} {batch : parse.Batch} {seen : Slice Bool}
     {before : Usize} {o : Option (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.recheck a batch seen before = Result.ok (o, b)) :
@@ -133,7 +148,7 @@ theorem recheck_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {batch : parse.B
   sorry
 
 /-- Every returned settlement is a settlement step followed by the import of its verdict's diagnostic into the settled terms. -/
-theorem settle_batch_pre (hArc : ArcGetMutLaw) {a out : parse.Input}
+theorem settle_batch_pre {a out : parse.Input}
     {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
@@ -178,7 +193,7 @@ theorem dispatch_loop_frame {T1 : Type}
   sorry
 
 /-- Dispatching the queued jobs as a batch is a settlement step on either verdict. -/
-theorem dispatch_batch_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
+theorem dispatch_batch_frame {a b : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched × parse.Batch) (error_ast.Error error.Diagnostic)}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
     (hnt : FlushNameTablesOK a.env) (h : parse.Input.dispatch_batch a budgets useNsLex = Result.ok (r, b)) :
@@ -189,19 +204,19 @@ theorem dispatch_batch_frame (hArc : ArcGetMutLaw) {a b : parse.Input} {budgets 
 
 /-- The core after every returned check of the queued jobs: dispatch and settlement are settlement steps, and the
 settlement's verdict imports its diagnostic into the settled terms. -/
-theorem InputCore.check_queued (hArc : ArcGetMutLaw) {a out : parse.Input} {budgets : Usize × Usize}
+theorem InputCore.check_queued {a out : parse.Input} {budgets : Usize × Usize}
     {useNsLex : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.check_queued_with_order a budgets useNsLex = Result.ok (r, out)) : InputCore out rows k := by
   sorry
 
 /-- The core after every returned flush. -/
-theorem InputCore.flush (hArc : ArcGetMutLaw) {a out : parse.Input}
+theorem InputCore.flush {a out : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
     (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k :=
   input_flush_preserves (fun s => InputCore s rows k)
-    (fun ha hq => ha.check_queued hArc hq)
+    (fun ha hq => ha.check_queued hq)
     (fun ha _ => ha.congr rfl rfl rfl rfl rfl) hc h
 
 end Layered.Session

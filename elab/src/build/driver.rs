@@ -302,7 +302,8 @@ fn build_with(
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let (mut settings, leap_only, olean_only) = match inputs {
+    let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
+    let (mut settings, leap_only, olean_only, skip_precompile, native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
             if super::plan::synchronous_pass() {
@@ -311,18 +312,20 @@ fn build_with(
                     settings.insert(m.to_owned(), row);
                 }
             }
-            (settings, false, false)
+            (settings, false, false, rustc_hash::FxHashSet::default(), std::collections::HashMap::new())
         }
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
-            crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            (rows.settings(), rows.leap_only, rows.olean_only)
+            let resolved = rows.resolve_natives_for_run(plan);
+            crate::elab::lean_meta::precompiled::set_natives(resolved.files);
+            (rows.settings(), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
     #[derive(serde::Deserialize)]
     struct Precompile { precompile: bool }
     crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
-        .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+        .filter(|(m, row)| !skip_precompile.contains(m.as_str())
+            && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
     let static_roots: Vec<String> = if program_extra.is_empty() {
         layout.roots(&order).into_iter().map(str::to_owned).collect()
@@ -350,6 +353,7 @@ fn build_with(
     // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
+    let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     startup_phase("dependency snapshot", &mut phase);
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
@@ -490,7 +494,7 @@ fn build_with(
         let mut prefixes = Vec::new();
         for &k in &order {
             let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
-            let prefix: Vec<_> = pexport.parser_sources(&module.imports).into_iter()
+            let prefix: Vec<_> = pexport.parser_sources(&module.imports, layout.module[k]).into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
             if !seen.contains(&prefix) {
                 prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());
@@ -585,16 +589,19 @@ fn build_with(
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
     };
-    if cx.e.m.kernel.is_some() {
-        install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
-    }
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        // The kernel knows the build's own modules by their index here, which their sections name.
-        let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
-            .map(|k| (k as u32, layout.names[k].clone()))
-            .collect();
-        kernel.register_modules(&mods).expect("register the build's modules");
-        cx.e.m.root_kernels.sources.registered.extend(mods);
+    let defer_kernel_init = lanes.is_some() && program_extra.is_empty() && cx.e.m.kernel.is_some();
+    if !defer_kernel_init {
+        if cx.e.m.kernel.is_some() {
+            install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+        }
+        if let Some(kernel) = &mut cx.e.m.kernel {
+            // The kernel knows the build's own modules by their index here, which their sections name.
+            let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
+                .map(|k| (k as u32, layout.names[k].clone()))
+                .collect();
+            kernel.register_modules(&mods).expect("register the build's modules");
+            cx.e.m.root_kernels.sources.registered.extend(mods);
+        }
     }
     // Restore any split-off program suffix modules over the cached base snapshot.
     for (idx, (dep_mod, _)) in program_extra.iter().enumerate() {
@@ -617,49 +624,6 @@ fn build_with(
     let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
-        // Pre-warm the most common module `settings` JSON (e.g. Mathlib's) BEFORE warming `dependency_states`
-        // so forked lanes match `file_setup` and keep all zygote-warmed dependency extension states.
-        {
-            let mut counts: FxHashMap<Option<&str>, usize> = FxHashMap::default();
-            for &k in &order {
-                let s = settings.get(&layout.names[k]).map(|raw| raw.get());
-                *counts.entry(s).or_default() += 1;
-            }
-            if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
-                crate::elab::lean_meta::warm_import_settings(&mut cx.e, common);
-            }
-        }
-        // Hot scoped extensions' states for the dependency-image imports every lane's target starts with, folded once here.
-        let mut entered_target = None;
-        for target in crate::elab::lean_meta::parser_decode_cover_targets(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-        }
-        for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&cx.e, &planned_modules) {
-            if entered_target != Some(target) {
-                let mod_name = cx.e.m.modules.as_ref().expect("the build's modules").name(target);
-                enter_module_name(&mut cx, mod_name);
-                entered_target = Some(target);
-                cx.e.lean_meta_warm_image_parser_decodes();
-                cx.e.lean_meta_warm_source_map_base();
-            }
-            cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
-        }
-        if entered_target.is_some() {
-            cx.e.lean_meta_warm_scoped_setups();
-            crate::elab::lean_meta::warm_unmodified_export_empty(&mut cx.e);
-            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
-                cx.ps.import_aliases(aliases);
-            }
-            crate::elab::lean_meta::on_zygote_restore(&cx.e, "", true);
-            cx.e.m.root_kernels.close();
-        }
-        crate::elab::lean_meta::freeze_import_layers();
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
             && parser_bootstrap.is_none()
@@ -671,13 +635,30 @@ fn build_with(
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
-        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache);
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
+        let ws_kernel_source = (defer_kernel_init
+            && matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && dep_kernel_cache.is_none()
+            && cached.is_some())
+            .then_some(cache_source);
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init);
         zygote.publish_cached();
+        let _ws_kernel_lease = if defer_kernel_init {
+            zygote.init_kernel_image(
+                bootstrap_lease.as_ref().expect("the dependencies' kernel image"),
+                ws_kernel_source,
+            )
+        } else {
+            None
+        };
         if zygote.remaining_unpublished() > 1 {
+            zygote.warm_for_multi_lane(&settings);
             zygote.build_image_caches();
-            crate::elab::return_freed_memory();
         }
+        crate::elab::return_freed_memory();
+        crate::elab::lean_meta::freeze_import_layers();
         super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -694,6 +675,7 @@ fn build_with(
                 if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
                     zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
+                zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
                 drop(cx.e.m.kernel.take());
@@ -777,15 +759,19 @@ fn build_with(
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
-        if failure.is_some_and(|f| f.kernel_lost) && cx.e.m.kernel.is_some() {
-            // The module's request was running when the kernel process ended: it builds with a kernel process of its
-            // own, so that if it ends that one too, no other module's kernel ends with it.
-            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
-            cx.e.m.kernel = Some(own);
-        }
         // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
         // it only once the imports of its module are published, so a missing one would never come.
         let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
+        if needs_dedicated_kernel(failure, blocker.is_some(), theirs, cx.e.m.kernel.is_some()) {
+            // The module's request was running when the kernel process ended: it builds with a kernel process of its
+            // own, so that if it ends that one too, no other module's kernel ends with it. Record the active module
+            // before reconstruction so a persistent bootstrap/load EOF charges `m` instead of replaying without
+            // `active.json`.
+            recovery.enter(m, Phase::Build);
+            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
+            cx.e.m.kernel = Some(own);
+            recovery.leave();
+        }
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, theirs && !recovery::in_lane()));
         if theirs && cached.is_none() {
             panic!("{m}: no checkpoint of it, which the module this lane builds imports");
@@ -847,12 +833,18 @@ fn build_with(
         } else {
             let settings = settings.remove(m);
             // The module's module key and key in the user's cache, and the cache's artifact of it.
-            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get())));
+            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get()), native_keys.get(m).map(String::as_str)));
             let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup(key, &layout.files[k])?;
-                // `--no-olean`: neither a stand-in of stock's build nor a module built over one.
-                if leap_only && !super::user_cache::leap_built(cache, &entry) { return None; }
+                let entry = cache.lookup_in(key, &layout.files[k], &workspace, leap_only)?;
+                // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
+                // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
+                if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                    && layout.oleans[k].is_none()
+                    && super::user_cache::stand_in(cache, &entry)
+                {
+                    return None;
+                }
                 cache.fetch(&entry.artifact, &cx.artifacts.dir);
                 Some(entry)
             });
@@ -873,78 +865,126 @@ fn build_with(
                 }
                 from_cache = true;
                 Status::Built { compared: None }
-            } else if let Some(olean) = layout.oleans[k].clone()
-                && match failure.and_then(|f| f.olean.as_ref()) {
-                    // A conversion that faulted (a malformed or unexpected `.olean`) leaves the module to its source.
-                    Some(cause) => { eprintln!("{m}: its stock .olean is not used: {}: {}", cause.stage(), cause.reason()); false }
-                    None => true,
-                }
-                && let Some(stood) = {
-                    // Stock's build of the module, which Lake's build takes as up to date, rather than ours: converted once,
-                    // into an artifact the user's cache keeps under the module's key.
-                    recovery.enter(m, Phase::Olean);
-                    let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
-                        module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
-                    // The modules of its import closure leap built itself, but the toolchain's ([`mixing`]).
-                    let leap_built: Vec<(String, std::path::PathBuf)> = {
-                        let mut seen = vec![false; layout.names.len()];
-                        let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
-                        let mut out = Vec::new();
-                        while let Some(j) = todo.pop() {
-                            if std::mem::replace(&mut seen[j], true) { continue; }
-                            todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
-                            let n = &layout.names[j];
-                            let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.stand_in[j] };
-                            if own && !crate::elab::lean_meta::toolchain_module(n) { out.push((n.clone(), layout.files[j].clone())); }
-                        }
-                        out
-                    };
-                    let i0 = crate::instr::count_with_workers();
-                    let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
-                        &leap_built, start, &mut stages);
-                    stages.stand_in += crate::instr::count_with_workers() - i0;
-                    recovery.leave();
-                    match r {
-                        Ok(messages) => Some(messages),
-                        Err(e) => {
-                            // A module the conversion cannot take is built from source, as if it had no `.olean`.
-                            eprintln!("{m}: its stock .olean is not used: {e}");
-                            // What the conversion added goes; the kernel's module transaction is rolled back already.
-                            crate::elab::lean_meta::drop_records(m);
-                            forget_since(&mut cx.e.m, start);
-                            None
-                        }
-                    }
-                }
-            {
-                // The messages stock's build logged, which Lake replays for the module.
-                let messages = stood;
-                from_olean_module = true;
-                if !messages.is_empty() {
-                    std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
-                    if top_out != cx.out {
-                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
-                    }
-                }
-                if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
-                }
-                Status::Built { compared: None }
-            } else if olean_only {
-                Status::Failed {
-                    stage: "olean".into(),
-                    command: None,
-                    line: None,
-                    kind: None,
-                    reason: "no up-to-date stock .olean (from-source build disabled)".into(),
-                }
             } else {
+                let mut olean_error: Option<OleanError> = None;
+                let stood = if let Some(olean) = layout.oleans[k].clone() {
+                    if let Some(cause) = failure.and_then(|f| f.olean.as_ref()) {
+                        // A conversion that faulted on an earlier attempt (discarded via clean-process recovery)
+                        // leaves this fresh process cleanly ready to build the module from source (or fail in
+                        // `--olean-only` mode).
+                        let reason = format!("{}: {}", cause.stage(), cause.reason());
+                        eprintln!("{m}: its stock .olean is not used: {reason}");
+                        olean_error = Some(OleanError::retryable(reason));
+                        None
+                    } else {
+                        // Stock's build of the module, which Lake's build takes as up to date, rather than ours: converted once,
+                        // into an artifact the user's cache keeps under the module's key.
+                        recovery.enter(m, Phase::Olean);
+                        let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
+                            module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
+                        // The modules of its import closure leap built itself, but the toolchain's ([`mixing`]).
+                        let leap_built: Vec<(String, std::path::PathBuf)> = {
+                            let mut seen = vec![false; layout.names.len()];
+                            let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
+                            let mut out = Vec::new();
+                            while let Some(j) = todo.pop() {
+                                if std::mem::replace(&mut seen[j], true) { continue; }
+                                todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
+                                let n = &layout.names[j];
+                                let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.stand_in[j] };
+                                if own && !crate::elab::lean_meta::toolchain_module(n) { out.push((n.clone(), layout.files[j].clone())); }
+                            }
+                            out
+                        };
+                        let i0 = crate::instr::count_with_workers();
+                        let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
+                            &leap_built, start, &mut stages);
+                        stages.stand_in += crate::instr::count_with_workers() - i0;
+                        match r {
+                            Ok(stood) => {
+                                recovery.leave();
+                                Some(stood)
+                            }
+                            Err(OleanError::Retryable { kind, reason }) => {
+                                recovery.leave();
+                                // Confirmed pre-commit failure with clean rollback: safe to build from source
+                                // in-process (or report cleanly in `--olean-only` mode).
+                                eprintln!("{m}: its stock .olean is not used: {reason}");
+                                olean_error = Some(OleanError::Retryable { kind, reason });
+                                None
+                            }
+                            Err(OleanError::Irreversible { kind, reason }) => {
+                                if recovery.active() {
+                                    // Kernel state was already committed or rollback failed: never retry from source
+                                    // on this tainted worker. Panic before `recovery.leave()` so `Phase::Olean`
+                                    // clean-process recovery discards this worker/kernel and replays in a fresh
+                                    // process (without caching any stand-in artifact).
+                                    panic!("irreversible stock .olean conversion failure for {m}: {reason}");
+                                }
+                                recovery.leave();
+                                // Unsupervised direct worker: poison the kernel and propagate failure without
+                                // retrying from source or writing any cache entry.
+                                cx.e.m.kernel = None;
+                                cx.unloaded = Some(format!("kernel tainted after irreversible .olean failure in {m}: {reason}"));
+                                eprintln!("{m}: its stock .olean conversion failed irreversibly: {reason}");
+                                olean_error = Some(OleanError::Irreversible { kind, reason });
+                                None
+                            }
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some((messages, stock_files)) = stood {
+                    // The messages stock's build logged, which Lake replays for the module.
+                    from_olean_module = true;
+                    if !messages.is_empty() {
+                        std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
+                        if top_out != cx.out {
+                            let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
+                        }
+                    }
+                    if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
+                        // Stock `.olean` elaboration was not observed by `lean-rt`: scope conservatively to this
+                        // workspace, canonical source, and stock file hashes rather than publishing to `index/<key>`.
+                        cache.record_stand_in(
+                            module, key, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
+                        );
+                    }
+                    Status::Built { compared: None }
+                } else if let Some(OleanError::Irreversible { kind, reason }) = olean_error {
+                    Status::Failed {
+                        stage: "olean",
+                        command: None,
+                        line: None,
+                        kind: kind.map(str::to_owned),
+                        reason,
+                    }
+                } else if olean_only {
+                    match olean_error {
+                        Some(OleanError::Retryable { kind, reason }) | Some(OleanError::Irreversible { kind, reason }) => Status::Failed {
+                            stage: "olean",
+                            command: None,
+                            line: None,
+                            kind: kind.map(str::to_owned),
+                            reason,
+                        },
+                        None => Status::Failed {
+                            stage: "olean",
+                            command: None,
+                            line: None,
+                            kind: None,
+                            reason: "no up-to-date stock .olean (from-source build disabled)".into(),
+                        },
+                    }
+                } else {
                 recovery.enter(m, Phase::Build);
                 // Messages Lean code logged outside a module's commands are not the module's.
                 drop(cx.e.take_module_messages());
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
                 let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
-                let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { Vec::new() };
+                let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { None };
+                let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { None };
                 cx.e.leave_local_simp_scope(0);
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
@@ -955,8 +995,12 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s) {
-                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
+                if let (Some(cache), Some(module), Some(key), Some(reads), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s)
+                    && let Some(path_dependent) = classify_path_dependence(
+                        file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
+                    )
+                {
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -965,6 +1009,7 @@ fn build_with(
                     run_module_main(&mut cx, m, args, &app);
                 }
                 s
+                }
             }
         };
         held.present[k] = matches!(s, Status::Built { .. });
@@ -1455,7 +1500,7 @@ pub(super) fn encode_kernel_sections_pairs(sections: &[(u32, crate::artifact::Ha
 }
 
 /// Decode `sections.bin` into `(index, hash)` pairs in the image's recorded replay order.
-fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
+pub(super) fn decode_kernel_sections(bytes: &[u8]) -> Option<Vec<(u32, crate::artifact::Hash)>> {
     if bytes.len() % 36 != 0 { return None; }
     let mut out = Vec::with_capacity(bytes.len() / 36);
     for chunk in bytes.chunks_exact(36) {
@@ -1701,8 +1746,8 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
 pub(super) struct DependencyImage {
-    lease: super::cache::Lease,
-    sections: Vec<(u32, crate::artifact::Hash)>,
+    pub(super) lease: super::cache::Lease,
+    pub(super) sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
@@ -1807,9 +1852,15 @@ pub(super) struct Cx {
 
 /// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
 /// `settings`.
-pub(super) fn module_cache_key(layout: &Layout, base: &crate::artifact::Hash, k: usize, settings: &str) -> crate::artifact::Hash {
+pub(super) fn module_cache_key(
+    layout: &Layout,
+    base: &crate::artifact::Hash,
+    k: usize,
+    settings: &str,
+    native_key: Option<&str>,
+) -> crate::artifact::Hash {
     let source = std::fs::read(&layout.files[k]).unwrap_or_default();
-    super::user_cache::UserCache::module_key(base, &layout.names[k], &source, settings)
+    super::user_cache::UserCache::module_key_with_natives(base, &layout.names[k], &source, settings, native_key)
 }
 
 /// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts, the set's (`set_hashes`)
@@ -1820,6 +1871,43 @@ pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_has
     let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
         .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
     Some(super::user_cache::UserCache::key(module, &imports))
+}
+
+/// Classify whether a built module is path-dependent for `UserCache` publication.
+/// Fails closed (returns `None`, declining to cache) if `observed` is unknown or the artifact cannot be opened for
+/// scanning, so an unverified module is never published as portable.
+fn classify_path_dependence(
+    observed: Option<bool>,
+    store: &Path,
+    hash: &crate::artifact::Hash,
+    messages: &str,
+    file: &Path,
+) -> Option<bool> {
+    let observed = observed?;
+    if observed {
+        return Some(true);
+    }
+    embeds_source_path(store, hash, messages, file).ok()
+}
+
+/// Whether `messages` or the artifact `hash` in `store` embeds the module's source path (`file` or its canonical path),
+/// catching direct pointer/byte escapes (e.g. persistent lint logs or converted stock `.olean`s).
+fn embeds_source_path(store: &Path, hash: &crate::artifact::Hash, messages: &str, file: &Path) -> Result<bool, String> {
+    let canon = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let canon_str = canon.to_string_lossy();
+    let raw_str = file.to_string_lossy();
+    let mut needles: Vec<&[u8]> = Vec::with_capacity(2);
+    if !canon_str.is_empty() {
+        needles.push(canon_str.as_bytes());
+    }
+    if !raw_str.is_empty() && raw_str.as_ref() != canon_str.as_ref() {
+        needles.push(raw_str.as_bytes());
+    }
+    if needles.iter().any(|n| messages.as_bytes().windows(n.len()).any(|w| w == *n)) {
+        return Ok(true);
+    }
+    let artifact = crate::artifact::Artifact::open(store, hash)?;
+    Ok(needles.iter().any(|n| artifact.contains_bytes(n)))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -1853,12 +1941,12 @@ pub(super) fn enter_module_engine(cx: &mut Cx, m: &str) -> crate::name::Name {
     name
 }
 
-pub(super) fn enter_module_restore(cx: &mut Cx, m: &str) -> crate::name::Name {
+pub(super) fn enter_module_restore(cx: &mut Cx, m: &str, warm_views: bool) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
     let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
-    cx.e.m.enter_module_for_restore(name);
+    cx.e.m.enter_module_for_restore(name, warm_views);
     cx.e.refused_consts.clear();
     cx.e.simp_const_thms.clear();
     name
@@ -1875,12 +1963,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let i0 = crate::instr::raw();
-    // Package graphs map module names to their source files with symlinks. Lean's file path also
-    // supplies the base directory for `include_str` and other source-relative reads.
-    let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    // Use `file` as supplied by the layout: Lake plans carry Lake's exact lexical `mod.leanFile` (workspace and
+    // package roots resolved by Lake, individual file/subdir symlinks preserved), so `getFileName` and relative
+    // `include_str` match stock Lake. Synthetic stock-export layouts canonicalize their symlink farms in `Layout::place`.
     // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`); `mkInputContext` normalizes its line
     // endings (`String.crlfToLf`, which keeps every character's line and column).
-    let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
+    let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     if let Some(reason) = cx.e.m.import_conflict() {
@@ -1928,6 +2016,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     fe.start(&mut cx.ps, &mut src, &cx.export);
     stages.parse += crate::instr::raw() - i0;
     crate::tactic_dump::options(e);
+    e.m.project_opts = crate::meta::Opts::default();
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
     if let Err(x) = e.lean_meta_header_checks(&header.to_syntax()) {
@@ -2290,11 +2379,58 @@ fn discard_build(cx: &mut Cx, m: &str, start: usize) {
 fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
     let partial: Vec<crate::name::Name> = (start..meta.env.len()).map(|i| meta.env.name_at(i)).collect();
     for n in partial {
-        meta.env.forget(n);
+        if meta.env.index_of(n).is_some_and(|i| i >= start) {
+            meta.env.forget(n);
+        }
+        meta.env.unlist(n, |i| i < start);
         meta.env.wf.remove(&n);
         meta.env.structural.remove(&n);
         meta.env.wf_lazy.remove(&n);
         meta.env.structural_lazy.remove(&n);
+    }
+    meta.kernel_pending.clear();
+}
+
+/// Typed failure of a stock `.olean` stand-in conversion.
+enum OleanError {
+    /// Failed before `kernel.commit_module` succeeded and after confirmed clean `kernel.rollback_module()`
+    /// (or before any kernel transaction opened): safe to roll back in-process and retry from source.
+    Retryable {
+        kind: Option<&'static str>,
+        reason: String,
+    },
+    /// Failed after `kernel.commit_module` already succeeded, or `kernel.rollback_module()` itself failed:
+    /// in-process worker/kernel state is not guaranteed clean, so in-process retry is forbidden.
+    Irreversible {
+        kind: Option<&'static str>,
+        reason: String,
+    },
+}
+
+impl OleanError {
+    fn retryable(reason: String) -> Self {
+        Self::Retryable { kind: None, reason }
+    }
+
+    fn adoption(reason: String) -> Self {
+        Self::Retryable { kind: Some("adoption"), reason }
+    }
+
+    fn kernel(err: crate::kernel::worker::StandInCheckError) -> Self {
+        Self::Retryable {
+            kind: Some(err.kind),
+            reason: format!("kernel check refused stock .olean ({}): {}", err.kind, err.message),
+        }
+    }
+
+    fn irreversible(kind: Option<&'static str>, reason: String) -> Self {
+        Self::Irreversible { kind, reason }
+    }
+
+    fn into_reason(self) -> String {
+        match self {
+            Self::Retryable { reason, .. } | Self::Irreversible { reason, .. } => reason,
+        }
     }
 }
 
@@ -2365,56 +2501,101 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         records.apply(crate::json::J::parse(l).to_value()).to_string()
     }).collect();
     let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
+    // `Limits::NONE` is strictly confined to this non-CLI validation-reference stand-in path (`Inputs::Stock`);
+    // all CLI stock `.olean` reuse goes through `from_olean` with the module's effective `Limits::from_options`.
+    assert!(cx.reference.is_some(), "reference-only stand-in requires cx.reference");
     install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), structural: structural.into_iter().collect(),
-        visibility, records: Records::Lines(lines), parse, regions }, stages)
+        visibility, records: Records::Lines(lines), parse, regions }, &crate::kernel::worker::Limits::NONE, stages)
+        .map_err(OleanError::into_reason)
 }
 
 /// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
 /// stand-in of it ([`enter_stand_in`], [`install_stand_in`]): its constants, records, parser entries and extension
 /// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
 /// `settings` of it. Returns the messages stock's build of it logged ([`crate::elab::lean_meta::StockFiles`]).
+/// On any pre-commit failure with confirmed clean kernel rollback (`OleanError::Retryable`), transactionally rolls back
+/// all stand-in state so a subsequent source build or sibling module on the same worker starts from clean state.
+/// On any post-commit or failed-rollback error (`OleanError::Irreversible`), leaves recovery/failure propagation to the caller.
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
     imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[(String, std::path::PathBuf)], start: usize, stages: &mut Stages)
-    -> Result<String, String>
+    -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError>
 {
+    let mod_name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
+    let ours = cx.e.m.modules.as_ref().expect("the build's modules").index(mod_name).expect("a project module");
     let stand_in_mod = enter_stand_in(cx, m, start);
-    let files = crate::elab::lean_meta::StockFiles::of(olean)?;
-    olean_fault("read");
-    let (stock, regions, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
-    olean_fault("decode");
-    // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
-    // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
-    let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| format!("{}: {e}", file.display()))?;
-    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
-    cx.e.new_file(name, stock.visibility["module"] == true);
-    crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
-    // Over its imports, as its header has them.
-    mixing(cx, &stock, leap_built)?;
-    let records = Records::Stock(images);
-    let st = &mut cx.e.m.st;
-    let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
-    let consts = stock.consts.into_iter().map(|mut c| {
-        c.ty = persist(st, c.ty);
-        match &mut c.kind {
-            crate::env::Kind::Def { value, .. } | crate::env::Kind::Opaque { value, .. } => *value = persist(st, *value),
-            crate::env::Kind::Thm { value, .. } => *value = persist(st, value.expect_ready()).into(),
-            crate::env::Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(st, r.rhs); },
-            _ => {}
+    let attempt = (|| -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError> {
+        let files = crate::elab::lean_meta::StockFiles::of(olean).map_err(OleanError::retryable)?;
+        olean_fault("read", m);
+        let (stock, regions, images, consumed) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod).map_err(OleanError::retryable)?;
+        olean_fault("decode", m);
+        // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
+        // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
+        let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| OleanError::retryable(format!("{}: {e}", file.display())))?;
+        let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
+        cx.e.new_file(name, stock.visibility["module"] == true);
+        crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings).map_err(OleanError::retryable)?;
+        // Apply THIS module's own effective Lake options (preserving explicit zero = unlimited and avoiding any
+        // option leakage from earlier modules or other targets on this worker).
+        cx.e.m.project_opts = crate::meta::Opts::default();
+        for (key, value) in &cx.e.project_options {
+            cx.e.m.project_opts.set(key, value);
         }
-        c
-    }).collect();
-    let parse = crate::parse::state::Module { imports, entries: stock.parser };
-    install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
-        records, parse, regions: Some(regions) }, stages)?;
-    olean_fault("install");
-    Ok(files.messages())
+        cx.e.m.opts = cx.e.m.project_opts;
+        let limits = crate::kernel::worker::Limits::from_options(&cx.e.m.opts);
+        // Over its imports, as its header has them.
+        mixing(cx, &stock, leap_built).map_err(OleanError::retryable)?;
+        let records = Records::Stock(images);
+        let st = &mut cx.e.m.st;
+        let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
+        let consts = stock.consts.into_iter().map(|mut c| {
+            c.ty = persist(st, c.ty);
+            match &mut c.kind {
+                crate::env::Kind::Def { value, .. } | crate::env::Kind::Opaque { value, .. } => *value = persist(st, *value),
+                crate::env::Kind::Thm { value, .. } => *value = persist(st, value.expect_ready()).into(),
+                crate::env::Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(st, r.rhs); },
+                _ => {}
+            }
+            c
+        }).collect();
+        let parse = crate::parse::state::Module { imports, entries: stock.parser };
+        install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
+            records, parse, regions: Some(regions) }, &limits, stages)?;
+        olean_fault("install", m);
+        Ok((files.messages(), consumed))
+    })();
+    if matches!(attempt, Err(OleanError::Retryable { .. })) {
+        crate::elab::lean_meta::drop_records(m);
+        forget_since(&mut cx.e.m, start);
+        cx.e.m.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in_mod, ours, start);
+        enter_module(cx, m);
+        drop(cx.e.take_module_messages());
+        cx.e.project_options.clear();
+        cx.e.m.project_opts = crate::meta::Opts::default();
+        cx.e.m.opts = cx.e.m.project_opts;
+        cx.e.m.entries_changed();
+    }
+    attempt
+}
+
+fn olean_fault_matches(phase: &str, module: &str) -> bool {
+    std::env::var("LEAP_TEST_OLEAN_FAULT").is_ok_and(|p| {
+        p == phase || p.strip_prefix(phase).and_then(|rest| rest.strip_prefix(':')) == Some(module)
+    })
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
 /// sets): the process aborts there, as a fault converting a file would end it, and the build goes on from source.
-fn olean_fault(phase: &str) {
-    if std::env::var("LEAP_TEST_OLEAN_FAULT").is_ok_and(|p| p == phase) { std::process::abort(); }
+fn olean_fault(phase: &str, module: &str) {
+    if olean_fault_matches(phase, module) { std::process::abort(); }
+}
+
+/// Test-only fallible error injection (`LEAP_TEST_OLEAN_FAULT`) for post-commit stand-in failures.
+fn olean_error_fault(phase: &str, module: &str) -> Result<(), String> {
+    if olean_fault_matches(phase, module) {
+        Err(format!("injected {phase} failure"))
+    } else {
+        Ok(())
+    }
 }
 
 /// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
@@ -2827,128 +3008,182 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
     Ok(())
 }
 
-/// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked by the
-/// kernel, its records, its parser entries and its extension entries, in an artifact of its own (origin `StandIn`).
-fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Stages) -> Result<(), String> {
+/// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked
+/// atomically by the kernel under `limits`, its records, its parser entries and its extension entries, in an
+/// artifact of its own (origin `StandIn`).
+fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages) -> Result<(), OleanError> {
     use crate::modules::Exported;
-    let StandIn { consts, wf, structural, visibility: v, records, parse, regions } = s;
+    let StandIn { consts, wf, structural, visibility: mut v, records, parse, regions } = s;
+    let mut prev_wf: Vec<(Name, Option<crate::env::WfEqnInfo>)> = Vec::with_capacity(wf.len());
+    let mut prev_structural: Vec<(Name, Option<crate::env::StructuralEqnInfo>)> = Vec::with_capacity(structural.len());
     let meta = &mut cx.e.m;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
         w.value = meta.st.persist(w.value).expect("the persistent segment is full");
-        meta.env.wf.insert(n, w);
+        prev_wf.push((n, meta.env.wf.insert(n, w)));
     }
     for (n, mut s) in structural {
         s.ty = meta.st.persist(s.ty).expect("the persistent segment is full");
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
-        meta.env.structural.insert(n, s);
+        prev_structural.push((n, meta.env.structural.insert(n, s)));
     }
-    let mut form = rustc_hash::FxHashMap::default();
-    for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
-        for n in v[key].as_array().into_iter().flatten() {
-            form.insert(crate::info::name(&mut meta.st.names, n), f);
+    let attempt = (|| -> Result<(), OleanError> {
+        let meta = &mut cx.e.m;
+        let mut form = rustc_hash::FxHashMap::default();
+        for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+            for n in v[key].as_array().into_iter().flatten() {
+                form.insert(crate::info::name(&mut meta.st.names, n), f);
+            }
         }
-    }
-    let first = meta.env.len();
-    // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
-    // realizes them on demand: a sparse `casesOn`'s `else_eq` (and the `casesOn`, when no import has it), right after the
-    // stand-in's own sparse `casesOn`.
-    let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
-    let mut after_own = rustc_hash::FxHashSet::default();
-    for n in mentioned(&cx.e.m.st, &consts) {
-        let names = &cx.e.m.st.names;
-        if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() || names.last_str(n) != Some("else_eq") {
-            continue;
-        }
-        let s = names.prefix(n);
-        if !cx.e.m.info.sparse_cases_on.contains_key(&s) {
-            continue;
-        }
-        if own.contains(&s) {
-            after_own.insert(s);
-            continue;
-        }
-        // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
-        if cx.e.m.find(s).is_none() {
-            let si = cx.e.m.info.sparse_cases_on[&s].clone();
-            let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| format!("{e:?}"))?;
+        let first = meta.env.len();
+        // Reserved names stock's constants mention and our build of the modules before did not realize, realized as Lean
+        // realizes them on demand: a sparse `casesOn`'s `else_eq` (and the `casesOn`, when no import has it), right after the
+        // stand-in's own sparse `casesOn`.
+        let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+        let mut after_own = rustc_hash::FxHashSet::default();
+        for n in mentioned(&cx.e.m.st, &consts) {
+            let names = &cx.e.m.st.names;
+            if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() || names.last_str(n) != Some("else_eq") {
+                continue;
+            }
+            let s = names.prefix(n);
+            if !cx.e.m.info.sparse_cases_on.contains_key(&s) {
+                continue;
+            }
+            if own.contains(&s) {
+                after_own.insert(s);
+                continue;
+            }
+            // The sparse `casesOn` itself, when no import declares it: stock realized it where a module first needed it.
+            if cx.e.m.find(s).is_none() {
+                let si = cx.e.m.info.sparse_cases_on[&s].clone();
+                let c = cx.e.sparse_cases_on_decl(s, si.ind, &si.ctors).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                cx.e.m.add_const(c, Exported::AsIs);
+            }
+            let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
             cx.e.m.add_const(c, Exported::AsIs);
         }
-        let c = cx.e.sparse_cases_on_eq_decl(s).map_err(|e| format!("{e:?}"))?;
-        cx.e.m.add_const(c, Exported::AsIs);
-    }
-    let mut adopted = Vec::new();
-    for c in consts {
+        let mut adopted = Vec::new();
+        for c in consts {
+            let meta = &mut cx.e.m;
+            let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
+            let name = c.name;
+            // A realization or subsumed declaration from the module's import closure may be adopted only when
+            // correspondence and import/export view rules hold; serialize the already-installed `k`, never unchecked `c`.
+            if let Some(adoption) = meta.adopt_stand_in_const(&c, f, false).map_err(OleanError::adoption)? {
+                if adoption.export == Exported::Axiom && f != Exported::Axiom && v["module"] == true {
+                    let jname = crate::record::name_json(&meta.st.names, name);
+                    let axioms = v.as_object_mut().expect("visibility object")
+                        .entry("axioms")
+                        .or_insert_with(|| serde_json::json!([]));
+                    let arr = axioms.as_array_mut().expect("visibility axioms array");
+                    if !arr.contains(&jname) {
+                        arr.push(jname);
+                    }
+                }
+                adopted.push(adoption.installed);
+                if after_own.contains(&name) {
+                    let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                    cx.e.m.add_const(eq, Exported::AsIs);
+                }
+                continue;
+            }
+            meta.add_const(c, f);
+            if after_own.contains(&name) {
+                let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                cx.e.m.add_const(eq, Exported::AsIs);
+            }
+        }
         let meta = &mut cx.e.m;
-        let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        // A realization the module's environment has can also belong to the stand-in, as Lean's import merges them.
-        if let Some(i) = meta.loaded_copy(c.name)
-            && let k = meta.env.at(&meta.st, i).clone()
-        {
-            let modules = meta.modules.as_mut().expect("the build's modules");
-            let m = modules.current.expect("the stand-in module");
-            modules.adopt(m, i, &k, f);
-            adopted.push(c);
-            continue;
+        meta.entries_changed();
+        // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
+        let records = match records {
+            Records::Lines(lines) => lines,
+            Records::Stock(images) => {
+                olean_fault("records", m);
+                images.records(&mut cx.e, m).map_err(OleanError::retryable)?
+            }
+        };
+        let meta = &mut cx.e.m;
+        // A recursive unsafe block may refer to safe declarations exported between its members.
+        // Install the safe part in export order before the kernel checks those blocks.
+        let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first).partition(|c| !c.unsafe_);
+        added.extend(unsafe_defs);
+        let i0 = crate::instr::count_with_workers();
+        // For the kernel the stand-in is the module itself, entered again after the failed build's rollback.
+        let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
+        let section = match (&mut meta.kernel, &cx.unloaded) {
+            (Some(kernel), _) => {
+                let res = kernel.begin_module(native)
+                    .map_err(OleanError::retryable)
+                    .and_then(|()| kernel.check_stand_in(&meta.st, &meta.env, &added, limits).map_err(OleanError::kernel))
+                    .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn).map_err(OleanError::retryable));
+                match res {
+                    Ok(section) => Ok(section),
+                    Err(err) => {
+                        if let Err(rb_err) = kernel.rollback_module() {
+                            let (kind, reason) = match err {
+                                OleanError::Retryable { kind, reason } | OleanError::Irreversible { kind, reason } => (kind, reason),
+                            };
+                            Err(OleanError::irreversible(kind, format!("{reason} (kernel rollback failed: {rb_err})")))
+                        } else {
+                            Err(err)
+                        }
+                    }
+                }
+            }
+            (None, e) => Err(OleanError::retryable(e.clone().unwrap_or_else(|| "no kernel".into()))),
+        };
+        stages.stand_in_check += crate::instr::count_with_workers() - i0;
+        let section = section?;
+        // Point of no return: the kernel worker has committed module `m`. Any failure from here on CANNOT be
+        // rolled back in-process and must return `OleanError::Irreversible`.
+        meta.kernel_pending.clear();
+        // The stand-in's records; its Lean entries are those of stock's `.olean`.
+        let mut parsed_records = Vec::new();
+        for l in &records {
+            let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
+            meta.install_entry(&r);
+            parsed_records.push(r);
         }
-        let name = c.name;
-        meta.add_const(c, f);
-        if after_own.contains(&name) {
-            let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| format!("{e:?}"))?;
-            cx.e.m.add_const(eq, Exported::AsIs);
+        let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();
+        let const_refs: Vec<&crate::env::Const> = consts.iter().collect();
+        let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);
+        let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
+        let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
+        let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
+        let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
+        let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
+        let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
+        let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
+            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
+        let artifact = olean_error_fault("post-commit-store", m)
+            .and_then(|()| store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section))
+            .map_err(|reason| OleanError::irreversible(None, reason))?;
+        if regions.is_some() {
+            olean_error_fault("post-commit-entries", m)
+                .and_then(|()| crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls))
+                .map_err(|reason| OleanError::irreversible(None, reason))?;
+        }
+        cx.export.add(m.to_string(), parse);
+        Ok(())
+    })();
+    if matches!(attempt, Err(OleanError::Retryable { .. })) {
+        let meta = &mut cx.e.m;
+        for (n, prev) in prev_wf.into_iter().rev() {
+            match prev {
+                Some(old) => { meta.env.wf.insert(n, old); }
+                None => { meta.env.wf.remove(&n); }
+            }
+        }
+        for (n, prev) in prev_structural.into_iter().rev() {
+            match prev {
+                Some(old) => { meta.env.structural.insert(n, old); }
+                None => { meta.env.structural.remove(&n); }
+            }
         }
     }
-    let meta = &mut cx.e.m;
-    meta.entries_changed();
-    // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
-    let records = match records {
-        Records::Lines(lines) => lines,
-        Records::Stock(images) => {
-            olean_fault("records");
-            images.records(&mut cx.e, m)?
-        }
-    };
-    let meta = &mut cx.e.m;
-    // A recursive unsafe block may refer to safe declarations exported between its members.
-    // Install the safe part in export order before the kernel checks those blocks.
-    let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first).partition(|c| !c.unsafe_);
-    added.extend(unsafe_defs);
-    let i0 = crate::instr::count_with_workers();
-    // For the kernel the stand-in is the module itself, entered again after the failed build's rollback.
-    let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
-    let section = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(kernel), _) => kernel.begin_module(native)
-            .and_then(|()| kernel.check(&meta.st, &meta.env, &added))
-            .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn))
-            .inspect_err(|_| { let _ = kernel.rollback_module(); }),
-        (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
-    };
-    stages.stand_in_check += crate::instr::count_with_workers() - i0;
-    let section = section?;
-    // The stand-in's records; its Lean entries are those of stock's `.olean`.
-    let mut parsed_records = Vec::new();
-    for l in &records {
-        let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
-        meta.install_entry(&r);
-        parsed_records.push(r);
-    }
-    let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();
-    let const_refs: Vec<&crate::env::Const> = consts.iter().collect();
-    let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);
-    let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
-    let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
-    let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
-    let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
-    let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
-    let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
-    let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
-    let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section)?;
-    if regions.is_some() {
-        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
-    }
-    cx.export.add(m.to_string(), parse);
-    Ok(())
+    attempt
 }
 
 /// The parser state of a file build while a command runs (`Elab::parser_frontend`): the frontend, the parser tables
@@ -3417,6 +3652,15 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     }
 }
 
+/// Whether this worker should reconstruct a dedicated kernel process for a module that previously lost its kernel
+/// mid-request: only while the module is still owned, unblocked, and has no permanent build/stand-in failure recorded.
+fn needs_dedicated_kernel(failure: Option<&recovery::Failure>, blocked: bool, theirs: bool, has_kernel: bool) -> bool {
+    has_kernel
+        && !blocked
+        && !theirs
+        && failure.is_some_and(|f| f.kernel_lost && f.build.is_none() && f.stand_in.is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Head, compiled_form, first_difference, reads_no_argument, same_mask, same_sig, stock_differs};
@@ -3577,5 +3821,58 @@ mod tests {
         assert!(reads_no_argument("() → tobj"));
         assert!(!reads_no_argument("(@& tobj) → tobj"));
         assert!(!reads_no_argument("(void, u8) → obj"));
+    }
+
+    /// Unknown `fileName` observation or an unreadable artifact fails closed (`None`), never classifying as portable.
+    #[test]
+    fn classify_path_dependence_fails_closed() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-driver-pathdep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let src = root.join("Mod.lean");
+        std::fs::write(&src, "def x := 1\n").unwrap();
+        let canon = src.canonicalize().unwrap();
+
+        let missing_hash = [0xAA; 32];
+        assert_eq!(super::classify_path_dependence(None, &store, &missing_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &missing_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(true), &store, &missing_hash, "", &src), Some(true));
+
+        let hdr = Header { module: "Mod".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
+        let pure_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, b"pure body")]).unwrap();
+        assert_eq!(super::classify_path_dependence(None, &store, &pure_hash, "", &src), None);
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &pure_hash, "", &src), Some(false));
+        assert_eq!(
+            super::classify_path_dependence(Some(false), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src),
+            Some(true),
+        );
+
+        let embedded = format!("prefix {} suffix", canon.display());
+        let embed_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, embedded.as_bytes())]).unwrap();
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &embed_hash, "", &src), Some(true));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn needs_dedicated_kernel_only_for_active_unfailed_owned_retry() {
+        use super::super::recovery::{Cause, Failure};
+        assert!(!super::needs_dedicated_kernel(None, false, false, true));
+        let mut f = Failure::default();
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.kernel_lost = true;
+        assert!(super::needs_dedicated_kernel(Some(&f), false, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), true, false, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, true, true));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, false));
+        // Once a build or stand-in failure is recorded (including a failed dedicated reconstruction),
+        // skip reconstruction on the final replay that emits the failed status row.
+        f.build = Some(Cause::Panic("bootstrap EOF".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+        f.build = None;
+        f.stand_in = Some(Cause::Panic("stand-in failed".into()));
+        assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
     }
 }

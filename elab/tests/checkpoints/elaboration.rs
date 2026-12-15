@@ -689,3 +689,28 @@ fn read_select_preserves_uncommitted_aux_registrations() {
 fn read_select_rebuilds_synth_cache_from_outer() {
     check_project(&[("Aeneas", include_str!("../fixtures/read_select_synth_cache.lean"))]);
 }
+
+#[test]
+fn nested_projections_reduce_before_assigning_the_structure() {
+    check_project(&[("Aeneas", include_str!("../fixtures/projection_dependent_width.lean"))]);
+}
+
+#[test]
+fn application_mismatches_keep_local_and_private_bindings() {
+    check_project(&[("Aeneas", include_str!("../fixtures/builder_mismatch.lean"))]);
+}
+
+#[test]
+fn forwarded_tactic_info_survives_the_next_declaration() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/forwarded_tactic_info.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
+    assert!(messages.contains("Variable name `unused` is not explicitly referenced"), "{messages}");
+    assert_eq!(messages.matches("is not explicitly referenced").count(), 1, "{messages}");
+}
+
+#[test]
+fn outer_tactic_info_resumes_after_nested_commands() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/resumed_tactic_info.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}

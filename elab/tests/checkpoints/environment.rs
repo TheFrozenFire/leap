@@ -740,11 +740,19 @@ fn lake_options_reads_cached_script_named_update() {
         assert!(parsed.get("TestLib").is_some(), "{label}: missing TestLib in {parsed}");
     };
     run_once("cold (writes lakefile.olean)");
-    let has_olean = std::fs::read_dir(workspace.join(".lake/config"))
+    assert!(
+        !workspace.join(".lake/config").exists(),
+        "cold lake-options run must not create or touch stock .lake/config",
+    );
+    let has_olean = std::fs::read_dir(workspace.join(".lake/leap/config"))
         .into_iter().flatten().flatten()
         .any(|e| e.path().join("lakefile.olean").is_file());
-    assert!(has_olean, "expected cold lake-options run to write a cached lakefile.olean");
+    assert!(has_olean, "expected cold lake-options run to write a cached lakefile.olean under .lake/leap/config");
     run_once("warm (reads cached lakefile.olean)");
+    assert!(
+        !workspace.join(".lake/config").exists(),
+        "warm lake-options run must not create or touch stock .lake/config",
+    );
 }
 
 #[test]
@@ -920,4 +928,41 @@ fn a_killed_kernel_process_costs_no_module() {
 #[test]
 fn kernel_queries_accept_string_literals() {
     check_project(&[("CompPoly", include_str!("../fixtures/kernel_query_string.lean"))]);
+}
+
+#[test]
+fn kernel_queries_follow_the_checked_environment() {
+    check_project(&[("CompPoly", include_str!("../fixtures/checked_query_environment.lean"))]);
+}
+
+#[test]
+fn staged_kernel_queries_use_the_declarations_budget() {
+    check_project(&[("CompPoly", include_str!("../fixtures/staged_query.lean"))]);
+}
+
+#[test]
+fn pending_auxiliary_times_out_before_publication() {
+    let source = concat!(include_str!("../fixtures/staged_query.lean"), r#"
+theorem pendingLow : True := by stageQuery 100 deferred
+
+run_meta do
+  let env ← getEnv
+  let _ ← getConstInfo `pendingLow.auxiliary
+  if (env.toKernelEnv.find? `pendingLow.auxiliary).isSome || (Kernel.check env {} (mkConst `pendingLow.auxiliary)).isOk then
+    throwError "published exhausted auxiliary"
+"#);
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, source)], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+    assert_eq!(messages.matches("error:").count(), 1, "{messages}\n{stderr}");
+    assert!(messages.contains("error: (kernel) deterministic timeout"), "{messages}\n{stderr}");
+}
+
+/// Auxiliary declarations queued during a Lean command survive a speculative rollback even when a nested Lean callback
+/// ran `commit_command_aux` inside the rolled-back branch.
+#[test]
+fn command_aux_survives_speculative_commit_rollback() {
+    check_project(&[("CompPoly", include_str!("../fixtures/command_aux_backtrack.lean"))]);
 }

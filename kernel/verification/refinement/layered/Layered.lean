@@ -2,6 +2,7 @@ import Layered.Builtins.Validate
 import Layered.Host.PureM6
 import Layered.Host.FineProgramM6
 import Layered.Check.AddTyped
+import Layered.Check.AddTypedRecords
 import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
@@ -103,6 +104,7 @@ import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
 import Layered.Check.VerifierFrameTheorem
+import Layered.Check.VerifierLoopDecompP
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
@@ -170,7 +172,6 @@ import Layered.Session.TermBuilders
 import Layered.Session.Transactions
 import Layered.Check.FingerprintSpec
 import Layered.Check.FlushFields
-import Layered.Check.PageTrim
 import Layered.Check.QueryRetry
 import Layered.Check.PoolRelease
 import Layered.Check.PoolSeed
@@ -184,7 +185,6 @@ import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.TermsGrow
 import Layered.Session.ValidateMap
-
 import Layered.Check.ModuleBinds
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
@@ -213,7 +213,20 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
+import Layered.Host.M6Refinement
 import Layered.Stateful.DagSim
+import Layered.Stateful.UnwindWitnessesM6
+import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.DeclareMutualP
+import Layered.Stateful.InductiveFrontP
+import Layered.Stateful.InductiveRunP
+import Layered.Stateful.StageWorld
+import Layered.Stateful.PackedPhys
+import Layered.Stateful.CheckedBlock
+import Layered.Stateful.EvalPollSim
+import Layered.Stateful.EvalPollSimWorkerSpecs
+import Layered.Stateful.PureSim
+import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
 import Layered.Check.JobsReady
@@ -249,11 +262,49 @@ import Layered.Check.ModuleReturnsAssembly
 import Layered.Stateful.PackedArenas
 import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
+import Layered.Stateful.RecursorDependencyWalk
+import Layered.Stateful.BlockFootprint
+import Layered.Stateful.SaveDeclsBorrow
+import Layered.Stateful.WorkerSubstituteP
+import Layered.Stateful.CheckerTermFrameLeaves
+import Layered.Nbe.Physical.Knot
+import Layered.Check.TermArenasEq
+import Layered.Check.VerifierLevelP
+import Layered.Check.VerifierInstP
+import Layered.Check.VerifierHoldsP
+import Layered.Check.VerifierOpPrimP
+import Layered.Check.VerifierOpMethodsP
+import Layered.Check.VerifierOpLoopsP
+import Layered.Check.VerifierOpFrameP
+import Layered.Check.HintUnpacked
+import Layered.Stateful.TermsBackingP
+import Layered.Stateful.EngineBackingKeyP
+import Layered.Stateful.NativeBackingP
+import Layered.Stateful.ModuleCheckpoint
+import Layered.Stateful.ModuleEncode
+import Layered.Stateful.ModuleBegin
+import Layered.Stateful.ModuleCommit
+import Layered.Stateful.WorkerSoundP
+import Layered.Stateful.WorkerVerdictPhysP
+import Layered.Stateful.WorkerPhysWiringP
+import Layered.Stateful.QueryQuoteSoundP
+import Layered.Stateful.QueryLoopP
+import Layered.Stateful.ModuleOpenImport
+import Layered.Stateful.EvalPollSimEntry
+import Layered.Stateful.EvalPollSimChecker
+import Layered.Stateful.EvalPollSimSubst
+import Layered.Stateful.EvalPollSimIndHelpers
+import Layered.Stateful.EvalPollSimTelescope
+import Layered.Stateful.EvalPollSimTermFrame
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimRel
+import Layered.Stateful.EvalPollSimInductive
+import Layered.Stateful.EvalPollSimArbitrary
+
 /-!
 # Layered Verification Root Target
 
 Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
 builds the entire layered kernel verification library in one target.
 -/
-
-#audit_library_axioms

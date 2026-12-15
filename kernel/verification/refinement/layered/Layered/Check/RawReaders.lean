@@ -83,7 +83,7 @@ theorem Spelled.intern {ev ev' : env.Environment} {nm}
   · have eq := Layered.Session.spelling_of_mapped tables' fixed_ den' (names _ _ (tables.2.2.2.2.2.1 _ _ get)) hm
     exact eq ▸ hm
 
-private theorem spelling_row {input : parse.Input} {text n} (run : parse.views.Input.spelling input text = Result.ok (some n)) :
+theorem spelling_row {input : parse.Input} {text n} (run : parse.views.Input.spelling input text = Result.ok (some n)) :
     nameGet input.env text = Result.ok (some n) ∧ ∃ d, lookupDeclInMap input.env.decls n = Result.ok (some d) := by
   unfold parse.views.Input.spelling at run
   simp only [env.Environment.impl.name_map, bind_ok] at run
@@ -175,6 +175,12 @@ theorem nat_dependencies_spelled {input : parse.Input} (tables : NameTablesOK in
   intro nm member
   exact literal_dependencies_spelled tables (List.mem_append_right _ member) (nat_text member) run
 
+theorem string_dependencies_spelled {input : parse.Input} (tables : NameTablesOK input.env)
+    (run : parse.Input.literal_dependencies input (Array.to_slice term.STRING_LITERAL_NAMES) = Result.ok (.Ok ())) :
+    ∀ nm ∈ strLitNames, Spelled input.env nm := by
+  intro nm member
+  exact literal_dependencies_spelled tables member (str_text member) run
+
 theorem string_support_spelled {input out : parse.Input} (tables : NameTablesOK input.env)
     (cached : input.string_package = true → ∀ nm ∈ strLitNames, Spelled input.env nm)
     (run : parse.Input.string_literal_support input = Result.ok (.Ok (), out)) :
@@ -188,7 +194,7 @@ theorem string_support_spelled {input out : parse.Input} (tables : NameTablesOK 
     | Err e => cases Result.ok_injective run
     | Ok u =>
       cases u
-      exact fun nm mem => literal_dependencies_spelled tables mem (str_text mem) checked
+      exact string_dependencies_spelled tables checked
 
 private def LiteralNames (ev : env.Environment) : expr_ast.Node → Prop
   | .Nat _ => ∀ nm ∈ natLitNames, Spelled ev nm
@@ -214,12 +220,12 @@ private theorem walk_literal_names {a b nd} (tables : NameTablesOK a.env)
 
 private theorem walk_pending_literals {todo self out}
     (call : parse.Input.check_dependencies_loop_loop todo self = Result.ok out) (accepted : out.1 = .Ok ())
-    (wf : TermStoreWF self.t.scope) (tables : NameTablesOK self.env)
+    (wf : TermStoreWF self.t.scope) (cells : TermCellsDecode self.t.scope) (tables : NameTablesOK self.env)
     (ready : PendingLiterals self todo.val) {root} (marked : MarkedB self.dependencies root) :
     PendingLiterals out.2.1 List.nil ∧ MarkedB out.2.1.dependencies root := by
   let P := fun (a : parse.Input) (xs : List U32) => NameTablesOK a.env → PendingLiterals a xs →
     MarkedB a.dependencies root → PendingLiterals out.2.1 List.nil ∧ MarkedB out.2.1.dependencies root
-  refine depB_loop_induct P ?_ ?_ todo self call accepted wf tables ready marked
+  refine depB_loop_induct P ?_ ?_ todo self call accepted wf cells tables ready marked
   · intro a eq _ ok_ old
     exact eq ▸ ⟨ok_, old⟩
   · intro a b tail next e nd cell ht he _ _ _ lit marks _ _ _ ih tables ready old
@@ -277,11 +283,11 @@ private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dep
 /-- On a raw input the plain dependency walk checks newly reached literals and reuses the spelling receipts on the nodes it had already marked. -/
 theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
     (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : TermStoreWF a.t.scope)
-    (closed : DepClosed a) (lit : LiteralAdmission a)
+    (cells : TermCellsDecode a.t.scope) (closed : DepClosed a) (lit : LiteralAdmission a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
   have ready := pending_of_admission lit plain
-  obtain ⟨terms, envEq, _, recorded, closed', _⟩ := dep_ok wf closed call
+  obtain ⟨terms, envEq, _, recorded, closed', _⟩ := dep_ok wf cells closed call
   have endPlain := recorded.trans plain
   suffices post : b.base_verdicts = a.base_verdicts ∧ PendingLiterals b List.nil ∧ MarkedB b.dependencies root by
     have ok_ := literalAdmission_of_pending post.2.1 endPlain closed'
@@ -325,8 +331,8 @@ theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     have base := depB_loop_induct (out := (.Ok (), visited, rest)) (fun inp _ => visited.base_verdicts = inp.base_verdicts)
       (fun _ eq => congrArg parse.Input.base_verdicts eq)
-      (fun _ _ _ _ _ _ _ _ _ _ _ hb _ _ _ _ _ ih => ih.trans hb) todo _ walk rfl (ht ▸ wf)
-    exact ⟨base.trans sameBase, walk_pending_literals (self := { marked with dep_todo := v }) walk rfl (ht ▸ wf) (he ▸ tables)
+      (fun _ _ _ _ _ _ _ _ _ _ _ hb _ _ _ _ _ ih => ih.trans hb) todo _ walk rfl (ht ▸ wf) (ht ▸ cells)
+    exact ⟨base.trans sameBase, walk_pending_literals (self := { marked with dep_todo := v }) walk rfl (ht ▸ wf) (ht ▸ cells) (he ▸ tables)
       ⟨cache, fun u nd m c skip => oldCells (((markEq u).1 m).resolve_left (by simpa [one] using skip)) c⟩ atRoot⟩
 
 end Layered.Check

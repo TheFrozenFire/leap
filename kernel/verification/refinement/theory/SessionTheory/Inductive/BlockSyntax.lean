@@ -349,12 +349,12 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   pubRec : Fin registry.length → H
   /-- The index arity of each expanded member. -/
   arity : Nat → Nat
-  arity_primary : ∀ s : Fin types.length, arity s.val = (types[s]).indices
+  arity_primary : ∀ s : Fin types.length, arity s.val = (types[s.val]'s.isLt).indices
   /-- Located former types and constructor roots. -/
   former : Fin (memberCount types registry) → Located index q.after
-  former_primary : ∀ s : Fin types.length, (former (Fin.castAdd registry.length s)).1 = (types[s]).sig.ty
-  pubRoot : (s : Fin types.length) → Fin (types[s]).constructors.length → Located index q.before
-  pubRoot_eq : ∀ s c, (pubRoot s c).1 = ((types[s]).constructors[c]).sig.ty
+  former_primary : ∀ s : Fin types.length, (former (Fin.castAdd registry.length s)).1 = (types[s.val]'s.isLt).sig.ty
+  pubRoot : (s : Fin types.length) → Fin (types[s.val]'s.isLt).constructors.length → Located index q.before
+  pubRoot_eq : ∀ s c, (pubRoot s c).1 = ((types[s.val]'s.isLt).constructors[c.val]'c.isLt).sig.ty
   expandedRoot : (j : Fin (memberCount types registry)) → Fin (ctorsOf outss j.val) → Located index q.after
   /-- An expanded root is the submitted root on an empty registry, and otherwise the FIFO body of its
   work item reclosed at the parameters. -/
@@ -369,10 +369,10 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   P : List (OpenBinder H)
   P_length : P.length = np
   /-- Each public constructor opened at the shared parameter locals with its own parameter domains. -/
-  pubParams : (s : Fin types.length) → Fin (types[s]).constructors.length → List (OpenBinder H)
+  pubParams : (s : Fin types.length) → Fin (types[s.val]'s.isLt).constructors.length → List (OpenBinder H)
   pubParams_ids : ∀ s c, (pubParams s c).map Prod.fst = P.map Prod.fst
-  pubFields : (s : Fin types.length) → Fin (types[s]).constructors.length → List (OpenBinder H)
-  pubRet : (s : Fin types.length) → Fin (types[s]).constructors.length → BlockRaw H
+  pubFields : (s : Fin types.length) → Fin (types[s.val]'s.isLt).constructors.length → List (OpenBinder H)
+  pubRet : (s : Fin types.length) → Fin (types[s.val]'s.isLt).constructors.length → BlockRaw H
   pubOpened : ∀ s c, (pubRoot s c).2.1 = bindRaw false (pubParams s c) (bindRaw false (pubFields s c) (pubRet s c))
   pubFields_fresh : ∀ s c, (P.map Prod.fst ++ (pubFields s c).map Prod.fst).Nodup
   unary : H → Bool
@@ -396,7 +396,7 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
     let active := primaryNames ++ List.ofFn (fun a : Fin registry.length => priv a.val)
     FieldWalkAt index h q.after unary binary active (fun t => active[t]?.getD .anonymous) blockLevels P arity
       (((fields j c).take g.val).map Prod.fst) (recIdsBefore (fields j c) (exits j c) g.val)
-      ((fields j c)[g]).2 (args j c g) (tails j c g) (exits j c g)
+      ((fields j c)[g.val]'g.isLt).2 (args j c g) (tails j c g) (exits j c g)
   /-- Each terminal spine is the member's family at the shared levels applied to the parameters and
   its full index arity, every index avoiding the active members and all recursive fields. -/
   ret_spine : ∀ j c,
@@ -450,7 +450,7 @@ structure BlockSyntax [DecidableEq H] (h : Cut H) (q : RecordView H) (np : Nat) 
   restoreMaps : RestoreMapsOK index q.after h P registry priv privFam privRec pubRec template recName
     ownerName ctorLabel
   privRec_gen : ∀ a : Fin registry.length,
-    privRec a = (genSorts ⟨types.length + a.val, by simp [memberCount]⟩).recName
+    privRec a = (genSorts ⟨types.length + a.val, Nat.add_lt_add_left a.isLt types.length⟩).recName
   pubRec_row : ∀ a : Fin registry.length,
     (q.rows[types.length + ctorCount types + types.length + a.val]?).map Prod.fst = some (pubRec a)
   restored : GeneratedPackage H

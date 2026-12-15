@@ -2216,7 +2216,7 @@ impl<C: Core> Elab<C> {
         let exporting = self.replace_exporting(false);
         let unsafe_ = self.mentions_unsafe(c.ty) || self.mentions_unsafe(c.value);
         self.set_exporting(exporting);
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_, partial: false, kernel_replacement: None, all: crate::env::Block::Alone };
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
@@ -2298,11 +2298,25 @@ impl<C: Core> Elab<C> {
         self.m.st_ref().expr_eqv(a, b)
     }
 
+    /// Lean's `LocalContext.any (·.isLet)`. Only inspect the declaration, leaving lazy values suspended.
+    fn closure_has_let_decls(&self) -> bool {
+        let mut ctx = self.m.lctx();
+        while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+            let d = self.m.fdecl(x);
+            if d.val.is_some() && !d.nondep {
+                return true;
+            }
+            ctx = prev;
+        }
+        false
+    }
+
     /// Lean's `Closure.mkValueTypeClosure`: `type` and `value` abstracted over the variables and metavariables they
     /// mention, with universe parameters `u_1, …` for their levels in order of occurrence; with `zeta_delta`, `let`
     /// variables replaced by their values.
     pub(super) fn mk_value_type_closure(&mut self, ty: Expr, value: Expr, zeta_delta: bool) -> R<Closure> {
-        let mut cl = ClosureState { zeta_delta, ..ClosureState::default() };
+        let check_lets = !zeta_delta && self.closure_has_let_decls();
+        let mut cl = ClosureState { zeta_delta, check_lets, ..ClosureState::default() };
         let ty = self.m.instantiate_mvars(ty);
         let value = self.m.instantiate_mvars(value);
         // Without `zeta_delta`, under `withTrackingZetaDelta`: a `let` variable the type checks unfold stays a `let`.
@@ -2367,9 +2381,8 @@ impl<C: Core> Elab<C> {
 
     fn closure_expr(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
-        // Lean's `preprocess`: type checked (`check`, at transparency `all`), which finds the dependent `let`
-        // variables.
-        if !cl.zeta_delta {
+        // `Closure.preprocess` checks for unfoldings only when a local let could require its value for typing.
+        if cl.check_lets {
             self.m.check(e)?;
         }
         self.closure_visit(cl, e)
@@ -2672,6 +2685,7 @@ struct ClosureState {
     fvar_args: Vec<Expr>,
     to_process: Vec<(u32, u32)>,
     zeta_delta: bool,
+    check_lets: bool,
 }
 
 impl Default for ClosureState {
@@ -2690,6 +2704,7 @@ impl Default for ClosureState {
             fvar_args: Vec::new(),
             to_process: Vec::new(),
             zeta_delta: false,
+            check_lets: false,
         }
     }
 }

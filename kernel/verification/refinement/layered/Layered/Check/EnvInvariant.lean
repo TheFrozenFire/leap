@@ -103,6 +103,10 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
     arenaCell ev.names n.val = some text
   rowsNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names
   namesWF : ArenaWF ev.names
+  declsFlat : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  nameMapFlat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   quotKind : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x
 
 /-- The number of resolutions stored in a synthetic checking context. -/

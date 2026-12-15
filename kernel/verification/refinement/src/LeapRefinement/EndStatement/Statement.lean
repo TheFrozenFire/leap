@@ -841,15 +841,15 @@ def SortUnstableByLaw : Prop :=
     _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
 
-/-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
-implementations (`ideas/kernel-end-statement.md` §5).
+/-- The standard-library and target laws (`ideas/kernel-end-statement.md` §5): the operational laws of
+the Rust standard library and the 64-bit target that the fixed Aeneas translation calls into.
+Host non-vacuity uses the target size law, and mapped bootstrap uses library laws.
+The pure session soundness theorem takes a run of the simple generated session program.
 
 Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
 premise. Pure deterministic stdlib externals are additionally linked as concrete Lean definitions
 in `KernelModel.*`. -/
-structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
-  /-- Assumes the kernel of build `b` is the image `Kernel.Funs` was extracted from. -/
-  kernelImage : b.kernel = extractedImage
+structure StdLibraryLaws : Prop where
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
   nonZeroUsizeLaws :
@@ -955,6 +955,13 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
   sortUnstableByKeyLaw : SortUnstableByKeyLaw
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
+
+/-- Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations
+(`ideas/kernel-end-statement.md` §5): the kernel of build `b` is the extracted image, and the
+standard-library laws hold. -/
+structure ExtractionAndHostPremises (b : BuildIdentity) : Prop extends StdLibraryLaws where
+  /-- Assumes the kernel of build `b` is the image `Kernel.Funs` was extracted from. -/
+  kernelImage : b.kernel = extractedImage
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 

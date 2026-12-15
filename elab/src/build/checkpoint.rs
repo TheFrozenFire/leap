@@ -5,6 +5,7 @@ use super::driver::Cx;
 use super::layout::Layout;
 use crate::artifact::{Artifact, Section};
 use crate::modules::Exported;
+use crate::name::Name;
 use crate::parse::state::Module;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -16,6 +17,19 @@ pub(super) struct Stripe {
     count: usize,
     /// Restored modules and the instructions their ingest, kernel check and metadata took.
     restores: std::cell::Cell<[u64; 4]>,
+}
+
+/// Whether to cryptographically verify an artifact on restore, and optionally with which reusable scratch buffer.
+pub(super) enum Verify<'a> {
+    Skip,
+    Alloc,
+    WithBuf(&'a mut [u8]),
+}
+
+impl Verify<'_> {
+    fn from_flag(verify: bool) -> Self {
+        if verify { Self::Alloc } else { Self::Skip }
+    }
 }
 
 impl Stripe {
@@ -45,7 +59,7 @@ impl Stripe {
         (order, Lane::new(self, layout, selected, held))
     }
 
-    fn published(&self, k: usize) -> bool { published(&self.dir, k) }
+    pub(super) fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
     /// The plan of a process the build's zygote forked to build module `k`, whose imports it installed: `k` alone, none
     /// restored, and no other lane's state read from the checkpoint directory.
@@ -70,6 +84,15 @@ impl Stripe {
             Ok(mut f) => { std::io::Write::write_all(&mut f, lane.to_string().as_bytes()).expect("write module claim"); true }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(err) => panic!("claim module {k}: {err}"),
+        }
+    }
+
+    /// Release a claim on module `k`, if present, so a later attempt can claim it.
+    fn unclaim(&self, k: usize) {
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => panic!("unclaim module {k}: {err}"),
         }
     }
 
@@ -121,10 +144,18 @@ impl Stripe {
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool, warm_zygote: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
         let store = cache_store.map(Path::to_path_buf).unwrap_or_else(|| cx.artifacts.dir.clone());
-        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some(), defer_kernel) else { return false };
+        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some(), defer_kernel, warm_zygote) else { return false };
+        let [n, i, kn, r] = self.restores.get();
+        self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn restore_prefetched(&self, cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash, prefetched: PrefetchedArtifact, from_user_cache: bool, defer_kernel: bool, warm_zygote: bool) -> bool {
+        let Some([ingest, kernel, rest]) = install_prefetched_artifact(cx, k, module, hash, prefetched, true, from_user_cache, defer_kernel, warm_zygote) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -151,7 +182,7 @@ pub(super) fn restore_artifact_from(
     verify: bool,
     load_entries: bool,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, store, k, module, hash, verify, load_entries, false, false)
+    restore_artifact_with_trust(cx, store, k, module, hash, Verify::from_flag(verify), load_entries, false, false, true)
 }
 
 pub(super) fn restore_artifact_from_cache(
@@ -161,7 +192,34 @@ pub(super) fn restore_artifact_from_cache(
     module: &str,
     hash: &crate::artifact::Hash,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, true, true, false)
+    restore_artifact_with_trust(cx, cache_store, k, module, hash, Verify::Alloc, true, true, false, true)
+}
+
+pub(super) struct PrefetchedArtifact {
+    artifact: Artifact,
+    manifest: Option<Vec<crate::artifact::Import>>,
+    output: ModuleData,
+    records: Vec<u8>,
+}
+
+fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
+    let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let manifest = match verify {
+        Verify::Skip => None,
+        Verify::Alloc => {
+            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
+        }
+        Verify::WithBuf(buf) => {
+            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
+        }
+    };
+    let output: ModuleData = crate::json::from_slice_deep(
+        artifact.section(Section::Module).unwrap_or_else(|e| panic!("{module}: {e}")),
+    ).expect("module data");
+    let records = artifact.section(Section::Records).unwrap_or_else(|e| panic!("{module}: {e}")).to_vec();
+    PrefetchedArtifact { artifact, manifest, output, records }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,27 +229,55 @@ fn restore_artifact_with_trust(
     k: usize,
     module: &str,
     hash: &crate::artifact::Hash,
-    verify: bool,
+    verify: Verify<'_>,
     load_entries: bool,
     from_user_cache: bool,
     defer_kernel: bool,
+    warm_zygote: bool,
 ) -> Option<[u64; 3]> {
-    // An artifact the build did not make comes from another process's store, often another machine's.
-    let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-    if verify {
-        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
-            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
+    let prefetched = prefetch_artifact(store, module, hash, verify);
+    install_prefetched_artifact(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warm_zygote)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_prefetched_artifact(
+    cx: &mut Cx,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    prefetched: PrefetchedArtifact,
+    load_entries: bool,
+    from_user_cache: bool,
+    defer_kernel: bool,
+    warm_zygote: bool,
+) -> Option<[u64; 3]> {
+    let PrefetchedArtifact { artifact, manifest, output, records } = prefetched;
+    if let Some(manifest) = manifest
+        && (artifact.header != cx.artifacts.header(k, artifact.header.origin)
+            || manifest != cx.artifacts.manifest(k))
+    {
+        return None;
     }
-    let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
+        return None;
+    }
+    let (kernel_offset, kernel_len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let is_zygote = !super::recovery::in_lane();
+    if is_zygote && cx.e.m.ws_kernel_preinstalled.contains(&(k as u32))
+        && cx.artifacts.kernel_hash(k) != Some(kernel_hash)
+    {
+        return None;
+    }
+    let is_stand_in = artifact.header.origin == crate::artifact::Origin::StandIn;
+    if is_stand_in && !validate_stand_in_artifact(&cx.e.m, module, &artifact, &output) {
         return None;
     }
     let t0 = crate::instr::count_with_workers();
     if !super::recovery::in_lane() {
-        super::driver::enter_module_restore(cx, module);
-        super::driver::enter_module_lean_meta(cx);
+        super::driver::enter_module_restore(cx, module, warm_zygote);
+        if warm_zygote {
+            super::driver::enter_module_lean_meta(cx);
+        }
     } else {
         super::driver::enter_module(cx, module);
     }
@@ -242,15 +328,32 @@ fn restore_artifact_with_trust(
             forms.insert(crate::info::name(&mut meta.st.names, n), form);
         }
     }
-    let is_zygote = !super::recovery::in_lane();
-    let already_in_kernel = is_zygote && meta.kernel_preinstalled.remove(&(k as u32));
+    let already_in_dep_kernel = is_zygote && meta.kernel_preinstalled.remove(&(k as u32));
+    let already_in_ws_kernel = is_zygote && meta.ws_kernel_preinstalled.remove(&(k as u32));
     let prev_partial_axioms = cx.artifacts.partial_axioms().len();
-    if !already_in_kernel {
+    if !already_in_dep_kernel {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
     }
     for (const_idx, name, lparams) in const_entries {
         let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
-        if meta.loaded_copy(name).is_some() {
+        if !warm_zygote && meta.env.index_of(name).is_some() {
+            meta.ensure_restore_visibility();
+        }
+        if is_stand_in {
+            let loaded_hit = meta.env.index_of(name).is_some() && {
+                meta.ensure_restore_visibility();
+                let loaded = meta.loaded.as_ref().expect("loaded");
+                let visible = meta.visible.as_ref().expect("visible");
+                meta.loaded_copy_in(index, loaded, visible, name).is_some()
+            };
+            if loaded_hit {
+                let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
+                meta.adopt_stand_in_const(&c, form, true)
+                    .unwrap_or_else(|e| panic!("{module}: pre-validated stand-in adoption failed for {}: {e}", meta.st.names.display(name)));
+                continue;
+            }
+            meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
+        } else if meta.loaded_copy(name).is_some() {
             let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
             if meta.adopt_const(&c, form) {
                 continue;
@@ -262,11 +365,17 @@ fn restore_artifact_with_trust(
     }
     let t1 = crate::instr::count_with_workers();
     // The kernel installs the module from its section, as the lane that built it committed it.
-    let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
-    if already_in_kernel {
+    if already_in_dep_kernel {
         assert_eq!(cx.artifacts.kernel_hash(k), Some(kernel_hash), "{module}: preinstalled kernel section hash mismatch");
+    } else if already_in_ws_kernel {
+        assert_eq!(cx.artifacts.kernel_hash(k), Some(kernel_hash), "{module}: preinstalled workspace kernel section hash mismatch");
+        if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
+            meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
+        } else {
+            meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+        }
     } else {
-        let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+        let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: kernel_offset as u64, len: kernel_len as u64, hash: kernel_hash };
         let modules = meta.modules.as_ref().expect("the build's modules");
         let native = cx.artifacts.native(k, modules);
         if is_zygote && defer_kernel {
@@ -298,7 +407,7 @@ fn restore_artifact_with_trust(
     let t2 = crate::instr::count_with_workers();
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
-    crate::record_bin::decode_each(meta, |m| &mut m.st.names, section(Section::Records), |m, record| {
+    crate::record_bin::decode_each(meta, |m| &mut m.st.names, &records, |m, record| {
         m.install_entry(&record);
     }).expect("checkpoint records");
     crate::elab::lean_meta::drop_records(module);
@@ -314,7 +423,7 @@ fn restore_artifact_with_trust(
         (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
     }).collect());
     cx.artifacts.set(k, *hash, artifact.header.origin);
-    if load_entries && !super::recovery::in_lane() {
+    if load_entries && !super::recovery::in_lane() && warm_zygote {
         let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
         if warmed {
             cx.e.m.root_kernels.close();
@@ -329,16 +438,30 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
-        self.install_checked(cx, layout, k, row, held, true, None, false)
+        self.install_checked(cx, layout, k, row, held, Verify::Alloc, None, false, true)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool, warm_zygote: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row, verify, cache_store, defer_kernel) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify, cache_store, defer_kernel, warm_zygote) { return Install::Stale; }
+        Self::finish_install(cx, layout, k, m, row, held)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_prefetched(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, hash: &crate::artifact::Hash, prefetched: PrefetchedArtifact, held: &mut Held, from_user_cache: bool, defer_kernel: bool, warm_zygote: bool) -> Install {
+        let m = &layout.names[k];
+        assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
+        let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
+        if !imports().all(|j| held.present[j]) { return Install::Left; }
+        if !self.restore_prefetched(cx, k, m, hash, prefetched, from_user_cache, defer_kernel, warm_zygote) { return Install::Stale; }
+        Self::finish_install(cx, layout, k, m, row, held)
+    }
+
+    fn finish_install(cx: &mut Cx, layout: &Layout, k: usize, m: &str, row: &Value, held: &mut Held) -> Install {
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
             || row["olean"] == true;
@@ -406,6 +529,7 @@ pub(super) struct CacheInputs<'a> {
     pub(super) base: crate::artifact::Hash,
     pub(super) set_hashes: &'a [crate::artifact::Hash],
     pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    pub(super) native_keys: &'a std::collections::HashMap<String, String>,
     pub(super) leap_only: bool,
 }
 
@@ -466,6 +590,8 @@ pub(super) struct Zygote<'a> {
     needs_verify: Vec<bool>,
     /// Modules published from `UserCache` in this run (imported from `cache.store()` via `import_cached_section`).
     cached_from_user: Vec<bool>,
+    /// Cached status rows published in this process, avoiding disk round-trips in `Zygote::install`.
+    published_rows: Vec<Option<Value>>,
     /// Whether `info` has received installs since the last `prepare_for_fork`.
     info_dirty: bool,
     /// In-flight asynchronous kernel image write (`StartWriteImage` running on a worker thread).
@@ -478,12 +604,36 @@ pub(super) struct Zygote<'a> {
     dep_kernel_cache: Option<DepKernelCache>,
     /// Whether the `0..dep_end` dependency boundary has already been captured (or permanently skipped).
     dep_kernel_boundary_done: bool,
+    /// Pre-existing checkpoint kernel digests deferred until `init_kernel_image` loads the initial image.
+    deferred_preexisting: Vec<(u32, crate::artifact::Hash)>,
+    /// Pending capture of the cached workspace-prefix kernel image once all prefix modules are settled.
+    ws_kernel_capture: Option<WsKernelCapture>,
+    /// Recovery metadata to fall back to the dependency kernel image if a preinstalled workspace module fails verification.
+    ws_kernel_fallback: Option<WsKernelFallback>,
 }
 
 pub(super) struct DepKernelCache {
     pub(super) base_hashes: Vec<crate::artifact::Hash>,
     pub(super) cache_source: std::path::PathBuf,
     pub(super) dep_end: usize,
+}
+
+struct WsKernelCapture {
+    cache_source: std::path::PathBuf,
+    cache_key: String,
+    prefix_artifacts: Vec<(usize, crate::artifact::Hash)>,
+    started: bool,
+}
+
+struct WsKernelFallback {
+    dep_image_path: std::path::PathBuf,
+    dep_sections: Vec<(u32, crate::artifact::Hash)>,
+    prefix_order: Vec<(usize, crate::artifact::Hash, bool)>,
+}
+
+enum KernelCacheTarget {
+    Dep { cache_source: std::path::PathBuf, cache_key: String },
+    Workspace { cache_source: std::path::PathBuf, cache_key: String, prefix_artifacts: Vec<(usize, crate::artifact::Hash)> },
 }
 
 struct PendingKernelRestage {
@@ -494,7 +644,7 @@ struct PendingKernelRestage {
     snapshot_sections: Vec<(u32, crate::artifact::Hash)>,
     snapshot_replayed_len: usize,
     start: (u64, u64),
-    dep_cache: Option<(std::path::PathBuf, String)>,
+    cache_target: Option<KernelCacheTarget>,
     swap_worker: bool,
 }
 
@@ -528,8 +678,10 @@ impl<'a> Zygote<'a> {
         super::census::append(path, &self.cx.e.m, &self.cx.ps, "zygote", &installs.to_string());
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
-                      held: &'a mut Held, cache: Option<CacheInputs<'a>>, dep_kernel_cache: Option<DepKernelCache>) -> Self {
+                      held: &'a mut Held, cache: Option<CacheInputs<'a>>, dep_kernel_cache: Option<DepKernelCache>,
+                      defer_kernel_init: bool) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
@@ -552,16 +704,22 @@ impl<'a> Zygote<'a> {
                 preexisting.push((k as u32, k_hash));
             }
         }
-        if !preexisting.is_empty()
-            && let Some(kernel) = cx.e.m.kernel.as_mut()
-        {
-            kernel.allow_preexisting(preexisting).expect("register preexisting checkpoint sections");
-        }
+        let deferred_preexisting = if defer_kernel_init {
+            preexisting
+        } else {
+            if !preexisting.is_empty()
+                && let Some(kernel) = cx.e.m.kernel.as_mut()
+            {
+                kernel.allow_preexisting(preexisting).expect("register preexisting checkpoint sections");
+            }
+            Vec::new()
+        };
         let to_key: Vec<usize> = (layout.deps..n).filter(|&k| cache.is_some() && selected[k]).collect();
         let keys = super::par::map(&to_key, |&k| {
             let c = cache.as_ref().expect("the user's cache");
             let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
-            let key = super::driver::module_cache_key(layout, &c.base, k, settings);
+            let native_key = c.native_keys.get(&layout.names[k]).map(String::as_str);
+            let key = super::driver::module_cache_key(layout, &c.base, k, settings, native_key);
             (key, c.cache.has_module(&key))
         });
         let (mut module_keys, mut unrecorded) = (vec![None; n], vec![false; n]);
@@ -574,10 +732,10 @@ impl<'a> Zygote<'a> {
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], unrecorded, module_keys, published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify,
-            cached_from_user: vec![false; n], info_dirty: true,
+            cached_from_user: vec![false; n], published_rows: vec![None; n], info_dirty: true,
             pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None,
-            dep_kernel_cache, dep_kernel_boundary_done: false };
-        zygote.restage_inst_sync();
+            dep_kernel_cache, dep_kernel_boundary_done: false,
+            deferred_preexisting, ws_kernel_capture: None, ws_kernel_fallback: None };
         zygote
     }
 
@@ -610,6 +768,245 @@ impl<'a> Zygote<'a> {
         (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .count()
+    }
+
+    /// Collect the closed topological prefix of published workspace modules needed by at least one unpublished
+    /// selected module, in ascending build index order.
+    fn cached_workspace_prefix(&mut self) -> Vec<(usize, crate::artifact::Hash, bool)> {
+        let n = self.layout.names.len();
+        let has_cache = self.cache.is_some();
+        let mut needed = vec![false; n];
+        for d in (self.layout.deps..n).rev() {
+            let to_build = !self.lane.is_published(d) && (!has_cache || self.uncached[d] || self.unrecorded[d]);
+            if self.lane.selected[d] && (needed[d] || to_build) {
+                for &j in &self.lane.imports[d] {
+                    needed[j] = true;
+                }
+            }
+        }
+        let mut in_prefix = vec![false; n];
+        let mut prefix = Vec::new();
+        for k in self.layout.deps..n {
+            if !needed[k] || !self.lane.is_published(k) {
+                continue;
+            }
+            if self.lane.imports[k].iter().any(|&j| j >= self.layout.deps && !in_prefix[j]) {
+                continue;
+            }
+            let Some(art_hash) = self.published_artifact(k) else { continue };
+            in_prefix[k] = true;
+            prefix.push((k, art_hash, self.cached_from_user[k]));
+        }
+        prefix
+    }
+
+    /// Initialize the zygote's kernel worker from a cached workspace-prefix kernel image when available,
+    /// falling back to the dependency kernel image (and scheduling a background workspace-prefix image capture
+    /// once the cached workspace prefix is installed).
+    pub(super) fn init_kernel_image(
+        &mut self,
+        dep_image: &super::driver::DependencyImage,
+        ws_kernel_source: Option<&Path>,
+    ) -> Option<fs::File> {
+        let ws_prefix = if ws_kernel_source.is_some() {
+            self.cached_workspace_prefix()
+        } else {
+            Vec::new()
+        };
+        if let Some(cache_source) = ws_kernel_source
+            && ws_prefix.len() >= MIN_WS_KERNEL_IMAGE_MODULES
+        {
+            let key_items: Vec<(usize, &str, crate::artifact::Hash)> = ws_prefix.iter()
+                .map(|&(k, h, _)| (k, self.layout.names[k].as_str(), h))
+                .collect();
+            let cache_key = ws_kernel_image_key(&dep_image.sections, &key_items);
+            let prefix_indices: Vec<usize> = ws_prefix.iter().map(|&(k, _, _)| k).collect();
+            let prefix_artifacts: Vec<(usize, crate::artifact::Hash)> = ws_prefix.iter().map(|&(k, h, _)| (k, h)).collect();
+            let ws_root = super::cache::ws_kernel_root(cache_source);
+            if let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &cache_key)
+                && let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE))
+                && let Some(ws_sections) = super::driver::decode_kernel_sections(&sec_bytes)
+                && validate_ws_sections_structure(&ws_sections, &dep_image.sections, &prefix_indices)
+            {
+                let ws_img_path = dir.join("kernel.image");
+                let load_res = self.cx.e.m.kernel.as_mut()
+                    .expect("the build's kernel")
+                    .load_bootstrap_image(&ws_img_path, ws_sections.clone());
+                match load_res {
+                    Ok(()) => {
+                        super::cache::touch_lease(&ws_root, &cache_key);
+                        self.cx.e.m.root_kernels.sources.image = Some((ws_img_path, ws_sections.clone()));
+                        self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
+                        self.cx.e.m.root_kernels.sources.trust_log = self.cx.e.m.kernel.as_ref()
+                            .and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
+                        let mut in_ws_image = rustc_hash::FxHashSet::default();
+                        for &(idx, k_hash) in &ws_sections[dep_image.sections.len()..] {
+                            in_ws_image.insert(idx);
+                            self.cx.artifacts.set_kernel(idx as usize, k_hash);
+                            self.cx.e.m.ws_kernel_preinstalled.insert(idx);
+                        }
+                        let mods: Vec<(u32, String)> = (self.layout.deps..self.layout.names.len())
+                            .filter(|&k| !in_ws_image.contains(&(k as u32)))
+                            .map(|k| (k as u32, self.layout.names[k].clone()))
+                            .collect();
+                        if !mods.is_empty() {
+                            self.cx.e.m.kernel.as_mut().expect("the build's kernel")
+                                .register_modules(&mods).expect("register the build's modules");
+                            self.cx.e.m.root_kernels.sources.registered.extend(mods);
+                        }
+                        // Register ALL preexisting checkpoints before any lane fork (when `TrustState.build_started`
+                        // becomes true), so a later fallback never needs to call `allow_preexisting` post-fork.
+                        let preexisting_all = std::mem::take(&mut self.deferred_preexisting);
+                        if !preexisting_all.is_empty() {
+                            self.cx.e.m.kernel.as_mut().expect("the build's kernel")
+                                .allow_preexisting(preexisting_all).expect("register preexisting checkpoint sections");
+                        }
+                        self.ws_kernel_fallback = Some(WsKernelFallback {
+                            dep_image_path: dep_image.lease.path.join("kernel.image"),
+                            dep_sections: dep_image.sections.clone(),
+                            prefix_order: ws_prefix,
+                        });
+                        return Some(lease_file);
+                    }
+                    Err(e) => {
+                        eprintln!("workspace kernel image load skipped: {e}");
+                    }
+                }
+            }
+            self.ws_kernel_capture = Some(WsKernelCapture {
+                cache_source: cache_source.to_path_buf(),
+                cache_key,
+                prefix_artifacts,
+                started: false,
+            });
+        }
+        super::driver::install_dependencies(self.cx, dep_image);
+        if let Some(kernel) = self.cx.e.m.kernel.as_mut() {
+            let mods: Vec<(u32, String)> = (self.layout.deps..self.layout.names.len())
+                .map(|k| (k as u32, self.layout.names[k].clone()))
+                .collect();
+            kernel.register_modules(&mods).expect("register the build's modules");
+            self.cx.e.m.root_kernels.sources.registered.extend(mods);
+            let preexisting = std::mem::take(&mut self.deferred_preexisting);
+            if !preexisting.is_empty() {
+                kernel.allow_preexisting(preexisting).expect("register preexisting checkpoint sections");
+            }
+        }
+        None
+    }
+
+    /// Fail closed if a module preinstalled from a workspace-prefix kernel image fails header/manifest/hash
+    /// verification: reload the clean dependency kernel image and replay all already-settled prefix and
+    /// non-prefix modules in topological order. Preexisting checkpoints were already allowed before any fork.
+    fn fallback_from_ws_kernel_image(&mut self) {
+        let Some(fb) = self.ws_kernel_fallback.take() else { return };
+        self.cx.e.m.ws_kernel_preinstalled.clear();
+        self.ws_kernel_capture = None;
+        let prior_replayed = std::mem::take(&mut self.cx.e.m.kernel_replayed);
+        let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        kernel.load_bootstrap_image(&fb.dep_image_path, fb.dep_sections.clone())
+            .unwrap_or_else(|e| panic!("falling back to dependency kernel image: {e}"));
+        let mods: Vec<(u32, String)> = (self.layout.deps..self.layout.names.len())
+            .map(|k| (k as u32, self.layout.names[k].clone()))
+            .collect();
+        kernel.register_modules(&mods).expect("register the build's modules on fallback");
+        self.cx.e.m.root_kernels.sources.image = Some((fb.dep_image_path, fb.dep_sections));
+        self.cx.e.m.root_kernels.sources.registered = mods;
+        self.cx.e.m.root_kernels.sources.imported.clear();
+        let (settled_prefix, unsettled_prefix) = partition_ws_fallback_prefix(&fb.prefix_order, &self.settled);
+        for j in unsettled_prefix {
+            self.cx.artifacts.clear_kernel(j);
+        }
+        let stripe_store = self.stripe.artifacts();
+        for (j, art_hash, from_user_cache) in settled_prefix {
+            let m = &self.layout.names[j];
+            let store = if from_user_cache {
+                self.cache.as_ref().expect("user cache").cache.store().to_path_buf()
+            } else {
+                stripe_store.clone()
+            };
+            let artifact = Artifact::open(&store, &art_hash).unwrap_or_else(|e| panic!("{m}: {e}"));
+            let (offset, len, k_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{m}: {e}"));
+            let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: k_hash };
+            let modules = self.cx.e.m.modules.as_ref().expect("the build's modules");
+            let native = self.cx.artifacts.native(j, modules);
+            self.cx.e.m.with_live_kernel(|kernel| {
+                if from_user_cache {
+                    kernel.import_cached_section_async(native.clone(), at.clone())
+                } else {
+                    kernel.import_section_async(native.clone(), at.clone())
+                }
+            }).expect("fallback imports use the kernel")
+                .unwrap_or_else(|e| panic!("{m}: fallback kernel import: {e}"));
+            self.cx.e.m.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+            self.cx.artifacts.set_kernel(j, k_hash);
+        }
+        // Replay any non-prefix modules settled since startup (e.g. root modules built in round 0) after the
+        // downward-closed settled prefix, preserving their exact replay order.
+        for (native, at, from_user_cache) in prior_replayed {
+            let name = native.name.clone();
+            self.cx.e.m.with_live_kernel(|kernel| {
+                if from_user_cache {
+                    kernel.import_cached_section_async(native.clone(), at.clone())
+                } else {
+                    kernel.import_section_async(native.clone(), at.clone())
+                }
+            }).expect("fallback non-prefix imports use the kernel")
+                .unwrap_or_else(|e| panic!("{name}: fallback non-prefix kernel import: {e}"));
+            self.cx.e.m.kernel_replayed.push((native.clone(), at.clone(), from_user_cache));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        }
+    }
+
+    /// Pre-warm shared settings, dependency parser decodes, scoped extension prefixes, and instance table
+    /// before forking multiple lanes. Scoped strictly to unpublished modules so cached prefixes pay nothing.
+    pub(super) fn warm_for_multi_lane(&mut self, settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>) {
+        let unpublished: Vec<u32> = (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
+            .map(|k| k as u32)
+            .collect();
+        if unpublished.is_empty() {
+            return;
+        }
+        let mut counts: rustc_hash::FxHashMap<Option<&str>, usize> = rustc_hash::FxHashMap::default();
+        for &k in &unpublished {
+            let s = settings.get(&self.layout.names[k as usize]).map(|raw| raw.get());
+            *counts.entry(s).or_default() += 1;
+        }
+        if let Some((&common, _)) = counts.iter().max_by_key(|&(_, &c)| c) {
+            crate::elab::lean_meta::warm_import_settings(&mut self.cx.e, common);
+        }
+        let mut entered_target = None;
+        for target in crate::elab::lean_meta::parser_decode_cover_targets(&self.cx.e, &unpublished) {
+            if entered_target != Some(target) {
+                let mod_name = self.cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                super::driver::enter_module_name(self.cx, mod_name);
+                entered_target = Some(target);
+                self.cx.e.lean_meta_warm_image_parser_decodes();
+                self.cx.e.lean_meta_warm_source_map_base();
+            }
+        }
+        for (ext_name, target, layer) in crate::elab::lean_meta::scoped_prefixes(&self.cx.e, &unpublished) {
+            if entered_target != Some(target) {
+                let mod_name = self.cx.e.m.modules.as_ref().expect("the build's modules").name(target);
+                super::driver::enter_module_name(self.cx, mod_name);
+                entered_target = Some(target);
+                self.cx.e.lean_meta_warm_image_parser_decodes();
+                self.cx.e.lean_meta_warm_source_map_base();
+            }
+            self.cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);
+        }
+        if entered_target.is_some() {
+            self.cx.e.lean_meta_warm_scoped_setups();
+            crate::elab::lean_meta::warm_unmodified_export_empty(&mut self.cx.e);
+            if let Ok(aliases) = crate::elab::lean_meta::parser::registered_aliases(&mut self.cx.e) {
+                self.cx.ps.import_aliases(aliases);
+            }
+            crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
+            self.cx.e.m.root_kernels.close();
+        }
+        self.restage_inst_sync();
     }
 
     /// Build shared image entry tables before forking multiple lanes, then release clean dependency
@@ -653,6 +1050,9 @@ impl<'a> Zygote<'a> {
     pub(super) fn publish_cached(&mut self) -> bool {
         if self.cache.is_none() { return false; }
         let mut changed = false;
+        let workspace = std::env::current_dir().unwrap_or_default();
+        let canon_ws = super::user_cache::canonical_path(&workspace);
+        let mut preloaded = false;
         // In waves: the modules ready now, their cache entries looked up at once (each a source and the files its
         // elaboration read, hashed), then published, which readies their importers.
         loop {
@@ -662,7 +1062,19 @@ impl<'a> Zygote<'a> {
                 .collect();
             ready.sort_unstable();
             ready.dedup();
-            if ready.is_empty() { return changed; }
+            if ready.is_empty() {
+                if preloaded && let Some(c) = &self.cache {
+                    c.cache.flush_and_release_stamps();
+                    crate::elab::return_freed_memory();
+                }
+                return changed;
+            }
+            if !preloaded {
+                if let Some(c) = &self.cache {
+                    c.cache.preload_stamps(&canon_ws);
+                }
+                preloaded = true;
+            }
             changed = true;
             let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>)>> = ready.iter()
                 .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
@@ -671,8 +1083,13 @@ impl<'a> Zygote<'a> {
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let module = module_keys[k].as_ref().expect("a selected module's module key");
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, module, c.set_hashes, k, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
-                    .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
+                super::driver::cache_key(layout, module, c.set_hashes, k, artifact)
+                    .and_then(|key| c.cache.lookup_in(&key, &layout.files[k], &workspace, c.leap_only))
+                    .filter(|entry| {
+                        !(c.native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
+                            && layout.oleans[k].is_none()
+                            && super::user_cache::stand_in(c.cache, entry))
+                    })
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {
@@ -694,6 +1111,8 @@ impl<'a> Zygote<'a> {
                     "cached": true, "onStandIns": false});
                 if super::user_cache::stand_in(c.cache, &entry) { row["olean"] = serde_json::json!(true); }
                 self.lane.publish(&self.stripe, k, &row);
+                self.published[k] = Some(Some(entry.artifact));
+                self.published_rows[k] = Some(row);
             }
         }
     }
@@ -714,9 +1133,22 @@ impl<'a> Zygote<'a> {
         // Lazily compute the full transitive `needed` bitmap only if a candidate module has no direct unpublished dependent.
         let mut needed_full: Option<Vec<bool>> = None;
         let has_cache = self.cache.is_some();
+        let warm_zygote = remaining > 1;
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
+        // Collect ready published modules in topological order for this pass so verification and section
+        // parsing can be pipelined across a bounded worker pool ahead of the serial install loop.
+        let mut planned_in_batch = self.settled.clone();
+        struct BatchItem {
+            k: usize,
+            row: Value,
+            hash: Option<crate::artifact::Hash>,
+            store: PathBuf,
+            from_user_cache: bool,
+            needs_verify: bool,
+        }
+        let mut batch: Vec<BatchItem> = Vec::new();
         for k in self.layout.deps..n {
             if self.settled[k] || !self.lane.is_published(k) { continue; }
             let directly_needed = self.lane.importers[k].iter().any(|&d| {
@@ -736,45 +1168,202 @@ impl<'a> Zygote<'a> {
                 if !needed[k] { continue; }
             }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
-            if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
-            let row = self.stripe.load(k, false).expect("a published module's checkpoint");
-            let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            let cache_store = self.cached_from_user[k].then(|| self.cache.as_ref().expect("user cache").cache.store());
-            let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
-            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], cache_store, defer_kernel);
-            if install == Install::Stale {
-                self.stripe.unpublish(k);
-                self.lane.withdraw(k);
-                continue;
-            }
-            if install == Install::Installed {
-                let m = &self.layout.names[k];
-                // Its parser entries, read once here for the processes forked next.
-                let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
-                let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-                self.cx.ps.compile_module(&mut src, &self.cx.export, m);
-                if let Some(trace) = &mut self.trace {
-                    let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
-                        "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-                        "after": [format!("{m}/write")], "resource": "zygote"});
-                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+            if self.lane.imports[k].iter().any(|&j| !planned_in_batch[j]) { continue; }
+            let row = self.published_rows[k].take()
+                .unwrap_or_else(|| self.stripe.load(k, false).expect("a published module's checkpoint"));
+            let hash = row.get("artifact").and_then(|v| v.as_str()).map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
+            let from_user_cache = self.cached_from_user[k];
+            let store = if from_user_cache {
+                self.cache.as_ref().expect("user cache").cache.store().to_path_buf()
+            } else {
+                self.cx.artifacts.dir.clone()
+            };
+            planned_in_batch[k] = true;
+            batch.push(BatchItem { k, row, hash, store, from_user_cache, needs_verify: self.needs_verify[k] });
+        }
+
+        if batch.len() < 4 {
+            let mut verify_buf: Option<Vec<u8>> = None;
+            for item in batch {
+                let k = item.k;
+                if self.lane.imports[k].iter().any(|&j| !self.settled[j]) {
+                    self.published_rows[k] = Some(item.row);
+                    continue;
                 }
-                installed = true;
-                self.installed_count += 1;
-                self.info_dirty = true;
+                let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+                let cache_store = item.from_user_cache.then(|| self.cache.as_ref().expect("user cache").cache.store());
+                let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
+                let verify = if item.needs_verify {
+                    Verify::WithBuf(verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]).as_mut_slice())
+                } else {
+                    Verify::Skip
+                };
+                let install = self.stripe.install_checked(self.cx, self.layout, k, &item.row, self.held, verify, cache_store, defer_kernel, warm_zygote);
+                if install == Install::Stale {
+                    self.ws_kernel_capture = None;
+                    if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
+                        self.fallback_from_ws_kernel_image();
+                    }
+                    self.stripe.unpublish(k);
+                    self.lane.withdraw(k);
+                    continue;
+                }
+                if install == Install::Installed {
+                    let m = &self.layout.names[k];
+                    if warm_zygote {
+                        let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
+                        let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+                        self.cx.ps.compile_module(&mut src, &self.cx.export, m);
+                    }
+                    if let Some(trace) = &mut self.trace {
+                        let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
+                            "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                            "after": [format!("{m}/write")], "resource": "zygote"});
+                        std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                    }
+                    installed = true;
+                    self.installed_count += 1;
+                    self.info_dirty = true;
+                }
+                self.settled[k] = true;
+                if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
+                    self.install_stamp = (u64::MAX, 0);
+                    paused = true;
+                    break;
+                }
             }
-            self.settled[k] = true;
-            if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
-                // Unfinished: the next pass installs the rest.
-                self.install_stamp = (u64::MAX, 0);
-                paused = true;
-                break;
+        } else {
+            // Bounded-buffer parallel full cryptographic verification + section prefetch.
+            const WINDOW: usize = 32;
+            let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(batch.len());
+            let total = batch.len();
+            let slots: Vec<Option<Option<PrefetchedArtifact>>> = (0..WINDOW).map(|_| None).collect();
+            struct Shared {
+                next_produce: usize,
+                next_consume: usize,
+                cancel: bool,
+                slots: Vec<Option<Option<PrefetchedArtifact>>>,
             }
+            let shared = std::sync::Mutex::new(Shared { next_produce: 0, next_consume: 0, cancel: false, slots });
+            let cv = std::sync::Condvar::new();
+            let batch_ref = &batch;
+            let names_ref = &self.layout.names;
+
+            std::thread::scope(|s| {
+                for _ in 0..workers {
+                    let shared = &shared;
+                    let cv = &cv;
+                    s.spawn(move || {
+                        let mut buf = vec![0u8; crate::artifact::VERIFY_BUF];
+                        loop {
+                            let idx = {
+                                let mut g = shared.lock().unwrap();
+                                loop {
+                                    if g.cancel || g.next_produce >= total {
+                                        return;
+                                    }
+                                    if g.next_produce - g.next_consume < WINDOW {
+                                        let i = g.next_produce;
+                                        g.next_produce += 1;
+                                        break i;
+                                    }
+                                    g = cv.wait(g).unwrap();
+                                }
+                            };
+                            let item = &batch_ref[idx];
+                            let prefetched = item.hash.map(|hash| {
+                                let verify = if item.needs_verify {
+                                    Verify::WithBuf(&mut buf)
+                                } else {
+                                    Verify::Skip
+                                };
+                                prefetch_artifact(&item.store, &names_ref[item.k], &hash, verify)
+                            });
+                            let mut g = shared.lock().unwrap();
+                            if g.cancel {
+                                return;
+                            }
+                            g.slots[idx % WINDOW] = Some(prefetched);
+                            cv.notify_all();
+                        }
+                    });
+                }
+
+                for (idx, item) in batch.iter().enumerate() {
+                    let prefetched = {
+                        let mut g = shared.lock().unwrap();
+                        loop {
+                            if let Some(val) = g.slots[idx % WINDOW].take() {
+                                g.next_consume = idx + 1;
+                                cv.notify_all();
+                                break val;
+                            }
+                            g = cv.wait(g).unwrap();
+                        }
+                    };
+                    let k = item.k;
+                    if self.lane.imports[k].iter().any(|&j| !self.settled[j]) {
+                        self.published_rows[k] = Some(item.row.clone());
+                        continue;
+                    }
+                    let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+                    let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
+                    let install = match (item.hash, prefetched) {
+                        (Some(hash), Some(prefetched)) => {
+                            self.stripe.install_prefetched(self.cx, self.layout, k, &item.row, &hash, prefetched, self.held, item.from_user_cache, defer_kernel, warm_zygote)
+                        }
+                        _ => Install::Left,
+                    };
+                    if install == Install::Stale {
+                        self.ws_kernel_capture = None;
+                        if self.cx.e.m.ws_kernel_preinstalled.contains(&(k as u32)) {
+                            self.fallback_from_ws_kernel_image();
+                        }
+                        self.stripe.unpublish(k);
+                        self.lane.withdraw(k);
+                        continue;
+                    }
+                    if install == Install::Installed {
+                        let m = &self.layout.names[k];
+                        if warm_zygote {
+                            let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
+                            let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+                            self.cx.ps.compile_module(&mut src, &self.cx.export, m);
+                        }
+                        if let Some(trace) = &mut self.trace {
+                            let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
+                                "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                                "after": [format!("{m}/write")], "resource": "zygote"});
+                            std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                        }
+                        installed = true;
+                        self.installed_count += 1;
+                        self.info_dirty = true;
+                    }
+                    self.settled[k] = true;
+                    if install == Install::Installed && (leaving_reaped() || self.a_lane_finished()) {
+                        self.install_stamp = (u64::MAX, 0);
+                        paused = true;
+                        let mut g = shared.lock().unwrap();
+                        g.cancel = true;
+                        for slot in &mut g.slots { *slot = None; }
+                        cv.notify_all();
+                        for rem in &batch[idx + 1..] {
+                            self.published_rows[rem.k] = Some(rem.row.clone());
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+        if self.ws_kernel_fallback.is_some() && self.cx.e.m.ws_kernel_preinstalled.is_empty() {
+            self.ws_kernel_fallback = None;
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
         let mut restaged_heap = self.poll_restages();
         if !paused {
             self.try_capture_dep_boundary();
+            self.try_capture_ws_kernel_image();
         }
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
@@ -841,14 +1430,26 @@ impl<'a> Zygote<'a> {
                 eprintln!("kernel restage {} skipped: {msg}", pending.number);
             } else if pending.image.exists() {
                 let pending = self.pending_kernel_restage.take().unwrap();
-                if let Some((ref cache_source, ref cache_key)) = pending.dep_cache {
-                    if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
-                        if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
-                            eprintln!("dependency kernel image skipped: {e}");
+                match &pending.cache_target {
+                    Some(KernelCacheTarget::Dep { cache_source, cache_key }) => {
+                        if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
+                            if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                                eprintln!("dependency kernel image skipped: {e}");
+                            }
+                        } else {
+                            eprintln!("dependency kernel image skipped: boundary snapshot did not match 0..{}", self.layout.dep_end);
                         }
-                    } else {
-                        eprintln!("dependency kernel image skipped: boundary snapshot did not match 0..{}", self.layout.dep_end);
                     }
+                    Some(KernelCacheTarget::Workspace { cache_source, cache_key, prefix_artifacts }) => {
+                        if validate_ws_sections(&pending.snapshot_sections, self.layout.deps, prefix_artifacts, &self.cx.artifacts) {
+                            if let Err(e) = publish_ws_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                                eprintln!("workspace kernel image skipped: {e}");
+                            }
+                        } else {
+                            eprintln!("workspace kernel image skipped: snapshot did not match cached prefix");
+                        }
+                    }
+                    None => {}
                 }
                 if pending.swap_worker {
                     let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
@@ -926,6 +1527,7 @@ impl<'a> Zygote<'a> {
             }
         }
         self.try_capture_dep_boundary();
+        self.try_capture_ws_kernel_image();
         reclaimed
     }
 
@@ -1042,6 +1644,7 @@ impl<'a> Zygote<'a> {
     /// and no earlier retired kernel worker is still alive (keeping peak kernel memory bounded).
     fn restage_kernel(&mut self, remaining: usize) {
         if self.any_restage_in_flight() { return; }
+        if !self.cx.e.m.ws_kernel_preinstalled.is_empty() { return; }
         if self.defer_workspace_kernel() && self.all_deps_published() { return; }
         let Some(threshold) = restage_threshold(remaining) else { return };
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
@@ -1064,7 +1667,7 @@ impl<'a> Zygote<'a> {
                     snapshot_sections,
                     snapshot_replayed_len,
                     start,
-                    dep_cache: None,
+                    cache_target: None,
                     swap_worker: true,
                 });
             }
@@ -1183,6 +1786,7 @@ impl<'a> Zygote<'a> {
             visibility: serde_json::Value,
         }
         let store = self.stripe.artifacts();
+        let mut verify_buf: Option<Vec<u8>> = None;
         for k in self.layout.deps..dep_end {
             if installed.contains(&(k as u32)) { continue; }
             let m = &self.layout.names[k];
@@ -1195,7 +1799,8 @@ impl<'a> Zygote<'a> {
             };
             let artifact = Artifact::open(&art_store, hash).map_err(|e| format!("{m}: {e}"))?;
             if self.needs_verify[k] && !self.settled[k] {
-                artifact.verify().map_err(|e| format!("{m}: {e}"))?;
+                let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
+                artifact.verify_with_buf(buf).map_err(|e| format!("{m}: {e}"))?;
                 if artifact.header != self.cx.artifacts.header(k, artifact.header.origin) {
                     return Err(format!("{m}: stale artifact header"));
                 }
@@ -1325,7 +1930,7 @@ impl<'a> Zygote<'a> {
                     snapshot_sections,
                     snapshot_replayed_len,
                     start,
-                    dep_cache: Some((cache_source, cache_key)),
+                    cache_target: Some(KernelCacheTarget::Dep { cache_source, cache_key }),
                     swap_worker,
                 });
             }
@@ -1335,12 +1940,88 @@ impl<'a> Zygote<'a> {
         self.flush_deferred_workspace_kernel();
     }
 
+    /// Once every module in the cached workspace prefix is settled in the zygote's kernel worker,
+    /// asynchronously write the prefix's `kernel.image` on a worker thread so subsequent builds map it directly.
+    fn try_capture_ws_kernel_image(&mut self) {
+        if self.cx.e.m.kernel.is_none() || self.any_restage_in_flight() {
+            return;
+        }
+        if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
+            return;
+        }
+        let Some(capture) = self.ws_kernel_capture.as_mut() else { return };
+        if capture.started {
+            return;
+        }
+        if !capture.prefix_artifacts.iter().all(|&(k, _)| self.settled[k]) {
+            return;
+        }
+        capture.started = true;
+        let cache_source = capture.cache_source.clone();
+        let cache_key = capture.cache_key.clone();
+        let prefix_artifacts = capture.prefix_artifacts.clone();
+        let ws_root = super::cache::ws_kernel_root(&cache_source);
+        if super::cache::snapshot_complete(&ws_root.join(&cache_key), &cache_key) {
+            return;
+        }
+        let valid = self.cx.e.m.kernel.as_ref()
+            .is_some_and(|k| validate_ws_sections(k.installed_sections(), self.layout.deps, &prefix_artifacts, &self.cx.artifacts));
+        if !valid {
+            return;
+        }
+        if let Err(e) = fs::create_dir_all(&ws_root) {
+            eprintln!("workspace kernel image dir skipped: {e}");
+            return;
+        }
+        let replayed = self.cx.e.m.kernel.as_ref().unwrap().replayed_since_image();
+        let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
+            return;
+        };
+        self.restages += 1;
+        let number = self.restages;
+        // Stage on the same filesystem as `ws_root` so publication hard-links without copying gigabytes.
+        let image = ws_root.join(format!("ws-staging-{}-{number}.image", std::process::id()));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        let swap_worker = restage_threshold(self.remaining_unpublished()).is_some_and(|t| replayed >= t);
+        let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
+        match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
+            Ok(snapshot_sections) => {
+                self.pending_kernel_restage = Some(PendingKernelRestage {
+                    number,
+                    worker_pid,
+                    image,
+                    replayed_bytes: replayed,
+                    snapshot_sections,
+                    snapshot_replayed_len,
+                    start,
+                    cache_target: Some(KernelCacheTarget::Workspace { cache_source, cache_key, prefix_artifacts }),
+                    swap_worker,
+                });
+            }
+            Err(e) => eprintln!("workspace kernel image restage skipped: {e}"),
+        }
+    }
+
     /// Wait for an in-flight dependency-boundary `StartWriteImage` at build shutdown and publish it directly
     /// without spawning a replacement kernel worker.
     fn finish_pending_dep_kernel_restage(&mut self) -> bool {
-        if !self.pending_kernel_restage.as_ref().is_some_and(|p| p.dep_cache.is_some()) {
+        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Dep { .. }))) {
             return false;
         }
+        self.finish_pending_cached_kernel_restage("dependency kernel image");
+        true
+    }
+
+    /// Wait for an in-flight workspace-prefix `StartWriteImage` at build shutdown (independent of target exit code,
+    /// since the cached prefix modules were already verified) and publish it.
+    pub(super) fn finish_pending_ws_kernel_restage(&mut self) {
+        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
+            return;
+        }
+        self.finish_pending_cached_kernel_restage("workspace kernel image");
+    }
+
+    fn finish_pending_cached_kernel_restage(&mut self, label: &str) {
         while let Some(pending) = &self.pending_kernel_restage {
             let err_path = pending.image.with_extension("err");
             let alive = self.cx.e.m.kernel.as_mut()
@@ -1353,21 +2034,30 @@ impl<'a> Zygote<'a> {
         let pending = self.pending_kernel_restage.take().unwrap();
         let err_path = pending.image.with_extension("err");
         if pending.image.exists() {
-            if let Some((ref cache_source, ref cache_key)) = pending.dep_cache {
-                if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
-                    if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
-                        eprintln!("dependency kernel image skipped: {e}");
+            match &pending.cache_target {
+                Some(KernelCacheTarget::Dep { cache_source, cache_key }) => {
+                    if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
+                        if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                            eprintln!("{label} skipped: {e}");
+                        }
                     }
                 }
+                Some(KernelCacheTarget::Workspace { cache_source, cache_key, prefix_artifacts }) => {
+                    if validate_ws_sections(&pending.snapshot_sections, self.layout.deps, prefix_artifacts, &self.cx.artifacts) {
+                        if let Err(e) = publish_ws_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections) {
+                            eprintln!("{label} skipped: {e}");
+                        }
+                    }
+                }
+                None => {}
             }
             let _ = fs::remove_file(&pending.image);
         } else if err_path.exists() {
             let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
-            eprintln!("dependency kernel image skipped: {msg}");
+            eprintln!("{label} skipped: {msg}");
             let _ = fs::remove_file(&err_path);
         }
         let _ = fs::remove_file(pending.image.with_extension("tmp"));
-        true
     }
 
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
@@ -1484,8 +2174,31 @@ impl<'a> Zygote<'a> {
         self.lane_module.iter().flatten().any(|&k| self.lane.is_published(k))
     }
 
-    /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
-    pub(super) fn claim(&mut self, lane: usize) -> bool {
+    /// Whether module `k` has been published, draining watch events and checking the checkpoint directory directly.
+    pub(super) fn is_published(&mut self, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if self.lane.is_published(k) { return true; }
+        if self.stripe.published(k) {
+            self.lane.set_published(k);
+            return true;
+        }
+        false
+    }
+
+    /// Release lane `lane`'s unpublished claim on its module so a later attempt can build it.
+    pub(super) fn unclaim(&mut self, lane: usize) -> usize {
+        let k = self.lane_module[lane].take().expect("a lane's module");
+        self.stripe.unclaim(k);
+        self.lane.claimed[k] = false;
+        if !self.lane.is_published(k) && self.lane.unpublished_imports[k] == 0 {
+            self.lane.newly_ready.push(k);
+        }
+        k
+    }
+
+    /// Claim for lane `lane` the ready module of highest priority whose imports are settled and not skipped: false when
+    /// there is none.
+    pub(super) fn claim(&mut self, lane: usize, skip: impl Fn(usize) -> bool) -> bool {
         let prefer_dep_end = if self.defer_workspace_kernel()
             && self.lane_module.iter().flatten().any(|&k| k >= self.layout.dep_end)
         {
@@ -1495,13 +2208,31 @@ impl<'a> Zygote<'a> {
         };
         loop {
             let settled = &self.settled;
-            let Some(k) = self.lane.best(&self.stripe, |j| settled[j], prefer_dep_end).0 else { return false };
+            let Some(k) = self.lane.best_filtered(&self.stripe, |j| settled[j], &skip, prefer_dep_end).0 else { return false };
             // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 return true;
             }
+        }
+    }
+
+    /// Claim module `k` specifically for lane `lane` if it is still unpublished, unclaimed, and its imports are settled.
+    pub(super) fn claim_specific(&mut self, lane: usize, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if !self.lane.selected[k] || self.lane.local[k] || self.lane.is_published(k) || self.lane.is_claimed(k) {
+            return false;
+        }
+        if !self.lane.imports[k].iter().all(|&j| self.lane.is_published(j) && self.settled[j]) {
+            return false;
+        }
+        self.lane.claimed[k] = true;
+        if self.stripe.claim_for(k, lane) {
+            self.lane_module[lane] = Some(k);
+            true
+        } else {
+            false
         }
     }
 
@@ -1522,16 +2253,17 @@ impl<'a> Zygote<'a> {
 
     /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
-    /// kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
+    /// kernel. An error when the kernel process could not open it (it ended while answering, after `with_live_kernel`
+    /// found it alive): no lane can check its module, and the build ends.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Result<Option<(String, crate::kernel::worker::EndpointId)>, String> {
         if self.pending_kernel_restage.is_some() && std::env::var_os("LEAP_KERNEL_RESTAGE_BYTES").is_some() {
             self.wait_pending_kernel_restage();
         }
         self.cx.e.m.kernel_lane_extra.clear();
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let (session, frozen_count) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name))?
-            .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        let Some(forked) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name)) else { return Ok(None) };
+        let (session, frozen_count) = forked.map_err(|e| format!("open a kernel session for lane {lane}: {e}"))?;
         let tail = &self.cx.e.m.kernel_replayed[frozen_count.min(self.cx.e.m.kernel_replayed.len())..];
         let deferred = &self.cx.e.m.kernel_deferred;
         if (!tail.is_empty() || !deferred.is_empty())
@@ -1563,7 +2295,7 @@ impl<'a> Zygote<'a> {
                 }
             }
         }
-        Some((name, session))
+        Ok(Some((name, session)))
     }
 
     pub(super) fn clear_kernel_lane_extra(&mut self) {
@@ -1588,23 +2320,29 @@ impl<'a> Zygote<'a> {
 /// or that imports a module withdrawn. A checkpoint without an artifact (a module that failed) stays; so does one whose
 /// closure holds one, which nothing here can judge.
 fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) {
+    withdraw_stale_with(stripe, &cx.artifacts, layout, selected);
+}
+
+fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts, layout: &Layout, selected: &[bool]) {
     let n = layout.names.len();
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
     // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
     let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
+    let mut verify_buf: Option<Vec<u8>> = None;
     for k in layout.deps..n {
         if !selected[k] || !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
         let Some(hex) = row["artifact"].as_str() else { continue };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
-        let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
-        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+        let manifest = artifacts.manifest_of(k, |j| valid[j]);
+        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&artifacts.dir, &hash)) {
             (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
             (_, Err(_)) => Err("no artifact in the store"),
             (manifest, Ok(artifact)) => {
-                let expected = cx.artifacts.header(k, artifact.header.origin);
-                if artifact.verify().is_err() { Err("artifact does not verify") }
+                let expected = artifacts.header(k, artifact.header.origin);
+                let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
+                if artifact.verify_with_buf(buf).is_err() { Err("artifact does not verify") }
                 else if artifact.header.module != expected.module { Err("header: another module") }
                 else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
                 else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
@@ -1629,24 +2367,9 @@ fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) 
     }
 }
 
-/// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
-/// available, or when none is in flight, so that a build short of memory goes on one module at a time.
-pub(super) fn admits_another(running: usize) -> bool {
-    if running == 0 { return true; }
-    thread_local! {
-        static CACHED: std::cell::Cell<Option<(std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
-    }
-    let now = std::time::Instant::now();
-    if let Some((at, avail)) = CACHED.get()
-        && avail >= 2 * ADMISSION_MARGIN
-        && now.duration_since(at) < ADMISSION_POLL
-    {
-        return true;
-    }
-    let avail = available_memory();
-    CACHED.set(Some((now, avail)));
-    avail >= ADMISSION_MARGIN
-}
+/// The working-set memory budget assumed per lane when sizing initial lane count and reserving headroom for newly
+/// forked lanes before their private pages materialize in `memory.current`.
+pub(super) const LANE_MEMORY: u64 = 1536 << 20;
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
@@ -1678,7 +2401,7 @@ pub(super) fn publish_unbuilt(dir: &Path, names: &[String], selected: &[bool], r
 
 /// The memory a lane needs to start a module (see [`admits`]): a build near its memory limit holds lanes back rather than
 /// have the kernel kill one.
-const ADMISSION_MARGIN: u64 = 1 << 30;
+const ADMISSION_MARGIN: u64 = LANE_MEMORY;
 /// How often a lane held back for memory looks again.
 const ADMISSION_POLL: Duration = Duration::from_millis(250);
 /// How long a lane other than lane 0 stays held back, with at most one other lane building, before it retires and gives
@@ -1689,23 +2412,49 @@ const RETIRE_AFTER: Duration = Duration::from_secs(30);
 /// What a lane does about the next module it could start, by the build's memory.
 enum Admission { Start, Wait, Retire }
 
-/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
-/// headroom there counts the inactive file pages, which the kernel reclaims first).
-fn available_memory() -> u64 {
-    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
-    let mut available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
-        .expect("MemAvailable") * 1024;
-    let cgroup = fs::read_to_string("/proc/self/cgroup").expect("read /proc/self/cgroup");
-    let mut dir = Path::new("/sys/fs/cgroup").join(cgroup.trim().split_once("::").expect("a cgroup v2 path").1.trim_start_matches('/'));
+/// Parse the cgroup v2 relative path (`0::/...`) from `/proc/self/cgroup`.
+fn cgroup_v2_rel(proc_cgroup: &str) -> Option<&str> {
+    proc_cgroup.lines().find_map(|l| l.strip_prefix("0::"))
+}
+
+/// The calling process's cgroup v2 directory under `/sys/fs/cgroup`, if available.
+pub(super) fn self_cgroup_v2_dir() -> Option<PathBuf> {
+    let cgroup = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let rel = cgroup_v2_rel(&cgroup)?;
+    Some(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
+}
+
+/// Tighten `available` by every bounded cgroup v2 directory from `dir` up to and including `root` (which may itself
+/// carry `memory.max`/`memory.high` inside a cgroup namespace `0::/`), respecting both `memory.max` and `memory.high`
+/// and crediting reclaimable `inactive_file` pages bounded by `memory.current`.
+fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64 {
     loop {
         let read = |f: &str| fs::read_to_string(dir.join(f)).ok();
-        if let (Some(max), Some(current), Some(stat)) = (read("memory.max"), read("memory.current"), read("memory.stat"))
-            && let (Ok(max), Ok(current)) = (max.trim().parse::<u64>(), current.trim().parse::<u64>())
-        {
-            let inactive_file = stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()).unwrap_or(0);
-            available = available.min((max + inactive_file).saturating_sub(current));
+        let parse_limit = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
+        let limit = match (parse_limit("memory.max"), parse_limit("memory.high")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let (Some(limit), Some(current)) = (limit, parse_limit("memory.current")) {
+            let inactive_file = read("memory.stat")
+                .and_then(|stat| stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()))
+                .unwrap_or(0)
+                .min(current);
+            available = available.min(limit.saturating_add(inactive_file).saturating_sub(current));
         }
-        if !dir.pop() || dir == Path::new("/sys/fs") { return available; }
+        if dir == root || !dir.starts_with(root) || !dir.pop() { return available; }
+    }
+}
+
+/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
+/// headroom there counts the inactive file pages, which the kernel reclaims first).
+pub(super) fn available_memory() -> u64 {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+        .expect("MemAvailable") * 1024;
+    match self_cgroup_v2_dir() {
+        Some(dir) => cgroup_available_in(dir, Path::new("/sys/fs/cgroup"), available),
+        None => available,
     }
 }
 
@@ -1876,6 +2625,10 @@ impl Lane {
     /// `settled`; and whether any selected module this lane does not hold is unpublished. When `prefer_dep_end > 0`,
     /// ready modules `< prefer_dep_end` are preferred over `>= prefer_dep_end` without leaving lanes idle.
     fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
+        self.best_filtered(stripe, settled, |_| false, prefer_dep_end)
+    }
+
+    fn best_filtered(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, skip: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
         // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
         if self.released {
             self.released = false;
@@ -1888,7 +2641,7 @@ impl Lane {
         for k in self.deps..self.selected.len() {
             if !self.selected[k] || self.local[k] || self.is_published(k) { continue; }
             unfinished = true;
-            if self.is_claimed(k) || !(0..self.imports[k].len()).all(|i| {
+            if self.is_claimed(k) || skip(k) || !(0..self.imports[k].len()).all(|i| {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
@@ -2019,13 +2772,115 @@ fn validate_dep_sections(
     validate_dep_sections_with(sections, dep_end, |i| artifacts.kernel_hash(i))
 }
 
-fn publish_kernel_image_file(
-    cache_source: &Path,
-    cache_key: &str,
+/// Minimum number of cached workspace modules before caching a workspace-prefix kernel image.
+const MIN_WS_KERNEL_IMAGE_MODULES: usize = 16;
+
+fn ws_kernel_image_key(
+    dep_sections: &[(u32, crate::artifact::Hash)],
+    prefix: &[(usize, &str, crate::artifact::Hash)],
+) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"leap-ws-kernel-image-v1\0");
+    h.update(&(dep_sections.len() as u64).to_le_bytes());
+    for &(idx, hash) in dep_sections {
+        h.update(&idx.to_le_bytes());
+        h.update(&hash);
+    }
+    h.update(&(prefix.len() as u64).to_le_bytes());
+    for &(k, name, hash) in prefix {
+        h.update(&(k as u32).to_le_bytes());
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(&hash);
+    }
+    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+    format!("ws-{}-kernel-{abi}", crate::artifact::hex(h.finalize().as_bytes()))
+}
+
+fn validate_ws_sections_structure(
+    sections: &[(u32, crate::artifact::Hash)],
+    dep_sections: &[(u32, crate::artifact::Hash)],
+    prefix_indices: &[usize],
+) -> bool {
+    if sections.len() != dep_sections.len() + prefix_indices.len() {
+        return false;
+    }
+    if &sections[..dep_sections.len()] != dep_sections {
+        return false;
+    }
+    let mut expected: rustc_hash::FxHashSet<u32> = prefix_indices.iter().map(|&k| k as u32).collect();
+    if expected.len() != prefix_indices.len() {
+        return false;
+    }
+    for &(idx, _) in &sections[dep_sections.len()..] {
+        if !expected.remove(&idx) {
+            return false;
+        }
+    }
+    expected.is_empty()
+}
+
+fn partition_ws_fallback_prefix(
+    prefix_order: &[(usize, crate::artifact::Hash, bool)],
+    settled: &[bool],
+) -> (Vec<(usize, crate::artifact::Hash, bool)>, Vec<usize>) {
+    let mut replay = Vec::new();
+    let mut clear = Vec::new();
+    for &(j, art_hash, from_user_cache) in prefix_order {
+        if settled[j] {
+            replay.push((j, art_hash, from_user_cache));
+        } else {
+            clear.push(j);
+        }
+    }
+    (replay, clear)
+}
+
+fn validate_ws_sections_with(
+    sections: &[(u32, crate::artifact::Hash)],
+    dep_count: usize,
+    prefix_artifacts: &[(usize, crate::artifact::Hash)],
+    kernel_hash: impl Fn(usize) -> Option<crate::artifact::Hash>,
+    artifact_hash: impl Fn(usize) -> Option<crate::artifact::Hash>,
+) -> bool {
+    if sections.len() != dep_count + prefix_artifacts.len() {
+        return false;
+    }
+    if !validate_dep_sections_with(&sections[..dep_count], dep_count, &kernel_hash) {
+        return false;
+    }
+    let mut expected: rustc_hash::FxHashMap<u32, crate::artifact::Hash> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(prefix_artifacts.len(), Default::default());
+    for &(k, art_hash) in prefix_artifacts {
+        if expected.insert(k as u32, art_hash).is_some() {
+            return false;
+        }
+    }
+    for &(idx, hash) in &sections[dep_count..] {
+        let Some(expected_art) = expected.remove(&idx) else {
+            return false;
+        };
+        if kernel_hash(idx as usize) != Some(hash) || artifact_hash(idx as usize) != Some(expected_art) {
+            return false;
+        }
+    }
+    expected.is_empty()
+}
+
+fn validate_ws_sections(
+    sections: &[(u32, crate::artifact::Hash)],
+    dep_count: usize,
+    prefix_artifacts: &[(usize, crate::artifact::Hash)],
+    artifacts: &super::artifacts::Artifacts,
+) -> bool {
+    validate_ws_sections_with(sections, dep_count, prefix_artifacts, |i| artifacts.kernel_hash(i), |i| artifacts.artifact(i))
+}
+
+fn publish_kernel_image_with_lease(
+    mut lease: super::cache::Lease,
     image: &Path,
     sections: &[(u32, crate::artifact::Hash)],
 ) -> Result<(), String> {
-    let mut lease = super::cache::Lease::acquire(cache_source, cache_key);
     let mut failed: Option<String> = None;
     let res = lease.prepare_snapshot(|staging| {
         let dst = staging.join("kernel.image");
@@ -2047,6 +2902,24 @@ fn publish_kernel_image_file(
     res.map_err(|e| e.to_string())?;
     lease.published();
     Ok(())
+}
+
+fn publish_ws_kernel_image_file(
+    cache_source: &Path,
+    cache_key: &str,
+    image: &Path,
+    sections: &[(u32, crate::artifact::Hash)],
+) -> Result<(), String> {
+    publish_kernel_image_with_lease(super::cache::Lease::acquire_ws_kernel(cache_source, cache_key), image, sections)
+}
+
+fn publish_kernel_image_file(
+    cache_source: &Path,
+    cache_key: &str,
+    image: &Path,
+    sections: &[(u32, crate::artifact::Hash)],
+) -> Result<(), String> {
+    publish_kernel_image_with_lease(super::cache::Lease::acquire(cache_source, cache_key), image, sections)
 }
 
 #[cfg(test)]
@@ -2208,6 +3081,296 @@ mod tests {
         assert!(other.claim(0));
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn withdraw_stale_rejects_corrupt_header_manifest_eager_lazy_truncated_and_cascades_to_importers() {
+        use crate::artifact::{DirectImport, Header, Import, Origin, Section, store};
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-verify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 1);
+        let store_dir = stripe.artifacts();
+        // Modules: 0=Good, 1=BadHeader, 2=BadManifest, 3=BadEager, 4=BadLazy, 5=ImportsBadLazy, 6=Truncated
+        let names = ["Good", "BadHeader", "BadManifest", "BadEager", "BadLazy", "ImportsBadLazy", "Truncated"].map(String::from).to_vec();
+        let imports = vec![
+            vec![],
+            vec![],
+            vec![(0, String::new())],
+            vec![],
+            vec![],
+            vec![(4, String::new())],
+            vec![],
+        ];
+        let n = names.len();
+        let layout = Layout {
+            names: names.clone(),
+            imports,
+            stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n],
+            module: vec![false; n],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; n],
+            oleans: vec![None; n],
+        };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, reader_lease: None };
+        let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
+        let base = empty_set.toolchain_key();
+
+        let make_art = |module: &str, direct: Vec<DirectImport>, manifest: Vec<Import>| {
+            let h = Header { module: module.into(), origin: Origin::Built, base, direct };
+            let eager = b"{\"ok\":true}".to_vec();
+            let lazy = vec![0xABu8; 8192];
+            let sections: [(Section, &[u8]); 2] = [(Section::Module, &eager), (Section::Ir, &lazy)];
+            store(&store_dir, &h, &manifest, &sections).unwrap()
+        };
+
+        let h0 = make_art("Good", vec![], vec![]);
+        let h1 = make_art("BadHeader", vec![], vec![]);
+        let h2 = make_art("BadManifest",
+            vec![DirectImport { module: "Good".into(), public: false, all: false, meta: false }],
+            vec![Import { module: "Good".into(), hash: h0, stand_in: false }]);
+        let h3 = make_art("BadEager", vec![], vec![]);
+        let h4 = make_art("BadLazy", vec![], vec![]);
+        let h5 = make_art("ImportsBadLazy",
+            vec![DirectImport { module: "BadLazy".into(), public: false, all: false, meta: false }],
+            vec![Import { module: "BadLazy".into(), hash: h4, stand_in: false }]);
+        let h6 = make_art("Truncated", vec![], vec![]);
+
+        let corrupt_at = |hash: &crate::artifact::Hash, idx: usize| {
+            let p = crate::artifact::path(&store_dir, hash);
+            let mut b = fs::read(&p).unwrap();
+            b[idx] ^= 1;
+            fs::write(&p, &b).unwrap();
+        };
+        {
+            let b1 = fs::read(crate::artifact::path(&store_dir, &h1)).unwrap();
+            let pos = b1.windows(9).position(|w| w == b"BadHeader").unwrap();
+            corrupt_at(&h1, pos);
+        }
+        {
+            let b2 = fs::read(crate::artifact::path(&store_dir, &h2)).unwrap();
+            let pos = b2.windows(32).position(|w| w == h0).unwrap();
+            corrupt_at(&h2, pos);
+        }
+        {
+            let a3 = Artifact::open(&store_dir, &h3).unwrap();
+            let (off, _, _) = a3.place(Section::Module).unwrap();
+            corrupt_at(&h3, off);
+        }
+        {
+            let a4 = Artifact::open(&store_dir, &h4).unwrap();
+            let (off, len, _) = a4.place(Section::Ir).unwrap();
+            corrupt_at(&h4, off + len - 1);
+        }
+        {
+            let p6 = crate::artifact::path(&store_dir, &h6);
+            let b6 = fs::read(&p6).unwrap();
+            fs::write(&p6, &b6[..b6.len() - 32]).unwrap();
+        }
+
+        for (k, h) in [h0, h1, h2, h3, h4, h5, h6].into_iter().enumerate() {
+            stripe.publish(k, &serde_json::json!({"module": names[k], "status": "built", "artifact": crate::artifact::hex(&h)}));
+        }
+
+        withdraw_stale_with(&stripe, &artifacts, &layout, &vec![true; n]);
+
+        assert!(stripe.published(0), "Good stays published");
+        assert!(!stripe.published(1), "BadHeader must be withdrawn");
+        assert!(!stripe.published(2), "BadManifest must be withdrawn");
+        assert!(!stripe.published(3), "BadEager must be withdrawn");
+        assert!(!stripe.published(4), "BadLazy (never-read Ir) must be withdrawn");
+        assert!(!stripe.published(5), "ImportsBadLazy must cascade-withdraw");
+        assert!(!stripe.published(6), "Truncated must be withdrawn");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ws_kernel_image_key_commits_to_deps_indices_names_and_hashes() {
+        let d0 = [(0u32, [0x01u8; 32]), (1u32, [0x02u8; 32])];
+        let h2 = [0x12u8; 32];
+        let h3 = [0x13u8; 32];
+        let k_base = ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]);
+        assert!(k_base.starts_with("ws-"));
+        assert!(k_base.contains("-kernel-"));
+        assert_eq!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
+        // Changing dep hash, module index, module name, or artifact hash changes the key.
+        assert_ne!(k_base, ws_kernel_image_key(&[(0, [0x99; 32]), (1, [0x02; 32])], &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (4, "Ws.B", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.C", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", [0x99; 32])]));
+    }
+
+    #[test]
+    fn validate_ws_sections_checks_exact_dep_prefix_and_workspace_set() {
+        let h0 = [0x10u8; 32];
+        let h1 = [0x20u8; 32];
+        let h2 = [0x30u8; 32];
+        let h3 = [0x40u8; 32];
+        let a2 = [0xa2u8; 32];
+        let a3 = [0xa3u8; 32];
+        let deps = [(0u32, h0), (1u32, h1)];
+        let full = [(0u32, h0), (1u32, h1), (2u32, h2), (3u32, h3)];
+        let khashes = [Some(h0), Some(h1), Some(h2), Some(h3)];
+        let ahashes = [None, None, Some(a2), Some(a3)];
+        let klookup = |i: usize| khashes.get(i).copied().flatten();
+        let alookup = |i: usize| ahashes.get(i).copied().flatten();
+        let prefix = [(2usize, a2), (3usize, a3)];
+        assert!(validate_ws_sections_structure(&full, &deps, &[2, 3]));
+        assert!(validate_ws_sections_with(&full, 2, &prefix, klookup, alookup));
+        // Wrong dep prefix order/hash fails structure check.
+        assert!(!validate_ws_sections_structure(&[(1, h1), (0, h0), (2, h2), (3, h3)], &deps, &[2, 3]));
+        // Extra or missing workspace module fails.
+        assert!(!validate_ws_sections_structure(&full[..3], &deps, &[2, 3]));
+        assert!(!validate_ws_sections_with(&full, 2, &[(2, a2)], klookup, alookup));
+        // Duplicate workspace index fails.
+        assert!(!validate_ws_sections_structure(&[(0, h0), (1, h1), (2, h2), (2, h2)], &deps, &[2, 3]));
+        // Mismatched kernel section hash fails.
+        assert!(!validate_ws_sections_with(&[(0, h0), (1, h1), (2, h2), (3, [0x99; 32])], 2, &prefix, klookup, alookup));
+        // Stale withdrawal + rebuild producing a replacement artifact/section CANNOT publish under the original key.
+        let h3_new = [0x41u8; 32];
+        let a3_new = [0xb3u8; 32];
+        let rebuilt_sections = [(0u32, h0), (1u32, h1), (2u32, h2), (3u32, h3_new)];
+        let khashes_rebuilt = [Some(h0), Some(h1), Some(h2), Some(h3_new)];
+        let ahashes_rebuilt = [None, None, Some(a2), Some(a3_new)];
+        assert!(!validate_ws_sections_with(
+            &rebuilt_sections,
+            2,
+            &prefix,
+            |i| khashes_rebuilt.get(i).copied().flatten(),
+            |i| ahashes_rebuilt.get(i).copied().flatten(),
+        ));
+    }
+
+    #[test]
+    fn partition_ws_fallback_prefix_splits_settled_and_unsettled_in_order() {
+        let order = vec![(2, [0x22; 32], true), (3, [0x33; 32], false), (4, [0x44; 32], true), (5, [0x55; 32], true)];
+        let settled = vec![true, true, true, true, false, false];
+        let (replay, clear) = partition_ws_fallback_prefix(&order, &settled);
+        assert_eq!(replay, vec![(2, [0x22; 32], true), (3, [0x33; 32], false)]);
+        assert_eq!(clear, vec![4, 5]);
+    }
+
+    #[test]
+    fn publish_ws_kernel_image_isolated_from_dep_cache_root() {
+        let dir = std::env::temp_dir().join(format!("leap-pub-wskimg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let export_src = dir.join("export");
+        fs::create_dir_all(&export_src).unwrap();
+        let ws_root = super::super::cache::ws_kernel_root(&export_src);
+        let dep_root = super::super::cache::cache_root(&export_src);
+        assert_ne!(ws_root, dep_root, "workspace kernel images must not share retention root with dependency snapshots");
+        let _ = fs::remove_dir_all(&ws_root);
+        let src_img = dir.join("ws-1.image");
+        fs::write(&src_img, b"fake-ws-kernel-image-bytes").unwrap();
+        let sections = vec![(0u32, [0x11u8; 32]), (1u32, [0x22u8; 32])];
+        let key = "ws-0123456789abcdef-kernel-testabi";
+        publish_ws_kernel_image_file(&export_src, key, &src_img, &sections).unwrap();
+        fs::remove_file(&src_img).unwrap();
+        let (snap_dir, _lease) = super::super::cache::try_lease_existing(&ws_root, key).expect("leased ws kernel image");
+        assert_eq!(fs::read(snap_dir.join("kernel.image")).unwrap(), b"fake-ws-kernel-image-bytes");
+        assert_eq!(fs::read(snap_dir.join(super::super::driver::KERNEL_SECTIONS_FILE)).unwrap(), super::super::driver::encode_kernel_sections_pairs(&sections));
+        let _ = fs::remove_dir_all(&ws_root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cgroup_v2_rel_parses_single_and_mixed_cgroup_files() {
+        assert_eq!(cgroup_v2_rel("0::/user.slice/user-1000.slice/session-1.scope\n"), Some("/user.slice/user-1000.slice/session-1.scope"));
+        assert_eq!(cgroup_v2_rel("1:name=systemd:/foo\n0::/app.slice/run.scope\n"), Some("/app.slice/run.scope"));
+        assert_eq!(cgroup_v2_rel("1:memory:/legacy\n"), None);
+    }
+
+    #[test]
+    fn cgroup_available_respects_tightest_ancestor_max_high_and_clamps_reclaimable() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-avail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let user_slice = root.join("user.slice/user-1000.slice");
+        let leaf = user_slice.join("session-1.scope");
+        fs::create_dir_all(&leaf).unwrap();
+
+        let gib = 1u64 << 30;
+        // Unbounded cgroup returns host MemAvailable unchanged.
+        fs::write(user_slice.join("memory.max"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 30 * gib);
+
+        // Ancestor memory.max tighter than host MemAvailable, crediting inactive_file.
+        fs::write(user_slice.join("memory.max"), format!("{}\n", 12 * gib)).unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 5 * gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("anon {}\ninactive_file {}\n", 4 * gib, gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 8 * gib);
+
+        // memory.high tighter than memory.max also bounds available memory.
+        fs::write(user_slice.join("memory.high"), format!("{}\n", 10 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 6 * gib);
+
+        // Racy inactive_file > current is clamped so headroom never exceeds the cgroup limit.
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("inactive_file {}\n", 4 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 12 * gib);
+
+        // Tighter leaf limit wins over ancestor.
+        fs::write(leaf.join("memory.max"), format!("{}\n", 4 * gib)).unwrap();
+        fs::write(leaf.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(leaf.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 3 * gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgroup_available_inspects_bounded_root_for_nested_and_root_only_paths() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let nested = root.join("user.slice/session-1.scope");
+        fs::create_dir_all(&nested).unwrap();
+
+        let gib = 1u64 << 30;
+        // Root-only cgroup namespace path (`0::/` resolves to `root` itself).
+        assert_eq!(cgroup_v2_rel("0::/\n").map(|rel| root.join(rel.trim_start_matches('/'))), Some(root.clone()));
+        fs::write(root.join("memory.max"), format!("{}\n", 8 * gib)).unwrap();
+        fs::write(root.join("memory.high"), "max\n").unwrap();
+        fs::write(root.join("memory.current"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(root.join("memory.stat"), format!("inactive_file {}\n", gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 6 * gib);
+
+        // Tighter root memory.high bounds both root-only and nested paths when children are unbounded/looser.
+        fs::write(nested.join("memory.max"), "max\n").unwrap();
+        fs::write(nested.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        fs::write(root.join("memory.high"), format!("{}\n", 6 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 4 * gib);
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), 4 * gib);
+
+        // Tighter nested limit still overrides a looser bounded root.
+        fs::write(nested.join("memory.max"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(nested.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stripe_unclaim_releases_claim_for_reclaim_by_another_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-unclaim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe0 = Stripe::lane(dir.clone(), 0, 2);
+        let stripe1 = Stripe::lane(dir.clone(), 1, 2);
+        assert!(stripe0.claim_for(3, 0));
+        assert!(!stripe1.claim_for(3, 1));
+        assert_eq!(stripe0.claimed_by(3), Some(0));
+        stripe0.unclaim(3);
+        assert_eq!(stripe0.claimed_by(3), None);
+        assert!(stripe1.claim_for(3, 1));
+        assert_eq!(stripe1.claimed_by(3), Some(1));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
@@ -2241,4 +3404,318 @@ fn simp_restage_threshold() -> usize {
 /// file ([`Zygote::restage_inst`]): `LEAP_INST_RESTAGE_NODES`, or by default 15,000.
 fn inst_restage_threshold() -> usize {
     std::env::var("LEAP_INST_RESTAGE_NODES").map_or(15_000, |v| v.parse().expect("LEAP_INST_RESTAGE_NODES is a number"))
+}
+
+/// Pure read-only lookup mirroring `crate::meta::discr::parse_name` without interning.
+fn find_module_name(names: &crate::name::Names, s: &str) -> Option<Name> {
+    let mut n = Name::ANON;
+    let mut cur = String::new();
+    let mut esc = false;
+    let mut escaped_comp = false;
+    let find_comp = |names: &crate::name::Names, pre: Name, comp: &str, escaped: bool| -> Option<Name> {
+        if !escaped && let Ok(k) = comp.parse::<u64>() {
+            names.find(pre, crate::name::Part::Num(k))
+        } else {
+            names.find_str(pre, comp)
+        }
+    };
+    for ch in s.chars() {
+        match ch {
+            '«' => {
+                esc = true;
+                escaped_comp = true;
+            }
+            '»' => esc = false,
+            '.' if !esc => {
+                n = find_comp(names, n, &cur, escaped_comp)?;
+                cur.clear();
+                escaped_comp = false;
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() || escaped_comp {
+        n = find_comp(names, n, &cur, escaped_comp)?;
+    }
+    Some(n)
+}
+
+/// Pure read-only lookup mirroring `crate::info::name` without interning.
+fn find_json_name(names: &crate::name::Names, v: &serde_json::Value) -> Option<Name> {
+    let mut n = Name::ANON;
+    for c in v.as_array()? {
+        n = match c {
+            serde_json::Value::String(s) => names.find_str(n, s)?,
+            c => names.find(n, crate::name::Part::Num(c.as_u64()?))?,
+        };
+    }
+    Some(n)
+}
+
+/// Pre-validate an `Origin::StandIn` artifact's constants BEFORE mutating `meta`, `lean_meta`,
+/// `cx.artifacts`, or the kernel. Rejects stale/mismatched stand-in artifacts cleanly (`false` -> `None`).
+pub(crate) fn validate_stand_in_artifact(
+    meta: &crate::meta::Meta,
+    module: &str,
+    artifact: &Artifact,
+    output: &ModuleData,
+) -> bool {
+    let Some(modules) = meta.modules.as_ref() else { return false };
+    let Some(mod_name) = find_module_name(&meta.st.names, module) else { return false };
+    let Some(m) = modules.index(mod_name) else { return false };
+    let Ok(bytes) = artifact.section_lazy(Section::Constants) else { return false };
+    let Ok(sec) = super::const_section::ConstSection::parse(bytes) else { return false };
+    let loaded = modules.loaded(m);
+    let visible = modules.visible(m);
+    let mut seen_ids = rustc_hash::FxHashSet::with_capacity_and_hasher(sec.const_count(), Default::default());
+    let mut seen_names = rustc_hash::FxHashSet::default();
+    let mut seen_spellings = rustc_hash::FxHashSet::default();
+    let mut forms: Option<FxHashMap<Name, Exported>> = None;
+    let mut memo = super::const_section::DecodeMemo::default();
+    let mut sink = super::const_section::SharedStoreSink { st: &meta.st };
+    for ci in 0..sec.const_count() {
+        let (name_id, _) = sec.const_name_and_lparams(ci);
+        if !seen_ids.insert(name_id) {
+            return false;
+        }
+        if let Some(name) = sec.find_name(name_id, &meta.st.names) {
+            if !seen_names.insert(name) {
+                return false;
+            }
+            if meta.loaded_copy_in(m, &loaded, &visible, name).is_none() {
+                continue;
+            }
+            let forms_map = forms.get_or_insert_with(|| {
+                let mut map = FxHashMap::default();
+                for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+                    for n in output.visibility[key].as_array().into_iter().flatten() {
+                        if let Some(nm) = find_json_name(&meta.st.names, n) {
+                            map.insert(nm, form);
+                        }
+                    }
+                }
+                map
+            });
+            let form = forms_map.get(&name).copied().unwrap_or(Exported::AsIs);
+            let c = sec.decode_const(ci, None, &mut sink, &mut memo);
+            match meta.check_stand_in_adoption(m, &loaded, &visible, &c, form, true) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        } else {
+            // Even for brand-new names not yet interned, reject duplicate spellings across distinct `name_id`s.
+            let key = sec.name_key(name_id);
+            if !seen_spellings.insert(key) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod stand_in_validation_tests {
+    use super::*;
+    use crate::artifact::{Header, Origin};
+    use crate::env::{Block, Const, Env, Hints, Kind, Store};
+    use crate::meta::Meta;
+    use crate::modules::Modules;
+
+    #[test]
+    fn validate_stand_in_artifact_accepts_valid_and_rejects_stale_before_mutation() {
+        let dir = std::env::temp_dir().join(format!("leap-standin-validate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one_lv = meta.st.lv.of_nat(1);
+        let type0 = meta.st.sort(one_lv);
+        let prop = meta.st.prop();
+
+        let base_m = meta.st.names.of("Base");
+        let origin_m = meta.st.names.of("Origin");
+        let target_m = meta.st.names.of("Target");
+
+        let mut modules = Modules::empty();
+        let base_id = modules.add_module(base_m, &[], true);
+        let origin_id = modules.add_module(origin_m, &[(base_id, true, false, false)], true);
+        modules.add_module(target_m, &[(base_id, true, false, false), (origin_id, true, false, false)], true);
+        meta.modules = Some(modules);
+
+        let my_prop_n = meta.st.names.of("Base.MyProp");
+        let my_nat_n = meta.st.names.of("Base.MyNat");
+        let zero_n = meta.st.names.of("Base.zero");
+        let one_n = meta.st.names.of("Base.one");
+        let pf1_n = meta.st.names.of("Base.pf1");
+        let pf2_n = meta.st.names.of("Base.pf2");
+        let my_prop = meta.st.cnst(my_prop_n, &[]);
+        let my_nat = meta.st.cnst(my_nat_n, &[]);
+        let zero = meta.st.cnst(zero_n, &[]);
+        let one = meta.st.cnst(one_n, &[]);
+        let pf1 = meta.st.cnst(pf1_n, &[]);
+        let pf2 = meta.st.cnst(pf2_n, &[]);
+
+        meta.enter_module(base_m);
+        for (name, ty) in [
+            (my_prop_n, prop),
+            (my_nat_n, type0),
+            (zero_n, my_nat),
+            (one_n, my_nat),
+            (pf1_n, my_prop),
+            (pf2_n, my_prop),
+        ] {
+            meta.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        }
+
+        let dup_def_n = meta.st.names.of("Origin.dup_def");
+        let dup_thm_n = meta.st.names.of("Origin.dup_thm");
+        let prop_ax_n = meta.st.names.of("Origin.prop_ax");
+        let nat_ax_n = meta.st.names.of("Origin.nat_ax");
+        let fresh_n = meta.st.names.of("Target.fresh");
+
+        let c_def_zero = Const {
+            name: dup_def_n,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Def { value: zero, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_def_one = Const {
+            name: dup_def_n,
+            lparams: vec![],
+            ty: my_nat,
+            kind: Kind::Def { value: one, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_thm_pf1 = Const {
+            name: dup_thm_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf1.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_thm_pf2 = Const {
+            name: dup_thm_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf2.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_prop_ax = Const { name: prop_ax_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let c_nat_ax = Const { name: nat_ax_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+        let c_fresh = Const { name: fresh_n, lparams: vec![], ty: my_nat, kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(origin_m);
+        meta.add_const(c_def_zero.clone(), Exported::AsIs);
+        meta.add_const(c_thm_pf1.clone(), Exported::Axiom);
+        meta.add_const(c_prop_ax.clone(), Exported::AsIs);
+        meta.add_const(c_nat_ax.clone(), Exported::AsIs);
+
+        let build_artifact = |cs: &[&Const], visibility: Value| -> (Artifact, ModuleData) {
+            let const_bytes = super::super::const_section::write(&meta.st, cs, &meta.env);
+            let data = ModuleData {
+                imports: Vec::new(),
+                parser: serde_json::json!([]),
+                visibility,
+                renames: Vec::new(),
+                recursion: serde_json::json!({}),
+                partial_axioms: Vec::new(),
+                entries_immutable: None,
+                ir_immutable: None,
+                ir_exts: None,
+                ir_decls: None,
+                cold_entries_immutable: None,
+                cold_entries_exts: None,
+            };
+            let mod_bytes = serde_json::to_vec(&data).unwrap();
+            let header = Header {
+                module: "Target".into(),
+                origin: Origin::StandIn,
+                base: [0u8; 32],
+                direct: Vec::new(),
+            };
+            let hash = crate::artifact::store(
+                &dir,
+                &header,
+                &[],
+                &[
+                    (Section::Constants, &const_bytes),
+                    (Section::Module, &mod_bytes),
+                    (Section::Records, b""),
+                    (Section::Kernel, b""),
+                ],
+            )
+            .unwrap();
+            (Artifact::open(&dir, &hash).unwrap(), data)
+        };
+
+        let env_len_before = meta.env.len();
+        let gen_before = meta.environment_generation;
+        let current_before = meta.modules.as_ref().unwrap().current;
+
+        // 1. Valid stand-in artifact (installed `c_thm_pf1` with `axioms` visibility + matching `c_def_zero` + fresh const).
+        let (art_ok, data_ok) = build_artifact(
+            &[&c_fresh, &c_def_zero, &c_thm_pf1],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
+        );
+        assert!(validate_stand_in_artifact(&meta, "Target", &art_ok, &data_ok));
+
+        // 2. Stale/mismatched stand-in artifacts MUST ALL return `false` before any mutation:
+        // (a) Unchecked different theorem proof `pf2` serialized instead of installed `pf1`.
+        let (art_bad_pf, data_bad_pf) = build_artifact(
+            &[&c_thm_pf2],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_pf, &data_bad_pf));
+
+        // (b) Mismatched definition body `one != zero`.
+        let (art_bad_def, data_bad_def) = build_artifact(
+            &[&c_def_one],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_def, &data_bad_def));
+
+        // (c) Reverse directional `(Thm, Axiom)` over `prop_ax`.
+        let c_thm_over_ax = Const {
+            name: prop_ax_n,
+            lparams: vec![],
+            ty: my_prop,
+            kind: Kind::Thm { value: pf1.into(), all: Block::Alone },
+            unsafe_: false,
+        };
+        let (art_rev_dir, data_rev_dir) = build_artifact(
+            &[&c_thm_over_ax],
+            serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "prop_ax"]]}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_rev_dir, &data_rev_dir));
+
+        // (d) General non-Prop `(Axiom, Axiom)` over `nat_ax`.
+        let (art_non_prop, data_non_prop) = build_artifact(
+            &[&c_nat_ax],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_non_prop, &data_non_prop));
+
+        // (e) Stale weaker-export `(Axiom, Thm)` missing `axioms` visibility (would expose `dup_thm` body as `AsIs`).
+        let c_ax_for_thm = Const { name: dup_thm_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
+        let (art_expose, data_expose) = build_artifact(
+            &[&c_ax_for_thm],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_expose, &data_expose));
+
+        // (f) Duplicate constant name within `Section::Constants`.
+        let (art_dup, data_dup) = build_artifact(
+            &[&c_fresh, &c_fresh],
+            serde_json::json!({"module": true, "absent": [], "axioms": []}),
+        );
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_dup, &data_dup));
+
+        // Confirm zero mutation to `meta` across all checks.
+        assert_eq!(meta.env.len(), env_len_before);
+        assert_eq!(meta.environment_generation, gen_before);
+        assert_eq!(meta.modules.as_ref().unwrap().current, current_before);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

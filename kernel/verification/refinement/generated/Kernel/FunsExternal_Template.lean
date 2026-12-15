@@ -6,19 +6,9 @@ public import Aeneas
 public import Kernel.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
-set_option linter.dupNamespace false
-set_option linter.hashCommand false
-set_option linter.unusedVariables false
-set_option linter.style.whitespace false
-set_option linter.style.setOption false
-set_option linter.style.longLine false
-set_option linter.internalConstructors false
-
-/- You can set the `maxHeartbeats` value with the `-max-heartbeats` CLI option -/
-set_option maxHeartbeats 1000000
 
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
-set_option maxRecDepth 2048
+set_option maxRecDepth 512
 open Kernel
 
 /-- [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]:
@@ -419,7 +409,7 @@ axiom core.bool.Bool.then_some {T : Type _} : Bool → T → Result (Option T)
     Name pattern: [core::borrow::{core::borrow::Borrow<@T, @T>}::borrow]
     Visibility: public -/
 @[rust_fun "core::borrow::{core::borrow::Borrow<@T, @T>}::borrow"]
-axiom core.borrow.Borrow.Blanket.borrow {T : Type _} : T → Result T
+axiom core.borrow.Borrow.Blanket.borrow' {T : Type _} : T → Result T
 
 /-- [core::char::convert::{impl core::convert::From<u8> for char}::from]:
     Source: '/rustc/library/core/src/char/convert.rs', lines 229:4-229:26
@@ -509,7 +499,7 @@ axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
     Name pattern: [core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp]
     Visibility: public -/
 @[rust_fun "core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp"]
-axiom core.cmp.Reverse.Insts.CoreCmpOrd.cmp
+axiom core.cmp.Reverse.Insts.CoreCmpOrd.cmp'
   {T : Type _} (OrdInst : core.cmp.Ord T) :
   core.cmp.Reverse T → core.cmp.Reverse T → Result Ordering
 
@@ -876,7 +866,8 @@ axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next
     Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::chain] -/
 @[rust_fun
   "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::chain"]
-axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain
+axiom
+  core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain'
   {A : Type _} {B : Type _} {Clause0_Item : Type _} {U : Type _}
   {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
   core.iter.traits.iterator.Iterator A Clause0_Item)
@@ -1115,7 +1106,7 @@ axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
 @[rust_fun
   "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::filter"]
 axiom
-  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter'
   {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
@@ -1302,7 +1293,7 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain
     Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::map] -/
 @[rust_fun
   "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::map"]
-axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map
+axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.map'
   {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _} {B1 : Type _}
   {F1 : Type _} (traitsiteratorIteratorInst :
   core.iter.traits.iterator.Iterator I Clause0_Item)
@@ -1524,7 +1515,7 @@ axiom
 @[rust_fun
   "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::take_while"]
 axiom
-  core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while
+  core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.take_while'
   {I : Type _} {P1 : Type _} {Clause0_Item : Type _} {P2 : Type _}
   (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
   Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
@@ -3254,18 +3245,6 @@ axiom Str.Insts.CoreOpsIndexIndex.index
   Str Clause0_Output) :
   Str → I → Result Clause0_Output
 
-/-- [alloc::vec::into_iter::{impl core::iter::traits::double_ended::DoubleEndedIterator<T> for alloc::vec::into_iter::IntoIter<T, A>}::next_back]:
-    Source: '/rustc/library/alloc/src/vec/into_iter.rs', lines 446:4-446:40
-    Name pattern: [alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back]
-    Visibility: public -/
-@[rust_fun
-  "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back"]
-axiom
-  alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
-  {T : Type _} {A : Type _} :
-  alloc.vec.into_iter.IntoIter T → Result ((Option T) ×
-    (alloc.vec.into_iter.IntoIter T))
-
 /-- [alloc::vec::into_iter::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::into_iter::IntoIter<T, A>}::fold]:
     Source: '/rustc/library/alloc/src/vec/into_iter.rs', lines 367:4-369:37
     Name pattern: [alloc::vec::into_iter::{core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::fold]
@@ -4942,7 +4921,7 @@ axiom
 @[rust_fun
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::map"]
 axiom
-  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map'
   {K : Type _} {V : Type _} {B : Type _} {F : Type _}
   (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBInst :
   core.ops.function.FnMut F (K × V) B) :
@@ -5627,7 +5606,7 @@ axiom Shared0SliceU8.Insts.AllocIoReadRead.read_exact
     Name pattern: [alloc::io::read::Read::read]
     Visibility: public -/
 @[trait_default, rust_fun "alloc::io::read::Read::read"]
-axiom alloc.io.read.Read.read.default
+axiom alloc.io.read.Read.read'.default
   {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
@@ -5767,14 +5746,16 @@ axiom alloc.vec.Vec.append
     Name pattern: [memchr::memchr::memchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memchr"]
-axiom memchr.memchr.memchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memchr''
+  : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [memchr::memchr::memrchr]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 59:0-59:60
     Name pattern: [memchr::memchr::memrchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memrchr"]
-axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memrchr
+  : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 50:4-50:53
@@ -5868,19 +5849,12 @@ axiom parse.artifact.io.section_hash
   : Slice Std.U8 → Result (Array Std.U8 32#usize)
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 3502:0-3504:1 -/
+    Source: 'src/parse.rs', lines 3524:0-3526:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
   (R × O)) :
   S → O → F → Result ((core.result.Result R Unit) × O)
-
-/-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 3418:0-3457:1 -/
-axiom parse.claim_range
-  :
-  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
-    Result (Option (Std.Usize × Std.Usize))
 
 /-- [leap_kernel::flat::bad]:
     Source: 'src/flat.rs', lines 109:0-111:1 -/

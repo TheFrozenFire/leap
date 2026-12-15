@@ -2,6 +2,8 @@ module
 
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.VerifiedInterner
+import LeapRefinement.Transfer.Twin.StorageNodeReplay
+meta import LeapRefinement.Transfer.Derive
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
 replies is the source equation. -/
@@ -660,7 +662,7 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     obtain ⟨v, hv, hval⟩ := bind_eq_ok hval
     obtain ⟨b, hb, hval⟩ := bind_eq_ok hval
     cases Result.ok_injective hval
-    simp only [bind_ok] at h ⊢
+    simp only at h ⊢
     simp only [hc', hv, hb, bind_ok]
     exact (body_lift_ok h).1
   · obtain ⟨nv, mid, hdec, h⟩ := body_bind_ok h
@@ -673,7 +675,7 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     obtain ⟨n, hnn, hval⟩ := bind_eq_ok hval
     obtain ⟨i, hi, hval⟩ := bind_eq_ok hval
     cases Result.ok_injective hval
-    simp only [bind_ok] at h ⊢
+    simp only at h ⊢
     simp only [hc', hnn, hi, bind_ok]
     exact (body_lift_ok h).1
   · obtain ⟨nv, mid, hdec, h⟩ := body_bind_ok h
@@ -895,7 +897,7 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
   obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
   rw [hfi, bind_ok]
   by_cases hsat : fi < scope_backend.FREE_SAT
-  · rw [dif_pos hsat] at h
+  · rw [dite_eq_left hsat] at h
     simp only [hsat, ↓reduceIte]
     obtain ⟨fv, hfv, h⟩ := body_bind_lift_ok h
     rw [hfv, bind_ok]
@@ -924,7 +926,7 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
         arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
-  · rw [dif_neg hsat] at h
+  · rw [dite_eq_right hsat] at h
     simp only [hsat, ↓reduceIte]
     obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
     obtain ⟨o1, midA, hl, hexp⟩ := body_bind_ok ho
@@ -979,16 +981,16 @@ theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self 
   obtain ⟨an, han, h⟩ := body_bind_lift_ok h
   rw [han, bind_ok]
   by_cases hz : an = 0#u32
-  · rw [dif_pos hz] at h
+  · rw [dite_eq_left hz] at h
     simp only [hz, ↓reduceIte]
     by_cases hsat : fi < scope_backend.FREE_SAT
-    · rw [dif_pos hsat] at h
+    · rw [dite_eq_left hsat] at h
       simp only [hsat, ↓reduceIte]
       exact (body_lift_ok h).1
-    · rw [dif_neg hsat] at h
+    · rw [dite_eq_right hsat] at h
       simp only [hsat, ↓reduceIte]
       exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
-  · rw [dif_neg hz] at h
+  · rw [dite_eq_right hz] at h
     simp only [hz, ↓reduceIte]
     exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
 
@@ -1230,5 +1232,680 @@ theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag
       (self := self.heads) (key := tag) (value := id) hfmH hq2 hi2
     rw [hi2', bind_ok]
     exact (body_lift_ok h).1
+
+/-- Transfer the packed-node fingerprint and the arena reads used by its payload. -/
+theorem scope_backend.Storage.fingerprint_packed_src {self : scope_backend.Storage} {id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U64}
+    (hpacked : ArenaWF self.packed) (hextra : ArenaWF self.extra) (hlevels : ArenaWF self.level_args)
+    (hnats : ArenaWF self.nats) (hstrs : ArenaWF self.strs)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed self id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed self id).entry q = ok (r, rest)) :
+    scope_backend.Storage.fingerprint_packed self id = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed.eq_body] at h
+  unfold Kernel.scope_backend.Storage.fingerprint_packed
+  obtain ⟨index, indexEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨node, afterNode, nodeRun, h⟩ := body_bind_ok h
+  have nodeEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed index = ok node :=
+    arena_index_transfer .PackedNode hpacked.base hq nodeRun
+  obtain ⟨_, nodePrefix⟩ := body_prefix _ _ nodeRun
+  have legalNode := allReplies_suffix (nodePrefix ▸ hq)
+  rw [indexEq, bind_ok, nodeEq, bind_ok]
+  generalize kindEq : node.kind = kind at h ⊢
+  cases kind with
+  | Bound | Free | «Sort» | App | Lam | Pi => exact (body_lift_ok h).1
+  | Const =>
+    obtain ⟨header, headerEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨hash, hashEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨tag, tagEq, h⟩ := body_bind_lift_ok h
+    change Std.bind (lift (core.convert.num.FromU64U32.from node.a)) _ = Result.ok r
+    rw [headerEq, bind_ok, hashEq, bind_ok, tagEq, bind_ok]
+    cases tag with
+    | Empty | Single _ => exact (body_lift_ok h).1
+    | Pooled offset =>
+      obtain ⟨count, afterCount, countRun, h⟩ := body_bind_ok h
+      have countEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U32.Insts.Leap_kernelStoragePageRecord self.level_args offset = ok count :=
+        arena_index_transfer .U32 hlevels.base legalNode countRun
+      obtain ⟨_, countPrefix⟩ := body_prefix _ _ countRun
+      have legalCount := allReplies_suffix (countPrefix ▸ legalNode)
+      obtain ⟨length, lengthEq, h⟩ := body_bind_lift_ok h
+      change Std.bind (verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        U32.Insts.Leap_kernelStoragePageRecord self.level_args offset) _ = Result.ok r
+      rw [countEq, bind_ok, lengthEq, bind_ok]
+      exact scope_backend.Storage.fingerprint_packed_loop0_src hlevels legalCount h
+  | Let | Proj =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨pair, _, pairRun, h⟩ := body_bind_ok h
+    have pairEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        ArrayU322.Insts.Leap_kernelStoragePageRecord self.extra offset = ok pair :=
+      arena_index_transfer .ArrayU322 hextra.base legalNode pairRun
+    change Std.bind (lift (UScalar.cast .Usize node.b)) _ = Result.ok r
+    rw [offsetEq, bind_ok, pairEq, bind_ok]
+    exact (body_lift_ok h).1
+  | Nat =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨data, _, dataRun, h⟩ := body_bind_ok h
+    have dataEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord self.nats offset = ok data :=
+      arena_index_transfer .ArcBigUint hnats.base legalNode dataRun
+    change Std.bind (lift (UScalar.cast .Usize node.a)) _ = Result.ok r
+    rw [offsetEq, bind_ok, dataEq, bind_ok]
+    exact (body_lift_ok h).1
+  | Str =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨data, _, dataRun, h⟩ := body_bind_ok h
+    have dataEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord self.strs offset = ok data :=
+      arena_index_transfer .ArcString hstrs.base legalNode dataRun
+    change Std.bind (lift (UScalar.cast .Usize node.a)) _ = Result.ok r
+    rw [offsetEq, bind_ok, dataEq, bind_ok]
+    exact (body_lift_ok h).1
+
+/-- Replay the cached free-variable lookup and any resulting storage writeback. -/
+theorem scope_backend.Storage.free_variable_src {own : Option InputId} {self : scope_backend.Storage}
+    {var : U32} {q rest : Cursor pureSignature} {r : Option U32 × scope_backend.Storage}
+    (hw : ArenaWF self.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable self var).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable self var).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_variable self var = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable.eq_body] at h
+  unfold scope_backend.Storage.free_variable
+  obtain ⟨cached, cachedEq, cachedRun⟩ := body_bind_lift_ok h
+  rw [cachedEq, bind_ok]
+  obtain ⟨selected, _, checked, finish⟩ := body_bind_ok cachedRun
+  cases cached with
+  | none =>
+    have chosen : Sum.inl () = selected := Result.ok_injective (body_lift_ok checked).1
+    rw [← chosen] at finish
+    simp only [bind_ok]
+    exact (body_lift_ok finish).1
+  | some index =>
+    obtain ⟨offset, offsetEq, offsetRun⟩ := body_bind_lift_ok checked
+    obtain ⟨node, _, nodeRun, checkRun⟩ := body_bind_ok offsetRun
+    have nodeEq : verified_arena.Arena.try_get
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed offset = ok node :=
+      arena_try_get_transfer .PackedNode hw.base hq nodeRun
+    dsimp only
+    rw [offsetEq, bind_ok, nodeEq, bind_ok]
+    have checkEq := (body_lift_ok checkRun).1
+    rw [checkEq, bind_ok]
+    exact (body_lift_ok finish).1
+
+set_option hygiene false in
+local macro "packed_lift " value:ident : tactic => `(tactic| (
+  obtain ⟨$value, lifted, select⟩ := body_bind_lift_ok select
+  rw [lifted, bind_ok]
+))
+
+set_option hygiene false in
+local macro "packed_read " value:ident kind:term:max wf:term:max : tactic => `(tactic| (
+  obtain ⟨$value, mid, read, select⟩ := body_bind_ok select
+  have source := arena_index_transfer $kind ($wf).base legal read
+  erw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
+  replace legal := allReplies_suffix (pre ▸ legal)
+))
+
+private def SamePackedCase (kind : scope_backend.PackedKind) : Prop :=
+  ∀ {s : scope_backend.Storage}
+    {p : scope_backend.PackedNode} {other : expr_ast.Node}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool},
+    p.kind = kind →
+    ArenaWF s.extra → ArenaWF s.level_args →
+    ArenaWF s.nats → ArenaWF s.strs →
+    AllReplies (LegalReply pureClosures own) q →
+    ((Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).eval
+      (Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).entry q = ok (out, rest)) →
+    s.same_packed p other = ok out
+
+set_option hygiene false in
+local macro "same_packed_case" : tactic => `(tactic| (
+  intro s p other own q rest out kindIs hextra hlevels hnats hstrs legal run
+  rw [Twin.Body.Kernel.scope_backend.Storage.same_packed.eq_body] at run
+  rw [Kernel.scope_backend.Storage.same_packed.eq_def]
+  obtain ⟨selected, middle, select, finish⟩ := body_bind_ok run
+  refine (congrArg (fun x => Std.bind x _) (show _ = ok selected from ?_)).trans ?_
+  swap
+  · rw [bind_ok]
+    exact (body_lift_ok finish).1
+  rw [kindIs] at select ⊢
+  cases other <;> dsimp only at select ⊢
+  all_goals try exact (body_lift_ok select).1
+))
+
+private theorem same_packed_bound : SamePackedCase .Bound := by
+  same_packed_case
+
+private theorem same_packed_free : SamePackedCase .Free := by
+  same_packed_case
+
+private theorem same_packed_sort : SamePackedCase .«Sort» := by
+  same_packed_case
+
+private theorem same_packed_const : SamePackedCase .Const := by
+  same_packed_case
+  case Const nm levels =>
+    by_cases different : (p.a != nm) = true
+    · rw [ite_eq_left different]
+      exact (body_lift_ok ((body_dite_pos different).symm.trans select)).1
+    rw [ite_eq_right different]
+    replace select := (body_dite_neg different).symm.trans select
+    packed_lift args
+    packed_lift tag
+    cases tag with
+    | Empty | Single _ => exact (body_lift_ok select).1
+    | Pooled offset =>
+      dsimp only at select ⊢
+      packed_read count .U32 hlevels
+      packed_lift len
+      by_cases wrongLen : (len != args.len) = true
+      · rw [ite_eq_left wrongLen]
+        exact (body_lift_ok ((body_dite_pos wrongLen).symm.trans select)).1
+      rw [ite_eq_right wrongLen]
+      replace select := (body_dite_neg wrongLen).symm.trans select
+      obtain ⟨sameArgs, midArgs, compare, select⟩ := body_bind_ok select
+      rw [scope_backend.Storage.same_packed_loop_src hlevels legal compare, bind_ok]
+      exact (body_lift_ok select).1
+
+private theorem same_packed_app : SamePackedCase .App := by
+  same_packed_case
+
+private theorem same_packed_lam : SamePackedCase .Lam := by
+  same_packed_case
+
+private theorem same_packed_pi : SamePackedCase .Pi := by
+  same_packed_case
+
+private theorem same_packed_let : SamePackedCase .Let := by
+  same_packed_case
+  case Let ty val body =>
+    by_cases sameType : p.a = ty
+    · rw [ite_eq_left sameType]
+      replace select := (body_dite_pos sameType).symm.trans select
+      packed_lift offset
+      packed_read parts .ArrayU322 hextra
+      exact (body_lift_ok select).1
+    · rw [ite_eq_right sameType]
+      exact (body_lift_ok ((body_dite_neg sameType).symm.trans select)).1
+
+private theorem same_packed_proj : SamePackedCase .Proj := by
+  same_packed_case
+  case Proj nm index subject =>
+    by_cases sameSubject : p.a = subject
+    · rw [ite_eq_left sameSubject]
+      replace select := (body_dite_pos sameSubject).symm.trans select
+      packed_lift offset
+      packed_read parts .ArrayU322 hextra
+      exact (body_lift_ok select).1
+    · rw [ite_eq_right sameSubject]
+      exact (body_lift_ok ((body_dite_neg sameSubject).symm.trans select)).1
+
+private theorem same_packed_nat : SamePackedCase .Nat := by
+  same_packed_case
+  case Nat value =>
+    packed_lift offset
+    packed_read literal .ArcBigUint hnats
+    exact (body_lift_ok select).1
+
+private theorem same_packed_str : SamePackedCase .Str := by
+  same_packed_case
+  case Str value =>
+    packed_lift offset
+    packed_read literal .ArcString hstrs
+    exact (body_lift_ok select).1
+
+/-- The packed-node comparison reads the source payloads for matching node kinds. -/
+theorem scope_backend.Storage.same_packed_src {s : scope_backend.Storage}
+    {p : scope_backend.PackedNode} {other : expr_ast.Node}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).eval
+      (Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).entry q = ok (out, rest)) :
+    s.same_packed p other = ok out := by
+  cases kindIs : p.kind with
+  | Bound => exact same_packed_bound kindIs hextra hlevels hnats hstrs legal run
+  | Free => exact same_packed_free kindIs hextra hlevels hnats hstrs legal run
+  | «Sort» => exact same_packed_sort kindIs hextra hlevels hnats hstrs legal run
+  | Const => exact same_packed_const kindIs hextra hlevels hnats hstrs legal run
+  | App => exact same_packed_app kindIs hextra hlevels hnats hstrs legal run
+  | Lam => exact same_packed_lam kindIs hextra hlevels hnats hstrs legal run
+  | Pi => exact same_packed_pi kindIs hextra hlevels hnats hstrs legal run
+  | Let => exact same_packed_let kindIs hextra hlevels hnats hstrs legal run
+  | Proj => exact same_packed_proj kindIs hextra hlevels hnats hstrs legal run
+  | Nat => exact same_packed_nat kindIs hextra hlevels hnats hstrs legal run
+  | Str => exact same_packed_str kindIs hextra hlevels hnats hstrs legal run
+
+/-- A hint matches when the source's packed cell and payload agree and satisfy the leaf check. -/
+theorem scope_backend.Storage.matches_hint_src {s : scope_backend.Storage}
+    {id : U32} {node : expr_ast.Node} {leaf : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id node leaf).entry q = ok (out, rest)) :
+    s.matches_hint id node leaf = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.matches_hint.eq_body] at run
+  rw [Kernel.scope_backend.Storage.matches_hint.eq_def]
+  obtain ⟨offset, castRun, run⟩ := body_bind_lift_ok run
+  rw [castRun, bind_ok]
+  obtain ⟨cell, mid, read, run⟩ := body_bind_ok run
+  have cellEq : verified_arena.Arena.try_get
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed offset = ok cell :=
+    arena_try_get_transfer .PackedNode hpacked.base legal read
+  rw [cellEq, bind_ok]
+  cases cell with
+  | none => exact (body_lift_ok run).1
+  | some p =>
+    dsimp only at run ⊢
+    obtain ⟨_, before⟩ := body_prefix _ _ read
+    obtain ⟨_, _, compare, run⟩ := body_bind_ok run
+    rw [scope_backend.Storage.same_packed_src hextra hlevels hnats hstrs
+      (allReplies_suffix (before ▸ legal)) compare, bind_ok]
+    exact (body_lift_ok run).1
+
+/-- Replay the candidate scan over the packed hint index, using the same fingerprint and payload reads. -/
+theorem scope_backend.Storage.find_hinted_loop0_loop0_src
+    {iter : core.iter.adapters.map.Map
+      (core.iter.adapters.take_while.TakeWhile (core.slice.iter.ChunksExact U32)
+        hint_index.HintIndex.candidates.closure_3)
+      hint_index.HintIndex.candidates.closure_4}
+    {s : scope_backend.Storage} {hash : U64} {node : expr_ast.Node}
+    {leaf : Bool} {own : Option InputId} {q rest : Cursor pureSignature} {out : Unit ⊕ U32}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf).entry q =
+        ok (out, rest)) :
+    scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0.eq_body] at run
+  let spec (_ : Unit) (p : _ × scope_backend.Storage × U64 × expr_ast.Node × Bool)
+      (cursor : Cursor pureSignature) (result : Unit ⊕ U32) (_ : Cursor pureSignature) :=
+    p.2.1 = s →
+    AllReplies (LegalReply pureClosures own) cursor →
+    scope_backend.Storage.find_hinted_loop0_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok result
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, hash, node, leaf) q out rest run rfl legal
+  intro _ ⟨loop, store, hash, node, leaf⟩ callCore ih cursor result tail step sameStore legal
+  dsimp only at sameStore
+  subst store
+  dsimp only at step ⊢
+  rw [Kernel.scope_backend.Storage.find_hinted_loop0_loop0.eq_def]
+  obtain ⟨⟨candidate, next⟩, nextEq, step⟩ := bind_lift_ok step
+  rw [nextEq, bind_ok]
+  cases candidate with
+  | none => exact (MBody.evalWith_lift_ok step).1
+  | some id =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at step ⊢
+    obtain ⟨offset, castEq, step⟩ := bind_lift_ok step
+    rw [castEq, bind_ok]
+    obtain ⟨packed, mid, read, step⟩ := bind_body_ok step
+    erw [arena_try_get_transfer .PackedNode hpacked.base legal read, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    replace legal := allReplies_suffix (pre ▸ legal)
+    by_cases empty : core.option.Option.is_none packed = true
+    · rw [ite_eq_left empty]
+      replace step := (evalWith_dite_pos empty).symm.trans step
+      exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+    rw [ite_eq_right empty]
+    replace step := (evalWith_dite_neg empty).symm.trans step
+    obtain ⟨fingerprint, mid, read, step⟩ := bind_body_ok step
+    rw [scope_backend.Storage.fingerprint_packed_src hpacked hextra hlevels hnats hstrs legal read, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    replace legal := allReplies_suffix (pre ▸ legal)
+    by_cases sameHash : fingerprint = hash
+    · rw [ite_eq_left sameHash]
+      replace step := (evalWith_dite_pos sameHash).symm.trans step
+      obtain ⟨matchesNode, mid, read, step⟩ := bind_body_ok step
+      rw [scope_backend.Storage.matches_hint_src hpacked hextra hlevels hnats hstrs legal read, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      replace legal := allReplies_suffix (pre ▸ legal)
+      by_cases sameNode : matchesNode = true
+      · rw [ite_eq_left sameNode]
+        exact (MBody.evalWith_lift_ok ((evalWith_dite_pos sameNode).symm.trans step)).1
+      rw [ite_eq_right sameNode]
+      replace step := (evalWith_dite_neg sameNode).symm.trans step
+      exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+    rw [ite_eq_right sameHash]
+    replace step := (evalWith_dite_neg sameHash).symm.trans step
+    exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+
+derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.mask_read_src
+  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719.LeapRefinement.Host.Twin.Bodies.L000_9
+  with "0.0"
+
+-- Follow the generated inline body and apply the agreement of each arena read.
+open Lean Meta Elab Tactic in
+set_option hygiene false in
+local elab "inline_agreement" : tactic => do
+  let rec prove : Nat → TacticM Unit
+    | 0 => throwError "inline body recursion limit"
+    | fuel + 1 => withMainContext do
+      let goal ← getMainGoal
+      let type := (← whnfR (← goal.getType)).consumeMData.headBeta
+      unless type.isAppOfArity ``PrefixAgreement 5 do
+        throwError "expected inline agreement, got {type.getAppFn} with {type.getAppNumArgs} arguments"
+      let core := type.getAppArgs.back!.consumeMData.headBeta
+      unless core.isAppOfArity ``Body.eval 4 do
+        throwError "expected inline body evaluation, got {core.getAppFn}"
+      let body := core.getArg! 2 |>.consumeMData |>.headBeta
+      let head := body.getAppFn.constName?.getD .anonymous
+      if head == ``Body.lift then
+        evalTactic (← `(tactic| exact PrefixAgreement.lift))
+      else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow then
+        evalTactic (← `(tactic| exact scope_backend.Storage.free_slow_flat_src.agreement freeWF.base))
+      else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094).isPrefixOf head then
+        evalTactic (← `(tactic| exact verified_arena.Arena.index_packed_L000_9_encode_src.agreement packedWF.base))
+      else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719).isPrefixOf head then
+        evalTactic (← `(tactic| exact ScopeBackendInline.mask_read_src.agreement maskWF.base))
+      else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_binary_inline then
+        let binary := mkIdent `binaryInlineAgreement
+        evalTactic (← `(tactic| apply $binary <;> assumption))
+      else if head == ``Body.bind then
+        evalTactic (← `(tactic| apply PrefixAgreement.bind))
+        let [first, next] ← getGoals | throwError "expected two inline bind goals"
+        setGoals [first]
+        prove fuel
+        let (locals, next) ← next.introN 4
+        let next ← next.clear locals[3]!
+        let next ← next.clear locals[2]!
+        let next ← next.clear locals[1]!
+        setGoals [next]
+        prove fuel
+      else if head == ``dite then
+        evalTactic (← `(tactic| apply PrefixAgreement.dite))
+        for branch in ← getGoals do
+          let (_, branch) ← branch.intro1P
+          setGoals [branch]
+          prove fuel
+      else
+        let reduced ← whnfCore body
+        if reduced != body then
+          let entry := mkApp2 (mkConst ``Body.entry) core.getAppArgs[0]! core.getAppArgs[1]!
+          let core := mkAppN core.getAppFn (core.getAppArgs.set! 2 reduced |>.set! 3 (mkApp entry reduced))
+          let type := mkAppN type.getAppFn (type.getAppArgs.set! (type.getAppNumArgs - 1) core)
+          setGoals [← goal.change type (checkDefEq := false)]
+          prove fuel
+        else
+          let discrAt ←
+            if isCasesOnRecursor (← getEnv) head then
+              let .inductInfo family ← getConstInfo head.getPrefix
+                | throwError "expected inline case family"
+              pure (family.numParams + family.numIndices + 1)
+            else if let .recInfo family ← getConstInfo head then
+              pure (family.numParams + family.numMotives + family.numMinors + family.numIndices)
+            else throwError "unexpected inline operation {head}"
+          let discr := body.getArg! discrAt
+          let .fvar id := discr
+            | throwError "expected an inline variable to split: {discr}"
+          for branch in ← goal.cases id do
+            setGoals [branch.mvarId]
+            prove fuel
+  prove 180
+
+private theorem binaryInlineAgreement
+    {s : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32}
+    {o : Option InputId}
+    (packedWF : ArenaWF s.packed) (maskWF : ArenaWF s.wide_masks) (freeWF : ArenaWF s.free_bounds) :
+    PureReplyAgreement o ((Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).eval
+      (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).entry) := by
+  unfold PureReplyAgreement
+  rw [Twin.Body.Kernel.scope_backend.Storage.push_binary_inline.eq_body]
+  inline_agreement
+
+/-- Replay the packed-node, mask and free-bound reads while assembling an inline binary node. -/
+theorem scope_backend.Storage.push_binary_inline_src
+    {s : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
+    (packedWF : ArenaWF s.packed) (maskWF : ArenaWF s.wide_masks)
+    (freeWF : ArenaWF s.free_bounds)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).eval
+      (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).entry q = Result.ok (out, rest)) :
+    s.push_binary_inline kind binder a b = Result.ok out := by
+  exact PrefixAgreement.source_eq
+    (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline.recovers s kind binder a b)
+    (binaryInlineAgreement packedWF maskWF freeWF) run legal
+
+/-- Replay the optional inline construction of a node and its storage writeback. -/
+theorem scope_backend.Storage.try_push_inline_src
+    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
+    (packedWF : ArenaWF s.packed) (maskWF : ArenaWF s.wide_masks)
+    (freeWF : ArenaWF s.free_bounds)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).entry q = Result.ok (out, rest)) :
+    s.try_push_inline node leaf = Result.ok out := by
+  apply PrefixAgreement.source_eq
+    (Twin.Body.Kernel.scope_backend.Storage.try_push_inline.recovers s node leaf) ?_ run legal
+  cases node <;> rw [Twin.Body.Kernel.scope_backend.Storage.try_push_inline.eq_body] <;> inline_agreement
+
+private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T}
+    {back : T → alloc.sync.Arc T}
+    (h : verified_exclusive.arc_exclusive_mut a = ok (t, back)) : t = a ∧ ∀ y, back y = y := by
+  unfold verified_exclusive.arc_exclusive_mut at h
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
+    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, fun _ => rfl⟩
+
+private theorem interner_remove_exact_flat {K V : Type}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {self next : verified_interner.Interner K V} {key : K} {found : Bool}
+    (h : verified_interner.Interner.remove_exact H E S C P self key = ok (found, next)) :
+    (alloc.sync.Arc.deref next.base).flat = (alloc.sync.Arc.deref self.base).flat := by
+  unfold verified_interner.Interner.remove_exact at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inl u =>
+    dsimp only at h
+    obtain ⟨m, _, h⟩ := bind_eq_ok h
+    obtain ⟨o, _, h⟩ := bind_eq_ok h
+    by_cases hb : core.option.Option.is_some o = true
+    · rw [ite_eq_left hb] at h
+      have hnext : next = self := congrArg Prod.snd (Result.ok_injective h).symm
+      rw [hnext]
+    · rw [ite_eq_right hb] at h
+      obtain ⟨⟨o1, hm⟩, _, h⟩ := bind_eq_ok h
+      have hnext : next = { self with tail := hm } := congrArg Prod.snd (Result.ok_injective h).symm
+      rw [hnext]
+  | inr p =>
+    dsimp only at h
+    by_cases hp : self.private = true
+    · rw [ite_eq_left hp] at hs
+      cases Result.ok_injective hs
+    · rw [ite_eq_right hp] at hs
+      by_cases hl : self.leases = 0#usize
+      · rw [ite_eq_left hl] at hs
+        obtain ⟨⟨_, hm⟩, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨m, back⟩, hex, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨_, m1⟩, hrem, hs⟩ := bind_eq_ok hs
+        have hpEq : p = (true, { self with base := back m1, tail := hm }) := by
+          have hsum := Result.ok_injective hs
+          injection hsum with hval
+          exact hval.symm
+        have hnext : next = { self with base := back m1, tail := hm } := by
+          have hpn : p = (found, next) := Result.ok_injective h
+          rw [hpEq] at hpn
+          exact (Prod.mk.inj hpn).2.symm
+        obtain ⟨hfst, hsnd⟩ := arc_exclusive_mut_eq hex
+        rw [hnext]
+        change (alloc.sync.Arc.deref (back m1)).flat = (alloc.sync.Arc.deref self.base).flat
+        rw [hsnd m1, ← hfst]
+        exact storage.Map.remove_flat hrem
+      · rw [ite_eq_right hl] at hs
+        cases Result.ok_injective hs
+
+private theorem termHints_pop_flat {hints : scope_backend.TermHints} {tag id : U32}
+    {out : Bool × scope_backend.TermHints}
+    (h : scope_backend.TermHints.pop hints tag id = ok out) :
+    (alloc.sync.Arc.deref out.2.heads.base).flat = (alloc.sync.Arc.deref hints.heads.base).flat ∧
+    (alloc.sync.Arc.deref out.2.previous.base).flat =
+      (alloc.sync.Arc.deref hints.previous.base).flat := by
+  unfold scope_backend.TermHints.pop at h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  by_cases hb : b = true
+  · rw [ite_eq_left hb] at h
+    have hout : out = (true, hints) := (Result.ok_injective h).symm
+    rw [hout]
+    exact ⟨rfl, rfl⟩
+  · rw [ite_eq_right hb] at h
+    obtain ⟨o1, _, h⟩ := bind_eq_ok h
+    cases o1 with
+    | none =>
+      dsimp only at h
+      obtain ⟨⟨b1, i⟩, hrem, h⟩ := bind_eq_ok h
+      have hout : out = (b1, { hints with heads := i }) :=
+        (Result.ok_injective h).symm
+      rw [hout]
+      exact ⟨interner_remove_exact_flat hrem, rfl⟩
+    | some older =>
+      dsimp only at h
+      obtain ⟨i, hins, h⟩ := bind_eq_ok h
+      obtain ⟨⟨b1, i1⟩, hrem, h⟩ := bind_eq_ok h
+      have hout : out = (b1, { hints with heads := i, previous := i1 }) :=
+        (Result.ok_injective h).symm
+      rw [hout]
+      exact ⟨verified_interner.Interner.insert_flat hins, interner_remove_exact_flat hrem⟩
+
+/-- A returning pure run of `TermHints::pop` gives the source equation. -/
+theorem scope_backend.TermHints.pop_src {hints : scope_backend.TermHints} {tag id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : Bool × scope_backend.TermHints}
+    (hheads : ∀ fm, (alloc.sync.Arc.deref hints.heads.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hprev : ∀ fm, (alloc.sync.Arc.deref hints.previous.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop hints tag id).entry q =
+        ok (out, rest)) :
+    scope_backend.TermHints.pop hints tag id = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.pop.eq_body] at h
+  unfold scope_backend.TermHints.pop
+  obtain ⟨_, _, headRead, h⟩ := body_bind_ok h
+  rw [verified_interner.Interner.get_U32_src (self := hints.heads) (key := tag)
+    hheads hq headRead, bind_ok]
+  obtain ⟨same, compare, h⟩ := body_bind_lift_ok h
+  rw [compare, bind_ok]
+  by_cases different : same = true
+  · rw [ite_eq_left different]
+    exact (body_lift_ok ((body_dite_pos different).symm.trans h)).1
+  rw [ite_eq_right different]
+  replace h := (body_dite_neg different).symm.trans h
+  obtain ⟨_, before⟩ := body_prefix _ _ headRead
+  replace hq := allReplies_suffix (before ▸ hq)
+  obtain ⟨older, _, olderRead, h⟩ := body_bind_ok h
+  rw [verified_interner.Interner.get_U32_src (self := hints.previous) (key := id)
+    hprev hq olderRead, bind_ok]
+  obtain ⟨_, before⟩ := body_prefix _ _ olderRead
+  replace hq := allReplies_suffix (before ▸ hq)
+  cases older with
+  | none =>
+    dsimp only
+    obtain ⟨⟨_, _⟩, _, removed, h⟩ := body_bind_ok h
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (self := hints.heads) (key := tag) hheads hq removed
+    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    exact (body_lift_ok h).1
+  | some older =>
+    dsimp only
+    obtain ⟨_, _, insert, h⟩ := body_bind_ok h
+    erw [verified_interner.Interner.insert_U32_src (self := hints.heads)
+      (key := tag) (value := older) hheads hq insert, bind_ok]
+    obtain ⟨_, before⟩ := body_prefix _ _ insert
+    replace hq := allReplies_suffix (before ▸ hq)
+    obtain ⟨⟨_, _⟩, _, removed, h⟩ := body_bind_ok h
+    have source := verified_interner.Interner.remove_exact.i1859673287_src
+      (self := hints.previous) (key := id) hprev hq removed
+    simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    exact (body_lift_ok h).1
+
+/-- Replay the newest-first hint removals in `rewind_loop`. -/
+theorem scope_backend.Storage.rewind_loop_src
+    {s : scope_backend.Storage} {sc : scope_backend.StorageCheckpoint} {keep id : Usize}
+    {out : Sum scope_backend.Storage scope_backend.Storage}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (hheads : ∀ fm, (alloc.sync.Arc.deref s.hints.heads.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hprev : ∀ fm, (alloc.sync.Arc.deref s.hints.previous.base).flat = some fm →
+      FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop s sc keep id).entry q =
+        ok (out, rest)) :
+    scope_backend.Storage.rewind_loop s sc keep id = ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.rewind_loop.eq_body] at h
+  let spec (_ : Unit)
+      (p : scope_backend.Storage × scope_backend.StorageCheckpoint × Usize × Usize)
+      (q : Cursor pureSignature) (out : Sum scope_backend.Storage scope_backend.Storage)
+      (_ : Cursor pureSignature) : Prop :=
+    let (s, sc, keep, id) := p
+    ArenaWF s.packed → ArenaWF s.extra → ArenaWF s.level_args → ArenaWF s.nats →
+      ArenaWF s.strs →
+      (∀ fm, (alloc.sync.Arc.deref s.hints.heads.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries) →
+      (∀ fm, (alloc.sync.Arc.deref s.hints.previous.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q →
+      s.rewind_loop sc keep id = ok out
+  refine Body.mutual_spec (σ := pureSignature) (I := Unit)
+    (In := fun _ => scope_backend.Storage × scope_backend.StorageCheckpoint × Usize × Usize)
+    (Out := fun _ => Sum scope_backend.Storage scope_backend.Storage)
+    (spec := spec) _ ?_ () (s, sc, keep, id) q out rest h
+    hpacked hextra hlevels hnats hstrs hheads hprev hq
+  intro _ ⟨s, sc, keep, id⟩ cc ih q out rest run
+    hpacked hextra hlevels hnats hstrs hheads hprev hq
+  rw [scope_backend.Storage.rewind_loop.eq_def]
+  by_cases removing : id > sc.packed
+  · rw [ite_eq_left removing]
+    replace run := (evalWith_dite_pos removing).symm.trans run
+    obtain ⟨next, sub, run⟩ := bind_lift_ok run
+    rw [sub, bind_ok]
+    obtain ⟨index, castIndex, run⟩ := bind_lift_ok run
+    rw [castIndex, bind_ok]
+    obtain ⟨_, _, fingerprint, run⟩ := bind_body_ok run
+    rw [scope_backend.Storage.fingerprint_packed_src hpacked hextra hlevels hnats hstrs hq
+      fingerprint, bind_ok]
+    obtain ⟨_, before⟩ := body_prefix _ _ fingerprint
+    replace hq := allReplies_suffix (before ▸ hq)
+    obtain ⟨_, castTag, run⟩ := bind_lift_ok run
+    rw [castTag, bind_ok]
+    obtain ⟨index', castAgain, run⟩ := bind_lift_ok run
+    have sameIndex : index' = index := Result.ok_injective (castAgain.symm.trans castIndex)
+    subst index'
+    obtain ⟨⟨good, hints'⟩, _, pop, run⟩ := bind_body_ok run
+    have popped := scope_backend.TermHints.pop_src hheads hprev hq pop
+    have hflat := termHints_pop_flat popped
+    have hheads' : ∀ fm, (alloc.sync.Arc.deref hints'.heads.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries := by
+      intro fm hf
+      exact hheads fm (by rw [hflat.1] at hf; exact hf)
+    have hprev' : ∀ fm, (alloc.sync.Arc.deref hints'.previous.base).flat = some fm →
+        FlatBaseOK PageRecordKind.PairU32U32.record (alloc.sync.Arc.deref fm).entries := by
+      intro fm hf
+      exact hprev fm (by rw [hflat.2] at hf; exact hf)
+    simp only [popped, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    by_cases removed : good = true
+    · rw [ite_eq_left removed]
+      replace run := (evalWith_dite_pos removed).symm.trans run
+      obtain ⟨_, before⟩ := body_prefix _ _ pop
+      exact ih () ({ s with hints := hints' }, sc, keep, next) _ _ _ (MBody.evalWith_call_ok run)
+        hpacked hextra hlevels hnats hstrs hheads' hprev' (allReplies_suffix (before ▸ hq))
+    · rw [ite_eq_right removed]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removed).symm.trans run)).1
+  · rw [ite_eq_right removing]
+    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removing).symm.trans run)).1
 
 end Leap.Host.Transfer

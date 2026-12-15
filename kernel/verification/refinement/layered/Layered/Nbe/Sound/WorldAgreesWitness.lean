@@ -73,13 +73,9 @@ theorem env2_wf : EnvWF env2 := by
       (v := (⟨0, by decide⟩ : Var 1)) .sortDF
     exact .lamDF .sortDF .sortDF .sortDF hv hv
 
-private theorem level_inst_zero : Level.inst ls0 Level.zero = Level.zero := rfl
-
 private theorem env2_idProp_ty : env2[(Metalean.Ctx.nil : Metalean.Ctx sig2 0 0 0)] ⊢
     .const headId2 ls0 : idPropTy sig2 := by
-  have hty : Expr.wkClosed (n := 0) ((env2.get headId2).constType{ls0}) = idPropTy sig2 := by
-    simp [env2, headId2, Env.get, Entry.map, Entry.constType, idPropTy,
-      Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+  have hty : Expr.wkClosed (n := 0) ((env2.get headId2).constType{ls0}) = idPropTy sig2 := rfl
   have hc := Defeq.constDF (E := env2) (Γ := (Metalean.Ctx.nil : Metalean.Ctx sig2 0 0 0))
     (η := headId2) (ls := ls0) (l := Level.zero.succ.imax Level.zero.succ)
     (by rw [hty]; exact .forallEDF .sortDF .sortDF .sortDF)
@@ -87,9 +83,7 @@ private theorem env2_idProp_ty : env2[(Metalean.Ctx.nil : Metalean.Ctx sig2 0 0 
 
 private theorem env2_P_ty : env2[(Metalean.Ctx.nil : Metalean.Ctx sig2 0 0 0)] ⊢
     .const headP2 ls0 : .sort .zero := by
-  have hty : Expr.wkClosed (n := 0) ((env2.get headP2).constType{ls0}) = .sort .zero := by
-    simp [env2, env1, headP2, headP1, Env.get, Entry.map, Entry.constType,
-      Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+  have hty : Expr.wkClosed (n := 0) ((env2.get headP2).constType{ls0}) = .sort .zero := rfl
   have hc := Defeq.constDF (E := env2) (Γ := (Metalean.Ctx.nil : Metalean.Ctx sig2 0 0 0))
     (η := headP2) (ls := ls0) (l := Level.zero.succ) (by rw [hty]; exact .sortDF)
   rwa [hty] at hc
@@ -99,30 +93,21 @@ theorem env3_wf : EnvWF env3 := by
   exact Defeq.appDF .sortDF .sortDF env2_idProp_ty env2_P_ty .sortDF
 
 private theorem env3_P_constType :
-    Expr.wkClosed (n := 0) ((env3.get headP3).constType{ls0}) = .sort .zero := by
-  simp [env3, env2, env1, headP3, headP2, headP1, Env.get, Entry.map, Entry.constType,
-    Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+    Expr.wkClosed (n := 0) ((env3.get headP3).constType{ls0}) = .sort .zero := rfl
 
 private theorem env3_idProp_constType :
-    Expr.wkClosed (n := 0) ((env3.get headId3).constType{ls0}) = idPropTy sig3 := by
-  simp [env3, env2, headId3, headId2, Env.get, Entry.map, Entry.constType,
-    idPropTy, Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+    Expr.wkClosed (n := 0) ((env3.get headId3).constType{ls0}) = idPropTy sig3 := rfl
 
 private theorem env3_idProp_defValue :
-    Expr.wkClosed (n := 0) ((env3.get headId3).defValue{ls0}) = idPropVal sig3 := by
-  simp [env3, env2, headId3, headId2, Env.get, Entry.map, Entry.defValue,
-    idPropVal, Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+    Expr.wkClosed (n := 0) ((env3.get headId3).defValue{ls0}) = idPropVal sig3 := rfl
 
 private theorem env3_D_constType :
-    Expr.wkClosed (n := 0) ((env3.get headD3).constType{ls0}) = .sort .zero := by
-  simp [env3, headD3, Env.get, Entry.map, Entry.constType,
-    Expr.map, Expr.wkClosed, InstLevel.inst, level_inst_zero]
+    Expr.wkClosed (n := 0) ((env3.get headD3).constType{ls0}) = .sort .zero := rfl
 
 private theorem env3_D_defValue :
     Expr.wkClosed (n := 0) ((env3.get headD3).defValue{ls0}) = dVal3 := by
-  simp only [env3, headD3, Env.get, Entry.map, Entry.defValue, dVal2, dVal3,
-    Expr.map, Expr.wkClosed, InstLevel.inst, Expr.instL]
-  congr 1 <;> (congr 1; funext i; exact i.elim0)
+  exact congrArg₂ Expr.app (congrArg (Expr.const headId3) (funext fun i => i.elim0))
+    (congrArg (Expr.const headP3) (funext fun i => i.elim0))
 
 private theorem env3_P_ty : env3[(Metalean.Ctx.nil : Metalean.Ctx sig3 0 0 0)] ⊢
     .const headP3 ls0 : .sort .zero := by
@@ -332,6 +317,11 @@ private theorem projTele_dVal :
     ExprProjTeleOK env3 witnessBinding witnessNodes 6#u32 dVal3 :=
   .app rfl (.const rfl) (.const rfl)
 
+private theorem inst_empty_levels {k : ConstKind} {ℓ : Nat} (η : Head sig3 (.const k 0))
+    (lf : Param 0 → Level ℓ) :
+    (Expr.const (n := 0) η ls0).instL lf = .const η (fun i => i.elim0) :=
+  congrArg (Expr.const η) (funext fun i => i.elim0)
+
 private theorem rowReads_P : RowReadsAsC witnessLogicalWorld declP occP := by
   refine ⟨.const .axiom 0 headP3, .nil, .sort .zero, Level.zero.succ,
     by simp [witnessLogicalWorld, witnessBinding, witnessCoord, occP, occId, occD],
@@ -342,9 +332,7 @@ private theorem rowReads_P : RowReadsAsC witnessLogicalWorld declP occP := by
     refine ⟨.const headP3 (fun i => i.elim0), denoteCoord_const_nil headP3, ?_⟩
     let lf : Param declP.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
     have hinst := env3_P_ty.instLevel lf
-    have heq : (Expr.const (n := 0) headP3 ls0).instL lf = .const headP3 (fun i => i.elim0) := by
-      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
-    exact heq ▸ hinst
+    exact inst_empty_levels headP3 lf ▸ hinst
   · intro _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
@@ -361,9 +349,7 @@ private theorem rowReads_idProp : RowReadsAsC witnessLogicalWorld declId occId :
     refine ⟨.const headId3 (fun i => i.elim0), denoteCoord_const_nil headId3, ?_⟩
     let lf : Param declId.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
     have hinst := env3_idProp_ty.instLevel lf
-    have heq : (Expr.const (n := 0) headId3 ls0).instL lf = .const headId3 (fun i => i.elim0) := by
-      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
-    exact heq ▸ hinst
+    exact inst_empty_levels headId3 lf ▸ hinst
   · intro val hints hk _
     cases hk
     refine ⟨idPropVal sig3, denote_idPropVal, projTele_idPropVal, env3_idProp_val_ty, ?_⟩
@@ -379,9 +365,7 @@ private theorem rowReads_idProp : RowReadsAsC witnessLogicalWorld declId occId :
       (by rw [env3_idProp_constType, env3_idProp_defValue]; exact env3_idProp_val_ty)
     rw [env3_idProp_constType, env3_idProp_defValue] at hdelta
     have hinst := hdelta.instLevel lsFun
-    have heq : (Expr.const (n := 0) headId3 ls0).instL lsFun = .const headId3 (fun i => i.elim0) := by
-      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
-    exact heq ▸ hinst
+    exact inst_empty_levels headId3 lsFun ▸ hinst
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ hk; cases hk
@@ -397,9 +381,7 @@ private theorem rowReads_D : RowReadsAsC witnessLogicalWorld declD occD := by
     refine ⟨.const headD3 (fun i => i.elim0), denoteCoord_const_nil headD3, ?_⟩
     let lf : Param declD.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
     have hinst := env3_D_ty.instLevel lf
-    have heq : (Expr.const (n := 0) headD3 ls0).instL lf = .const headD3 (fun i => i.elim0) := by
-      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
-    exact heq ▸ hinst
+    exact inst_empty_levels headD3 lf ▸ hinst
   · intro val hints hk _
     cases hk
     refine ⟨dVal3, denote_dVal, projTele_dVal, env3_dVal_ty, ?_⟩
@@ -415,9 +397,7 @@ private theorem rowReads_D : RowReadsAsC witnessLogicalWorld declD occD := by
       (by rw [env3_D_constType, env3_D_defValue]; exact env3_dVal_ty)
     rw [env3_D_constType, env3_D_defValue] at hdelta
     have hinst := hdelta.instLevel lsFun
-    have heq : (Expr.const (n := 0) headD3 ls0).instL lsFun = .const headD3 (fun i => i.elim0) := by
-      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
-    exact heq ▸ hinst
+    exact inst_empty_levels headD3 lsFun ▸ hinst
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ hk; cases hk
@@ -533,7 +513,7 @@ theorem witness_D_defeq_P :
       (v := (⟨0, by decide⟩ : Var 1)) .sortDF
     have hvarInst : (Expr.var (⟨0, by decide⟩ : Var 1)).inst (.const headP3 ls0) =
         .const headP3 ls0 := by
-      simp [Expr.inst, Expr.subst, Subst.extend, Fin.snoc]
+      simp [Expr.inst, Expr.subst_var, Subst.extend, Fin.snoc]
     have hb := Defeq.beta (E := env3) (Γ := (Metalean.Ctx.nil : Metalean.Ctx sig3 0 0 0))
       (t := .sort .zero) (t' := .sort .zero) (e' := .var (⟨0, by decide⟩ : Var 1))
       (e := .const headP3 ls0) .sortDF .sortDF hv env3_P_ty .sortDF

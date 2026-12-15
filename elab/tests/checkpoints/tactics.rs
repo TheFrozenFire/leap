@@ -611,3 +611,25 @@ fn cbv_ground_projections_match_stock_equation_metadata() {
 fn split_backward_discharge_restarts_the_cache_under_binders() {
     check_project(&[("Aeneas", include_str!("../fixtures/split_backward_discharge.lean"))]);
 }
+
+/// `guard_hyp` resolves its hypothesis via `getFVarId` (`location_fvar`), suppressing implicit argument insertion on
+/// hypotheses with leading implicit or instance binders while preserving stock mismatch and non-FVar diagnostics.
+#[test]
+fn guard_hyp_handles_leading_implicit_binders() {
+    check_project(&[("CompPoly", include_str!("../fixtures/guard_hyp_implicit_binder.lean"))]);
+}
+
+/// `preprocess` passes `inferType h` without eager `instantiateMVars`, matching Lean's `preprocessProof`, so a
+/// negated metavariable `¬ ?m` (such as after `Decidable.byContradiction` / `by_contra`) yields `eq_false` rather than
+/// `Bool.of_not_eq_true`.
+#[test]
+fn simp_preprocess_leaves_not_mvar_as_eq_false() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_preprocess_uninstantiated_not.lean"))]);
+}
+
+/// `repeat'`, `repeat`, `any_goals`, and `try` propagate runtime-limit exceptions (heartbeat timeout and
+/// `maxRecDepth`) with their logged diagnostics intact, while ordinary tactic failures still backtrack.
+#[test]
+fn tactics_propagate_runtime_limits_and_backtrack_ordinary_errors() {
+    check_project(&[("CompPoly", include_str!("../fixtures/tactic_runtime_propagation.lean"))]);
+}

@@ -34,7 +34,7 @@ FILES = {
     "src/LeapRefinement/Statement/Soundness.lean": {"LeapRefinement.Statement.Reading",
                                                     "LeapRefinement.Statement.AnswerHolds", "Model.Host"},
     "src/LeapRefinement/Statement/Runs.lean": {"LeapRefinement.Statement.KernelAPI",
-                                               "LeapRefinement.Host.Concurrent", "LeapRefinement.Statement.Host"},
+                                               "LeapRefinement.Host.WellBehaved", "LeapRefinement.Statement.Host"},
     "src/LeapRefinement/Statement/Host.lean": {"LeapRefinement.Host.Occurrence"},
 }
 
@@ -45,7 +45,7 @@ BOUNDARY = {
     "LeapRefinement.Decode": "decoders of the extracted kernel's values",
     "Model.Reads": "the Metalean model of names, levels and terms",
     "Model.Host": "the Metalean model of declarations",
-    "LeapRefinement.Host.Concurrent": "the interim execution model under Runs",
+    "LeapRefinement.Host.WellBehaved": "well-behaved host runs under Runs",
     "LeapRefinement.Host.Occurrence": "the ABI and the process log's labels",
 }
 

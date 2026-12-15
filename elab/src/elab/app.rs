@@ -119,6 +119,7 @@ pub(super) struct EnvSaved {
     hint_scope: super::local_entries::LocalEntries<crate::info::UnificationHintScope>,
     outer_hint_scopes: smallvec::SmallVec<[super::local_entries::LocalEntries<crate::info::UnificationHintScope>; 4]>,
     aux_decls: usize,
+    command_aux_commits: usize,
     aux_lemmas: usize,
     aux_restore: usize,
     matchers: usize,
@@ -197,6 +198,7 @@ pub(super) struct EnvForward {
     after: EnvSaved,
     entries_since: crate::meta::realize::BranchEntries,
     aux_decls: Vec<super::decl::AuxDecl>,
+    command_aux_commits: Vec<super::CommandAuxCommit>,
     aux_lemmas: Vec<super::AuxLemma>,
     aux_restore: Vec<super::AuxRegistration>,
     matchers: Vec<super::matcher::ModuleMatcher>,
@@ -297,6 +299,7 @@ impl<C: Core> Elab<C> {
             hint_scope: self.scope.unification_hint_scope.clone(),
             outer_hint_scopes: self.scopes.iter().map(|s| s.saved.unification_hint_scope.clone()).collect(),
             aux_decls: self.aux_decls.len(),
+            command_aux_commits: self.command_aux_commits.len(),
             aux_lemmas: self.module_aux_lemmas.len(),
             aux_restore: self.aux_restore.len(),
             matchers: self.module_matchers.len(),
@@ -315,19 +318,36 @@ impl<C: Core> Elab<C> {
     pub(super) fn env_forward(&self, base: &EnvSaved) -> EnvForward {
         let realized: Vec<(Name, bool, bool)> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
         let realized_now = realized.iter().map(|&(n, _, _)| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
-        let aux_decls: Vec<super::decl::AuxDecl> = self.aux_decls[base.aux_decls..].to_vec();
+        let command_aux_commits: Vec<super::CommandAuxCommit> =
+            self.command_aux_commits[base.command_aux_commits.min(self.command_aux_commits.len())..].to_vec();
+        let (aux_decls, compile_queue, inline_marks, implemented_by) = if command_aux_commits.is_empty() {
+            (
+                self.aux_decls[base.aux_decls..].to_vec(),
+                self.compile_queue[base.compiled_groups..].to_vec(),
+                self.inline_marks[base.inline_marks..].to_vec(),
+                self.implemented_by[base.implemented_by..].to_vec(),
+            )
+        } else {
+            (
+                self.aux_decls.to_vec(),
+                self.compile_queue.clone(),
+                self.inline_marks.clone(),
+                self.implemented_by.clone(),
+            )
+        };
         let branch_decls = aux_decls.iter().map(|d| d.name).filter(|n| self.branch_decls.contains(n)).collect();
         EnvForward {
             after: self.save_env(),
             entries_since: self.m.branch_entries(&base.environment),
             aux_decls,
+            command_aux_commits,
             aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
             aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
             matchers: self.module_matchers[base.matchers..].to_vec(),
             entries: self.new_entries.since(base.entries),
-            compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
-            inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
-            implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
+            compile_queue,
+            inline_marks,
+            implemented_by,
             marked_meta: self.marked_meta.since(base.marked_meta),
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
@@ -344,14 +364,22 @@ impl<C: Core> Elab<C> {
     /// Replay `f` onto the state it was taken from (Lean's `SavedState.restore` of an observed alternative).
     pub(super) fn replay_env(&mut self, f: &EnvForward) {
         self.m.resume_branch_entries(&f.entries_since);
-        self.aux_decls.extend(f.aux_decls.iter().cloned());
+        if f.command_aux_commits.is_empty() {
+            self.aux_decls.extend(f.aux_decls.iter().cloned());
+            self.compile_queue.extend(f.compile_queue.iter().cloned());
+            self.inline_marks.extend(f.inline_marks.iter().copied());
+            self.implemented_by.extend(f.implemented_by.iter().copied());
+        } else {
+            self.command_aux_commits.extend(f.command_aux_commits.iter().cloned());
+            self.aux_decls.replace_all(f.aux_decls.clone());
+            self.compile_queue.clone_from(&f.compile_queue);
+            self.inline_marks.clone_from(&f.inline_marks);
+            self.implemented_by.clone_from(&f.implemented_by);
+        }
         self.module_aux_lemmas.extend(f.aux_lemmas.iter().copied());
         self.aux_restore.extend(f.aux_restore.iter().cloned());
         self.module_matchers.extend(f.matchers.iter().copied());
         self.new_entries.extend_tagged(&f.entries);
-        self.compile_queue.extend(f.compile_queue.iter().cloned());
-        self.inline_marks.extend(f.inline_marks.iter().copied());
-        self.implemented_by.extend(f.implemented_by.iter().copied());
         self.marked_meta.extend(&f.marked_meta);
         self.effects.consts.extend(f.effects.0.iter().cloned());
         self.effects.entries.extend_tagged(&f.effects.1);
@@ -387,8 +415,28 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    fn restore_command_aux_commits(&mut self, saved_commits: usize) {
+        while self.command_aux_commits.len() > saved_commits {
+            let c = self.command_aux_commits.pop().expect("a command aux commit past the checkpoint");
+            self.aux_decls.splice_at(c.mark, c.aux_decls);
+            for (idx, group) in c.compile_queue {
+                let pos = idx.min(self.compile_queue.len());
+                self.compile_queue.insert(pos, group);
+            }
+            for (idx, mark) in c.inline_marks {
+                let pos = idx.min(self.inline_marks.len());
+                self.inline_marks.insert(pos, mark);
+            }
+            for (idx, imp) in c.implemented_by {
+                let pos = idx.min(self.implemented_by.len());
+                self.implemented_by.insert(pos, imp);
+            }
+        }
+    }
+
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
+        self.restore_command_aux_commits(s.command_aux_commits);
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
         }
@@ -556,6 +604,7 @@ impl<C: Core> Elab<C> {
                 added.push((c.name, c.lparams.clone(), self.m.thm_value(value)));
             }
         }
+        self.restore_command_aux_commits(s.command_aux_commits);
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             if !added.iter().any(|a| a.0 == d.name) {
                 added.push((d.name, d.lparams.clone(), d.value));
@@ -2405,7 +2454,7 @@ mod replay_tests {
         };
         let add = |el: &mut Elab<Meta>, name| {
             el.push_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
-                exported: Exported::AsIs, unsafe_: false, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
+                exported: Exported::AsIs, unsafe_: false, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();
         let pending = el.m.n("checkBeforeTactic");
@@ -2485,5 +2534,71 @@ mod replay_tests {
         });
         assert!(el.marked_meta.contains(&rolled));
         assert!(!el.marked_meta.contains(&replayed));
+    }
+
+    #[test]
+    fn command_aux_commit_rolls_back_and_replays_with_env() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let kept = el.m.n("kept_aux");
+        let transient = el.m.n("transient_aux");
+        let after = el.m.n("after_aux");
+        let add = |el: &mut Elab<Meta>, name| {
+            el.push_aux_decl(AuxDecl {
+                name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+                exported: Exported::AsIs, unsafe_: false, partial: false,
+                check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone,
+            }, None, None);
+            el.compile_queue.push(super::super::CompileGroup {
+                names: vec![name], errors: super::super::CompileErrors::Ignore, reference: Syntax::missing(), realized_for: None,
+            });
+            el.inline_marks.push((name, 1, false));
+        };
+        let simulate_commit = |el: &mut Elab<Meta>, mark: usize| {
+            let made: Vec<_> = el.aux_decls.drain_from(mark).collect();
+            let names: Vec<_> = made.iter().map(|d| d.name).collect();
+            let mut compile_queue = Vec::new();
+            let mut idx = 0;
+            el.compile_queue = std::mem::take(&mut el.compile_queue).into_iter().filter_map(|g| {
+                let i = idx;
+                idx += 1;
+                if g.names.iter().all(|n| names.contains(n)) { compile_queue.push((i, g)); None } else { Some(g) }
+            }).collect();
+            let mut inline_marks = Vec::new();
+            let mut idx = 0;
+            el.inline_marks = std::mem::take(&mut el.inline_marks).into_iter().filter_map(|m| {
+                let i = idx;
+                idx += 1;
+                if names.contains(&m.0) { inline_marks.push((i, m)); None } else { Some(m) }
+            }).collect();
+            el.command_aux_commits.push(super::super::CommandAuxCommit {
+                mark, aux_decls: made, compile_queue, inline_marks, implemented_by: Vec::new(),
+            });
+        };
+
+        add(&mut el, kept);
+        let saved = el.save_elab();
+
+        // A speculative branch commits `kept` and `transient`, adds `after`, then rolls back.
+        add(&mut el, transient);
+        simulate_commit(&mut el, 0);
+        add(&mut el, after);
+        assert_eq!(el.aux_decls.iter().map(|d| d.name).collect::<Vec<_>>(), vec![after]);
+        el.restore_elab(&saved);
+        assert_eq!(el.aux_decls.iter().map(|d| d.name).collect::<Vec<_>>(), vec![kept]);
+        assert_eq!(el.compile_queue.iter().map(|g| g.names[0]).collect::<Vec<_>>(), vec![kept]);
+        assert_eq!(el.inline_marks, vec![(kept, 1, false)]);
+        assert!(el.command_aux_commits.is_empty());
+
+        // Forward/replay across `with_saved_tactic_state` survives an intermediate commit without panicking.
+        add(&mut el, transient);
+        simulate_commit(&mut el, 0);
+        add(&mut el, after);
+        el.with_saved_tactic_state(&saved, |el| {
+            assert_eq!(el.aux_decls.iter().map(|d| d.name).collect::<Vec<_>>(), vec![kept]);
+        });
+        assert_eq!(el.aux_decls.iter().map(|d| d.name).collect::<Vec<_>>(), vec![after]);
+        assert_eq!(el.compile_queue.iter().map(|g| g.names[0]).collect::<Vec<_>>(), vec![after]);
+        assert_eq!(el.command_aux_commits.len(), 1);
     }
 }

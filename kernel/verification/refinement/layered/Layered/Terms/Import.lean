@@ -62,7 +62,7 @@ theorem terms_import_node_store_ok {t t' : term.Terms} {n : expr_ast.Node} {i : 
   have hu : t'.u = t.u := by rw [hsc]
   refine ⟨hsc, ?_, hx, found_raw hf (hr.mono hx.cells)⟩
   rw [hu]
-  exact (storage_node_store_ok hok (fun hfl => parameters_false hok.terms.levelsWF (hfl ▸ hleaf)) hin hc).1
+  exact (storage_node_store_ok hok (fun hfl => parameters_false (hfl ▸ hleaf)) hin hc).1
 
 #print axioms terms_import_node_store_ok
 

@@ -95,26 +95,6 @@ private theorem keysOK_internIn {ev ev' : env.Environment} {key : env.NameKey} {
       cases Option.some.inj hd'
       exact hmd rfl
 
-/-- Without a compact interning table `str_name` is `intern_name_in` on the string key. -/
-private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (hc : ev.compact_name_intern = none)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.str_name at h
-  obtain ⟨buf, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.str_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair,
-    core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at hin
-  rw [hev] at hin
-  exact ⟨buf, buf', hin⟩
-
 /-- Interning a string component under a live parent (with no compact interner) keeps the name keys consistent. -/
 theorem NameKeysOK.strName {ev ev' : env.Environment} {pre n : U32} {part : Str} (hk : NameKeysOK ev)
     (hcomp : ev.compact_name_intern = none)
@@ -123,25 +103,6 @@ theorem NameKeysOK.strName {ev ev' : env.Environment} {pre n : U32} {part : Str}
     NameKeysOK ev' ∧ ev'.compact_name_intern = none := by
   obtain ⟨buf, buf', hin⟩ := str_name_intern hcomp h
   exact ⟨keysOK_internIn hk (key := .Str pre part) ⟨hpre, hutf⟩ hin, str_name_compact hcomp h⟩
-
-/-- Without a compact interning table `num_name` is `intern_name_in` on the numeric key. -/
-private theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    (hc : ev.compact_name_intern = none)
-    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.num_name at h
-  obtain ⟨buf, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.num_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
-  rw [hev] at hin
-  exact ⟨buf, buf', hin⟩
 
 /-- Interning a numeric component under a live parent (with no compact interner) keeps the name keys consistent. -/
 theorem NameKeysOK.numName {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
@@ -180,7 +141,7 @@ theorem InputCore.envStrName {inp : parse.Input} {rows : U32 → Option env.Decl
       inst := hc.inst
       unpacked := hun
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) }
 
 /-- Interning a numeric component under a live parent keeps the physical core. -/
 theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
@@ -211,7 +172,7 @@ theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl
       inst := hc.inst
       unpacked := hun
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) }
 
 theorem input_str_name_call {inp inp' : parse.Input} {pre n : U32} {part : Str}
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :

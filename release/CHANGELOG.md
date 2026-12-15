@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
+- Kernel checks retain each declaration's heartbeat and recursion limits through deferred checks and replay. Kernel queries use the checked declarations from the requested environment.
+- Workspace builds and the editor track changes to native libraries, symlinked sources and files read during elaboration. Cached stock modules are tied to the workspace and the artifacts used to build them.
+- `lean --run` distinguishes scripts by module name and Leap build, including when two scripts have identical contents.
+- A kernel query about a staged auxiliary declaration respects its local limits before publication. If the check exhausts its budget, the auxiliary declaration stays out of the checked kernel environment.
+- `leap build` honors `-D` options in Lake’s `weakLeanArgs` and `moreLeanArgs`. Like `lake lean`, `leap lean` skips `weakLeanArgs` for the requested file and applies the root package’s settings to scratch files outside declared libraries.
+- The editor honors Lake’s `moreServerOptions` and `-D` flags in `moreGlobalServerArgs`. Build-only flags stay out of the editor’s settings.
+- `leap env lean`, `lake env lean` and the `lean` command supplied by Leap use Lean’s defaults plus explicit flags for the requested file. They keep these results separate from builds that apply the lakefile’s settings.
+- Before publication, each release must compile and load a precompiled Lean module from a cold cache using the LLVM tools in the downloaded archive. The test also checks the result of running the module’s code.
+- Leap stores compiled Lake configuration files in `.lake/leap/config`. Switching between Leap and stock Lake in the same workspace leaves stock Lake’s `.lake/config` intact. If an earlier Leap build already caused an incompatible header error in that directory, move `.lake/config` aside and rerun `lake build` to regenerate it.
+- When you switch build targets, Leap reuses native libraries compiled for shared imports if the module artifacts and the way they call other functions are unchanged.
+- `leap build` and `leap lean` replay cached warnings from dependencies imported by the requested targets. These warnings count toward `--wfail`. The `lean` command and `leap env lean` skip cached dependency warnings.
+- Builds invalidate cached modules when files probed via `System.FilePath.pathExists` or `IO.FS.metadata` are created, deleted, or restored, and avoid serving stale hits after directory or `readDir` changes.
+- `leap build` supports Lake `:facet` target specifiers (`:olean`, `:leanArts`, `:exe`, `:default`, trailing `:`) alongside paths containing colons, and rejects unknown or unsupported facets with clear diagnostics.
+- `guard_hyp` resolves hypotheses with leading implicit or instance binders without prematurely inserting implicit arguments.
+- Metavariable instantiation uses Lean 4.36’s two-pass delayed-assignment handling, and `revert`, `assert`, `subst`, and `rw ... at` preserve raw goal metavariables and free-variable aliases across proof segments and `linter.unusedVariables`.
+- Non-`module` (legacy) files inherit parser extensions from transitive non-public `meta import` chains behind `module` imports, while `module` files continue to require `public` or `import all`.
+- Incremental builds can restore the kernel state of unchanged workspace modules. If a cached module is stale, Leap discards that snapshot and rebuilds the affected state.
+- If the kernel process fails to open a session during a parallel build, Leap stops with an error and reports any out-of-memory kills observed during the build.
+- A metaprogram that catches a declaration type mismatch can still encounter a difference from stock Lean. If the check used part of its heartbeat budget, Leap can give recovery a fresh budget and introduce a named axiom where stock Lean leaves the name unavailable. The rejected proof is discarded. Use `#print axioms` on a downstream theorem to see whether it depends on that axiom.
+- Leap’s kernel can time out on proofs that stock Lean accepts at the same heartbeat limit. When comparing two applications of the same function, Leap can unfold the function body and repeat work for every copy of an argument. This affects some generated proofs. If you hit this timeout, check the unchanged proof with stock Lean.
+- Reusing a stock `.olean` checks its declarations under the module’s effective `maxHeartbeats` and `maxRecDepth` settings (keeping explicit `0` unlimited). If the kernel refuses a stock `.olean`, Leap discards it cleanly and builds the module from source instead of accepting partial results or leaking options into later modules.
+- When a `module` file declares a constant with a different definition than a same-named constant imported only privately through an intermediate module, Leap rejects the conflicting definition rather than allowing two distinct definitions of the same name in one import closure. When reusing stock `.olean` files, a conflicting non-`Prop` axiom declines reuse and rebuilds from source.
+- When you switch between sibling files or build targets, Leap reuses the workspace catalog and checks each native library for changes. Workspaces with more than eight native libraries can reuse those checks across builds.
+- Falling back from a stale workspace kernel snapshot clears stale client-side module registrations so subsequent kernel restaging and worker retirement succeed with complete checking.
+- Dedicated kernel reconstruction records the active module before starting, and repeated kernel losses without an active module stop after a bounded number of retries with an error instead of replaying indefinitely.
+- Leap follows Lean 4.36 when closing auxiliary theorems over local variables. It skips redundant checks when the context has no dependent let bindings, reducing heartbeat use in generated proofs.
+- Parallel builds account for cgroup memory limits. When a worker is killed during concurrent builds and the system records an out-of-memory kill, Leap retries the affected module up to twice with fewer workers.
+- Simp theorem preprocessing leaves inferred proposition types uninstantiated before matching negation shapes, matching Lean's `preprocessProof` so `by_contra` hypotheses on boolean equalities rewrite via `eq_false` and allow `↓reduceIte` to fire.
+- Auxiliary declarations and compilation queue entries created during a Lean command are restored across speculative environment rollbacks and tactic-state replays even when a nested Lean callback commits them inside a rolled-back branch. User command elaborators also run under the module-scoped `_private.<Module>.0` auxiliary name generator, matching Lean's `Command.mkState` and preventing cross-module collisions on `_proof_*` / `match_*` names.
+- Tactics that backtrack, including `repeat`, `repeat'`, `try`, `first` and `any_goals`, stop on interrupts and on heartbeat or recursion limits. Leap preserves the diagnostics from the interrupted attempt.
+- `leap lean` reuses valid cached workspace plans across targets for owned source files without invoking Lake, stripping unrelated custom targets, executables, and native libraries while keeping default `.lake/leap/` state and dependency memos isolated from `-D` overrides; repeat edits validate unchanged cached inputs via compact per-workspace file stamps.
+
 ## 4.36-0.6
 
 - Lean 4.36.0 toolchain support alongside Lean 4.35.0: `leap` picks each project's toolchain from `lean-toolchain` and installs it on first use.

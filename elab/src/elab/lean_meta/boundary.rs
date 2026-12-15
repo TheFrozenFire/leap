@@ -343,18 +343,47 @@ fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermSta
 /// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
 /// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
 /// compiler finds a matcher it inlines through them).
+fn extract_indexed<T>(vec: &mut Vec<T>, mut pred: impl FnMut(&T) -> bool) -> Vec<(usize, T)> {
+    let mut removed = Vec::new();
+    let mut index = 0usize;
+    let mut write = 0usize;
+    let len = vec.len();
+    let items = std::mem::take(vec);
+    vec.reserve(len);
+    for item in items {
+        if pred(&item) {
+            removed.push((index, item));
+        } else {
+            vec.push(item);
+            write += 1;
+        }
+        index += 1;
+    }
+    debug_assert_eq!(write, vec.len());
+    removed
+}
+
 pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, lean::CoreContext>, core_ref: Ref<'_, StRef<lean::CoreState>>) -> R<crate::meta::R<()>> {
     if !rt.host.command || !rt.host.realizing.is_empty() {
         return Ok(Ok(()));
     }
     let mark = rt.host.command_aux;
     let e = rt.elab();
-    let names: Vec<crate::name::Name> = e.aux_decls.get(mark..).unwrap_or_default().iter().map(|d| d.name).collect();
-    if names.is_empty() {
+    let made: Vec<crate::elab::decl::AuxDecl> = e.aux_decls.get(mark..).unwrap_or_default().to_vec();
+    if made.is_empty() {
         return Ok(Ok(()));
     }
+    let names: Vec<crate::name::Name> = made.iter().map(|d| d.name).collect();
     let queued = e.new_entries.len();
-    if let Err(x) = e.commit_aux_since(mark) {
+    let committed = e.commit_aux_since(mark);
+    e.command_aux_commits.push(crate::elab::CommandAuxCommit {
+        mark,
+        aux_decls: made,
+        compile_queue: Vec::new(),
+        inline_marks: Vec::new(),
+        implemented_by: Vec::new(),
+    });
+    if let Err(x) = committed {
         return Ok(Err(x));
     }
     // Their records are in force at once, in the layers that logged them.
@@ -364,10 +393,18 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.elab();
-    let groups: Vec<_> = e.compile_queue.extract_if(.., |group| group.names.iter().all(|n| names.contains(n))).collect();
-    let inlines: Vec<_> = e.inline_marks.extract_if(.., |(n, _, _)| names.contains(n)).collect();
-    let impls: Vec<_> = e.implemented_by.extract_if(.., |(n, _)| names.contains(n)).collect();
-    if groups.is_empty() && inlines.is_empty() && impls.is_empty() { return Ok(Ok(())); }
+    let groups_idx = extract_indexed(&mut e.compile_queue, |group| group.names.iter().all(|n| names.contains(n)));
+    let inlines_idx = extract_indexed(&mut e.inline_marks, |(n, _, _)| names.contains(n));
+    let impls_idx = extract_indexed(&mut e.implemented_by, |(n, _)| names.contains(n));
+    if let Some(entry) = e.command_aux_commits.last_mut() {
+        entry.compile_queue = groups_idx.clone();
+        entry.inline_marks = inlines_idx.clone();
+        entry.implemented_by = impls_idx.clone();
+    }
+    if groups_idx.is_empty() && inlines_idx.is_empty() && impls_idx.is_empty() { return Ok(Ok(())); }
+    let groups: Vec<_> = groups_idx.into_iter().map(|(_, g)| g).collect();
+    let inlines: Vec<_> = inlines_idx.into_iter().map(|(_, x)| x).collect();
+    let impls: Vec<_> = impls_idx.into_iter().map(|(_, x)| x).collect();
     let (inlines, impls, groups) = super::compile_arguments(rt, &groups, &inlines, &impls);
     // The compiler opens its own MetaM while the command may still be elaborating a term.
     let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased))?;
@@ -1878,6 +1915,16 @@ fn frame_options_of<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_, lean::Options>, tr
     Ok(v)
 }
 
+/// Lean's addDecl reads the options, independently of Core's running heartbeat
+/// counter. In particular withOptions does not reset Core.Context.maxHeartbeats.
+pub(super) fn declaration_limit<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_, lean::Options>) -> R<crate::kernel::worker::CheckLimit> {
+    let traces = Obj::<List<lean::Name>>::list_of(std::iter::empty());
+    let frame = frame_options_of(rt, opts, traces.borrow())?;
+    let max_rec_depth = frame.borrow().field(1).downcast::<Nat>().map_err(Trap)?.to_machine().unwrap_or(u32::MAX);
+    let heartbeats = frame.borrow().field(2).downcast::<Nat>().map_err(Trap)?.to_machine().unwrap_or(u64::MAX);
+    Ok(crate::kernel::worker::CheckLimit { heartbeats, max_rec_depth })
+}
+
 /// `Leap.keptKeyedConfig key`: `Leap.keyedConfigOf`, kept for each key.
 pub(super) fn keyed_config_of<C: Core>(rt: &mut Rt<H<C>>, key: u64) -> R<Obj<lean::MetaConfigWithKey>> {
     if let Some(v) = rt.host.keyed_configs.get(&key) {
@@ -2774,7 +2821,15 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
     let outer_view = super::enter_caller(rt, csref);
+    let outer_scope = rt.elab().m.engine().enter_tactic_scope();
+    // A declaration can be elaborated inside a tactic via liftCommandElabM.
+    // Its reset must not freeze the caller's unfinished frames or consume its holes.
+    let enabled = rt.elab().info.enabled;
+    let outer_info = std::mem::take(&mut rt.elab().info);
+    rt.elab().info.enabled = enabled;
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
+    rt.elab().info = outer_info;
+    rt.elab().m.engine().leave_tactic_scope(outer_scope);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
@@ -3381,8 +3436,28 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
     let r = entered_try!(rt, old, r);
     let drawn = rt.elab().app_builder_fresh - fresh0;
     entered_try!(rt, old, advance_ngen(rt, m.csref, drawn));
+    use crate::elab::app_builder::Outcome;
     let built = match engine_err(rt, r) {
-        Ok(b) => b,
+        Ok(Outcome::Application(b)) => b,
+        Ok(Outcome::Mismatch(f, x, mut ctx)) => {
+            // Outer variables are read-only at a new depth. Extend the caller's persistent
+            // context with the builder's private bindings only for the throwing action.
+            ctx.exprs.retain(|(_, d, _, _)| d.depth >= ctx.depth);
+            ctx.levels.retain(|(_, depth, _)| *depth >= ctx.depth);
+            // Normal write-back numbers the private variables without exporting them.
+            leave(rt, old, &[])?;
+            let caller = m.sref.get_owned();
+            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &ctx)?;
+            let mut st = caller.into_mut();
+            st.set_mctx(local);
+            let temporary = rt.new_ref(st.into_obj());
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args: vec![f, x] };
+            let action = throw_action(rt, "", &msg)?;
+            return rt.apply_obj(action.into_obj(), [
+                m.ctx.to_owned().erase(), temporary.erase(), m.cctx.to_owned().erase(),
+                m.csref.to_owned().erase(), Obj::scalar(0),
+            ]);
+        }
         Err(e) => {
             leave(rt, old, &[])?;
             return e;

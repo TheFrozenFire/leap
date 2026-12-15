@@ -1724,6 +1724,9 @@ pub struct Meta {
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
+    /// Changes of declaration ownership in the append-only expression metavariable store.
+    /// Each entry gives the first index and the declaration that owns the following range.
+    tactic_owners: Vec<(u32, usize)>,
     pub postponed: PostponedList,
     pub(crate) reference: crate::syntax::Syntax,
     defeq_context: Option<DefEqContext>,
@@ -1878,6 +1881,8 @@ pub struct Meta {
     pub(crate) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
     pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
+    /// Workspace module indices preinstalled from a cached workspace-prefix kernel image.
+    pub(crate) ws_kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
@@ -2072,6 +2077,7 @@ impl Meta {
             lassign: Vec::new(),
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
+            tactic_owners: Vec::new(),
             postponed: PostponedList::default(),
             reference: crate::syntax::Syntax::missing(),
             defeq_context: None,
@@ -2159,6 +2165,7 @@ impl Meta {
             kernel_lane_extra: Vec::new(),
             kernel_deferred: Vec::new(),
             kernel_preinstalled: Default::default(),
+            ws_kernel_preinstalled: Default::default(),
             overlay_entries: Vec::new(),
             simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,
@@ -2223,6 +2230,7 @@ impl Meta {
         self.next_state_id += 1;
         self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
+        self.tactic_owners.clear();
         self.points.clear();
         self.undone.0.reset();
         self.undone.1.reset();
@@ -2265,6 +2273,7 @@ impl Meta {
     /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept (a declaration of a
     /// command Lean code has the engine elaborate, whose caller holds terms of the engine's).
     pub fn reset_settings(&mut self) {
+        self.enter_tactic_scope();
         self.checkpoint_tables.take();
         self.opts = self.project_opts;
         self.lctx = Ctx(0);
@@ -2290,6 +2299,19 @@ impl Meta {
         }
         self.aux.truncate(len);
         self.clear_aux_dependent_caches();
+    }
+
+    /// Infer the type after a successful kernel check, under its checked
+    /// constants. Cached types and reductions belong to one installation.
+    pub(crate) fn infer_checked(&mut self, e: Expr, axioms: &[crate::env::Const]) -> R<Expr> {
+        if !axioms.is_empty() {
+            return self.with_provisional_consts(axioms, |m| m.infer(e));
+        }
+        if !self.branch_viewing { return self.infer(e); }
+        self.clear_aux_dependent_caches();
+        let result = self.infer(e);
+        self.clear_aux_dependent_caches();
+        result
     }
 
     /// Make unpublished declarations visible for `run` without adding them to the module or the kernel.

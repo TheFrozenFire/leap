@@ -22,6 +22,8 @@ unsafe def loadConfigHere (installPath : String) : IO LoadConfig := do
     pure (some install)
   let some lean := lean? | throw <| IO.userError "Lean installation not found"
   let lakeEnv ← (Lake.Env.compute (.ofLean install) lean elan?).toIO IO.userError
+  if !lakeEnv.githashOverride.startsWith "leap-" then
+    throw <| IO.userError s!"LakeOptions requires a Leap LEAN_GITHASH override (got '{lakeEnv.githashOverride}')"
   return { lakeEnv, wsDir := ← IO.currentDir }
 
 /-- `x` with the workspace directory `wsDir` locked: Lake writes the manifest while it loads or updates the workspace,
@@ -46,11 +48,19 @@ unsafe def update (installPath : String) (packages : List String) : IO Unit := d
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
   let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
 
-/-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
-def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
-  Json.arr <| mod.leanOptions.values.toArray.map fun (key, value) => Json.mkObj [
+/-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
+def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=
+  Json.arr <| opts.values.toArray.map fun (key, value) => Json.mkObj [
     ("name", key.toString), ("value", toJson value),
     ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+
+/-- A module's effective options in the workspace Lake builds it in, each with whether the frontend declares it. -/
+def settingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
+  leanOptionsJ frontend mod.leanOptions
+
+/-- A module's effective language-server options (`leanOptions ++ moreServerOptions`). -/
+def serverSettingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
+  leanOptionsJ frontend mod.serverOptions
 
 /-- Each build target's effective options in the same workspace Lake uses to build it, and whether Lake precompiles
 it: the modules listed in the file `targets`. -/
@@ -60,38 +70,103 @@ unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
   for name in ← IO.FS.lines targets do
     let some mod := ws.findTargetModule? name.toName |
       throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
-    rows := rows.push (name, Json.mkObj [
+    let mut fields : List (String × Json) := [
       ("settings", settingsJ frontend mod),
       ("package", toJson mod.pkg.id?),
       -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
-      ("precompile", toJson mod.shouldPrecompile)])
+      ("precompile", toJson mod.shouldPrecompile)
+    ]
+    if !mod.leanArgs.isEmpty then
+      fields := fields ++ [("leanArgs", toJson mod.leanArgs)]
+    if !mod.weakLeanArgs.isEmpty then
+      fields := fields ++ [("weakLeanArgs", toJson mod.weakLeanArgs)]
+    rows := rows.push (name, Json.mkObj fields)
   IO.println (Json.mkObj rows.toList).compress
 
-/-- Resolve one target name within package `pkg` (executable, library, custom target, or module). -/
-def resolveTargetInPkg (pkg : Package) (spec : String) (name : Name)
+/-- Validate a module target and optional `:facet` against Lake's facet configs and Leap's module artifacts. -/
+def resolveModuleFacet (ws : Workspace) (mod : Lake.Module) (facet : Name)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let row (mods : Array Lake.Module) (exe : Json) :=
-    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
+  if !facet.isAnonymous then
+    let some cfg := ws.findModuleFacetConfig? (Module.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown module facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{mod.pkg.baseName}/{mod.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `olean || facet == `leanArts || facet == `elabArts || facet == `irArts do
+      throw <| IO.userError s!"unsupported module facet `{facet.toString false}` in leap (leap builds Lean module artifacts: olean, leanArts, elabArts, irArts)"
+  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)], #[mod])
+  return (#[row], #[])
+
+/-- Validate a library target and optional `:facet` against Lake's facet configs and Leap's library artifacts. -/
+def resolveLibFacet (ws : Workspace) (lib : LeanLib) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if !facet.isAnonymous then
+    let some cfg := ws.findFacetConfig? (LeanLib.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown {LeanLib.facetKind} facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{lib.pkg.baseName}/{lib.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `default || facet == `leanArts || facet == `elabArts || facet == `irArts do
+      throw <| IO.userError s!"unsupported {LeanLib.facetKind} facet `{facet.toString false}` in leap (leap builds Lean library artifacts: default, leanArts, elabArts, irArts)"
+  let mods ← lib.getModuleArray
+  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null)], mods)
+  return (#[row], #[])
+
+/-- Validate an executable target and optional `:facet` against Lake's facet configs. -/
+def resolveExeFacet (ws : Workspace) (exe : LeanExe) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if !facet.isAnonymous then
+    let some cfg := ws.findFacetConfig? (LeanExe.facetKind ++ facet) |
+      throw <| IO.userError s!"unknown {LeanExe.facetKind} facet `{facet.toString false}`"
+    unless cfg.buildable do
+      throw <| IO.userError s!"'{exe.pkg.baseName}/{exe.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+    unless facet == `default || facet == `exe do
+      throw <| IO.userError s!"unsupported {LeanExe.facetKind} facet `{facet.toString false}` in leap (supported: default, exe)"
+  let row := (Json.mkObj [("target", exe.name.toString), ("modules", toJson #[exe.root.name]),
+    ("exe", Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[exe.root])
+  return (#[row], #[])
+
+/-- Resolve one target name and optional `:facet` within package `pkg` (executable, library, custom target, or module). -/
+def resolveTargetInPkg (ws : Workspace) (pkg : Package) (spec : String) (name facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   if let some exe := pkg.findLeanExe? name then
-    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+    return (← resolveExeFacet ws exe facet)
   if let some lib := pkg.findLeanLib? name then
-    return (#[row (← lib.getModuleArray) Json.null], #[])
+    return (← resolveLibFacet ws lib facet)
   if let some decl := pkg.findTargetDecl? name then
     if decl.kind.isAnonymous then
-      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+      if !facet.isAnonymous then
+        throw <| IO.userError s!"invalid facet `{facet.toString false}`; target {decl.name.toString false} has no facets"
+      let row := (Json.mkObj [("target", name.toString), ("modules", toJson (#[] : Array Name)), ("exe", Json.null)], #[])
+      return (#[row], #[(pkg.baseName, decl.name)])
+    if !facet.isAnonymous then
+      let some cfg := ws.findFacetConfig? (decl.kind ++ facet) |
+        throw <| IO.userError s!"unknown {decl.kind} facet `{facet.toString false}`"
+      unless cfg.buildable do
+        throw <| IO.userError s!"'{pkg.baseName}/{decl.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+      throw <| IO.userError s!"unsupported {decl.kind} facet `{facet.toString false}` in leap"
   if let some mod := pkg.findTargetModule? name then
-    return (#[row #[mod] Json.null], #[])
+    return (← resolveModuleFacet ws mod facet)
   throw <| IO.userError s!"unknown target `{spec}` in {pkg.dir}"
 
 /-- Resolve a package's default targets. -/
-def resolvePkgDefaults (pkg : Package) : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+def resolvePkgDefaults (ws : Workspace) (pkg : Package) : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   let mut rows := #[]
   let mut custom := #[]
   for name in pkg.defaultTargets do
-    let (r, c) ← resolveTargetInPkg pkg name.toString name
+    let (r, c) ← resolveTargetInPkg ws pkg name.toString name .anonymous
     rows := rows ++ r
     custom := custom ++ c
   return (rows, custom)
+
+/-- Resolve a package target with an optional `:facet`. -/
+def resolvePkgTarget (ws : Workspace) (pkg : Package) (facet : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if facet.isAnonymous then
+    return (← resolvePkgDefaults ws pkg)
+  let some cfg := ws.findPackageFacetConfig? (Package.facetKind ++ facet) |
+    throw <| IO.userError s!"unknown package facet `{facet.toString false}`"
+  unless cfg.buildable do
+    throw <| IO.userError s!"'{pkg.baseName}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+  throw <| IO.userError s!"unsupported package facet `{facet.toString false}` in leap"
 
 /-- Resolve a package specifier (`""` means root package). -/
 def resolvePkgSpec (ws : Workspace) (pkgSpec : String) : IO Package := do
@@ -102,75 +177,137 @@ def resolvePkgSpec (ws : Workspace) (pkgSpec : String) : IO Package := do
     return pkg
   throw <| IO.userError s!"unknown package `{pkgSpec}` in {ws.dir}"
 
-/-- Resolve a target name across the workspace (exe, lib, custom target, package defaults, or module). -/
-def resolveTargetInWs (ws : Workspace) (spec : String) (name : Name)
+/-- Resolve a target name and optional `:facet` across the workspace (exe, lib, custom target, package, or module). -/
+def resolveTargetInWs (ws : Workspace) (spec : String) (name facet : Name)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let row (mods : Array Lake.Module) (exe : Json) :=
-    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
   if let some exe := ws.findLeanExe? name then
-    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+    return (← resolveExeFacet ws exe facet)
   if let some lib := ws.findLeanLib? name then
-    return (#[row (← lib.getModuleArray) Json.null], #[])
+    return (← resolveLibFacet ws lib facet)
   if let some ⟨pkg, decl⟩ := ws.findTargetDecl? name then
     if decl.kind.isAnonymous then
-      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+      if !facet.isAnonymous then
+        throw <| IO.userError s!"invalid facet `{facet.toString false}`; target {decl.name.toString false} has no facets"
+      let row := (Json.mkObj [("target", name.toString), ("modules", toJson (#[] : Array Name)), ("exe", Json.null)], #[])
+      return (#[row], #[(pkg.baseName, decl.name)])
+    if !facet.isAnonymous then
+      let some cfg := ws.findFacetConfig? (decl.kind ++ facet) |
+        throw <| IO.userError s!"unknown {decl.kind} facet `{facet.toString false}`"
+      unless cfg.buildable do
+        throw <| IO.userError s!"'{pkg.baseName}/{decl.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
+      throw <| IO.userError s!"unsupported {decl.kind} facet `{facet.toString false}` in leap"
   if let some pkg := ws.findPackageByName? name then
-    return (← resolvePkgDefaults pkg)
+    return (← resolvePkgTarget ws pkg facet)
   if let some mod := ws.findTargetModule? name then
-    return (#[row #[mod] Json.null], #[])
+    return (← resolveModuleFacet ws mod facet)
   throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
 
-/-- Resolve one CLI target spec following `Lake/CLI/Build.lean` (`+Mod`, `.lean` file paths, `@pkg[/target]`,
-`pkg/target`, executables, libraries, custom targets, packages, or modules). -/
-def resolveSpec (ws : Workspace) (spec : String)
+/-- Try resolving `pathSpec` as an existing `.lean` source file belonging to a workspace module.
+Tries the lexical path under `ws.dir` first so individual symlinked `.lean` files and symlinked
+subdirectories resolve to their own library/module rather than being canonicalized away by `resolvePath?`. -/
+def resolveFileModule? (ws : Workspace) (pathSpec : String) : IO (Option Lake.Module) := do
+  if pathSpec.isEmpty then
+    return none
+  let rawPath := System.FilePath.mk pathSpec
+  let lexPath := (if rawPath.isAbsolute then rawPath else ws.dir / rawPath).normalize
+  if (← lexPath.pathExists) && !(← lexPath.isDir) then
+    if let some mod := ws.findModuleBySrc? lexPath then
+      return some mod
+  -- Only fall back to canonical `resolvePath?` when the lexical path is outside `ws.dir` (e.g. via a symlinked
+  -- workspace root), so a symlinked file inside `ws.dir` that belongs to no library is not hijacked to another module.
+  if !lexPath.toString.startsWith (ws.dir.toString ++ "/") then
+    if let some path ← resolvePath? pathSpec then
+      if !(← path.isDir) then
+        if let some mod := ws.findModuleBySrc? path then
+          return some mod
+  return none
+
+/-- Whether `pathSpec` names an existing non-directory file (relative to `ws.dir` or absolute). -/
+def isExistingFile (ws : Workspace) (pathSpec : String) : IO Bool := do
+  if pathSpec.isEmpty then
+    return false
+  let rawPath := System.FilePath.mk pathSpec
+  let lexPath := (if rawPath.isAbsolute then rawPath else ws.dir / rawPath).normalize
+  if (← lexPath.pathExists) && !(← lexPath.isDir) then
+    return true
+  if !lexPath.toString.startsWith (ws.dir.toString ++ "/") then
+    if let some path ← resolvePath? pathSpec then
+      if !(← path.isDir) then
+        return true
+  return false
+
+/-- Resolve the base target specifier `base` (after stripping any `:facet`) with `facet`. -/
+def resolveTargetBaseSpec (ws : Workspace) (spec base : String) (facet : Name)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
-  let modRow (mod : Lake.Module) :=
-    (#[((Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)]), #[mod])], #[])
-  if spec.startsWith "+" then
-    let modName := (spec.drop 1).toString.toName
+  if base.startsWith "+" then
+    let modName := (base.drop 1).toString.toName
     if let some mod := ws.findTargetModule? modName then
-      return modRow mod
+      return (← resolveModuleFacet ws mod facet)
     throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-  if spec.startsWith "@" then
-    let rest := (spec.drop 1).toString
+  if base.startsWith "@" then
+    let rest := (base.drop 1).toString
     match rest.splitOn "/" with
     | [pkgSpec] =>
       let pkg ← resolvePkgSpec ws pkgSpec
-      return (← resolvePkgDefaults pkg)
+      return (← resolvePkgTarget ws pkg facet)
     | [pkgSpec, targetSpec] =>
       let pkg ← resolvePkgSpec ws pkgSpec
       if targetSpec.isEmpty then
-        return (← resolvePkgDefaults pkg)
+        return (← resolvePkgTarget ws pkg facet)
       if targetSpec.startsWith "+" then
         let modName := (targetSpec.drop 1).toString.toName
         if let some mod := pkg.findTargetModule? modName then
-          return modRow mod
+          return (← resolveModuleFacet ws mod facet)
         throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
+      return (← resolveTargetInPkg ws pkg spec (stringToLegalOrSimpleName targetSpec) facet)
     | _ =>
       throw <| IO.userError s!"invalid target spec `{spec}`"
-  -- Existing file path (e.g. `Main.lean`, `src/Foo/Bar.lean`, `/abs/path/Foo.lean`).
-  if let some path ← resolvePath? spec then
-    if !(← path.isDir) then
-      if let some mod := ws.findModuleBySrc? path then
-        return modRow mod
+  if let some mod ← resolveFileModule? ws base then
+    return (← resolveModuleFacet ws mod facet)
   -- `pkg/target` form when not a file path.
-  match spec.splitOn "/" with
+  match base.splitOn "/" with
   | [pkgSpec, targetSpec] =>
     if let some pkg := (if pkgSpec.isEmpty then some ws.root else ws.findPackageByName? (stringToLegalOrSimpleName pkgSpec)) then
       if targetSpec.isEmpty then
-        return (← resolvePkgDefaults pkg)
+        return (← resolvePkgTarget ws pkg facet)
       if targetSpec.startsWith "+" then
         let modName := (targetSpec.drop 1).toString.toName
         if let some mod := pkg.findTargetModule? modName then
-          return modRow mod
+          return (← resolveModuleFacet ws mod facet)
         throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
+      return (← resolveTargetInPkg ws pkg spec (stringToLegalOrSimpleName targetSpec) facet)
     throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
-  | [_] =>
-    return (← resolveTargetInWs ws spec (stringToLegalOrSimpleName spec))
+  | [single] =>
+    if single.isEmpty then
+      return (← resolvePkgTarget ws ws.root facet)
+    return (← resolveTargetInWs ws spec (stringToLegalOrSimpleName single) facet)
   | _ =>
     throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+
+/-- Resolve one CLI target spec following `Lake/CLI/Build.lean` (`+Mod`, `.lean` file paths including paths containing
+`:`, `@pkg[/target]`, `pkg/target`, executables, libraries, custom targets, packages, or modules, each with optional
+`:facet`). -/
+def resolveSpec (ws : Workspace) (spec : String)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  -- Check whole-spec file paths first so filenames/directories containing `:` resolve without splitting on `:`.
+  if !spec.startsWith "+" && !spec.startsWith "@" then
+    if let some mod ← resolveFileModule? ws spec then
+      return (← resolveModuleFacet ws mod .anonymous)
+    if spec.contains ':' && (← isExistingFile ws spec) then
+      throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+  match spec.splitOn ":" with
+  | [base] =>
+    return (← resolveTargetBaseSpec ws spec base .anonymous)
+  | [base, facetStr] =>
+    return (← resolveTargetBaseSpec ws spec base facetStr.toName)
+  | parts =>
+    -- Support `<path-with-colon>:<facet>` when the prefix before the last `:` names a workspace module file.
+    let pathPrefix := String.intercalate ":" parts.dropLast
+    let facetStr := parts.getLast!
+    if !pathPrefix.startsWith "+" && !pathPrefix.startsWith "@" then
+      if let some mod ← resolveFileModule? ws pathPrefix then
+        return (← resolveModuleFacet ws mod facetStr.toName)
+    throw <| IO.userError s!"invalid target specifier '{spec}' (too many ':')"
 
 /-- The Lake targets `specs` (the root package's default targets when there are none), as `lake build` resolves a
 target spec: an executable (its root module, and its file), a library (its modules: roots and globs), a custom Lake
@@ -178,7 +315,7 @@ target spec: an executable (its root module, and its file), a library (its modul
 def resolveTargets (ws : Workspace) (specs : List String)
     : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
   if specs.isEmpty then
-    return (← resolvePkgDefaults ws.root)
+    return (← resolvePkgDefaults ws ws.root)
   let mut rows := #[]
   let mut custom := #[]
   for spec in specs do
@@ -202,9 +339,11 @@ def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
 
 /-- A library's effective Lean options, matching `Module.leanOptions`. -/
 def libSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
-  Json.arr <| lib.leanOptions.values.toArray.map fun (key, value) => Json.mkObj [
-    ("name", key.toString), ("value", toJson value),
-    ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
+  leanOptionsJ frontend lib.leanOptions
+
+/-- A library's effective language-server options, matching `Module.serverOptions`. -/
+def libServerSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
+  leanOptionsJ frontend lib.serverOptions
 
 def globJ : Lake.Glob → Json
   | .one n => Json.mkObj [("kind", "one"), ("name", n.toString)]
@@ -222,6 +361,9 @@ def seedModJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
     ("pkgPrettyName", toJson mod.pkg.prettyName),
     ("libName", toJson mod.lib.name),
     ("settings", settingsJ frontend mod),
+    ("leanArgs", toJson mod.leanArgs),
+    ("weakLeanArgs", toJson mod.weakLeanArgs),
+    ("serverOptions", serverSettingsJ frontend mod),
     ("precompile", toJson mod.shouldPrecompile),
     ("allowNonModules", toJson mod.allowNonModules),
     ("requiresModuleSystem", toJson mod.requiresModuleSystem),
@@ -253,13 +395,128 @@ unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : Syst
   IO.FS.writeFile tmp (Json.arr rows).compress
   IO.FS.rename tmp out
 
+/-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
+build's failure. -/
+def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
+  x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
+
+/-- Build a `noBuild` `BuildContext` for direct per-library freshness checks without Lake's 100 ms monitor polling
+loop, matching `Lake.mkBuildContext` for `macosxDeploymentTarget?` and bootstrap `leanIncludeDirs`. -/
+def mkNoBuildContext (ws : Workspace) (jobs : JobQueue) : BaseIO BuildContext := return {
+  opaqueWs := ws
+  toBuildConfig := {
+    noBuild := true
+    verbosity := .quiet
+    macosxDeploymentTarget? := ← id do
+      if System.Platform.isOSX then
+        return some <| (← IO.getEnv "MACOSX_DEPLOYMENT_TARGET").getD "99.0"
+      else
+        return none
+  }
+  registeredJobs := jobs
+  leanTrace := .ofHash (pureHash ws.lakeEnv.leanGithash)
+    s!"Lean {Lean.versionStringCore}, commit {ws.lakeEnv.leanGithash}"
+  leanIncludeDirs := ← ws.packages.mapM fun pkg => do
+    unless pkg.bootstrap do
+      return none
+    let dir := pkg.bootstrapIncludeDir
+    let mut trace := BuildTrace.nil "Lean includes"
+    for header in #["lean.h", "config.h", "version.h", "mimalloc.h"] do
+      let leanH := TextFilePath.mk <| dir / "lean" / header
+      match ← (computeTrace (n := IO) leanH).toBaseIO with
+      | .ok fileTrace => trace := trace.mix fileTrace
+      | .error (.noFileOrDirectory ..) => continue
+      | _ => return none
+    return some (dir, trace)
+}
+
+/-- Check whether each `PACKAGE LIBRARY` spec in `lines` has all native inputs up to date under Lake's
+`noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
+"libraries"}]` atomically to `out`. Runs each library directly via `FetchT.run` in a fresh `BuildStore` and drains
+all registered child jobs before emitting the per-library observation separator, avoiding `Monitor.main`'s 100 ms
+poll sleep and preventing cross-library observation bleed. -/
+unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : System.FilePath) : IO Unit := do
+  let libs ← lines.mapM fun line => do
+    let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"natives-check: a line is a package and a library: `{line}`"
+    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
+    let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
+    return l
+  let sepTmp := System.FilePath.mk (out.toString ++ ".sep.tmp")
+  let sep := System.FilePath.mk (out.toString ++ ".sep")
+  let mut rows : Array Json := Array.mkEmpty libs.size
+  for lib in libs do
+    let jobs ← mkJobQueue
+    let bctx ← mkNoBuildContext ws jobs
+    let fetch : FetchM (Job (Array String × Array String)) := withCurrPackage lib.pkg do
+      let dep ← lib.extraDep.fetch
+      let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
+      let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
+      let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
+      let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
+      let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
+      dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
+        dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
+          pure (os.map (·.toString), ls.map (·.path.toString))
+    let fetchRes ← (fetch.run.run'.run bctx).run Log.empty
+    let mainRes ← match fetchRes with
+      | .ok job _ => pure (some job.task.get)
+      | .error _ _ => pure none
+    -- Drain every job registered during this library's check before switching segments so no
+    -- background task reads files after the separator, and detect any required failure/rebuild.
+    let mut regIdx := 0
+    let mut regOk := true
+    repeat
+      let reg ← jobs.get
+      if regIdx >= reg.size then break
+      let j := reg[regIdx]!
+      regIdx := regIdx + 1
+      let r := j.task.get
+      let st := r.state
+      let logFailed := st.log.hasEntries && st.log.maxLv ≥ .error
+      let errRes := match r with | .error _ _ => true | .ok _ _ => false
+      if st.wantsRebuild || (!j.optional && (errRes || logFailed)) then
+        regOk := false
+    let row := match mainRes with
+      | some (.ok (os, ls) st) =>
+        let logFailed := st.log.hasEntries && st.log.maxLv ≥ .error
+        if regOk && !st.wantsRebuild && !logFailed then
+          Json.mkObj [
+            ("package", toJson lib.pkg.baseName),
+            ("library", toJson lib.name),
+            ("upToDate", toJson true),
+            ("objects", toJson os),
+            ("libraries", toJson ls)]
+        else
+          Json.mkObj [
+            ("package", toJson lib.pkg.baseName),
+            ("library", toJson lib.name),
+            ("upToDate", toJson false),
+            ("objects", Json.arr #[]),
+            ("libraries", Json.arr #[])]
+      | _ =>
+        Json.mkObj [
+          ("package", toJson lib.pkg.baseName),
+          ("library", toJson lib.name),
+          ("upToDate", toJson false),
+          ("objects", Json.arr #[]),
+          ("libraries", Json.arr #[])]
+    rows := rows.push row
+    IO.FS.writeFile sepTmp ""
+    IO.FS.rename sepTmp sep
+  try IO.FS.removeFile sep catch _ => pure ()
+  let tmp := System.FilePath.mk (out.toString ++ ".tmp")
+  IO.FS.writeFile tmp (Json.arr rows).compress
+  IO.FS.rename tmp out
+
 /-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
-module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin and build
-their native inputs inside the already-loaded workspace without a second resolver invocation. -/
+module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin, build
+their native inputs inside the already-loaded workspace without a second resolver invocation, and immediately run a
+`noBuild` freshness check (`nativesOut ++ ".check"`) so subsequent cached-plan builds skip spawning `natives-check`. -/
 unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
-  let (targets, custom) ← resolveTargets ws specs
-  let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let noTargets := specs == ["--no-targets"]
+  let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
+  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
   let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
   let mut seeds : Array Json := #[]
   let mut seenSeeds : NameSet := {}
@@ -272,9 +529,20 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     unless seenSeeds.contains mod.name do
       seenSeeds := seenSeeds.insert mod.name
       seeds := seeds.push (seedModJ frontend mod)
-  -- Emit libraries in exact `Workspace.findModule?` search order: packages forward, each package's libs reversed.
+  -- Emit libraries and executables in exact `Workspace.findModule?`/`findTargetModule?` search order:
+  -- packages forward, each package's libs/exes reversed.
   let mut libs : Array Json := #[]
+  let mut exes : Array Json := #[]
+  let mut packages : Array Json := #[]
   for pkg in ws.packages do
+    let customDecls := pkg.targetDecls.filterMap fun d =>
+      if d.kind.isAnonymous then some d.name.toString else none
+    packages := packages.push <| Json.mkObj [
+      ("baseName", toJson pkg.baseName),
+      ("keyName", toJson pkg.keyName),
+      ("defaultTargets", toJson (pkg.defaultTargets.map (·.toString))),
+      ("customTargets", toJson customDecls)
+    ]
     for lib in pkg.leanLibs.reverse do
       libs := libs.push <| Json.mkObj [
         ("pkgId", toJson pkg.id?),
@@ -287,10 +555,22 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
         ("roots", toJson (lib.config.roots.map (·.toString))),
         ("globs", Json.arr (lib.config.globs.map globJ)),
         ("settings", libSettingsJ frontend lib),
+        ("leanArgs", toJson lib.leanArgs),
+        ("weakLeanArgs", toJson lib.weakLeanArgs),
+        ("serverOptions", libServerSettingsJ frontend lib),
         ("precompile", toJson lib.precompileModules),
         ("allowNonModules", toJson lib.allowNonModules),
         ("requiresModuleSystem", toJson lib.requiresModuleSystem),
         ("hasNatives", toJson (hasNatives lib))
+      ]
+    for exe in pkg.leanExes.reverse do
+      exes := exes.push <| Json.mkObj [
+        ("pkgBaseName", toJson pkg.baseName),
+        ("pkgKeyName", toJson pkg.keyName),
+        ("name", toJson exe.name),
+        ("file", toJson exe.file.toString),
+        ("rootSrcStem", toJson (exe.root.srcPath "").toString),
+        ("root", seedModJ frontend exe.root)
       ]
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
@@ -301,8 +581,14 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("seedModules", Json.arr seeds),
     ("rootModules", toJson (rootMods.map (·.name.toString))),
     ("libs", Json.arr libs),
+    ("exes", Json.arr exes),
+    ("packages", Json.arr packages),
     ("env", Json.arr env),
-    ("customTargets", Json.arr customTargets)
+    ("customTargets", Json.arr customTargets),
+    ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
+    ("rootLeanArgs", toJson ws.leanArgs),
+    ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
+    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
   ]).compress
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp payload
@@ -315,6 +601,9 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
       let install ← LeanInstall.get nativesSysroot (collocated := true)
       let ws := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
       buildNativesLines ws reqLines nativesOut
+      let checkLines := reqLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+        if acc.back? == some s then acc else acc.push s
+      nativesCheckLines ws checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
 
 /-- Build custom Lake `target` declarations listed in `targetsFile` (one `PACKAGE TARGET` line each). -/
 unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO Unit := do
@@ -336,12 +625,25 @@ unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO U
 workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
 unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
   let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
+  let ready := System.FilePath.mk (out.toString ++ ".ready")
+  IO.FS.writeFile readyTmp ""
+  IO.FS.rename readyTmp ready
   buildNativesLines ws lines out
+  let checkLines := lines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+    if acc.back? == some s then acc else acc.push s
+  nativesCheckLines ws checkLines (System.FilePath.mk (out.toString ++ ".check"))
 
-/-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
-build's failure. -/
-def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
-  x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
+/-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
+`noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
+"libraries"}]` atomically to `out`. -/
+unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
+  let ready := System.FilePath.mk (out.toString ++ ".ready")
+  IO.FS.writeFile readyTmp ""
+  IO.FS.rename readyTmp ready
+  nativesCheckLines ws lines out
 
 /-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
 each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
@@ -407,6 +709,7 @@ unsafe def runMain : List String → IO Unit
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
       workspaceMeta (← loadWorkspaceHere installPath) out keep nativesSysroot nativesOut specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
+  | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
   | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out

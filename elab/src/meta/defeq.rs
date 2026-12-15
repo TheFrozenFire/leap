@@ -2366,8 +2366,8 @@ impl Meta {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         let k = |me: &mut Self, t: Expr, s: Expr| -> R<Step> {
-            let t = me.whnf_core_defeq(t)?;
-            let s = me.whnf_core_defeq(s)?;
+            let t = me.whnf_core(t)?;
+            let s = me.whnf_core(s)?;
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
                 LB::False => Step::Diff(t, s),
@@ -2416,44 +2416,24 @@ impl Meta {
         }
     }
 
+    /// Lean's isDefEqProjDelta reduces the structures with ordinary whnfCore before
+    /// comparing them. Recursing on an inner pair of stuck projections first can
+    /// assign a structure metavariable from a field with a different dependent type.
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = if self.opts.diagnostics { self.whnf_core(t)? } else { self.whnf_core_defeq(t)? };
-        let mut s = if self.opts.diagnostics { self.whnf_core(s)? } else { self.whnf_core_defeq(s)? };
+        let mut t = self.whnf_core(t)?;
+        let mut s = self.whnf_core(s)?;
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
         loop {
-            if !self.opts.diagnostics
-                && let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
-                && m1 == m2
-                && self.st.ex.proj_index_eq(j1, j2)
-                && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
-            {
-                return Ok(true);
-            }
-            let t2 = self.whnf_core(t)?;
-            let s2 = self.whnf_core(s)?;
-            if t2 != t || s2 != s {
-                if self.quick(t2, s2)? == LB::True {
-                    return Ok(true);
-                }
-                t = t2;
-                s = s2;
-                continue;
-            }
             match self.delta_step(t, s)? {
                 Step::Cont(a, b) => {
                     t = a;
                     s = b;
                 }
                 Step::Eq => return Ok(true),
-                // `tryReduceProjs`, on the terms the last step reached.
                 Step::Unknown => return self.try_reduce_projs(t, s, i),
-                Step::Diff(a, b) => {
-                    let a = self.whnf_core(a)?;
-                    let b = self.whnf_core(b)?;
-                    return self.try_reduce_projs(a, b, i);
-                }
+                Step::Diff(a, b) => return self.try_reduce_projs(a, b, i),
             }
         }
     }

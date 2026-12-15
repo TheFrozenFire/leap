@@ -133,8 +133,7 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
 /-- The walk of `inductive::has_occ`. Every handle still to visit denotes a term: `view_node` reads a
 `Const`/`Nat`/`Str` tag without decoding its payload, so a `TermStoreWF` store alone does not make each
 visited leaf a `termCell`. The root's denotation supplies it, and each child's comes from its parent's. -/
-private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool}
-    (hw : TermStoreWF t.scope) :
+private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool} :
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (out : Bool × alloc.vec.Vec U32 ×
@@ -209,35 +208,66 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit str
     cases nv with
     | App a b | Lam a b | Pi a b =>
       subst n
-      unwind h using [Layered.Nbe.vec_push]
-      exact visit _ h (by clear_steps; simp_all [nodeChildren]) trivial
+      peel h as ⟨todo2, hpA⟩
+      peel h as ⟨todo3, hpB⟩
+      exact visit todo3 h (by rw [Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA, List.append_assoc]; rfl) trivial
     | Let a b c =>
       subst n
-      unwind h using [Layered.Nbe.vec_push]
-      exact visit _ h (by clear_steps; simp_all [nodeChildren]) trivial
+      peel h as ⟨todo2, hpA⟩
+      peel h as ⟨todo3, hpB⟩
+      peel h as ⟨todo4, hpC⟩
+      exact visit todo4 h (by
+        rw [Layered.Nbe.vec_push hpC, Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA]
+        simp only [List.append_assoc, nodeChildren, List.singleton_append]
+        rfl) trivial
     | Proj owner i a =>
       subst n
-      unwind h using [contains_val, Layered.Nbe.vec_push]
-      all_goals first
-        | (cases Result.ok_injective h; cases hr)
-        | exact visit _ h (by clear_steps; simp_all [nodeChildren])
-            (by clear_steps; simp_all [clean, NodeClean])
+      peel h as ⟨found, hfound⟩
+      by_cases hp : found = true
+      · simp only [hp, ↓reduceIte, bind_ok] at h
+        cases Result.ok_injective h
+        cases hr
+      · rw [ite_eq_right hp] at h
+        peel h as ⟨todo2, hpA⟩
+        have hclean : owner ∉ names.val := by
+          rw [contains_val hfound] at hp
+          exact fun hm => hp (decide_eq_true hm)
+        exact visit todo2 h (Layered.Nbe.vec_push hpA) hclean
     | Const owner empty =>
       obtain ⟨_, _, us, _, _, _, rfl, _⟩ := hnode
-      unwind h using [contains_val]
-      all_goals first
-        | (cases Result.ok_injective h; cases hr)
-        | exact visit _ h (by simp [nodeChildren]) (by clear_steps; simp_all [clean, NodeClean])
-    | Nat | Str =>
-      obtain ⟨_, rfl⟩ := hnode
-      unwind h
-      all_goals first
-        | (cases Result.ok_injective h; cases hr)
-        | exact visit _ h (by simp [nodeChildren]) (by clear_steps; simp_all [clean, NodeClean])
+      peel h as ⟨found, hfound⟩
+      by_cases hp : found = true
+      · simp only [hp, ↓reduceIte, bind_ok] at h
+        cases Result.ok_injective h
+        cases hr
+      · rw [ite_eq_right hp] at h
+        unwind h
+        have hclean : owner ∉ names.val := by
+          rw [contains_val hfound] at hp
+          exact fun hm => hp (decide_eq_true hm)
+        exact visit todo1 h (List.append_nil _).symm hclean
+    | Nat =>
+      obtain ⟨literal, rfl⟩ := hnode
+      by_cases hp : natLit = true
+      · simp only [hp, ↓reduceIte, bind_ok] at h
+        cases Result.ok_injective h
+        cases hr
+      · rw [ite_eq_right hp] at h
+        unwind h
+        exact visit todo1 h (List.append_nil _).symm hp
+    | Str =>
+      obtain ⟨literal, rfl⟩ := hnode
+      by_cases hp : strLit = true
+      · simp only [hp, ↓reduceIte, bind_ok] at h
+        cases Result.ok_injective h
+        cases hr
+      · rw [ite_eq_right hp] at h
+        unwind h
+        exact visit todo1 h (List.append_nil _).symm hp
     | Bound _ | Free _ | «Sort» _ =>
       subst n
       unwind h
-      exact visit _ h (by simp [nodeChildren]) trivial
+      exact visit todo1 h (List.append_nil _).symm trivial
   · simp only [hb] at h
     exact finish todo1 [] h (by simp) (by simp) (.inl (hbf (by simpa using hb)))
 
@@ -247,7 +277,6 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {out : Bool × alloc.vec.Vec U32 ×
       std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (hw : TermStoreWF t.scope)
     (hs : std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
       U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok seen)
     (h : inductive.has_occ_walk t ev todo seen names = Result.ok out)
@@ -260,18 +289,18 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
     unwind hs
-    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty]
   unfold inductive.has_occ_walk at h
   simp only [lift, bind_ok] at h
   peel h as ⟨natLit, hnat⟩
   peel h as ⟨strLit, hstr⟩
-  obtain ⟨F, _, hF, hclean⟩ := has_occ_loop_ok hw _ _ _ h hb hden (fun x hx => absurd hx (hnone x))
+  obtain ⟨F, _, hF, hclean⟩ := has_occ_loop_ok _ _ _ h hb hden (fun x hx => absurd hx (hnone x))
   exact fun hoc => closedClean_no_occ hclean hr (hF e he) (by simpa only [hnat, hstr, Result.ok.injEq] using hoc)
 
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
 certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
-    {names : Slice U32} {raw : RawTerm} (hw : TermStoreWF t.scope)
+    {names : Slice U32} {raw : RawTerm}
     (hr : RawTermDenotes (termCell t.scope) e raw)
     (h : inductive.has_occ t ev e names = Result.ok false) :
     ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
@@ -282,7 +311,7 @@ theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
   peel h as ⟨p, hwlk⟩
   obtain ⟨b, todo', seen'⟩ := p
   have hb : b = false := Result.ok_injective h
-  exact has_occ_walk_false hw hs hwlk hb (by
+  exact has_occ_walk_false hs hwlk hb (by
     intro x hx
     change x ∈ [e] at hx
     obtain rfl := List.mem_singleton.mp hx

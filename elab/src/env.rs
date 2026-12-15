@@ -615,6 +615,13 @@ fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Optio
     })
 }
 
+/// Prevent a forked worker that did not inherit an open constant pack arena from creating a
+/// fresh per-worker unlinked pack file; an inherited arena already refuses child appends by
+/// owner PID in [`lean_rt::region::RegionArena::append_bytes`].
+pub(crate) fn after_fork() {
+    let _ = ZYGOTE_CONST_ARENA.set(std::sync::Mutex::new(Err(())));
+}
+
 fn zygote_const_used_range() -> Option<lean_rt::region::RegionRange> {
     let mu = ZYGOTE_CONST_ARENA.get()?;
     let guard = mu.lock().ok()?;

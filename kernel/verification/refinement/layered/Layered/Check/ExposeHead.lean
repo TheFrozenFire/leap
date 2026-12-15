@@ -133,7 +133,6 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
             rw [cast_usize_val, hPacked] at hRead
             cases hRead
             exact const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hLevels hArgsL
-        try simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
         by_cases hunsafe : d.unsafe_ = true
         · simp only [hunsafe, ↓reduceIte] at h; exact hnone (Result.ok_injective h)
         have hunsafe' : d.unsafe_ = false := Bool.eq_false_iff.mpr hunsafe

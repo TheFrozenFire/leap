@@ -284,6 +284,39 @@ mod tests {
     }
 
     #[test]
+    fn rollback_stand_in_restores_owner_imports_and_adoptions() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let src_name = st.names.of("Src");
+        let src = modules.add_module(src_name, &[(dep, true, true, false)], true);
+        let imp = modules.add_module(st.names.of("Imp"), &[(src, true, false, false)], true);
+        let dummy = Const { name: st.names.of("c0"), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        modules.push_const(dep, 0, &dummy, Exported::AsIs);
+        let start = modules.of_const.len();
+
+        let stand_in = modules.stand_in(src);
+        assert!(modules.is_stand_in(stand_in));
+        assert_eq!(modules.index(src_name), Some(stand_in));
+        assert!(modules.visible(imp).contains(stand_in));
+        assert!(!modules.visible(imp).contains(src));
+
+        modules.push_const(stand_in, start, &dummy, Exported::AsIs);
+        modules.adopt(stand_in, 0, &dummy, Exported::Axiom);
+        assert!(modules.adopted.contains_key(&0));
+
+        modules.rollback_stand_in(stand_in, src, start);
+        assert_eq!(modules.index(src_name), Some(src));
+        assert!(!modules.is_stand_in(src));
+        assert!(modules.visible(imp).contains(src));
+        assert!(!modules.by_module.contains_key(&stand_in));
+        assert!(!modules.adopted.contains_key(&0));
+        assert_eq!(modules.of_const[start], crate::info::ALWAYS);
+        assert_eq!(modules.form[start], Exported::Absent);
+    }
+
+    #[test]
     fn effective_imports_follow_lean_import_rules() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
@@ -1347,6 +1380,27 @@ impl Modules {
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all, meta), and whether it is a `module` file. Its index is returned.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            current: None,
+            closures: Default::default(),
+            headers: Default::default(),
+            server: Default::default(),
+            by_module: Default::default(),
+            names: vec![].into(),
+            by_name: FxHashMap::default().into(),
+            imports: vec![].into(),
+            is_module: vec![].into(),
+            of_const: vec![].into(),
+            form: vec![].into(),
+            axioms: FxHashMap::default().into(),
+            adopted: FxHashMap::default().into(),
+            adopted_bits: Vec::new().into(),
+            state_gen: next_module_id(),
+        }
+    }
+
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
         self.headers = Default::default();
@@ -1377,6 +1431,45 @@ impl Modules {
             }
         }
         n
+    }
+    /// Undo a failed [`Modules::stand_in`] created at `stand_in` for `ours`, discarding constants noted
+    /// from `start` on and any adoptions made for `stand_in`, and restoring `ours` as owner and import target.
+    pub fn rollback_stand_in(&mut self, stand_in: u32, ours: u32, start: usize) {
+        assert_eq!(stand_in as usize + 1, self.imports.len(), "stand-in rollback must undo the latest stand-in");
+        let name = self.names[stand_in as usize];
+        self.by_module.remove(&stand_in);
+        let mut emptied = Vec::new();
+        for (&idx, owners) in self.adopted.iter_mut() {
+            owners.retain(|(owner, _)| *owner != stand_in);
+            if owners.is_empty() {
+                emptied.push(idx);
+            }
+        }
+        for idx in emptied {
+            self.adopted.remove(&idx);
+            clear_adopted_bit(&mut self.adopted_bits, idx as usize);
+        }
+        self.server.remove(&stand_in);
+        for i in start..self.of_const.len() {
+            if self.of_const[i] == stand_in {
+                self.of_const[i] = crate::info::ALWAYS;
+                self.form[i] = Exported::Absent;
+            }
+        }
+        self.names.pop();
+        self.imports.pop();
+        self.is_module.pop();
+        self.by_name.insert(name, ours);
+        for imports in self.imports.iter_mut() {
+            if !imports.iter().any(|i| i.module == stand_in) { continue; }
+            for i in imports.iter_mut() {
+                if i.module == stand_in { i.module = ours; }
+            }
+        }
+        std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(stand_in));
+        self.headers = Default::default();
+        self.current = Some(ours);
+        self.state_gen = next_module_id();
     }
     /// Whether module `m` stands in for an earlier module of its name (`stand_in`).
     pub fn is_stand_in(&self, m: u32) -> bool {

@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
             }
             n -= 1;
             let mut gs = vec![g];
-            match self.backtracking(&mut gs, |me, gs| me.eval_tactic(&tac, gs)) {
+            match self.backtracking(&mut gs, |me, gs| me.eval_tactic(&tac, gs))? {
                 Ok(()) => stk.push(gs.into_iter().collect()),
                 Err(_) => acc.push(g),
             }
@@ -488,8 +488,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let h = stx.arg(1);
         let hname = h.ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
-        let x = self.elab_term(&h, None, true, true)?;
-        let E::FVar(x) = self.m.st_ref().get(x) else { return err(format!("Hypothesis `{hname}` not found")) };
+        let x = self.location_fvar(&h)?;
         let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).visible_value());
         let ty_part = stx.arg(2);
         if ty_part.nargs() == 2 {
@@ -660,23 +659,20 @@ impl<C: Core> Elab<C> {
         for i in 0..goals.len() {
             let mut candidate = vec![goals[i]];
             let probe = i + 1 < goals.len() || (i > 0 && self.tactic_recover);
-            let result = if probe {
+            let ok = if probe {
                 self.discarding(|el| el.backtracking(&mut candidate, |el, gs| {
                     el.without_recover(|el| el.change_at(t_stx, None, gs, simple))
-                }))
+                }))?.is_ok()
             } else {
-                self.change_at(t_stx, None, &mut candidate, simple)
+                self.change_at(t_stx, None, &mut candidate, simple)?;
+                true
             };
-            match result {
-                Ok(()) => {
-                    goals.remove(i);
-                    let mut candidate = candidate.into_iter();
-                    goals.insert(0, candidate.next().expect("replacement goal"));
-                    goals.splice(i + 1..i + 1, candidate);
-                    return Ok(());
-                }
-                Err(e) if !probe || e.is_runtime() => return Err(e),
-                Err(_) => {}
+            if ok {
+                goals.remove(i);
+                let mut candidate = candidate.into_iter();
+                goals.insert(0, candidate.next().expect("replacement goal"));
+                goals.splice(i + 1..i + 1, candidate);
+                return Ok(());
             }
         }
         self.change_at(t_stx, None, goals, ChangeError::ShowMany)
@@ -768,7 +764,7 @@ impl<C: Core> Elab<C> {
         // The reverted variables' names in the goal's context.
         let lctx0 = self.m.mdecl(g).lctx;
         let (reverted, g2) = self.revert(g, &[h], true)?;
-        let gt = self.goal_type(g2);
+        let gt = self.raw_goal_type(g2);
         let nt = match self.m.st_ref().get(gt) {
             E::Pi(n, bi, _, b) => self.m.st().pi(n, bi, t, b),
             E::Let(n, _, v, b, nondep) => self.m.st().mk(E::Let(n, t, v, b, nondep)),
@@ -776,7 +772,13 @@ impl<C: Core> Elab<C> {
         };
         let ng = self.replace_target_def_eq(g2, nt)?;
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
-        Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
+        let (reintroduced, g3) = self.intro_n(ng, reverted.len(), &names, false, true)?;
+        let g3_lctx = self.m.mdecl(g3).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(g3_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
+        Ok(g3)
     }
 
     /// Lean's `replaceLocalDeclDefEq`. Keep the context prefix and independent declarations.
@@ -1109,7 +1111,12 @@ impl<C: Core> Elab<C> {
         let (reverted, g1) = self.revert(g, &revert, true)?;
         let (_, g2) = self.generalize(g1, &args)?;
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
-        let (_, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        let (reintroduced, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        let g3_lctx = self.m.mdecl(g3).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(g3_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
         goals[0] = g3;
         Ok(())
     }
@@ -1133,7 +1140,7 @@ impl<C: Core> Elab<C> {
     /// `assumption`.
     pub(super) fn tac_trivial(&mut self, goals: &mut Goals) -> R<()> {
         let and_intro = self.m.n("And.intro");
-        let and = self.backtracking(goals, |me, gs| {
+        let Err(and) = self.backtracking(goals, |me, gs| {
             let g = me.main_goal_pub(gs)?;
             let mut inner = vec![g];
             me.apply_const_pub(and_intro, &mut inner)?;
@@ -1145,10 +1152,9 @@ impl<C: Core> Elab<C> {
             }
             gs.splice(0..1, out);
             Ok(())
-        });
-        if and.is_ok() {
+        })? else {
             return Ok(());
-        }
+        };
         let true_intro = self.m.n("True.intro");
         let alts: [fn(&mut Self, &mut Goals) -> R<()>; 4] = [
             |me, gs| me.decide_core("decide", DecideConfig::default(), gs),
@@ -1156,15 +1162,15 @@ impl<C: Core> Elab<C> {
             |me, gs| me.tac_rfl(gs),
             |me, gs| me.tac_assumption_pub(gs),
         ];
-        if self.backtracking(goals, |me, gs| me.apply_const_pub(true_intro, gs)).is_ok() {
+        if self.backtracking(goals, |me, gs| me.apply_const_pub(true_intro, gs))?.is_ok() {
             return Ok(());
         }
         for alt in alts {
-            if self.backtracking(goals, alt).is_ok() {
+            if self.backtracking(goals, alt)?.is_ok() {
                 return Ok(());
             }
         }
-        and
+        Err(and.raise())
     }
 
     /// `contradiction` (Lean's `MVarId.contradictionCore` with the default configuration): a proof
@@ -1323,9 +1329,13 @@ impl<C: Core> Elab<C> {
         }
         *fuel -= 1;
         let s = self.save_elab();
-        let Ok(subgoals) = self.meta_cases(g, x, &[], false, None) else {
-            self.restore_elab(&s);
-            return Ok(false);
+        let subgoals = match self.meta_cases(g, x, &[], false, None) {
+            Ok(gs) => gs,
+            Err(ex) if ex.is_runtime() => return Err(ex),
+            Err(_) => {
+                self.restore_elab(&s);
+                return Ok(false);
+            }
         };
         for sg in subgoals {
             self.goal_type(sg.g);
@@ -1472,7 +1482,7 @@ impl<C: Core> Elab<C> {
                     let g = me.main_goal_pub(goals)?;
                     goals[0] = me.intro1(g, None)?;
                     Ok(())
-                })
+                })?
                 .is_ok()
             {}
             return Ok(());

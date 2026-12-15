@@ -365,3 +365,18 @@ fn recursive_calls_share_the_module_text() {
 fn held_terms_follow_restored_metavariable_contexts() {
     check_project(&[("CompPoly", include_str!("../fixtures/conversion_memo_restore.lean"))]);
 }
+
+/// A scoped declaration budget reaches the kernel and expires before the next theorem.
+#[test]
+fn native_declaration_limits_follow_the_scope() {
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/native_declaration_limits.lean"))], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+    assert!(messages.contains("17:8-17:15: error: (kernel) deterministic timeout"), "{messages}\n{stderr}");
+    for line in ["37:", "38:"] {
+        assert!(messages.lines().any(|m| m.starts_with(line) && m.ends_with("error: (kernel) deterministic timeout")), "{messages}");
+    }
+    assert_eq!(messages.matches("error:").count(), 3, "{messages}");
+}

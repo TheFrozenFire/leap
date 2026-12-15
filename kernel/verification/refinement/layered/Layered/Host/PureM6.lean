@@ -1,7 +1,6 @@
 import LeapRefinement.Statement.PureHost
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
-import Layered.Stateful.DagSim
 
 /-!
 # Multi-process simple host (`Layered/Host/PureM6.lean`)
@@ -178,8 +177,8 @@ noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (Sim
   | .enterRootView _ idx nm imports mask, args =>
       parse.views.Input.enter_root_view args.down.val idx
         (stringToStr nm args.down.property.1)
-        (abiSlice imports args.down.property.2.1)
-        (abiSlice mask args.down.property.2.2)
+        (Layered.Stateful.abiSlice imports args.down.property.2.1)
+        (Layered.Stateful.abiSlice mask args.down.property.2.2)
   | .beginModuleArtifact _ _, args =>
       parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val
   | .commitModuleArtifact _ _ _ prov, args =>
@@ -189,16 +188,16 @@ noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (Sim
       parse.artifact.Input.rollback_module_artifact args.down.1 args.down.2
   | .importModuleArtifact _ _ bytes hash, args =>
       parse.artifact.io.Input.import_module_artifact args.down.1 args.down.2.1.val
-        (abiBytes bytes args.down.2.2.down) (abiDigest hash)
+        (Layered.Stateful.abiBytes bytes args.down.2.2.down) (Layered.Stateful.abiDigest hash)
   | .writeBootstrap _ path secs tc, args =>
       snapshot.write_bootstrap args.down.1 (pathOfString path) (abiSections secs args.down.2.down)
-        (abiDigest tc)
+        (Layered.Stateful.abiDigest tc)
   | .loadBootstrapMapped _ secs tc threads, args =>
-      snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (abiDigest tc) threads
+      snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
   | .loadBootstrapMappedRoot _ secs tc threads, args =>
-      snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (abiDigest tc) threads
+      snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
   | .freeze _, args => snapshot.thaw.freeze args.down
-  | .thaw _ threads, args => snapshot.thaw.thaw args.down threads
+  | .thaw _ threads, args => snapshot.thaw.thaw' args.down threads
 
 /-- `args` are the resolved operands of `c` in `st`. -/
 def simpleArgsAtM6 (st : SimpleStateM6) : (c : CallM6) → SimpleArgsM6 c → Prop
@@ -291,7 +290,9 @@ structure PureM6Program where
   entry_recovers : ∀ c args, Recovers pureSourceCall (m6SourceCall c args) (entry c args)
 
 /-- One multi-process call step on the simple host. `relied` says whether a successful load reads this event's
-published bytes: only then must they be what the call wrote to its staging file. -/
+published bytes: only then must they be what the call wrote to its staging file. A `writeBootstrap` event that is
+not relied on (or returns `Err`, so `ev.published = none`) has no external staging-file preservation hypothesis in
+`RunsM6` and leaves the process's `SimpleStateM6` and `Draws` unchanged (`writeBootstrapUnrelied`). -/
 inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
     (draws : Draws) (pre : SimpleStateM6) (ev : EventM6) (post : SimpleStateM6) (draws' : Draws) : Prop
   | intro (args : SimpleArgsM6 ev.call) (q : Cursor pureSignature) (out : SimpleWritebackM6 ev.call args ev.ret)
@@ -302,6 +303,14 @@ inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
         ⟨draws', [], staged', published⟩ →
       (relied → published = ev.published) →
       simpleLeaveStateM6 pre ev.call args ev.ret out = some post →
+      SimpleStepM6 prog relied draws pre ev post draws'
+  | writeBootstrapUnrelied (iid : InputId) (path : String) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) :
+      ev.call = .writeBootstrap iid path secs tc →
+      (¬ relied ∨ ev.published = none) →
+      pre.inputs iid ≠ none →
+      (ev.published.isSome → ∃ inp, pre.inputs iid = some inp ∧ inp.transaction_failed = false ∧ inp.jobs.val = []) →
+      post = pre →
+      draws' = draws →
       SimpleStepM6 prog relied draws pre ev post draws'
 
 /-- A finite sequence of M6 simple-host steps from event index `i` and `(st, draws)` along `tr`, with caller handle

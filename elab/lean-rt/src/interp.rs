@@ -987,11 +987,79 @@ pub struct Rt<H: Host> {
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
+    /// Address of the current module's `fileName` string object (`0` outside a module).
+    pub(crate) file_name_ptr: usize,
+    /// Whether Lean code inspected the content, length, hash, or equality of the current module's `fileName`.
+    pub(crate) file_name_observed: bool,
+}
+
+thread_local! {
+    static FILE_NAME_CAPI: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+
+/// Record C-ABI string operations touching the active module's `fileName` object.
+#[inline(always)]
+pub(crate) fn observe_str_capi(addr: usize) {
+    FILE_NAME_CAPI.with(|cell| {
+        let (ptr, observed) = cell.get();
+        if !observed && ptr != 0 && addr == ptr {
+            cell.set((ptr, true));
+        }
+    });
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false }
+    }
+
+    /// Track observations of the current module's `fileName` string object at `addr`.
+    pub fn track_file_name(&mut self, addr: usize) {
+        self.file_name_ptr = addr;
+        self.file_name_observed = false;
+        FILE_NAME_CAPI.with(|c| c.set((addr, false)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_ptr.set(addr as u64);
+            n.ctx.file_name_observed.set(0);
+        }
+    }
+
+    /// Stop tracking the current module's `fileName` and return whether its value was inspected.
+    pub fn clear_file_name(&mut self) -> bool {
+        let observed = self.file_name_observed();
+        self.file_name_ptr = 0;
+        self.file_name_observed = false;
+        FILE_NAME_CAPI.with(|c| c.set((0, false)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_ptr.set(0);
+            n.ctx.file_name_observed.set(0);
+        }
+        observed
+    }
+
+    /// Whether the current module's `fileName` string has been inspected so far.
+    pub fn file_name_observed(&self) -> bool {
+        self.file_name_observed
+            || FILE_NAME_CAPI.with(|c| c.get().1)
+            || self.native.as_ref().is_some_and(|n| n.ctx.file_name_observed.get() != 0)
+    }
+
+    /// Override the current module's `fileName` observation flag (used around `include_str` of a static relative literal).
+    pub fn set_file_name_observed(&mut self, observed: bool) {
+        self.file_name_observed = observed;
+        let ptr = self.file_name_ptr;
+        FILE_NAME_CAPI.with(|c| c.set((ptr, observed)));
+        if let Some(n) = &self.native {
+            n.ctx.file_name_observed.set(observed as u64);
+        }
+    }
+
+    /// Note that a string operation inspected the string object at `addr`.
+    #[inline(always)]
+    pub fn observe_str(&mut self, addr: usize) {
+        if addr != 0 && addr == self.file_name_ptr {
+            self.file_name_observed = true;
+        }
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -2538,6 +2606,21 @@ impl<H: Host> Rt<H> {
     /// # Safety
     /// Words in `a` must hold valid live Lean object values (owned or borrowed as required by `bi`).
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
+        if self.file_name_ptr != 0 {
+            match bi {
+                Bi::StrEq => {
+                    self.observe_str(a[0] as usize);
+                    self.observe_str(a[1] as usize);
+                }
+                Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
+                    self.observe_str(a[0] as usize);
+                }
+                Bi::NameStr => {
+                    self.observe_str(a[1] as usize);
+                }
+                _ => {}
+            }
+        }
         // SAFETY: caller guarantees `a` holds valid live Lean values matching `bi`'s ABI.
         unsafe {
             Ok(match bi {
@@ -2940,6 +3023,11 @@ impl<H: Host> Rt<H> {
                         for (d, &y) in v.iter_mut().zip(sl!(a, n)) {
                             *d = fval!(y);
                         }
+                        if self.file_name_ptr != 0
+                            && matches!(bi, Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::ByteGet { string: true, .. })
+                        {
+                            self.observe_str(v[0] as usize);
+                        }
                         if let Some(r) = eval_bi_obj(bi, &v) {
                             wr!(x, r);
                             continue;
@@ -3218,6 +3306,27 @@ mod tests {
     fn obj_word(w: u64) -> Obj {
         // SAFETY: test helper wrapping an owned Lean value word returned by `Rt::call`.
         unsafe { Obj::from_word(w) }
+    }
+
+    #[test]
+    fn file_name_observation_tracks_only_active_string_addr() {
+        let mut rt = Rt::new(TestHost);
+        let file = Obj::<crate::view::Str>::string_of("/checkout-a/Foo.lean");
+        let other = Obj::<crate::view::Str>::string_of("/checkout-a/Foo.lean");
+        rt.track_file_name(file.borrow().addr());
+        assert!(!rt.file_name_observed());
+        rt.observe_str(other.borrow().addr());
+        assert!(!rt.file_name_observed(), "unrelated string with same text must not trigger");
+        rt.observe_str(file.borrow().addr());
+        assert!(rt.file_name_observed());
+        rt.set_file_name_observed(false);
+        assert!(!rt.file_name_observed());
+        observe_str_capi(file.borrow().addr());
+        assert!(rt.file_name_observed(), "C-ABI observer must report into file_name_observed");
+        assert!(rt.clear_file_name());
+        assert!(!rt.file_name_observed());
+        rt.observe_str(file.borrow().addr());
+        assert!(!rt.file_name_observed(), "cleared tracker must ignore later accesses");
     }
 
     fn ref_word<'a>(w: u64) -> Ref<'a> {

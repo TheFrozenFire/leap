@@ -281,7 +281,7 @@ impl<C: Core> Elab<C> {
             (Exported::Axiom, "_simp") => Exported::AsIs,
             (exported, _) => exported,
         };
-        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, None)?;
+        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(aux_kind, false);
         if defeq {
             self.tag_defeq(n);
@@ -364,6 +364,49 @@ mod tests {
         let closure = el.mk_value_type_closure(current, x, true).unwrap();
         assert_eq!(closure.expr_args, [current, x]);
         assert_eq!(el.m.infer(closure.value).unwrap(), closure.ty);
+    }
+
+    #[test]
+    fn closure_preprocess_checks_only_with_an_ambient_let() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.of_nat(1);
+        let sort = e.m.st.sort(one);
+        // An ill-typed application makes a call to Meta.check observable without adding a declaration.
+        let bad = e.m.st.app(prop, prop);
+        assert!(e.m.check(bad).is_err());
+        assert_eq!(e.mk_value_type_closure(sort, bad, false).unwrap().value, bad);
+
+        let have = e.m.push_local(Name::ANON, sort, Some(prop), BI::Default, true);
+        let closure = e.mk_value_type_closure(bad, have, false).unwrap();
+        assert_eq!(closure.expr_args, [have]);
+        let outer = e.m.lctx();
+        e.m.push_local_raw(Name::ANON, sort, Some(crate::meta::LAZY_LET_VAL), BI::Default);
+        assert!(e.mk_value_type_closure(sort, bad, false).is_err());
+        assert!(e.mk_value_type_closure(bad, prop, false).is_err());
+        assert!(e.mk_value_type_closure(sort, bad, true).is_ok());
+        e.m.set_lctx(outer);
+        assert!(e.mk_value_type_closure(sort, bad, false).is_ok());
+    }
+
+    #[test]
+    fn closure_keeps_a_let_unfolded_by_argument_checking() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.of_nat(1);
+        let sort = e.m.st.sort(one);
+        // With A := Prop and p : Prop, (fun x : A => x) p needs A's value to type-check.
+        let a = e.m.push_local_raw(Name::ANON, sort, Some(prop), BI::Default);
+        let p = e.m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let body = e.m.st.bvar(0);
+        let id = e.m.st.lam(Name::ANON, BI::Default, a, body);
+        let value = e.m.st.app(id, p);
+        let closure = e.mk_value_type_closure(a, value, false).unwrap();
+        assert_eq!(closure.expr_args, [p]);
+        assert!(matches!(e.m.st.get(closure.value), E::Lam(_, _, _, b) if matches!(e.m.st.get(b), E::Let(..))));
+        e.m.check(closure.value).unwrap();
+        let inferred = e.m.infer(closure.value).unwrap();
+        assert!(e.m.is_def_eq(inferred, closure.ty).unwrap());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Six-root comparison of a commit before landing.
-#   six-roots export VM TREE COMMIT OUT   build the six checked roots of COMMIT on Boat VM VM in its build tree TREE
+# Release-claim comparison of a commit before landing (over the exports and conditionals
+# registered in audit/ReleaseAudit/Claims.lean).
+#   six-roots export VM TREE COMMIT OUT   build the checked claim roots of COMMIT on Boat VM VM in its build tree TREE
 #                                         (a kernel/verification directory with warm .lake output, not a git checkout)
 #                                         and fetch the export to OUT/COMMIT.jsonl.gz and OUT/COMMIT-axioms.tsv
 #   six-roots compare OUT OLD NEW         compare the exports of OLD and NEW in OUT; tables go to OUT
@@ -21,12 +22,22 @@ export)
   tar -C "$src/kernel/verification/refinement" -cf - src theory layered audit models generated lakefile.toml |
     boat ssh "$vm" -- "tar -C $tree/refinement -xf -"
   tar -C "$src/kernel/verification/metalean" --exclude=.lake -cf - . | boat ssh "$vm" -- "tar -C $tree/metalean -xf -"
-  # The export runs as a module of the build: with the artifact cache, `lake env lean` cannot find the oleans.
-  boat ssh "$vm" -- "cat > $tree/refinement/src/LeapRefinement/SixExport.lean" < "$tools/Six.lean"
+  # The export is COMMIT's own release claims followed by the export commands. It runs as a module of the build:
+  # with the artifact cache, `lake env lean` cannot find the oleans. The nonce line makes every export a new module,
+  # so its commands run instead of replaying a cached build of the same source.
+  claims=$src/kernel/verification/refinement/audit/ReleaseAudit/Claims.lean
+  [[ -r $claims && -s $claims ]] || { echo "${0##*/}: $commit has no audit/ReleaseAudit/Claims.lean" >&2; exit 1; }
+  [[ -r $tools/export-tail.lean ]] || { echo "${0##*/}: cannot read $tools/export-tail.lean" >&2; exit 1; }
+  { echo "-- six-roots export of $commit, $(date -u +%FT%T.%NZ)" &&
+    grep -v '^#audit_contracts ' "$claims" &&
+    cat "$tools/export-tail.lean"; } |
+    boat ssh "$vm" -- "cat > $tree/refinement/src/LeapRefinement/SixExport.lean"
   status=$tree/refinement/.lake/six-$commit.status
-  boat ssh "$vm" -- "rm -f $status; systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
+  outputs="$tree/refinement/.lake/build/six.jsonl $tree/refinement/.lake/build/six-axioms.tsv"
+  # A failed deletion, or a file that survives it, ends the export before any build starts.
+  boat ssh "$vm" -- "rm -f $status $outputs && for f in $status $outputs; do test ! -e \$f || exit 1; done && systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
     export HOME=/home/agent PATH=/home/agent/.elan/bin:\$PATH LAKE_ARTIFACT_CACHE=true LAKE_CACHE_DIR=/home/agent/.cache/rk-lake LEAN_NUM_THREADS=2 &&
-    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
+    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.ParseSoundness Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
     echo \$? > $status; rm -f src/LeapRefinement/SixExport.lean'" >/dev/null
   until s=$(boat ssh "$vm" -- "cat $status" 2>/dev/null) && [[ $s =~ ^[0-9]+$ ]]; do
     sleep 60
@@ -36,6 +47,7 @@ export)
     boat ssh "$vm" -- "grep -A5 '^error' $tree/refinement/.lake/six-$commit.log | head -40" >&2
     exit 1
   fi
+  boat ssh "$vm" -- "for f in $outputs; do [[ -s \$f ]] || { echo \"export did not write \$f\" >&2; exit 1; }; done"
   boat ssh "$vm" -- "gzip -1c $tree/refinement/.lake/build/six.jsonl" > "$out/$commit.jsonl.gz"
   boat ssh "$vm" -- "cat $tree/refinement/.lake/build/six-axioms.tsv" > "$out/$commit-axioms.tsv"
   echo "$out/$commit.jsonl.gz"
