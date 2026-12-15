@@ -2458,6 +2458,15 @@ worker_member Engine.head_type (en, head) ih legal ready run =>
       fun ctx ht hk h hn => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2 hn,
       fun k h => tail.2.2.2 k (post.2.2.2 k h).2⟩
 
+local macro "worker_instantiate_tail " ih:ident legal:ident step:ident post:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨_, cut⟩ := $step.1
+    have tail := ($ih _ _ _ _ _ (MBody.evalWith_call_ok $run)).2 (allReplies_suffix (cut ▸ $legal))
+      ⟨$post.1.2, trivial⟩
+    exact ⟨fun t ht h => tail.2.1 t ht ($post.2.1 t ht h.1).2,
+      fun ctx ht hk h => tail.2.2.1 ctx ht hk ($post.2.2.1 ctx ht hk h.1).2,
+      fun k h => tail.2.2.2 k ($post.2.2.2 k h.1).2⟩))
+
 local macro "worker_after_instantiate " ih:ident legal:ident ready:ident run:ident : tactic =>
   `(tactic| (
     obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok $run
@@ -2468,12 +2477,7 @@ local macro "worker_after_instantiate " ih:ident legal:ident ready:ident run:ide
       cases Result.ok_injective (MBody.evalWith_lift_ok run).1
       exact ⟨fun t ht h => ⟨trivial, (post.2.1 t ht h.1).2⟩,
         fun ctx ht hk h => ⟨trivial, (post.2.2.1 ctx ht hk h.1).2⟩, fun k h => post.2.2.2 k h.1⟩
-    obtain ⟨_, cut⟩ := step.1
-    have tail := ($ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ $legal))
-      ⟨post.1.2, trivial⟩
-    exact ⟨fun t ht h => tail.2.1 t ht (post.2.1 t ht h.1).2,
-      fun ctx ht hk h => tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h.1).2,
-      fun k h => tail.2.2.2 k (post.2.2.2 k h.1).2⟩))
+    worker_instantiate_tail $ih $legal step post run))
 
 worker_member Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
     (capture, en, arg) ih legal ready run =>
