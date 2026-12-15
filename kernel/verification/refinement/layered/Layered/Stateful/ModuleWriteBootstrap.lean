@@ -1,4 +1,5 @@
 import Layered.Stateful.Module
+import Layered.Stateful.DagTypes
 import Layered.Check.WriterDecodes
 import LeapRefinement.Transfer.Twin.BootstrapWrite
 import LeapRefinement.Host.ReadsWithin
@@ -5318,5 +5319,152 @@ theorem write_bootstrap_simple_ok {own : Option InputId}
         cases hrel6
         have hrrenOk : rren = .Ok () := Result.ok_injective hfin
         exact ⟨hrq, reg, s_end, rPtr, hregSrc, hrenSim hrrenOk, hencEq⟩
+
+private theorem write_bootstrap_ensure_quiescent
+    {inp : parse.Input} {dest : std.path.Path}
+    {secs : Slice (U32 × Array U8 32#usize)} {tc : Array U8 32#usize}
+    {q : Cursor pureSignature}
+    (hrun : (Twin.Body.Kernel.snapshot.write_bootstrap inp dest secs tc).eval
+      (Twin.Body.Kernel.snapshot.write_bootstrap inp dest secs tc).entry q = .ok (.Ok (), [])) :
+    parse.Input.ensure_quiescent inp = .ok (.Ok ()) := by
+  rw [Twin.Body.Kernel.snapshot.write_bootstrap.eq_body] at hrun
+  obtain ⟨rq, hrq, hrun⟩ := body_bind_lift_ok hrun
+  cases rq with
+  | Err _ =>
+    obtain ⟨hfin, _⟩ := body_lift_ok hrun; cases Result.ok_injective hfin
+  | Ok _ => exact hrq
+
+private theorem ensure_quiescent_fields {s : parse.Input}
+    (call : parse.Input.ensure_quiescent s = .ok (.Ok ())) :
+    s.root = false ∧ s.jobs.val = [] ∧ s.transaction = none ∧
+      s.clique = none ∧ s.transaction_failed = false := by
+  unfold parse.Input.ensure_quiescent at call
+  obtain ⟨r, publishing, call⟩ := bind_eq_ok call
+  cases r with
+  | Err _ =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  | Ok _ =>
+    have root : s.root = false := by
+      unfold parse.Input.ensure_publishes at publishing
+      cases h : s.root <;> simp only [h, Bool.false_eq_true, ↓reduceIte] at publishing
+      · rfl
+      · obtain ⟨_, _, fail⟩ := bind_eq_ok publishing; cases Result.ok_injective fail
+    obtain ⟨empty, hEmpty, call⟩ := bind_eq_ok call
+    cases empty with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call
+    | true =>
+      simp only [↓reduceIte] at call
+      have emptyQueue : s.jobs.val = [] := by
+        simpa [alloc.vec.Vec.is_empty, alloc.vec.Vec.len] using hEmpty
+      cases ht : s.transaction <;> cases hc : s.clique <;> cases hf : s.transaction_failed <;>
+        simp only [ht, hc, hf, core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte] at call
+      all_goals first
+        | exact ⟨root, emptyQueue, rfl, rfl, rfl⟩
+        | (obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call)
+
+private theorem encode_bootstrap_registry_current_none {s : parse.Input}
+    {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
+    {reg : alloc.vec.Vec U8}
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    s.views.current = none := by
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  obtain ⟨b, hlayout, call⟩ := bind_eq_ok call
+  cases b with
+  | false =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call
+  | true =>
+    unfold parse.views.bootstrap.Input.bootstrap_layout_writable at hlayout
+    have hbase : s.views.base = 0#usize := by
+      by_contra no; simp [no] at hlayout
+    simp only [hbase, ↓reduceIte] at hlayout
+    have hcur : core.option.Option.is_none s.views.current = true := by
+      by_contra no
+      simp only [no, ite_false, Result.ok.injEq, Bool.false_eq_true] at hlayout
+    cases hc : s.views.current with
+    | none => rfl
+    | some _ => simp [hc, core.option.Option.is_none] at hcur
+
+private theorem digestOfArray_abiDigest_wb (d : Model.Digest) :
+    digestOfArray (abiDigest d) = d := by
+  apply Vector.ext
+  intro i hi
+  simp only [digestOfArray, abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
+  exact UInt8.ofNat_toNat
+
+private theorem toK_entries_eq_flushed_of_allChecked {k : Model.KM} (hc : Model.AllChecked k) :
+    k.toK.entries = k.flushed.toK.entries := by
+  simp only [Model.KM.toK, Model.KM.flushed, List.map_map]
+  symm
+  apply List.map_congr_left
+  intro e he
+  have hchk := hc e he
+  cases e; simp_all
+
+/-- Full M6 certification bundle for a returning `.Ok ()` run of `snapshot.write_bootstrap` under
+`SimpleReplies`: certifies quiescence (`k.failed = false`, `k.Quiescent`, `k.toK.entries = k.flushed.toK.entries`),
+`Model.NoUnowned k`, `Model.SectionsMatch k`, `RepM inp k g ctr`, and `WriteBootstrapBytes` whenever
+the published bytes match `bytes.map u8OfUInt8`. -/
+theorem write_bootstrap_cert_ok {own : Option InputId}
+    {inp : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {dest : std.path.Path}
+    {secs : List (U32 × Model.Digest)} {hsecs : secs.length ≤ Usize.max}
+    {tc : Model.Digest}
+    {σ σ' : ReplyState} {q : Cursor pureSignature}
+    (hrep : if k.failed then RepMFailed inp k g ctr else RepM inp k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hrel : SimpleReplies pureClosures own σ q σ')
+    (hrun : (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (abiSections secs hsecs) (abiDigest tc)).eval
+      (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (abiSections secs hsecs) (abiDigest tc)).entry q =
+      .ok (.Ok (), [])) :
+    k.failed = false ∧
+    k.Quiescent ∧
+    k.toK.entries = k.flushed.toK.entries ∧
+    Model.NoUnowned k ∧
+    Model.SectionsMatch k (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc ∧
+    RepM inp k g ctr ∧
+    (∀ bytes : List UInt8, σ'.published = some (bytes.map u8OfUInt8) →
+      WriteBootstrapBytes inp secs tc bytes) := by
+  have hq := write_bootstrap_ensure_quiescent hrun
+  obtain ⟨hroot, hjobs, htx, _, htf⟩ := ensure_quiescent_fields hq
+  cases hkf : k.failed with
+  | true =>
+    have hfail : RepMFailed inp k g ctr := by simpa only [hkf, ↓reduceIte] using hrep
+    rw [hfail.failed.1] at htf
+    cases htf
+  | false =>
+    have hlive : RepM inp k g ctr := by simpa only [hkf, Bool.false_eq_true, ↓reduceIte] using hrep
+    obtain ⟨_, reg, s_end, rPtr, hregEnc, hpub, henc⟩ := write_bootstrap_simple_ok hlive hrel hrun
+    have hcur := encode_bootstrap_registry_current_none hregEnc
+    have hgMarks : g.marks = [] := by
+      have htxM := hlive.marks.transaction
+      rw [htx] at htxM
+      cases hs : g.marks with
+      | nil => rfl
+      | cons _ _ => simp [hs] at htxM
+    have hkMarks : k.marks = [] := by
+      apply List.eq_nil_of_length_eq_zero
+      simpa only [hgMarks, List.length_nil] using hlive.marks.model.lenEq.symm
+    have hchecked : Model.AllChecked k := by
+      intro e mem
+      exact hlive.jobs.model.all_checked_of_empty hjobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
+    have hquiet : k.Quiescent :=
+      ⟨hkf, hlive.views.rootEq ▸ hroot, hkMarks, hlive.views.viewMatch.1.mp hcur, hchecked⟩
+    obtain ⟨hnoUn, hsecsM⟩ := encode_bootstrap_registry_sim hlive hinv hregEnc
+    have hsecsMap : ((abiSections secs hsecs).val.map fun p =>
+        (UInt32.ofNat p.1.val, digestOfArray p.2)) =
+        secs.map fun p => (UInt32.ofNat p.1.val, p.2) := by
+      simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+        digestOfArray_abiDigest_wb]
+    rw [hsecsMap, digestOfArray_abiDigest_wb] at hsecsM
+    refine ⟨hkf, hquiet, toK_entries_eq_flushed_of_allChecked hchecked, hnoUn, hsecsM, hlive, ?_⟩
+    intro bytes hσpub
+    have hsBytes : s_end.bytes = bytes.map u8OfUInt8 := Option.some.inj (hpub.symm.trans hσpub)
+    refine ⟨hsecs, reg, reg.hBounds, rPtr, defaultIoErr, byteBufOfSink s_end, hq, hregEnc, ?_, ?_⟩
+    · simpa only [alloc.vec.Vec.deref, snapshot.BOOTSTRAP_SOURCE] using henc
+    · simp only [byteBufOfSink, hsBytes, bytesOfU8List_map_u8OfUInt8]
 
 end Layered.Stateful.WriteBootstrap

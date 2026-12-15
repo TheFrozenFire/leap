@@ -7,6 +7,7 @@ import Layered.Stateful.Module
 import Layered.Stateful.ModuleDeclare
 import Layered.Stateful.ModuleOpenImport
 import Layered.Stateful.ModuleCommit
+import Layered.Stateful.ModuleWriteBootstrap
 import Layered.Stateful.StepSim
 import Layered.Stateful.PureSim
 import Layered.Check.Unwind
@@ -12185,6 +12186,217 @@ private theorem dag_step_local_freeze {F : List TranscriptM6} {W : DagWiring F}
     exact dag_step_local_freeze_err hsim hmsPre hmsPost hsync hmarks hfrozens
       live hrenEq hdrawsSub hcpFreeze haccFreeze hnoRollTo physical grows readsBack
 
+private theorem km_flushed_eq_of_allChecked {k : Model.KM} (hc : Model.AllChecked k) :
+    k.flushed = k := by
+  cases k with
+  | mk entries marks artifacts view isRoot nativeNames failed =>
+    simp only [Model.KM.flushed]
+    congr 1
+    have hmap : entries.map (fun e => { e with checked := true }) = entries.map id := by
+      apply List.map_congr_left
+      intro e he
+      have hchk := hc e he
+      cases e; simp_all
+    simpa only [List.map_id] using hmap
+
+private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+    {k i : Nat} {tr : TranscriptM6} {j : InputId} {path : String}
+    {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
+    {ret : CallReturnM6 (.writeBootstrap j path secs tc)}
+    {pre : Layered.Host.SimpleStateM6} {draws : Draws}
+    {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
+    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.writeBootstrap j path secs tc, ret⟩)
+    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hmsPre : MeaningMatchesStateM6 pre (ms k i))
+    (hmsPost : ms k (i + 1) = fun iid => match pre.inputs iid with
+      | some inp => meaningOfInput inp | none => ms k i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
+    (hok : ∀ bytes, ret = .Ok bytes →
+      (kPre j).failed = false ∧ Model.AllChecked (kPre j) ∧
+      (ReliedWrite W k i →
+        CertSnapshot (emittedSectionsM6 F) (kPre j) (ms k i j)
+          (acceptedDagState F W ms ren k i j) bytes secs tc)) :
+    DagStepPost F W ms ren k i tr ⟨.writeBootstrap j path secs tc, ret⟩ pre draws kPre cpStackPre := by
+  classical
+  have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+    funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
+  have hcpEq : ∀ x, cpStep x ⟨.writeBootstrap j path secs tc, ret⟩ (cpStackPre x) = cpStackPre x := by
+    intro x; unfold cpStep; split <;> rfl
+  have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
+    intro x; rw [hmsPost]
+    cases hx : pre.inputs x with
+    | none => rfl
+    | some inpX => exact (hmsPre.1 x inpX hx).symm
+  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    intro j0 ⟨ev', hev', h⟩
+    rw [hevAt] at hev'; cases Option.some.inj hev'
+    rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
+  have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
+      acceptedDagState F W ms ren k i x := by
+    intro x hne; conv_lhs => rw [acceptedDagState]
+    simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+      ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
+  have hsyncJ : AcceptedSyncM6 (kPre j) (acceptedDagState F W ms ren k (i + 1) j) ∧
+      settledCount (acceptedDagState F W ms ren k i j).decls ≤
+        settledCount (acceptedDagState F W ms ren k (i + 1) j).decls := by
+    cases ret with
+    | Err e =>
+      have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
+        conv_lhs => rw [acceptedDagState]
+        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+          ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+      rw [haccJ]; exact ⟨hsync j, le_rfl⟩
+    | Ok bytes =>
+      obtain ⟨_, hallChk, _⟩ := hok bytes rfl
+      have hfl := km_flushed_eq_of_allChecked hallChk
+      have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
+        conv_lhs => rw [acceptedDagState]
+        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+          ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+      rw [haccJ]
+      have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+        intro p hp; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
+      have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
+          (acceptedDagState F W ms ren k i j).decls.length := by
+        rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
+      have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
+          (acceptedDagState F W ms ren k i j).decls.length :=
+        List.Sublist.length_le (List.takeWhile_sublist _)
+      exact ⟨hfl ▸ acceptedSyncM6_of_settle (hsync j), hscPost ▸ hscLe⟩
+  refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
+    hsim, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro x; exact (hcpEq x).symm
+  · intro x; rw [hrenEq]
+    by_cases hxj : x = j
+    · subst x; exact hsyncJ.1
+    · rw [haccOther x hxj]; exact hsync x
+  · intro x; unfold ModelEventSimM6
+    by_cases hxj : x = j
+    · subst x
+      simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      cases ret with
+      | Err _ => rfl
+      | Ok bytes =>
+        obtain ⟨hkf, hallChk, _⟩ := hok bytes rfl
+        have hfl := km_flushed_eq_of_allChecked hallChk
+        exact ⟨hkf, hkf, by rw [hfl]⟩
+    · simp only [EventM6.input?, CallM6.targetInput, ne_eq, Option.some.injEq,
+        Ne.symm hxj, not_false_eq_true, ↓reduceIte]
+  · refine
+      { built := fun _ _ h => by cases h
+        inspected := fun _ _ h => by cases h
+        named := fun _ _ _ h => by cases h
+        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        otherInput := fun x _ => hmsEq x
+        restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
+        declared := fun _ _ h => by cases h
+        thawInherits := fun _ _ _ _ _ h => by cases h
+        loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
+  · intro x pos m hm
+    obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks x pos m hm
+    exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
+  · intro fid fr hfr
+    rw [hrenEq]
+    obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr hfr
+    exact ⟨jF, Nat.lt_succ_of_lt hjF, iidF, hevF, hfmsF, hsyncF⟩
+  · intro x _; rw [hrenEq]
+    by_cases hxj : x = j
+    · subst x; exact ⟨hsyncJ.2, rfl⟩
+    · rw [haccOther x hxj]; exact ⟨le_rfl, rfl⟩
+  · intro _ _ _ _ _ _ h; cases h
+  · intro iidJ pathJ secsJ tcJ bytesJ heq hrel
+    cases heq
+    exact (hok bytesJ rfl).2.2 hrel
+
+private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+    {k i : Nat} {tr : TranscriptM6} {j : InputId} {path : String}
+    {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
+    {ret : CallReturnM6 (.writeBootstrap j path secs tc)}
+    {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.writeBootstrap j path secs tc, ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+      ⟨.writeBootstrap j path secs tc, ret⟩ post draws')
+    {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
+    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hmsPre : MeaningMatchesStateM6 pre (ms k i))
+    (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
+      | some inp => meaningOfInput inp | none => ms k i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
+    DagStepPost F W ms ren k i tr ⟨.writeBootstrap j path secs tc, ret⟩ post draws' kPre cpStackPre := by
+  classical
+  cases hstep with
+  | writeBootstrapUnrelied iid' path' secs' tc' hcall hunrel _ hokPre hpost hdraws =>
+    cases hcall
+    subst hpost; subst hdraws
+    refine dag_step_local_writeBootstrap_common hFk hevAt hsim hmsPre hmsPost hsync hmarks hfrozens ?_
+    intro bytes hret
+    subst hret
+    have hnotRel : ¬ ReliedWrite W k i := by
+      rcases hunrel with h | h
+      · exact h
+      · simp [EventM6.published] at h
+    obtain ⟨inp, hlive, htf, hjobs⟩ := hokPre (by simp [EventM6.published])
+    have hl := hsim.liveInv j inp hlive
+    cases hkf : (kPre j).failed with
+    | true =>
+      have hfail : RepMFailed inp (kPre j) (gPre j) (ctrPre j) := by simpa only [hkf, ↓reduceIte] using hl
+      rw [hfail.failed.1] at htf; cases htf
+    | false =>
+      have hrep : RepM inp (kPre j) (gPre j) (ctrPre j) := by
+        simpa only [hkf, Bool.false_eq_true, ↓reduceIte] using hl
+      have hallChk : Model.AllChecked (kPre j) := by
+        intro e mem
+        exact hrep.jobs.model.all_checked_of_empty hjobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
+      exact ⟨hkf, hallChk, fun hrel => (hnotRel hrel).elim⟩
+  | intro args used out staged published live run replies hpub leave =>
+    rcases args with ⟨⟨s, ⟨hsecs⟩⟩⟩
+    dsimp only [Layered.Host.simpleArgsAtM6] at live
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    have hdraws : draws' = draws :=
+      Layered.Stateful.WriteBootstrap.write_bootstrap_noDraws replies run
+    subst hdraws
+    cases ret with
+    | Err err =>
+      cases out with
+      | Ok _ => simp [Layered.Host.simpleLeaveStateM6] at leave
+      | Err err' =>
+        simp only [Layered.Host.simpleLeaveStateM6] at leave
+        split at leave
+        · have hpost : post = pre := (Option.some.inj leave).symm
+          subst hpost
+          exact dag_step_local_writeBootstrap_common hFk hevAt hsim hmsPre hmsPost hsync hmarks hfrozens
+            (fun _ h => by cases h)
+        · cases leave
+    | Ok bytes =>
+      cases out with
+      | Err _ => simp [Layered.Host.simpleLeaveStateM6] at leave
+      | Ok u =>
+        cases u
+        simp only [Layered.Host.simpleLeaveStateM6, Option.some.injEq] at leave
+        have hpost : post = pre := leave.symm
+        subst hpost
+        obtain ⟨hkf, hquiet, _, hnoUn, hsecsM, hrep, hwb⟩ :=
+          Layered.Stateful.WriteBootstrap.write_bootstrap_cert_ok
+            (hsim.liveInv j s live) (hsim.allModelInv j).1 replies run
+        refine dag_step_local_writeBootstrap_common hFk hevAt hsim hmsPre hmsPost hsync hmarks hfrozens ?_
+        intro bytes' hret
+        cases hret
+        refine ⟨hkf, hquiet.2.2.2.2, fun hrel => ?_⟩
+        exact ⟨hquiet, hnoUn, hsecsM, (hsim.allModelInv j).1, (hsim.allModelInv j).2.1,
+          (hsim.allModelInv j).2.2, hsync j,
+          ⟨s, gPre j, ctrPre j, hrep, (hmsPre.1 j s live).symm, hwb bytes (hpub hrel)⟩⟩
+
 /-- Simple-host single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
 over `SimpleStepM6 pureM6Program (ReliedWrite W k i)`. -/
 theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
@@ -12296,6 +12508,9 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isViewOp : ∃ j op ret, ev = ⟨.session (.viewOp j op), ret⟩
     · obtain ⟨j, op, ret, rfl⟩ := isViewOp
       exact dag_step_local_session_viewOp hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
+    by_cases isWriteBoot : ∃ j path secs tc ret, ev = ⟨.writeBootstrap j path secs tc, ret⟩
+    · obtain ⟨j, path, secs, tc, ret, rfl⟩ := isWriteBoot
+      exact dag_step_local_writeBootstrap hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     sorry
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`
