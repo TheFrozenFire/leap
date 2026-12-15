@@ -58,11 +58,14 @@ Design (satisfying Astra & Fable's review requirements):
      - Requires all `mono.tsv`, `typed.tsv`, `sites.json`, `indirect.jsonl`, and `leap-elab.exports`.
      - Traverses ALL `leap-kernel` indirect candidates unboundedly against an exact
        `kernelTree`-pinned 17-symbol set (NO `::eq`/`::hash` substring exemption; NO blanket
-       worker-spawn exemption — `spawn_unchecked::{closure#1}` candidates are admitted ONLY
-       when `leap-kernel/mono.tsv` verifies the exact reverse caller chain `Checkers::start ->
-       checkers::spawn -> Builder::spawn -> spawn_unchecked` and exact forward `leap_kernel::`
-       boundary `checkers::spawn::{closure#1} -> Checkers::start::{closure#0}`, matching
-       `threadEntryCode` for both `Process` and `Own` pools).
+       worker-spawn exemption — `FnOnce::call_once` vtable shims targeting exact
+       `std::thread::lifecycle::spawn_unchecked::{closure#1}` are classified as graph-diagnostic
+       thread-spawn entries ONLY when `leap-kernel/mono.tsv` verifies the exact ordered reverse
+       call chain `Checkers::start -> checkers::spawn -> Builder::spawn -> Builder::spawn_unchecked
+       -> lifecycle::spawn_unchecked -[vtable]-> FnOnce::call_once` and per-wrapper `call` edges
+       `checkers::spawn::{closure#1} -[call]-> Checkers::start::{closure#0} -[call]->
+       parse::checkers::serve`, matching `WorkerProgram.threadEntryCode`; this does not model `std`
+       or prove dispatch, slot lifetime, or binding).
      - Boxed `FnOnce` empty-queue check: inspects ALL compiled `mono.tsv` instantiations
        parameterized by `tasks::blocking::Completion` across `leap-elab`, `leap-elab-lib`,
        and `lean-rt` (not a `background_task` name substring), verifying ZERO push/extend/insert/grow
@@ -830,84 +833,222 @@ def verify_kernel_checker_spawn_candidate(
     fwd: dict[str, list[tuple[str, str, str]]],
     rev: dict[str, list[tuple[str, str, str]]],
 ) -> tuple[bool, str]:
-    """Verify strictly that a `std::thread::lifecycle::spawn_unchecked::{closure#1}` candidate in
-    `leap-kernel/mono.tsv` is instantiated ONLY by `Checkers::start -> checkers::spawn ->
-    Builder::spawn -> Builder::spawn_unchecked -> spawn_unchecked` and enters `leap_kernel::` ONLY
-    through `parse::checkers::spawn::{closure#1} -> parse::checkers::{impl#2}::start::{closure#0}`
-    (the exact `threadEntryCode` modeled for both `Checkers::Process` and `Checkers::Own` pools)."""
-    allowed_std_wrappers = {
-        "std::thread::lifecycle::spawn_unchecked",
-        "std::thread::builder::{impl#0}::spawn_unchecked",
-        "std::thread::builder::{impl#0}::spawn",
-    }
-    direct_rev = {caller_id for caller_id, _, _ in rev.get(cid, [])}
-    if not direct_rev:
-        return False, "candidate has no reverse callers in leap-kernel/mono.tsv"
-    if {strip_disambig(nd.get(nid, f"<{nid}>")) for nid in direct_rev} != {"std::thread::lifecycle::spawn_unchecked"}:
-        return False, f"unexpected direct reverse callers: {sorted({strip_disambig(nd.get(nid, f'<{nid}>')) for nid in direct_rev})}"
+    """Graph-diagnostic structural classifier for the kernel checker-thread spawn vtable shim in
+    `leap-kernel/mono.tsv`.
 
-    seen_rev = {cid} | direct_rev
-    q_rev = collections.deque(direct_rev)
-    rev_k_ids: set[str] = set()
-    rev_k_defs: set[str] = set()
-    while q_rev:
-        u = q_rev.popleft()
-        callers = {caller_id for caller_id, _, _ in rev.get(u, [])}
-        if not callers:
-            return False, f"std spawn wrapper {strip_disambig(nd.get(u, u))} has no reverse caller"
-        for caller_id in callers:
+    Requires:
+      1. `cid` itself is exact `core::ops::function::FnOnce::call_once` with at least one `call`
+         edge and all direct forward edges targeting exact
+         `std::thread::lifecycle::spawn_unchecked::{closure#1}` (`call`/`use` only).
+      2. Exact ordered reverse call chain (checking edge kinds per layer, never skipping Builder):
+         `Checkers::start -[call|inline]-> checkers::spawn -[call|inline]-> Builder::spawn
+         -[call|inline]-> Builder::spawn_unchecked -[call|inline]-> lifecycle::spawn_unchecked
+         -[vtable]-> FnOnce::call_once` (allowing the observed `use` edges, including the
+         inlined-`Builder::spawn` `use` edge from the same `checkers::spawn` node into
+         `Builder::spawn_unchecked`).
+      3. Forward BFS stopping at the first `leap_kernel::` boundary enters ONLY
+         `parse::checkers::spawn::{closure#1}` (each reached by at least one `call`/`inline`),
+         and PER wrapper node (never unioned) has a `call`/`inline` edge to exact
+         `parse::checkers::{impl#2}::start::{closure#0}`, which in turn has a `call`/`inline`
+         continuation to exact `parse::checkers::serve` (`WorkerProgram.threadEntryCode` starts at
+         `start::{closure#0}` for both `Process` and `Own`).
+
+    Diagnostic only: does NOT model `std` or prove dispatch, slot lifetime, or binding.
+    """
+    call_or_inline = {"call", "inline"}
+    call_inline_use = {"call", "inline", "use"}
+
+    # 1. Exact shim identity & exact std closure target.
+    shim_def = strip_disambig(nd.get(cid, f"<{cid}>"))
+    if shim_def != "core::ops::function::FnOnce::call_once":
+        return False, f"unexpected shim def {shim_def!r} (expected 'core::ops::function::FnOnce::call_once')"
+    cid_fwd = fwd.get(cid, [])
+    if not cid_fwd:
+        return False, "shim has no forward edges"
+    has_cid_call = False
+    for nxt, kind, _site in cid_fwd:
+        tdef = strip_disambig(nd.get(nxt, f"<{nxt}>"))
+        if tdef != "std::thread::lifecycle::spawn_unchecked::{closure#1}":
+            return False, f"unexpected shim callee {tdef!r} [{kind}]"
+        if kind not in ("call", "use"):
+            return False, f"unexpected shim edge kind {kind!r} to {tdef!r}"
+        if kind == "call":
+            has_cid_call = True
+    if not has_cid_call:
+        return False, "shim has no 'call' edge to std::thread::lifecycle::spawn_unchecked::{closure#1}"
+
+    # 2. Exact ordered reverse call chain including Builder::spawn_unchecked and Builder::spawn.
+    # Step 0: cid <-(vtable|use)- std::thread::lifecycle::spawn_unchecked (must have vtable)
+    rev0 = rev.get(cid, [])
+    if not rev0:
+        return False, "shim has no reverse callers in leap-kernel/mono.tsv"
+    layer0: set[str] = set()
+    has_vtable = False
+    for caller_id, kind, _site in rev0:
+        cdef = strip_disambig(nd.get(caller_id, f"<{caller_id}>"))
+        if cdef != "std::thread::lifecycle::spawn_unchecked":
+            return False, f"unexpected direct reverse caller of shim: {cdef!r} [{kind}]"
+        if kind not in ("vtable", "use"):
+            return False, f"unexpected edge kind {kind!r} into shim from {cdef!r}"
+        if kind == "vtable":
+            has_vtable = True
+        layer0.add(caller_id)
+    if not has_vtable:
+        return False, "shim missing 'vtable' edge from std::thread::lifecycle::spawn_unchecked"
+
+    # Step 1: lifecycle::spawn_unchecked <-(call|inline|use)- Builder::spawn_unchecked
+    layer1: set[str] = set()
+    for u in layer0:
+        revs = rev.get(u, [])
+        if not revs:
+            return False, f"lifecycle::spawn_unchecked node {u} has no reverse callers"
+        has_ci = False
+        for caller_id, kind, _site in revs:
             cdef = strip_disambig(nd.get(caller_id, f"<{caller_id}>"))
-            if cdef.startswith("leap_kernel::"):
-                rev_k_ids.add(caller_id)
-                rev_k_defs.add(cdef)
-            elif cdef in allowed_std_wrappers:
-                if caller_id not in seen_rev:
-                    seen_rev.add(caller_id)
-                    q_rev.append(caller_id)
+            if cdef != "std::thread::builder::{impl#0}::spawn_unchecked":
+                return False, f"unexpected reverse caller of lifecycle::spawn_unchecked: {cdef!r} [{kind}]"
+            if kind not in call_inline_use:
+                return False, f"unexpected edge kind {kind!r} into lifecycle::spawn_unchecked"
+            if kind in call_or_inline:
+                has_ci = True
+            layer1.add(caller_id)
+        if not has_ci:
+            return False, f"lifecycle::spawn_unchecked node {u} missing call/inline from Builder::spawn_unchecked"
+
+    # Step 2: Builder::spawn_unchecked <-(call|inline)- Builder::spawn (+ optional 'use' from checkers::spawn)
+    layer2: set[str] = set()
+    extra_use_spawns: set[str] = set()
+    for u in layer1:
+        revs = rev.get(u, [])
+        if not revs:
+            return False, f"Builder::spawn_unchecked node {u} has no reverse callers"
+        has_builder_ci = False
+        for caller_id, kind, _site in revs:
+            cdef = strip_disambig(nd.get(caller_id, f"<{caller_id}>"))
+            if kind in call_or_inline:
+                if cdef != "std::thread::builder::{impl#0}::spawn":
+                    return False, f"unexpected call/inline caller of Builder::spawn_unchecked: {cdef!r} [{kind}]"
+                has_builder_ci = True
+                layer2.add(caller_id)
+            elif kind == "use":
+                if cdef == "std::thread::builder::{impl#0}::spawn":
+                    layer2.add(caller_id)
+                elif cdef == "leap_kernel::parse::checkers::spawn":
+                    extra_use_spawns.add(caller_id)
+                else:
+                    return False, f"unexpected 'use' caller of Builder::spawn_unchecked: {cdef!r}"
             else:
-                return False, f"unexpected reverse caller outside Checkers::start chain: {cdef}"
+                return False, f"unexpected edge kind {kind!r} into Builder::spawn_unchecked from {cdef!r}"
+        if not has_builder_ci:
+            return False, f"Builder::spawn_unchecked node {u} missing call/inline from Builder::spawn"
 
-    if rev_k_defs != {"leap_kernel::parse::checkers::spawn"}:
-        return False, f"unexpected leap_kernel reverse spawner(s): {sorted(rev_k_defs)}"
-    start_callers: set[str] = set()
-    for kid in rev_k_ids:
-        kcallers = {caller_id for caller_id, _, _ in rev.get(kid, [])}
-        if not kcallers:
-            return False, "parse::checkers::spawn has no reverse caller"
-        for caller_id in kcallers:
-            start_callers.add(strip_disambig(nd.get(caller_id, f"<{caller_id}>")))
-    if start_callers != {"leap_kernel::parse::checkers::{impl#2}::start"}:
-        return False, f"unexpected caller(s) of parse::checkers::spawn: {sorted(start_callers)}"
+    # Step 3: Builder::spawn <-(call|inline|use)- leap_kernel::parse::checkers::spawn
+    layer3: set[str] = set()
+    for u in layer2:
+        revs = rev.get(u, [])
+        if not revs:
+            return False, f"Builder::spawn node {u} has no reverse callers"
+        has_ci = False
+        for caller_id, kind, _site in revs:
+            cdef = strip_disambig(nd.get(caller_id, f"<{caller_id}>"))
+            if cdef != "leap_kernel::parse::checkers::spawn":
+                return False, f"unexpected reverse caller of Builder::spawn: {cdef!r} [{kind}]"
+            if kind not in call_inline_use:
+                return False, f"unexpected edge kind {kind!r} into Builder::spawn"
+            if kind in call_or_inline:
+                has_ci = True
+            layer3.add(caller_id)
+        if not has_ci:
+            return False, f"Builder::spawn node {u} missing call/inline from parse::checkers::spawn"
+    if not extra_use_spawns.issubset(layer3):
+        return False, f"extra 'use' into Builder::spawn_unchecked from checkers::spawn node(s) outside Builder::spawn callers: {sorted(extra_use_spawns - layer3)}"
 
-    # Forward BFS stopping at the first leap_kernel:: boundary.
+    # Step 4: leap_kernel::parse::checkers::spawn <-(call|inline|use)- leap_kernel::parse::checkers::{impl#2}::start
+    for u in layer3:
+        revs = rev.get(u, [])
+        if not revs:
+            return False, f"parse::checkers::spawn node {u} has no reverse callers"
+        has_ci = False
+        for caller_id, kind, _site in revs:
+            cdef = strip_disambig(nd.get(caller_id, f"<{caller_id}>"))
+            if cdef != "leap_kernel::parse::checkers::{impl#2}::start":
+                return False, f"unexpected reverse caller of parse::checkers::spawn: {cdef!r} [{kind}]"
+            if kind not in call_inline_use:
+                return False, f"unexpected edge kind {kind!r} into parse::checkers::spawn"
+            if kind in call_or_inline:
+                has_ci = True
+        if not has_ci:
+            return False, f"parse::checkers::spawn node {u} missing call/inline from Checkers::start"
+
+    # 3. Forward BFS stopping at first leap_kernel:: boundary, then per-wrapper call -> start::{closure#0} -> serve.
     seen = {cid}
     q = collections.deque([cid])
     boundary_ids: set[str] = set()
-    boundary_defs: set[str] = set()
+    boundary_has_ci: set[str] = set()
     while q:
         u = q.popleft()
-        for v, _kind, _site in fwd.get(u, []):
+        for v, kind, _site in fwd.get(u, []):
             vd = canon_op(nd.get(v, ""))
             if vd.startswith("leap_kernel::"):
+                if vd != "leap_kernel::parse::checkers::spawn::{closure#1}":
+                    return False, f"unexpected leap_kernel boundary entry {vd!r} [{kind}]"
+                if kind not in call_inline_use:
+                    return False, f"unexpected edge kind {kind!r} into spawn::{{closure#1}}"
                 boundary_ids.add(v)
-                boundary_defs.add(vd)
+                if kind in call_or_inline:
+                    boundary_has_ci.add(v)
                 continue
             if v not in seen:
                 seen.add(v)
                 q.append(v)
 
-    if boundary_defs != {"leap_kernel::parse::checkers::spawn::{closure#1}"}:
-        return False, f"unexpected leap_kernel boundary entries: {sorted(boundary_defs)}"
+    if not boundary_ids:
+        return False, "no leap_kernel boundary entry reached from shim"
+    if boundary_ids != boundary_has_ci:
+        return False, f"spawn::{{closure#1}} node(s) missing call/inline entry: {sorted(boundary_ids - boundary_has_ci)}"
 
-    inner_kdefs: set[str] = set()
-    for bid in boundary_ids:
-        for v, _kind, _site in fwd.get(bid, []):
+    for bid in sorted(boundary_ids):
+        bfwd = fwd.get(bid, [])
+        if not bfwd:
+            return False, f"spawn::{{closure#1}} wrapper {bid} has no forward edges"
+        start_ids: set[str] = set()
+        has_start_ci = False
+        for v, kind, _site in bfwd:
             vd = canon_op(nd.get(v, ""))
-            if vd.startswith("leap_kernel::"):
-                inner_kdefs.add(vd)
-    if inner_kdefs != {"leap_kernel::parse::checkers::{impl#2}::start::{closure#0}"}:
-        return False, f"unexpected spawn::{{closure#1}} callees: {sorted(inner_kdefs)}"
-    return True, "Checkers::start -> checkers::spawn -> spawn::{closure#1} -> Checkers::start::{closure#0}"
+            if vd != "leap_kernel::parse::checkers::{impl#2}::start::{closure#0}":
+                return False, f"spawn::{{closure#1}} wrapper {bid} has unexpected callee {vd!r} [{kind}]"
+            if kind not in call_inline_use:
+                return False, f"spawn::{{closure#1}} wrapper {bid} has unexpected edge kind {kind!r} to start::{{closure#0}}"
+            if kind in call_or_inline:
+                has_start_ci = True
+                start_ids.add(v)
+        if not has_start_ci:
+            return False, f"spawn::{{closure#1}} wrapper {bid} missing call/inline edge to Checkers::start::{{closure#0}}"
+
+        for sid in sorted(start_ids):
+            sfwd = fwd.get(sid, [])
+            if not sfwd:
+                return False, f"Checkers::start::{{closure#0}} node {sid} has no forward edges"
+            has_serve_ci = False
+            for v, kind, _site in sfwd:
+                vd = canon_op(nd.get(v, ""))
+                if vd != "leap_kernel::parse::checkers::serve":
+                    return False, f"Checkers::start::{{closure#0}} node {sid} has unexpected callee {vd!r} [{kind}]"
+                if kind not in call_inline_use:
+                    return False, f"Checkers::start::{{closure#0}} node {sid} has unexpected edge kind {kind!r} to serve"
+                if kind in call_or_inline:
+                    has_serve_ci = True
+            if not has_serve_ci:
+                return False, f"Checkers::start::{{closure#0}} node {sid} missing call/inline edge to parse::checkers::serve"
+
+    return (
+        True,
+        "diagnostic only (does not model std or prove dispatch/slot lifetime/binding): "
+        "Checkers::start -> checkers::spawn -> Builder::spawn -> Builder::spawn_unchecked -> "
+        "lifecycle::spawn_unchecked -[vtable]-> FnOnce::call_once -[call]-> "
+        "spawn_unchecked::{closure#1} -> spawn::{closure#1} -[call]-> "
+        "Checkers::start::{closure#0} -[call]-> parse::checkers::serve",
+    )
 
 
 def verify_indirect_sites(
@@ -995,8 +1136,8 @@ def verify_indirect_sites(
                             errs.append(f"missing leap-kernel/mono.tsv for ({ctgt}, {cid})")
                             continue
                         nd, _, fwd, rev, _ = mono_graphs[ctgt]
-                        direct_callees = {nd.get(nxt, "") for nxt, _, _ in fwd.get(cid, [])}
-                        if any("std[" in d and "thread::lifecycle::spawn_unchecked::{closure#1}" in d for d in direct_callees):
+                        direct_callees = {strip_disambig(nd.get(nxt, "")) for nxt, _, _ in fwd.get(cid, [])}
+                        if "std::thread::lifecycle::spawn_unchecked::{closure#1}" in direct_callees:
                             ok_spawn, spawn_detail = verify_kernel_checker_spawn_candidate(cid, nd, fwd, rev)
                             if ok_spawn:
                                 report["verified_kernel_thread_spawn_candidates"].append(
@@ -2362,12 +2503,15 @@ def run_self_test(repo: Path) -> int:
         assert any("static-address" in x for x in b)
         assert any("leap-elab-lib" in x and "missing" in x for x in b)
 
-        # 6b. Exact checker-thread spawn candidate check accepts valid Checkers::start chain and rejects rogue spawn
+        # 6b. Exact checker-thread spawn candidate check accepts valid Checkers::start chain and
+        #     rejects renamed shim, missing Builder wrappers, use-only wrapper/start edges, unioned
+        #     two-wrapper exits, rogue callers, rogue extra use, and rogue forward boundaries.
         good_spawn_nd = {
             "10": "core[62e9]::ops::function::FnOnce::call_once",
             "11": "std[c60e]::thread::lifecycle::spawn_unchecked::{closure#1}",
             "12": "leap_kernel[435e]::parse::checkers::spawn::{closure#1}",
             "13": "leap_kernel[435e]::parse::checkers::{impl#2}::start::{closure#0}",
+            "14": "leap_kernel[435e]::parse::checkers::serve",
             "20": "std[c60e]::thread::lifecycle::spawn_unchecked",
             "21": "std[c60e]::thread::builder::{impl#0}::spawn_unchecked",
             "22": "std[c60e]::thread::builder::{impl#0}::spawn",
@@ -2375,28 +2519,71 @@ def run_self_test(repo: Path) -> int:
             "24": "leap_kernel[435e]::parse::checkers::{impl#2}::start",
         }
         good_spawn_fwd = {
-            "10": [("11", "call", "s:1")],
-            "11": [("12", "call", "s:2")],
-            "12": [("13", "call", "s:3")],
+            "10": [("11", "call", "s:1"), ("11", "use", "s:1")],
+            "11": [("12", "call", "s:2"), ("12", "use", "s:2")],
+            "12": [("13", "call", "s:3"), ("13", "use", "s:3")],
+            "13": [("14", "call", "s:4"), ("14", "use", "s:4")],
         }
         good_spawn_rev = {
-            "10": [("20", "vtable", "s:0")],
-            "20": [("21", "call", "s:0")],
+            "10": [("20", "vtable", "s:0"), ("20", "use", "s:0")],
+            "20": [("21", "call", "s:0"), ("21", "use", "s:0")],
             "21": [("22", "call", "s:0"), ("23", "use", "s:0")],
             "22": [("23", "inline", "s:0")],
-            "23": [("24", "call", "s:0")],
+            "23": [("24", "call", "s:0"), ("24", "use", "s:0")],
         }
-        ok_sp, _ = verify_kernel_checker_spawn_candidate("10", good_spawn_nd, good_spawn_fwd, good_spawn_rev)
-        assert ok_sp, "6b valid checker-thread spawn candidate was rejected"
-        bad_spawn_rev = dict(good_spawn_rev)
-        bad_spawn_rev["23"] = [("24", "call", "s:0"), ("99", "call", "s:0")]
+        ok_sp, sp_msg = verify_kernel_checker_spawn_candidate("10", good_spawn_nd, good_spawn_fwd, good_spawn_rev)
+        assert ok_sp and "diagnostic only" in sp_msg and "parse::checkers::serve" in sp_msg, f"6b valid rejected: {sp_msg}"
+
+        # 6b.1: Renamed shim MUST be rejected
+        nd_renamed_shim = dict(good_spawn_nd, **{"10": "leap_kernel[435e]::evil::renamed_shim"})
+        assert not verify_kernel_checker_spawn_candidate("10", nd_renamed_shim, good_spawn_fwd, good_spawn_rev)[0], "6b.1 renamed shim accepted"
+
+        # 6b.2: Missing Builder wrappers (lifecycle::spawn_unchecked called directly by checkers::spawn) MUST be rejected
+        rev_no_builder = dict(good_spawn_rev, **{"20": [("23", "call", "s:0")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, good_spawn_fwd, rev_no_builder)[0], "6b.2 missing Builder accepted"
+
+        # 6b.3: Missing Builder::spawn (only 'use' from checkers::spawn into Builder::spawn_unchecked) MUST be rejected
+        rev_no_builder_spawn = dict(good_spawn_rev, **{"21": [("23", "use", "s:0")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, good_spawn_fwd, rev_no_builder_spawn)[0], "6b.3 missing Builder::spawn accepted"
+
+        # 6b.4: Only a 'use' edge from wrapper spawn::{closure#1} to start::{closure#0} MUST be rejected
+        fwd_use_only_wrapper = dict(good_spawn_fwd, **{"12": [("13", "use", "s:3")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, fwd_use_only_wrapper, good_spawn_rev)[0], "6b.4 use-only wrapper edge accepted"
+
+        # 6b.5: Unioned exits across two wrappers (second wrapper only has 'use' to start::{closure#0}) MUST be rejected
+        nd_two_wrappers = dict(good_spawn_nd, **{"12b": "leap_kernel[435e]::parse::checkers::spawn::{closure#1}"})
+        fwd_two_wrappers = dict(
+            good_spawn_fwd,
+            **{
+                "11": [("12", "call", "s:2"), ("12b", "call", "s:2")],
+                "12b": [("13", "use", "s:3")],
+            },
+        )
+        assert not verify_kernel_checker_spawn_candidate("10", nd_two_wrappers, fwd_two_wrappers, good_spawn_rev)[0], "6b.5 unioned wrapper exits accepted"
+
+        # 6b.6: Missing or use-only start::{closure#0} -> serve continuation MUST be rejected
+        fwd_use_only_serve = dict(good_spawn_fwd, **{"13": [("14", "use", "s:4")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, fwd_use_only_serve, good_spawn_rev)[0], "6b.6 use-only serve edge accepted"
+        nd_bad_serve = dict(good_spawn_nd, **{"14": "leap_kernel[435e]::evil::other_fn"})
+        assert not verify_kernel_checker_spawn_candidate("10", nd_bad_serve, good_spawn_fwd, good_spawn_rev)[0], "6b.6b wrong serve target accepted"
+
+        # 6b.7: Rogue reverse caller of checkers::spawn and rogue forward leap_kernel boundary MUST be rejected
+        bad_spawn_rev = dict(good_spawn_rev, **{"23": [("24", "call", "s:0"), ("99", "call", "s:0")]})
         bad_spawn_nd = dict(good_spawn_nd, **{"99": "leap_kernel[435e]::evil::other_spawner"})
-        ok_sp_bad1, _ = verify_kernel_checker_spawn_candidate("10", bad_spawn_nd, good_spawn_fwd, bad_spawn_rev)
-        assert not ok_sp_bad1, "6b rogue reverse caller was NOT rejected"
-        bad_spawn_fwd = dict(good_spawn_fwd)
-        bad_spawn_fwd["11"] = [("12", "call", "s:2"), ("99", "call", "s:2")]
-        ok_sp_bad2, _ = verify_kernel_checker_spawn_candidate("10", bad_spawn_nd, bad_spawn_fwd, good_spawn_rev)
-        assert not ok_sp_bad2, "6b rogue forward leap_kernel boundary was NOT rejected"
+        assert not verify_kernel_checker_spawn_candidate("10", bad_spawn_nd, good_spawn_fwd, bad_spawn_rev)[0], "6b.7a rogue reverse caller accepted"
+        bad_spawn_fwd = dict(good_spawn_fwd, **{"11": [("12", "call", "s:2"), ("99", "call", "s:2")]})
+        assert not verify_kernel_checker_spawn_candidate("10", bad_spawn_nd, bad_spawn_fwd, good_spawn_rev)[0], "6b.7b rogue forward boundary accepted"
+
+        # 6b.8: Extra 'use' into Builder::spawn_unchecked from a different checkers::spawn node MUST be rejected
+        nd_other_spawn = dict(good_spawn_nd, **{"23b": "leap_kernel[435e]::parse::checkers::spawn"})
+        rev_other_use = dict(good_spawn_rev, **{"21": [("22", "call", "s:0"), ("23b", "use", "s:0")]})
+        assert not verify_kernel_checker_spawn_candidate("10", nd_other_spawn, good_spawn_fwd, rev_other_use)[0], "6b.8 unrelated extra use accepted"
+
+        # 6b.9: Shim missing 'call' edge or missing 'vtable' reverse edge MUST be rejected
+        fwd_shim_use_only = dict(good_spawn_fwd, **{"10": [("11", "use", "s:1")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, fwd_shim_use_only, good_spawn_rev)[0], "6b.9a use-only shim accepted"
+        rev_no_vtable = dict(good_spawn_rev, **{"10": [("20", "use", "s:0")]})
+        assert not verify_kernel_checker_spawn_candidate("10", good_spawn_nd, good_spawn_fwd, rev_no_vtable)[0], "6b.9b missing vtable edge accepted"
 
         # 7. Per-process worker/client separation, virtual & static-address rows, missing watched symbols,
         #    and summarize.py contamination rejection
