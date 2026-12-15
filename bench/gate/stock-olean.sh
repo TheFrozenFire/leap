@@ -2184,7 +2184,7 @@ open Lean Elab Command in
 def main : IO Unit := pure ()
 LEAN
 
-HOME_NAME=la-ws build la-build-1 "$w/la-ws" --no-olean LibA LibB LibC LibD LibW1 LibW2 LibSrc laexe; c_la_b1=$?
+HOME_NAME=la-ws build la-build-1 "$w/la-ws" --no-olean LibA LibB LibC LibD LibW1 LibW2 LibSrc Exe.Main; c_la_b1=$?
 # LibNoImport uses `-DlaDep.flag=true` without importing `LaDep`: must fail (no cross-module option leakage).
 HOME_NAME=la-ws build la-noimp "$w/la-ws" --no-olean LibNoImport; c_la_noimp=$?
 
@@ -2309,13 +2309,17 @@ HOME_NAME=la-weak build la-weak-b2 "$w/la-weak" --no-olean WLib; c_la_wb2=$?
 # 3. Real 20k heartbeat enforcement + warm cache invalidation on `moreLeanArgs` and `weakLeanArgs` changes.
 cat > "$w/la-hb/Hb.lean" <<'LEAN'
 import Lean
+def laBump : Nat → Nat
+  | 0 => 0
+  | n + 1 => laBump n
 open Lean Meta Elab Command in
 #eval show CommandElabM Unit from do
   IO.println s!"HB_OPT={maxHeartbeats.get (← getOptions)}"
 open Lean Meta Elab Command in
 run_cmd liftTermElabM do
-  let e := mkApp2 (mkConst ``Nat.add) (toExpr (120 : Nat)) (toExpr (120 : Nat))
-  for _ in [:2500] do
+  let e := mkApp (mkConst ``laBump) (toExpr (120 : Nat))
+  for _ in [:2000] do
+    Meta.resetCache
     let _ ← whnf e
     Core.checkSystem "la_hb_test"
 LEAN
@@ -2336,6 +2340,8 @@ la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=20000"]'
 HOME_NAME=la-hb build la-hb-weak-20 "$w/la-hb" --no-olean Hb; c_la_hw20=$?
 la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=200000"]'
 HOME_NAME=la-hb build la-hb-weak-200 "$w/la-hb" --no-olean Hb; c_la_hw200=$?
+la_write_hb_toml 'weakLeanArgs = ["-DmaxHeartbeats=20000"]'
+HOME_NAME=la-hb build la-hb-weak-20-again "$w/la-hb" --no-olean Hb; c_la_hw20b=$?
 
 # 4. Diagnostics on malformed/invalid `-D` in `moreLeanArgs`, with unused bad libs not breaking unrelated targets.
 cat > "$w/la-diag/lakefile.toml" <<'TOML'
@@ -2374,14 +2380,14 @@ HOME_NAME=la-diag build la-diag-wtype "$w/la-diag" --no-olean BadWeakType; c_la_
 
 la_detail=$(python3 - "$out" "$c_la_b1" "$c_la_noimp" "$c_la_lc" "$c_la_ld" "$c_la_depw" \
   "$c_la_lspc" "$c_la_lspd" "$c_la_lspn" "$c_la_lspa" "$c_la_wb1" "$c_la_wl" "$c_la_wb2" \
-  "$c_la_hm200" "$c_la_hm200w" "$c_la_hm20" "$c_la_hw20" "$c_la_hw200" \
+  "$c_la_hm200" "$c_la_hm200w" "$c_la_hm20" "$c_la_hw20" "$c_la_hw200" "$c_la_hw20b" \
   "$c_la_dg" "$c_la_dne" "$c_la_dtr" "$c_la_dty" "$c_la_duk" "$c_la_dwt" <<'PY'
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 codes = [int(x) for x in sys.argv[2:]]
 (c_b1, c_noimp, c_lc, c_ld, c_depw,
  c_lspc, c_lspd, c_lspn, c_lspa, c_wb1, c_wl, c_wb2,
- c_hm200, c_hm200w, c_hm20, c_hw20, c_hw200,
+ c_hm200, c_hm200w, c_hm20, c_hw20, c_hw200, c_hw20b,
  c_dg, c_dne, c_dtr, c_dty, c_duk, c_dwt) = codes
 
 def rd(name): return (out / f"{name}.log").read_text()
@@ -2434,6 +2440,7 @@ assert c_hm200w == 0 and "Workspace modules up to date" in rd("la-hb-more-200-wa
 assert c_hm20 != 0 and "HB_OPT=20000" in rd("la-hb-more-20") and "heartbeats" in rd("la-hb-more-20").lower(), f"la-hb-more-20 did not enforce 20k ({c_hm20}): {rd('la-hb-more-20')}"
 assert c_hw20 != 0 and "HB_OPT=20000" in rd("la-hb-weak-20") and "heartbeats" in rd("la-hb-weak-20").lower(), f"la-hb-weak-20 did not enforce 20k ({c_hw20}): {rd('la-hb-weak-20')}"
 assert c_hw200 == 0 and "HB_OPT=200000" in rd("la-hb-weak-200"), f"la-hb-weak-200 failed ({c_hw200}): {rd('la-hb-weak-200')}"
+assert c_hw20b != 0 and "HB_OPT=20000" in rd("la-hb-weak-20-again") and "heartbeats" in rd("la-hb-weak-20-again").lower(), f"la-hb-weak-20-again reused stale 200k cache ({c_hw20b}): {rd('la-hb-weak-20-again')}"
 
 # 4. Diagnostics
 assert c_dg == 0, f"la-diag-good failed ({c_dg}): {rd('la-diag-good')}"
