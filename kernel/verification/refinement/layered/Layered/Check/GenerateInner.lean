@@ -1198,28 +1198,26 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
   obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
   cases bp with
   | true =>
-    simp only [not_true_eq_false, ↓reduceIte] at h
+    change Result.ok (core.result.Result.Ok false, ck) = Result.ok (core.result.Result.Ok b, ck') at h
     have h' := Result.ok_injective h
     simp only [Prod.mk.injEq] at h'
     obtain ⟨-, rfl⟩ := h'
     exact ⟨G, QuotePost.refl hinv ho, fun _ => .inl hbp⟩
   | false =>
-    simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at h
+    change (if Slice.len inds = 1#usize then _ else _) = _ at h
     split at h
     · rename_i hi1
-      have hil : inds.val.length = 1 := by
-        have := congrArg UScalar.val hi1
-        simpa [Slice.len] using this
+      have hil : inds.val.length = 1 := congrArg UScalar.val hi1
+      dsimp only at h
       split at h
       · rename_i hc1
-        have hcl : ctors.val.length = 1 := by
-          have := congrArg UScalar.val hc1
-          simpa [Slice.len] using this
+        have hcl : ctors.val.length = 1 := congrArg UScalar.val hc1
         obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
         have hc0v := Layered.Nbe.slice_index_usize_eq hc0
-        have hctors : ctors.val = [c0] := by
-          match hcs : ctors.val, hcl, hc0v with
-          | [x], _, hx => simp at hx; rw [hx]
+        obtain ⟨ctor, hctors⟩ := List.length_eq_one_iff.mp hcl
+        have hctor : ctor = c0 := by
+          simpa [hctors] using hc0v
+        have hctors : ctors.val = [c0] := hctors.trans (congrArg List.singleton hctor)
         obtain ⟨rc, hrc⟩ := ho.decodes (hctys c0 (by rw [hctors]; simp))
         obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok h hinv ho hrc hps
         exact ⟨G', hq', fun hb => .inr (.inr ⟨hil, c0, rc, hctors, hrc, hfix hb⟩)⟩
@@ -1228,8 +1226,9 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
         simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
         obtain ⟨rfl, rfl⟩ := h'
         refine ⟨G, QuotePost.refl hinv ho, fun hb => .inr (.inl ⟨hil, ?_⟩)⟩
-        have hle : ctors.val.length ≤ 1 := by simpa using hb
-        have hne : ctors.val.length ≠ 1 := fun heq => hc1 (UScalar.eq_of_val_eq (by simpa [Slice.len] using heq))
+        have hgt : ¬ Slice.len ctors > 1#usize := of_decide_eq_false hb
+        have hle : ctors.val.length ≤ 1 := Nat.le_of_not_gt hgt
+        have hne : ctors.val.length ≠ 1 := fun heq => hc1 (UScalar.eq_of_val_eq heq)
         have : ctors.val.length = 0 := by omega
         exact List.eq_nil_of_length_eq_zero this
     · have h' := Result.ok_injective h
