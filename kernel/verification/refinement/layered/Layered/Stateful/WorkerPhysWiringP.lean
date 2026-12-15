@@ -7,7 +7,7 @@ import LeapRefinement.Host.Twin.Bodies.L021_1
 
 Composes `engine_is_level_zero_worker_phys_runP` (via `Leap.Host.Transfer.nbe.Engine.level_eq_src`),
 `diagnostic_verdict_phys_frameP` (`WorkerVerdictPhysP`), and the pre-verdict
-worker theorems (`EvalPollSimWorkerSpecs`) directly to prove `check_typed_worker_phys_runP`
+worker frames to prove `check_typed_worker_phys_runP`
 across all paths of `Twin.Body.Kernel.check.check_typed` (including the `Invalid` retry and
 `DeclTypeMismatch` read-back paths, frame §4.1, plan §4 row 4).
 -/
@@ -658,19 +658,23 @@ private theorem restorePending {rows : U32 → Option env.Decl} {en out : nbe.En
 
 namespace EvalPollSim
 /-- Worker pre-verdict physical run frame for `nbe.Engine.check_telescope en ty` (`stateful-layer-plan.md` §4 row 4–5).
-Takes `ty.val < termLen en.t.scope`. Leaves `en.t` unchanged. -/
+The initial packed read bounds `ty`. The terms are unchanged. -/
 theorem engine_check_telescope_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {ty : U32}
     {res : core.result.Result U32 nbe.Fail}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (hty : ty.val < termLen en.t.scope)
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (hleg : AllReplies (LegalReply pureClosures own) used)
     (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope en ty).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope en ty).entry used =
       .ok ((res, en'), [])) :
     WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
   rw [Engine.check_telescope.eq_body] at hrun
-  obtain ⟨_, _, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨vw, view, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨_, _, packed, hrun⟩ := body_bind_ok hrun
+  have hv := nbe.Engine.view.phys_kept en.t en vw view hp.terms hp.keeps
+  have src := Leap.Host.Transfer.nbe.View.impl.packed_src
+    (hv.1 ▸ hp.terms.store.terms.store.packed) hleg packed
+  have hty := hp.terms.store.terms.store.packed.some_lt (view_packed_cell src hv hp.terms)
   obtain ⟨_, cut⟩ := body_prefix _ _ packed
   have legal := allReplies_suffix (cut ▸ hleg)
   iterate 2 obtain ⟨_, _, hrun⟩ := body_bind_lift_ok hrun
@@ -799,7 +803,7 @@ end EvalPollSim
 private theorem workerCheckDeclType_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en) (hty : ty.val < termLen en.t.scope)
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.nbe.Engine.check_decl_type en ty).eval
       (Twin.Body.Kernel.nbe.Engine.check_decl_type en ty).entry q = .ok ((r, en'), rest)) :
@@ -811,7 +815,7 @@ private theorem workerCheckDeclType_physP {own : Option InputId} {rows : U32 →
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
-  obtain ⟨hpost1, ht1⟩ := engine_check_telescope_worker_phys_runP (rows := rows) hwf hp hty hlegU (body_truncate _ teleRun)
+  obtain ⟨hpost1, ht1⟩ := engine_check_telescope_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ teleRun)
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
@@ -1403,7 +1407,7 @@ end EvalPollSim
 
 /-- frame §4.1, plan §4 row 4: End-to-end physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `Twin.Body.Kernel.check.check_typed`, composed
-directly from HostRef's seven pre-verdict worker theorems (`EvalPollSimWorkerSpecs`),
+directly from the pre-verdict worker frames,
 `engine_is_level_zero_worker_phys_runP`, and `diagnostic_verdict_phys_frameP`, covering
 all paths including the `Invalid` retry and `DeclTypeMismatch` read-back paths. -/
 theorem check_typed_worker_phys_runP
@@ -1412,7 +1416,6 @@ theorem check_typed_worker_phys_runP
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (hty : d.ty.val < termLen en.t.scope)
     (hval : ∀ v, value = some v → v.val < termLen en.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.check.check_typed en d value isThm).eval
@@ -1443,7 +1446,7 @@ theorem check_typed_worker_phys_runP
   rw [Twin.Body.Kernel.check.check_typed.eq_body] at run
   obtain ⟨⟨tyRes, en1⟩, q1, tyRun, run⟩ := body_bind_ok run
   obtain ⟨⟨hp1, hErr1⟩, legal1⟩ :=
-    workerCheckDeclType_physP (rows := rows) hwf hp hty legal tyRun
+    workerCheckDeclType_physP (rows := rows) hwf hp legal tyRun
   obtain ⟨mappedRes, hmapErr, run⟩ := body_bind_lift_ok run
   have hMapErrOK : WorkerEngineNamesOK rows en → ∀ err, mappedRes = .Err err →
       ErrorPhysOK err en1.env.names ∧
