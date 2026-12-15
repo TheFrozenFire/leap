@@ -942,7 +942,17 @@ private theorem declare_constant_armP {s s' : parse.Input} {k : Model.K}
   obtain ⟨kind, noId, opaqueValue, noFp, typeDen, valueDen, flags⟩ := install_input_facts den hfp
   obtain ⟨refused, accepted⟩ := install_run_pass hrep (allReplies_suffix (cursor ▸ hq))
     install_scope_src parse.validate_signature_constant_src kind noId opaqueValue noFp
-    insert_decl_refused fingerprint_of_src fingerprint_of_rep typeDen valueDen run
+    insert_decl_refused
+    (fun rep legal run =>
+      let p := rep.2.2.1.core
+      Leap.Host.Transfer.declaration.identical.fingerprint_of_src
+        p.terms.levels.mem p.terms.store.terms.store p.keys.tables.2.1 p.keys.tables.1
+        (fun _ flat => by
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, unpacked⟩ := p.unpacked
+          dsimp only [alloc.sync.Arc.deref] at flat
+          rw [unpacked] at flat; cases flat)
+        legal run)
+    fingerprint_of_rep typeDen valueDen run
   cases result with
   | Err err =>
     have core := refused err rfl

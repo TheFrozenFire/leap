@@ -1450,7 +1450,8 @@ private theorem import_pack_matches
   obtain ⟨wireOrder, declBounds, nameBounds, closedLevels⟩ :=
     import_close_artifact_tables prior rep.packed growth ordered declKeys names levels
   obtain ⟨levelBounds, levelClosed⟩ := import_artifact_level_evidence (s := run.closed) closedLevels
-  have packed := installedRows_from_owned_twin_src rep.views.copyMapsUnpacked.2 run.pack
+  have packed := Leap.Host.Transfer.parse.artifact.InstalledRows.from_owned_src
+    run.packLegal (BodyRun.truncate run.pack)
   have checked := installedRows_from_owned_matches (rawProv := tag) (direct := run.imports.direct) (rawHash := hash)
     rep moduleArg.nameEq moduleArg.toolchainEq run.ownName direct packed
     (by rwa [moduleEntries]) declBounds nameBounds levelBounds levelClosed

@@ -542,12 +542,11 @@ theorem declaration.identical.Fingerprints.expr_src {o : Option InputId} {input 
 
 private theorem identityRead_of_flat {o : Option InputId} {input : parse.Input}
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities) :
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) :
     IdentityRead o input := fun hq hrun =>
-  parse.views.Input.declaration_identity_encode_src hdecls hid hq hrun
+  parse.views.Input.declaration_identity_encode_src hdecls hq hrun
 
-/-- Replay `Fingerprints::constant` on legal reads from the concrete name-arena and view-identity backing. -/
+/-- Replay `Fingerprints::constant` on legal reads from the concrete name-arena and decl-map backing. -/
 theorem declaration.identical.Fingerprints.constant_src {o : Option InputId} {input : parse.Input}
     {fp : declaration.identical.Fingerprints} {n : U32}
     {q rest : Cursor pureSignature}
@@ -555,12 +554,11 @@ theorem declaration.identical.Fingerprints.constant_src {o : Option InputId} {in
     (names : ArenaWF input.env.names)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (Twin.Body.Kernel.declaration.identical.Fingerprints.constant fp input n).eval
       (Twin.Body.Kernel.declaration.identical.Fingerprints.constant fp input n).entry q = ok (out, rest)) :
     fp.constant input n = ok out :=
-  fingerprint_constant_src names (identityRead_of_flat hdecls hid) hq h
+  fingerprint_constant_src names (identityRead_of_flat hdecls) hq h
 
 /-- Replay `Fingerprints::constant_expr` on legal reads from the concrete backing premises. -/
 theorem declaration.identical.Fingerprints.constant_expr_src {o : Option InputId} {input : parse.Input}
@@ -571,13 +569,12 @@ theorem declaration.identical.Fingerprints.constant_expr_src {o : Option InputId
     (keys : ArenaWF input.env.name_keys)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (Twin.Body.Kernel.declaration.identical.Fingerprints.constant_expr fp input n args).eval
       (Twin.Body.Kernel.declaration.identical.Fingerprints.constant_expr fp input n args).entry q =
         ok (out, rest)) :
     fp.constant_expr input n args = ok out :=
-  fingerprint_constant_expr_src names levels keys (identityRead_of_flat hdecls hid) hq h
+  fingerprint_constant_expr_src names levels keys (identityRead_of_flat hdecls) hq h
 
 /-- Replay `Fingerprints::expr_loop` on legal reads with independent `t` and `ev` loop backing premises. -/
 theorem declaration.identical.Fingerprints.expr_loop_src {o : Option InputId} {input : parse.Input}
@@ -590,13 +587,12 @@ theorem declaration.identical.Fingerprints.expr_loop_src {o : Option InputId} {i
     (keys : ArenaWF input.env.name_keys)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (Twin.Body.Kernel.declaration.identical.Fingerprints.expr_loop todo fp input root t ev).eval
       (Twin.Body.Kernel.declaration.identical.Fingerprints.expr_loop todo fp input root t ev).entry q =
         ok (out, rest)) :
     fp.expr_loop todo input root t ev = ok out :=
-  fingerprint_expr_loop_src ⟨tLevels, tScope, evKeys, names, levels, keys, identityRead_of_flat hdecls hid⟩ hq h
+  fingerprint_expr_loop_src ⟨tLevels, tScope, evKeys, names, levels, keys, identityRead_of_flat hdecls⟩ hq h
 
 /-- Replay `Fingerprints::expr` on legal reads from the concrete backing premises (without an abstract
 `declaration_identity` callback). -/
@@ -608,15 +604,14 @@ theorem declaration.identical.Fingerprints.expr_flat_src {o : Option InputId} {i
     (keys : ArenaWF input.env.name_keys) (names : ArenaWF input.env.names)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (Twin.Body.Kernel.declaration.identical.Fingerprints.expr fp input root).eval
       (Twin.Body.Kernel.declaration.identical.Fingerprints.expr fp input root).entry q = ok (out, rest)) :
     fp.expr input root = ok out :=
-  declaration.identical.Fingerprints.expr_src levels scope keys names (identityRead_of_flat hdecls hid) hq h
+  declaration.identical.Fingerprints.expr_src levels scope keys names (identityRead_of_flat hdecls) hq h
 
 /-- Replay `declaration::identical::fingerprint_of` on legal reads: taking `input.fingerprints` leaves all
-arena and view-backing fields unchanged, so `Fingerprints::expr_flat_src` transfers the inner call. -/
+arena and decl-map backing fields unchanged, so `Fingerprints::expr_flat_src` transfers the inner call. -/
 theorem declaration.identical.fingerprint_of_src {o : Option InputId} {input : parse.Input} {e : U32}
     {q rest : Cursor pureSignature}
     {out : core.result.Result U128 (error_ast.Error error.Diagnostic) × parse.Input}
@@ -624,7 +619,6 @@ theorem declaration.identical.fingerprint_of_src {o : Option InputId} {input : p
     (keys : ArenaWF input.env.name_keys) (names : ArenaWF input.env.names)
     (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hid : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord input.views.identities)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (Twin.Body.Kernel.declaration.identical.fingerprint_of input e).eval
       (Twin.Body.Kernel.declaration.identical.fingerprint_of input e).entry q = ok (out, rest)) :
@@ -637,7 +631,7 @@ theorem declaration.identical.fingerprint_of_src {o : Option InputId} {input : p
   dsimp only at h ⊢
   obtain ⟨⟨r, f2⟩, _, hexpr, h⟩ := body_bind_ok h
   have hexpr' : declaration.identical.Fingerprints.expr f { input with fingerprints := f1 } e = ok (r, f2) :=
-    declaration.identical.Fingerprints.expr_flat_src levels scope keys names hdecls hid hq hexpr
+    declaration.identical.Fingerprints.expr_flat_src levels scope keys names hdecls hq hexpr
   rw [hexpr', bind_ok]
   exact (body_lift_ok h).1
 
