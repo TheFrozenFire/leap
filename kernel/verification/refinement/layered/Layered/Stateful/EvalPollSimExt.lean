@@ -978,6 +978,16 @@ theorem universes_imax_wf {u u' : term.Universes} {a b r : U32}
   cases Result.ok_injective h
   exact make_imax_wf hw hfm him
 
+theorem universes_max_wf {u u' : term.Universes} {a b r : U32}
+    (hw : ArenaWF u.levels) (hfm : Layered.Nbe.LevelMapFlatOK u)
+    (h : term.Universes.max u a b = Result.ok (r, u')) :
+    ArenaWF u'.levels ∧ Layered.Nbe.LevelMapFlatOK u' := by
+  unfold term.Universes.max at h
+  obtain ⟨⟨o, src', hnt'⟩, hmx, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact make_max_wf hw hfm hmx
+
 theorem universes_param_levels_wf {u u' : term.Universes} {ps : Slice U32} {r : alloc.vec.Vec U32}
     (hw : ArenaWF u.levels) (hfm : Layered.Nbe.LevelMapFlatOK u)
     (h : term.Universes.param_levels u ps = Result.ok (r, u')) :

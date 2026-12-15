@@ -1,0 +1,426 @@
+import Layered.Stateful.EvalPollSimRel
+import Layered.Stateful.EvalPollSimTelescope
+
+/-! # False-poll simulations of the inductive checking bodies
+
+The polling bodies of `inductive::generate` above the checker, simulated through `FalsePollSim`: a generated run on a
+legal cursor whose consumed polls answered `false` returns what the source returns from a checker equal up to the
+cancellation token. -/
+
+set_option autoImplicit false
+
+namespace Layered.Stateful.EvalPollSim
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
+open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
+open Layered.Terms Layered.Check Layered.Stateful
+
+/-- The checker facts a polling step keeps from `ck` to `ck'`. -/
+def CheckerStepPost (ck ck' : check.Checker) : Prop :=
+  EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en)
+
+theorem CheckerStepPost.refl {ck : check.Checker} (h : EvalTransferWF ck.en) : CheckerStepPost ck ck :=
+  ⟨h, EngineStepFrame.refl _, id⟩
+
+theorem CheckerStepPost.trans {a b c : check.Checker} (h₁ : CheckerStepPost a b) (h₂ : CheckerStepPost b c) :
+    CheckerStepPost a c :=
+  ⟨h₂.1, h₁.2.1.trans h₂.2.1, fun h => h₂.2.2 (h₁.2.2 h)⟩
+
+theorem CheckerStepPost.of_en_eq {a a' b : check.Checker} (he : a'.en = a.en) (h : CheckerStepPost a' b) :
+    CheckerStepPost a b := by
+  unfold CheckerStepPost at h ⊢
+  rw [← he]
+  exact h
+
+/-- The source value of a generated value: every checker it holds carries the source token. -/
+class TokMap (α : Type) where
+  tmap : limits.CancelToken → α → α
+
+instance (priority := low) TokMap.keep {α : Type} : TokMap α := ⟨fun _ a => a⟩
+instance : TokMap check.Checker := ⟨withTokenChecker⟩
+instance {α β : Type} [TokMap α] [TokMap β] : TokMap (α × β) := ⟨fun t p => (TokMap.tmap t p.1, TokMap.tmap t p.2)⟩
+instance {α β : Type} [TokMap α] [TokMap β] : TokMap (Sum α β) := ⟨fun t => Sum.map (TokMap.tmap t) (TokMap.tmap t)⟩
+
+/-- A generated value and the source value it simulates from the source token `tok₀`: the source value is the generated
+one with the source token, and the checker `ckOf` reads from it keeps the step facts from `ck`. -/
+def TokRel {α : Type} [TokMap α] (tok₀ : limits.CancelToken) (ck : check.Checker) (ckOf : α → check.Checker)
+    (a b : α) : Prop :=
+  b = TokMap.tmap tok₀ a ∧ CheckerStepPost ck (ckOf a)
+
+section
+variable {I : Type} {In Out : I → Type} {spec : ∀ i, In i → Cursor pureSignature → Out i → Cursor pureSignature → Prop}
+variable {own : Option InputId}
+
+/-- A checker call whose generated runs simulate the source at the source token. -/
+theorem FalsePollSim.checker {α : Type} [TokMap α] {b : Body pureSignature (α × check.Checker)}
+    {src : Result (α × check.Checker)} {tok₀ : limits.CancelToken} {ck : check.Checker}
+    (h : ∀ q a rest, b.eval b.entry q = .ok (a, rest) → AllReplies (LegalReply pureClosures own) q →
+      (∀ u, q = u ++ rest → AllFalsePolls u) →
+      src = .ok (a.1, withTokenChecker tok₀ a.2) ∧ EvalTransferWF a.2.en ∧ EngineStepFrame ck.en a.2.en ∧
+        (RecordedModeOK ck.en → RecordedModeOK a.2.en))
+    (keep : ∀ x : α, TokMap.tmap tok₀ x = x) :
+    MBodySpec spec (FalsePollSim own src (TokRel tok₀ ck Prod.snd)) (MBody.ofBody b) :=
+  FalsePollSim.ofBody fun q a rest run legal hfalse =>
+    let ⟨hsrc, wf, frame, mode⟩ := h q a rest run legal hfalse
+    ⟨_, hsrc, congrArg₂ Prod.mk (keep a.1).symm rfl, wf, frame, mode⟩
+end
+
+/-- A legal run of `term::Terms::max` is the source maximum. -/
+theorem terms_max_flat_src {t : term.Terms} {a b : U32} {r : U32 × term.Terms} {own : Option InputId}
+    {q rest : Cursor pureSignature} (hw : ArenaWF t.u.levels) (hfm : Layered.Nbe.LevelMapFlatOK t.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.max t a b).eval (Twin.Body.Kernel.term.Terms.max t a b).entry q =
+      .ok (r, rest)) :
+    t.max a b = .ok r := by
+  rw [Twin.Body.Kernel.term.Terms.max.eq_body] at run
+  unfold term.Terms.max
+  obtain ⟨⟨i, u⟩, _, maxRun, run⟩ := body_bind_ok run
+  rw [term.Universes.max_src hw hfm legal maxRun, bind_ok]
+  exact (body_lift_ok run).1
+
+/-- The engine after `term::Terms::max` keeps the transfer invariants and extends its terms. -/
+theorem terms_max_engine {en : nbe.Engine} {a b i : U32} {t' : term.Terms} (hwf : EvalTransferWF en)
+    (h : en.t.max a b = .ok (i, t')) :
+    EvalTransferWF { en with t := t' } ∧ EngineStepFrame en { en with t := t' } := by
+  unfold term.Terms.max at h
+  obtain ⟨⟨i0, u⟩, hu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hw, hfm⟩ := Ext.universes_max_wf hwf.termLevelsWF hwf.termLevelMapFlat hu
+  have ext := universes_max_extends hwf.termLevelsWF hu
+  refine ⟨evalTransferWF_withTerms_levels hwf ⟨hwf.storeWF, hw, ⟨hwf.hintHeadsFlat, hwf.hintPrevFlat⟩⟩ hfm,
+    rfl, rfl, ?_⟩
+  exact ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+    List.prefix_refl _, arenaVals_prefix_of_extends hwf.termLevelsWF hw ext⟩
+
+/-- A checker call whose generated runs simulate the source at the source token, as a body. -/
+theorem BodySim.checker {own : Option InputId} {α : Type} [TokMap α] {b : Body pureSignature (α × check.Checker)}
+    {src : Result (α × check.Checker)} {tok₀ : limits.CancelToken} {ck : check.Checker}
+    (h : ∀ q a rest, b.eval b.entry q = .ok (a, rest) → AllReplies (LegalReply pureClosures own) q →
+      (∀ u, q = u ++ rest → AllFalsePolls u) →
+      src = .ok (a.1, withTokenChecker tok₀ a.2) ∧ EvalTransferWF a.2.en ∧ EngineStepFrame ck.en a.2.en ∧
+        (RecordedModeOK ck.en → RecordedModeOK a.2.en))
+    (keep : ∀ x : α, TokMap.tmap tok₀ x = x) :
+    BodySim own b src (TokRel tok₀ ck Prod.snd) :=
+  fun q a rest run legal hfalse =>
+    let ⟨hsrc, wf, frame, mode⟩ := h q a rest run legal hfalse
+    ⟨_, hsrc, congrArg₂ Prod.mk (keep a.1).symm rfl, wf, frame, mode⟩
+
+/-- The result of one step of `type_former_telescope_loop`. -/
+abbrev TypeFormerOut :=
+  Sum (Usize × U32 × U32 × check.Checker × alloc.vec.Vec U32)
+    (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker × alloc.vec.Vec U32)
+
+/-- The checker of a `type_former_telescope_loop` result. -/
+def typeFormerChecker : TypeFormerOut → check.Checker
+  | .inl (_, _, _, c, _) => c
+  | .inr (_, c, _) => c
+
+/-- The value a `type_former_telescope_loop` step binds after its parameter or index check. -/
+abbrev TypeFormerStep :=
+  Sum (check.Checker × alloc.vec.Vec U32 × Option U32 × U32 × U32)
+    (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+
+def typeFormerStepChecker : TypeFormerStep → check.Checker
+  | .inl (c, _, _, _, _) => c
+  | .inr (_, c) => c
+
+/-- The arguments of the next `type_former_telescope_loop` iteration. -/
+abbrev TypeFormerArgs :=
+  check.Checker × U32 × Usize × Bool × alloc.vec.Vec U32 × U32 × Usize × Option U32
+
+/-- The value a `type_former_telescope_loop` step binds after substituting and normalizing the codomain. -/
+abbrev TypeFormerNext :=
+  Sum (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+    (Sum TypeFormerArgs (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) ×
+      check.Checker × alloc.vec.Vec U32))
+
+def typeFormerNextChecker : TypeFormerNext → check.Checker
+  | .inl (_, c) => c
+  | .inr (.inl (c, _, _, _, _, _, _, _)) => c
+  | .inr (.inr (_, c, _)) => c
+
+/-- The value a `type_former_telescope_loop` step decides to return or to continue with. -/
+abbrev TypeFormerExit := Sum (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) ×
+  check.Checker × alloc.vec.Vec U32) TypeFormerArgs
+
+def typeFormerExitChecker : TypeFormerExit → check.Checker
+  | .inl (_, c, _) => c
+  | .inr (c, _, _, _, _, _, _, _) => c
+
+/-- The value a parameter step of `type_former_telescope_loop` binds. -/
+abbrev TypeFormerParam :=
+  Sum (check.Checker × alloc.vec.Vec U32 × U32)
+    (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+
+def typeFormerParamChecker : TypeFormerParam → check.Checker
+  | .inl (c, _, _) => c
+  | .inr (_, c) => c
+
+/-- The value the parameter comparison of `type_former_telescope_loop` binds after the sort check. -/
+abbrev TypeFormerSorted :=
+  Sum check.Checker (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+
+def typeFormerSortedChecker : TypeFormerSorted → check.Checker
+  | .inl c => c
+  | .inr (_, c) => c
+
+/-- The value the parameter comparison of `type_former_telescope_loop` binds after the definitional check. -/
+abbrev TypeFormerCompared :=
+  Sum (core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+    (check.Checker × alloc.vec.Vec U32 × U32)
+
+def typeFormerComparedChecker : TypeFormerCompared → check.Checker
+  | .inl (_, c) => c
+  | .inr (c, _, _) => c
+
+theorem inductive_type_former_telescope_loop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {ck : check.Checker} {ty : U32} {np : Usize} {first : Bool} {params : alloc.vec.Vec U32} {ty1 : U32}
+    {count : Usize} {indexLevel : Option U32} {q rest : Cursor pureSignature} {w : TypeFormerOut}
+    (hwf : EvalTransferWF ck.en)
+    (run : (Twin.Body.Kernel.inductive.type_former_telescope_loop ck ty np first params ty1 count indexLevel).eval
+      (Twin.Body.Kernel.inductive.type_former_telescope_loop ck ty np first params ty1 count indexLevel).entry q =
+        .ok (w, rest)) :
+    FalsePollSim own
+      (inductive.type_former_telescope_loop (withTokenChecker tok₀ ck) ty np first params ty1 count indexLevel)
+      (TokRel tok₀ ck typeFormerChecker) q w rest := by
+  rw [Twin.Body.Kernel.inductive.type_former_telescope_loop.eq_body] at run
+  let spec (_ : Unit)
+      (p : check.Checker × U32 × Usize × Bool × alloc.vec.Vec U32 × U32 × Usize × Option U32)
+      (start : Cursor pureSignature) (out : TypeFormerOut) (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (EvalTransferWF p.1.en →
+        FalsePollSim own (inductive.type_former_telescope_loop (withTokenChecker tok₀ p.1) p.2.1 p.2.2.1
+          p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2)
+          (TokRel tok₀ p.1 typeFormerChecker) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (ck, ty, np, first, params, ty1, count, indexLevel)
+    q w rest run).2 hwf
+  intro _ ⟨c, tyA, npA, firstA, paramsA, tyB, countA, levelA⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun hwfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.type_former_telescope_loop (withTokenChecker tok₀ c) tyA npA
+    firstA paramsA tyB countA levelA) (TokRel tok₀ c typeFormerChecker)) _) callCore hcalls start value finish run
+  rw [inductive.type_former_telescope_loop.eq_def]
+  refine FalsePollSim.bind (R := fun s s' => s = s' ∧ s = c.en.t.scope) hpre
+    (FalsePollSim.lift fun s hs => ⟨s, hs, rfl, (Result.ok_injective hs).symm⟩) fun s s' hs => ?_
+  obtain ⟨rfl, rfl⟩ := hs
+  refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.ofBody fun q nv rest nodeRun legal _ =>
+    ⟨nv, scope_backend.Storage.view_node_src hwfC.storeWF.packed hwfC.storeWF.extra legal nodeRun, rfl⟩)
+    fun nv nv' hnv => ?_
+  subst hnv
+  cases nv
+  case Pi a b =>
+    refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerStepChecker) hpre ?_ fun s1 s1' hs1 => ?_
+    · refine FalsePollSim.dite (fun hlt => ?_) (fun hlt => ?_)
+      · rw [ite_eq_left hlt]
+        refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerParamChecker) hpre ?_ fun s2 s2' hs2 => ?_
+        · refine FalsePollSim.dite (fun hf => ?_) (fun hf => ?_)
+          · rw [ite_eq_left hf]
+            refine FalsePollSim.bind (R := fun r r' => r' = (r.1, withTokenChecker tok₀ r.2) ∧ r.2.en = c.en) hpre
+              (FalsePollSim.ofBody fun q r rest uRun legal _ => ?_) fun r r' hr => ?_
+            · obtain ⟨src, hen⟩ := inductive_unannotated_flat_src hwfC legal uRun
+              exact ⟨_, (inductive_unannotated_tok tok₀ c r.2 a r.1 src).1, rfl, hen⟩
+            · obtain ⟨rfl, hen⟩ := hr
+              rcases r with ⟨a1, c1⟩
+              have hwf1 : EvalTransferWF c1.en := hen ▸ hwfC
+              refine FalsePollSim.bind (R := TokRel tok₀ c1 Prod.snd) hpre
+                (FalsePollSim.checker (fun q r rest clRun legal hfalse =>
+                  checker_checked_local_false_poll_sim_gen tok₀ hwf1 legal hfalse clRun) fun _ => rfl)
+                fun r r' hr => ?_
+              obtain ⟨rfl, post⟩ := hr
+              have post' : CheckerStepPost c r.2 := CheckerStepPost.of_en_eq hen post
+              rcases r with ⟨r1 | e1, c2⟩
+              · refine FalsePollSim.lift fun x hx => ?_
+                obtain ⟨p1, hp1, hx⟩ := bind_eq_ok hx
+                cases Result.ok_injective hx
+                exact ⟨_, bind_ok_of hp1 rfl, rfl, post'⟩
+              · refine FalsePollSim.lift fun x hx => ?_
+                cases Result.ok_injective hx
+                exact ⟨_, rfl, rfl, post'⟩
+          · rw [ite_eq_right hf]
+            refine FalsePollSim.lift_bind fun p hp => ?_
+            rw [hp, bind_ok]
+            refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.ofBody fun q pt rest aRun legal _ =>
+              ⟨pt, (checker_annotation_tok tok₀ c p).trans (check.Checker.annotation_src hwfC.storeWF.packed.base
+                hwfC.storeWF.extra.base legal aRun), rfl⟩) fun pt pt' hpt => ?_
+            subst hpt
+            refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerSortedChecker) hpre ?_ fun s3 s3' hs3 => ?_
+            · refine FalsePollSim.dite (fun hne => ?_) (fun hne => ?_)
+              · rw [ite_eq_left hne]
+                refine FalsePollSim.bind (R := TokRel tok₀ c Prod.snd) hpre
+                  (FalsePollSim.checker (fun q r rest sortRun legal hfalse =>
+                    checker_infer_sort_false_poll_sim_gen tok₀ hwfC legal hfalse sortRun) fun _ => rfl)
+                  fun r r' hr => ?_
+                obtain ⟨rfl, post⟩ := hr
+                refine FalsePollSim.lift fun x hx => ?_
+                rcases r with ⟨r1 | e1, c1⟩
+                all_goals
+                  cases Result.ok_injective hx
+                  exact ⟨_, rfl, rfl, post⟩
+              · rw [ite_eq_right hne]
+                refine FalsePollSim.lift fun x hx => ?_
+                cases Result.ok_injective hx
+                exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
+            · obtain ⟨rfl, post3⟩ := hs3
+              refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerComparedChecker) hpre ?_
+                fun s4 s4' hs4 => ?_
+              · rcases s3 with c1 | ⟨r1, c1⟩
+                · refine FalsePollSim.bind (R := TokRel tok₀ c1 Prod.snd) hpre
+                    (FalsePollSim.checker (fun q r rest defeqRun legal hfalse =>
+                      checker_defeq_false_poll_sim_gen tok₀ post3.1 legal hfalse defeqRun) fun _ => rfl)
+                    fun r r' hr => ?_
+                  obtain ⟨rfl, post⟩ := hr
+                  have post' := CheckerStepPost.trans post3 post
+                  refine FalsePollSim.lift fun x hx => ?_
+                  obtain ⟨s5, hs5, hx⟩ := bind_eq_ok hx
+                  rcases r with ⟨(_ | _) | e1, c2⟩
+                  · obtain ⟨e, he, hs5⟩ := bind_eq_ok hs5
+                    cases Result.ok_injective hs5
+                    cases Result.ok_injective hx
+                    exact ⟨_, bind_ok_of (bind_ok_of he rfl) rfl, rfl, post'⟩
+                  · cases Result.ok_injective hs5
+                    cases Result.ok_injective hx
+                    exact ⟨_, bind_ok_of rfl rfl, rfl, post'⟩
+                  · cases Result.ok_injective hs5
+                    cases Result.ok_injective hx
+                    exact ⟨_, bind_ok_of rfl rfl, rfl, post'⟩
+                · refine FalsePollSim.lift fun x hx => ?_
+                  cases Result.ok_injective hx
+                  exact ⟨_, rfl, rfl, post3⟩
+              · obtain ⟨rfl, post4⟩ := hs4
+                refine FalsePollSim.lift fun x hx => ?_
+                rcases s4 with ⟨r1, c1⟩ | ⟨c1, v1, p1⟩
+                all_goals
+                  cases Result.ok_injective hx
+                  exact ⟨_, rfl, rfl, post4⟩
+        · obtain ⟨rfl, post2⟩ := hs2
+          refine FalsePollSim.lift fun x hx => ?_
+          rcases s2 with ⟨c1, params1, x1⟩ | ⟨r1, c1⟩
+          all_goals
+            obtain ⟨s3, hs3, hx⟩ := bind_eq_ok hx
+            cases Result.ok_injective hs3
+            cases Result.ok_injective hx
+            exact ⟨_, bind_ok_of rfl rfl, rfl, post2⟩
+      · rw [ite_eq_right hlt]
+        refine FalsePollSim.bind (R := TokRel tok₀ c Prod.snd) hpre
+          (FalsePollSim.checker (fun q r rest sortRun legal hfalse =>
+            checker_infer_sort_false_poll_sim_gen tok₀ hwfC legal hfalse sortRun) fun _ => rfl)
+          fun r r' hr => ?_
+        obtain ⟨rfl, post⟩ := hr
+        rcases r with ⟨val | e1, c1⟩
+        · refine FalsePollSim.bind (R := fun r r' => r' = (withTokenChecker tok₀ r.1, r.2) ∧ CheckerStepPost c r.1)
+            hpre ?_ fun r r' hr => ?_
+          · rcases levelA with _ | m
+            · refine FalsePollSim.lift fun x hx => ?_
+              cases Result.ok_injective hx
+              exact ⟨_, rfl, rfl, post⟩
+            · refine FalsePollSim.bind (R := fun r r' => r = r' ∧ c1.en.t.max m val = .ok r) hpre
+                (FalsePollSim.ofBody fun q r rest maxRun legal _ =>
+                  have src := terms_max_flat_src post.1.termLevelsWF post.1.termLevelMapFlat legal maxRun
+                  ⟨r, src, rfl, src⟩) fun r r' hr => ?_
+              obtain ⟨rfl, hmax⟩ := hr
+              obtain ⟨hwf2, frame2⟩ := terms_max_engine post.1 hmax
+              refine FalsePollSim.lift fun x hx => ?_
+              cases Result.ok_injective hx
+              exact ⟨_, rfl, rfl, CheckerStepPost.trans post ⟨hwf2, frame2, id⟩⟩
+          · obtain ⟨rfl, post2⟩ := hr
+            rcases r with ⟨c2, i⟩
+            refine FalsePollSim.bind (R := fun r r' => r' = (r.1, withTokenChecker tok₀ r.2) ∧ r.2.en = c2.en) hpre
+              (FalsePollSim.ofBody fun q r rest uRun legal _ => ?_) fun r r' hr => ?_
+            · obtain ⟨src, hen⟩ := inductive_unannotated_flat_src post2.1 legal uRun
+              exact ⟨_, (inductive_unannotated_tok tok₀ c2 r.2 a r.1 src).1, rfl, hen⟩
+            · obtain ⟨rfl, hen⟩ := hr
+              rcases r with ⟨a1, c3⟩
+              have hwf3 : EvalTransferWF c3.en := hen ▸ post2.1
+              refine FalsePollSim.bind (R := TokRel tok₀ c3 Prod.snd) hpre
+                (FalsePollSim.checker (fun q r rest localRun legal _ =>
+                  checker_local_flat_sim_gen tok₀ hwf3 legal localRun) fun _ => rfl)
+                fun r r' hr => ?_
+              obtain ⟨rfl, post4⟩ := hr
+              have post' : CheckerStepPost c r.2 := CheckerStepPost.trans post2 (CheckerStepPost.of_en_eq hen post4)
+              refine FalsePollSim.lift fun x hx => ?_
+              rcases r with ⟨x4, c4⟩
+              cases Result.ok_injective hx
+              exact ⟨_, rfl, rfl, post'⟩
+        · refine FalsePollSim.lift fun x hx => ?_
+          cases Result.ok_injective hx
+          exact ⟨_, rfl, rfl, post⟩
+    · obtain ⟨rfl, post1⟩ := hs1
+      refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerNextChecker) hpre ?_ fun s2 s2' hs2 => ?_
+      · rcases s1 with ⟨c1, params1, level1, b1, x⟩ | ⟨r1, c1⟩
+        · refine FalsePollSim.bind (R := fun r r' => r = r' ∧ TermsFlatWF r.2 ∧ r.2.u = c1.en.t.u ∧
+            TermsPrefix c1.en.t r.2) hpre (FalsePollSim.ofBody fun q r rest substRun legal _ => ?_)
+            fun r r' hr => ?_
+          · obtain ⟨src, wf, hu, pre⟩ := terms_subst_flat_src (TermsFlatWF.of_evalTransferWF post1.1) legal substRun
+            exact ⟨r, src, rfl, wf, hu, pre⟩
+          · obtain ⟨rfl, wf2, hu2, pre2⟩ := hr
+            rcases r with ⟨ty2, t1⟩
+            have hwf2 : EvalTransferWF { c1 with en := { c1.en with t := t1 } }.en :=
+              EvalTransferWF.withTerms post1.1 wf2 hu2
+            refine FalsePollSim.bind (R := TokRel tok₀ { c1 with en := { c1.en with t := t1 } } Prod.snd) hpre
+              (FalsePollSim.checker (fun q r rest whnfRun legal hfalse =>
+                checker_whnf_false_poll_sim_gen tok₀ hwf2 legal hfalse whnfRun) fun _ => rfl)
+              fun r r' hr => ?_
+            obtain ⟨rfl, post2⟩ := hr
+            have post12 : CheckerStepPost c r.2 :=
+              CheckerStepPost.trans post1 (CheckerStepPost.trans (c := r.2) ⟨hwf2, ⟨rfl, rfl, pre2⟩, id⟩ post2)
+            rcases r with ⟨r2 | e2, c2⟩
+            · refine FalsePollSim.lift fun x hx => ?_
+              obtain ⟨n1, hn1, hx⟩ := bind_eq_ok hx
+              cases Result.ok_injective hx
+              exact ⟨_, by rw [hn1]; simp only [TokMap.tmap, Sum.map, Sum.elim, Function.comp, bind_ok]; rfl, rfl, post12⟩
+            · refine FalsePollSim.lift fun x hx => ?_
+              cases Result.ok_injective hx
+              exact ⟨_, rfl, rfl, post12⟩
+        · refine FalsePollSim.lift fun x hx => ?_
+          cases Result.ok_injective hx
+          exact ⟨_, rfl, rfl, post1⟩
+      · obtain ⟨rfl, post2⟩ := hs2
+        refine FalsePollSim.bind (R := TokRel tok₀ c typeFormerExitChecker) hpre
+          (FalsePollSim.lift fun x hx => ?_) fun s3 s3' hs3 => ?_
+        · rcases s2 with ⟨r1, c1⟩ | ⟨c1, n1, n2, n3, n4, n5, n6, n7⟩ | ⟨r1, c1, v1⟩
+          all_goals
+            cases Result.ok_injective hx
+            exact ⟨_, rfl, rfl, post2⟩
+        · obtain ⟨rfl, post3⟩ := hs3
+          rcases s3 with ⟨r1, c1, v1⟩ | ⟨c1, n1, n2, n3, n4, n5, n6, n7⟩
+          · refine FalsePollSim.lift fun x hx => ?_
+            cases Result.ok_injective hx
+            exact ⟨_, rfl, rfl, post3⟩
+          · refine FalsePollSim.call fun q w mid hspec => ?_
+            exact (hspec.2 post3.1).mono fun w w' hw => ⟨hw.1, post3.trans hw.2⟩
+  all_goals
+    refine FalsePollSim.lift fun x hx => ?_
+    obtain ⟨i, hi, hx⟩ := bind_eq_ok hx
+    cases Result.ok_injective hx
+    exact ⟨_, by rw [hi, bind_ok]; rfl, rfl, CheckerStepPost.refl hwfC⟩
+
+/-- The result of `type_former_telescope`. -/
+abbrev TypeFormerResult :=
+  core.result.Result (Usize × U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker × alloc.vec.Vec U32
+
+theorem inductive_type_former_telescope_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {ck : check.Checker} {ty : U32} {np : Usize} {first : Bool} {params : alloc.vec.Vec U32}
+    (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.type_former_telescope ck ty np first params)
+      (inductive.type_former_telescope (withTokenChecker tok₀ ck) ty np first params)
+      (TokRel tok₀ ck fun r : TypeFormerResult => r.2.1) := by
+  rw [Twin.Body.Kernel.inductive.type_former_telescope.eq_body]
+  unfold inductive.type_former_telescope
+  refine BodySim.bind (R := TokRel tok₀ ck Prod.snd) (BodySim.checker (fun q r rest whnfRun legal hfalse =>
+    checker_whnf_false_poll_sim_gen tok₀ hwf legal hfalse whnfRun) fun _ => rfl) fun r r' hr => ?_
+  obtain ⟨rfl, post⟩ := hr
+  rcases r with ⟨val | e, c1⟩
+  · refine BodySim.bind (R := TokRel tok₀ c1 typeFormerChecker) (fun q w rest run =>
+      inductive_type_former_telescope_loop_false_poll_sim tok₀ post.1 run) fun s s' hs => ?_
+    obtain ⟨rfl, post2⟩ := hs
+    refine BodySim.lift fun x hx => ?_
+    rcases s with ⟨n, t, l, c2, v⟩ | ⟨r, c2, v⟩
+    all_goals
+      cases Result.ok_injective hx
+      exact ⟨_, rfl, rfl, CheckerStepPost.trans post post2⟩
+  · refine BodySim.lift fun x hx => ?_
+    cases Result.ok_injective hx
+    exact ⟨_, rfl, rfl, post⟩
+
+end Layered.Stateful.EvalPollSim
