@@ -3980,21 +3980,12 @@ pub(crate) fn install_module_entries<C: Core>(
     let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
+    // A module imported in a lane and the same module in a packed dependency image
+    // must identify its native code by the same artifact (see artifact_ir_hash).
+    let content = artifact.hash;
     if pending_ir.is_some() {
         let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
-        let mut content = entries_hash;
-        if pending_cold.is_some() || pending_ir.is_some() {
-            let mut h = blake3::Hasher::new();
-            h.update(&content);
-            if let Some(cold) = &pending_cold {
-                h.update(&cold.hash);
-            }
-            if let Some(ir) = &pending_ir {
-                h.update(&ir.hash);
-            }
-            content = *h.finalize().as_bytes();
-        }
         // In a multi-module build zygote, pack immutable `Section::Entries` directly into the single shared
         // `ZygotePack` VMA and index it once so forked lanes inherit it without per-lane open/mmap/index churn.
         if !meta.rt.host.exts.in_lane_mode()
@@ -4015,7 +4006,7 @@ pub(crate) fn install_module_entries<C: Core>(
         env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
-    let (region, content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let (region, _) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
     let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
     env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_cold, has_cold_split, None);
     Ok(())
