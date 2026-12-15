@@ -19,8 +19,8 @@ calls made by `WorkerTypedP`, `nbe.diagnostic.exception_loop0`, and `Checker.red
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP`)
 3. `nbe.Engine.conv_types` (`engine_conv_types_worker_phys_runP` — not `defeq`)
-4. `nbe.Engine.quote` (`engine_quote_worker_phys_runP` — `TermsPrefix`, `scope.strs` preserved,
-   quoted expression bound on `.Ok`)
+4. `nbe.Engine.quote` (`engine_quote_worker_phys_runP` in `WorkerVerdictPhysP` — `TermsPrefix`,
+   `scope.strs` preserved, quoted expression bound on `.Ok`)
 5. `nbe.Engine.check_telescope` (`engine_check_telescope_worker_phys_runP` in `WorkerPhysWiringP`)
 6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP` in `WorkerPhysWiringP`)
 7. `nbe.Engine.ty_value` (`engine_ty_value_worker_phys_runP` — split `.Value` identity vs `.Term`

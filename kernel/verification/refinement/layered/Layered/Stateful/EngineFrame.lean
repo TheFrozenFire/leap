@@ -1037,34 +1037,32 @@ theorem fail_depth_limit_shape {en out : nbe.Engine} {f : nbe.Fail}
   exact ⟨_, rfl, trivial⟩
 
 theorem binder_failure_fields {en out : nbe.Engine} {dom : nbe.V} {f : nbe.Fail}
-    (h : nbe.diagnostic.Engine.binder_failure en dom = .ok (f, out))
-    (hfail : ∀ g, en.failure = some g → FailureNamesOK g en.env.names) :
+    (h : nbe.diagnostic.Engine.binder_failure en dom = .ok (f, out)) :
     ∃ pending, out = { en with failure := pending } ∧
-      (∀ g, pending = some g → FailureNamesOK g en.env.names) := by
+      ((∀ g, en.failure = some g → FailureNamesOK g en.env.names) →
+        ∀ g, pending = some g → FailureNamesOK g en.env.names) := by
   unfold nbe.diagnostic.Engine.binder_failure at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   cases hf : en.failure with
   | none =>
     simp only [hf, core.option.Option.as_mut, bind_ok] at h
     cases Result.ok_injective h
-    exact ⟨none, rfl, fun _ h => by cases h⟩
+    exact ⟨none, rfl, fun _ _ h => by cases h⟩
   | some pending =>
     simp only [hf, core.option.Option.as_mut, bind_ok] at h
     cases pending with
     | Error err =>
       cases Result.ok_injective h
-      exact ⟨some (.Error err), rfl, fun g hg => by
+      exact ⟨some (.Error err), rfl, fun hfail g hg => by
         cases Option.some.inj hg
-        exact hfail _ hf⟩
+        exact hfail _ rfl⟩
     | Diagnostic d =>
       obtain ⟨w, -, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      have hdiag : FailureNamesOK (.Diagnostic { d with binders := w }) en.env.names := by
-        change DiagKindNamesOK d.kind en.env.names
-        exact hfail _ hf
-      exact ⟨some (.Diagnostic { d with binders := w }), rfl, fun g hg => by
+      exact ⟨some (.Diagnostic { d with binders := w }), rfl, fun hfail g hg => by
         cases Option.some.inj hg
-        exact hdiag⟩
+        change DiagKindNamesOK d.kind en.env.names
+        exact hfail _ rfl⟩
 
 theorem fresh_store_fields {en out : nbe.Engine} {depth : U32} {dom v : nbe.V}
     (h : nbe.Engine.fresh en depth dom = .ok (v, out)) :
@@ -1108,8 +1106,8 @@ private theorem depthFailureNames {rows : U32 → Option env.Decl} {en out : nbe
 private theorem binderFailureNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {dom : nbe.V} {f : nbe.Fail} (hp : EngineNamesOK rows en)
     (h : nbe.diagnostic.Engine.binder_failure en dom = .ok (f, out)) : EngineNamesOK rows out := by
-  obtain ⟨pending, rfl, hf⟩ := binder_failure_fields h hp.failureNames
-  exact hp.withFailure hf
+  obtain ⟨pending, rfl, hf⟩ := binder_failure_fields h
+  exact hp.withFailure (hf hp.failureNames)
 
 private theorem freshNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {depth : U32} {dom v : nbe.V} (hp : EngineNamesOK rows en)
