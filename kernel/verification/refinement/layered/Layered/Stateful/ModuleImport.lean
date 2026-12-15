@@ -205,148 +205,6 @@ open Leap.Statement (pureClosures)
 namespace ImportAccess
 open scoped Model.ProofParts
 
-local macro "packed_panic_case " h:ident i:ident hpanic:ident hq:ident : tactic =>
-  `(tactic| (
-    obtain ⟨fo, hfo, $h⟩ := body_bind_lift_ok $h
-    unfold storage.Base.get_packed
-    rw [hfo, bind_ok]
-    cases fo with
-    | none => exact (body_lift_ok $h).1
-    | some fl =>
-      dsimp only at $h ⊢
-      by_cases hs : $i ≥ fl.sealed_len
-      · replace $h := (body_dite_pos hs).symm.trans $h
-        simp only [hs, ↓reduceIte]
-        exact (body_lift_ok $h).1
-      · replace $h := (body_dite_neg hs).symm.trans $h
-        simp only [hs, ↓reduceIte]
-        by_cases hp : $i < fl.prefix_len
-        · replace $h := (body_dite_pos hp).symm.trans $h
-          simp only [hp, ↓reduceIte]
-          obtain ⟨po, hpo, $h⟩ := body_bind_lift_ok $h
-          rw [hpo, bind_ok]
-          cases po with
-          | none => exact (body_lift_ok $h).1
-          | some pg =>
-            dsimp only at $h ⊢
-            obtain ⟨v, mid, hr, _⟩ := body_bind_ok $h
-            obtain ⟨t, hqe⟩ := body_read_ok hr
-            have hdec := Leap.Host.Accessors.pagesGet_decode
-              ($hq _ (by rw [hqe]; exact List.mem_cons_self))
-            rw [($hpanic)] at hdec
-            exact absurd hdec (by simp)
-        · replace $h := (body_dite_neg hp).symm.trans $h
-          simp only [hp, ↓reduceIte]
-          first
-          | exact (body_lift_ok $h).1
-          | obtain ⟨index, step, $h⟩ := body_bind_lift_ok $h
-            erw [step, bind_ok]
-            exact (body_lift_ok $h).1))
-
-start_proof get_packed_transfer_of_panic (k : Leap.Host.Generated.PageRecordKind)
-    (hpanic : ∀ img i, k.record.decode img i = .fail .panic)
-    {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
-    {q rest : Cursor pureSignature} {o : Option k.Elem}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Accessors.twinGetPacked k b i).eval
-      (Leap.Host.Accessors.twinGetPacked k b i).entry q = .ok (o, rest)) :
-    storage.Base.get_packed k.record b i = .ok o := by
-  cases k <;> simp only [Leap.Host.Accessors.twinGetPacked] at h <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Univ_U32_PairUnivU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_BigUint_ArcBigUint.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_Str_ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_String_ArcString.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U32_VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h)
-  iterate 7 focus packed_panic_case h i hpanic hq
-
-finish_proof get_packed_transfer_of_panic := by
-  packed_panic_case h i hpanic hq
-
-private theorem get_transfer_of_panic (g : Leap.Host.Accessors.GetKind)
-    (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
-    {b : storage.Base g.kind.Elem} {i : Usize} {own : Option InputId}
-    {q rest : Cursor pureSignature} {o : Option g.kind.Elem}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Accessors.twinGet g b i).eval
-      (Leap.Host.Accessors.twinGet g b i).entry q = .ok (o, rest)) :
-    storage.Base.get g.kind.record b i = .ok o := by
-  cases g <;> simp only [Leap.Host.Accessors.twinGet] at h <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_PairU32U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Prod_Univ_U32_PairUnivU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Arc_Str_ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U32_VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr.eq_body] at h) <;>
-  · obtain ⟨vo, hvo, h⟩ := body_bind_lift_ok h
-    unfold storage.Base.get
-    dsimp only
-    rw [hvo, bind_ok]
-    cases vo with
-    | none =>
-      dsimp only at h ⊢
-      by_cases hn : core.option.Option.is_none b.flat = true
-      · replace h := (body_dite_pos hn).symm.trans h
-        simp only [hn, ↓reduceIte]
-        exact (body_lift_ok h).1
-      · replace h := (body_dite_neg hn).symm.trans h
-        simp only [hn, ↓reduceIte, Bool.false_eq_true]
-        exact get_packed_transfer_of_panic _ hpanic hq h
-    | some v =>
-      dsimp only at h ⊢
-      exact (body_lift_ok h).1
-
-theorem baseIndex_of_panic (g : Leap.Host.Accessors.GetKind)
-    (hpanic : ∀ img i, g.kind.record.decode img i = .fail .panic)
-    {b : storage.Base g.kind.Elem} {i : Usize} {own : Option InputId}
-    {q rest : Cursor pureSignature} {v : g.kind.Elem}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Transfer.twinBaseIndex g b i).eval
-      (Leap.Host.Transfer.twinBaseIndex g b i).entry q = .ok (v, rest)) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index g.kind.record b i = .ok v := by
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  cases g <;> simp only [Leap.Host.Transfer.twinBaseIndex] at h <;>
-    (first
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_Vec_PairU32VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_Univ_U32_PairUnivU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.U32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Arc_Str_ArcStr.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U32_VecU32.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Vec_U64_VecU64.eq_body] at h
-      | rw [Leap.Host.Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Option_Arc_Str_OptionArcStr.eq_body] at h) <;>
-  · obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-    rw [get_transfer_of_panic _ hpanic hq hg, bind_ok]
-    exact (body_lift_ok h).1
-
 private theorem decode_panic_PairU32ArcInstalled :
     ∀ img i, (Leap.Host.Accessors.GetKind.PairU32ArcInstalled).kind.record.decode img i = .fail .panic :=
   fun _ _ => rfl
@@ -364,7 +222,7 @@ local macro "prove_mapGet_panic_bucket" getKind:term " with " hpanic:ident : tac
       obtain ⟨kv, mid3, hidx, hY⟩ := bind_body_ok hY
       rw [hi2, bind_ok, ho, bind_ok, hid, bind_ok, hfm, bind_ok, hi3, bind_ok]
       cases Result.ok_injective hfm
-      have hidx' := baseIndex_of_panic $getKind $hpanic hq hidx
+      have hidx' := Leap.Host.Accessors.baseIndex_of_panic $getKind $hpanic hq hidx
       rw [hidx', bind_ok]
       obtain ⟨k, v⟩ := kv
       exact (MBody.evalWith_lift_ok hY).1
@@ -430,7 +288,7 @@ local macro "prove_mapGet_panic_dense" getKind:term " with " hpanic:ident : tact
           first | rw [hfm1, bind_ok] | rw [bind_ok]
           rw [hi, bind_ok, hi1, bind_ok]
           cases Result.ok_injective hfm1
-          rw [baseIndex_of_panic $getKind $hpanic hq hidx, bind_ok]
+          rw [Leap.Host.Accessors.baseIndex_of_panic $getKind $hpanic hq hidx, bind_ok]
           obtain ⟨k, v⟩ := kv
           exact (body_lift_ok h).1
   ))
