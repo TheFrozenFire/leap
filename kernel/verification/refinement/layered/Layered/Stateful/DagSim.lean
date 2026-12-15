@@ -2232,19 +2232,16 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     st.nextFrozenId ≤ post.nextFrozenId ∧
     (∀ fid, (⟨c, ret⟩ : EventM6).frozen? = some fid →
       post.nextFrozenId = st.nextFrozenId + 1 ∧ fid = st.nextFrozenId) := by
-  cases c <;> (try cases args) <;> (try cases ret) <;> (try cases out) <;>
-    (try (simp only [m6LeaveState, m6SessionLeaveState, loadLeaveState] at h)) <;>
-    (repeat' first | split at h | split_ifs at h) <;>
+  cases c <;> cases args <;> (try cases ret) <;> (try cases out) <;>
+    simp only [m6LeaveState, m6SessionLeaveState, loadLeaveState] at h <;>
+    (repeat' split at h) <;>
     (try (simp only [Option.some.injEq] at h)) <;>
-    (try (cases h)) <;>
-    (try (simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
+    cases h <;>
+    simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
       HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
       HostStateM6.dropInput, HostStateM6.allocFrozen, setFnM6, Nat.le_succ, le_refl,
-      EventM6.frozen?, true_and, reduceCtorEq])) <;>
-    (try (refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
-          first
-          | exact h.elim
-          | (simp only [EventM6.frozen?, reduceCtorEq] at h; cases h)))
+      EventM6.frozen?, true_and, reduceCtorEq] <;>
+    (try exact ⟨fun _ _ hfr => Or.inl hfr, fun _ h => h.elim⟩)
   case freeze.up.Ok.Ok.isTrue.refl =>
     rename_i iid0 down0 fid0 fr0 hidx
     refine ⟨fun fid fr hfr => ?_, fun fid hf2 => ?_⟩
@@ -2260,15 +2257,7 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     · change some fid0 = some fid at hf2
       have hff : fid0 = fid := Option.some.inj hf2
       obtain rfl : fid = fid0 := hff.symm
-      first
-        | exact ⟨rfl, hidx⟩
-        | exact hidx
-  all_goals
-    refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
-  all_goals
-    first
-    | exact h.elim
-    | (simp only [EventM6.frozen?] at h)
+      exact hidx
 
 private def eventOfM6 (ev : CallEventM6) : EventM6 := ⟨ev.call, ev.ret⟩
 
@@ -15962,7 +15951,7 @@ theorem runsM6_to_simpleSystem {b : BuildIdentity}
 (`pure_kernel_sound_multi_process`). -/
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b :=
-  ⟨non_vacuous_of_host host, fun F W hruns =>
+  ⟨non_vacuous_of_host host, fun _ W hruns =>
     pure_kernel_sound_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem W hruns)⟩
 
 end Layered.Stateful
