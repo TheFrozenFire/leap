@@ -3833,9 +3833,6 @@ impl Workspace {
         if missing.is_empty() || cached_only {
             return Some(found);
         }
-        if cached_only {
-            return None;
-        }
         let tag = unique_suffix();
         let list = self.state.join(format!("natives-check-list-{tag}.txt"));
         let out = self.state.join(format!("natives-check-out-{tag}.json"));
