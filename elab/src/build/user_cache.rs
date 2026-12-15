@@ -187,50 +187,51 @@ impl UserCache {
         let mut reads = Vec::new();
         let mut missing_reads = Vec::new();
         for read in entry["reads"].as_array().expect("an index entry's reads") {
-            let (file, expected_hash) = if let Some(obj) = read.as_object() {
-                let kind = obj.get("kind").and_then(|v| v.as_str())?;
-                let raw_path = obj.get("path").and_then(|v| v.as_str())?;
-                let hash = match obj.get("hash") {
-                    Some(serde_json::Value::String(s)) => Some(s.as_str()),
-                    Some(serde_json::Value::Null) => None,
-                    _ => return None,
-                };
-                let resolved = match kind {
-                    "cwd" => canon_ws?.join(raw_path),
-                    "source_rel" => dir.join(raw_path),
-                    "parent_rel" => {
-                        let rel = Path::new(raw_path);
-                        let up = leading_parents(rel);
-                        if !no_symlink_ancestors(dir, up) {
-                            return None;
-                        }
-                        dir.join(rel)
-                    }
-                    "abs" => {
-                        // Direct absolute reads are only valid in source-scoped entries, never portable ones.
-                        if expected_source_path.is_none() {
-                            return None;
-                        }
-                        PathBuf::from(raw_path)
-                    }
-                    _ => return None,
-                };
-                (resolved, hash)
-            } else if let Some(arr) = read.as_array() {
-                // Legacy `[rel, hash]` format: treat conservatively as `parent_rel` guarded against symlink traversal.
-                let (Some(rel_str), Some(hash)) = (arr.first().and_then(|v| v.as_str()), arr.get(1).and_then(|v| v.as_str())) else {
-                    return None;
-                };
-                let rel = Path::new(rel_str);
-                let up = leading_parents(rel);
-                if up > 0 && !no_symlink_ancestors(dir, up) {
-                    return None;
-                }
-                (dir.join(rel), Some(hash))
-            } else {
+            let obj = read.as_object()?;
+            let kind = obj.get("kind").and_then(|v| v.as_str())?;
+            let raw_path = obj.get("path").and_then(|v| v.as_str())?;
+            if raw_path.is_empty() {
                 return None;
+            }
+            let hash = match obj.get("hash") {
+                Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                Some(serde_json::Value::Null) => None,
+                _ => return None,
             };
-            match expected_hash {
+            let rel = Path::new(raw_path);
+            let file = match kind {
+                "cwd" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    canon_ws?.join(rel)
+                }
+                "source_rel" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    dir.join(rel)
+                }
+                "parent_rel" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    let up = leading_parents(rel);
+                    if !no_symlink_ancestors(dir, up) {
+                        return None;
+                    }
+                    dir.join(rel)
+                }
+                "abs" => {
+                    // Direct absolute reads are only valid in source-scoped entries, never portable ones.
+                    if expected_source_path.is_none() || !rel.is_absolute() {
+                        return None;
+                    }
+                    rel.to_path_buf()
+                }
+                _ => return None,
+            };
+            match hash {
                 Some(hash) => {
                     if std::fs::read(&file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) {
                         return None;
@@ -282,30 +283,43 @@ impl UserCache {
         let mut effective_path_dependent = path_dependent;
         let mut recorded_reads: Vec<serde_json::Value> = Vec::with_capacity(reads.len());
         for read in reads {
+            if read.raw.as_os_str().is_empty() || !read.abs.is_absolute() {
+                return false;
+            }
+            let clean_abs = normalize_source(&read.abs);
             let (kind, stored_path, check_path) = if !read.raw.is_absolute() {
-                let target = canon_ws.join(&read.raw);
-                ("cwd", read.raw.clone(), target)
+                // Verify the relative open actually resolved against the workspace root (e.g. not after
+                // `IO.Process.setCurrentDir` temporarily moved `cwd` into a subdirectory); fail closed on mismatch.
+                let expected = normalize_source(&canon_ws.join(&read.raw));
+                if clean_abs != expected {
+                    return false;
+                }
+                ("cwd", read.raw.clone(), expected)
             } else if read.source_relative {
                 let clean_raw = normalize_source(&read.raw);
-                if let Ok(rel) = clean_raw.strip_prefix(dir) {
+                if clean_raw != clean_abs {
+                    return false;
+                }
+                if let Ok(rel) = clean_raw.strip_prefix(dir)
+                    && !rel.as_os_str().is_empty()
+                    && !rel.is_absolute()
+                {
                     ("source_rel", rel.to_path_buf(), clean_raw)
                 } else {
-                    let abs = normalize_source(&read.abs);
-                    let rel = relative(dir, &abs);
+                    let rel = relative(dir, &clean_abs);
                     let up = leading_parents(&rel);
-                    if up == 0 || no_symlink_ancestors(dir, up) {
-                        ("parent_rel", rel, abs)
+                    if !rel.as_os_str().is_empty() && !rel.is_absolute() && (up == 0 || no_symlink_ancestors(dir, up)) {
+                        ("parent_rel", rel, clean_abs)
                     } else {
                         effective_path_dependent = true;
-                        ("abs", abs.clone(), abs)
+                        ("abs", clean_abs.clone(), clean_abs)
                     }
                 }
             } else {
                 // Arbitrary absolute open (not builtin static-relative `include_str`): scope to this source/target
                 // so a literal absolute path or symlinked-dir traversal can never cross-hit or resolve to a decoy.
-                let abs = normalize_source(&read.abs);
                 effective_path_dependent = true;
-                ("abs", abs.clone(), abs)
+                ("abs", clean_abs.clone(), clean_abs)
             };
             let hash: Option<String> = match std::fs::read(&check_path) {
                 Ok(bytes) => Some(blake3::hash(&bytes).to_hex().to_string()),
@@ -972,6 +986,76 @@ mod tests {
             "unreadable read must fail closed instead of being dropped",
         );
         assert!(cache.lookup_in(&bad_read_key, &src_real, &ws_real, false).is_none());
+
+        // 6. Temporary `setCurrentDir` into `sub` before relative read (positive AND absent) with decoy at workspace
+        // root: `read.abs` (`ws_real/sub/...`) disagrees with `ws_real.join(read.raw)`, so `record` MUST fail closed.
+        std::fs::create_dir_all(ws_real.join("sub")).unwrap();
+        std::fs::write(ws_real.join("sub/data.txt"), "sub-v1").unwrap();
+        std::fs::write(ws_real.join("data.txt"), "decoy").unwrap();
+        let cd_pos_read = ObservedRead {
+            raw: std::path::PathBuf::from("data.txt"),
+            abs: ws_real.join("sub/data.txt"),
+            source_relative: false,
+        };
+        let cd_pos_key = [50; 32];
+        assert!(
+            !cache.record(&[51; 32], &cd_pos_key, &art, "", &[cd_pos_read], &src_real, &ws_real, &build, false),
+            "relative read after setCurrentDir must decline caching instead of hashing decoy ws/data.txt",
+        );
+        assert!(cache.lookup_in(&cd_pos_key, &src_real, &ws_real, false).is_none());
+
+        let cd_abs_read = ObservedRead {
+            raw: std::path::PathBuf::from("missing-opt.txt"),
+            abs: ws_real.join("sub/missing-opt.txt"),
+            source_relative: false,
+        };
+        let cd_abs_key = [52; 32];
+        assert!(
+            !cache.record(&[53; 32], &cd_abs_key, &art, "", &[cd_abs_read], &src_real, &ws_real, &build, false),
+            "absent relative read after setCurrentDir must decline caching instead of checking decoy absence",
+        );
+        assert!(cache.lookup_in(&cd_abs_key, &src_real, &ws_real, false).is_none());
+
+        // Unknown / non-absolute `read.abs` also fails closed.
+        let unknown_cwd_read = ObservedRead {
+            raw: std::path::PathBuf::from("data.txt"),
+            abs: std::path::PathBuf::from("data.txt"),
+            source_relative: false,
+        };
+        assert!(!cache.record(&[54; 32], &[55; 32], &art, "", &[unknown_cwd_read], &src_real, &ws_real, &build, false));
+
+        // 7. Wrong path kinds and legacy `[rel, hash]` arrays are rejected by `validate_entry`.
+        let decoy_hash = blake3::hash(b"decoy").to_hex().to_string();
+        let malformed_reads = [
+            serde_json::json!([{"kind": "cwd", "path": ws_real.join("data.txt").to_string_lossy(), "hash": decoy_hash}]),
+            serde_json::json!([{"kind": "source_rel", "path": ws_real.join("data.txt").to_string_lossy(), "hash": decoy_hash}]),
+            serde_json::json!([{"kind": "parent_rel", "path": ws_real.join("data.txt").to_string_lossy(), "hash": decoy_hash}]),
+            serde_json::json!([{"kind": "cwd", "path": "", "hash": decoy_hash}]),
+            serde_json::json!([["data.txt", decoy_hash]]),
+        ];
+        for (idx, bad_reads) in malformed_reads.into_iter().enumerate() {
+            let k = [60 + idx as u8; 32];
+            cache.write_index(&k, &serde_json::json!({
+                "artifact": crate::artifact::hex(&art),
+                "messages": "",
+                "reads": bad_reads,
+            }));
+            assert!(cache.lookup_in(&k, &src_real, &ws_real, false).is_none(), "malformed read entry #{idx} must be rejected");
+        }
+        // `kind: "abs"` with a relative path in a scoped entry must also be rejected.
+        let bad_abs_key = [70; 32];
+        let real_src_norm = super::normalize_source(&src_real);
+        let real_src_canon = super::canonical_path(&real_src_norm);
+        let scoped_bad_key = super::key_for_path(&bad_abs_key, &real_src_norm, &real_src_canon);
+        cache.write_index(&scoped_bad_key, &serde_json::json!({
+            "artifact": crate::artifact::hex(&art),
+            "messages": "",
+            "reads": [{"kind": "abs", "path": "data.txt", "hash": decoy_hash}],
+            "source_path": real_src_norm.to_string_lossy(),
+            "real_source_path": real_src_canon.to_string_lossy(),
+        }));
+        cache.write_index(&bad_abs_key, &serde_json::json!({"path_dependent": true}));
+        assert!(cache.lookup_in(&bad_abs_key, &src_real, &ws_real, false).is_none(), "relative path in kind=abs must be rejected");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

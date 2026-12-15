@@ -1285,10 +1285,64 @@ sys.exit(0 if done else 1)
 PY
 c_sym_ndl=$?
 
+# 8. Temporary `IO.Process.setCurrentDir` into `sub` before relative reads (positive AND absent) with decoy at
+# workspace root: must decline caching so editing/creating the actual `sub/...` file after warmup is never masked
+# by the decoy at `ws/...`.
+mkdir -p "$w/psym-cd/ws/CdPkg" "$w/psym-cd/ws/sub"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cd/ws/lean-toolchain"
+cat > "$w/psym-cd/ws/lakefile.toml" <<'TOML'
+name = "CdPkg"
+defaultTargets = ["CdPkg"]
+
+[[lean_lib]]
+name = "CdPkg"
+TOML
+printf 'decoy\n' > "$w/psym-cd/ws/data.txt"
+printf 'sub-v1\n' > "$w/psym-cd/ws/sub/data.txt"
+cat > "$w/psym-cd/ws/CdPkg/Pos.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_pos!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try IO.FS.readFile "data.txt" finally IO.Process.setCurrentDir orig
+  return mkStrLit txt.trimAscii.toString
+def posVal : String := cd_pos!
+#eval IO.println s!"CDPOS={posVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/Absent.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_absent!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try
+      let s ← IO.FS.readFile "opt.txt"
+      pure s.trimAscii.toString
+    catch _ => pure "missing"
+    finally IO.Process.setCurrentDir orig
+  return mkStrLit txt
+def absentVal : String := cd_absent!
+#eval IO.println s!"CDABS={absentVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg.lean" <<'LEAN'
+import CdPkg.Pos
+import CdPkg.Absent
+LEAN
+HOME_NAME=psym-cd build psym-cd-1 "$w/psym-cd/ws" --no-olean; c_sym_cd1=$?
+printf 'sub-v2\n' > "$w/psym-cd/ws/sub/data.txt"
+printf 'created\n' > "$w/psym-cd/ws/sub/opt.txt"
+HOME_NAME=psym-cd build psym-cd-2 "$w/psym-cd/ws" --no-olean; c_sym_cd2=$?
+
 psym_detail=$(python3 - "$w" "$out" "$c_sym_lkl" "$c_sym_lwl" "$c_sym_lwr" \
   "$c_sym_lk1" "$c_sym_lk2" "$c_sym_w1" "$c_sym_w2" "$c_sym_w3" "$c_sym_w1w" "$c_sym_w2w" \
   "$c_sym_r1" "$c_sym_r2" "$c_sym_lsp" "$c_sym_pb" "$c_sym_pk" \
-  "$c_sym_cr" "$c_sym_cs1" "$c_sym_cs2" "$c_sym_ca1" "$c_sym_ca2" "$c_sym_ca3" "$c_sym_ndc" "$c_sym_nda" "$c_sym_ndw" "$c_sym_ndl" <<'PY'
+  "$c_sym_cr" "$c_sym_cs1" "$c_sym_cs2" "$c_sym_ca1" "$c_sym_ca2" "$c_sym_ca3" \
+  "$c_sym_ndc" "$c_sym_nda" "$c_sym_ndw" "$c_sym_ndl" "$c_sym_cd1" "$c_sym_cd2" <<'PY'
 import json, re, sys
 from pathlib import Path
 w, out = Path(sys.argv[1]), Path(sys.argv[2])
@@ -1387,8 +1441,15 @@ ndl = json.loads((out / "psym-nd-lsp.log").read_text().splitlines()[-1])
 assert not ndl["errors"], f"non-default LibB LSP errors: {ndl}"
 assert want_b in "\n".join(ndl["messages"]), f"non-default LibB LSP hijacked: {ndl}"
 
-print(f"link-ws/ws1/ws2 exact Lake parity, ws3 portable include_str hit, retarget v1({v1_len})->v2({v2_len}) ok, LSP direct+import ok, pack 2+3 omitted ok, symdir cwd A->B ok, non-default srcDir cold+warm+LSP ok")
+# 8. Temporary `IO.Process.setCurrentDir` positive + absent reads with workspace-root decoy:
+cd1 = (out / "psym-cd-1.log").read_text()
+cd2 = (out / "psym-cd-2.log").read_text()
+assert "CDPOS=sub-v1" in cd1 and "CDABS=missing" in cd1, f"psym-cd-1 wrong: {cd1}"
+assert "CDPOS=sub-v2" in cd2, f"psym-cd-2 stale after sub/data.txt edit (decoy ws/data.txt masked?): {cd2}"
+assert "CDABS=created" in cd2, f"psym-cd-2 stale after sub/opt.txt creation (decoy absence masked?): {cd2}"
+
+print(f"link-ws/ws1/ws2 exact Lake parity, ws3 portable include_str hit, retarget v1({v1_len})->v2({v2_len}) ok, LSP direct+import ok, pack 2+3 omitted ok, symdir cwd A->B ok, non-default srcDir cold+warm+LSP ok, setCurrentDir decoy ok")
 PY
 )
 row path-symlink $(( $? == 0 )) "$psym_detail"
-rm -rf "$w/psym-shared" "$w/psym-targets" "$w/psym-real" "$w/psym-link" "$w/psym-ws-1" "$w/psym-ws-checkout-2" "$w/psym-ws-3" "$w/psym-ret" "$w/psym-pack" "$w/psym-cwd" "$w/psym-nd" "$w/home-psym-linkws" "$w/home-psym-shared" "$w/home-psym-ret" "$w/home-psym-pack" "$w/home-psym-cwd" "$w/home-psym-cwd-dep" "$w/home-psym-nd"
+rm -rf "$w/psym-shared" "$w/psym-targets" "$w/psym-real" "$w/psym-link" "$w/psym-ws-1" "$w/psym-ws-checkout-2" "$w/psym-ws-3" "$w/psym-ret" "$w/psym-pack" "$w/psym-cwd" "$w/psym-nd" "$w/psym-cd" "$w/home-psym-linkws" "$w/home-psym-shared" "$w/home-psym-ret" "$w/home-psym-pack" "$w/home-psym-cwd" "$w/home-psym-cwd-dep" "$w/home-psym-nd" "$w/home-psym-cd"
