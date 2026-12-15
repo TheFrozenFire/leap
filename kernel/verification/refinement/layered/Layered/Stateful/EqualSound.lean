@@ -387,11 +387,11 @@ private theorem equal_level_loop_checked :
       obtain ⟨_, repeated, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_pair_u32 insert
       cases fresh with
       | false =>
-        try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+        simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨he, walk⟩ := ih _ _ _ _ _ _ h
         exact ⟨he, walk.visit inserted (fun _ hq => hq) (.inl (repeated rfl))⟩
       | true =>
-        try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+        simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
         peel h as ⟨na, readA⟩
         peel h as ⟨nb, readB⟩
         cases na <;> cases nb <;> unwind h using [pair_push]
@@ -402,8 +402,7 @@ private theorem equal_level_loop_checked :
              · intro q hq
                simp only [*, List.mem_append, List.mem_singleton, true_or]
              · refine .inr ⟨_, _, level_read readA, level_read readB, ?_⟩
-               dsimp only
-               all_goals first
+               dsimp only <;> first
                | assumption
                | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true])
                | (refine And.intro ?_ ?_ <;>
@@ -1828,7 +1827,7 @@ private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Mode
       unfold core.iter.traits.iterator.Iterator.filter.default at filterRead
       exact (Result.ok_injective filterRead).symm
     subst filtered
-    try simp only [counted, bind_ok] at hcall
+    simp only [counted, bind_ok] at hcall
     have rep := hrep
     obtain ⟨hp, hrows⟩ := hrep
     have size := count_mutual_present hrows.envRows counted
