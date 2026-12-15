@@ -3125,6 +3125,94 @@ worker_member Engine.checked_type (en, v) ih legal ready run =>
   cases Result.ok_injective ret
   return_worker_kept post
 
+local macro "worker_extend_infer " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨⟨_, _⟩, grow, run⟩ := bind_lift_ok $run
+    have fixed := (WF.nbe.Engine.extend.teuc_wf _ _ _ _ _ _ _ $ready.2.1 grow).2
+    have post := ($ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 $legal ⟨fixed, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => post.2.1 t ht (nbe.Engine.extend.phys_kept t _ _ _ _ grow ht h.1).2,
+      fun ctx ht hk h => post.2.2.1 ctx ht hk (nbe.Engine.extend.names_kept ctx _ _ _ _ grow ht hk h.1).2,
+      fun k h => post.2.2.2 k (nbe.Engine.extend.key_kept k _ _ _ _ grow h.1).2⟩))
+
+worker_member Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+    (capture, en, arg) ih legal ready run =>
+  worker_extend_infer ih legal ready run
+
+worker_member Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+    (capture, en, arg) ih legal ready run =>
+  worker_extend_infer ih legal ready run
+
+worker_member Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
+    (capture, en, arg) ih legal ready run =>
+  worker_extend_infer ih legal ready run
+
+local macro "worker_extend_sort_tail " ih:ident legal:ident step:ident post:ident r:ident
+    run:ident front:ident names:ident key:ident : tactic =>
+  `(tactic| (
+    cases ($r)
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok $run).1
+      exact ⟨fun t ht _ h => ⟨trivial, $front t ht h.1⟩, fun ctx ht hk h => ⟨trivial, $names ctx ht hk h.1⟩,
+        fun k h => ⟨trivial, $key k h.1⟩⟩
+    obtain ⟨_, cut⟩ := $step.1
+    have tail := ($ih _ _ _ _ _ (MBody.evalWith_call_ok $run)).2 (allReplies_suffix (cut ▸ $legal))
+      ⟨$post.1.2, trivial, trivial, trivial⟩
+    exact ⟨fun t ht cap h => tail.2.1 t ht ($front t ht h.1) cap,
+      fun ctx ht hk h => tail.2.2.1 ctx ht hk ($names ctx ht hk h.1),
+      fun k h => tail.2.2.2 k ($key k h.1)⟩))
+
+local macro "worker_extend_sort " ih:ident legal:ident ready:ident run:ident : tactic =>
+  `(tactic| (
+    obtain ⟨⟨_, _⟩, grow, run⟩ := bind_lift_ok $run
+    have fixed := (WF.nbe.Engine.extend.teuc_wf _ _ _ _ _ _ _ $ready.2.1 grow).2
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have step := $ih _ _ _ _ _ call
+    have post := step.2 $legal ⟨fixed, trivial, trivial, trivial⟩
+    have front := fun t ht h => (post.2.1 t ht (nbe.Engine.extend.phys_kept t _ _ _ _ grow ht h).2).2
+    have names := fun ctx ht hk h =>
+      (post.2.2.1 ctx ht hk (nbe.Engine.extend.names_kept ctx _ _ _ _ grow ht hk h).2).2
+    have key := fun k h => (post.2.2.2 k (nbe.Engine.extend.key_kept k _ _ _ _ grow h).2).2
+    worker_extend_sort_tail $ih $legal step post r run front names key))
+
+worker_member Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
+    (capture, en, arg) ih legal ready run =>
+  worker_extend_sort ih legal ready run
+
+worker_member Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
+    (capture, en, arg) ih legal ready run =>
+  worker_extend_sort ih legal ready run
+
+worker_member Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
+    (capture, en, arg) ih legal ready run =>
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial, trivial⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨trivial, (post.2.1 t ht h.1).2⟩,
+      fun ctx ht hk h => ⟨trivial, (post.2.2.1 ctx ht hk h.1).2⟩, fun k h => post.2.2.2 k h.1⟩
+  obtain ⟨_, cut⟩ := step.1
+  have valid := allReplies_suffix (cut ▸ legal)
+  obtain ⟨⟨r, second⟩, _, check, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ check
+  have checked := child.2 valid ⟨post.1.2, trivial⟩
+  have front : WorkerKept en second :=
+    ⟨fun t ht h => (checked.2.1 t ht (post.2.1 t ht h).2).2,
+      fun ctx ht hk h => (checked.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk h).2).2,
+      (checked.2.2.2 _ (post.2.2.2 _ rfl).2).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => ⟨trivial, front.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, front.2.1 ctx ht hk h.1⟩,
+      fun k h => ⟨trivial, front.2.2.trans h.1⟩⟩
+  obtain ⟨_, cut⟩ := child.1
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ valid))
+    ⟨checked.1.2, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (front.1 t ht h.1),
+    fun ctx ht hk h => tail.2.2.1 ctx ht hk (front.2.1 ctx ht hk h.1),
+    fun k h => tail.2.2.2 k (front.2.2.trans h.1)⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3179,6 +3267,24 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.checked_type.index
   · subst i
     exact Worker.Engine.checked_type own t e c hst x
+  by_cases member : i = Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once own t e c hst x
+  by_cases member : i = Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index
+  · subst i
+    exact Worker.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once own t e c hst x
+  by_cases member : i = Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index
+  · subst i
+    exact Worker.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once own t e c hst x
+  by_cases member : i = Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
+  · subst i
+    exact Worker.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
