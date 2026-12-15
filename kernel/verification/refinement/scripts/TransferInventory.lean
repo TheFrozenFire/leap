@@ -19,9 +19,17 @@ private def isTwin (n : Name) : Bool :=
 private def isAccessor (n : Name) : Bool :=
   n.toString.startsWith "Leap.Host.Accessors."
 
+private def isReplayNamespace (n : Name) : Bool :=
+  let s := (privateToUserName n).toString
+  s.startsWith "Leap.Host.Transfer." || s.startsWith "Layered."
+
 private def isTransfer (n : Name) : Bool :=
-  let s := n.toString
-  s.startsWith "Leap.Host.Transfer." && s.endsWith "_src"
+  isReplayNamespace n && (privateToUserName n).toString.endsWith "_src"
+
+private partial def stripLets (e : Expr) : Expr :=
+  match e.consumeMData with
+  | .letE _ _ value body _ => stripLets (body.instantiate1 value)
+  | expr => expr
 
 -- Both exports publish the same non-vacuity theorem. Their universal halves
 -- select different pure programs whose actual generated entry bodies we walk.
@@ -172,12 +180,13 @@ private def bodiesIn (env : Environment) (code : Expr) : Array Name := Id.run do
     seen := seen.insert declName
     if isTwin declName then
       bodies := bodies.push declName
-    else if isAccessor declName || declName.toString.startsWith "Leap.Host.Transfer." then
+    else if isAccessor declName || isReplayNamespace declName then
       if let some (.defnInfo definition) := env.find? declName then
         pending := pending ++ definition.value.getUsedConstants
   return bodies
 
 private partial def sourceEquations (type : Expr) : Array (Name × Expr) :=
+  let type := stripLets type
   if type.isAppOfArity ``And 2 then
     sourceEquations (type.getArg! 0) ++ sourceEquations (type.getArg! 1)
   else
@@ -208,7 +217,7 @@ private def proofShape (env : Environment) (type : Expr) :
     let mut legalCursors := #[]
     let mut extraPremise := false
     for binder in binders do
-      let domain ← Meta.inferType binder
+      let domain := stripLets (← Meta.inferType binder)
       if let some (_, lhs, rhs) := domain.eq? then
         if lhs.isAppOf `Leap.Host.Occurrence.Body.eval &&
             rhs.isAppOf `Aeneas.Std.Result.ok && rhs.appArg!.isAppOfArity ``Prod.mk 4 then
@@ -244,6 +253,7 @@ private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit
     let names := String.intercalate " " (sources.toList.map Name.toString)
     let codes := String.intercalate " " (bodies.toList.map Name.toString)
     logInfo m!"PROOF\t{declName}\t{kind}\t{status}\t{names}\t{codes}"
+
 private def inventoryRoots (env : Environment) : CoreM (Array Name) := do
   if (← IO.getEnv "LEAP_TRANSFER_EXPORTS") == some "both" then
     let session := `Leap.Statement.kernel_sound
