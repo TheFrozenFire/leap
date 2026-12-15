@@ -1577,7 +1577,7 @@ private theorem workerInfer_stepP {o : Option InputId} {rows : U32 → Option en
     {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF ck.en) (hp : EnginePhysOK rows ck.en)
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hflat : LevelMapBaseOK ck.en.t) (he : e.val < termLen ck.en.t.scope)
+    (hflat : LevelMapBaseOK ck.en.t)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.check.Checker.infer ck e true).eval
       (Twin.Body.Kernel.check.Checker.infer ck e true).entry q = .ok ((r, ck'), rest)) :
@@ -1590,7 +1590,7 @@ private theorem workerInfer_stepP {o : Option InputId} {rows : U32 → Option en
   have hExc : WorkerExceptionReadback o rows := workerException_frameP workerDiagnosticExpr_frameP
   rw [Twin.Body.Kernel.check.Checker.infer.eq_body] at run
   obtain ⟨⟨r0, en1⟩, mid1, hinf, run⟩ := body_bind_ok run
-  obtain ⟨hp1, legal1⟩ := workerInferTerm_physP (rows := rows) hwf hp.terms he legal hinf
+  obtain ⟨hp1, legal1⟩ := workerInferTerm_physP (rows := rows) hwf hp.terms legal hinf
   obtain ⟨G1, rb1, val1⟩ := workerInfer_readbackP hExc hinv ho hflat legal hinf
   have hbk1 := BackingKey.TermsFit.to_kept_map
     (BackingKey.Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_term.backing_body_frame
@@ -1815,7 +1815,7 @@ theorem query_answer_frameP {o : Option InputId} {rows : U32 → Option env.Decl
           (∀ w, r3 = .Ok w → w.val < termLen ck2.en.t.scope) := by
         first
         | exact workerReduce_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 legal0 hstep
-        | exact workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 legal0 hstep
+        | exact workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 legal0 hstep
       obtain ⟨hp2, hwf2, hpre2, hstr2, hbk2, hmap2, hpk2, ⟨G2, rb2⟩, hbd2⟩ := hstepPost
       cases r3 with
       | Err _ =>
@@ -2161,9 +2161,8 @@ theorem query_answer_soundP
                 cases mans with
                 | flag _ => exact False.elim hdenAns
                 | term ansTm =>
-                  have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                    workerInfer_stepP hwf hp hinv ho hflat heCk hleg0 hinf
+                    workerInfer_stepP hwf hp hinv ho hflat hleg0 hinf
                   have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
                   obtain ⟨G'', hqp, hlocs, -, -, -, hmot⟩ := infer_soundP hflat hinv ho hus₀ hleg0 hinf
                   exact query_answer_infer_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
@@ -2199,12 +2198,12 @@ theorem query_answer_soundP
                 | flag _ => exact False.elim hdenAns
                 | term ansTm =>
                   obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hboundE)
-                  obtain ⟨r1, hbs1, hqp1, hr1, _⟩ := retry_open_first hinv ho hloc hta hrun0
+                  obtain ⟨r1, hbs1, hqp1, _, _⟩ := retry_open_first hinv ho hloc hta hrun0
                   have hiEq : i = r1 := by
                     have := vec_index_usize_val hi; rw [hbs1] at this; exact (Option.some.inj (by simpa using this)).symm
                   subst hiEq
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
-                    workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hinf
+                    workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hleg0 hinf
                   have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
                   obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
                   have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
