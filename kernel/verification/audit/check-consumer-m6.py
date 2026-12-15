@@ -35,14 +35,21 @@ Design:
        against `generated/Kernel/Funs.lean` / `FunsExternal_Template.lean` and
        `capture/leap-kernel/typed.tsv` `body` rows (rejects missing or ambiguous joins).
   4. Mode-manifest, root, site-index, reference, and closed-world completeness checks:
-     - Requires both `elaborator-worker.json` and `cli.json` with non-empty `roots`,
-       verified `siteIndex.sha256`, non-empty `operationsWithReferences`, empty
-       `otherCompiledOperations`, `coverage == "established"`, and in-range,
-       callee-matching `typedSites` & `compiledSites` indices.
+     - Requires both `elaborator-worker.json` and `cli.json` with exact sorted unique `roots`
+       (`cli`: `leap`, `lake`, `lean`, `Some("run-program")`; `elaborator-worker`: all internal
+       modes including `Some("run-program")`), verified `siteIndex.sha256`, mandatory
+       `modeSummary` / `processHandoffModes` / `unresolvedByMode` (exact integer counts; any
+       nonzero per-mode `withoutCandidates` blocks acceptance unless zero), non-empty
+       `operationsWithReferences`, `coverage == "established"`, and in-range, callee-matching
+       `typedSites` & `compiledSites` indices.
+     - `elaborator-worker.json` requires empty `otherCompiledOperations`; `cli.json` allows
+       `otherCompiledOperations` only when every deferred op is covered by
+       `elaborator-worker.json`, has zero references from `cli`'s own `roots`, and is
+       attributed to at least one declared `processHandoffModes` target.
      - Verifies direct-inventory closed-world completeness directly over `mono.tsv`:
-       every consumer -> `leap_kernel[...]` edge in `leap-elab/mono.tsv` and
-       `leap-elab-lib/mono.tsv` must appear in `operationsWithReferences` (which is what
-       covers non-kernel indirect candidates that transitively reach `leap_kernel`).
+       every consumer -> `leap_kernel[...]` edge in `leap-elab/mono.tsv`,
+       `leap-elab-lib/mono.tsv`, and `lean-rt/mono.tsv` must appear in `elaborator-worker`
+       `operationsWithReferences` and in `cli` `operationsWithReferences ∪ otherCompiledOperations`.
      - Classifies `hostRegistrations` as explicit **roots**.
   5. Reviewed non-ABI tables (pinned to `AUDITED_KERNEL_TREE`, reported separately):
      - Every reviewed non-ABI table is pinned to `AUDITED_KERNEL_TREE` (`9366c448b9...`);
@@ -2020,8 +2027,8 @@ def validate_and_classify_mode(
         mode_errs.append(f"{mode_name}: manifest consumer {manifest.get('consumer')!r} != expected {mode_name!r}")
 
     roots = manifest.get("roots")
-    if not isinstance(roots, list) or len(roots) == 0:
-        mode_errs.append(f"{mode_name}: missing or empty roots list")
+    if not isinstance(roots, list) or not all(isinstance(r, str) for r in roots) or len(roots) == 0 or roots != sorted(set(roots)):
+        mode_errs.append(f"{mode_name}: missing, empty, or non-sorted/duplicate roots list")
         roots_set: set[str] = set()
     else:
         roots_set = set(roots)
@@ -2052,28 +2059,78 @@ def validate_and_classify_mode(
     tsites = site_index.get("typedKernelSites", []) if site_index else []
     csites = site_index.get("monoBoundary", []) if site_index else []
 
-    has_handoff_schema = ("processHandoffModes" in manifest) or ("unresolvedByMode" in manifest)
-    if has_handoff_schema:
-        ms = site_index.get("modeSummary") if site_index else None
-        handoff_modes = manifest.get("processHandoffModes")
-        unres_by_mode = manifest.get("unresolvedByMode")
-        if not isinstance(ms, dict) or not isinstance(handoff_modes, list) or not isinstance(unres_by_mode, dict):
-            mode_errs.append(f"{mode_name}: incomplete same-address-space attribution fields (modeSummary/processHandoffModes/unresolvedByMode)")
-        elif not roots_set.issubset(ms.keys()):
-            mode_errs.append(f"{mode_name}: roots not covered by siteIndex.modeSummary: {sorted(roots_set - set(ms.keys()))}")
+    cli_dispatchers = {"leap", "lake", "lean"}
+    run_program = 'Some("run-program")'
+    handoff_schema_valid = False
+    if site_index is not None:
+        rm_list = site_index.get("rootModes")
+        ms = site_index.get("modeSummary")
+        if (
+            not isinstance(rm_list, list)
+            or not all(isinstance(m, str) for m in rm_list)
+            or rm_list != sorted(set(rm_list))
+        ):
+            mode_errs.append(f"{mode_name}: siteIndex.rootModes missing or not a sorted unique list")
+            rm_set: set[str] = set()
         else:
-            exp_handoffs = sorted({h for m in roots_set for h in ms[m].get("processHandoffs", [])})
-            exp_unres = {m: ms[m].get("withoutCandidates") for m in sorted(roots_set)}
-            if handoff_modes != exp_handoffs:
-                mode_errs.append(f"{mode_name}: processHandoffModes {handoff_modes} != expected {exp_handoffs}")
-            if unres_by_mode != exp_unres:
-                mode_errs.append(f"{mode_name}: unresolvedByMode {unres_by_mode} != expected {exp_unres}")
+            rm_set = set(rm_list)
+            if not (cli_dispatchers | {run_program}).issubset(rm_set):
+                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing required CLI dispatchers or run-program")
+            internal_modes = rm_set - cli_dispatchers
+            if not (internal_modes - {run_program}):
+                mode_errs.append(f"{mode_name}: siteIndex.rootModes missing internal modes")
+            expected_roots = (
+                sorted(cli_dispatchers | {run_program})
+                if mode_name == "cli"
+                else sorted(internal_modes | {run_program})
+            )
+            if roots != expected_roots:
+                mode_errs.append(f"{mode_name}: roots {roots} != exact required mode set {expected_roots}")
+
+        if not isinstance(ms, dict) or (rm_set and set(ms.keys()) != rm_set):
+            mode_errs.append(f"{mode_name}: siteIndex.modeSummary missing or keys differ from rootModes")
+        else:
+            ms_ok = True
+            for mn, info in ms.items():
+                if not (
+                    isinstance(info, dict)
+                    and type(info.get("reachedNodes")) is int and info["reachedNodes"] >= 0
+                    and type(info.get("indirectSites")) is int and info["indirectSites"] >= 0
+                    and type(info.get("withoutCandidates")) is int
+                    and 0 <= info["withoutCandidates"] <= info["indirectSites"]
+                    and isinstance(info.get("processHandoffs"), list)
+                    and all(isinstance(h, str) for h in info["processHandoffs"])
+                    and info["processHandoffs"] == sorted(set(info["processHandoffs"]))
+                    and set(info["processHandoffs"]).issubset(rm_set)
+                ):
+                    mode_errs.append(f"{mode_name}: invalid siteIndex.modeSummary entry for {mn}")
+                    ms_ok = False
+            handoff_modes = manifest.get("processHandoffModes")
+            unres_by_mode = manifest.get("unresolvedByMode")
+            if not isinstance(handoff_modes, list) or not all(isinstance(h, str) for h in handoff_modes):
+                mode_errs.append(f"{mode_name}: missing or invalid processHandoffModes")
+            if not isinstance(unres_by_mode, dict) or not all(type(v) is int for v in unres_by_mode.values()):
+                mode_errs.append(f"{mode_name}: missing or non-int unresolvedByMode")
+            elif ms_ok and roots_set and roots_set.issubset(ms.keys()):
+                exp_handoffs = sorted({h for m in roots_set for h in ms[m]["processHandoffs"]})
+                exp_unres = {m: ms[m]["withoutCandidates"] for m in sorted(roots_set)}
+                if isinstance(handoff_modes, list) and handoff_modes != exp_handoffs:
+                    mode_errs.append(f"{mode_name}: processHandoffModes {handoff_modes} != expected {exp_handoffs}")
+                if unres_by_mode != exp_unres:
+                    mode_errs.append(f"{mode_name}: unresolvedByMode {unres_by_mode} != expected {exp_unres}")
+                else:
+                    handoff_schema_valid = isinstance(handoff_modes, list) and (handoff_modes == exp_handoffs)
+                    nonzero_unres = {m: c for m, c in unres_by_mode.items() if c > 0}
+                    if nonzero_unres:
+                        mode_errs.append(
+                            f"{mode_name}: unresolved same-address-space indirect/virtual site(s) without per-mode disposition: {nonzero_unres}"
+                        )
 
     other = manifest.get("otherCompiledOperations")
     if other is None or not isinstance(other, list):
         mode_errs.append(f"{mode_name}: missing or non-list otherCompiledOperations: {other}")
     elif len(other) > 0:
-        if mode_name != "cli" or not has_handoff_schema or not manifest.get("processHandoffModes"):
+        if mode_name != "cli" or not handoff_schema_valid or not manifest.get("processHandoffModes"):
             mode_errs.append(f"{mode_name}: non-empty otherCompiledOperations: {other}")
         elif site_index is None or not peer_ops:
             mode_errs.append(f"{mode_name}: cannot verify handoff-deferred otherCompiledOperations without siteIndex and elaborator-worker ops")
@@ -2562,23 +2619,32 @@ def run_self_test(repo: Path) -> int:
             (root / d).mkdir(parents=True)
 
         si = {
+            "rootModes": ['Some("build")', 'Some("kernel-worker")', 'Some("run-program")', "lake", "lean", "leap"],
+            "modeSummary": {
+                'Some("build")': {"reachedNodes": 20, "indirectSites": 2, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                'Some("kernel-worker")': {"reachedNodes": 10, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": []},
+                'Some("run-program")': {"reachedNodes": 5, "indirectSites": 0, "withoutCandidates": 0, "processHandoffs": []},
+                "lake": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                "lean": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+                "leap": {"reachedNodes": 15, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": ['Some("kernel-worker")']},
+            },
             "typedKernelSites": [
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "caller": "c", "site": "s:1", "args": []},
-                {"callee": "leap_kernel[435e]::snapshot::path", "caller": "c", "site": "s:2", "args": []},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "caller": "c", "site": "s:3", "args": []},
-                {"callee": "leap_kernel[435e]::is_special_name", "caller": "c", "site": "s:4", "args": [{"type": "&'{erased} leap_kernel::parse::Input"}]},
-                {"callee": "leap_kernel[435e]::parse::checkers::pool", "caller": "c", "site": "s:5", "args": []},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "caller": "c", "site": "s:6", "args": []},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "caller": "c", "site": "s:1", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::snapshot::path", "caller": "c", "site": "s:2", "args": [], "referencedFrom": ['Some("build")', "leap", "lake", "lean"]},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "caller": "c", "site": "s:3", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::is_special_name", "caller": "c", "site": "s:4", "args": [{"type": "&'{erased} leap_kernel::parse::Input"}], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::pool", "caller": "c", "site": "s:5", "args": [], "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "caller": "c", "site": "s:6", "args": [], "referencedFrom": ['Some("kernel-worker")']},
             ],
             "monoBoundary": [
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "path": "leap_kernel::parse::Input::new"},
-                {"callee": "leap_kernel[435e]::snapshot::path", "path": "leap_kernel::snapshot::path"},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "path": "leap_kernel::parse::Input::count"},
-                {"callee": "leap_kernel[435e]::env::{impl#4}::clone", "path": "<leap_kernel::env::WRONG as std::clone::Clone>::clone"},
-                {"callee": "leap_kernel[435e]::parse::checkers::pool", "path": "leap_kernel::parse::pool"},
-                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::Checkers as std::clone::Clone>::clone"},
-                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "path": "leap_kernel::parse::Input::bind_checkers"},
-                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::WRONG as std::clone::Clone>::clone"},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::new", "path": "leap_kernel::parse::Input::new", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::snapshot::path", "path": "leap_kernel::snapshot::path", "referencedFrom": ['Some("build")', "leap", "lake", "lean"]},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::count", "path": "leap_kernel::parse::Input::count", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::env::{impl#4}::clone", "path": "<leap_kernel::env::WRONG as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::pool", "path": "leap_kernel::parse::pool", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::Checkers as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::{impl#5}::bind_checkers", "path": "leap_kernel::parse::Input::bind_checkers", "referencedFrom": ['Some("kernel-worker")']},
+                {"callee": "leap_kernel[435e]::parse::checkers::{impl#4}::clone", "path": "<leap_kernel::parse::WRONG as std::clone::Clone>::clone", "referencedFrom": ['Some("kernel-worker")']},
             ],
             "hostRegistrations": [],
         }
@@ -2598,7 +2664,9 @@ def run_self_test(repo: Path) -> int:
         base_manifest = {
             "consumer": "elaborator-worker",
             "coverage": "established",
-            "roots": ["build"],
+            "roots": ['Some("build")', 'Some("kernel-worker")', 'Some("run-program")'],
+            "processHandoffModes": ['Some("kernel-worker")'],
+            "unresolvedByMode": {'Some("build")': 0, 'Some("kernel-worker")': 0, 'Some("run-program")': 0},
             "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
             "otherCompiledOperations": [],
             "operationsWithReferences": {
@@ -2608,6 +2676,16 @@ def run_self_test(repo: Path) -> int:
                 "leap_kernel[435e]::parse::checkers::{impl#4}::clone": {"typedSites": [], "compiledSites": [5]},
                 "leap_kernel[435e]::parse::{impl#5}::bind_checkers": {"typedSites": [5], "compiledSites": [6]},
             },
+        }
+        base_cli_manifest = {
+            "consumer": "cli",
+            "coverage": "established",
+            "roots": ['Some("run-program")', "lake", "lean", "leap"],
+            "processHandoffModes": ['Some("kernel-worker")'],
+            "unresolvedByMode": {'Some("run-program")': 0, "lake": 0, "lean": 0, "leap": 0},
+            "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
+            "otherCompiledOperations": [],
+            "operationsWithReferences": copy.deepcopy(base_manifest["operationsWithReferences"]),
         }
 
         # 1. Clean synthetic (including all 3 private checking pool ops) passes mode check
@@ -2636,11 +2714,14 @@ def run_self_test(repo: Path) -> int:
             ("empty_ops", lambda m: m.__setitem__("operationsWithReferences", {}), "missing or empty operationsWithReferences"),
             ("other_compiled", lambda m: m.__setitem__("otherCompiledOperations", ["x"]), "otherCompiledOperations"),
             ("empty_roots", lambda m: m.__setitem__("roots", []), "roots"),
+            ("dropped_lean_root", lambda m: (m.__setitem__("roots", ['Some("run-program")', "lake", "leap"]), m["unresolvedByMode"].pop("lean")), "exact required mode set"),
+            ("dup_root", lambda m: m.__setitem__("roots", ['Some("run-program")', "lake", "lake", "lean", "leap"]), "duplicate roots"),
+            ("omitted_handoff_and_unres", lambda m: (m.pop("processHandoffModes"), m.pop("unresolvedByMode")), "missing or invalid processHandoffModes"),
+            ("bool_false_as_zero", lambda m: m["unresolvedByMode"].__setitem__("leap", False), "missing or non-int unresolvedByMode"),
             ("coverage", lambda m: m.__setitem__("coverage", "unestablished"), "coverage"),
             ("bad_checkers_clone_path", lambda m: m["operationsWithReferences"].__setitem__("leap_kernel[435e]::parse::checkers::{impl#4}::clone", {"typedSites": [], "compiledSites": [7]}), "AbiEntry.checkersClone"),
         ]:
-            mm = copy.deepcopy(base_manifest)
-            mm["consumer"] = "cli"
+            mm = copy.deepcopy(base_cli_manifest)
             mut(mm)
             c, b = [], []
             _, _, _, comp = validate_and_classify_mode("cli", mm, root, op_to_abi, c, b)
@@ -2722,29 +2803,15 @@ def run_self_test(repo: Path) -> int:
         assert ar_rep["arc_weak_by_crate"]["leap-kernel"]["kernel_arc_nodes"] == 1 and ar_rep["arc_weak_by_crate"]["leap-kernel"]["kernel_weak_nodes"] == 1
         assert any("remaining_heartbeats" in x for x in b_ar), f"4f failed: {b_ar}"
 
-        # 4g. Same-address-space cli otherCompiledOperations handoff check (accepts backed handoff, rejects unbacked or misattributed)
-        clean_si = copy.deepcopy(si)
-        clean_si["rootModes"] = ["leap", 'Some("kernel-worker")']
-        clean_si["modeSummary"] = {
-            "leap": {"reachedNodes": 10, "indirectSites": 2, "withoutCandidates": 1, "processHandoffs": ['Some("kernel-worker")']},
-            'Some("kernel-worker")': {"reachedNodes": 5, "indirectSites": 1, "withoutCandidates": 0, "processHandoffs": []},
-        }
-        for s in clean_si["typedKernelSites"]:
-            s["referencedFrom"] = ['Some("kernel-worker")']
-        for s in clean_si["monoBoundary"]:
-            s["referencedFrom"] = ['Some("kernel-worker")']
-        clean_si["typedKernelSites"][1]["referencedFrom"] = ["leap"]
-        clean_si["monoBoundary"][1]["referencedFrom"] = ["leap"]
-        clean_si_path = root / "summary/leap-elab/sites_clean.json"
-        clean_si_path.write_text(json.dumps(clean_si))
-        clean_si_sha = sha256_file(clean_si_path)
+        # 4g. Same-address-space cli otherCompiledOperations handoff check (accepts 0-unresolved backed handoff;
+        #     rejects unbacked op, nonzero per-mode unresolved site, mismatched unresolvedByMode, and dropped root)
         cli_clean = {
             "consumer": "cli",
             "coverage": "established",
-            "roots": ["leap"],
+            "roots": ['Some("run-program")', "lake", "lean", "leap"],
             "processHandoffModes": ['Some("kernel-worker")'],
-            "unresolvedByMode": {"leap": 1},
-            "siteIndex": {"path": "summary/leap-elab/sites_clean.json", "sha256": clean_si_sha},
+            "unresolvedByMode": {'Some("run-program")': 0, "lake": 0, "lean": 0, "leap": 0},
+            "siteIndex": {"path": "summary/leap-elab/sites.json", "sha256": si_sha},
             "operationsWithReferences": {
                 "leap_kernel[435e]::snapshot::path": {"typedSites": [1], "compiledSites": [1]},
             },
@@ -2760,13 +2827,29 @@ def run_self_test(repo: Path) -> int:
         _, _, _, comp_cl2 = validate_and_classify_mode("cli", cli_clean, root, op_to_abi, c_cl2, b_cl2, peer_ops=set())
         assert (not comp_cl2) and any("otherCompiledOperations" in x for x in b_cl2), f"4g unbacked cli handoff accepted: {b_cl2}"
         bad_unres_cli = copy.deepcopy(cli_clean)
-        bad_unres_cli["unresolvedByMode"] = {"leap": 0}
+        bad_unres_cli["unresolvedByMode"]["leap"] = 1
         c_cl3, b_cl3 = [], []
         _, _, _, comp_cl3 = validate_and_classify_mode(
             "cli", bad_unres_cli, root, op_to_abi, c_cl3, b_cl3,
             peer_ops={"leap_kernel[435e]::parse::{impl#5}::new"},
         )
         assert (not comp_cl3) and any("unresolvedByMode" in x for x in b_cl3), f"4g bad unresolvedByMode accepted: {b_cl3}"
+
+        # 4h. Nonzero per-mode withoutCandidates MUST fail closed even when modeSummary and unresolvedByMode agree
+        si_unres = copy.deepcopy(si)
+        si_unres["modeSummary"]["leap"]["withoutCandidates"] = 1
+        si_unres_path = root / "summary/leap-elab/sites_unres.json"
+        si_unres_path.write_text(json.dumps(si_unres))
+        si_unres_sha = sha256_file(si_unres_path)
+        cli_unres = copy.deepcopy(cli_clean)
+        cli_unres["siteIndex"] = {"path": "summary/leap-elab/sites_unres.json", "sha256": si_unres_sha}
+        cli_unres["unresolvedByMode"]["leap"] = 1
+        c_cl4, b_cl4 = [], []
+        _, _, _, comp_cl4 = validate_and_classify_mode(
+            "cli", cli_unres, root, op_to_abi, c_cl4, b_cl4,
+            peer_ops={"leap_kernel[435e]::parse::{impl#5}::new", "leap_kernel[435e]::snapshot::path"},
+        )
+        assert (not comp_cl4) and any("without per-mode disposition" in x for x in b_cl4), f"4h nonzero per-mode unresolved accepted: {b_cl4}"
 
         # 5. Corrupted archive.sha256, tampered files.json, wrong kernelTree, wrong KERNEL_BASE_ABI
         arch = root / "fake.tar.zst"
