@@ -677,7 +677,7 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
   intro hist v rCur hrem
   induction hrem with
   | nil => intro u _ _ hcur hltCur; exact ⟨hcur, hltCur⟩
-  | @cons hist r0 l r1 rest step _ ih =>
+  | @cons hist r0 l r1 rest _ step _ ih =>
     intro u hhist hsplit hcur hltCur
     -- Here `hist = prior ++ ⟨owner, .enterABI c args⟩ :: u`, `inner = u ++ l :: rest`.
     have hprefL : hist ++ [l] <+: σ.log := by

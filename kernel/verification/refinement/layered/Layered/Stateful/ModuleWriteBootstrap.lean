@@ -1015,7 +1015,7 @@ private theorem writer_finish_loop0_byteBuf_ok
     (hi6 : lift (UScalar.cast .U64 cnt) = .ok i6)
     (hi7 : lift (UScalar.cast .U64 flat.SECTIONS) = .ok i7)
     (hit : Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-      (Array.make 6#usize [i3, src0, src1, i6, i7, val]) = .ok it)
+      (Array.make 6#usize (i3 :: src0 :: src1 :: i6 :: i7 :: val :: [])) = .ok it)
     (hhd4 : flat.writer.Writer.finish_loop0_loop0 it hd3 = .ok hd4)
     (hoff : flat.HEADER = .ok off)
     (hii : Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter w0.lens = .ok ii)
