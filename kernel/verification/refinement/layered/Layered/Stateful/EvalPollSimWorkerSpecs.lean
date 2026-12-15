@@ -5535,6 +5535,79 @@ private theorem Worker.Engine.conv_unit (own : Option InputId) (t : term.Terms) 
     all_goals worker_family_exit
   all_goals worker_family_exit
 
+private theorem Worker.Engine.conv_structure_eta (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.conv_structure_eta.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.conv_structure_eta.index x)
+      (members Engine.conv_structure_eta.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.conv_structure_eta own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, x, y⟩
+  rw [show members Engine.conv_structure_eta.index = Engine.conv_structure_eta.member from member_eq% Engine.conv_structure_eta.index] at run
+  unfold Engine.conv_structure_eta.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  have kept := WorkerKept.refl en
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    cases h
+    case Const n ls cls =>
+      cases cls
+      case Constructor =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        worker_stop_if_true
+        worker_decl_read fixed with (exact found)
+        have kept := found
+        dsimp only at run
+        cases kind : d.kind <;> rw [kind] at run
+        case Constructor induct params fields =>
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨structureTest, _, test, run⟩ := bind_body_ok run
+          obtain ⟨_, cut⟩ := body_prefix _ _ test
+          have legal := allReplies_suffix (cut ▸ legal)
+          by_cases structureOK : structureTest = true
+          case neg =>
+            replace run := (evalWith_dite_neg structureOK).symm.trans run
+            worker_family_exit
+          replace run := (evalWith_dite_pos structureOK).symm.trans run
+          iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨size, _, run⟩ := bind_lift_ok run
+          obtain ⟨arity, _, run⟩ := bind_lift_ok run
+          by_cases wrong : (size != arity) = true
+          · replace run := (evalWith_dite_pos wrong).symm.trans run
+            worker_family_exit
+          replace run := (evalWith_dite_neg wrong).symm.trans run
+          iterate 3 worker_frame_child (exact kept)
+          rename_i equal _
+          by_cases yes : equal = true
+          case neg =>
+            replace run := (evalWith_dite_neg yes).symm.trans run
+            worker_family_exit
+          replace run := (evalWith_dite_pos yes).symm.trans run
+          iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨res, _, loop, run⟩ := bind_call_ok run
+          have post := (ih _ _ _ _ _ loop).2 legal ⟨trivial, fixed, trivial, trivial, trivial, trivial⟩
+          have parent := fun ctx ht hk h => by
+            have names := (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk h).1.2.2
+            rw [kind] at names
+            exact names
+          cases res
+          case inl =>
+            cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+            exact ⟨fun t ht h => post.2.1 t ht (kept.1 t ht h),
+              fun ctx ht hk h => post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (parent ctx ht hk h),
+              post.2.2.2 _ kept.2.2⟩
+          cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+          exact ⟨fun t ht h => (post.2.1 t ht (kept.1 t ht h)).2.1,
+            fun ctx ht hk h => (post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (parent ctx ht hk h)).2.1,
+            (post.2.2.2 _ kept.2.2).2.1⟩
+        all_goals worker_family_exit
+      all_goals worker_family_exit
+    all_goals worker_family_exit
+  all_goals worker_family_exit
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -5763,6 +5836,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.conv_unit.index
   · subst i
     exact Worker.Engine.conv_unit own t e c hst x
+  by_cases member : i = Engine.conv_structure_eta.index
+  · subst i
+    exact Worker.Engine.conv_structure_eta own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
