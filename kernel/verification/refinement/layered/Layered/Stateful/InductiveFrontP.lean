@@ -532,6 +532,122 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Host.Accessors
 open Leap.Refinement.Terms
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check Layered.Stateful
 
+set_option hygiene false in
+/-- Close a `validate_all` iteration from the validated input `X`, given its reads `namesX`, `nameMapX`, `declMapX`,
+`tstoreX`, `tlevelsX`, `tinstX`, `tmapX`, `thintsX`, `hintsX`, `envX` and `viewsX`: read the context, validate the row
+against the reserved signatures, and either stop with the refusal or continue the walk on the updated terms. -/
+local macro "validate_all_tail " X:term:max legalX:ident : tactic => `(tactic| (
+  obtain ⟨context, ctxRun, run0⟩ := bind_lift_ok run0
+  refine (?_ : Aeneas.Std.bind (parse.views.Input.context $X) _ = _)
+  rw [ctxRun, bind_ok]
+  obtain ⟨c, cRun, run0⟩ := bind_lift_ok run0
+  rw [cRun, bind_ok]
+  obtain ⟨d2, d2Run, run0⟩ := bind_lift_ok run0
+  obtain rfl : d = d2 := Result.ok_injective (dRun.symm.trans d2Run)
+  rw [bind_ok]
+  obtain ⟨⟨r2, t'⟩, mid5, valRun, run0⟩ := bind_body_ok run0
+  have valSrc := builtins.validate_flat_src namesX nameMapX declMapX tstoreX.terms.store tlevelsX tmapX hintsX
+    $legalX valRun
+  obtain ⟨_, cut5⟩ := body_prefix _ _ valRun
+  have legal5 := allReplies_suffix (cut5 ▸ $legalX)
+  rw [valSrc, bind_ok]
+  cases r2 with
+  | Err _ => exact (MBody.evalWith_lift_ok run0).1
+  | Ok _ =>
+    obtain ⟨storeY, levelsY, instY, -⟩ := Layered.Check.builtins_validate_priv_ext tstoreX tlevelsX tinstX valSrc
+    exact ih () _ _ _ _ (MBody.evalWith_call_ok run0) envX viewsX storeY levelsY instY
+      (fun fm flat => tmapX fm ((Layered.Session.validate_mapKeep valSrc).symm.trans flat))
+      ((Layered.Stateful.builtins_validate_backing valSrc).hintBasesUnpacked thintsX) legal5))
+
+private theorem validate_all_missing_src {c : inductive.validate_all.closure} {u : Unit} {msg : String}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF c.1.names) (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+        c u).eval
+      (Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+        c u).entry q = .ok (msg, rest)) :
+    inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once c u = .ok msg := by
+  rw [Twin.Body.Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once.eq_body]
+    at run
+  unfold inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
+  obtain ⟨ev, n⟩ := c
+  obtain ⟨arena, arenaRun, run⟩ := body_bind_lift_ok run
+  have arenaEq : arena = ev.names := (Result.ok_injective arenaRun).symm
+  subst arena
+  obtain ⟨i, castRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨text, _, textRun, run⟩ := body_bind_ok run
+  have sourceText : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names i = .ok text :=
+    arena_index_transfer .ArcStr names.base legal textRun
+  refine (?_ : Aeneas.Std.bind (env.Environment.impl.names ev) _ = _)
+  rw [arenaRun, bind_ok, castRun, bind_ok, sourceText, bind_ok]
+  exact (body_lift_ok run).1
+
+/-- The reads of `validate_all` at a loop state: the term store of the state, and the table, name map and views of
+the entry, which the walk keeps. -/
+private theorem validate_rules_src {s : parse.Input} {rows : U32 → Option env.Decl}
+    {o : Option InputId} (store : RepStoreCore s rows)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    {iter : core.slice.iter.Iter env.Rule} {input : parse.Input} {n0 : U32}
+    {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global} {n1 : U32} {decl : alloc.sync.Arc env.Decl}
+    {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool} {i4 i5 : U32} {v : alloc.vec.Vec U32}
+    {i6 : U32} {b1 b2 : Bool} {o' : Option (alloc.sync.Arc env.Identity)} {q rest : Cursor pureSignature}
+    {res : parse.Input ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
+    (envEq : input.env = s.env) (viewsEq : input.views = s.views)
+    (scope : TermStoreWF input.t.scope) (levels : ArenaWF input.t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5
+        v i6 b1 b2 o').eval
+      (Twin.Body.Kernel.inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5
+        v i6 b1 b2 o').entry q = .ok (res, rest)) :
+    inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o' =
+      .ok res := by
+  rw [Twin.Body.Kernel.inductive.validate_all_loop0_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.slice.iter.Iter env.Rule × parse.Input × U32 × std.collections.hash.set.IntoIter U32 alloc.alloc.Global ×
+        U32 × alloc.sync.Arc env.Decl × Usize × Usize × Usize × Usize × alloc.vec.Vec env.Rule × Bool × U32 × U32 ×
+        alloc.vec.Vec U32 × U32 × Bool × Bool × Option (alloc.sync.Arc env.Identity))
+      (q : Cursor pureSignature)
+      (w : parse.Input ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input))
+      (_ : Cursor pureSignature) =>
+      p.2.1.env = s.env → p.2.1.views = s.views → TermStoreWF p.2.1.t.scope → ArenaWF p.2.1.t.u.levels →
+      AllReplies (LegalReply pureClosures o) q →
+      match p with
+      | (it, inp, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18) =>
+        inductive.validate_all_loop0_loop0 it inp a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 =
+          .ok w)
+    _ ?_ () _ q res rest run envEq viewsEq scope levels legal
+  intro _ ⟨it, inp, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18⟩
+    callCore ih cursor w tail run0 env0 views0 scope0 levels0 legal0
+  dsimp only at env0 views0 scope0 levels0 run0 ⊢
+  rw [inductive.validate_all_loop0_loop0]
+  obtain ⟨⟨next, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
+  rw [nextRun, bind_ok]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run0).1
+  | some rule =>
+    obtain ⟨⟨r1, inp1⟩, mid, depRun, run0⟩ := bind_body_ok run0
+    have depSrc := parse.Input.check_dependencies_src scope0.packed scope0.extra scope0.level_args levels0
+      (env0 ▸ store.keys.tables.1) (env0 ▸ store.nameMap) (env0 ▸ store.declMap)
+      (views0 ▸ localMap) (views0 ▸ closures) legal0 depRun
+    obtain ⟨_, cut⟩ := body_prefix _ _ depRun
+    have legal1 := allReplies_suffix (cut ▸ legal0)
+    refine (?_ : Aeneas.Std.bind (parse.Input.check_dependencies inp rule.rhs) _ = _)
+    rw [depSrc, bind_ok]
+    obtain ⟨sameEnv, sameT, -⟩ := Layered.Check.check_dependencies_frame depSrc
+    have sameViews := Layered.Check.check_dependencies_views depSrc
+    cases r1 with
+    | Err _ => exact (MBody.evalWith_lift_ok run0).1
+    | Ok _ =>
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run0) (sameEnv.trans env0) (sameViews.trans views0)
+        (sameT ▸ scope0) (sameT ▸ levels0) legal1
+
 /-- `inductive.validate_all` (`inductive.rs:1038-1055`): a returning legal twin run is the source's result. Each used
 row is looked up, the dependencies of its type and of every rule right-hand side are walked, and the row is validated
 against the reserved signatures on the updated input. -/
@@ -550,6 +666,174 @@ theorem inductive.validate_all_src {s out : parse.Input} {rows : U32 → Option 
     (run : (Twin.Body.Kernel.inductive.validate_all s used).eval
       (Twin.Body.Kernel.inductive.validate_all s used).entry q = .ok ((r, out), rest)) :
     inductive.validate_all s used = .ok (r, out) := by
-  sorry
+  rw [Twin.Body.Kernel.inductive.validate_all.eq_body] at run
+  unfold inductive.validate_all
+  obtain ⟨iter, start, run⟩ := body_bind_lift_ok run
+  rw [start, bind_ok]
+  rw [Twin.Body.Kernel.inductive.validate_all_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : std.collections.hash.set.IntoIter U32 alloc.alloc.Global × parse.Input)
+      (q : Cursor pureSignature) w (_ : Cursor pureSignature) =>
+      p.2.env = s.env → p.2.views = s.views → Layered.Terms.StoreOK p.2.t.u.levels p.2.t.scope →
+      Leap.Refinement.Levels.LevelArenaWF p.2.t.u.levels →
+      InstOK p.2.t →
+      (∀ fm, p.2.t.u.map.base.flat = some fm →
+        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      ((alloc.sync.Arc.deref p.2.t.scope.hints.heads.base).flat = none ∧
+        (alloc.sync.Arc.deref p.2.t.scope.hints.previous.base).flat = none) →
+      AllReplies (LegalReply pureClosures o) q →
+      inductive.validate_all_loop0 p.1 p.2 = .ok w)
+    _ ?_ () (iter, s) q (r, out) rest run rfl rfl store.terms.store store.terms.levels store.terms.inst
+    store.levelMap store.hintBasesUnpacked legal
+  intro _ ⟨it, inp⟩ callCore ih cursor w tail run0 env0 views0 tstore0 tlevels0 tinst0 tmap0 thints0 legal0
+  dsimp only at env0 views0 tstore0 tlevels0 tinst0 tmap0 thints0 run0 ⊢
+  rw [inductive.validate_all_loop0]
+  obtain ⟨⟨next, it1⟩, nextRun, run0⟩ := bind_lift_ok run0
+  rw [nextRun, bind_ok]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run0).1
+  | some n =>
+    obtain ⟨m, declsRun, run0⟩ := bind_lift_ok run0
+    have declsEq : m = alloc.sync.Arc.deref inp.env.decls := by
+      unfold env.Environment.impl.decls at declsRun
+      exact (Result.ok_injective declsRun).symm
+    subst declsEq
+    refine (?_ : Aeneas.Std.bind (env.Environment.impl.decls inp.env) _ = _)
+    rw [declsRun, bind_ok]
+    obtain ⟨found, mid, getRun, run0⟩ := bind_body_ok run0
+    have declMap : ∀ fm, (alloc.sync.Arc.deref inp.env.decls).flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+      env0 ▸ store.declMap
+    have namesWF : ArenaWF inp.env.names := env0 ▸ store.keys.tables.1
+    have getSrc := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl declMap legal0 getRun
+    obtain ⟨_, cut⟩ := body_prefix _ _ getRun
+    have legal1 := allReplies_suffix (cut ▸ legal0)
+    rw [getSrc, bind_ok]
+    obtain ⟨answer, mid1, answerRun, run0⟩ := MBody.evalWith_bind_ok run0
+    cases found with
+    | none =>
+      obtain ⟨msg, mid2, msgRun, answerRun⟩ := bind_body_ok answerRun
+      have msgSrc := validate_all_missing_src namesWF legal1 msgRun
+      obtain ⟨answerEq, -⟩ := MBody.evalWith_lift_ok answerRun
+      cases Result.ok_injective answerEq
+      have orElse : core.option.Option.ok_or_else
+          inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString
+          (none : Option (alloc.sync.Arc env.Decl)) (inp.env, n) = .ok (.Err msg) := by
+        change Aeneas.Std.bind
+          (inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once (inp.env, n) ())
+          (fun e => Result.ok (core.result.Result.Err e)) = _
+        rw [msgSrc, bind_ok]
+      rw [orElse, bind_ok]
+      exact (MBody.evalWith_lift_ok run0).1
+    | some val =>
+      obtain ⟨answerEq, rfl⟩ := MBody.evalWith_lift_ok answerRun
+      cases Result.ok_injective answerEq
+      have orElse : core.option.Option.ok_or_else
+          inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString (some val) (inp.env, n) =
+          .ok (.Ok val) := rfl
+      rw [orElse, bind_ok]
+      obtain ⟨decl1, cloneRun, run0⟩ := bind_lift_ok run0
+      refine (?_ : Aeneas.Std.bind (lift (alloc.sync.Arc.clone val)) _ = _)
+      rw [cloneRun, bind_ok]
+      obtain ⟨d, dRun, run0⟩ := bind_lift_ok run0
+      rw [dRun, bind_ok]
+      obtain ⟨⟨r1, inp1⟩, mid3, depRun, run0⟩ := bind_body_ok run0
+      have depSrc := parse.Input.check_dependencies_src tstore0.terms.store.packed tstore0.terms.store.extra
+        tstore0.terms.store.level_args tlevels0.mem namesWF (env0 ▸ store.nameMap) declMap
+        (views0 ▸ localMap) (views0 ▸ closures) legal1 depRun
+      obtain ⟨_, cut3⟩ := body_prefix _ _ depRun
+      have legal3 := allReplies_suffix (cut3 ▸ legal1)
+      obtain ⟨env1, t1, -⟩ := Layered.Check.check_dependencies_frame depSrc
+      have views1 := Layered.Check.check_dependencies_views depSrc
+      rw [depSrc, bind_ok]
+      cases r1 with
+      | Err _ => exact (MBody.evalWith_lift_ok run0).1
+      | Ok _ =>
+      obtain ⟨d1, d1Run, run0⟩ := bind_lift_ok run0
+      obtain rfl : d = d1 := Result.ok_injective (dRun.symm.trans d1Run)
+      refine (?_ : Aeneas.Std.bind (Result.ok d) _ = _)
+      rw [bind_ok]
+      obtain ⟨sv, mid4, kindRun, run0⟩ := MBody.evalWith_bind_ok run0
+      generalize d.kind = kd at kindRun ⊢
+      have envX : inp1.env = s.env := env1.trans env0
+      have viewsX : inp1.views = s.views := views1.trans views0
+      have tX : inp1.t = inp.t := t1
+      have namesX : ArenaWF inp1.env.names := envX ▸ store.keys.tables.1
+      have nameMapX : Layered.Stateful.EvalPollSim.NameMapFlatOK inp1.env := envX ▸ store.nameMap
+      have declMapX : ∀ fm, (alloc.sync.Arc.deref inp1.env.decls).flat = some fm →
+          FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+        envX ▸ store.declMap
+      have tstoreX : Layered.Terms.StoreOK inp1.t.u.levels inp1.t.scope := tX ▸ tstore0
+      have tlevelsX : Leap.Refinement.Levels.LevelArenaWF inp1.t.u.levels := tX ▸ tlevels0
+      have tinstX : InstOK inp1.t := tX ▸ tinst0
+      have tmapX : ∀ fm, inp1.t.u.map.base.flat = some fm →
+          FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := tX ▸ tmap0
+      have thintsX : (alloc.sync.Arc.deref inp1.t.scope.hints.heads.base).flat = none ∧
+          (alloc.sync.Arc.deref inp1.t.scope.hints.previous.base).flat = none := tX ▸ thints0
+      have hintsX : Layered.Stateful.EvalPollSim.HintBasesFlatOK inp1.t.scope.hints := by
+        refine ⟨?_, ?_⟩
+        · intro _ flat
+          rw [thintsX.1] at flat
+          cases flat
+        · intro _ flat
+          rw [thintsX.2] at flat
+          cases flat
+      clear tX
+      split
+      · rename_i i i1 i2 i3 rules b i4
+        obtain ⟨iter2, iterRun, kindRun⟩ := bind_lift_ok kindRun
+        obtain ⟨s1, mid6, innerRun, kindRun⟩ := bind_body_ok kindRun
+        have innerSrc := validate_rules_src store localMap closures (env1.trans env0) (views1.trans views0)
+          (t1 ▸ tstore0.terms.store) (t1 ▸ tlevels0.mem) legal3 innerRun
+        obtain ⟨_, cut6⟩ := body_prefix _ _ innerRun
+        have legal6 := allReplies_suffix (cut6 ▸ legal3)
+        obtain ⟨svEq, rfl⟩ := MBody.evalWith_lift_ok kindRun
+        refine (?_ : Aeneas.Std.bind (Aeneas.Std.bind
+          (SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global rules) _) _ = _)
+        rw [iterRun, bind_ok, innerSrc, bind_ok]
+        cases s1 with
+        | inr pr =>
+          obtain rfl : Sum.inr pr = sv := Result.ok_injective svEq
+          refine (?_ : Aeneas.Std.bind (Result.ok (Sum.inr pr)) _ = _)
+          rw [bind_ok]
+          exact (MBody.evalWith_lift_ok run0).1
+        | inl i5 =>
+          obtain rfl : Sum.inl (i5, it1) = sv := Result.ok_injective svEq
+          obtain ⟨env5, t5, -, views5⟩ := (Layered.Check.validate_rules_frame _ _ _ innerSrc).1 _ rfl
+          refine (?_ : Aeneas.Std.bind (Result.ok (Sum.inl (i5, it1))) _ = _)
+          rw [bind_ok]
+          have envX : i5.env = s.env := env5.trans (env1.trans env0)
+          have viewsX : i5.views = s.views := views5.trans (views1.trans views0)
+          have tX : i5.t = inp.t := t5.trans t1
+          have namesX : ArenaWF i5.env.names := envX ▸ store.keys.tables.1
+          have nameMapX : Layered.Stateful.EvalPollSim.NameMapFlatOK i5.env := envX ▸ store.nameMap
+          have declMapX : ∀ fm, (alloc.sync.Arc.deref i5.env.decls).flat = some fm →
+              FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+            envX ▸ store.declMap
+          have tstoreX : Layered.Terms.StoreOK i5.t.u.levels i5.t.scope := tX ▸ tstore0
+          have tlevelsX : Leap.Refinement.Levels.LevelArenaWF i5.t.u.levels := tX ▸ tlevels0
+          have tinstX : InstOK i5.t := tX ▸ tinst0
+          have tmapX : ∀ fm, i5.t.u.map.base.flat = some fm →
+              FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := tX ▸ tmap0
+          have thintsX : (alloc.sync.Arc.deref i5.t.scope.hints.heads.base).flat = none ∧
+              (alloc.sync.Arc.deref i5.t.scope.hints.previous.base).flat = none := tX ▸ thints0
+          have hintsX : Layered.Stateful.EvalPollSim.HintBasesFlatOK i5.t.scope.hints := by
+            refine ⟨?_, ?_⟩
+            · intro _ flat
+              rw [thintsX.1] at flat
+              cases flat
+            · intro _ flat
+              rw [thintsX.2] at flat
+              cases flat
+          validate_all_tail i5 legal6
+      · rename_i notRecursor
+        obtain ⟨rfl, rfl⟩ : sv = Sum.inl (inp1, it1) ∧ mid3 = mid4 := by
+          cases kd
+          case Recursor => exact (notRecursor _ _ _ _ _ _ _ rfl).elim
+          all_goals
+            obtain ⟨svEq, rest⟩ := MBody.evalWith_lift_ok kindRun
+            exact ⟨(Result.ok_injective svEq).symm, rest.symm⟩
+        rw [bind_ok]
+        validate_all_tail inp1 legal3
 
 end Leap.Host.Transfer

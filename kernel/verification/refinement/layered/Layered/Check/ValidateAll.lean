@@ -20,17 +20,19 @@ namespace Layered.Check
 theorem string_literal_support_frame {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) :
-    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts ∧
+      self'.views = self.views := by
   unfold parse.Input.string_literal_support at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩)
 
 theorem mark_dependency_frame {self self' : parse.Input} {e : U32} {b : Bool}
     (h : parse.Input.mark_dependency self e = Result.ok (b, self')) :
-    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts ∧
+      self'.views = self.views := by
   unfold parse.Input.mark_dependency at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩)
 
 #decompose parse.Input.check_dependencies_loop_loop DepC.split
   afterLets (branch 1 (letAt 4 (full))) => DepC.next
@@ -39,30 +41,33 @@ theorem mark_dependency_frame {self self' : parse.Input} {e : U32} {b : Bool}
 private theorem dep_node_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
     {nv : scope_backend.NodeView} {p : (parse.Input × alloc.vec.Vec U32)}
     (h : DepC.node self todo tr nv = Result.ok (.inr (.inl p))) :
-    p.1.env = self.env ∧ p.1.t = self.t ∧ p.1.package_verdicts = self.package_verdicts := by
+    p.1.env = self.env ∧ p.1.t = self.t ∧ p.1.package_verdicts = self.package_verdicts ∧
+      p.1.views = self.views := by
   unfold DepC.node at h
   unwind h
   all_goals cases Result.ok_injective h
-  all_goals first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›
+  all_goals first | exact ⟨rfl, rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›
 
 private theorem dep_node_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
     {nv : scope_backend.NodeView} {q : (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
     (h : DepC.node self todo tr nv = Result.ok (.inr (.inr q))) :
-    q.2.1.env = self.env ∧ q.2.1.t = self.t ∧ q.2.1.package_verdicts = self.package_verdicts := by
+    q.2.1.env = self.env ∧ q.2.1.t = self.t ∧ q.2.1.package_verdicts = self.package_verdicts ∧
+      q.2.1.views = self.views := by
   unfold DepC.node at h
   unwind h
   all_goals cases Result.ok_injective h
-  all_goals first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›
+  all_goals first | exact ⟨rfl, rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›
 
 private theorem dep_next_continue {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
     {nv : scope_backend.NodeView} {s1 : (alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32))} {p : (parse.Input × alloc.vec.Vec U32)}
     (node : DepC.node self todo tr nv = Result.ok s1) (h : DepC.next self tr s1 = Result.ok (.inl p)) :
-    p.1.env = self.env ∧ p.1.t = self.t ∧ p.1.package_verdicts = self.package_verdicts := by
+    p.1.env = self.env ∧ p.1.t = self.t ∧ p.1.package_verdicts = self.package_verdicts ∧
+      p.1.views = self.views := by
   unfold DepC.next at h
   rcases s1 with s1 | s1 | s1
   · unwind h
     all_goals cases Result.ok_injective h
-    all_goals exact ⟨rfl, rfl, rfl⟩
+    all_goals exact ⟨rfl, rfl, rfl, rfl⟩
   · cases Result.ok_injective h
     exact dep_node_continue node
   · cases Result.ok_injective h
@@ -70,7 +75,8 @@ private theorem dep_next_continue {self : parse.Input} {todo : alloc.vec.Vec U32
 private theorem dep_next_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {tr : Bool}
     {nv : scope_backend.NodeView} {s1 : (alloc.vec.Vec U32 × U32 × U32 ⊕ (parse.Input × alloc.vec.Vec U32) ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32))} {q : (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32)}
     (node : DepC.node self todo tr nv = Result.ok s1) (h : DepC.next self tr s1 = Result.ok (.inr q)) :
-    q.2.1.env = self.env ∧ q.2.1.t = self.t ∧ q.2.1.package_verdicts = self.package_verdicts := by
+    q.2.1.env = self.env ∧ q.2.1.t = self.t ∧ q.2.1.package_verdicts = self.package_verdicts ∧
+      q.2.1.views = self.views := by
   unfold DepC.next at h
   rcases s1 with s1 | s1 | s1
   · unwind h
@@ -82,57 +88,61 @@ private theorem dep_next_stop {self : parse.Input} {todo : alloc.vec.Vec U32} {t
 theorem check_dependencies_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok res →
-        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
+        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts ∧
+      res.2.1.views = self.views := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
   simp only [← DepC.node.eq_def, ← DepC.next.eq_def] at h
   obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
   rcases o with _ | e
   · cases Result.ok_injective h
-    exact ⟨rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl⟩
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨s1, node, h⟩ := bind_eq_ok h
   obtain ⟨s2, next, h⟩ := bind_eq_ok h
   rcases s2 with ⟨self1, todo2⟩ | q
-  · obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
-    obtain ⟨e2, t2, c2⟩ := dep_next_continue node next
-    exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩
+  · obtain ⟨e1, t1, c1, v1⟩ := ih _ _ _ h
+    obtain ⟨e2, t2, c2, v2⟩ := dep_next_continue node next
+    exact ⟨e1.trans e2, t1.trans t2, c1.trans c2, v1.trans v2⟩
   · cases Result.ok_injective h
     exact dep_next_stop node next
 
 theorem check_dependencies_monotonic_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res →
-        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
+        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts ∧
+      res.2.1.views = self.views := by
   partial_induct parse.Input.check_dependencies_monotonic_loop_loop
   intro loop ih todo self res h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
-    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1, v1⟩ := ih _ _ _ h
        first
-         | exact ⟨e1, t1, c1⟩
-         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
-            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
+         | exact ⟨e1, t1, c1, v1⟩
+         | (obtain ⟨e2, t2, c2, v2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2, v1.trans v2⟩))
 
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts ∧
+      res.2.1.views = self.views := by
   exact check_dependencies_loop_frame _ _ _ h
 
 private theorem check_dependencies_monotonic_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts ∧
+      res.2.1.views = self.views := by
   exact check_dependencies_monotonic_loop_frame _ _ _ h
 
-/-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
-theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
+private theorem check_dependencies_fields {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
-    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts ∧
+      self'.views = self.views := by
   unfold parse.Input.check_dependencies at h
   by_cases hstream : self.recording_deps = true
   · simp only [hstream, ↓reduceIte] at h
@@ -149,12 +159,12 @@ theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
       unwind h
       all_goals (cases Result.ok_injective h; exact hf)
     · cases Result.ok_injective h
-      exact ⟨rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl⟩
   · simp only [hstream, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     obtain ⟨len, _, h⟩ := bind_eq_ok h
     obtain ⟨memo, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨hit, marked⟩, hmarked, h⟩ := bind_eq_ok h
-    have ⟨he, ht, hv⟩ := mark_dependency_frame hmarked
+    have ⟨he, ht, hc, hv⟩ := mark_dependency_frame hmarked
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases hit
     · simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -162,11 +172,25 @@ theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
       peel h as ⟨todo1, htodo1⟩
       peel h as ⟨todo2, htodo2⟩
       obtain ⟨⟨res, out, todo3⟩, hloop, h⟩ := bind_eq_ok h
-      have ⟨he1, ht1, hv1⟩ := check_dependencies_loop_frame' hloop
+      have ⟨he1, ht1, hc1, hv1⟩ := check_dependencies_loop_frame' hloop
       cases Result.ok_injective h
-      exact ⟨he1.trans he, ht1.trans ht, hv1.trans hv⟩
+      exact ⟨he1.trans he, ht1.trans ht, hc1.trans hc, hv1.trans hv⟩
     · cases Result.ok_injective h
-      exact ⟨he, ht, hv⟩
+      exact ⟨he, ht, hc, hv⟩
+
+/-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
+theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts :=
+  let ⟨he, ht, hc, _⟩ := check_dependencies_fields h
+  ⟨he, ht, hc⟩
+
+/-- `Input::check_dependencies` keeps the module views. -/
+theorem check_dependencies_views {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : self'.views = self.views :=
+  (check_dependencies_fields h).2.2.2
 
 /-- Every reserved text has a reserved shape. -/
 theorem reserved_shape_reserved {x : Str} (hx : x ∈ reservedTexts) :
@@ -212,16 +236,18 @@ theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
         Result.ok res → (∀ inp', res = Sum.inl inp' →
-          inp'.env = input.env ∧ inp'.t = input.t ∧ inp'.package_verdicts = input.package_verdicts) ∧
+          inp'.env = input.env ∧ inp'.t = input.t ∧ inp'.package_verdicts = input.package_verdicts ∧
+            inp'.views = input.views) ∧
           (∀ q, res = Sum.inr q → q.1 ≠ .Ok ()) := by
   partial_induct inductive.validate_all_loop0_loop0
   intro loop ih iter input res h
-  unwind h using [check_dependencies_frame]
+  unwind h using [check_dependencies_fields]
   all_goals first
     | (cases Result.ok_injective h; simp)
     | (obtain ⟨h1, h2⟩ := ih _ _ _ h
-       obtain ⟨fe, ft, fc⟩ := ‹_ ∧ _ ∧ _›
-       exact ⟨fun inp' hres => (h1 inp' hres).imp (·.trans fe) (fun h => h.imp (·.trans ft) (·.trans fc)), h2⟩)
+       obtain ⟨fe, ft, fc, fv⟩ := ‹_ ∧ _ ∧ _ ∧ _›
+       exact ⟨fun inp' hres => (h1 inp' hres).imp (·.trans fe) (fun h => h.imp (·.trans ft)
+         (fun h => h.imp (·.trans fc) (·.trans fv))), h2⟩)
 
 /-- The term stores `builtins::validate` (`builtins.rs:68-137`) leaves after a sequence of calls. -/
 inductive ValidateChain : term.Terms → term.Terms → Prop
@@ -293,7 +319,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
       obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
       split at hsk
       · cases Result.ok_injective hsk
-        obtain ⟨a, b, c⟩ := (validate_rules_frame _ _ _ hs1).1 _ rfl
+        obtain ⟨a, b, c, -⟩ := (validate_rules_frame _ _ _ hs1).1 _ rfl
         exact ⟨a.trans hf1, b.trans hft1, c.trans hfc1⟩
       · cases Result.ok_injective hsk
     · cases Result.ok_injective hsk
