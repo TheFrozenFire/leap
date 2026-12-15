@@ -11,6 +11,13 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Accessors Leap.S
 
 namespace Layered.Check.VFP
 
+private abbrev SchemaFrame (rows : U32 → Option env.Decl) (Δ : Ctx) (self : native.Verifier)
+    (body : Body pureSignature (Option Unit × native.Verifier)) : Prop :=
+  ∀ {out : native.Verifier} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature},
+    VS rows Δ self → AllReplies (LegalReply pureSessionProgram.closures o) q →
+    body.eval body.entry q = Result.ok ((res, out), rest) →
+    Step self out ∧ (res = some () → VS rows Δ out)
+
 theorem bool_arrow2 {rows Δ} {self out : native.Verifier} {res : Option U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.bool_arrow2 self).eval (Twin.Body.Kernel.native.Verifier.bool_arrow2 self).entry q = Result.ok ((res, out), rest))
@@ -243,13 +250,29 @@ theorem bits_lam {rows Δ} {self out : native.Verifier} {b : native.Bits} {g_ : 
   vstartP Twin.Body.Kernel.native.Verifier.bits_lam.eq_body
   vrunP
 
+begin_verifier_frameP bits_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {b : native.Bits},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.bits_schemas self b) =>
+  intro rows Δ self b out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.bits_schemas.eq_body
+
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 8
+split_verifier_frameP bits_schemas 4
+split_verifier_frameP bits_schemas 4
+
 theorem bits_schemas {rows Δ} {self out : native.Verifier} {b : native.Bits} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.bits_schemas self b).eval (Twin.Body.Kernel.native.Verifier.bits_schemas self b).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.bits_schemas.eq_body
-  vrunP
+  finish_verifier_frameP bits_schemas
 
 theorem eager {rows Δ} {self out : native.Verifier} {x : native.Fix} {e : Std.U32} {res : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -315,13 +338,25 @@ theorem fun_ty {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : nati
   vstartP Twin.Body.Kernel.native.Verifier.fun_ty.eq_body
   vrunP
 
+begin_verifier_frameP fix_step_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {f : native.Fuel} {x : native.Fix},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.fix_step_schemas self f x) =>
+  intro rows Δ self f x out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.fix_step_schemas.eq_body
+
+split_verifier_frameP fix_step_schemas 8
+split_verifier_frameP fix_step_schemas 8
+split_verifier_frameP fix_step_schemas 8
+split_verifier_frameP fix_step_schemas 8
+split_verifier_frameP fix_step_schemas 8
+split_verifier_frameP fix_step_schemas 8
+
 theorem fix_step_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {x : native.Fix} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.fix_step_schemas self f x).eval (Twin.Body.Kernel.native.Verifier.fix_step_schemas self f x).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.fix_step_schemas.eq_body
-  vrunP
+  finish_verifier_frameP fix_step_schemas
 
 theorem decidable {rows Δ} {self out : native.Verifier} {l : native.Logic} {p : Std.U32} {res : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -331,21 +366,49 @@ theorem decidable {rows Δ} {self out : native.Verifier} {l : native.Logic} {p :
   vstartP Twin.Body.Kernel.native.Verifier.decidable.eq_body
   vrunP
 
+begin_verifier_frameP fix_logic_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {l : native.Logic} {x : native.Fix},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.fix_logic_schemas self l x) =>
+  intro rows Δ self l x out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.fix_logic_schemas.eq_body
+
+split_verifier_frameP fix_logic_schemas 8
+split_verifier_frameP fix_logic_schemas 8
+split_verifier_frameP fix_logic_schemas 8
+split_verifier_frameP fix_logic_schemas 8
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+split_verifier_frameP fix_logic_schemas 4
+
 theorem fix_logic_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {x : native.Fix} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.fix_logic_schemas self l x).eval (Twin.Body.Kernel.native.Verifier.fix_logic_schemas self l x).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.fix_logic_schemas.eq_body
-  vrunP
+  finish_verifier_frameP fix_logic_schemas
+
+begin_verifier_frameP fix_measure_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {l : native.Logic} {f : native.Fuel} {x : native.Fix},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.fix_measure_schemas self l f x) =>
+  intro rows Δ self l f x out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.fix_measure_schemas.eq_body
+
+split_verifier_frameP fix_measure_schemas 8
+split_verifier_frameP fix_measure_schemas 8
+split_verifier_frameP fix_measure_schemas 8
+split_verifier_frameP fix_measure_schemas 8
+split_verifier_frameP fix_measure_schemas 8
 
 theorem fix_measure_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {x : native.Fix} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.fix_measure_schemas self l f x).eval (Twin.Body.Kernel.native.Verifier.fix_measure_schemas self l f x).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.fix_measure_schemas.eq_body
-  vrunP
+  finish_verifier_frameP fix_measure_schemas
 
 theorem fix_context {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : native.Fuel} {res : Array (U32 × U32) 4#usize × Array U32 4#usize} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -371,13 +434,37 @@ theorem recursion {rows Δ} {self out : native.Verifier} {x : native.Fix} {f : n
   vstartP Twin.Body.Kernel.native.Verifier.recursion.eq_body
   vrunP
 
+begin_verifier_frameP fix_recursion_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {f : native.Fuel} {x : native.Fix},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.fix_recursion_schemas self f x) =>
+  intro rows Δ self f x out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.fix_recursion_schemas.eq_body
+
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 8
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+split_verifier_frameP fix_recursion_schemas 2
+
 theorem fix_recursion_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {x : native.Fix} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.fix_recursion_schemas self f x).eval (Twin.Body.Kernel.native.Verifier.fix_recursion_schemas self f x).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.fix_recursion_schemas.eq_body
-  vrunP
+  finish_verifier_frameP fix_recursion_schemas
 
 theorem fix_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {f : native.Fuel} {x : native.Fix} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -499,13 +586,25 @@ theorem euclid_lam {rows Δ} {self out : native.Verifier} {e : native.Euclid} {r
   vstartP Twin.Body.Kernel.native.Verifier.euclid_lam.eq_body
   vrunP
 
+begin_verifier_frameP euclid_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {e : native.Euclid},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.euclid_schemas self e) =>
+  intro rows Δ self e out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.euclid_schemas.eq_body
+
+split_verifier_frameP euclid_schemas 8
+split_verifier_frameP euclid_schemas 8
+split_verifier_frameP euclid_schemas 8
+split_verifier_frameP euclid_schemas 8
+split_verifier_frameP euclid_schemas 8
+split_verifier_frameP euclid_schemas 8
+
 theorem euclid_schemas {rows Δ} {self out : native.Verifier} {e : native.Euclid} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.euclid_schemas self e).eval (Twin.Body.Kernel.native.Verifier.euclid_schemas self e).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.euclid_schemas.eq_body
-  vrunP
+  finish_verifier_frameP euclid_schemas
 
 theorem mod_short {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {x : Std.U32} {y : Std.U32} {res : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -523,13 +622,22 @@ theorem mod_fits {rows Δ} {self out : native.Verifier} {f : native.Fuel} {core1
   vstartP Twin.Body.Kernel.native.Verifier.mod_fits.eq_body
   vrunP
 
+begin_verifier_frameP mod_branch_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {f : native.Fuel} {l : native.Logic} {core1 : Std.U32},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.mod_branch_schemas self f l core1) =>
+  intro rows Δ self f l core1 out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.mod_branch_schemas.eq_body
+
+split_verifier_frameP mod_branch_schemas 8
+split_verifier_frameP mod_branch_schemas 8
+split_verifier_frameP mod_branch_schemas 8
+
 theorem mod_branch_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {core1 : Std.U32} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.mod_branch_schemas self f l core1).eval (Twin.Body.Kernel.native.Verifier.mod_branch_schemas self f l core1).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.mod_branch_schemas.eq_body
-  vrunP
+  finish_verifier_frameP mod_branch_schemas
 
 theorem mod_branch {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {core1 : Std.U32} {x : Std.U32} {y : Std.U32} {res : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -603,13 +711,24 @@ theorem on_fits {rows Δ} {self out : native.Verifier} {f : native.Fuel} {r : na
   vstartP Twin.Body.Kernel.native.Verifier.on_fits.eq_body
   vrunP
 
+begin_verifier_frameP fuel_step_branch_schemas 8 :
+    ∀ {rows Δ} {self : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion},
+      SchemaFrame rows Δ self (Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas self f l r) =>
+  intro rows Δ self f l r out res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas.eq_body
+
+split_verifier_frameP fuel_step_branch_schemas 8
+split_verifier_frameP fuel_step_branch_schemas 8
+split_verifier_frameP fuel_step_branch_schemas 8
+split_verifier_frameP fuel_step_branch_schemas 8
+split_verifier_frameP fuel_step_branch_schemas 8
+
 theorem fuel_step_branch_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas self f l r).eval (Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas self f l r).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.fuel_step_branch_schemas.eq_body
-  vrunP
+  finish_verifier_frameP fuel_step_branch_schemas
 
 theorem fuel_step_schemas {rows Δ} {self out : native.Verifier} {f : native.Fuel} {l : native.Logic} {r : native.Recursion} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
