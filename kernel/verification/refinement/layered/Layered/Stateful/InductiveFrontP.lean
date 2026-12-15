@@ -333,7 +333,7 @@ theorem check_block_literals_loop0_lit {core : parse.Input}
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h henv hcached
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     cases Result.ok_injective h1
@@ -341,7 +341,7 @@ theorem check_block_literals_loop0_lit {core : parse.Input}
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_lit (s := input) (henv.symm ▸ tables)
       (fun (hh : input.string_package = true) => henv.symm ▸ hcached hh) hcs
     cases r with
