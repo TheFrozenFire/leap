@@ -4,6 +4,7 @@ import Layered.Stateful.Module
 import Layered.Check.ModuleDirectory
 import Layered.Stateful.DeclareNodeP
 import LeapRefinement.Transfer.Twin.ParseViewNames
+import LeapRefinement.Transfer.Twin.ParseInstallM4
 import LeapRefinement.Transfer.Twin.DeclarationM4
 
 /-! Source replay for the artifact reader's packed table and declaration operands. -/
@@ -588,15 +589,6 @@ private theorem next_replay_replies {owner : Option InputId} {α : Type}
     AllReplies (LegalReply pureClosures owner) rest := by
   obtain ⟨_, split⟩ := body_prefix _ _ run
   exact allReplies_suffix (split ▸ legal)
-
-private theorem replay_has_copy_component_src {own : Option InputId} {s : parse.Input} {key : U32}
-    (phys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base) :
-    ReplayTransfer own (Twin.Body.Kernel.parse.views.Input.artifact_has_copy_component s key)
-      (parse.views.Input.artifact_has_copy_component s key) := by
-  intro q rest out legal ran
-  rw [Twin.Body.Kernel.parse.views.Input.artifact_has_copy_component.eq_body] at ran
-  rw [parse.views.Input.artifact_has_copy_component.eq_def]
-  exact parse.views.has_copy_component_src phys legal ran
 
 private theorem replay_check_relocation_src {own : Option InputId} {s : parse.Input} {disp key : U32}
     (phys : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base) :
@@ -1614,7 +1606,7 @@ private theorem replay_directory_block_with_backing {owner : Option InputId}
     (seen := seen) (block := ordinal) (tag := tag) (imports := imports) (reader := rd)
     (fun _ _ _ _ _ _ _ _ q rest out legal ran => by
       exact (replay_directory_members_src ReplayDirectoryOK
-        (fun s key p => replay_has_copy_component_src (s := s) (key := key) p.2.2.2.2.2.2.2.1)
+        (fun _ _ p _ _ _ legal ran => parse.views.Input.artifact_has_copy_component_src p.2.2.2.2.2.2.2.1 legal ran)
         (fun _ _ p _ _ _ legal ran => env.Environment.name_key_src p.2.2.2.2.2.2.2.1 legal ran)
         (fun s key text p q rest out legal ran => by
           have backing := p
