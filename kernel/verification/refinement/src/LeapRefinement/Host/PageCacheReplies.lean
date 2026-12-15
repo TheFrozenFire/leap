@@ -695,6 +695,19 @@ theorem fineOp_eval_R_coarse (tags : PageTags) {key : PureSite} {arg : PureSite.
       (fun g₀ t hm => (hcur.mutexLock_of_cache hA g₀ t hm).2) hcur.toTrimCursorOK hev).2
   | _ => trivial
 
+def ExpandAllocTag (tags : PageTags) (key : PureSite) (arg : PureSite.Arg key)
+    (used : Cursor Generated.signature) (r : ReplyAt Generated.signature) : Prop :=
+  match key, arg, r with
+  | .pagesNew k, (img, _), ⟨.mutexNew (.residents k'), _, m, _⟩ =>
+      k' = k → tags.resTag m.cell = some (k, img)
+  | .pagesRenewed k, p, ⟨.mutexNew (.residents k'), _, m, _⟩ =>
+      k' = k → tags.resTag m.cell = some (k, p.cache.image)
+  | .pagesNew k, (img, _), ⟨.onceLockNew k' .super, _, ol, _⟩ =>
+      k' = k → tags.superTag ol.cell = some (k, img, countOnceLockNew k .super used)
+  | .pagesRenewed k, p, ⟨.onceLockNew k' .super, _, ol, _⟩ =>
+      k' = k → tags.superTag ol.cell = some (k, p.cache.image, countOnceLockNew k .super used)
+  | _, _, _ => True
+
 /-- Allocation-tag invariant at one fine reply `r` immediately following prefix `q_pre` of an
 expanded coarse body `b`. -/
 def ExpandAllocAt (tags : PageTags) {α : Type} (b : Body pureSignature α)
@@ -707,16 +720,7 @@ def ExpandAllocAt (tags : PageTags) {α : Type} (b : Body pureSignature α)
     RealizedBy Twin.fineOp q_pre cs used →
     StepsTo (Twin.fineOp key arg).step (Twin.fineOp key arg).entry used g [] →
     (Twin.fineOp key arg).next g = .read r.site r.arg res →
-    match key, arg, r with
-    | .pagesNew k, (img, _), ⟨.mutexNew (.residents k'), _, m, _⟩ =>
-        k' = k → tags.resTag m.cell = some (k, img)
-    | .pagesRenewed k, p, ⟨.mutexNew (.residents k'), _, m, _⟩ =>
-        k' = k → tags.resTag m.cell = some (k, p.cache.image)
-    | .pagesNew k, (img, _), ⟨.onceLockNew k' .super, _, ol, _⟩ =>
-        k' = k → tags.superTag ol.cell = some (k, img, countOnceLockNew k .super used)
-    | .pagesRenewed k, p, ⟨.onceLockNew k' .super, _, ol, _⟩ =>
-        k' = k → tags.superTag ol.cell = some (k, p.cache.image, countOnceLockNew k .super used)
-    | _, _, _ => True
+    ExpandAllocTag tags key arg used r
 
 theorem ExpandAllocAt.mono {t₁ t₂ : PageTags} (hle : t₁.Le t₂) {α : Type} {b : Body pureSignature α}
     {q_pre : Cursor Generated.signature} {r : ReplyAt Generated.signature}
@@ -1510,7 +1514,7 @@ theorem PageReplayInv.cursorPageOK {A : ABI} {p : Nat} {code : CodeTable A} {ops
       exact hlok
     | _ => rw [hobs] at hdir; cases hdir
   · simp only [heq, ↓reduceIte] at hdir
-    cases l.observation <;> simp at hdir
+    cases hobs : l.observation <;> rw [hobs] at hdir <;> cases hdir
 
 theorem PageReplayInv.of_start {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
     {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
@@ -1709,15 +1713,28 @@ def isTrackedSite : Generated.Site → Bool
   | .send .task | .send .result => true
   | _ => false
 
+private theorem isTrackedSite_imp_pageSite {s : Generated.Site} (h : isTrackedSite s = true) :
+    isTrackedPageSite s = true := by
+  cases s with
+  | mutexNew m => cases m <;> simp [isTrackedSite] at h; rfl
+  | mutexUnlock m => cases m <;> simp [isTrackedSite] at h; rfl
+  | onceLockNew _ _ | onceLockGetOrInit _ _ | onceLockGetMutBack _
+  | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0 | send _ => rfl
+  | _ => cases h
+
 private theorem isTrackedSite_not_deliverTail {s : Generated.Site}
     (h : isTrackedSite s = true) (hns : s ≠ .send .result) : isDeliverTailSite s = false := by
   cases s with
-  | mutexNew m => cases m <;> simp [isTrackedSite] at h <;> rfl
-  | mutexUnlock m => cases m <;> simp [isTrackedSite] at h <;> rfl
+  | mutexNew m => cases m <;> simp [isTrackedSite] at h; rfl
+  | mutexUnlock m => cases m <;> simp [isTrackedSite] at h; rfl
+  | onceLockNew _ _ | onceLockGetOrInit _ _ | onceLockGetMutBack _
+  | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0 => rfl
   | send k => cases k with
     | task => rfl
     | result => exact (hns rfl).elim
-  | _ => cases h <;> rfl
+  | _ => cases h
 
 private theorem isTrackedSite_ne_recvTask {s : Generated.Site} (h : isTrackedSite s = true) :
     s ≠ .recv .task := by
@@ -1749,16 +1766,16 @@ inductive ReadOrigin {A : ABI} {p : Nat} {ops : PublicOps A p}
       (hop : StepsTo (Twin.fineOp key arg_c).step (Twin.fineOp key arg_c).entry used g [])
       (hn_op : (Twin.fineOp key arg_c).next g = .read site arg res_op)
       (hctx : match e with
-        | .abi c a => HEq b (abi.coarseBody c a) ∧ q_b = q
+        | .abi c a => (⟨α, b⟩ : Σ β, Body pureSignature β) = ⟨_, abi.coarseBody c a⟩ ∧ q_b = q
         | .thread _ => ∃ u0 queue work tx t_rv,
             q = u0 ++ ⟨.recv .task, queue, .Ok (.Check work tx), t_rv⟩ :: q_b ∧
-            noRecvTask q_b ∧ HEq b (Leap.Host.Twin.Body.Kernel.parse.Work.run work)
+            noRecvTask q_b ∧ (⟨α, b⟩ : Σ β, Body pureSignature β) = ⟨_, Leap.Host.Twin.Body.Kernel.parse.Work.run work⟩
         | .site .catchWorker_parse_worker_entry_0 a =>
-            HEq b (catchTwinBody .workerCursor a) ∧ q_b = q
+            (⟨α, b⟩ : Σ β, Body pureSignature β) = ⟨_, catchTwinBody .workerCursor a⟩ ∧ q_b = q
         | .site .catchWorker_parse_worker_entry_1 a =>
-            HEq b (catchTwinBody .workerShared a) ∧ q_b = q
+            (⟨α, b⟩ : Σ β, Body pureSignature β) = ⟨_, catchTwinBody .workerShared a⟩ ∧ q_b = q
         | .site .catchWorker_parse_Input_recheck_0 a =>
-            HEq b (catchTwinBody .recheck a) ∧ q_b = q
+            (⟨α, b⟩ : Σ β, Body pureSignature β) = ⟨_, catchTwinBody .recheck a⟩ ∧ q_b = q
         | _ => False) :
       ReadOrigin abi tags q site arg e
   | superInit {k : PageRecordKind} {ol : std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)}
@@ -1783,10 +1800,10 @@ inductive ReadOrigin {A : ABI} {p : Nat} {ops : PublicOps A p}
 
 private theorem catchSite_stepsTo_read {ck : CatchKind} {a : ck.Arg}
     {q : Cursor Generated.signature} {site : Generated.Site} {arg : Generated.Arg site} {res}
-    {fr : ((catchFineBody ck a).bind fun r => Body.lift (ok (.Ok r.1, r.2))).Frame}
-    (hst : StepsTo ((catchFineBody ck a).bind fun r => Body.lift (ok (.Ok r.1, r.2))).step
-      ((catchFineBody ck a).bind fun r => Body.lift (ok (.Ok r.1, r.2))).entry q fr [])
-    (hn : ((catchFineBody ck a).bind fun r => Body.lift (ok (.Ok r.1, r.2))).next fr =
+    {fr : ((catchFineBody ck a).bind fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).Frame}
+    (hst : StepsTo ((catchFineBody ck a).bind fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).step
+      ((catchFineBody ck a).bind fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).entry q fr [])
+    (hn : ((catchFineBody ck a).bind fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).next fr =
       .read site arg res) :
     ∃ fr' res', StepsTo (catchFineBody ck a).step
       (catchFineBody ck a).entry q fr' [] ∧
@@ -1796,8 +1813,8 @@ private theorem catchSite_stepsTo_read {ck : CatchKind} {a : ck.Arg}
     cases h1n : (catchFineBody ck a).next f1 with
     | read s' a' r' => rw [h1n] at hn; cases hn; exact ⟨f1, r', h1, h1n⟩
     | _ => rw [h1n] at hn; cases hn
-  · dsimp only [Body.bind] at hn
-    exact (body_lift_next_read_false hn).elim
+  · simp only [Body.bind, Body.lift, Next.translate] at hn
+    cases hn
 
 /-- Unified decomposition of any tracked site read emitted by a live parent frame `sf`. -/
 private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
@@ -1807,6 +1824,7 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
     {site : Generated.Site} {arg : Generated.Arg site} {res}
     (hpinned : CodePinned code entry)
     (htracked : isTrackedSite site = true)
+    (hnl : sf.entry.resourceLeaf = false)
     (hcur : CursorPageOK tags (cursorFor sf.activation history))
     (hentry : SavedEntryOK abi tags sf.entry)
     (halloc : SavedAllocOK abi tags history sf)
@@ -1816,21 +1834,21 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
     ReadOrigin abi tags (cursorFor sf.activation history) site arg sf.entry := by
   rcases sf with ⟨owner, ancestor, e, frame, unw, drops⟩
   dsimp only [SavedAllocOK] at halloc
-  dsimp only at hentry hcur hevs_cur hpref hnext ⊢
+  dsimp only at hnl hentry hcur hevs_cur hpref hnext ⊢
   cases e with
   | abi c a =>
     have hcode := hpinned.abi c a
-    rw [hcode] at fp hpref hnext
-    obtain ⟨fr, res', hst, hnr⟩ := (abi.sameHistories c a).stepsTo_read hpref hnext
+    revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
+    obtain ⟨fr, res', hst, hnr⟩ := Body.SameHistories.stepsTo_read (abi.sameHistories c a) hpref hnext
     rw [hevs_cur] at hst
     obtain ⟨key, arg_c, cs, f', resume, used, g, res_op, hst_b, hn_b, hreal, hsuf, hA, hop, hn_op⟩ :=
       expand_prefix_relOK (abi.relOK (PagesValid tags) c a hentry) hcur halloc hst hnr
     exact .fineOp (abi.coarseBody c a) (cursorFor owner history) key arg_c cs f' resume used g res_op
-      (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨HEq.rfl, rfl⟩
+      (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨rfl, rfl⟩
   | thread start =>
     have hcode := hpinned.thread start
-    rw [hcode] at fp hpref hnext
-    have hst0 := hpref.stepsTo []
+    revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
+    have hst0 := BodyPrefix.stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     by_cases hsr : site = .send .result
     · subst hsr
@@ -1846,7 +1864,7 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
       have halloc_pv := halloc u0 queue work tx t_rv (pre_work ++ v) hq_eq hno_pv
       have halloc_pre : ExpandAllocOK tags (Leap.Host.Twin.Body.Kernel.parse.Work.run work) pre_work :=
         halloc_pv.of_prefix
-      have htwin_eval := (workRun_sameHistories work).eval_eq hpre_eval
+      have htwin_eval := Body.SameHistories.eval_eq (workRun_sameHistories work) hpre_eval
       have hval_ok : WorkerValueOK (PagesValid tags) val :=
         expand_eval_relOK (workRun_relOK (PagesValid tags) work hwork_ok) hcur_pre halloc_pre htwin_eval
       exact .sendResult rfl HEq.rfl hval_ok
@@ -1859,49 +1877,49 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
       have hcur_qw : CursorPageOK tags q_work :=
         hcur.subset (fun r hr => by rw [hq_eq]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hr))
       have halloc_qw := halloc u0 queue work tx t_rv q_work hq_eq hno_qw
-      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := (workRun_sameHistories work).stepsTo_read_cursor hstw hnw
+      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := Body.SameHistories.stepsTo_read_cursor (workRun_sameHistories work) hstw hnw
       obtain ⟨key, arg_c, cs, f', resume, used, g, res_op, hst_b, hn_b, hreal, hsuf, hA, hop, hn_op⟩ :=
         expand_prefix_relOK (workRun_relOK (PagesValid tags) work hwork_ok) hcur_qw halloc_qw hst_exp hnr_exp
       exact .fineOp (Leap.Host.Twin.Body.Kernel.parse.Work.run work) q_work key arg_c cs f' resume used g res_op
         (fun r hr => by rw [hq_eq]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hr))
-        hsuf hst_b hn_b hreal hA hop hn_op ⟨u0, queue, work, tx, t_rv, hq_eq, hno_qw, HEq.rfl⟩
+        hsuf hst_b hn_b hreal hA hop hn_op ⟨u0, queue, work, tx, t_rv, hq_eq, hno_qw, rfl⟩
   | stagedDrop path =>
     have hcode := hpinned.stagedDrop path
-    rw [hcode] at fp hpref hnext
-    have hst0 := hpref.stepsTo []
+    revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
+    have hst0 := BodyPrefix.stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     have hr := hst0.readsWithin (stagedDrop_noTrackedPageSite path) hnext
-    cases site <;> simp [isTrackedSite] at htracked <;> simp at hr
+    exact absurd (isTrackedSite_imp_pageSite htracked) (by rw [hr]; decide)
   | site k a =>
     have hcode := hpinned.site k a
-    rw [hcode] at fp hpref hnext
-    have hst0 := hpref.stepsTo []
+    revert fp res hpref hnext; rw [hcode]; intro fp res hpref hnext
+    have hst0 := BodyPrefix.stepsTo hpref []
     rw [List.append_nil, hevs_cur] at hst0
     cases k with
     | catchWorker_parse_worker_entry_0 =>
       obtain ⟨st, o, f⟩ := a
       obtain ⟨fr1, res1, hst1, hnr1⟩ := catchSite_stepsTo_read (ck := .workerCursor) (a := (st, o, f)) hst0 hnext
-      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := (catch_sameHistories .workerCursor (st, o, f)).stepsTo_read_cursor hst1 hnr1
+      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := Body.SameHistories.stepsTo_read_cursor (catch_sameHistories .workerCursor (st, o, f)) hst1 hnr1
       obtain ⟨key, arg_c, cs, f', resume, used, g, res_op, hst_b, hn_b, hreal, hsuf, hA, hop, hn_op⟩ :=
         expand_prefix_relOK (catchWorkerCursor_relOK (PagesValid tags) st o hentry) hcur halloc hst_exp hnr_exp
       exact .fineOp (catchTwinBody .workerCursor (st, o, f)) (cursorFor owner history)
-        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨HEq.rfl, rfl⟩
+        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨rfl, rfl⟩
     | catchWorker_parse_worker_entry_1 =>
       obtain ⟨st, o, f⟩ := a
       obtain ⟨fr1, res1, hst1, hnr1⟩ := catchSite_stepsTo_read (ck := .workerShared) (a := (st, o, f)) hst0 hnext
-      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := (catch_sameHistories .workerShared (st, o, f)).stepsTo_read_cursor hst1 hnr1
+      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := Body.SameHistories.stepsTo_read_cursor (catch_sameHistories .workerShared (st, o, f)) hst1 hnr1
       obtain ⟨key, arg_c, cs, f', resume, used, g, res_op, hst_b, hn_b, hreal, hsuf, hA, hop, hn_op⟩ :=
         expand_prefix_relOK (catchWorkerShared_relOK (PagesValid tags) st o hentry) hcur halloc hst_exp hnr_exp
       exact .fineOp (catchTwinBody .workerShared (st, o, f)) (cursorFor owner history)
-        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨HEq.rfl, rfl⟩
+        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨rfl, rfl⟩
     | catchWorker_parse_Input_recheck_0 =>
       obtain ⟨st, o, f⟩ := a
       obtain ⟨fr1, res1, hst1, hnr1⟩ := catchSite_stepsTo_read (ck := .recheck) (a := (st, o, f)) hst0 hnext
-      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := (catch_sameHistories .recheck (st, o, f)).stepsTo_read_cursor hst1 hnr1
+      obtain ⟨fr, res', hst_exp, hnr_exp⟩ := Body.SameHistories.stepsTo_read_cursor (catch_sameHistories .recheck (st, o, f)) hst1 hnr1
       obtain ⟨key, arg_c, cs, f', resume, used, g, res_op, hst_b, hn_b, hreal, hsuf, hA, hop, hn_op⟩ :=
         expand_prefix_relOK (catchRecheck_relOK (PagesValid tags) st o hentry) hcur halloc hst_exp hnr_exp
       exact .fineOp (catchTwinBody .recheck (st, o, f)) (cursorFor owner history)
-        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨HEq.rfl, rfl⟩
+        key arg_c cs f' resume used g res_op (fun _ h => h) hsuf hst_b hn_b hreal hA hop hn_op ⟨rfl, rfl⟩
     | onceLockGetOrInit pk lv =>
       cases lv with
       | super =>
@@ -1913,10 +1931,9 @@ private theorem parent_read_origin {A : ABI} {p : Nat} {code : CodeTable A} {ops
         exact .pageInit hentry.1 hentry.2 hst0 hnext
     | atomicUpdate =>
       have hbad := hst0.readsWithin (atomicUpdate_noTrackedPageSite (A := A) a) hnext
-      cases site <;> simp [isTrackedSite] at htracked <;> simp at hbad
-    | _ =>
-      have hbad := hst0.readsWithin (nonBodySite_readsOnly (A := A) _ a rfl) hnext
-      cases site <;> simp [isTrackedSite] at htracked <;> simp at hbad
+      exact absurd (isTrackedSite_imp_pageSite htracked) (by rw [hbad]; decide)
+    | localKeyGet => cases hnl
+    | _ => simp [siteEntryCode, primitiveEntryCode] at hnext
 
 /-! #### Per-step preservation lemmas -/
 
@@ -1961,15 +1978,15 @@ private theorem not_resourceLeaf_of_tracked_read {A : ABI} {code : CodeTable A}
     cases k with
     | localKeyGet =>
       have hcode := hpinned.site .localKeyGet a
-      rw [hcode] at g hpref hnr
+      revert g res hpref hnr; rw [hcode]; intro g res hpref hnr
       cases g <;> simp [siteEntryCode, leafEntryCode] at hnr
       cases hnr; cases htracked
     | atomicUpdate =>
       have hcode := hpinned.site .atomicUpdate a
-      rw [hcode] at g hpref hnr
-      have hst := hpref.stepsTo []
+      revert g res hpref hnr; rw [hcode]; intro g res hpref hnr
+      have hst := BodyPrefix.stepsTo hpref []
       have hbad := hst.readsWithin (atomicUpdate_noTrackedPageSite (A := A) a) hnr
-      cases site <;> simp [isTrackedSite] at htracked <;> simp at hbad
+      exact absurd (isTrackedSite_imp_pageSite htracked) (by rw [hbad]; decide)
     | _ => rfl
 
 private theorem step_beginSite_entryOK {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
@@ -1994,7 +2011,7 @@ private theorem step_beginSite_entryOK {A : ABI} {p : Nat} {code : CodeTable A} 
     have hnl := not_resourceLeaf_of_tracked_read hpinned htr hp0 hnr
     have hev : (e.events owner history).filterMap BindEvent.reply = cursorFor owner history := by
       simp [Entry.events, hnl, bindEvents_replies]
-    exact parent_read_origin hpinned htr hcur hsf.1 hsf.2 hev hp0 hnr
+    exact parent_read_origin hpinned htr hnl hcur hsf.1 hsf.2 hev hp0 hnr
   cases site with
   | catchWorker_parse_worker_entry_0 =>
     rcases getOrigin rfl with
@@ -2064,9 +2081,10 @@ private theorem step_beginSite_entryOK {A : ABI} {p : Nat} {code : CodeTable A} 
         obtain ⟨img', si', hsup_tag, hsub_tags⟩ := hcur _ hmem_sup
         obtain ⟨k', hsup_c⟩ := hA.2 si.val h1
         rw [hg1, hsup_tag] at hsup_c
-        obtain ⟨_, rfl, hsi_eq⟩ := Prod.mk.inj (Option.some.inj hsup_c)
+        obtain ⟨_, hpair⟩ := Prod.mk.inj (Option.some.inj hsup_c)
+        obtain ⟨rfl, hsi_eq⟩ := Prod.mk.inj hpair
         have hpg_eq : si' * 64 + sub_idx.val = pg.val := by
-          rw [← hsi_eq, hsi_v, hsub_v]
+          rw [hsi_eq, hsi_v, hsub_v]
           exact Nat.div_add_mod' pg.val 64
         refine ⟨hA, ?_⟩
         rw [← hg2, ← hpg_eq]
@@ -2078,7 +2096,7 @@ private theorem step_beginSite_entryOK {A : ABI} {p : Nat} {code : CodeTable A} 
 
 private theorem step_onceLockInit_cells {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
     {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {owner : Activation p} {tk : ResourceId p .invocation}
     {k : PageRecordKind} {lv : OnceLockLevel}
     {ol : std.sync.once_lock.OnceLock (lv.Value k)} {val : lv.Value k}
@@ -2092,8 +2110,8 @@ private theorem step_onceLockInit_cells {A : ABI} {p : Nat} {code : CodeTable A}
   generalize hs_eq : s.activations.stack owner.lane = stack at hact
   generalize t.activations.nextTicket = nt at hact
   generalize t.activations.stack owner.lane = after at hact
-  cases hact with
-  | @onceLockInit _ _ _ _ _ fn _ child drops tail done_ =>
+  match hact with
+  | @BracketStep.onceLockInit _ _ _ _ _ _ _ _ _ fn _ child drops _ done_ =>
     have htop : ⟨⟨owner.lane, tk⟩, some owner, .site (.onceLockGetOrInit k lv) (ol, fn), child, false, drops⟩ ∈
         s.activations.stack owner.lane := by rw [hs_eq]; exact List.mem_cons_self
     have hsf := inv.stackOK owner.lane _ htop
@@ -2101,16 +2119,18 @@ private theorem step_onceLockInit_cells {A : ABI} {p : Nat} {code : CodeTable A}
     rw [hs_eq] at hframes
     cases hframes with
     | cons _ _ hsusp _ =>
-      have hfin := finish_saved hsusp done_
+      obtain ⟨last, tail, result⟩ := done_
+      have hfin : FinishedAt code ⟨owner.lane, tk⟩ (.site (.onceLockGetOrInit k lv) (ol, fn)) val history :=
+        ⟨last, by simpa using hsusp.append tail, result⟩
       have hcode := hpinned.site (.onceLockGetOrInit k lv) (ol, fn)
-      rw [hcode] at hfin
-      have hcur_eq : (Entry.site (A := A) (.onceLockGetOrInit k lv) (ol, fn)).events ⟨owner.lane, tk⟩ history =
-          bindEvents ⟨owner.lane, tk⟩ history := rfl
       have hev : (onceLockInitCode k lv fn).eval (onceLockInitCode k lv fn).entry
           (cursorFor ⟨owner.lane, tk⟩ history) = ok (val, []) := by
-        have := hfin.finished_eval []
-        rw [hcur_eq, bindEvents_replies] at this
-        simpa [siteEntryCode] using this
+        have hcur_eq : (Entry.site (A := A) (.onceLockGetOrInit k lv) (ol, fn)).cursor ⟨owner.lane, tk⟩ history =
+            cursorFor ⟨owner.lane, tk⟩ history := by
+          simp [Entry.cursor, Entry.resourceLeaf, isResourceSite]
+        have h1 := hfin.eval []
+        rw [hcode, hcur_eq, List.append_nil] at h1
+        simpa [siteEntryCode, id] using h1
       cases lv with
       | super =>
         obtain ⟨si, c⟩ := fn
@@ -2119,7 +2139,8 @@ private theorem step_onceLockInit_cells {A : ABI} {p : Nat} {code : CodeTable A}
         have hsub := onceLockInitSuper_eval k hev hsuper_alloc
         refine inv.cells.step_onceLockInit_super hent ht_cells (fun img' si' htag => ?_)
         rw [htag] at hsup_c
-        obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hsup_c)
+        obtain ⟨_, hpair⟩ := Prod.mk.inj (Option.some.inj hsup_c)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
         exact hsub
       | page =>
         obtain ⟨c, pg⟩ := fn
@@ -2128,7 +2149,8 @@ private theorem step_onceLockInit_cells {A : ABI} {p : Nat} {code : CodeTable A}
         have hdec := onceLockInitPage_eval k hev (fun g₀ t hm => (hcur.mutexLock_of_cache hc g₀ t hm).2)
         refine inv.cells.step_onceLockInit_page hent ht_cells (fun img' pg' htag => ?_)
         rw [htag] at hpg_tag
-        obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpg_tag)
+        obtain ⟨_, hpair⟩ := Prod.mk.inj (Option.some.inj hpg_tag)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpair
         exact hdec
 
 /-- Preservation of `SavedAllocOK` on the emitting parent frame `owner` when `r` is returned,
@@ -2241,23 +2263,15 @@ private theorem expandAllocAt_of_det {tags' : PageTags} {α : Type} {b : Body pu
     (hreal₀ : RealizedBy Twin.fineOp q_b cs₀ used₀)
     (hop₀ : StepsTo (Twin.fineOp key₀ arg₀).step (Twin.fineOp key₀ arg₀).entry used₀ g₀ [])
     (hnop₀ : (Twin.fineOp key₀ arg₀).next g₀ = .read r.site r.arg rop₀)
-    (htag : match key₀, arg₀, r with
-      | .pagesNew k, (img, _), ⟨.mutexNew (.residents k'), _, m, _⟩ =>
-          k' = k → tags'.resTag m.cell = some (k, img)
-      | .pagesRenewed k, p, ⟨.mutexNew (.residents k'), _, m, _⟩ =>
-          k' = k → tags'.resTag m.cell = some (k, p.cache.image)
-      | .pagesNew k, (img, _), ⟨.onceLockNew k' .super, _, ol, _⟩ =>
-          k' = k → tags'.superTag ol.cell = some (k, img, countOnceLockNew k .super used₀)
-      | .pagesRenewed k, p, ⟨.onceLockNew k' .super, _, ol, _⟩ =>
-          k' = k → tags'.superTag ol.cell = some (k, p.cache.image, countOnceLockNew k .super used₀)
-      | _, _, _ => True) :
+    (htag : ExpandAllocTag tags' key₀ arg₀ used₀ r) :
     ExpandAllocAt tags' b q_b r := by
   intro key arg cs f' resume used g res hst hn hreal hop hnop
   obtain ⟨_, hused, hk, harg⟩ :=
-    RealizedBy.det_prefix hst₀ hn₀ hreal₀ hop₀ hnop₀ hst hn hreal hop hnop
-  subst hk
+    RealizedBy.det_prefix hst hn hreal hop hnop hst₀ hn₀ hreal₀ hop₀ hnop₀
+  clear hst hn hreal hop hnop hst₀ hn₀ hreal₀ hop₀ hnop₀ res₀ g₀ rop₀
+  cases hk
   cases eq_of_heq harg
-  subst hused
+  cases hused
   exact htag
 
 /-- Helper for `.returnSite` of the three tag-allocating sites (`.mutexNew (.residents k)`,
@@ -2292,8 +2306,8 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
     have h1 := bindEvents_replies owner history
     have h2 : e.events owner history = bindEvents owner history := by simp [Entry.events, hnl]
     rw [← h2, hevs, List.filterMap_append] at h1
-    simpa [BindEvent.reply] using h1
-  have horig := parent_read_origin hpinned htracked hcur hsf.1 hsf.2 hevs_cur hp0 hnr_r
+    simpa [List.filterMap, BindEvent.reply] using h1
+  have horig := parent_read_origin hpinned htracked hnl hcur hsf.1 hsf.2 hevs_cur hp0 hnr_r
   rcases r with ⟨site, sarg, sval, stk⟩
   dsimp only at hsite heff horig
   rcases hsite with ⟨k, rfl⟩ | ⟨k, lv, rfl⟩
@@ -2312,7 +2326,7 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
         refine ⟨_, hle, hcells', trivial, savedAllocOK_snoc hle hsf.2 ?_⟩
         cases e with
         | abi c a =>
-          obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+          obtain ⟨hb, hqb⟩ := hctx; cases hb; subst hqb
           exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
         | thread _ =>
           right
@@ -2320,20 +2334,22 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
           intro u1 queue1 work1 tx1 t_rv1 q_w1 hq1 hno1
           obtain ⟨_, heq_e, hqw_eq⟩ := split_last_recvTask_unique rfl rfl hno_qb hno1 (hq_eq.symm.trans hq1)
           have hwk : work = work1 := by cases heq_e; rfl
-          subst hwk; subst hqw_eq; cases eq_of_heq hb
+          subst hwk; subst hqw_eq; cases hb
           exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
         | site sk sa =>
-          cases sk <;> simp at hctx
-          all_goals
-            obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+          cases sk with
+          | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+          | catchWorker_parse_Input_recheck_0 =>
+            obtain ⟨hb, rfl⟩ := hctx; cases hb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
+          | _ => cases hctx
         | stagedDrop _ => cases hctx
       · have hparked := pagesRenewed_stepsTo_mutexNew k hop hn_op
         obtain ⟨hle, _, htag', hcells'⟩ := inv.cells.step_mutexNew_residents arg_c.cache.image heff hparked
         refine ⟨_, hle, hcells', trivial, savedAllocOK_snoc hle hsf.2 ?_⟩
         cases e with
         | abi c a =>
-          obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+          obtain ⟨hb, hqb⟩ := hctx; cases hb; subst hqb
           exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
         | thread _ =>
           right
@@ -2341,13 +2357,15 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
           intro u1 queue1 work1 tx1 t_rv1 q_w1 hq1 hno1
           obtain ⟨_, heq_e, hqw_eq⟩ := split_last_recvTask_unique rfl rfl hno_qb hno1 (hq_eq.symm.trans hq1)
           have hwk : work = work1 := by cases heq_e; rfl
-          subst hwk; subst hqw_eq; cases eq_of_heq hb
+          subst hwk; subst hqw_eq; cases hb
           exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
         | site sk sa =>
-          cases sk <;> simp at hctx
-          all_goals
-            obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+          cases sk with
+          | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+          | catchWorker_parse_Input_recheck_0 =>
+            obtain ⟨hb, rfl⟩ := hctx; cases hb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
+          | _ => cases hctx
         | stagedDrop _ => cases hctx
     · cases hbad
     · have hbad := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p; simp at hbad
@@ -2369,7 +2387,7 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
           refine ⟨_, hle, hcells', trivial, savedAllocOK_snoc hle hsf.2 ?_⟩
           cases e with
           | abi c a =>
-            obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+            obtain ⟨hb, hqb⟩ := hctx; cases hb; subst hqb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
           | thread _ =>
             right
@@ -2377,20 +2395,22 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
             intro u1 queue1 work1 tx1 t_rv1 q_w1 hq1 hno1
             obtain ⟨_, heq_e, hqw_eq⟩ := split_last_recvTask_unique rfl rfl hno_qb hno1 (hq_eq.symm.trans hq1)
             have hwk : work = work1 := by cases heq_e; rfl
-            subst hwk; subst hqw_eq; cases eq_of_heq hb
+            subst hwk; subst hqw_eq; cases hb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
           | site sk sa =>
-            cases sk <;> simp at hctx
-            all_goals
-              obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+            cases sk with
+            | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+            | catchWorker_parse_Input_recheck_0 =>
+              obtain ⟨hb, rfl⟩ := hctx; cases hb
               exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
+            | _ => cases hctx
           | stagedDrop _ => cases hctx
         · obtain ⟨hle, _, htag', hcells'⟩ :=
             inv.cells.step_onceLockNew_super arg_c.cache.image (countOnceLockNew k .super used) heff
           refine ⟨_, hle, hcells', trivial, savedAllocOK_snoc hle hsf.2 ?_⟩
           cases e with
           | abi c a =>
-            obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+            obtain ⟨hb, hqb⟩ := hctx; cases hb; subst hqb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
           | thread _ =>
             right
@@ -2398,31 +2418,33 @@ private theorem step_returnSite_alloc {A : ABI} {p : Nat} {code : CodeTable A} {
             intro u1 queue1 work1 tx1 t_rv1 q_w1 hq1 hno1
             obtain ⟨_, heq_e, hqw_eq⟩ := split_last_recvTask_unique rfl rfl hno_qb hno1 (hq_eq.symm.trans hq1)
             have hwk : work = work1 := by cases heq_e; rfl
-            subst hwk; subst hqw_eq; cases eq_of_heq hb
+            subst hwk; subst hqw_eq; cases hb
             exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
           | site sk sa =>
-            cases sk <;> simp at hctx
-            all_goals
-              obtain ⟨hb, hqb⟩ := hctx; cases eq_of_heq hb; subst hqb
+            cases sk with
+            | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
+            | catchWorker_parse_Input_recheck_0 =>
+              obtain ⟨hb, rfl⟩ := hctx; cases hb
               exact expandAllocAt_of_det hst_b hn_b hreal hop hn_op (fun _ => htag')
+            | _ => cases hctx
           | stagedDrop _ => cases hctx
       · cases hbad
       · have hbad := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p; simp at hbad
       · cases hbad
     | page =>
-      rcases horig with
-        ⟨_, _, key, arg_c, _, _, _, _, _, _, _, _, _, _, _, _, hop, hn_op, _⟩
-        | ⟨hc, _, hs_eq⟩ | ⟨_, _, hst_p, hn_p⟩ | ⟨hbad, _, _⟩
-      · exact ((hop.readsWithin (fineOp_noOnceLockNew_page k key arg_c) hn_op) rfl).elim
-      · cases hs_eq
-        rename_i ol si c
+      cases horig with
+      | fineOp _ _ key arg_c _ _ _ _ _ _ _ _ _ _ _ _ hop hn_op _ =>
+        exact ((hop.readsWithin (fineOp_noOnceLockNew_page k key arg_c) hn_op) rfl).elim
+      | @superInit _ _ si c hc _ hs_eq =>
+        cases hs_eq
         obtain ⟨hle, _, htag', hcells'⟩ :=
           inv.cells.step_onceLockNew_page c.image (si.val * 64 + countOnceLockNew k .page (cursorFor owner history)) heff
         refine ⟨_, hle, hcells', trivial, savedAllocOK_snoc hle hsf.2 (.inr fun ol1 t hreq => ?_)⟩
         cases hreq
         exact htag'
-      · have hbad := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p; simp at hbad
-      · cases hbad
+      | pageInit _ _ hst_p hn_p =>
+        have hbad := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p; simp at hbad
+      | sendResult hbad _ _ => cases hbad
 
 private theorem workerHeap_send_err_eq {p : Nat} {h h' : WorkerHeap p}
     {k : MessageKind} {tx : ResourceId p .endpoint} {pos : Nat} {v back : k.Msg}
@@ -2431,16 +2453,18 @@ private theorem workerHeap_send_err_eq {p : Nat} {h h' : WorkerHeap p}
   obtain ⟨ch, -, hsnd⟩ := Option.bind_eq_some_iff.mp hsnd
   obtain ⟨c, -, hsnd⟩ := Option.bind_eq_some_iff.mp hsnd
   obtain ⟨⟨rep, c'⟩, hcs, hsnd⟩ := Option.bind_eq_some_iff.mp hsnd
+  obtain ⟨h'', -, hsnd⟩ := Option.bind_eq_some_iff.mp hsnd
   obtain ⟨hrep, _⟩ := Prod.mk.inj (Option.some.inj hsnd)
   subst hrep
   unfold Channel.send at hcs
   split at hcs
-  · obtain ⟨h0, _⟩ := Prod.mk.inj hcs; cases h0
-  · obtain ⟨h0, _⟩ := Prod.mk.inj hcs; exact (Except.error.inj h0).symm
+  · simp [Option.bind_eq_some_iff] at hcs
+  · simp [Option.bind_eq_some_iff] at hcs
+    exact (Except.error.inj (Prod.mk.inj hcs.2).1).symm
 
 private theorem catchWorker_return_ok {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
     {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {owner : Activation p} {ck : CatchKind}
     {site : Generated.Site} {sarg : Generated.Arg site} {sval : Generated.Reply site} {stk : Nat}
     {a_ck : ck.Arg} {v : ck.OkVal} {prog : parse.Progress}
@@ -2463,16 +2487,16 @@ private theorem catchWorker_return_ok {A : ABI} {p : Nat} {code : CodeTable A} {
   generalize hstk : s.activations.stack owner.lane = stack at hact
   generalize t.activations.nextTicket = nt at hact
   generalize t.activations.stack owner.lane = after at hact
-  cases hact with
-  | returnOnceLockGetOrInit _ _ => simp [isOnceLockGetOrInit] at hnotInit
-  | returnCatchErr hce _ => rw [hce] at hnotErr; cases hnotErr
-  | returnSite _ _ _ _ _ =>
-    have hchild : ⟨⟨owner.lane, ⟨stk⟩⟩, some owner, .site site sarg, _, false, []⟩ ∈
+  match hact with
+  | .returnOnceLockGetOrInit _ _ => simp [isOnceLockGetOrInit] at hnotInit
+  | .returnCatchErr hce _ => rw [hce] at hnotErr; cases hnotErr
+  | .returnSite (t := tk_rs) (child := child_rs) _ _ _ _ _ =>
+    have hchild : ⟨⟨owner.lane, tk_rs⟩, some owner, .site site sarg, child_rs, false, []⟩ ∈
         s.activations.stack owner.lane := by rw [hstk]; exact List.mem_cons_self
     have hsf_c := inv.stackOK owner.lane _ hchild
-    have hcur_c := inv.cursorPageOK ⟨owner.lane, ⟨stk⟩⟩
-    have hcur_snoc : cursorFor ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨site, sarg, sval, stk⟩⟩]) =
-        cursorFor ⟨owner.lane, ⟨stk⟩⟩ history := by
+    have hcur_c := inv.cursorPageOK ⟨owner.lane, tk_rs⟩
+    have hcur_snoc : cursorFor ⟨owner.lane, tk_rs⟩ (history ++ [⟨owner, .returnSite ⟨site, sarg, sval, tk_rs.serial⟩⟩]) =
+        cursorFor ⟨owner.lane, tk_rs⟩ history := by
       apply cursorFor_snoc_other
       intro _ _ heq
       have hframes := inv.actHist.frames owner.lane
@@ -2484,66 +2508,77 @@ private theorem catchWorker_return_ok {A : ABI} {p : Nat} {code : CodeTable A} {
           have hser := congrArg (fun (a : Activation p) => a.ticket.serial) heq
           exact Nat.ne_of_lt hlt hser
     have hcode := hpinned.site site sarg
-    rw [hcode] at hfin
     cases ck with
     | workerCursor =>
       subst hs_eq; cases eq_of_heq ha_eq; cases eq_of_heq hv_eq
       obtain ⟨st, o, f⟩ := a_ck
       have hev_full : ((catchFineBody .workerCursor (st, o, f)).bind
-          fun r => Body.lift (ok (.Ok r.1, r.2))).eval _ (cursorFor ⟨owner.lane, ⟨stk⟩⟩ history) =
-          ok ((.Ok v, prog), []) := by
-        have h1 := hfin.finished_eval []
-        have hev_eq : (Entry.site (A := A) .catchWorker_parse_worker_entry_0 (st, o, f)).events
-            ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_0, (st, o, f), (.Ok v, prog), stk⟩⟩]) =
-            bindEvents ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_0, (st, o, f), (.Ok v, prog), stk⟩⟩]) := rfl
-        rw [hev_eq, bindEvents_replies, hcur_snoc] at h1
-        simpa [siteEntryCode, catchFineBody] using h1
+          fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).eval
+          ((catchFineBody .workerCursor (st, o, f)).bind
+            fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).entry
+          (cursorFor ⟨owner.lane, tk_rs⟩ history) =
+          ok ((core.result.Result.Ok v, prog), []) := by
+        have h1 := hfin.eval []
+        have hcur_eq : (Entry.site (A := A) .catchWorker_parse_worker_entry_0 (st, o, f)).cursor
+            ⟨owner.lane, tk_rs⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_0, (st, o, f), (core.result.Result.Ok v, prog), tk_rs.serial⟩⟩]) =
+            cursorFor ⟨owner.lane, tk_rs⟩ history := by
+          simp [Entry.cursor, Entry.resourceLeaf, isResourceSite, hcur_snoc]
+        rw [hcode, hcur_eq, List.append_nil] at h1
+        simpa [siteEntryCode, catchFineBody, id] using h1
       obtain ⟨r, mid, hr_ev, hlift⟩ := gbind_ok hev_full
       obtain ⟨hok, hmid⟩ := glift_ok hlift
       subst hmid
       obtain ⟨hv1, _⟩ := Prod.mk.inj (Result.ok_injective hok)
       have hv_eq' : r.1 = v := core.result.Result.Ok.inj hv1
-      have htwin := (catch_sameHistories .workerCursor (st, o, f)).eval_eq hr_ev
+      have htwin := Body.SameHistories.eval_eq (catch_sameHistories .workerCursor (st, o, f)) hr_ev
       have hrel := expand_eval_relOK (catchWorkerCursor_relOK (PagesValid tags) st o hsf_c.1) hcur_c hsf_c.2 htwin
       rwa [← hv_eq']
     | workerShared =>
       subst hs_eq; cases eq_of_heq ha_eq; cases eq_of_heq hv_eq
       obtain ⟨st, o, f⟩ := a_ck
       have hev_full : ((catchFineBody .workerShared (st, o, f)).bind
-          fun r => Body.lift (ok (.Ok r.1, r.2))).eval _ (cursorFor ⟨owner.lane, ⟨stk⟩⟩ history) =
-          ok ((.Ok v, prog), []) := by
-        have h1 := hfin.finished_eval []
-        have hev_eq : (Entry.site (A := A) .catchWorker_parse_worker_entry_1 (st, o, f)).events
-            ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_1, (st, o, f), (.Ok v, prog), stk⟩⟩]) =
-            bindEvents ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_1, (st, o, f), (.Ok v, prog), stk⟩⟩]) := rfl
-        rw [hev_eq, bindEvents_replies, hcur_snoc] at h1
-        simpa [siteEntryCode, catchFineBody] using h1
+          fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).eval
+          ((catchFineBody .workerShared (st, o, f)).bind
+            fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).entry
+          (cursorFor ⟨owner.lane, tk_rs⟩ history) =
+          ok ((core.result.Result.Ok v, prog), []) := by
+        have h1 := hfin.eval []
+        have hcur_eq : (Entry.site (A := A) .catchWorker_parse_worker_entry_1 (st, o, f)).cursor
+            ⟨owner.lane, tk_rs⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_worker_entry_1, (st, o, f), (core.result.Result.Ok v, prog), tk_rs.serial⟩⟩]) =
+            cursorFor ⟨owner.lane, tk_rs⟩ history := by
+          simp [Entry.cursor, Entry.resourceLeaf, isResourceSite, hcur_snoc]
+        rw [hcode, hcur_eq, List.append_nil] at h1
+        simpa [siteEntryCode, catchFineBody, id] using h1
       obtain ⟨r, mid, hr_ev, hlift⟩ := gbind_ok hev_full
       obtain ⟨hok, hmid⟩ := glift_ok hlift
       subst hmid
       obtain ⟨hv1, _⟩ := Prod.mk.inj (Result.ok_injective hok)
       have hv_eq' : r.1 = v := core.result.Result.Ok.inj hv1
-      have htwin := (catch_sameHistories .workerShared (st, o, f)).eval_eq hr_ev
+      have htwin := Body.SameHistories.eval_eq (catch_sameHistories .workerShared (st, o, f)) hr_ev
       have hrel := expand_eval_relOK (catchWorkerShared_relOK (PagesValid tags) st o hsf_c.1) hcur_c hsf_c.2 htwin
       rwa [← hv_eq']
     | recheck =>
       subst hs_eq; cases eq_of_heq ha_eq; cases eq_of_heq hv_eq
       obtain ⟨st, o, f⟩ := a_ck
       have hev_full : ((catchFineBody .recheck (st, o, f)).bind
-          fun r => Body.lift (ok (.Ok r.1, r.2))).eval _ (cursorFor ⟨owner.lane, ⟨stk⟩⟩ history) =
-          ok ((.Ok v, prog), []) := by
-        have h1 := hfin.finished_eval []
-        have hev_eq : (Entry.site (A := A) .catchWorker_parse_Input_recheck_0 (st, o, f)).events
-            ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_Input_recheck_0, (st, o, f), (.Ok v, prog), stk⟩⟩]) =
-            bindEvents ⟨owner.lane, ⟨stk⟩⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_Input_recheck_0, (st, o, f), (.Ok v, prog), stk⟩⟩]) := rfl
-        rw [hev_eq, bindEvents_replies, hcur_snoc] at h1
-        simpa [siteEntryCode, catchFineBody] using h1
+          fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).eval
+          ((catchFineBody .recheck (st, o, f)).bind
+            fun r => Body.lift (ok (core.result.Result.Ok (E := Unit) r.1, r.2))).entry
+          (cursorFor ⟨owner.lane, tk_rs⟩ history) =
+          ok ((core.result.Result.Ok v, prog), []) := by
+        have h1 := hfin.eval []
+        have hcur_eq : (Entry.site (A := A) .catchWorker_parse_Input_recheck_0 (st, o, f)).cursor
+            ⟨owner.lane, tk_rs⟩ (history ++ [⟨owner, .returnSite ⟨.catchWorker_parse_Input_recheck_0, (st, o, f), (core.result.Result.Ok v, prog), tk_rs.serial⟩⟩]) =
+            cursorFor ⟨owner.lane, tk_rs⟩ history := by
+          simp [Entry.cursor, Entry.resourceLeaf, isResourceSite, hcur_snoc]
+        rw [hcode, hcur_eq, List.append_nil] at h1
+        simpa [siteEntryCode, catchFineBody, id] using h1
       obtain ⟨r, mid, hr_ev, hlift⟩ := gbind_ok hev_full
       obtain ⟨hok, hmid⟩ := glift_ok hlift
       subst hmid
       obtain ⟨hv1, _⟩ := Prod.mk.inj (Result.ok_injective hok)
       have hv_eq' : r.1 = v := core.result.Result.Ok.inj hv1
-      have htwin := (catch_sameHistories .recheck (st, o, f)).eval_eq hr_ev
+      have htwin := Body.SameHistories.eval_eq (catch_sameHistories .recheck (st, o, f)) hr_ev
       have hrel := expand_eval_relOK (catchRecheck_relOK (PagesValid tags) st o hsf_c.1) hcur_c hsf_c.2 htwin
       rwa [← hv_eq']
 
@@ -2551,7 +2586,7 @@ private theorem catchWorker_return_ok {A : ABI} {p : Nat} {code : CodeTable A} {
 the three tag-allocating sites. -/
 private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
     {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {owner : Activation p} {ancestor : Option (Activation p)}
     {e : Entry A} {fp : (code e).body.Frame} {g : CursorState (code e).body.Frame}
     {pdrops : List DropItem} {r : ReplyAt Generated.signature}
@@ -2580,7 +2615,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       have h2 : e.events owner history = bindEvents owner history := by simp [Entry.events, hnl]
       rw [← h2, hevs, List.filterMap_append] at h1
       simpa [List.filterMap, BindEvent.reply] using h1
-    exact parent_read_origin hpinned htr hcur hsf.1 hsf.2 hevs_cur hp0 hnr_r
+    exact parent_read_origin hpinned htr hnl hcur hsf.1 hsf.2 hevs_cur hp0 hnr_r
   rcases r with ⟨site, sarg, sval, stk⟩
   dsimp only at hnotRes hnotOl heff getOrigin
   cases site with
@@ -2591,23 +2626,23 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       obtain ⟨_, ht, _⟩ := heff
       refine ⟨?_, trivial⟩
       split at ht
-      · exact inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
-      · exact pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+      · exact inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
+      · exact pageCellsInv_stdMutex_set_other (m := .idle) (fun _ h => by cases h) inv.cells
           (by rw [ht]) (by rw [ht]) (by rw [ht])
     | staging =>
       obtain ⟨_, ht, _⟩ := heff
       refine ⟨?_, trivial⟩
       split at ht
-      · exact inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
-      · exact pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+      · exact inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
+      · exact pageCellsInv_stdMutex_set_other (m := .staging) (fun _ h => by cases h) inv.cells
           (by rw [ht]) (by rw [ht]) (by rw [ht])
     | claimQueue =>
       obtain ⟨_, ht, _⟩ := heff
-      exact ⟨pageCellsInv_stdMutex_alloc_other (fun _ h => by cases h) inv.cells
+      exact ⟨pageCellsInv_stdMutex_alloc_other (m := .claimQueue) (init := sarg) (fun _ h => by cases h) inv.cells
         (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
     | handle =>
       obtain ⟨_, ht, _⟩ := heff
-      exact ⟨pageCellsInv_stdMutex_alloc_other (fun _ h => by cases h) inv.cells
+      exact ⟨pageCellsInv_stdMutex_alloc_other (m := .handle) (init := sarg) (fun _ h => by cases h) inv.cells
         (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | onceLockNew k lv => exact (hnotOl k lv rfl).elim
   | mutexLock m =>
@@ -2620,9 +2655,21 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       | Ok gd =>
         obtain ⟨hc, hok⟩ := hguard gd img rfl htag
         exact ⟨hc, img, htag, hok⟩
-    | idle | claimQueue | handle | staging =>
+    | idle =>
       obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := heff
-      exact ⟨pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .idle) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | claimQueue =>
+      obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .claimQueue) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | handle =>
+      obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .handle) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | staging =>
+      obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .staging) (fun _ h => by cases h) inv.cells
         (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | mutexUnlock m =>
     cases m with
@@ -2643,7 +2690,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj htag)
           exact hok
         · obtain ⟨p_t, lim⟩ := arg_c
-          obtain ⟨hcell, hok⟩ := pagesTrim_stepsTo_unlock tags k hA hcur_u.exclusive_ok
+          obtain ⟨hcell, hok⟩ := pagesTrim_stepsTo_unlock tags k hA (hcur_u.exclusive_ok (k := .pageCache k))
             (hcur_u.mutexLock_of_cache hA) hcur_u.toTrimCursorOK hop hn_op
           refine ⟨inv.cells.step_mutexUnlock_residents heff (fun img htag => ?_), trivial⟩
           obtain ⟨k', hk'⟩ := hA.1
@@ -2651,25 +2698,41 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj htag)
           exact hok
       · cases hbad
-      · rename_i ol1 c pg fr_i res_i
-        obtain ⟨hcell, hok⟩ := onceLockInitPage_stepsTo_unlock k hst_p hn_p (hcur.mutexLock_of_cache hc)
-        refine ⟨inv.cells.step_mutexUnlock_residents heff (fun img htag => ?_), trivial⟩
-        obtain ⟨k', hk'⟩ := hc.1
-        rw [hcell, hk'] at htag
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj htag)
-        exact hok
+      · have hro := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p
+        rcases hro with h1 | h2 | h3
+        · cases h1
+        · cases h2
+          obtain ⟨hcell, hok⟩ := onceLockInitPage_stepsTo_unlock k hst_p hn_p (hcur.mutexLock_of_cache hc)
+          refine ⟨inv.cells.step_mutexUnlock_residents heff (fun img htag => ?_), trivial⟩
+          obtain ⟨k', hk'⟩ := hc.1
+          rw [hcell, hk'] at htag
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj htag)
+          exact hok
+        · cases h3
       · cases hbad
-    | idle | claimQueue | handle | staging =>
+    | idle =>
       obtain ⟨_, _, _, _, ht, _⟩ := heff
-      exact ⟨pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .idle) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | claimQueue =>
+      obtain ⟨_, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .claimQueue) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | handle =>
+      obtain ⟨_, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .handle) (fun _ h => by cases h) inv.cells
+        (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    | staging =>
+      obtain ⟨_, _, _, _, ht, _⟩ := heff
+      exact ⟨pageCellsInv_stdMutex_set_other (m := .staging) (fun _ h => by cases h) inv.cells
         (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | mutexIntoInner =>
     obtain ⟨_, _, _, _, ht, _⟩ := heff
-    exact ⟨pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+    exact ⟨pageCellsInv_stdMutex_set_other (m := .handle) (fun _ h => by cases h) inv.cells
       (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | onceLockGetOrInit k lv =>
     obtain ⟨hent, ht, _⟩ := heff
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     cases lv with
     | super =>
       obtain ⟨img, si, htag⟩ := inv.cells.superAlloc k sarg.1.cell _ hent
@@ -2684,11 +2747,11 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       generalize hs_eq : s.activations.stack owner.lane = stack at hact
       generalize t.activations.nextTicket = nt at hact
       generalize t.activations.stack owner.lane = after at hact
-      cases hact with
-      | returnSite notInit _ _ _ _ => simp [isOnceLockGetOrInit] at notInit
-      | returnCatchErr catchErr _ => simp [isCatchErr] at catchErr
-      | returnOnceLockGetOrInit _ _ =>
-        have hchild : ⟨⟨owner.lane, ⟨stk⟩⟩, some owner, .site (.onceLockGetOrInit k .page) (ol1, (c, pg)), _, false, []⟩ ∈
+      match hact with
+      | .returnSite notInit _ _ _ _ => simp [isOnceLockGetOrInit] at notInit
+      | .returnCatchErr catchErr _ => simp [isCatchErr] at catchErr
+      | .returnOnceLockGetOrInit (t := tk_o) (child := child_o) _ _ =>
+        have hchild : ⟨⟨owner.lane, tk_o⟩, some owner, .site (.onceLockGetOrInit k .page) (ol1, (c, pg)), child_o, false, []⟩ ∈
             s.activations.stack owner.lane := by rw [hs_eq]; exact List.mem_cons_self
         have hpg_tag := (inv.stackOK owner.lane _ hchild).1.2
         have hdec_c := inv.cells.pageInv k ol1.cell _ c.image pg.val sval hent hpg_tag rfl
@@ -2697,7 +2760,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
     obtain ⟨hback, ⟨img, si, htag⟩, hsub, hcells'⟩ := inv.cells.step_onceLockGetMut heff
     exact ⟨hcells', hback, img, si, htag, fun sub hopt => hsub sub img si hopt htag⟩
   | onceLockGetMutBack k =>
-    obtain ⟨hrep, _, _, _⟩ := heff
+    have ⟨hrep, _, _, _⟩ := heff
     rcases getOrigin rfl with
       ⟨_, _, key, arg_c, _, _, _, used, _, _, hq_sub, hused_sub, _, _, _, hA, hop, hn_op, _⟩
       | ⟨_, _, hbad⟩ | ⟨_, _, hst_p, hn_p⟩ | ⟨hbad, _, _⟩
@@ -2707,7 +2770,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       subst hkey
       obtain ⟨p_t, lim⟩ := arg_c
       have hcur_u : CursorPageOK tags used := hcur.subset (fun r hr => hq_sub r (hused_sub.subset hr))
-      have hsub := pagesTrim_stepsTo_getMutBack tags k hA hcur_u.exclusive_ok
+      have hsub := pagesTrim_stepsTo_getMutBack tags k hA (hcur_u.exclusive_ok (k := .pageCache k))
         (fun g₀ t hm => (hcur_u.mutexLock_of_cache hA g₀ t hm).2) hcur_u.toTrimCursorOK hop hn_op
       exact ⟨inv.cells.step_onceLockGetMutBack heff (fun sub img si hopt htag => hsub sub img si hopt (hrep ▸ htag)), hrep⟩
     · cases hbad
@@ -2718,13 +2781,15 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
     exact ⟨hcells', hol, img, pg, htag, fun vals hopt => hdec vals img pg hopt htag⟩
   | exclusive _ =>
     obtain ⟨harc, ht, _⟩ := heff
-    exact ⟨inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht]), harc⟩
+    exact ⟨inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]), harc⟩
   | channelNew kind =>
-    obtain ⟨_, _, _, heap', hcr, _, ht, _⟩ := heff
-    exact ⟨inv.cells.of_heap (by rw [ht]) (by rw [ht]) (by rw [ht]; exact heapMsgs_createChannel hcr inv.cells.heapMsgs), trivial⟩
+    obtain ⟨-, ht, -⟩ := heff
+    exact ⟨inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+      (by rw [ht]; exact heapMsgs_createChannel inv.cells.heapMsgs kind), trivial⟩
   | senderClone kind =>
     obtain ⟨_, heap', hcl, _, ht, _⟩ := heff
-    exact ⟨inv.cells.of_heap (by rw [ht]) (by rw [ht]) (by rw [ht]; exact heapMsgs_cloneSender hcl inv.cells.heapMsgs), trivial⟩
+    exact ⟨inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+      (by rw [ht]; exact heapMsgs_cloneSender inv.cells.heapMsgs hcl), trivial⟩
   | send kind =>
     obtain ⟨tx, msg⟩ := sarg
     obtain ⟨out, heap', hsnd, hmatch, ht, _⟩ := heff
@@ -2741,8 +2806,8 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
         have hcur_u : CursorPageOK tags used := hcur.subset (fun r hr => hq_sub r (hused_sub.subset hr))
         obtain ⟨tx0, _, _, _, _, rfl⟩ := checkersRun_stepsTo_sendTask hcur_u.toSendTaskReplyOK hop hn_op
         have hcells' : PageCellsInv tags t.cells :=
-          inv.cells.of_heap (by rw [ht]) (by rw [ht])
-            (by rw [ht]; exact heapMsgs_send inv.cells.heapMsgs hA hsnd)
+          inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+            (by rw [ht]; exact heapMsgs_send (k := .task) inv.cells.heapMsgs (show MsgOK (PagesValid tags) .task (.Check work tx0) from hA) hsnd)
         cases sval with
         | Ok _ => exact ⟨hcells', trivial⟩
         | Err back =>
@@ -2762,12 +2827,12 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       · cases hbad
       · have hbad := hst_p.readsWithin (onceLockInitPage_readsOnly _ _) hn_p; simp at hbad
       · cases eq_of_heq harg
-        exact ⟨inv.cells.of_heap (by rw [ht]) (by rw [ht])
-          (by rw [ht]; exact heapMsgs_send inv.cells.heapMsgs hval hsnd), trivial⟩
+        exact ⟨inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+          (by rw [ht]; exact heapMsgs_send (k := .result) inv.cells.heapMsgs hval hsnd), trivial⟩
   | recv kind =>
     obtain ⟨got, heap', hrcv, hmatch, ht⟩ := heff
     obtain ⟨hgot, hmsgs'⟩ := heapMsgs_receive inv.cells.heapMsgs hrcv
-    have hcells' := inv.cells.of_heap (by rw [ht]) (by rw [ht]) (by rw [ht]; exact hmsgs')
+    have hcells' := inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]; exact hmsgs')
     cases sval with
     | Err _ => exact ⟨hcells', trivial⟩
     | Ok v =>
@@ -2778,13 +2843,14 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
     cases sval with
     | Ok _ =>
       obtain ⟨_, ht, _⟩ := heff
-      exact ⟨inv.cells.of_heap (by rw [ht]) (by rw [ht]) (by rw [ht]; exact heapMsgs_createLane inv.cells.heapMsgs), trivial⟩
+      exact ⟨inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+        (by rw [ht]; exact heapMsgs_createLane inv.cells.heapMsgs), trivial⟩
     | Err _ =>
       obtain ⟨ht, _⟩ := heff
-      exact ⟨inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+      exact ⟨inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | catchWorker_parse_worker_entry_0 =>
     obtain ⟨ht, _⟩ := heff
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     obtain ⟨res_c, prog⟩ := sval
     cases res_c with
     | Err _ => exact ⟨hcells', trivial⟩
@@ -2792,7 +2858,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       exact ⟨hcells', catchWorker_return_ok (ck := .workerCursor) hpinned inv hstep rfl HEq.rfl HEq.rfl⟩
   | catchWorker_parse_worker_entry_1 =>
     obtain ⟨ht, _⟩ := heff
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     obtain ⟨res_c, prog⟩ := sval
     cases res_c with
     | Err _ => exact ⟨hcells', trivial⟩
@@ -2800,7 +2866,7 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       exact ⟨hcells', catchWorker_return_ok (ck := .workerShared) hpinned inv hstep rfl HEq.rfl HEq.rfl⟩
   | catchWorker_parse_Input_recheck_0 =>
     obtain ⟨ht, _⟩ := heff
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     obtain ⟨res_c, prog⟩ := sval
     cases res_c with
     | Err _ => exact ⟨hcells', trivial⟩
@@ -2808,14 +2874,14 @@ private theorem step_returnSite_sameTags {A : ABI} {p : Nat} {code : CodeTable A
       exact ⟨hcells', catchWorker_return_ok (ck := .recheck) hpinned inv hstep rfl HEq.rfl HEq.rfl⟩
   | localKeyGet | atomicBoolLoad | vecCapacity _ | hintTailCapacity | cacheCapacity =>
     obtain ⟨_, ht, _⟩ := heff
-    exact ⟨inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    exact ⟨inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | atomicUpdate | mappedAligned | arcStrongCount _ | arcPtrEqImage | storeSize | decodedBytes _ =>
     obtain ⟨ht, _⟩ := heff
-    exact ⟨inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    exact ⟨inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
   | processId | fileOpen | fileSyncAll | fsRename | removeFile | bufNew | bufWriteAll | bufFlush
   | bufSeek | bufStreamPosition | bufIntoInner =>
     obtain ⟨_, _, ht, _⟩ := heff
-    exact ⟨inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
+    exact ⟨inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht]), trivial⟩
 
 /-- Helper preserving `stackOK` on every lane when a step does not emit `.returnSite` on any
 remaining frame (except possibly replacing the top of `owner.lane` on `.returnSite`). -/
@@ -2837,24 +2903,26 @@ private theorem stackOK_of_other_lane {A : ABI} {p : Nat} {code : CodeTable A} {
     have hframes := inv.actHist.frames lane
     have hsf_lane : sf.activation.lane = lane := by
       clear he ha hstep hne
+      generalize s.activations.nextTicket = nt at hframes
+      generalize s.activations.stack lane = stk at hframes hm
       induction hframes with
       | nil => cases hm
       | cons onLane _ _ _ ih =>
         rcases List.mem_cons.mp hm with rfl | hm'
         · exact onLane
         · exact ih hm'
-    rw [heq] at hsf_lane
+    rw [← heq] at hsf_lane
     exact hne hsf_lane.symm
   exact ⟨he.mono hle, (ha.mono hle).of_cursor_eq rfl hcur.symm⟩
 
 private theorem stackOK_tail_of_stackHistory {A : ABI} {p : Nat} {code : CodeTable A}
     {ops : PublicOps A p} {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
     {abi : PagesABI A p ops entry} {tags tags' : PageTags} {history : List (Label A p)}
-    {s : Resources code p} {l : Label A p} {lane : ResourceId p .lane}
+    {s : Resources code p} {l : Label A p} {lane : ResourceId p .lane} {bound : Nat}
     {top : Saved code p} {tail : List (Saved code p)}
     (hle : tags.Le tags')
     (inv : PageReplayInv abi tags history s)
-    (hsh : StackHistory history lane s.activations.nextTicket (top :: tail))
+    (hsh : StackHistory history lane bound (top :: tail))
     (htop_act : top.activation = l.activation)
     (hsub : ∀ sf ∈ tail, sf ∈ s.activations.stack lane) :
     ∀ sf ∈ tail, SavedEntryOK abi tags' sf.entry ∧ SavedAllocOK abi tags' (history ++ [l]) sf := by
@@ -2865,6 +2933,7 @@ private theorem stackOK_tail_of_stackHistory {A : ABI} {p : Nat} {code : CodeTab
     | cons _ _ _ holder =>
       rw [← htop_act]
       clear he ha hsub htop_act
+      generalize top.activation.ticket.serial = bound at holder ⊢
       induction holder with
       | nil => cases hm
       | cons _ issued _ _ ih =>
@@ -2880,7 +2949,7 @@ private theorem stackOK_tail_of_stackHistory {A : ABI} {p : Nat} {code : CodeTab
 /-- Full step preservation for `l = ⟨owner, .returnSite r⟩`. -/
 private theorem PageReplayInv.step_returnSite {A : ABI} {p : Nat} {code : CodeTable A}
     {ops : PublicOps A p} {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {owner : Activation p} {r : ReplyAt Generated.signature}
     (hpinned : CodePinned code entry)
     (inv : PageReplayInv abi tags history s)
@@ -2910,6 +2979,7 @@ private theorem PageReplayInv.step_returnSite {A : ABI} {p : Nat} {code : CodeTa
     have hsf_par := inv.stackOK owner.lane _ hpar
     cases hframes with
     | cons _ _ _ hpar_hist =>
+      have hpar_hist_keep := hpar_hist
       cases hpar_hist with
       | cons _ _ hsusp_par _ =>
         have hcore : ∃ tags', tags.Le tags' ∧ PageCellsInv tags' t.cells ∧ ReplyPageOK tags' r ∧
@@ -2957,24 +3027,24 @@ private theorem PageReplayInv.step_returnSite {A : ABI} {p : Nat} {code : CodeTa
           rw [ht_eq, hafter] at hm
           rcases List.mem_cons.mp hm with rfl | hm_tail
           · exact ⟨hsf_par.1.mono hle, halloc_par'⟩
-          · exact stackOK_tail_of_stackHistory hle inv
-              (by rw [hs_eq] at *; cases hframes with | cons _ _ _ hph => exact hph) rfl
+          · exact stackOK_tail_of_stackHistory (l := ⟨owner, .returnSite r⟩) hle inv
+              hpar_hist_keep rfl
               (fun sf' hm' => by rw [hs_eq]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm'))
               sf hm_tail
         · exact stackOK_of_other_lane hle inv hstep.stack hlane hm
   cases hact with
-  | @returnSite _ ancestor e fp g tk k a v child pdrops pdrops' tail _ _ _ hresume _ =>
-    exact finish ancestor e fp g pdrops pdrops' tail _ rfl rfl hresume
-  | @returnCatchErr _ ancestor e fp g tk k a v child cu pdrops tail _ hresume =>
-    exact finish ancestor e fp g pdrops pdrops tail _ rfl rfl hresume
-  | @returnOnceLockGetOrInit _ ancestor e fp g tk k lv c fn v child pdrops tail _ hresume =>
-    exact finish ancestor e fp g pdrops pdrops tail _ rfl rfl hresume
+  | returnSite _ _ _ hresume _ =>
+    exact finish _ _ _ _ _ _ _ _ rfl rfl hresume
+  | returnCatchErr _ hresume =>
+    exact finish _ _ _ _ _ _ _ _ rfl rfl hresume
+  | returnOnceLockGetOrInit _ hresume =>
+    exact finish _ _ _ _ _ _ _ _ rfl rfl hresume
 
 /-- Helper for all non-`.returnSite` steps: `tags` is unchanged, `logOK` and `holders` update
 uniformly, and each observation checks its own cell, public, and stack effect. -/
 private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A}
     {ops : PublicOps A p} {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {l : Label A p}
     (hpinned : CodePinned code entry)
     (inv : PageReplayInv abi tags history s)
@@ -3020,15 +3090,18 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
   obtain ⟨owner, obs⟩ := l
   dsimp only at hnotRet hcur_eq hholders hlog mkInv hlane_unchanged hstep
   have hact := hstep.stack.current
+  generalize hs_stk : s.activations.stack owner.lane = stack at hact
+  generalize hnt : t.activations.nextTicket = nt at hact
+  generalize ht_stk : t.activations.stack owner.lane = after at hact
   cases obs with
   | returnSite r => exact (hnotRet r rfl).elim
   | envFile e =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ none _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | worker op ans =>
     obtain ⟨_, ⟨_, _, eff, heff_w, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
     cases op with
@@ -3036,60 +3109,59 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
       unfold WorkerOp.step at heff_w
       obtain ⟨⟨drops, h'⟩, hdrop, hret⟩ := Option.bind_eq_some_iff.mp heff_w
       cases Option.some.inj hret
-      have hcells' := inv.cells.of_heap (by rw [ht]) (by rw [ht])
-        (by rw [ht]; exact heapMsgs_dropEnd hdrop inv.cells.heapMsgs)
+      have hcells' := inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+        (by rw [ht]; exact heapMsgs_dropEnd inv.cells.heapMsgs hdrop)
       have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
       change BracketStep code owner _ _ none _ _ at hact
       cases hact
-      exact mkInv hcells' hpub' (hlane_unchanged rfl)
+      exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | pushScope heart depth flag gid =>
     obtain ⟨_, ⟨_, _, _, updated, hpush, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_heap (by rw [ht]) (by rw [ht])
-      (by rw [ht]; exact heapMsgs_scopePush hpush inv.cells.heapMsgs)
+    have hcells' := inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+      (by rw [ht]; exact heapMsgs_scopePush inv.cells.heapMsgs hpush)
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some .pushScope) _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | popScope gid =>
     obtain ⟨_, ⟨_, _, updated, hpop, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_heap (by rw [ht]) (by rw [ht])
-      (by rw [ht]; exact heapMsgs_scopePop hpop inv.cells.heapMsgs)
+    have hcells' := inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
+      (by rw [ht]; exact heapMsgs_scopePop inv.cells.heapMsgs hpop)
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ none _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | flagWrite id bit =>
     obtain ⟨_, ⟨_, _, updated, hrep, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_heap (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_heap (t := t.cells) (by rw [ht]) (by rw [ht])
       (by rw [ht]; exact heapMsgs_replace_flag hrep inv.cells.heapMsgs)
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ none _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | poll loc src bit =>
     obtain ⟨_, ⟨_, _, hcell_p⟩, _⟩ := hstep.cells.heapAndAtomic
     have hcells' : PageCellsInv tags t.cells := by
       cases loc with
-      | allocated _ => obtain ⟨_, ht, _⟩ := hcell_p; exact inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
-      | never => obtain ⟨ht, _⟩ := hcell_p; exact inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+      | allocated _ => obtain ⟨_, ht, _⟩ := hcell_p; exact inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
+      | never => obtain ⟨ht, _⟩ := hcell_p; exact inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ none _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | dropPublic what =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' := abi.drop_ok (PagesValid tags) history owner what s.public t.public inv.pubOK hstep.publicEffect
     change BracketStep code owner _ _ (some .callerDrop) _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | enterABI c args =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     obtain ⟨limits, _, hop_ent⟩ := hstep.publicEffect
     obtain ⟨hpub', hargs⟩ := abi.enter_ok (PagesValid tags) history owner limits c args s.public t.public inv.pubOK hop_ent
     change BracketStep code owner _ _ (some (.enter c args)) _ _ at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | enter fresh =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3100,21 +3172,19 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
       exact cursorFor_of_fresh inv.actHist (Nat.le_of_eq fresh.symm)
   | leaveABI c args ret out =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hfin := hstep.stack.finished_abi inv.actHist
     change BracketStep code owner _ _ (some (.leave c args ret out)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
-    cases hact with
-    | leave _ =>
-      have htop : ⟨owner, none, .abi c args, _, false, []⟩ ∈ s.activations.stack owner.lane := by
+    match hact with
+    | .leave (f := f_lv) _ =>
+      have htop : ⟨owner, none, .abi c args, f_lv, false, []⟩ ∈ s.activations.stack owner.lane := by
         rw [hs_stk]; exact List.mem_cons_self
       have hsf := inv.stackOK owner.lane _ htop
       have hcode := hpinned.abi c args
-      rw [hcode] at hfin
-      have hev_gen : (entry c args).body.finished (bindEvents owner history) ((entry c args).pack ⟨ret, out⟩) := hfin
-      have hev_exp := (abi.sameHistories c args).finished_eval_eq hev_gen
-      rw [bindEvents_replies] at hev_exp
+      have h1 := hfin.eval []
+      have hcur_abi : (Entry.abi c args).cursor owner history = cursorFor owner history := rfl
+      rw [hcode, hcur_abi, List.append_nil] at h1
+      have hev_exp := Body.SameHistories.eval_eq (abi.sameHistories c args) h1
       have hret_ok := expand_eval_relOK (abi.relOK (PagesValid tags) c args hsf.1)
         (inv.cursorPageOK owner) hsf.2 hev_exp
       have hpub' := abi.leave_ok (PagesValid tags) history owner c args ret out s.public t.public
@@ -3122,18 +3192,16 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
       exact mkInv hcells' hpub' (fun sf hm => by rw [ht_stk] at hm; cases hm)
   | beginSite tk site arg =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.beginSite tk site arg)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     have hframes := inv.actHist.frames owner.lane
     rw [hs_stk] at hframes
-    cases hact with
-    | @beginSite _ ancestor e f g _ _ _ drops tail hatBind fresh =>
+    match hact with
+    | .beginSite (ancestor := anc_b) (e := e_b) (f := f_b) (drops := drops_b) _ fresh hatBind =>
       cases hframes with
       | cons _ _ hsusp _ =>
-        have htop : ⟨owner, ancestor, e, f, false, drops⟩ ∈ s.activations.stack owner.lane := by
+        have htop : ⟨owner, anc_b, e_b, f_b, false, drops_b⟩ ∈ s.activations.stack owner.lane := by
           rw [hs_stk]; exact List.mem_cons_self
         have hent_new := step_beginSite_entryOK hpinned inv htop hsusp hatBind
         refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3149,13 +3217,11 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
             exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | draw tk a ans =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.draw tk a ans)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
-    | @draw _ _ _ _ f g drops tail _ =>
+    | draw _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
       rw [ht_stk] at hm
       rcases List.mem_cons.mp hm with rfl | hm_tail
@@ -3165,10 +3231,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
         exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | enterThread start =>
     obtain ⟨_, ⟨_, _, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.enterThread start)) _ _ at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | enterThread fresh =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3179,10 +3244,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
       exact cursorFor_of_fresh inv.actHist (Nat.le_of_eq fresh.symm)
   | leaveThread start =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.leaveThread start)) _ _ at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact
     exact mkInv hcells' hpub' (fun sf hm => by rw [ht_stk] at hm; cases hm)
   | onceLockInit tk k lv ol val =>
@@ -3190,20 +3254,27 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.onceLockInit tk k lv ol val)) _ _ at hact
     cases hact
-    exact mkInv hcells' hpub' (hlane_unchanged rfl)
+    exact mkInv hcells' hpub' (hlane_unchanged (ht_stk.trans hs_stk.symm))
   | unwindMutex m cellId val =>
     obtain ⟨_, ⟨_, _, cell, cell', hent, hrel, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
     have hcells' : PageCellsInv tags t.cells := by
       cases m with
       | residents k =>
         exact inv.cells.step_unwindMutex_residents inv.holders ⟨cell, cell', hent, hrel, ht⟩
-      | idle | claimQueue | handle | staging =>
-        exact pageCellsInv_stdMutex_set_other (fun _ h => by cases h) inv.cells
+      | idle =>
+        exact pageCellsInv_stdMutex_set_other (m := .idle) (fun _ h => by cases h) inv.cells
+          (by rw [ht]) (by rw [ht]) (by rw [ht])
+      | claimQueue =>
+        exact pageCellsInv_stdMutex_set_other (m := .claimQueue) (fun _ h => by cases h) inv.cells
+          (by rw [ht]) (by rw [ht]) (by rw [ht])
+      | handle =>
+        exact pageCellsInv_stdMutex_set_other (m := .handle) (fun _ h => by cases h) inv.cells
+          (by rw [ht]) (by rw [ht]) (by rw [ht])
+      | staging =>
+        exact pageCellsInv_stdMutex_set_other (m := .staging) (fun _ h => by cases h) inv.cells
           (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.unwindMutex m cellId)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | unwindMutex _ _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3215,11 +3286,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
         exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | dropBuffer buf h =>
     obtain ⟨_, ⟨_, _, _, _, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.dropBuffer buf h)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | dropBuffer _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3231,11 +3300,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
         exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | beginStagedDrop tk path =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.beginStagedDrop tk path)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | beginStagedDrop _ fresh _ _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3251,11 +3318,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
           exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | endStagedDrop tk path =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.endStagedDrop tk path)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | endStagedDrop _ _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3267,11 +3332,9 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
         exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | leaveUnwoundSite tk k a =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.leaveUnwoundSite tk k a)) _ _ at hact
-    generalize hs_stk : s.activations.stack owner.lane = stack at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact with
     | leaveUnwoundSite _ =>
       refine mkInv hcells' hpub' (fun sf hm => ?_)
@@ -3283,25 +3346,23 @@ private theorem PageReplayInv.step_other {A : ABI} {p : Nat} {code : CodeTable A
         exact ⟨he, ha.of_cursor_eq rfl (hcur_eq sf.activation).symm⟩
   | leaveUnwoundABI c a =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.leaveUnwoundABI c a)) _ _ at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact
     exact mkInv hcells' hpub' (fun sf hm => by rw [ht_stk] at hm; cases hm)
   | leaveUnwoundThread start =>
     obtain ⟨_, ⟨_, _, ht, _⟩, _⟩ := hstep.cells.heapAndAtomic
-    have hcells' := inv.cells.of_eq (by rw [ht]) (by rw [ht]) (by rw [ht])
+    have hcells' := inv.cells.of_eq (t := t.cells) (by rw [ht]) (by rw [ht]) (by rw [ht])
     have hpub' : abi.StateOK (PagesValid tags) t.public := hstep.publicEffect ▸ inv.pubOK
     change BracketStep code owner _ _ (some (.leaveUnwoundThread start)) _ _ at hact
-    generalize ht_stk : t.activations.stack owner.lane = after at hact
     cases hact
     exact mkInv hcells' hpub' (fun sf hm => by rw [ht_stk] at hm; cases hm)
 
 /-- Single-step preservation of `PageReplayInv` along `BoundaryStep`. -/
 theorem PageReplayInv.step {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicOps A p}
     {entry : (c : A.Call) → (a : A.Args c) → EntryCode (.abi c a)}
-    {abi : PagesABI A p ops entry} {tags : PageTags} {history : List (Label A p)}
+    {abi : PagesABI A p ops entry} {tags : PageTags} {atom : AtomicExecution p} {history : List (Label A p)}
     {s t : Resources code p} {l : Label A p}
     (hpinned : CodePinned code entry)
     (inv : PageReplayInv abi tags history s)
@@ -3370,8 +3431,8 @@ theorem pagesGet_replyOK_of_replay {A : ABI} {p : Nat} {code : CodeTable A}
       rw [ho] at hdir hl_ok
       cases Option.some.inj hdir
       have hdec : DecodedPageOK k pg_p.cache.image page.val values := hl_ok.1
-      exact decodedPageOK_replyOK hdec hpg_v hrem_v hidx_ok own rs tk
+      exact decodedPageOK_replyOK (decodedPageOK_get (hpg_v ▸ hdec) hrem_v hidx_ok) own rs tk
     | _ => rw [ho] at hdir; cases hdir
-  · simp only [ha, ↓reduceIte] at hdir; cases hdir
+  · simp only [ha, ↓reduceIte] at hdir; cases hobs : l.observation <;> rw [hobs] at hdir <;> cases hdir
 
 end Leap.Host.PageCacheReplies
