@@ -4275,9 +4275,30 @@ pub fn native_env(args: &[String]) {
 /// (`lean_rt::prims::io::Observed`) once it returns.
 pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str, observed: &std::path::Path) -> Result<u32, String> {
     let mut meta = Meta::enter(e).ok_or("running `main` needs the meta layer")?;
+    let redirect = match (std::env::var_os("LEAP_LAKE_CONFIG_FROM"), std::env::var_os("LEAP_LAKE_CONFIG_TO")) {
+        (Some(from), Some(to)) if !from.is_empty() && !to.is_empty() => {
+            let from = std::path::PathBuf::from(from);
+            let to = std::path::PathBuf::from(to);
+            let mut froms = vec![from.clone()];
+            if let Some(ws) = from.parent().and_then(|p| p.parent()) {
+                if let Ok(canon) = std::fs::canonicalize(ws) {
+                    froms.push(canon.join(".lake/config"));
+                }
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                froms.push(cwd.join(".lake/config"));
+            }
+            Some((froms, to))
+        }
+        _ => None,
+    };
+    if let Some((froms, to)) = redirect {
+        meta.rt.io.set_path_redirect(froms, to);
+    }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
     meta.rt.io.start_observing(until);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
+    meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
     let code = result?;
     std::fs::write(observed, serde_json::to_vec(&record).expect("observations as JSON")).expect("write the program's observations");
