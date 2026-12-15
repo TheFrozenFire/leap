@@ -612,9 +612,7 @@ private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usi
             simp only [Array.to_slice, Slice.from_val]
             rw [List.getElem?_eq_getElem hj, hjm]
     | Nat | Bound j | Free j | «Sort» j =>
-      all_goals first
-        | (obtain ⟨kk, rfl⟩ := hv)
-        | subst hv
+      all_goals obtain ⟨kk, rfl⟩ := hv
       all_goals
         cases Result.ok_injective hs1
         cases Result.ok_injective hs2
