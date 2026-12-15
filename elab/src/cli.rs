@@ -2496,7 +2496,7 @@ impl Workspace {
 
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
     fn try_cached_plan(&self, targets: &[String], cfg: BuildCfg) -> Option<Plan> {
-        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
             return None;
         }
         let leap = std::env::current_exe().expect("this executable");
@@ -3056,7 +3056,7 @@ impl Workspace {
         if !self.has_lake_build() || modules.is_empty() {
             return Some(Default::default());
         }
-        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+        if !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
             return None;
         }
         let leap = std::env::current_exe().ok()?;
@@ -3129,7 +3129,7 @@ impl Workspace {
         if !bin.join("lean").exists() {
             return None;
         }
-        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+        if !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
             return None;
         }
         let leap = std::env::current_exe().ok()?;
@@ -3704,7 +3704,7 @@ impl Workspace {
 
     /// The workspace resolver's program set ([`resolver`]), saying so when it is prepared for the first time.
     fn prepared_resolver(&self, cfg: BuildCfg) -> PathBuf {
-        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+        if !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
             log_progress(cfg, "Preparing workspace resolver (one-time)...");
         }
         resolver(&self.base, &[])
@@ -4442,7 +4442,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
 /// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
 /// emitting a progress line when the one-time build is needed.
 pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
-    let cached = program_set_cached(base, "lsp-server", LEAP_SERVER);
+    let cached = program_set_cached(base, "lsp-server", "LeapServer", LEAP_SERVER);
     crate::build::lsp_env::lsp_phase(if cached { "server set: cached check (hit)" } else { "server set: cached check (miss)" });
     if !cached {
         on_progress("Preparing language server runtime (one-time)...");
@@ -4553,7 +4553,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
     for (kind, module, source) in programs {
         let set_dir = program_set(&base, kind, module, source, std::slice::from_ref(&on));
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
-        let key = program_set_key(&base_set, source);
+        let key = program_set_key(&base_set, module, source);
         let dest = out.join(kind).join(key);
         let store = dest.join("artifacts");
         std::fs::create_dir_all(&store)
@@ -4572,6 +4572,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
         assert!(!modules.is_empty(), "bundle-programs built no modules for {module}");
         let manifest = BundledProgramManifest {
             format: crate::artifact::hex(&crate::artifact::toolchain()),
+            build_id: env!("LEAP_BUILD_ID").to_owned(),
             modules,
         };
         let manifest_path = dest.join("built.json");
@@ -4595,7 +4596,7 @@ const TERM_ELAB: &str = include_str!("../../bench/term-elab/TermElab.lean");
 fn meta_export_program(set: &Path) -> PathBuf {
     let toolchain = toolchain_set();
     use_toolchain(&toolchain);
-    let (base_set, dir) = program_set_dir(set, "term-elab", TERM_ELAB);
+    let (base_set, dir) = program_set_dir(set, "term-elab", "Leap.TermElab", TERM_ELAB);
     if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
         return dir.join("set");
     }
@@ -4651,17 +4652,29 @@ pub fn meta_export(args: &[String]) -> i32 {
     code
 }
 
-fn program_set_key(base_set: &crate::build::deps::DependencySet, source: &str) -> String {
+fn program_set_key_for(
+    build_id: &str,
+    base_set: &crate::build::deps::DependencySet,
+    module: &str,
+    source: &str,
+) -> String {
     let mut key = blake3::Hasher::new();
-    key.update(&base_set.key());
-    key.update(crate::build::deps::Layers::over(base_set).text().as_bytes());
-    key.update(source.as_bytes());
+    let base_key = base_set.key();
+    let layers = crate::build::deps::Layers::over(base_set).text();
+    for part in [build_id.as_bytes(), &base_key[..], layers.as_bytes(), module.as_bytes(), source.as_bytes()] {
+        key.update(&(part.len() as u64).to_le_bytes());
+        key.update(part);
+    }
     key.finalize().to_hex()[..32].to_owned()
 }
 
-fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
+fn program_set_key(base_set: &crate::build::deps::DependencySet, module: &str, source: &str) -> String {
+    program_set_key_for(env!("LEAP_BUILD_ID"), base_set, module, source)
+}
+
+fn program_set_dir(base: &Path, kind: &str, module: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
     let base_set = load_set(base);
-    let key = program_set_key(&base_set, source);
+    let key = program_set_key(&base_set, module, source);
     let dir = crate::elab::lean_meta::cache_dir().join(kind).join(key);
     (base_set, dir)
 }
@@ -4669,13 +4682,22 @@ fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate:
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BundledProgramManifest {
     format: String,
+    build_id: String,
     modules: Vec<(String, String)>,
 }
 
-fn bundled_program_built(bundled: &Path) -> Option<Vec<(String, crate::artifact::Hash)>> {
+fn bundled_program_built_for(
+    bundled: &Path,
+    expected_build_id: &str,
+    expected_module: &str,
+) -> Option<Vec<(String, crate::artifact::Hash)>> {
     let bytes = std::fs::read(bundled.join("built.json")).ok()?;
     let manifest: BundledProgramManifest = serde_json::from_slice(&bytes).ok()?;
-    if manifest.format != crate::artifact::hex(&crate::artifact::toolchain()) || manifest.modules.is_empty() {
+    if manifest.format != crate::artifact::hex(&crate::artifact::toolchain())
+        || manifest.build_id != expected_build_id
+        || manifest.modules.is_empty()
+        || !manifest.modules.iter().any(|(m, _)| m == expected_module)
+    {
         return None;
     }
     let store = bundled.join("artifacts");
@@ -4690,13 +4712,18 @@ fn bundled_program_built(bundled: &Path) -> Option<Vec<(String, crate::artifact:
     Some(built)
 }
 
+fn bundled_program_built(bundled: &Path, expected_module: &str) -> Option<Vec<(String, crate::artifact::Hash)>> {
+    bundled_program_built_for(bundled, env!("LEAP_BUILD_ID"), expected_module)
+}
+
 fn materialize_bundled_program(
     bundled: &Path,
     base: &Path,
     base_set: &crate::build::deps::DependencySet,
+    expected_module: &str,
     dir: &Path,
 ) -> bool {
-    let Some(built) = bundled_program_built(bundled) else {
+    let Some(built) = bundled_program_built(bundled, expected_module) else {
         return false;
     };
     let work = crate::build::deps::sibling_temp(dir, "tmp");
@@ -4721,28 +4748,28 @@ fn publish_program_dir(work: &Path, dir: &Path) -> bool {
         && crate::build::deps::DependencySet::is_complete(&dir.join("set"))
 }
 
-fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
-    let (base_set, dir) = program_set_dir(base, kind, source);
+fn program_set_cached(base: &Path, kind: &str, module: &str, source: &str) -> bool {
+    let (base_set, dir) = program_set_dir(base, kind, module, source);
     if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
         return true;
     }
-    let key = program_set_key(&base_set, source);
+    let key = program_set_key(&base_set, module, source);
     exe_root()
         .map(|root| root.join("programs").join(kind).join(key))
-        .is_some_and(|bundled| bundled_program_built(&bundled).is_some())
+        .is_some_and(|bundled| bundled_program_built(&bundled, module).is_some())
 }
 
 /// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
-/// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
-/// `~/.cache/leap/KIND/KEY`. When a release bundles the pre-built module artifact under `<root>/programs/KIND/KEY`,
-/// materializes the set directly without elaborating from source.
+/// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per build identity, base set, module
+/// name, and source, in `~/.cache/leap/KIND/KEY`. When a release bundles the pre-built module artifact under
+/// `<root>/programs/KIND/KEY`, materializes the set directly without elaborating from source.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
-    let (base_set, dir) = program_set_dir(base, kind, source);
+    let (base_set, dir) = program_set_dir(base, kind, module, source);
     if crate::build::deps::DependencySet::is_complete(&dir.join("set")) { return dir.join("set"); }
-    let key = program_set_key(&base_set, source);
+    let key = program_set_key(&base_set, module, source);
     if let Some(root) = exe_root() {
         let bundled = root.join("programs").join(kind).join(key);
-        if materialize_bundled_program(&bundled, base, &base_set, &dir) {
+        if materialize_bundled_program(&bundled, base, &base_set, module, &dir) {
             return dir.join("set");
         }
     }
@@ -5428,7 +5455,7 @@ fn try_workspace_plan_with_progress(
 ) -> Result<Plan, String> {
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
     let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
-    if !program_set_cached(&ws.base, "resolver", LAKE_OPTIONS) {
+    if !program_set_cached(&ws.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
         on_progress("Preparing workspace resolver (one-time)...");
     }
     let resolver = resolver(&ws.base, std::slice::from_ref(&on));
@@ -6705,6 +6732,35 @@ mod tests {
     }
 
     #[test]
+    fn program_set_key_depends_on_build_id_and_module_name() {
+        let tmp = super::TempDir::new("leap-prog-key");
+        let head = tmp.path().join("head.jsonl");
+        let parse = tmp.path().join("parse.json");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        let base_dir = tmp.path().join("base");
+        crate::build::deps::empty(&head, &parse, &base_dir);
+        let base = crate::build::deps::DependencySet::load(&base_dir);
+
+        let src = "def main : IO Unit := IO.println \"ok\"\n";
+        let k_a1 = super::program_set_key_for("build-old", &base, "Alpha", src);
+        let k_a1_again = super::program_set_key_for("build-old", &base, "Alpha", src);
+        assert_eq!(k_a1, k_a1_again, "same build_id, module, and source must produce the same key");
+
+        let k_a2 = super::program_set_key_for("build-new", &base, "Alpha", src);
+        assert_ne!(k_a1, k_a2, "different LEAP_BUILD_ID must invalidate program_set_key");
+
+        let k_b1 = super::program_set_key_for("build-old", &base, "Beta", src);
+        assert_ne!(k_a1, k_b1, "distinct module names with identical source must not collide");
+
+        // Length-prefixed framing prevents module/source boundary collisions.
+        assert_ne!(
+            super::program_set_key_for("build-old", &base, "AB", "C"),
+            super::program_set_key_for("build-old", &base, "A", "BC"),
+        );
+    }
+
+    #[test]
     fn bundled_program_manifest_validation() {
         let tmp = super::TempDir::new("leap-bundled-program");
         let hash = [0xabu8; 32];
@@ -6715,26 +6771,92 @@ mod tests {
 
         let valid = super::BundledProgramManifest {
             format: crate::artifact::hex(&crate::artifact::toolchain()),
+            build_id: env!("LEAP_BUILD_ID").into(),
             modules: vec![("LeapServer".into(), hex.clone())],
         };
         std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
         assert_eq!(
-            super::bundled_program_built(tmp.path()),
+            super::bundled_program_built(tmp.path(), "LeapServer"),
             Some(vec![("LeapServer".into(), hash)])
         );
+
+        // Wrong module name is rejected even with matching format and build_id.
+        assert_eq!(super::bundled_program_built(tmp.path(), "LakeOptions"), None);
+
+        // Old/mismatched build_id is rejected even with matching format and module.
+        let wrong_build = super::BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            build_id: "old-build-id".into(),
+            modules: vec![("LeapServer".into(), hex.clone())],
+        };
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&wrong_build).unwrap()).unwrap();
+        assert_eq!(super::bundled_program_built(tmp.path(), "LeapServer"), None);
 
         // Wrong artifact format is rejected.
         let wrong_fmt = super::BundledProgramManifest {
             format: "0000".into(),
+            build_id: env!("LEAP_BUILD_ID").into(),
             modules: vec![("LeapServer".into(), hex)],
         };
         std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&wrong_fmt).unwrap()).unwrap();
-        assert_eq!(super::bundled_program_built(tmp.path()), None);
+        assert_eq!(super::bundled_program_built(tmp.path(), "LeapServer"), None);
 
-        // Missing artifact file is rejected even with matching format.
+        // Missing artifact file is rejected even with matching format and build_id.
         std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
         std::fs::remove_file(&artifact_path).unwrap();
-        assert_eq!(super::bundled_program_built(tmp.path()), None);
+        assert_eq!(super::bundled_program_built(tmp.path(), "LeapServer"), None);
+    }
+
+    #[test]
+    fn materialize_bundled_program_validates_build_id_and_module() {
+        let tmp = super::TempDir::new("leap-materialize-bundled");
+        let head = tmp.path().join("head.jsonl");
+        let parse = tmp.path().join("parse.json");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        let base_dir = tmp.path().join("base");
+        crate::build::deps::empty(&head, &parse, &base_dir);
+        let base_set = crate::build::deps::DependencySet::load(&base_dir);
+
+        let bundled = tmp.path().join("bundled");
+        let store = bundled.join("artifacts");
+        std::fs::create_dir_all(&store).unwrap();
+        let header = crate::artifact::Header {
+            module: "LakeOptions".into(),
+            origin: crate::artifact::Origin::Built,
+            base: [0; 32],
+            direct: Vec::new(),
+        };
+        let hash = crate::artifact::store(&store, &header, &[], &[(crate::artifact::Section::Module, b"v1")]).unwrap();
+        let hex = crate::artifact::hex(&hash);
+
+        let manifest = super::BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            build_id: env!("LEAP_BUILD_ID").into(),
+            modules: vec![("LakeOptions".into(), hex.clone())],
+        };
+        std::fs::write(bundled.join("built.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        let dst_wrong_mod = tmp.path().join("dst-wrong-mod");
+        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LeapServer", &dst_wrong_mod));
+        assert!(!crate::build::deps::DependencySet::is_complete(&dst_wrong_mod.join("set")));
+
+        let dst_ok = tmp.path().join("dst-ok");
+        assert!(super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_ok));
+        assert!(crate::build::deps::DependencySet::is_complete(&dst_ok.join("set")));
+        let manifest_txt = std::fs::read_to_string(dst_ok.join("set/modules.txt")).unwrap();
+        assert!(manifest_txt.contains(&format!("LakeOptions {hex}")), "{manifest_txt}");
+
+        // Stale build_id bundle must not materialize.
+        let old_manifest = super::BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            build_id: "stale-build-id".into(),
+            modules: vec![("LakeOptions".into(), hex)],
+        };
+        std::fs::write(bundled.join("built.json"), serde_json::to_vec(&old_manifest).unwrap()).unwrap();
+        let dst_old = tmp.path().join("dst-old");
+        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_old));
+        assert!(!crate::build::deps::DependencySet::is_complete(&dst_old.join("set")));
     }
 
     #[test]
