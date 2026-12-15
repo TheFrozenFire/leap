@@ -2200,6 +2200,24 @@ impl Meta {
         m
     }
 
+    /// Clear transient reduction, inference, defeq, and instance synthesis caches so an eligible
+    /// proof body sees the exact same cache baseline whether it runs inline or on a proof worker.
+    pub fn clear_proof_caches(&mut self) {
+        crate::shared::clear_map(&mut self.dq.transient);
+        crate::shared::clear_map(&mut self.dq.fun_info);
+        self.caches.clear();
+        self.syntactic.clear();
+        crate::shared::clear_map(&mut self.closed_let_to_have);
+        self.whnf_memo.clear();
+        self.infer_memo.clear();
+        self.imv_memo.clear(self.assign_epoch, self.undo_epoch);
+        self.view_epoch += 1;
+        self.stashed_views = [None, None, None];
+        *self.synth = synth::State::default();
+        self.found = Default::default();
+        for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
+    }
+
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
         self.checkpoint_tables.take();
@@ -5047,5 +5065,98 @@ mod fvars_in_context_incremental_tests {
             }
             m.clear_ctx_membership();
         }
+    }
+}
+
+/// Thread-shareable module-entry snapshot of [`Meta`], sharing imported names, constants, metadata, and views.
+#[derive(Clone)]
+pub(crate) struct ProofModuleBase {
+    st: crate::env::ProofStoreBase,
+    env: crate::env::ProofEnvBase,
+    info: crate::info::ProofInfoBase,
+    modules: Option<crate::modules::ProofModulesBase>,
+    data_names: u32,
+    project_opts: Opts,
+}
+
+impl Meta {
+    pub(crate) fn snapshot_for_proof_worker(&mut self) -> ProofModuleBase {
+        let st = self.st.snapshot_for_proof_worker();
+        let env = self.env.snapshot_for_proof_worker();
+        let info = self.info.snapshot_for_proof_worker();
+        let modules = self.modules.as_mut().map(|m| m.snapshot_for_proof_worker());
+        ProofModuleBase {
+            st,
+            env,
+            info,
+            modules,
+            data_names: self.data_names,
+            project_opts: self.project_opts,
+        }
+    }
+}
+
+impl ProofModuleBase {
+    pub(crate) fn install(&self) -> Meta {
+        let st = self.st.install();
+        let env = self.env.install();
+        let info = self.info.install();
+        let mut m = Meta::new(st, env, info);
+        m.modules = self.modules.as_ref().map(|md| md.install());
+        m.data_names = self.data_names;
+        m.project_opts = self.project_opts;
+        m.opts = self.project_opts;
+        m.initialize_instance_view();
+        m
+    }
+}
+
+#[cfg(test)]
+mod proof_module_base_tests {
+    use super::*;
+
+    #[test]
+    fn proof_module_base_is_send_sync_and_isolates_workers() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ProofModuleBase>();
+
+        let mut main = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let shared_name = main.st.names.of("Shared.Base.val");
+        let prop = main.st.prop();
+        main.env.push(crate::env::Const {
+            name: shared_name, lparams: Vec::new(), ty: prop,
+            kind: crate::env::Kind::Axiom, unsafe_: false,
+        });
+        main.reset();
+        let base = main.snapshot_for_proof_worker();
+
+        // Main appends a new constant after snapshot (must go to private tail, not race with workers).
+        let main_only = main.st.names.of("Main.After.val");
+        let prop_m = main.st.prop();
+        main.env.push(crate::env::Const {
+            name: main_only, lparams: Vec::new(), ty: prop_m,
+            kind: crate::env::Kind::Axiom, unsafe_: false,
+        });
+
+        let handles: Vec<_> = (0..2).map(|idx| {
+            let base = base.clone();
+            std::thread::spawn(move || {
+                let mut w = base.install();
+                let sn = w.st.names.of("Shared.Base.val");
+                assert_eq!(sn, shared_name);
+                assert!(w.env.index_of(sn).is_some());
+                assert!(w.st.names.find_str(Name::ANON, "Main").is_none());
+                let wn = w.st.names.of(&format!("Worker.{idx}.val"));
+                let p = w.st.prop();
+                w.env.push(crate::env::Const {
+                    name: wn, lparams: Vec::new(), ty: p,
+                    kind: crate::env::Kind::Axiom, unsafe_: false,
+                });
+                assert!(w.env.index_of(wn).is_some());
+                w.clear_proof_caches();
+            })
+        }).collect();
+        for h in handles { h.join().unwrap(); }
+        assert!(main.env.index_of(main_only).is_some());
     }
 }

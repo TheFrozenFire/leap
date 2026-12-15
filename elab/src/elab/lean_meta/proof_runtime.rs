@@ -1,24 +1,26 @@
 //! A proof worker's Lean runtime, linked to the command thread's initialized imports.
 #![forbid(unsafe_code)]
-use super::{IMPORTS, Meta, MetaHost, env, lend};
+use super::{BUILD_MODULES, DEPENDENCY_IMAGES, DependencyImage, IMPORTS, Meta, MetaHost, env, lend};
 use crate::elab::Elab;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
 use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
 use rustc_hash::FxHashMap;
 
-pub(in crate::elab) struct ProofRuntime {
+pub(crate) struct ProofRuntime {
     path: String,
     images: Images,
     expected_extensions: FxHashMap<usize, String>,
     initialized: InitializedConstants,
     imports_directory: SharedImports<MetaHost<NativeMeta>>,
     imports: Option<Vec<String>>,
+    dependency_images: FxHashMap<String, DependencyImage>,
+    build_modules: rustc_hash::FxHashSet<String>,
 }
 
 impl ProofRuntime {
     /// Capture the immutable program and initialized import values while the command runtime is entered.
-    pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
+    pub(crate) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
@@ -30,12 +32,16 @@ impl ProofRuntime {
             initialized: rt.initialized_constants(),
             imports_directory: rt.shared_imports(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
+            dependency_images: DEPENDENCY_IMAGES.with(|images| images.borrow().clone()),
+            build_modules: BUILD_MODULES.with(|modules| modules.borrow().clone()),
         })
     }
 
     /// Install one runtime on the proof thread before constructing its elaborator.
-    pub(in crate::elab) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
+    pub(crate) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
         IMPORTS.with(|value| value.replace(self.imports));
+        DEPENDENCY_IMAGES.with(|images| *images.borrow_mut() = self.dependency_images);
+        BUILD_MODULES.with(|value| value.replace(self.build_modules));
         let mut meta = Meta::<NativeMeta>::from_initialized_images(
             &self.path,
             self.images,

@@ -367,7 +367,7 @@ impl BranchTerms {
                                 Value::Name(n) => KVal::Name(names[n as usize]),
                                 Value::Nat(n) => KVal::Nat(n),
                                 Value::Int(n) => KVal::Int(n),
-                                Value::Syntax(bytes) => KVal::Syntax(Rc::new(
+                                Value::Syntax(bytes) => KVal::Syntax(std::sync::Arc::new(
                                     bincode::deserialize::<SyntaxValue>(&bytes)
                                         .expect("syntax metadata"),
                                 )),
@@ -441,7 +441,7 @@ mod tests {
             (name, KVal::Name(binder)),
             (binder, KVal::Nat(big)),
             (name, KVal::Int((-17).into())),
-            (binder, KVal::Syntax(Rc::new(syntax))),
+            (binder, KVal::Syntax(std::sync::Arc::new(syntax))),
         ]);
         let root = source.mk(E::MData(metadata, projection));
         let extra_name = source.names.of("only.context.uses.this");

@@ -350,7 +350,7 @@ impl BranchNativeScope {
                                 closed,
                                 erased,
                                 restored,
-                            } => InstanceScopeAction::View(Rc::new(
+                            } => InstanceScopeAction::View(std::sync::Arc::new(
                                 crate::info::InstanceViewChange {
                                     leaves: leaves
                                         .into_iter()
@@ -380,7 +380,7 @@ impl BranchNativeScope {
                         action: match action {
                             BranchHintAction::Open(n) => UnificationHintAction::Open(at(n)),
                             BranchHintAction::View { entries, active } => {
-                                UnificationHintAction::View(Rc::new(
+                                UnificationHintAction::View(std::sync::Arc::new(
                                     crate::info::UnificationHintView {
                                         entries: entries
                                             .into_iter()

@@ -64,7 +64,7 @@ pub mod parser;
 mod phm;
 mod proof_runtime;
 mod proof_graph;
-pub(super) use proof_runtime::ProofRuntime;
+pub(crate) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -1089,7 +1089,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 continue;
             };
             scope.unification_hint_scope = super::local_entries::LocalEntries::of_module(vec![crate::info::UnificationHintScope {
-                after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
+                after, action: crate::info::UnificationHintAction::View(std::sync::Arc::new(view)),
             }]);
         }
         e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
@@ -1108,7 +1108,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             };
             // Taken up with the command's environment, as the unification hint views are: the module's.
             scope.instance_scope.push(InstanceScopeEvent {
-                after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
+                after, action: InstanceScopeAction::View(std::sync::Arc::new(change)),
             }, crate::record::MODULE_LAYER);
         }
     }

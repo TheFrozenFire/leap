@@ -288,7 +288,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -621,7 +621,7 @@ pub trait Core: 'static {
     /// Lean's `SynthInstance.getInstances`: the instances that may solve the class goal `ty`, in the order the
     /// search tries them last to first, each a constant at fresh universe metavariables (or a local) with the
     /// positions of the arguments the search synthesizes (`synthOrder`).
-    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>>;
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::sync::Arc<Vec<u32>>)>>;
 
     // Abstraction and telescopes.
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
@@ -1261,7 +1261,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
@@ -2042,7 +2042,7 @@ impl Core for Meta {
         self.synth.pending_depth = outer;
         r
     }
-    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>> {
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::sync::Arc<Vec<u32>>)>> {
         let cands = self.get_instances(ty)?;
         let mut out = Vec::with_capacity(cands.len());
         for c in cands {

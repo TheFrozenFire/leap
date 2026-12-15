@@ -1,14 +1,14 @@
 //! Persistent sets of interned names, sharing fixed-size bit pages between environment views.
 use super::Name;
 use rustc_hash::FxBuildHasher;
-use std::rc::Rc;
+use std::sync::Arc;
 
 const PAGE_BITS: u32 = 12;
 const WORDS: usize = (1 << PAGE_BITS) / 64;
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct NameSet {
-    pages: im::HashMap<u32, Rc<Vec<u64>>, FxBuildHasher>,
+    pages: im::HashMap<u32, Arc<Vec<u64>>, FxBuildHasher>,
 }
 
 impl NameSet {
@@ -21,8 +21,8 @@ impl NameSet {
     pub fn insert(&mut self, name: Name) -> bool {
         if self.contains(&name) { return false; }
         let bit = name.0 & ((1 << PAGE_BITS) - 1);
-        let page = self.pages.entry(name.0 >> PAGE_BITS).or_insert_with(|| Rc::new(vec![0; WORDS]));
-        Rc::make_mut(page)[bit as usize / 64] |= 1 << (bit % 64);
+        let page = self.pages.entry(name.0 >> PAGE_BITS).or_insert_with(|| Arc::new(vec![0; WORDS]));
+        Arc::make_mut(page)[bit as usize / 64] |= 1 << (bit % 64);
         true
     }
 
@@ -46,9 +46,9 @@ mod tests {
         let mut current: NameSet = [Name(0), Name(63), Name(64), Name(4095), Name(u32::MAX)].into_iter().collect();
         let mut saved = current.clone();
         let shared = current.pages.get(&0).unwrap().clone();
-        assert!(Rc::ptr_eq(&shared, saved.pages.get(&0).unwrap()));
+        assert!(Arc::ptr_eq(&shared, saved.pages.get(&0).unwrap()));
         assert!(!current.insert(Name(63)));
-        assert!(Rc::ptr_eq(&shared, current.pages.get(&0).unwrap()));
+        assert!(Arc::ptr_eq(&shared, current.pages.get(&0).unwrap()));
         current.insert(Name(65));
         saved.insert(Name(4096));
         for value in [0, 63, 64, 4095, u32::MAX] {

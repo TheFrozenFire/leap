@@ -37,18 +37,18 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         n.to_machine().ok_or_else(|| Trap("syntax position out of range".into()))
     }
     /// `Substring { str, startPos, stopPos }` `o`.
-    fn span(o: Ref<'_>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<Rc<str>>, current: &Current) -> R<Substring> {
+    fn span(o: Ref<'_>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<std::sync::Arc<str>>, current: &Current) -> R<Substring> {
         let text = o.field(0);
         let source = *indexes.entry(text.addr()).or_insert_with(|| {
             let string = match current {
                 Some((p, shared)) if *p == text.addr() => shared.clone(),
                 _ => text.str().into(),
             };
-            intern_source(sources, &string)
+            intern_source(sources, string.as_ref())
         });
         Ok(Substring { source, start: at(o.field(1))?, end: at(o.field(2))? })
     }
-    fn info(i: Ref<'_, lean::SourceInfo>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<Rc<str>>, current: &Current) -> R<Source> {
+    fn info(i: Ref<'_, lean::SourceInfo>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<std::sync::Arc<str>>, current: &Current) -> R<Source> {
         Ok(match i.view() {
             SourceInfoView::None => Source::None,
             SourceInfoView::Original(x) => Source::Original(
@@ -68,7 +68,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         h: &mut MetaHost<C>,
         s: Ref<'_, lean::Syntax>,
         indexes: &mut FxHashMap<usize, usize>,
-        sources: &mut Vec<Rc<str>>,
+        sources: &mut Vec<std::sync::Arc<str>>,
         current: &Current,
     ) -> R<Tree> {
         Ok(match s.view() {
@@ -96,7 +96,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
     }
     let stx = stx.downcast::<lean::Syntax>().map_err(Trap)?;
     let mut indexes = FxHashMap::default();
-    let mut sources = Vec::new();
+    let mut sources: Vec<std::sync::Arc<str>> = Vec::new();
     let current = module_text(h).map(|text| (h.source.borrow().addr(), text));
     let tree = tree(h, stx, &mut indexes, &mut sources, &current)?;
     Ok(SyntaxValue { sources, tree })
@@ -151,7 +151,7 @@ pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
         .sources
         .iter()
         .map(|s| match &module {
-            Some(text) if Rc::ptr_eq(text, s) => h.source.clone().erase(),
+            Some(text) if text.as_ref() == s.as_ref() => h.source.clone().erase(),
             _ => Obj::string(s),
         })
         .collect();
@@ -199,7 +199,7 @@ mod tests {
                 let lean = lean_metadata_syntax(h, &value);
                 assert_eq!(raw(&lean), (h.source.borrow().addr(), first.to_string(), 9, 10));
                 let back = metadata_syntax(h, lean.borrow()).unwrap();
-                assert!(Rc::ptr_eq(&back.sources[0], &first));
+                assert_eq!(back.sources[0].as_ref(), first.as_ref());
                 assert!(back.equiv(&value));
             }
             current(&mut el, "B.lean", &second);
