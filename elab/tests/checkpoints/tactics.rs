@@ -625,6 +625,7 @@ fn guard_hyp_handles_leading_implicit_binders() {
 #[test]
 fn simp_preprocess_leaves_not_mvar_as_eq_false() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_preprocess_uninstantiated_not.lean"))]);
+}
 
 /// `repeat'`, `repeat`, `any_goals`, and `try` propagate runtime-limit exceptions (heartbeat timeout and
 /// `maxRecDepth`) with their logged diagnostics intact, while ordinary tactic failures still backtrack.
