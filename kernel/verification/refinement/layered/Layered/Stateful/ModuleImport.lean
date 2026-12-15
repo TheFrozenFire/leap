@@ -27,7 +27,8 @@ import Layered.Check.QuotientCalls
 import Layered.Session.TermsGrow
 import Layered.Stateful.Declare
 import Layered.Stateful.DeclareMutualP
-import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.WorkerPhysWiringP
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.DeclareSignatureP
@@ -9029,17 +9030,11 @@ private theorem quotient_type_verdict_packed
       rw [accepted] at refused
       cases refused
     | Ok lv =>
-      rcases allFalsePolls_or_hasTruePoll used with hfalse | htrue
-      · have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
-          (fun front cut => by
-            have same : used = front := by simpa only [List.append_nil] using cut
-            exact same ▸ hfalse) infer
-        rw [falseRun.1, bind_ok]
-        rw [accepted]
-        rfl
-      · obtain ⟨_, denied⟩ :=
-          (checker_infer_sort_true_poll_refusal stageWF stageReady.1 inferLegal infer htrue).1
-        cases denied
+      have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
+        (fun _ cut => checker_infer_sort_success_false_polls stageReady.1 inferLegal infer cut) infer
+      rw [falseRun.1, bind_ok]
+      rw [accepted]
+      rfl
   · replace run := (body_dite_neg matching).symm.trans run
     obtain ⟨finish, _⟩ := body_lift_ok run
     obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
