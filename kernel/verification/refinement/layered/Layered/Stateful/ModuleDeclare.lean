@@ -417,7 +417,7 @@ private theorem accepting_ite_neg {β : Type} {c : Prop} [Decidable c] {t e : Re
   exact tail
 
 private theorem RepM.quotientNameBases {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (rep : RepM s k g ctr) : QuotNameBasesOK s.env :=
+    (rep : RepM s k g ctr) : Leap.Host.Transfer.NameBasesOK s.env :=
   ⟨rep.packed.keys.keys.tables.1.base, rep.packed.keys.keys.tables.2.1.base,
     fun fm hf => (rep.packed.nameInternFlat.flatOK fm hf).1, fun fm hf => (rep.packed.nameMapFlat.flatOK fm hf).1⟩
 
@@ -431,7 +431,8 @@ private theorem quotient_prerequisite_twin_src {owner : Option InputId} {s : par
   rw [Twin.Body.Kernel.quotient.prerequisite.eq_body] at run
   unfold quotient.prerequisite
   obtain ⟨⟨named, ev⟩, cursor, nameRun, run⟩ := body_bind_ok run
-  rw [quotient_env_name_src rep.quotientNameBases legal nameRun, bind_ok]
+  have hb := rep.quotientNameBases
+  rw [(Leap.Host.Transfer.env.Environment.name_src hb.1 hb.2.1 hb.2.2.1 hb.2.2.2 legal nameRun).1, bind_ok]
   have legal := quotientSourceRest legal nameRun
   obtain ⟨isRoot, rootAt, run⟩ := body_bind_lift_ok run
   simp only [Aeneas.Std.uncurry_apply_pair]
