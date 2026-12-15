@@ -152,10 +152,25 @@ elab "derive_open_mono " fn:ident arity:num : command => Command.liftTermElabM d
             value := ← mkLambdaFVars params proof })
       build arity.getNat ci.type #[d, order] #[]
 
-/-- Compositional monotonicity with direct tuple-order projection proofs. -/
+/-- Keep the monotonicity proof in a separate theorem so the fixed-point
+declaration can be checked at the default recursion depth. -/
 elab "kernel_monotonicity" : tactic => liftMetaTactic fun goal => do
-  solve goal
-  return []
+  goal.withContext do
+    let type ← goal.getType
+    let proof ← mkFreshExprSyntheticOpaqueMVar type
+    solve proof.mvarId!
+    let value ← instantiateMVars proof
+    if value.hasMVar then throwError "incomplete monotonicity proof"
+    -- During partial_fixpoint elaboration the declaration name is unavailable.
+    -- The self-call records the original identifier in its syntax metadata.
+    let some call := type.find? hasRecAppSyntax | throwError "missing recursive call"
+    let some syntaxRef := getRecAppSyntax? call | throwError "missing recursive syntax"
+    let .str _ leaf := syntaxRef[0].getId | throwError "expected a named recursive call"
+    let owner := (← getCurrNamespace).str leaf
+    withDeclNameForAuxNaming (owner ++ `monotonicity) do
+      withExporting do
+        goal.assign (← mkAuxTheorem type value)
+    return []
 
 declare_syntax_cat openEntry
 syntax ident "[" num,* "]" : openEntry
