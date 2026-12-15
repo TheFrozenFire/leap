@@ -251,7 +251,7 @@ theorem poolAccessM6_argsAt (st : HostStateM6) (c : CallM6) (args : ArgsM6 c) :
         | .none => none
         | .shared pid | .exclusive pid => if j = pid then st.pools pid else none } c args := by
   cases c with
-  | session sc => cases sc <;> simp [m6ArgsAt, sessionArgsAtM6, poolAccessM6]
+  | session sc => cases sc <;> simp [m6ArgsAt, sessionArgsAtM6]
   | _ => simp [m6ArgsAt, poolAccessM6]
 
 /-! ### Aliasing discipline at the public boundary -/
@@ -555,8 +555,10 @@ theorem boundaryStep_pools_lt_nextPoolId {code : CodeTable m6ABI} {p : Nat}
   | enterABI c args =>
     rw [hobs] at hp
     obtain ⟨_, _, he⟩ := hp
-    simp only [m6PublicOps] at he; split at he <;> cases he
-    exact ⟨Nat.le_refl _, fun hlt => hlt⟩
+    simp only [m6PublicOps] at he
+    split at he
+    · rw [← Option.some.inj he]; exact ⟨Nat.le_refl _, fun hlt => hlt⟩
+    · cases he
   | leaveABI c args ret out =>
     rw [hobs] at hp
     have hprops := m6LeaveState_pool_props hp
@@ -566,14 +568,17 @@ theorem boundaryStep_pools_lt_nextPoolId {code : CodeTable m6ABI} {p : Nat}
     simp only [m6PublicOps] at hp
     cases d with
     | pool pid0 =>
-      simp only at hp; split at hp <;> cases hp
-      refine ⟨Nat.le_refl _, fun hlt pid ch hch => ?_⟩
-      simp only [HostStateM6.dropPool, setFnM6] at hch
-      by_cases heq : pid = pid0
-      · simp only [heq, ↓reduceIte] at hch; cases hch
-      · simp only [heq, ↓reduceIte] at hch; exact hlt pid ch hch
+      simp only at hp
+      split at hp
+      · cases hp
+      · rw [← Option.some.inj hp]
+        refine ⟨Nat.le_refl _, fun hlt pid ch hch => ?_⟩
+        simp only [HostStateM6.dropPool, setFnM6] at hch
+        by_cases heq : pid = pid0
+        · simp only [heq, ↓reduceIte] at hch; cases hch
+        · simp only [heq, ↓reduceIte] at hch; exact hlt pid ch hch
     | input _ | token _ | modToken _ | frozen _ =>
-      cases hp; exact ⟨Nat.le_refl _, fun hlt => hlt⟩
+      rw [← Option.some.inj hp]; exact ⟨Nat.le_refl _, fun hlt => hlt⟩
   | _ =>
     rw [hobs] at hp; rw [hp]
     exact ⟨Nat.le_refl _, fun hlt => hlt⟩
@@ -661,22 +666,25 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
   have hltEnter : pid < rEnter.public.nextPoolId :=
     boundaryReplay_start_pools_lt_nextPoolId σ.start hFront pid ch hlookup
   -- Walk `hMid` maintaining `pid < s.public.nextPoolId` and `s.public.pools pid = some ch`.
-  suffices hwalk : ∀ (u v : List (Label m6ABI σ.p)) (rCur : Resources σ.code σ.p),
+  suffices hwalk : ∀ (hist v : List (Label m6ABI σ.p)) (rCur : Resources σ.code σ.p),
+      BoundaryReplay (m6PublicOps σ.p) σ.atom hist rCur v rLeave →
+      ∀ u, hist = prior ++ ⟨owner, .enterABI c args⟩ :: u →
       inner = u ++ v →
-      BoundaryReplay (m6PublicOps σ.p) σ.atom (prior ++ ⟨owner, .enterABI c args⟩ :: u) rCur v rLeave →
       rCur.public.pools pid = some ch →
       pid < rCur.public.nextPoolId →
       rLeave.public.pools pid = some ch ∧ pid < rLeave.public.nextPoolId by
-    exact hwalk [] inner rEnter rfl (by simpa using hMid) hlookup hltEnter
-  intro u v rCur hsplit hrem hcur hltCur
-  induction hrem generalizing u with
-  | nil => exact ⟨hcur, hltCur⟩
+    exact hwalk _ inner rEnter (by simpa using hMid) [] rfl rfl hlookup hltEnter
+  intro hist v rCur hrem
+  induction hrem with
+  | nil => intro u _ _ hcur hltCur; exact ⟨hcur, hltCur⟩
   | @cons hist r0 l r1 rest step _ ih =>
+    intro u hhist hsplit hcur hltCur
     -- Here `hist = prior ++ ⟨owner, .enterABI c args⟩ :: u`, `inner = u ++ l :: rest`.
     have hprefL : hist ++ [l] <+: σ.log := by
       refine ⟨rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
-      simp [hlog, hsplit, List.append_assoc]
+      simp [hlog, hhist, hsplit, List.append_assoc]
     have hownerOpen : (owner, poolAccessM6 c) ∈ OpenPublicPoolM6 hist := by
+      rw [hhist]
       apply openPublicPool_mem_after_enter prior u owner c args
       intro l' hl' hact
       exact hinner l' (hsplit ▸ List.mem_append_left _ hl') hact
@@ -688,7 +696,10 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
       cases hobs : l.observation with
       | enterABI c' args' =>
         rw [hobs] at hp; obtain ⟨_, _, he⟩ := hp
-        simp only [m6PublicOps] at he; split at he <;> cases he; exact hcur
+        simp only [m6PublicOps] at he
+        split at he
+        · rw [← Option.some.inj he]; exact hcur
+        · cases he
       | dropPublic d =>
         rw [hobs] at hp; simp only [m6PublicOps] at hp
         cases d with
@@ -699,11 +710,14 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
             rcases hacc with hs | he
             · rw [hs] at hownerOpen; exact absurd hownerOpen hdisj.2
             · rw [he] at hownerOpen; exact absurd hownerOpen hdisj.1
-          · simp only at hp; split at hp <;> cases hp
-            simp only [HostStateM6.dropPool, setFnM6, Ne.symm heq, ↓reduceIte]
-            exact hcur
+          · simp only at hp
+            split at hp
+            · cases hp
+            · rw [← Option.some.inj hp]
+              simp only [HostStateM6.dropPool, setFnM6, Ne.symm heq, ↓reduceIte]
+              exact hcur
         | input _ | token _ | modToken _ | frozen _ =>
-          cases hp; exact hcur
+          rw [← Option.some.inj hp]; exact hcur
       | leaveABI c' args' ret' out' =>
         rw [hobs] at hp
         have hprops := m6LeaveState_pool_props hp
@@ -715,6 +729,7 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
             have hf := hinner l (hsplit ▸ List.mem_append_right _ List.mem_cons_self) heq
             rw [Label.isABI, hobs] at hf; cases hf
           obtain ⟨_, prior', inner', hhistEq, hinner'⟩ := σ.bracketed.1 hist l hprefL _ args' ret' out' hobs
+          rw [hhist] at hhistEq
           -- Compare the position of `l`'s `enterABI` in `hist = prior ++ ⟨owner, .enterABI c args⟩ :: u`.
           by_cases hle : prior'.length < prior.length
           · -- `l`'s `enterABI` occurred strictly inside `prior`, so `l.activation` was already open at `owner`'s entry.
@@ -776,8 +791,8 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
             have hprefAct : prior' ++ [⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩] <+: σ.log := by
               refine ⟨inner' ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later), ?_⟩
               have h1 : hist ++ l :: (rest ++ ⟨owner, .leaveABI c args ret out⟩ :: later) = σ.log := by
-                simp [hlog, hsplit, List.append_assoc]
-              rw [← h1, hhistEq]; simp [List.append_assoc]
+                simp [hlog, hhist, hsplit, List.append_assoc]
+              rw [← h1, hhist, hhistEq]; simp [List.append_assoc]
             have hdisjAct := (σ.disjoint.1 prior' ⟨l.activation, .enterABI (.bindCheckers iid' pid) args'⟩
               hprefAct (.bindCheckers iid' pid) args' rfl).2.2
             simp only [poolAccessM6] at hdisjAct
@@ -788,6 +803,6 @@ theorem concurrentRuntimeM6_pool_lookup_survives (σ : ConcurrentRuntimeM6)
       | _ =>
         rw [hobs] at hp; rw [hp]; exact hcur
     have hsplit' : inner = (u ++ [l]) ++ rest := by simpa [List.append_assoc] using hsplit
-    exact ih (u ++ [l]) hsplit' (by simpa [List.append_assoc] using hpres) hlt1
+    exact ih (u ++ [l]) (by simp [hhist, List.append_assoc]) hsplit' hpres hlt1
 
 end Layered.Stateful
