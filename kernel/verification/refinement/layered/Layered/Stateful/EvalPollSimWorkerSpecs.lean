@@ -4247,6 +4247,49 @@ private theorem Worker.Engine.congruent (own : Option InputId) (t : term.Terms) 
   cases Result.ok_injective ret
   exact worker_record_congruence done record
 
+private theorem worker_congruent_next (x : In Engine.congruent_step_loop.index)
+    (next : nbe.Engine) (iter : core.ops.range.Range Usize) (budget : U32)
+    (out : Out Engine.congruent_step_loop.index)
+    (kept : WorkerKept x.2.1 next)
+    (tail : workerPhys Engine.congruent_step_loop.index (iter, next, x.2.2.1, x.2.2.2.1, budget, x.2.2.2.2.2) out ∧
+      workerNames Engine.congruent_step_loop.index (iter, next, x.2.2.1, x.2.2.2.1, budget, x.2.2.2.2.2) out ∧
+      workerKey Engine.congruent_step_loop.index (iter, next, x.2.2.1, x.2.2.2.1, budget, x.2.2.2.2.2) out) :
+    workerPhys Engine.congruent_step_loop.index x out ∧ workerNames Engine.congruent_step_loop.index x out ∧
+      workerKey Engine.congruent_step_loop.index x out :=
+  ⟨fun t ht h => tail.1 t ht (kept.1 t ht h),
+    fun ctx ht hk h => tail.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+    fun k h => tail.2.2 k (kept.2.2.trans h)⟩
+
+worker_member Engine.congruent_step_loop (iter, en, x, y, budget, args) ih legal ready run =>
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun _ _ h _ _ => ⟨h, trivial⟩, fun _ _ _ h => by intros; exact ⟨h, trivial⟩,
+      fun _ h _ _ _ _ => ⟨h, trivial⟩⟩
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, next, remaining⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨ready.2.1, trivial, trivial, trivial⟩
+  have kept : WorkerKept en next :=
+    ⟨fun t ht h => (post.2.1 t ht h).2.1, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2.1,
+      (post.2.2.2 _ rfl).2.1⟩
+  obtain ⟨s, branch, run⟩ := bind_lift_ok run
+  cases r
+  case' Ok val =>
+    cases val
+    case true =>
+      cases Result.ok_injective branch
+      obtain ⟨_, cut⟩ := step.1
+      have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+        ⟨trivial, post.1.2.1, trivial, trivial, trivial, ready.2.2.2.2.2⟩
+      exact worker_congruent_next (iter, en, x, y, budget, args) next _ remaining _ kept tail.2
+  all_goals
+    cases Result.ok_injective branch
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h _ _ => post.2.1 t ht h, fun ctx ht hk h => by intros; exact post.2.2.1 ctx ht hk h,
+      fun k h _ _ _ _ => post.2.2.2 k h⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -4394,6 +4437,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.congruent.index
   · subst i
     exact Worker.Engine.congruent own t e c hst x
+  by_cases member : i = Engine.congruent_step_loop.index
+  · subst i
+    exact Worker.Engine.congruent_step_loop own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
