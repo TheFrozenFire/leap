@@ -655,6 +655,7 @@ pub fn merge(o: &mut Observed, more: Observed) {
     o.listed.extend(more.listed);
     o.stat.extend(more.stat);
     o.lstat.extend(more.lstat);
+    o.stat_untracked |= more.stat_untracked;
     o.real.extend(more.real);
     o.env.extend(more.env);
     for s in more.spawned {

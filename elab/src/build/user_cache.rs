@@ -203,7 +203,8 @@ impl UserCache {
             let store = self.file_stamps.get_or_init(|| FileStampStore::open(dir, ws));
             return store.verify_blake3(path, expected_hex);
         }
-        std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected_hex)
+        std::fs::metadata(path).is_ok_and(|m| m.is_file())
+            && std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected_hex)
     }
 
     /// The module key of module `module`, built over the toolchain's set `base` (its identity), with source `source` and
@@ -658,10 +659,13 @@ impl UserCache {
                 effective_path_dependent = true;
                 ("abs", clean_abs.clone(), clean_abs)
             };
-            let hash: Option<String> = match std::fs::read(&check_path) {
-                Ok(bytes) => Some(blake3::hash(&bytes).to_hex().to_string()),
+            let hash: Option<String> = match std::fs::metadata(&check_path) {
+                Ok(meta) if meta.is_file() => match std::fs::read(&check_path) {
+                    Ok(bytes) => Some(blake3::hash(&bytes).to_hex().to_string()),
+                    Err(_) => return false,
+                },
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(_) => return false,
+                _ => return false,
             };
             recorded_reads.push(serde_json::json!({
                 "kind": kind,
@@ -1503,6 +1507,74 @@ mod tests {
         std::fs::remove_file(&other).unwrap();
         assert!(!reloaded.verify_blake3(&link_file, &h_v2));
         assert!(!reloaded.verify_blake3(&via_link_dir, &h_v2));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Regular-file `metadata`/`pathExists` probes invalidate on deletion and restoration while preserving warm hits,
+    /// and replacing a probed file with a directory misses lookup and fails closed on record.
+    #[test]
+    fn metadata_probe_existing_deleted_restored_and_dir_fail_closed() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache {
+            store: root.join("artifacts"),
+            index: root.join("index"),
+            modules: root.join("modules"),
+            stamps_dir: None,
+            file_stamps: OnceLock::new(),
+        };
+        let build = root.join("build");
+        let ws = root.join("ws");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws.join("App")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let write_art = |bytes: &[u8]| {
+            let h = *blake3::hash(bytes).as_bytes();
+            let p = crate::artifact::path(&build, &h);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            h
+        };
+        let art_present = write_art(b"artifact-opt-true");
+        let art_absent = write_art(b"artifact-opt-false");
+        let src = ws.join("App/Opt.lean");
+        std::fs::write(&src, "def opt : Bool := true").unwrap();
+        let opt = ws.join("App/opt.txt");
+        let read = cwd_read(&ws, "App/opt.txt");
+        let mod_key = [81; 32];
+        let key = [82; 32];
+
+        // 1. Existing file -> record -> warm hit.
+        std::fs::write(&opt, b"present").unwrap();
+        assert!(cache.record(&mod_key, &key, &art_present, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        let hit = cache.lookup_in(&key, &src, &ws, false).expect("warm hit while probed file exists");
+        assert_eq!(hit.artifact, art_present);
+        assert_eq!(hit.reads, vec![ws.join("App/opt.txt")]);
+        assert!(hit.missing_reads.is_empty());
+
+        // 2. Delete file -> miss -> record absent -> warm absent hit.
+        std::fs::remove_file(&opt).unwrap();
+        assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "deleting probed file must invalidate cache");
+        assert!(cache.record(&mod_key, &key, &art_absent, "OPT=false\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        let hit_absent = cache.lookup_in(&key, &src, &ws, false).expect("warm hit while probed file remains absent");
+        assert_eq!(hit_absent.artifact, art_absent);
+        assert!(hit_absent.reads.is_empty());
+        assert_eq!(hit_absent.missing_reads, vec![ws.join("App/opt.txt")]);
+
+        // 3. Restore file -> miss -> record present -> warm restored hit.
+        std::fs::write(&opt, b"present").unwrap();
+        assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "restoring probed file must invalidate absent entry");
+        assert!(cache.record(&mod_key, &key, &art_present, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        let hit_restored = cache.lookup_in(&key, &src, &ws, false).expect("warm hit after restoring probed file");
+        assert_eq!(hit_restored.artifact, art_present);
+
+        // 4. Replace file with directory -> miss & record fails closed (never puts a directory in `reads`).
+        std::fs::remove_file(&opt).unwrap();
+        std::fs::create_dir(&opt).unwrap();
+        assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "replacing probed file with directory must invalidate");
+        assert!(!cache.record(&mod_key, &key, &art_present, "", std::slice::from_ref(&read), &src, &ws, &build, false),
+            "recording a directory observation must fail closed");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

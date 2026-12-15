@@ -3336,10 +3336,12 @@ rm -rf "$dwr_dir" "$dwr_home"
 sfpi_dir="$w/single-file-plan-isolation"
 sfpi_home="$w/home-single-file-plan-isolation"
 rm -rf "$sfpi_dir" "$sfpi_home"
-mkdir -p "$sfpi_dir/ws" "$sfpi_dir/ws-defexe" "$sfpi_home"
+mkdir -p "$sfpi_dir/bin" "$sfpi_dir/ws" "$sfpi_dir/ws-defexe" "$sfpi_home/.cache/leap/toolchains"
+ln -sfn "$BIN" "$sfpi_dir/bin/leap"
+ln -sfn "$set" "$sfpi_home/.cache/leap/toolchains/$LEAN_ELAN"
 sfpi_detail=$(
   set -euo pipefail
-  LEAP="$w/bin/leap"
+  LEAP="$sfpi_dir/bin/leap"
   run_in() {
     local d=$1; shift
     (cd "$d" && HOME="$sfpi_home" LEAP_DISABLE_DEPENDENCY_CACHE=1 PATH="$TC:$PATH" "$@" 2>&1)
@@ -3480,3 +3482,298 @@ LEAN
 sfpi_rc=$?
 row single-file-plan-isolation $(( sfpi_rc == 0 )) "$sfpi_detail"
 rm -rf "$sfpi_dir" "$sfpi_home"
+
+# metadata-cache-invalidation: `System.FilePath.pathExists`/`metadata` on regular files must invalidate `UserCache`,
+# `dependency_set`, and warm importers on deletion/restoration/creation while preserving warm cache reuse when
+# unchanged; directory `metadata`/`isDir` and `readDir` observations fail closed so mutations never serve stale hits.
+meta_dir="$w/meta-cache-ws"
+meta_home="$w/home-meta-cache"
+mkdir -p "$meta_dir/ws/App" "$meta_dir/ws/.lake/packages/optdep/OptDep" "$meta_dir/ws-absent/Abs" "$meta_home/.cache/leap/toolchains"
+ln -sfn "$set" "$meta_home/.cache/leap/toolchains/$LEAN_ELAN"
+meta_detail=$(
+  set -euo pipefail
+  LEAP_META_BIN="$meta_dir/bin"
+  mkdir -p "$LEAP_META_BIN"
+  ln -sf "$BIN" "$LEAP_META_BIN/leap"
+  LEAP="$LEAP_META_BIN/leap"
+  run_m() {
+    local d=$1; shift
+    (cd "$d" && HOME="$meta_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws/lean-toolchain"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws/.lake/packages/optdep/lean-toolchain"
+  cat > "$meta_dir/ws/.lake/packages/optdep/lakefile.toml" <<'TOML'
+name = "optdep"
+defaultTargets = ["OptDep"]
+[[lean_lib]]
+name = "OptDep"
+TOML
+  cat > "$meta_dir/ws/.lake/packages/optdep/OptDep/Probe.lean" <<'LEAN'
+import Lean
+namespace OptDep
+open Lean Elab Term
+elab "dep_opt!" : term => do
+  return mkConst (if ← ("opt.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasOpt : Bool := dep_opt!
+end OptDep
+LEAN
+  cat > "$meta_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+[[require]]
+name = "optdep"
+path = ".lake/packages/optdep"
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$meta_dir/ws/App/LocalProbe.lean" <<'LEAN'
+import Lean
+namespace App
+open Lean Elab Term
+elab "local_opt!" : term => do
+  return mkConst (if ← ("local.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasLocal : Bool := local_opt!
+run_meta do logInfo m!"LOCAL_OPT={hasLocal}"
+end App
+LEAN
+  cat > "$meta_dir/ws/App/UseLocal.lean" <<'LEAN'
+import App.LocalProbe
+import Lean
+open Lean
+run_meta do logInfo m!"USE_LOCAL={App.hasLocal}"
+LEAN
+  cat > "$meta_dir/ws/App/UseDep.lean" <<'LEAN'
+import OptDep.Probe
+import Lean
+open Lean
+run_meta do logInfo m!"USE_DEP={OptDep.hasOpt}"
+LEAN
+  cat > "$meta_dir/ws/App/DirProbe.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "dir_opt!" : term => do
+  return mkConst (if ← ("optdir" : System.FilePath).isDir then ``Bool.true else ``Bool.false)
+def hasDir : Bool := dir_opt!
+run_meta do logInfo m!"DIR_OPT={hasDir}"
+LEAN
+  cat > "$meta_dir/ws/App/ListProbe.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "list_n!" : term => do
+  let es ← ("listdir" : System.FilePath).readDir
+  return mkNatLit es.size
+def listN : Nat := list_n!
+run_meta do logInfo m!"LIST_N={listN}"
+LEAN
+
+  # 1. Existing -> warm hit (positive cache reuse) -> deleted -> warm hit -> restored -> warm hit
+  printf 'hello\n' > "$meta_dir/ws/opt.txt"
+  printf 'world\n' > "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=true"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+
+  rm -f "$meta_dir/ws/opt.txt" "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=false"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+  ! printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  ! printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+  # Warm reuse while absent
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=false"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=false"
+
+  # Restore files -> invalidates absent entries -> warm reuse after restore
+  printf 'hello\n' > "$meta_dir/ws/opt.txt"
+  printf 'world\n' > "$meta_dir/ws/local.txt"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "LOCAL_OPT=true"
+  printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseLocal.lean); printf '%s\n' "$t" | grep -qF "USE_LOCAL=true"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" lean App/UseDep.lean); printf '%s\n' "$t" | grep -qF "USE_DEP=true"
+  t=$(run_m "$meta_dir/ws" "$LEAP" build App.UseLocal App.UseDep)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+
+  # 2. Cold absent -> warm absent hit -> created -> warm present hit
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$meta_dir/ws-absent/lean-toolchain"
+  cat > "$meta_dir/ws-absent/lakefile.toml" <<'TOML'
+name = "abs"
+defaultTargets = ["Abs"]
+[[lean_lib]]
+name = "Abs"
+TOML
+  cat > "$meta_dir/ws-absent/Abs/Flag.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "flag_opt!" : term => do
+  return mkConst (if ← ("flag.txt" : System.FilePath).pathExists then ``Bool.true else ``Bool.false)
+def hasFlag : Bool := flag_opt!
+run_meta do logInfo m!"FLAG={hasFlag}"
+LEAN
+  t=$(  run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag); printf '%s\n' "$t" | grep -qF "FLAG=false"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "FLAG=false"
+  printf 'on\n' > "$meta_dir/ws-absent/flag.txt"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "FLAG=true"
+  ! printf '%s\n' "$t" | grep -qF "FLAG=false"
+  t=$(run_m "$meta_dir/ws-absent" "$LEAP" build Abs.Flag)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  printf '%s\n' "$t" | grep -qF "FLAG=true"
+
+  # 3. Directory `isDir` and `readDir` fail closed (never serve stale hits)
+  mkdir -p "$meta_dir/ws/optdir" "$meta_dir/ws/listdir"
+  touch "$meta_dir/ws/listdir/a"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.DirProbe); printf '%s\n' "$t" | grep -qF "DIR_OPT=true"
+  rmdir "$meta_dir/ws/optdir"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.DirProbe); printf '%s\n' "$t" | grep -qF "DIR_OPT=false"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.ListProbe); printf '%s\n' "$t" | grep -qF "LIST_N=1"
+  touch "$meta_dir/ws/listdir/b"
+  t=$(  run_m "$meta_dir/ws" "$LEAP" build App.ListProbe); printf '%s\n' "$t" | grep -qF "LIST_N=2"
+
+  echo "ok (existing->deleted->restored, absent->created, warm importers & reuse controls, dir/readDir fail-closed)"
+) 2>&1
+meta_rc=$?
+row metadata-cache-invalidation $(( meta_rc == 0 )) "$meta_detail"
+rm -rf "$meta_dir" "$meta_home"
+
+# lake-target-facets: support Lake `:facet` target specs on clean & warm builds, verify built artifacts and
+# consumers, preserve filenames/paths containing colons, and report clear diagnostics on invalid/unsupported facets.
+facet_dir="$w/facets-ws"
+facet_home="$w/home-facets"
+mkdir -p "$facet_dir/ws/App" "$facet_dir/ws/src:v1" "$facet_dir/ws/dir:colon" "$facet_home/.cache/leap/toolchains"
+ln -sfn "$set" "$facet_home/.cache/leap/toolchains/$LEAN_ELAN"
+facet_detail=$(
+  set -euo pipefail
+  FACET_BIN="$facet_dir/bin"
+  mkdir -p "$FACET_BIN"
+  ln -sf "$BIN" "$FACET_BIN/leap"
+  LEAP="$FACET_BIN/leap"
+  run_f() {
+    local d=$1; shift
+    (cd "$d" && HOME="$facet_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  expect_f_fail() {
+    local d=$1 needle=$2; shift 2
+    local txt rc
+    set +e
+    txt=$(run_f "$d" "$@")
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ]; then
+      echo "expected failure ($needle) for: $*"
+      printf '%s\n' "$txt"
+      return 1
+    fi
+    if ! printf '%s\n' "$txt" | grep -qF "$needle"; then
+      echo "missing '$needle' in failure output for: $*"
+      printf '%s\n' "$txt"
+      return 1
+    fi
+  }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$facet_dir/ws/lean-toolchain"
+  cat > "$facet_dir/ws/lakefile.toml" <<'TOML'
+name = "app"
+defaultTargets = ["App"]
+
+[[lean_lib]]
+name = "App"
+
+[[lean_lib]]
+name = "ColonMod"
+srcDir = "src:v1"
+
+[[lean_exe]]
+name = "myexe"
+root = "App.Main"
+TOML
+  cat > "$facet_dir/ws/App/Helper.lean" <<'LEAN'
+namespace App
+def helperVal : Nat := 42
+end App
+LEAN
+  cat > "$facet_dir/ws/App/Main.lean" <<'LEAN'
+import App.Helper
+def main : IO Unit := IO.println s!"MYEXE_OK={App.helperVal}"
+LEAN
+  cat > "$facet_dir/ws/App/Consumer.lean" <<'LEAN'
+import App.Main
+#eval IO.println s!"CONSUMER_OK={App.helperVal}"
+LEAN
+  cat > "$facet_dir/ws/App.lean" <<'LEAN'
+import App.Main
+import App.Consumer
+LEAN
+  cat > "$facet_dir/ws/src:v1/ColonMod.lean" <<'LEAN'
+def colonVal : Nat := 7
+#eval IO.println s!"COLON_MOD_OK={colonVal}"
+LEAN
+  cat > "$facet_dir/ws/dir:colon/Scratch.lean" <<'LEAN'
+#eval IO.println "SCRATCH_COLON_OK"
+LEAN
+
+  # 1. Clean build via module `:olean` facet, then verify warm reuse & downstream consumer
+  run_f "$facet_dir/ws" "$LEAP" build App.Main:olean >/dev/null
+  t=$(run_f "$facet_dir/ws" "$LEAP" build App.Main)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(run_f "$facet_dir/ws" "$LEAP" build App.Main:olean)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(  run_f "$facet_dir/ws" "$LEAP" lean App/Consumer.lean); printf '%s\n' "$t" | grep -qF "CONSUMER_OK=42"
+
+  # 2. Other supported module, library, and executable facet forms (clean + warm)
+  run_f "$facet_dir/ws" "$LEAP" build +App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App.Main:leanArts >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App/Main.lean:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App.Main: >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build @app/App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build app/+App.Main:olean >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App:default >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build App:leanArts >/dev/null
+  run_f "$facet_dir/ws" "$LEAP" build myexe:exe >/dev/null
+  [ -x "$facet_dir/ws/.lake/build/bin/myexe" ]
+  t=$(  HOME="$facet_home" "$facet_dir/ws/.lake/build/bin/myexe"); printf '%s\n' "$t" | grep -qF "MYEXE_OK=42"
+  rm -f "$facet_dir/ws/.lake/build/bin/myexe"
+  run_f "$facet_dir/ws" "$LEAP" build myexe:default >/dev/null
+  [ -x "$facet_dir/ws/.lake/build/bin/myexe" ]
+  t=$(  HOME="$facet_home" "$facet_dir/ws/.lake/build/bin/myexe"); printf '%s\n' "$t" | grep -qF "MYEXE_OK=42"
+
+  # 3. Filenames/paths containing colons (declared module, declared module + facet, and scratch file)
+  t=$(  run_f "$facet_dir/ws" "$LEAP" build src:v1/ColonMod.lean); printf '%s\n' "$t" | grep -qF "COLON_MOD_OK=7"
+  t=$(run_f "$facet_dir/ws" "$LEAP" build src:v1/ColonMod.lean:olean)
+  printf '%s\n' "$t" | grep -qF "Workspace modules up to date"
+  t=$(  run_f "$facet_dir/ws" "$LEAP" lean dir:colon/Scratch.lean); printf '%s\n' "$t" | grep -qF "SCRATCH_COLON_OK"
+
+  # 4. Unknown, non-buildable, unsupported, and malformed facet diagnostics
+  expect_f_fail "$facet_dir/ws" "unknown module facet" "$LEAP" build App.Main:default
+  expect_f_fail "$facet_dir/ws" "unknown module facet" "$LEAP" build App.Main:bogus
+  expect_f_fail "$facet_dir/ws" "unknown lean_lib facet" "$LEAP" build App:olean
+  expect_f_fail "$facet_dir/ws" "unknown lean_exe facet" "$LEAP" build myexe:olean
+  expect_f_fail "$facet_dir/ws" "unknown package facet" "$LEAP" build @app:default
+  expect_f_fail "$facet_dir/ws" "is not a build target" "$LEAP" build App.Main:imports
+  expect_f_fail "$facet_dir/ws" "is not a build target" "$LEAP" build App:modules
+  expect_f_fail "$facet_dir/ws" "unsupported module facet" "$LEAP" build App.Main:c
+  expect_f_fail "$facet_dir/ws" "unsupported module facet" "$LEAP" build App.Main:o
+  expect_f_fail "$facet_dir/ws" "unsupported lean_lib facet" "$LEAP" build App:static
+  expect_f_fail "$facet_dir/ws" "unsupported lean_lib facet" "$LEAP" build App:shared
+  expect_f_fail "$facet_dir/ws" "invalid target specifier" "$LEAP" build App.Main:a:b
+
+  echo "ok (module/lib/exe facets clean+warm, artifact consumers, colon paths, invalid/non-buildable/unsupported diagnostics)"
+) 2>&1
+facet_rc=$?
+row lake-target-facets $(( facet_rc == 0 )) "$facet_detail"
+rm -rf "$facet_dir" "$facet_home"
