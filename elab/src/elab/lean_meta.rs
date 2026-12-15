@@ -3576,11 +3576,16 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 }
 
 /// The files Lean code opened for reading since [`record_file_reads`], preserving raw vs cwd-anchored lexical
-/// paths and builtin static-relative `include_str` provenance, which ends the recording.
-pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<lean_rt::prims::io::ObservedRead> {
-    let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
+/// paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None` (declining
+/// cache publication) if the meta runtime is unavailable or if elaboration observed `symlinkMetadata` (`lstat`),
+/// which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
+    let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed().unwrap_or_default();
-    observed.read_details.into_iter().collect()
+    if !observed.lstat.is_empty() {
+        return None;
+    }
+    Some(observed.read_details.into_iter().collect())
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.

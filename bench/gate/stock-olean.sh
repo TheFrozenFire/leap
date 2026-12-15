@@ -1347,15 +1347,31 @@ def absentHandleVal : String := cd_absent_handle!
 #eval IO.println s!"CDABSH={absentHandleVal}"
 end CdPkg
 LEAN
+cat > "$w/psym-cd/ws/CdPkg/SymlinkMeta.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "lstat_probe!" : term => do
+  let txt ← try
+      let m ← System.FilePath.symlinkMetadata "dangling.txt"
+      pure (if m.type == .symlink then "dangling-link" else "other")
+    catch _ => pure "absent"
+  return mkStrLit txt
+def lstatVal : String := lstat_probe!
+#eval IO.println s!"LSTAT={lstatVal}"
+end CdPkg
+LEAN
 cat > "$w/psym-cd/ws/CdPkg.lean" <<'LEAN'
 import CdPkg.Pos
 import CdPkg.Absent
 import CdPkg.AbsentHandle
+import CdPkg.SymlinkMeta
 LEAN
 HOME_NAME=psym-cd build psym-cd-1 "$w/psym-cd/ws" --no-olean; c_sym_cd1=$?
 printf 'sub-v2\n' > "$w/psym-cd/ws/sub/data.txt"
 printf 'created\n' > "$w/psym-cd/ws/sub/opt.txt"
 printf 'created2\n' > "$w/psym-cd/ws/sub/opt2.txt"
+ln -s "does-not-exist-target" "$w/psym-cd/ws/dangling.txt"
 HOME_NAME=psym-cd build psym-cd-2 "$w/psym-cd/ws" --no-olean; c_sym_cd2=$?
 
 psym_detail=$(python3 - "$w" "$out" "$c_sym_lkl" "$c_sym_lwl" "$c_sym_lwr" \
@@ -1461,13 +1477,15 @@ ndl = json.loads((out / "psym-nd-lsp.log").read_text().splitlines()[-1])
 assert not ndl["errors"], f"non-default LibB LSP errors: {ndl}"
 assert want_b in "\n".join(ndl["messages"]), f"non-default LibB LSP hijacked: {ndl}"
 
-# 8. Temporary `IO.Process.setCurrentDir` positive + absent (`readFile` and `Handle.mk`) reads with workspace-root decoy:
+# 8. Temporary `IO.Process.setCurrentDir` positive + absent (`readFile` and `Handle.mk`) reads with workspace-root decoy,
+# plus `symlinkMetadata` (`lstat`) absent -> dangling symlink:
 cd1 = (out / "psym-cd-1.log").read_text()
 cd2 = (out / "psym-cd-2.log").read_text()
-assert "CDPOS=sub-v1" in cd1 and "CDABS=missing" in cd1 and "CDABSH=missing2" in cd1, f"psym-cd-1 wrong: {cd1}"
+assert "CDPOS=sub-v1" in cd1 and "CDABS=missing" in cd1 and "CDABSH=missing2" in cd1 and "LSTAT=absent" in cd1, f"psym-cd-1 wrong: {cd1}"
 assert "CDPOS=sub-v2" in cd2, f"psym-cd-2 stale after sub/data.txt edit (decoy ws/data.txt masked?): {cd2}"
 assert "CDABS=created" in cd2, f"psym-cd-2 stale after sub/opt.txt creation (readFile/metadata ENOENT missed?): {cd2}"
 assert "CDABSH=created2" in cd2, f"psym-cd-2 stale after sub/opt2.txt creation (Handle.mk ENOENT missed?): {cd2}"
+assert "LSTAT=dangling-link" in cd2, f"psym-cd-2 stale after dangling symlink replaced absent path (lstat cached?): {cd2}"
 
 print(f"link-ws/ws1/ws2 exact Lake parity, ws3 portable include_str hit, retarget v1({v1_len})->v2({v2_len}) ok, LSP direct+import ok, pack 2+3 omitted ok, symdir cwd A->B ok, non-default srcDir cold+warm+LSP ok, setCurrentDir decoy ok")
 PY

@@ -709,9 +709,11 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
     let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
         Ok(st) => st,
         Err(e) => {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                // `IO.FS.readFile` / `readBinFile` calls `metadata` before `Handle.mk`, so a missing file
-                // fails here before `handle_mk` ever runs; record it in `read_details` as an observed absence.
+            if follow && e.kind() == std::io::ErrorKind::NotFound {
+                // `IO.FS.readFile` / `readBinFile` calls `metadata` (`follow = true`) before `Handle.mk`, so a
+                // missing file fails here before `handle_mk` ever runs; record it in `read_details` as an observed
+                // absence. `symlinkMetadata` (`follow = false`) is tracked via `o.lstat` instead so a dangling
+                // symlink replacing an absent path is never conflated with `ENOENT`.
                 let raw = std::path::PathBuf::from(path.str());
                 let abs = absolute(path.str());
                 let source_relative = rt.io.source_relative_read;
