@@ -2410,11 +2410,11 @@ pub(super) fn self_cgroup_v2_dir() -> Option<PathBuf> {
     Some(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
 }
 
-/// Tighten `available` by every bounded cgroup v2 ancestor between `dir` and `root` (exclusive of `root`), respecting
-/// both `memory.max` and `memory.high` and crediting reclaimable `inactive_file` pages bounded by `memory.current`.
+/// Tighten `available` by every bounded cgroup v2 directory from `dir` up to and including `root` (which may itself
+/// carry `memory.max`/`memory.high` inside a cgroup namespace `0::/`), respecting both `memory.max` and `memory.high`
+/// and crediting reclaimable `inactive_file` pages bounded by `memory.current`.
 fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64 {
     loop {
-        if dir == root { return available; }
         let read = |f: &str| fs::read_to_string(dir.join(f)).ok();
         let parse_limit = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
         let limit = match (parse_limit("memory.max"), parse_limit("memory.high")) {
@@ -2428,7 +2428,7 @@ fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64
                 .min(current);
             available = available.min(limit.saturating_add(inactive_file).saturating_sub(current));
         }
-        if !dir.pop() { return available; }
+        if dir == root || !dir.starts_with(root) || !dir.pop() { return available; }
     }
 }
 
@@ -3306,6 +3306,37 @@ mod tests {
         fs::write(leaf.join("memory.current"), format!("{}\n", gib)).unwrap();
         fs::write(leaf.join("memory.stat"), "inactive_file 0\n").unwrap();
         assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 3 * gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgroup_available_inspects_bounded_root_for_nested_and_root_only_paths() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let nested = root.join("user.slice/session-1.scope");
+        fs::create_dir_all(&nested).unwrap();
+
+        let gib = 1u64 << 30;
+        // Root-only cgroup namespace path (`0::/` resolves to `root` itself).
+        assert_eq!(cgroup_v2_rel("0::/\n").map(|rel| root.join(rel.trim_start_matches('/'))), Some(root.clone()));
+        fs::write(root.join("memory.max"), format!("{}\n", 8 * gib)).unwrap();
+        fs::write(root.join("memory.high"), "max\n").unwrap();
+        fs::write(root.join("memory.current"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(root.join("memory.stat"), format!("inactive_file {}\n", gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 6 * gib);
+
+        // Tighter root memory.high bounds both root-only and nested paths when children are unbounded/looser.
+        fs::write(nested.join("memory.max"), "max\n").unwrap();
+        fs::write(nested.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        fs::write(root.join("memory.high"), format!("{}\n", 6 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 4 * gib);
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), 4 * gib);
+
+        // Tighter nested limit still overrides a looser bounded root.
+        fs::write(nested.join("memory.max"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(nested.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), gib);
 
         let _ = fs::remove_dir_all(&root);
     }

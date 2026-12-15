@@ -179,13 +179,20 @@ fn parse_oom_kill_counter(text: &str) -> Option<u64> {
     text.lines().find_map(|line| line.strip_prefix("oom_kill ")?.trim().parse().ok())
 }
 
-/// Tracks OOM kills scoped to this process's cgroup v2 subtree (`memory.events` `oom_kill`), falling back to global
-/// `/proc/vmstat` only when cgroup v2 `memory.events` is unreadable. Consuming one kill per attributed `SIGKILL`
-/// prevents an earlier OOM kill from misattributing a later external `SIGKILL` to OOM.
+/// Tracks `oom_kill` counter increments in this process's cgroup v2 `memory.events` (falling back to global
+/// `/proc/vmstat` only when cgroup v2 `memory.events` is unreadable). The counter is cgroup-scoped evidence of an OOM
+/// kill, not kernel proof of a specific victim PID.
+///
+/// Each newly observed counter increment gets a monotonic sequence number. Recording a snapshot right before a lane
+/// forks (`snapshot`) and consuming only the smallest unclaimed sequence number strictly greater than that lane's fork
+/// snapshot (`consume_since`) enforces both a one-event-per-kill bound and causality: pre-fork kills of non-lane
+/// processes or exiting workers cannot justify attributing a newly forked lane's external `SIGKILL`, while concurrent
+/// genuine OOM kills can still be attributed in any reaping order.
 struct OomTracker {
     source: PathBuf,
     initial: Option<u64>,
-    seen: Option<u64>,
+    high_water: Option<u64>,
+    unclaimed: std::collections::VecDeque<u64>,
 }
 
 impl OomTracker {
@@ -199,34 +206,106 @@ impl OomTracker {
 
     fn from_path(source: PathBuf) -> Self {
         let initial = fs::read_to_string(&source).ok().as_deref().and_then(parse_oom_kill_counter);
-        Self { source, initial, seen: initial }
+        Self { source, initial, high_water: initial, unclaimed: std::collections::VecDeque::new() }
     }
 
     fn read_now(&self) -> Option<u64> {
         fs::read_to_string(&self.source).ok().as_deref().and_then(parse_oom_kill_counter)
     }
 
-    /// Consume one newly observed OOM kill for a `SIGKILL` exit. Returns `false` if no unaccounted OOM kill occurred.
-    fn consume(&mut self) -> bool {
-        let (Some(seen), Some(now)) = (self.seen, self.read_now()) else { return false };
-        if now > seen {
-            self.seen = Some(seen + 1);
-            true
-        } else {
-            false
+    fn refresh(&mut self) -> Option<u64> {
+        let now = self.read_now()?;
+        match self.high_water {
+            Some(prev) if now > prev => {
+                let start = (prev + 1).max(now.saturating_sub(1023));
+                for seq in start..=now {
+                    self.unclaimed.push_back(seq);
+                }
+                self.high_water = Some(now);
+            }
+            None => {
+                self.initial = Some(now);
+                self.high_water = Some(now);
+            }
+            _ => {}
+        }
+        Some(now)
+    }
+
+    /// Snapshot the current counter before forking a lane, keeping prior unclaimed events available for already-running
+    /// lanes while ensuring the newly forked lane can only match increments strictly after this snapshot.
+    fn snapshot(&mut self) -> Option<u64> {
+        self.refresh()
+    }
+
+    /// Consume the earliest unclaimed `oom_kill` counter increment strictly after `at_fork` as evidence for a `SIGKILL`
+    /// exit. Returns `false` if no eligible counter increment occurred since that fork.
+    fn consume_since(&mut self, at_fork: Option<u64>) -> bool {
+        let (Some(_), Some(at_fork)) = (self.refresh(), at_fork) else { return false };
+        let Some(pos) = self.unclaimed.iter().position(|&seq| seq > at_fork) else { return false };
+        self.unclaimed.remove(pos);
+        true
+    }
+
+    /// Drop unclaimed events at or before `min_active_fork` that no live lane can match; when no lanes are live, clear
+    /// all unclaimed events and advance the baseline.
+    fn prune_before(&mut self, min_active_fork: Option<u64>) {
+        match min_active_fork {
+            Some(min_fork) => {
+                while self.unclaimed.front().is_some_and(|&seq| seq <= min_fork) {
+                    self.unclaimed.pop_front();
+                }
+            }
+            None => self.sync_idle(),
         }
     }
 
     /// Re-sync the baseline when no lane processes are alive so unrelated kills outside a wave cannot carry over.
     fn sync_idle(&mut self) {
+        self.unclaimed.clear();
         if let Some(now) = self.read_now() {
-            self.seen = Some(now);
+            self.high_water = Some(now);
+            self.initial.get_or_insert(now);
         }
     }
 
     fn kills_since_start(&self) -> Option<u64> {
         self.initial.zip(self.read_now()).map(|(a, b)| b.saturating_sub(a)).filter(|&n| n > 0)
     }
+}
+
+fn file_len_if_present(path: &Path) -> Option<u64> {
+    fs::metadata(path).ok().map(|m| m.len())
+}
+
+fn restore_file_len(path: &Path, len: Option<u64>) -> std::io::Result<()> {
+    match len {
+        Some(n) => match fs::OpenOptions::new().write(true).open(path) {
+            Ok(f) => f.set_len(n),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        },
+        None => remove_if_present(path),
+    }
+}
+
+/// Roll back any unpublished artifacts, messages, or appended per-lane status/trace rows written by an aborted lane
+/// attempt (including a kill between `status.flush()` and `stripe.publish()`), so a retry leaves no duplicate or
+/// partial rows or stale `.messages` files.
+fn rollback_lane_attempt(
+    lane_dir: &Path,
+    top_out: &Path,
+    module: &str,
+    status_len: Option<u64>,
+    trace_len: Option<u64>,
+) -> std::io::Result<()> {
+    restore_file_len(&lane_dir.join("status.jsonl"), status_len)?;
+    restore_file_len(&lane_dir.join("trace.jsonl"), trace_len)?;
+    remove_outputs(lane_dir, module)?;
+    if top_out != lane_dir {
+        remove_if_present(&top_out.join(format!("{module}.messages")))?;
+    }
+    Ok(())
 }
 
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
@@ -243,17 +322,23 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
-        if let Some(t) = &mut oom_tracker { t.sync_idle(); }
+        let status_len = striped.then(|| file_len_if_present(&out.join("status.jsonl")));
+        let trace_len = striped.then(|| file_len_if_present(&out.join("trace.jsonl")));
+        let oom_at_spawn = oom_tracker.as_mut().and_then(|t| { t.sync_idle(); t.snapshot() });
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
-        let oom_confirmed = !timed_out
+        let oom_evidence = !timed_out
             && result.signal() == Some(libc::SIGKILL)
-            && oom_tracker.as_mut().is_some_and(OomTracker::consume);
-        if let Some(code) = replay_after(result, timed_out, oom_confirmed, &panic_file, &active_file, &mut failures, out)? {
+            && oom_tracker.as_mut().is_some_and(|t| t.consume_since(oom_at_spawn));
+        if let Some(code) = replay_after(result, timed_out, oom_evidence, &panic_file, &active_file, &mut failures, out)? {
             if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
                 let (_, layout) = super::Inputs::parse(args).0.layout();
                 abandon_lane(&stripe, &layout.names, &active_file, code);
             }
             return Ok(code);
+        }
+        if let (Some(status_len), Some(trace_len)) = (status_len, trace_len) {
+            restore_file_len(&out.join("status.jsonl"), status_len)?;
+            restore_file_len(&out.join("trace.jsonl"), trace_len)?;
         }
     }
 }
@@ -279,11 +364,11 @@ fn abandon_lane(stripe: &super::checkpoint::Stripe, names: &[String], active_fil
 
 /// After a build process ended: its exit code when the build ends with it, or none when the module it faulted in is
 /// recorded and the build replays without it.
-fn replay_after(result: ExitStatus, timed_out: bool, oom_confirmed: bool, panic_file: &Path, active_file: &Path,
+fn replay_after(result: ExitStatus, timed_out: bool, oom_evidence: bool, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, out: &Path) -> std::io::Result<Option<i32>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
     // A cancellation or an external kill still terminates the entire build.
-    let cause = if timed_out { Cause::Timeout } else if oom_confirmed { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
+    let cause = if timed_out { Cause::Timeout } else if oom_evidence { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
         _ => {
@@ -562,6 +647,9 @@ struct LaneProcess {
     forked_at: std::time::Instant,
     was_concurrent: bool,
     solo: bool,
+    oom_at_fork: Option<u64>,
+    status_len: Option<u64>,
+    trace_len: Option<u64>,
 }
 
 /// Whether this process is a lane forked by [`fork_lanes`].
@@ -609,6 +697,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool,
+                oom_tracker: &mut OomTracker,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
         let mod_name = &lanes.names[module];
@@ -628,6 +717,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             *dirty = false;
         }
         *watch = Watch { kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        let lane_dir = lanes.root.join(i.to_string());
+        let status_len = file_len_if_present(&lane_dir.join("status.jsonl"));
+        let trace_len = file_len_if_present(&lane_dir.join("trace.jsonl"));
+        let oom_at_fork = oom_tracker.snapshot();
         let (done_read, done_write) = std::io::pipe().expect("a lane's pipe");
         super::memory::collapse_heap();
         match fork_child("a lane") {
@@ -665,6 +758,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                     forked_at: std::time::Instant::now(),
                     was_concurrent,
                     solo,
+                    oom_at_fork,
+                    status_len,
+                    trace_len,
                 });
                 None
             }
@@ -674,7 +770,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         leap_sys::process::try_wait(pid)
             .unwrap_or_else(|e| panic!("wait for lane {pid}: {}", std::io::Error::from_raw_os_error(e)))
     };
-    let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, idle: &mut std::collections::BTreeSet<usize>| -> bool {
+    let reap_leaving = |leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
+                        idle: &mut std::collections::BTreeSet<usize>,
+                        oom_tracker: &mut OomTracker| -> bool {
         if leaving.is_empty() { return false; }
         let done_pids: Vec<(libc::pid_t, libc::c_int)> = leaving.keys().filter_map(|&pid| Some((pid, try_wait_pid(pid)?))).collect();
         let any = !done_pids.is_empty();
@@ -682,6 +780,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             let process = leaving.remove(&pid).expect("a leaving lane process");
             if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                 eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
+                if leap_sys::process::wait_status(status).signal() == Some(libc::SIGKILL) {
+                    oom_tracker.consume_since(process.oom_at_fork);
+                }
             }
             idle.insert(process.lane);
         }
@@ -700,11 +801,11 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         zygote.poll_restages();
         zygote.emit_progress();
         zygote.absorb();
-        reap_leaving(&mut leaving, &mut idle);
+        reap_leaving(&mut leaving, &mut idle, &mut oom_tracker);
         let mut install_paused = false;
         for round in 0..2 {
             if round == 1 {
-                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker));
                 if let Some(path) = &census {
                     if installs % 1000 == 0 { zygote.census(path, installs); }
                     installs += 1;
@@ -712,9 +813,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
                 while zygote.publish_cached() {
                     zygote.emit_progress();
-                    install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
+                    install_paused |= zygote.install(&mut || reap_leaving(&mut leaving, &mut idle, &mut oom_tracker));
                 }
-                reap_leaving(&mut leaving, &mut idle);
+                reap_leaving(&mut leaving, &mut idle, &mut oom_tracker);
             }
             if running.values().any(|p| p.solo) {
                 held_back = false;
@@ -746,7 +847,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, k, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, k, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                 zygote.clear_kernel_lane_extra();
                 break;
             }
@@ -788,7 +889,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                 zygote.clear_kernel_lane_extra();
             }
             held_back = held_by_memory;
@@ -875,6 +976,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             if let Some(process) = leaving.remove(&pid) {
                 if !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == NEXT_MODULE) {
                     eprintln!("lane {}'s process ended after its module with status {status:#x}", process.lane);
+                    if leap_sys::process::wait_status(status).signal() == Some(libc::SIGKILL) {
+                        oom_tracker.consume_since(process.oom_at_fork);
+                    }
                 }
                 idle.insert(process.lane);
                 continue;
@@ -885,10 +989,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             watch[i].kill_kernel();
             let k = zygote.module_of(i);
             let result = leap_sys::process::wait_status(status);
-            let oom_confirmed = !watch[i].stopped
+            let oom_evidence = !watch[i].stopped
                 && result.signal() == Some(libc::SIGKILL)
-                && oom_tracker.consume();
-            if oom_confirmed {
+                && oom_tracker.consume_since(process.oom_at_fork);
+            if oom_evidence {
                 if zygote.is_published(k) {
                     zygote.lane_ended(i);
                     zygote.lane_free(i);
@@ -903,13 +1007,14 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         let new_cap = admission.on_oom(ended_batch_active.max(running.len() + 1));
                         let name = &lanes.names[k];
                         eprintln!(
-                            "module {name}: build worker killed by OOM during concurrent build (attempt {attempt}/{MAX_OOM_RETRIES}); retrying {} (max lanes {new_cap})",
+                            "module {name}: build worker received SIGKILL with cgroup OOM counter evidence during concurrent build (attempt {attempt}/{MAX_OOM_RETRIES}); retrying {} (max lanes {new_cap})",
                             if solo_next { "solo" } else { "at reduced concurrency" },
                         );
                         for f in ["active.json", "panic.txt"] {
                             remove_if_present(&works[i].join(f)).expect("clear a lane's position");
                         }
-                        remove_outputs(&lanes.root.join(i.to_string()), name).expect("remove partial lane outputs");
+                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, name, process.status_len, process.trace_len)
+                            .expect("rollback partial lane attempt");
                         let released = zygote.unclaim(i);
                         debug_assert_eq!(released, k);
                         if solo_next && solo_retry_set.insert(k) {
@@ -922,7 +1027,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 }
             }
             zygote.lane_ended(i);
-            let replay = replay_after(result, watch[i].stopped, oom_confirmed, &works[i].join("panic.txt"), &works[i].join("active.json"),
+            let replay = replay_after(result, watch[i].stopped, oom_evidence, &works[i].join("panic.txt"), &works[i].join("active.json"),
                 &mut failures, &lanes.root.join(i.to_string())).expect("supervise a lane");
             match replay {
                 Some(NEXT_MODULE) => { zygote.lane_free(i); idle.insert(i); }
@@ -936,6 +1041,10 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 }
                 // The lane replays the module it claimed, without what it faulted in.
                 None => {
+                    if !zygote.is_published(k) {
+                        rollback_lane_attempt(&lanes.root.join(i.to_string()), out, &lanes.names[k], process.status_len, process.trace_len)
+                            .expect("rollback partial lane attempt");
+                    }
                     let cur_len = crate::elab::lean_meta::externs_reached_len();
                     let externs_stale = lane_externs_len[i] != cur_len;
                     lane_externs_len[i] = cur_len;
@@ -947,11 +1056,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                             return Fork::Parent(code);
                         }
                     };
-                    if let Some(i) = fork(i, k, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                    if let Some(i) = fork(i, k, kernel, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) { return Fork::Lane(i); }
                     zygote.clear_kernel_lane_extra();
                 }
             }
         }
+        let min_active = running.values().chain(leaving.values()).filter_map(|p| p.oom_at_fork).min();
+        oom_tracker.prune_before(min_active);
     }
 }
 
@@ -961,13 +1072,13 @@ const KERNEL_SESSION_LOST: i32 = 1;
 /// End the build when its kernel process could not open a lane's kernel session (`why`): no lane can check a module.
 /// Each running lane's process is killed and reaped, its kernel session cancelled and its work abandoned, the module it
 /// was in failing; each lane done with its module is reaped. No lane checks or publishes anything after, and the build
-/// exits with [`KERNEL_SESSION_LOST`]. `oom_kills_since_start`: OOM kills in this cgroup since the lanes started.
+/// exits with [`KERNEL_SESSION_LOST`]. `oom_kills_since_start`: cgroup OOM counter increments since the lanes started.
 fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lanes, works: &[PathBuf],
     running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
     watch: &mut [Watch]) -> i32 {
     let oom = oom_kills_since_start.filter(|&n| n > 0);
     eprintln!("error: the build's kernel process could not open a kernel session ({why}){}: the build stops",
-        oom.map_or(String::new(), |n| format!("; the system killed {n} processes for lack of memory since the lanes started")));
+        oom.map_or(String::new(), |n| format!("; cgroup OOM counter recorded {n} kills since the lanes started")));
     for (pid, process) in running.drain() {
         std::mem::take(&mut watch[process.lane]).kill_kernel();
         leap_sys::process::kill_and_reap(pid);
@@ -981,7 +1092,7 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
-    for suffix in ["bin", "jsonl", "diff.json"] {
+    for suffix in ["bin", "jsonl", "diff.json", "messages"] {
         remove_if_present(&out.join(format!("{module}.{suffix}")))?;
     }
     Ok(())
@@ -1210,7 +1321,7 @@ mod tests {
         }).collect();
         fs::write(works[0].join("active.json"), serde_json::to_vec(&Position { module: "B".into(), phase: Phase::Build }).unwrap()).unwrap();
         let child = || std::process::Command::new("sleep").arg("600").spawn().unwrap().id() as libc::pid_t;
-        let process = |lane| LaneProcess { lane, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None, forked_at: std::time::Instant::now(), was_concurrent: true, solo: false };
+        let process = |lane| LaneProcess { lane, pidfd: fs::File::open("/dev/null").unwrap().into(), done: None, forked_at: std::time::Instant::now(), was_concurrent: true, solo: false, oom_at_fork: None, status_len: None, trace_len: None };
         let (building, ending) = (child(), child());
         let mut running = rustc_hash::FxHashMap::default();
         running.insert(building, process(0));
@@ -1304,32 +1415,127 @@ mod tests {
         let ev = dir.join("memory.events");
         fs::write(&ev, "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n").unwrap();
         let mut tracker = OomTracker::from_path(ev.clone());
+        let f0 = tracker.snapshot();
 
-        // External SIGKILL without cgroup OOM increment is not attributed to OOM.
-        assert!(!tracker.consume());
+        // External SIGKILL without cgroup OOM counter increment has no OOM evidence.
+        assert!(!tracker.consume_since(f0));
         assert_eq!(tracker.kills_since_start(), None);
 
-        // One cgroup OOM kill credits exactly one SIGKILL; a subsequent external SIGKILL is rejected.
+        // One counter increment credits at most one SIGKILL; a second external SIGKILL is rejected.
         fs::write(&ev, "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\n").unwrap();
-        assert!(tracker.consume());
-        assert!(!tracker.consume());
+        assert!(tracker.consume_since(f0));
+        assert!(!tracker.consume_since(f0));
         assert_eq!(tracker.kills_since_start(), Some(1));
 
-        // Two simultaneous OOM kills credit two SIGKILLs, not three.
+        // Two simultaneous counter increments credit two SIGKILLs, not three.
+        let f1 = tracker.snapshot();
         fs::write(&ev, "low 0\nhigh 0\nmax 9\noom 3\noom_kill 3\n").unwrap();
-        assert!(tracker.consume());
-        assert!(tracker.consume());
-        assert!(!tracker.consume());
+        assert!(tracker.consume_since(f1));
+        assert!(tracker.consume_since(f1));
+        assert!(!tracker.consume_since(f1));
         assert_eq!(tracker.kills_since_start(), Some(3));
 
         // Stale kills outside a wave are cleared by sync_idle.
         fs::write(&ev, "low 0\nhigh 0\nmax 10\noom 4\noom_kill 4\n").unwrap();
         tracker.sync_idle();
-        assert!(!tracker.consume());
+        assert!(!tracker.consume_since(f1));
 
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn oom_tracker_rejects_pre_fork_events_for_new_lanes_while_preserving_concurrent_ooms() {
+        let dir = std::env::temp_dir().join(format!("leap-oom-interleave-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ev = dir.join("memory.events");
+        fs::write(&ev, "oom_kill 0\n").unwrap();
+        let mut tracker = OomTracker::from_path(ev.clone());
+
+        // Lane 0 is active; a non-lane process (or exiting worker) is OOM-killed before Lane 1 forks.
+        let lane0_fork = tracker.snapshot();
+        fs::write(&ev, "oom_kill 1\n").unwrap();
+        let lane1_fork = tracker.snapshot();
+        assert_eq!(lane0_fork, Some(0));
+        assert_eq!(lane1_fork, Some(1));
+
+        // Lane 1 receives an external SIGKILL with no post-fork OOM increment: pre-fork event 1 MUST NOT credit it.
+        assert!(!tracker.consume_since(lane1_fork));
+
+        // Once Lane 0 finishes cleanly and no active lane precedes `lane1_fork`, pruning drops event 1.
+        tracker.prune_before(lane1_fork);
+        assert!(!tracker.consume_since(lane0_fork));
+
+        // Concurrent genuine OOMs with staggered forks and out-of-order reaping still credit both lanes,
+        // while preserving the one-event-per-kill bound against a third lane's external SIGKILL.
+        let a_fork = tracker.snapshot();
+        let c_fork = tracker.snapshot();
+        fs::write(&ev, "oom_kill 2\n").unwrap(); // Lane A killed, not yet reaped.
+        let b_fork = tracker.snapshot();
+        fs::write(&ev, "oom_kill 3\n").unwrap(); // Lane B killed.
+        // Reap Lane B first (takes seq 3), then Lane A (takes seq 2), then Lane C external SIGKILL (rejected).
+        assert!(tracker.consume_since(b_fork));
+        assert!(tracker.consume_since(a_fork));
+        assert!(!tracker.consume_since(c_fork));
+
+        // Reverse reaping order (Lane A before Lane B) also credits both without starving Lane B.
+        let a2_fork = tracker.snapshot();
+        fs::write(&ev, "oom_kill 4\n").unwrap(); // Lane A2 killed.
+        let b2_fork = tracker.snapshot();
+        fs::write(&ev, "oom_kill 5\n").unwrap(); // Lane B2 killed.
+        assert!(tracker.consume_since(a2_fork)); // Takes earliest eligible seq 4, leaving seq 5 for B2.
+        assert!(tracker.consume_since(b2_fork)); // Takes seq 5.
+        assert!(!tracker.consume_since(a2_fork));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_lane_attempt_clears_flush_before_publish_window() {
+        let dir = std::env::temp_dir().join(format!("leap-rollback-window-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let lane_dir = dir.join("lanes/0");
+        let top_out = dir.join("out");
+        fs::create_dir_all(&lane_dir).unwrap();
+        fs::create_dir_all(&top_out).unwrap();
+
+        // Case 1: first module on a lane (status.jsonl and trace.jsonl absent before fork).
+        let s0 = file_len_if_present(&lane_dir.join("status.jsonl"));
+        let t0 = file_len_if_present(&lane_dir.join("trace.jsonl"));
+        assert_eq!((s0, t0), (None, None));
+        fs::write(lane_dir.join("status.jsonl"), "{\"module\":\"A\",\"status\":\"built\"}\n").unwrap();
+        fs::write(lane_dir.join("trace.jsonl"), "{\"unit\":\"A/write\"}\n").unwrap();
+        fs::write(lane_dir.join("A.messages"), "warning: stale\n").unwrap();
+        fs::write(top_out.join("A.messages"), "warning: stale\n").unwrap();
+        rollback_lane_attempt(&lane_dir, &top_out, "A", s0, t0).unwrap();
+        assert!(!lane_dir.join("status.jsonl").exists());
+        assert!(!lane_dir.join("trace.jsonl").exists());
+        assert!(!lane_dir.join("A.messages").exists());
+        assert!(!top_out.join("A.messages").exists());
+
+        // Case 2: lane already completed module A; module B flushes a status/trace row (and partial bytes)
+        // and writes .bin/.messages before being OOM-killed prior to stripe.publish().
+        let row_a = "{\"module\":\"A\",\"status\":\"built\"}\n";
+        let trace_a = "{\"unit\":\"A/write\"}\n";
+        fs::write(lane_dir.join("status.jsonl"), row_a).unwrap();
+        fs::write(lane_dir.join("trace.jsonl"), trace_a).unwrap();
+        let s1 = file_len_if_present(&lane_dir.join("status.jsonl"));
+        let t1 = file_len_if_present(&lane_dir.join("trace.jsonl"));
+        fs::write(lane_dir.join("status.jsonl"), format!("{row_a}{{\"module\":\"B\",\"status\":\"built\"}}\n{{\"partial")).unwrap();
+        fs::write(lane_dir.join("trace.jsonl"), format!("{trace_a}{{\"unit\":\"B/write\"}}\n")).unwrap();
+        fs::write(lane_dir.join("B.bin"), b"partial").unwrap();
+        fs::write(lane_dir.join("B.messages"), "warning: aborted\n").unwrap();
+        fs::write(top_out.join("B.messages"), "warning: aborted\n").unwrap();
+
+        rollback_lane_attempt(&lane_dir, &top_out, "B", s1, t1).unwrap();
+        assert_eq!(fs::read_to_string(lane_dir.join("status.jsonl")).unwrap(), row_a);
+        assert_eq!(fs::read_to_string(lane_dir.join("trace.jsonl")).unwrap(), trace_a);
+        assert!(!lane_dir.join("B.bin").exists());
+        assert!(!lane_dir.join("B.messages").exists());
+        assert!(!top_out.join("B.messages").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
     #[test]
     fn oom_retry_policy_is_bounded_and_rejects_solo_exhaustion() {
         assert_eq!(plan_oom_retry(true, 0), OomAction::RetryReduced { attempt: 1 });
@@ -1354,7 +1560,7 @@ mod tests {
             fs::write(&active_file, serde_json::to_vec(&Position { module: "M".into(), phase: Phase::Build }).unwrap()).unwrap();
         };
 
-        // External SIGKILL (oom_confirmed = false) terminates the build with no retry.
+        // External SIGKILL (oom_evidence = false) terminates the build with no retry.
         write_active();
         let mut failures = Failures::new();
         let sigkill = leap_sys::process::wait_status(libc::SIGKILL);
@@ -1366,7 +1572,7 @@ mod tests {
         assert_eq!(replay_after(sigterm, false, false, &panic_file, &active_file, &mut failures, &out).unwrap(), Some(128 + libc::SIGTERM));
         assert!(failures.is_empty());
 
-        // Confirmed OOM with partial outputs records Cause::OutOfMemory once and cleans partial outputs.
+        // SIGKILL with OOM counter evidence and partial outputs records Cause::OutOfMemory once and cleans partial outputs.
         fs::write(out.join("M.bin"), b"partial").unwrap();
         assert_eq!(replay_after(sigkill, false, true, &panic_file, &active_file, &mut failures, &out).unwrap(), None);
         assert!(matches!(failures.get("M").and_then(|f| f.build.as_ref()), Some(Cause::OutOfMemory)));
@@ -1375,7 +1581,7 @@ mod tests {
         // A repeated OOM fault in the same phase terminates (never loops).
         assert_eq!(replay_after(sigkill, false, true, &panic_file, &active_file, &mut failures, &out).unwrap(), Some(128 + libc::SIGKILL));
 
-        // Confirmed OOM outside any active module terminates (never loops).
+        // SIGKILL with OOM counter evidence outside any active module terminates (never loops).
         let _ = fs::remove_file(&active_file);
         let mut fresh = Failures::new();
         assert_eq!(replay_after(sigkill, false, true, &panic_file, &active_file, &mut fresh, &out).unwrap(), Some(128 + libc::SIGKILL));
