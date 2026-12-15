@@ -1258,7 +1258,7 @@ theorem serveLoop_stepsTo_workRun {A : ABI} {start : ThreadStart}
       (u q_work : Cursor Generated.signature)
       (bf : (Leap.Host.Generated.Body.Kernel.parse.Work.run work).Frame) (res_w : _),
       ⟨.recv .task, queue, .Ok (.Check work tx), t_rv⟩ ∈ q ∧
-      q = u ++ q_work ∧
+      q = u ++ ⟨.recv .task, queue, .Ok (.Check work tx), t_rv⟩ :: q_work ∧
       StepsTo (Leap.Host.Generated.Body.Kernel.parse.Work.run work).step
         (Leap.Host.Generated.Body.Kernel.parse.Work.run work).entry q_work bf mid ∧
       (Leap.Host.Generated.Body.Kernel.parse.Work.run work).next bf = .read k a res_w := by
@@ -1326,12 +1326,11 @@ theorem serveLoop_stepsTo_workRun {A : ABI} {start : ThreadStart}
                 deliver_stepsTo_tracked (MSteps.of_ofBody hdel) hnot_tail hdn
               obtain ⟨work, tx⟩ := task
               obtain ⟨u0, hu0⟩ := hqc_suf
-              refine ⟨arg.1, work, tx, t_rv, u0 ++ [⟨.recv .task, arg.1, .Ok (.Check work tx), t_rv⟩],
+              refine ⟨arg.1, work, tx, t_rv, u0,
                 q1, bfw, rwFn, ?_, ?_, hstw, hnw⟩
               · rw [← hu0, hqc_eq]
                 exact List.mem_append_right u0 List.mem_cons_self
               · rw [← hu0, hqc_eq]
-                simp [List.append_assoc]
             | _ =>
               rw [hdn] at hn
               simp [Next.toMNext, MNext.translate] at hn
@@ -2125,7 +2124,7 @@ private theorem decode_page_loop_ok (k : PageRecordKind) (c : storage.page_cache
         ∃ i : Usize, i.val = start + j ∧ k.record.decode c.image i = ok x := by
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro r acc out hn hst hacc hloop
     unfold storage.page_cache.Cache.decode_page_loop at hloop
     obtain ⟨⟨opt, r1⟩, hnext, hrest⟩ := bind_eq_ok hloop
