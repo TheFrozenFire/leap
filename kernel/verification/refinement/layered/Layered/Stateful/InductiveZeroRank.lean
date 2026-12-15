@@ -744,6 +744,705 @@ theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.I
   cases Result.ok_injective iter
   exact instantiateParamsLoopTerms _ _ _ _ hcall ht he (by simpa [sliceRest] using hp)
 
+private theorem termLen_le_of_termsPrefix {t t' : term.Terms}
+    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (hpre : TermsPrefix t t') :
+    termLen t.scope ≤ termLen t'.scope :=
+  termLen_le_of_prefix ht.store.terms.store ht'.store.terms.store hpre
+
+private theorem levelLen_le_of_termsPrefix {t t' : term.Terms}
+    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (hpre : TermsPrefix t t') :
+    arenaLen t.u.levels ≤ arenaLen t'.u.levels := by
+  have h := hpre.levels.length_le
+  rwa [arenaVals_length ht.levels.mem, arenaVals_length ht'.levels.mem] at h
+
+private theorem declHandlesIn_of_termsPrefix {t t' : term.Terms} {d : env.Decl}
+    (h : DeclHandlesIn t d) (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
+    (hpre : TermsPrefix t t') : DeclHandlesIn t' d :=
+  envHandlesIn_mono_terms (rows := fun _ => some d) ht.store.terms.store ht'.store.terms.store
+    ht.levels.mem ht'.levels.mem (fun _ _ hd => by cases hd; exact h) hpre 0#u32 d rfl
+
+private theorem nestedTermsWF_grow {nst : inductive.Nested} {t t' : term.Terms}
+    (h : NestedTermsWF nst t) (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
+    (hpre : TermsPrefix t t') : NestedTermsWF nst t' := by
+  have termsLe := termLen_le_of_termsPrefix ht ht' hpre
+  have levelsLe := levelLen_le_of_termsPrefix ht ht' hpre
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, h.groups, ?_⟩
+  · intro l hl
+    obtain ⟨ty, val⟩ := h.locals l hl
+    exact ⟨ty.trans_le termsLe, fun v hv => (val v hv).trans_le termsLe⟩
+  · intro p hp
+    exact (h.params p hp).trans_le termsLe
+  · intro l hl
+    exact (h.levels l hl).trans_le levelsLe
+  · intro ind hind
+    exact declHandlesIn_of_termsPrefix (h.inds ind hind) ht ht' hpre
+  · intro c hc
+    exact declHandlesIn_of_termsPrefix (h.ctors c hc) ht ht' hpre
+  · intro p hp
+    exact (h.mapping p hp).trans_le termsLe
+  · intro p hp
+    obtain ⟨first, second⟩ := h.replaced p hp
+    exact ⟨first.trans_le termsLe, second.trans_le termsLe⟩
+
+private theorem terms_node_terms_meta_frame {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.node t nd = .ok (e, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ e.val < termLen t'.scope := by
+  obtain ⟨phys, pre, backing, bases, _, _, bound⟩ := terms_node_storage_frame ht hcall
+  exact ⟨phys, pre, termsMeta_of_backings backing bases, bound⟩
+
+private theorem terms_level_meta_frame {t t' : term.Terms} {u : level_ast.Univ} {l : U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.level t u = .ok (l, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ l.val < arenaLen t'.u.levels := by
+  obtain ⟨phys, pre, bound, _⟩ := terms_level_terms_frame ht hcall
+  obtain ⟨scopeEq, backing⟩ := terms_level_backing hcall
+  have grow : TermArenaGrowth t t' := term_level_arena_growth hcall
+  have mapKeep : Layered.Session.MapKeep t t' := terms_level_mapKeep hcall
+  have bases : Layered.Session.TermsFlatBasesKept t t' :=
+    ⟨congrArg (fun sc : scope_backend.Storage => sc.packed.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.extra.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.level_args.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.wide_masks.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.nats.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.strs.base.flat) scopeEq,
+     congrArg (fun sc : scope_backend.Storage => sc.free_bounds.base.flat) scopeEq,
+     congrArg (fun b => b.flat) grow.levels.base,
+     mapKeep⟩
+  exact ⟨phys, pre, termsMeta_of_backings backing bases, bound⟩
+
+private theorem terms_constant_terms_frame {t t' : term.Terms} {n : U32} {args : Slice U32}
+    {out : U32} (ht : TermsPhysOK t) (hcall : term.Terms.constant t n args = .ok (out, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ out.val < termLen t'.scope := by
+  unfold term.Terms.constant at hcall
+  obtain ⟨ua, _, hcall⟩ := bind_eq_ok hcall
+  exact terms_node_terms_meta_frame ht (nd := .Const n ua) hcall
+
+private theorem terms_app_terms_frame {t t' : term.Terms} {f a out : U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.app t f a = .ok (out, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ out.val < termLen t'.scope := by
+  unfold term.Terms.app at hcall
+  exact terms_node_terms_meta_frame ht (nd := .App f a) hcall
+
+private theorem terms_apps_loop_terms_frame :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
+      term.Terms.apps_loop iter t f = .ok out → TermsPhysOK t →
+      TermsPhysOK out.2 ∧ TermsPrefix t out.2 ∧ TermsMetaKept t out.2 ∧
+        (f.val < termLen t.scope → out.1.val < termLen out.2.scope) := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f out hcall ht
+  obtain ⟨⟨o, iter1⟩, _, hcall⟩ := bind_eq_ok hcall
+  cases o with
+  | none =>
+    cases Result.ok_injective hcall
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, id⟩
+  | some a =>
+    obtain ⟨⟨f1, t1⟩, app, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨ht1, pre1, meta1, bound1⟩ := terms_app_terms_frame ht app
+    obtain ⟨ht2, pre2, meta2, bound2⟩ := ih _ _ _ _ hcall ht1
+    exact ⟨ht2, pre1.trans pre2, meta1.trans meta2, fun _ => bound2 bound1⟩
+
+private theorem terms_apps_terms_frame {t t' : term.Terms} {f e : U32} {args : Slice U32}
+    (ht : TermsPhysOK t) (hcall : term.Terms.apps t f args = .ok (e, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧
+      (f.val < termLen t.scope → e.val < termLen t'.scope) := by
+  unfold term.Terms.apps at hcall
+  obtain ⟨iter, _, hcall⟩ := bind_eq_ok hcall
+  exact terms_apps_loop_terms_frame iter t f (e, t') hcall ht
+
+private abbrev CopyGoMemo := std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+private abbrev CopyGoOut := U32 × term.Terms × inductive.LevelCopy × CopyGoMemo
+
+private def CopyGoMemoOK (t : term.Terms) (m : CopyGoMemo) : Prop :=
+  ∀ k v, (k, v) ∈ m.contents.entries → v.val < termLen t.scope
+
+private theorem levelCopyMaxTerms {self : inductive.LevelCopy} {t : term.Terms} {l1 l2 : U32}
+    {out : U32 × inductive.LevelCopy × term.Terms}
+    (run : inductive.LevelCopy.mk_max self t l1 l2 = .ok out) (ht : TermsPhysOK t) :
+    TermsPhysOK out.2.2 ∧ TermsPrefix t out.2.2 ∧ TermsMetaKept t out.2.2 := by
+  unfold inductive.LevelCopy.mk_max at run
+  obtain ⟨⟨b1, k1⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨b2, k2⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨b, _, run⟩ := bind_eq_ok run
+  obtain ⟨s, sCall, run⟩ := bind_eq_ok run
+  cases s with
+  | inr r =>
+    have hr : r.2.2 = t := by
+      cases b with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at sCall
+        cases Result.ok_injective sCall
+      | true =>
+        simp only [↓reduceIte] at sCall
+        obtain ⟨b3, _, sCall⟩ := bind_eq_ok sCall
+        cases b3 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at sCall
+          cases Result.ok_injective sCall
+        | true =>
+          simp only [↓reduceIte] at sCall
+          split at sCall
+          · cases Result.ok_injective sCall; rfl
+          · cases Result.ok_injective sCall; rfl
+    simp only at run
+    have hout : out = r := (Result.ok_injective run).symm
+    subst out
+    rw [hr]
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+  | inl u =>
+    simp only at run
+    split at run
+    · cases Result.ok_injective run
+      exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+    · obtain ⟨b3, _, run⟩ := bind_eq_ok run
+      split at run
+      · cases Result.ok_injective run
+        exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+      · obtain ⟨b4, _, run⟩ := bind_eq_ok run
+        split at run
+        · cases Result.ok_injective run
+          exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+        · obtain ⟨i, _, run⟩ := bind_eq_ok run
+          obtain ⟨u0, _, run⟩ := bind_eq_ok run
+          obtain ⟨s1, s1Call, run⟩ := bind_eq_ok run
+          cases s1 with
+          | inr r1 =>
+            have hr1 : r1.2.2 = t := by
+              cases u0 with
+              | Max x y =>
+                simp only at s1Call
+                split at s1Call
+                · cases Result.ok_injective s1Call; rfl
+                · split at s1Call
+                  · cases Result.ok_injective s1Call; rfl
+                  · cases Result.ok_injective s1Call
+              | Zero => simp only at s1Call; cases Result.ok_injective s1Call
+              | Param _ => simp only at s1Call; cases Result.ok_injective s1Call
+              | Succ _ => simp only at s1Call; cases Result.ok_injective s1Call
+              | IMax _ _ => simp only at s1Call; cases Result.ok_injective s1Call
+            simp only at run
+            have hout : out = r1 := (Result.ok_injective run).symm
+            subst out
+            rw [hr1]
+            exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+          | inl u1 =>
+            simp only at run
+            obtain ⟨i1, _, run⟩ := bind_eq_ok run
+            obtain ⟨u1, _, run⟩ := bind_eq_ok run
+            obtain ⟨s2, s2Call, run⟩ := bind_eq_ok run
+            cases s2 with
+            | inr r2 =>
+              have hr2 : r2.2.2 = t := by
+                cases u1 with
+                | Max x y =>
+                  simp only at s2Call
+                  split at s2Call
+                  · cases Result.ok_injective s2Call; rfl
+                  · split at s2Call
+                    · cases Result.ok_injective s2Call; rfl
+                    · cases Result.ok_injective s2Call
+                | Zero => simp only at s2Call; cases Result.ok_injective s2Call
+                | Param _ => simp only at s2Call; cases Result.ok_injective s2Call
+                | Succ _ => simp only at s2Call; cases Result.ok_injective s2Call
+                | IMax _ _ => simp only at s2Call; cases Result.ok_injective s2Call
+              simp only at run
+              have hout : out = r2 := (Result.ok_injective run).symm
+              subst out
+              rw [hr2]
+              exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+            | inl u2 =>
+              simp only at run
+              split at run
+              · split at run
+                · cases Result.ok_injective run
+                  exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+                · cases Result.ok_injective run
+                  exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+              · obtain ⟨⟨lv, t1⟩, levelCall, run⟩ := bind_eq_ok run
+                have hout : out = (lv, self, t1) := (Result.ok_injective run).symm
+                subst out
+                obtain ⟨phys, pre, mk, _⟩ := terms_level_meta_frame ht levelCall
+                exact ⟨phys, pre, mk⟩
+
+private theorem levelCopyIMaxTerms {self : inductive.LevelCopy} {t : term.Terms} {l1 l2 : U32}
+    {out : U32 × inductive.LevelCopy × term.Terms}
+    (run : inductive.LevelCopy.mk_imax self t l1 l2 = .ok out) (ht : TermsPhysOK t) :
+    TermsPhysOK out.2.2 ∧ TermsPrefix t out.2.2 ∧ TermsMetaKept t out.2.2 := by
+  unfold inductive.LevelCopy.mk_imax at run
+  obtain ⟨⟨b, self1⟩, _, run⟩ := bind_eq_ok run
+  cases b with
+  | true =>
+    exact levelCopyMaxTerms run ht
+  | false =>
+    obtain ⟨b1, _, run⟩ := bind_eq_ok run
+    split at run
+    · cases Result.ok_injective run
+      exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+    · obtain ⟨⟨b11, k1⟩, _, run⟩ := bind_eq_ok run
+      obtain ⟨b2, _, run⟩ := bind_eq_ok run
+      obtain ⟨s, sCall, run⟩ := bind_eq_ok run
+      cases s with
+      | inr r =>
+        have hr : r.2.2 = t := by
+          cases b2 with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at sCall
+            cases Result.ok_injective sCall
+          | true =>
+            simp only [↓reduceIte] at sCall
+            split at sCall
+            · cases Result.ok_injective sCall; rfl
+            · cases Result.ok_injective sCall
+        simp only at run
+        have hout : out = r := (Result.ok_injective run).symm
+        subst out
+        rw [hr]
+        exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+      | inl self2 =>
+        simp only at run
+        split at run
+        · cases Result.ok_injective run
+          exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+        · obtain ⟨⟨lv, t1⟩, levelCall, run⟩ := bind_eq_ok run
+          have hout : out = (lv, self2, t1) := (Result.ok_injective run).symm
+          subst out
+          obtain ⟨phys, pre, mk, _⟩ := terms_level_meta_frame ht levelCall
+          exact ⟨phys, pre, mk⟩
+
+private theorem levelCopyLevelTerms :
+    ∀ (self : inductive.LevelCopy) (t : term.Terms) (l : U32)
+      (out : (U32 × Bool) × inductive.LevelCopy × term.Terms),
+      inductive.LevelCopy.level self t l = .ok out → TermsPhysOK t →
+      TermsPhysOK out.2.2 ∧ TermsPrefix t out.2.2 ∧ TermsMetaKept t out.2.2 := by
+  partial_induct inductive.LevelCopy.level
+  intro loop ih self t l out run ht
+  obtain ⟨o, getCall, run⟩ := bind_eq_ok run
+  cases o with
+  | some r =>
+    cases Result.ok_injective run
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+  | none =>
+    simp only [lift, bind_ok] at run
+    obtain ⟨u, _, run⟩ := bind_eq_ok run
+    cases u with
+    | Zero =>
+      obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+    | Param p =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨⟨idx, _⟩, _, run⟩ := bind_eq_ok run
+      cases idx with
+      | none =>
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+      | some i =>
+        obtain ⟨value, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+    | Succ a =>
+      obtain ⟨⟨⟨a1, replaced⟩, self1, t1⟩, recCall, run⟩ := bind_eq_ok run
+      obtain ⟨phys1, pre1, meta1⟩ := ih _ _ _ _ recCall ht
+      cases replaced with
+      | true =>
+        obtain ⟨⟨i1, t2⟩, levelCall, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨phys2, pre2, meta2, _⟩ := terms_level_meta_frame phys1 levelCall
+        exact ⟨phys2, pre1.trans pre2, meta1.trans meta2⟩
+      | false =>
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨phys1, pre1, meta1⟩
+    | Max a b =>
+      obtain ⟨⟨⟨a1, ra⟩, self1, t1⟩, callA, run⟩ := bind_eq_ok run
+      obtain ⟨phys1, pre1, meta1⟩ := ih _ _ _ _ callA ht
+      obtain ⟨⟨⟨b1, rb⟩, self2, t2⟩, callB, run⟩ := bind_eq_ok run
+      obtain ⟨phys2, pre2, meta2⟩ := ih _ _ _ _ callB phys1
+      cases ra with
+      | true =>
+        simp only [↓reduceIte] at run
+        obtain ⟨⟨i1, self3, t3⟩, maxCall, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨phys3, pre3, meta3⟩ := levelCopyMaxTerms maxCall phys2
+        exact ⟨phys3, pre1.trans (pre2.trans pre3), meta1.trans (meta2.trans meta3)⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at run
+        cases rb with
+        | true =>
+          obtain ⟨⟨i1, self3, t3⟩, maxCall, run⟩ := bind_eq_ok run
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          obtain ⟨phys3, pre3, meta3⟩ := levelCopyMaxTerms maxCall phys2
+          exact ⟨phys3, pre1.trans (pre2.trans pre3), meta1.trans (meta2.trans meta3)⟩
+        | false =>
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          exact ⟨phys2, pre1.trans pre2, meta1.trans meta2⟩
+    | IMax a b =>
+      obtain ⟨⟨⟨a1, ra⟩, self1, t1⟩, callA, run⟩ := bind_eq_ok run
+      obtain ⟨phys1, pre1, meta1⟩ := ih _ _ _ _ callA ht
+      obtain ⟨⟨⟨b1, rb⟩, self2, t2⟩, callB, run⟩ := bind_eq_ok run
+      obtain ⟨phys2, pre2, meta2⟩ := ih _ _ _ _ callB phys1
+      cases ra with
+      | true =>
+        simp only [↓reduceIte] at run
+        obtain ⟨⟨i1, self3, t3⟩, imaxCall, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨phys3, pre3, meta3⟩ := levelCopyIMaxTerms imaxCall phys2
+        exact ⟨phys3, pre1.trans (pre2.trans pre3), meta1.trans (meta2.trans meta3)⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at run
+        cases rb with
+        | true =>
+          obtain ⟨⟨i1, self3, t3⟩, imaxCall, run⟩ := bind_eq_ok run
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          obtain ⟨phys3, pre3, meta3⟩ := levelCopyIMaxTerms imaxCall phys2
+          exact ⟨phys3, pre1.trans (pre2.trans pre3), meta1.trans (meta2.trans meta3)⟩
+        | false =>
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          exact ⟨phys2, pre1.trans pre2, meta1.trans meta2⟩
+
+private theorem copyLevelsGoLoopTerms (e : U32) (cache : CopyGoMemo)
+    (c : U32) (empty : Bool) (c1 : U32) (empty1 : Bool)
+    (us : smallvec.SmallVec (Array U32 4#usize) U32) :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (copy : inductive.LevelCopy)
+      (acc : alloc.vec.Vec U32) (out : term.Terms × inductive.LevelCopy × alloc.vec.Vec U32),
+      inductive.copy_levels.go_loop iter t e copy cache c empty c1 empty1 us acc = .ok out →
+      TermsPhysOK t →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ TermsMetaKept t out.1 := by
+  partial_induct inductive.copy_levels.go_loop
+  intro loop ih iter t copy acc out run ht
+  obtain ⟨⟨step, it1⟩, _, run⟩ := bind_eq_ok run
+  cases step with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
+  | some l =>
+    obtain ⟨⟨⟨value, changed⟩, copy1, t1⟩, levelCall, run⟩ := bind_eq_ok run
+    obtain ⟨phys1, pre1, meta1⟩ := levelCopyLevelTerms _ _ _ _ levelCall ht
+    obtain ⟨acc1, push, run⟩ := bind_eq_ok run
+    obtain ⟨phys2, pre2, meta2⟩ := ih it1 t1 copy1 acc1 out run phys1
+    exact ⟨phys2, pre1.trans pre2, meta1.trans meta2⟩
+
+private theorem hashMapDefaultEntries {V : Type} {memo : std.collections.hash.map.HashMap U32 V
+    rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+private theorem copyLevelsFinishTerms {t' : term.Terms} {e : U32} {n : expr_ast.Node}
+    {lc : inductive.LevelCopy} {memo : CopyGoMemo} {out : CopyGoOut}
+    (ht' : TermsPhysOK t') (he : e.val < termLen t'.scope) (hmemo : CopyGoMemoOK t' memo)
+    (run : (do
+      let b ← scope_backend.Storage.same_node t'.scope e n
+      if b then
+        let (_, updated) ← std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher memo e e
+        Result.ok (e, t', lc, updated)
+      else
+        let (r, t1) ← term.Terms.node t' n
+        let (_, updated) ← std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher memo e r
+        Result.ok (r, t1, lc, updated)) = .ok out) :
+    TermsPhysOK out.2.1 ∧ TermsPrefix t' out.2.1 ∧ TermsMetaKept t' out.2.1 ∧
+    out.1.val < termLen out.2.1.scope ∧ CopyGoMemoOK out.2.1 out.2.2.2 := by
+  obtain ⟨b, _, run⟩ := bind_eq_ok run
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at run
+    obtain ⟨⟨_, updated⟩, ins, run⟩ := bind_eq_ok run
+    have hout : out = (e, t', lc, updated) := (Result.ok_injective run).symm
+    subst out
+    refine ⟨ht', Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, he, ?_⟩
+    intro k v mem
+    rcases Layered.Nbe.Physical.hashmap_insert_mem_u32 ins k v mem with ⟨hk, hv⟩ | old
+    · subst hk; subst hv; exact he
+    · exact hmemo k v old
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨⟨r, t1⟩, nodeCall, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, updated⟩, ins, run⟩ := bind_eq_ok run
+    have hout : out = (r, t1, lc, updated) := (Result.ok_injective run).symm
+    subst out
+    obtain ⟨phys, pre, mk, bound⟩ := terms_node_terms_meta_frame ht' nodeCall
+    have termsLe := termLen_le_of_termsPrefix ht' phys pre
+    refine ⟨phys, pre, mk, bound, ?_⟩
+    intro k v mem
+    rcases Layered.Nbe.Physical.hashmap_insert_mem_u32 ins k v mem with ⟨hk, hv⟩ | old
+    · subst hk; subst hv; exact bound
+    · exact (hmemo k v old).trans_le termsLe
+
+private theorem copyLevelsGoTerms :
+    ∀ (t : term.Terms) (e : U32) (copy : inductive.LevelCopy) (memo : CopyGoMemo) (out : CopyGoOut),
+      inductive.copy_levels.go t e copy memo = .ok out → TermsPhysOK t →
+      e.val < termLen t.scope → CopyGoMemoOK t memo →
+      TermsPhysOK out.2.1 ∧ TermsPrefix t out.2.1 ∧ TermsMetaKept t out.2.1 ∧
+      out.1.val < termLen out.2.1.scope ∧ CopyGoMemoOK out.2.1 out.2.2.2 := by
+  partial_induct inductive.copy_levels.go
+  intro loop ih t e copy memo out run ht he hmemo
+  unfold inductive.copy_levels.go at run
+  obtain ⟨o, getCall, run⟩ := bind_eq_ok run
+  cases o with
+  | some r =>
+    have hget := Layered.Nbe.Physical.hashmap_get_mem_u32 getCall
+    have hout : out = (r, t, copy, memo) := (Result.ok_injective run).symm
+    subst out
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hmemo e r hget, hmemo⟩
+  | none =>
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
+    obtain ⟨view, read, run⟩ := bind_eq_ok run
+    obtain ⟨stage, select, run⟩ := bind_eq_ok run
+    have shape := view_node_spec read
+    cases view with
+    | «Sort» level =>
+      obtain ⟨⟨⟨l1, changed⟩, copy1, t1⟩, levelCall, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t1, copy1, memo, expr_ast.Node.Sort l1) :=
+        (Result.ok_injective select).symm
+      subst stage
+      obtain ⟨phys1, pre1, meta1⟩ := levelCopyLevelTerms _ _ _ _ levelCall ht
+      have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+      have he1 : e.val < termLen t1.scope := he.trans_le termsLe1
+      have memo1 : CopyGoMemoOK t1 memo := fun k v h => (hmemo k v h).trans_le termsLe1
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t1) (e := e)
+        (n := .Sort l1) (lc := copy1) (memo := memo) (out := out) phys1 he1 memo1 run
+      exact ⟨physF, pre1.trans preF, meta1.trans metaF, boundF, memoF⟩
+    | Const c empty =>
+      obtain ⟨⟨t1, lc, ua⟩, bodyCall, select⟩ := bind_eq_ok select
+      cases empty with
+      | true =>
+        simp only [↓reduceIte] at bodyCall
+        obtain ⟨ua1, _, bodyCall⟩ := bind_eq_ok bodyCall
+        have heq := Result.ok_injective bodyCall
+        obtain ⟨he1, he2⟩ := Prod.mk.inj heq
+        obtain ⟨he3, he4⟩ := Prod.mk.inj he2
+        have ht1 : t1 = t := he1.symm
+        have hlc : lc = copy := he3.symm
+        have hua : ua = ua1 := he4.symm
+        subst t1
+        subst lc
+        subst ua
+        have hstage : stage = Sum.inl (t, copy, memo, expr_ast.Node.Const c ua1) :=
+          (Result.ok_injective select).symm
+        subst stage
+        simp only at run
+        obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t) (e := e)
+          (n := .Const c ua1) (lc := copy) (memo := memo) (out := out) ht he hmemo run
+        exact ⟨physF, preF, metaF, boundF, memoF⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at bodyCall
+        obtain ⟨us, _, bodyCall⟩ := bind_eq_ok bodyCall
+        obtain ⟨i, _, bodyCall⟩ := bind_eq_ok bodyCall
+        let acc := alloc.vec.Vec.with_capacity U32 i
+        obtain ⟨it, _, bodyCall⟩ := bind_eq_ok bodyCall
+        obtain ⟨⟨t2, lc1, args⟩, loopCall, bodyCall⟩ := bind_eq_ok bodyCall
+        obtain ⟨ua1, _, bodyCall⟩ := bind_eq_ok bodyCall
+        have heq := Result.ok_injective bodyCall
+        obtain ⟨he1, he2⟩ := Prod.mk.inj heq
+        obtain ⟨he3, he4⟩ := Prod.mk.inj he2
+        have ht1 : t1 = t2 := he1.symm
+        have hlc : lc = lc1 := he3.symm
+        have hua : ua = ua1 := he4.symm
+        subst t1
+        subst lc
+        subst ua
+        have hstage : stage = Sum.inl (t2, lc1, memo, expr_ast.Node.Const c ua1) :=
+          (Result.ok_injective select).symm
+        subst stage
+        obtain ⟨phys1, pre1, meta1⟩ := copyLevelsGoLoopTerms e memo c false c false
+          us it t copy acc (t2, lc1, args) loopCall ht
+        have termsLe := termLen_le_of_termsPrefix ht phys1 pre1
+        have he1' : e.val < termLen t2.scope := he.trans_le termsLe
+        have memo1 : CopyGoMemoOK t2 memo := fun k v h => (hmemo k v h).trans_le termsLe
+        simp only at run
+        obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t2) (e := e)
+          (n := .Const c ua1) (lc := lc1) (memo := memo) (out := out) phys1 he1' memo1 run
+        exact ⟨physF, pre1.trans preF, meta1.trans metaF, boundF, memoF⟩
+    | App a b =>
+      obtain ⟨⟨i, t1, copy1, cache1⟩, callA, select⟩ := bind_eq_ok select
+      obtain ⟨⟨i1, t2, copy2, cache2⟩, callB, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t2, copy2, cache2, expr_ast.Node.App i i1) :=
+        (Result.ok_injective select).symm
+      subst stage
+      obtain ⟨aIn, bIn⟩ := children_lt_of_storeOK ht.store shape
+      obtain ⟨phys1, pre1, meta1, _, memo1⟩ := ih t a copy memo (i, t1, copy1, cache1) callA ht aIn hmemo
+      have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+      obtain ⟨phys2, pre2, meta2, _, memo2⟩ :=
+        ih t1 b copy1 cache1 (i1, t2, copy2, cache2) callB phys1 (bIn.trans_le termsLe1) memo1
+      have termsLe2 := termLen_le_of_termsPrefix phys1 phys2 pre2
+      have he2 : e.val < termLen t2.scope := (he.trans_le termsLe1).trans_le termsLe2
+      simp only at run
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t2) (e := e)
+        (n := .App i i1) (lc := copy2) (memo := cache2) (out := out) phys2 he2 memo2 run
+      exact ⟨physF, pre1.trans (pre2.trans preF), meta1.trans (meta2.trans metaF), boundF, memoF⟩
+    | Lam a b =>
+      obtain ⟨⟨i, t1, copy1, cache1⟩, callA, select⟩ := bind_eq_ok select
+      obtain ⟨⟨i1, t2, copy2, cache2⟩, callB, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t2, copy2, cache2, expr_ast.Node.Lam i i1) :=
+        (Result.ok_injective select).symm
+      subst stage
+      obtain ⟨aIn, bIn⟩ := children_lt_of_storeOK ht.store shape
+      obtain ⟨phys1, pre1, meta1, _, memo1⟩ := ih t a copy memo (i, t1, copy1, cache1) callA ht aIn hmemo
+      have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+      obtain ⟨phys2, pre2, meta2, _, memo2⟩ :=
+        ih t1 b copy1 cache1 (i1, t2, copy2, cache2) callB phys1 (bIn.trans_le termsLe1) memo1
+      have termsLe2 := termLen_le_of_termsPrefix phys1 phys2 pre2
+      have he2 : e.val < termLen t2.scope := (he.trans_le termsLe1).trans_le termsLe2
+      simp only at run
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t2) (e := e)
+        (n := .Lam i i1) (lc := copy2) (memo := cache2) (out := out) phys2 he2 memo2 run
+      exact ⟨physF, pre1.trans (pre2.trans preF), meta1.trans (meta2.trans metaF), boundF, memoF⟩
+    | Pi a b =>
+      obtain ⟨⟨i, t1, copy1, cache1⟩, callA, select⟩ := bind_eq_ok select
+      obtain ⟨⟨i1, t2, copy2, cache2⟩, callB, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t2, copy2, cache2, expr_ast.Node.Pi i i1) :=
+        (Result.ok_injective select).symm
+      subst stage
+      obtain ⟨aIn, bIn⟩ := children_lt_of_storeOK ht.store shape
+      obtain ⟨phys1, pre1, meta1, _, memo1⟩ := ih t a copy memo (i, t1, copy1, cache1) callA ht aIn hmemo
+      have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+      obtain ⟨phys2, pre2, meta2, _, memo2⟩ :=
+        ih t1 b copy1 cache1 (i1, t2, copy2, cache2) callB phys1 (bIn.trans_le termsLe1) memo1
+      have termsLe2 := termLen_le_of_termsPrefix phys1 phys2 pre2
+      have he2 : e.val < termLen t2.scope := (he.trans_le termsLe1).trans_le termsLe2
+      simp only at run
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t2) (e := e)
+        (n := .Pi i i1) (lc := copy2) (memo := cache2) (out := out) phys2 he2 memo2 run
+      exact ⟨physF, pre1.trans (pre2.trans preF), meta1.trans (meta2.trans metaF), boundF, memoF⟩
+    | Let a b c =>
+      obtain ⟨⟨i, t1, copy1, cache1⟩, callA, select⟩ := bind_eq_ok select
+      obtain ⟨⟨i1, t2, copy2, cache2⟩, callB, select⟩ := bind_eq_ok select
+      obtain ⟨⟨i2, t3, copy3, cache3⟩, callC, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t3, copy3, cache3, expr_ast.Node.Let i i1 i2) :=
+        (Result.ok_injective select).symm
+      subst stage
+      obtain ⟨aIn, bIn, cIn⟩ := children_lt_of_storeOK ht.store shape
+      obtain ⟨phys1, pre1, meta1, _, memo1⟩ := ih t a copy memo (i, t1, copy1, cache1) callA ht aIn hmemo
+      have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+      obtain ⟨phys2, pre2, meta2, _, memo2⟩ :=
+        ih t1 b copy1 cache1 (i1, t2, copy2, cache2) callB phys1 (bIn.trans_le termsLe1) memo1
+      have termsLe2 := termLen_le_of_termsPrefix phys1 phys2 pre2
+      obtain ⟨phys3, pre3, meta3, _, memo3⟩ :=
+        ih t2 c copy2 cache2 (i2, t3, copy3, cache3) callC phys2 (cIn.trans_le (termsLe1.trans termsLe2)) memo2
+      have termsLe3 := termLen_le_of_termsPrefix phys2 phys3 pre3
+      have he3 : e.val < termLen t3.scope := ((he.trans_le termsLe1).trans_le termsLe2).trans_le termsLe3
+      simp only at run
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t3) (e := e)
+        (n := .Let i i1 i2) (lc := copy3) (memo := cache3) (out := out) phys3 he3 memo3 run
+      exact ⟨physF, pre1.trans (pre2.trans (pre3.trans preF)),
+        meta1.trans (meta2.trans (meta3.trans metaF)), boundF, memoF⟩
+    | Proj owner index a =>
+      obtain ⟨⟨i1, t1, copy1, cache1⟩, callA, select⟩ := bind_eq_ok select
+      have hstage : stage = Sum.inl (t1, copy1, cache1, expr_ast.Node.Proj owner index i1) :=
+        (Result.ok_injective select).symm
+      subst stage
+      have argIn := children_lt_of_storeOK ht.store shape
+      obtain ⟨phys1, pre1, meta1, _, memo1⟩ := ih t a copy memo (i1, t1, copy1, cache1) callA ht argIn hmemo
+      have termsLe := termLen_le_of_termsPrefix ht phys1 pre1
+      have he1 : e.val < termLen t1.scope := he.trans_le termsLe
+      simp only at run
+      obtain ⟨physF, preF, metaF, boundF, memoF⟩ := copyLevelsFinishTerms (t' := t1) (e := e)
+        (n := .Proj owner index i1) (lc := copy1) (memo := cache1) (out := out) phys1 he1 memo1 run
+      exact ⟨physF, pre1.trans preF, meta1.trans metaF, boundF, memoF⟩
+    | _ =>
+      have hstage : stage = Sum.inr (e, t, copy, memo) := (Result.ok_injective select).symm
+      subst stage
+      simp only at run
+      have hout : out = (e, t, copy, memo) := (Result.ok_injective run).symm
+      subst out
+      exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, he, hmemo⟩
+
+private theorem copy_levels_terms_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
+    (hcall : inductive.copy_levels t e ps ls = .ok (r, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧
+    ∀ e', r = .Ok e' → e'.val < termLen t'.scope := by
+  unfold inductive.copy_levels at hcall
+  simp only at hcall
+  split at hcall
+  · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun _ impossible => by cases impossible⟩
+  · obtain ⟨empty, _, hcall⟩ := bind_eq_ok hcall
+    split at hcall
+    · cases Result.ok_injective hcall
+      exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, fun e' same => by
+        cases same
+        exact he⟩
+    · obtain ⟨copy, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨memo, memoCall, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨i2, t1, copy1, memo1⟩, goCall, hcall⟩ := bind_eq_ok hcall
+      have hmemo0 : CopyGoMemoOK t memo := by
+        intro k v mem
+        rw [hashMapDefaultEntries memoCall] at mem
+        cases mem
+      obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hr : r = core.result.Result.Ok i2 := h1.symm
+      have ht'eq : t' = t1 := h2.symm
+      subst r
+      subst t'
+      obtain ⟨physGo, preGo, metaGo, boundGo, _⟩ := copyLevelsGoTerms t e copy memo
+        (i2, t1, copy1, memo1) goCall ht he hmemo0
+      exact ⟨physGo, preGo, metaGo, fun v' same => by
+        cases same
+        exact boundGo⟩
+
+private theorem nestedTermsWF_of_eq_update {nst mid : inductive.Nested} {t : term.Terms}
+    (h : NestedTermsWF nst t)
+    (eq : mid = { nst with local_names := mid.local_names }) : NestedTermsWF mid t := by
+  rw [eq]
+  exact ⟨h.locals, h.params, h.levels, h.inds, h.ctors, h.mapping, h.groups, h.replaced⟩
+
+private theorem freshLocalNameSomeErr {nst nst' : inductive.Nested} {len : Usize}
+    {e : error_ast.Error error.Diagnostic}
+    (hcall : inductive.Nested.fresh_local_name nst len = .ok (.Err e, nst'))
+    (hloc : nst.local_names.isSome) :
+    nst' = { nst with local_names := nst'.local_names } ∧ nst'.local_names.isSome := by
+  unfold inductive.Nested.fresh_local_name core.option.Option.as_mut at hcall
+  cases mode : nst.local_names with
+  | none => simp [mode] at hloc
+  | some next =>
+    simp only [mode, bind_ok] at hcall
+    let refuse : Result (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+        (toStr "local template name exhausted") >>= fun e =>
+      .ok (.Err e, { nst with local_names := some next })
+    let step (i : Usize) : Result
+        (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      if i < len then refuse
+      else lift (Std.U32.wrapping_sub next 1#u32) >>= fun next' =>
+        .ok (.Ok (some next), { nst with local_names := some next' })
+    let nonzeroRun : Result
+        (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × inductive.Nested) :=
+      lift (UScalar.cast .Usize next) >>= fun i => step i
+    change (if next = 0#u32 then refuse else nonzeroRun) = .ok (.Err e, nst') at hcall
+    split at hcall
+    · dsimp only [refuse] at hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      exact ⟨rfl, by simp⟩
+    · rename_i nonzero
+      dsimp only [nonzeroRun] at hcall
+      obtain ⟨i, cast, hcall⟩ := bind_eq_ok hcall
+      change (if i < len then refuse else
+        lift (Std.U32.wrapping_sub next 1#u32) >>= fun next' =>
+          Result.ok (.Ok (some next), { nst with local_names := some next' })) = .ok (.Err e, nst') at hcall
+      split at hcall
+      · dsimp only [refuse] at hcall
+        obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        exact ⟨rfl, by simp⟩
+      · obtain ⟨next', dec, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+
 /-- Name-blind `Nested.add_auxiliary_ctor` frame when `nst.local_names.isSome` (template run):
 mints synthetic constructor names via `fresh_local_name`, never touching `s.env`. -/
 theorem nested_add_auxiliary_ctor_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
@@ -757,7 +1456,132 @@ theorem nested_add_auxiliary_ctor_terms_frame {nst nst' : inductive.Nested} {s s
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
-  sorry
+  have _ := hus
+  unfold inductive.Nested.add_auxiliary_ctor at hcall
+  obtain ⟨entry, fetched, hcall⟩ := bind_eq_ok hcall
+  cases entry with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, hnst, hloc⟩
+  | Ok raw =>
+    have hit := (env_get_rows her cn raw).mp fetched
+    have rawTyIn : raw.ty.val < termLen s.t.scope := (heh cn raw hit).1
+    obtain ⟨cd, cloned, hcall⟩ := bind_eq_ok hcall
+    have cdEq := decl_clone_eq cloned
+    subst cd
+    iterate 2 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨answer, mid⟩, fresh, hcall⟩ := bind_eq_ok hcall
+    cases mode : nst.local_names with
+    | none => simp [mode] at hloc
+    | some next =>
+      cases answer with
+      | Err err =>
+        obtain ⟨midShape, midLoc⟩ := freshLocalNameSomeErr fresh hloc
+        simp only at hcall
+        obtain ⟨hr0, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+        have hr : r = core.result.Result.Err err := hr0.symm
+        have hnstEq : nst' = mid := hn0.symm
+        have hsEq : s' = s := hs0.symm
+        subst r
+        subst nst'
+        subst s'
+        have wfMid : NestedTermsWF mid s.t := nestedTermsWF_of_eq_update hnst midShape
+        exact ⟨rfl, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, wfMid, midLoc⟩
+      | Ok res =>
+        obtain ⟨midShape, _, hres⟩ := nested_fresh_local_name_spec fresh
+        obtain ⟨resEq, nonzero, bound, next', midLoc, decVal⟩ := hres next mode
+        subst res
+        have midSome : mid.local_names.isSome := by rw [midLoc]; rfl
+        have wfMid0 : NestedTermsWF mid s.t := nestedTermsWF_of_eq_update hnst midShape
+        simp only at hcall
+        obtain ⟨sval, sCall, hcall⟩ := bind_eq_ok hcall
+        change Result.ok (Sum.inl (mid, s.env, next)) = Result.ok sval at sCall
+        have hsval : sval = Sum.inl (mid, s.env, next) := (Result.ok_injective sCall).symm
+        subst sval
+        simp only at hcall
+        obtain ⟨⟨r2, t1⟩, copyCall, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨phys1, pre1, meta1, r2Bound⟩ :=
+          copy_levels_terms_frame ht rawTyIn copyCall
+        have termsLe1 := termLen_le_of_termsPrefix ht phys1 pre1
+        cases r2 with
+        | Err err =>
+          obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+          have hnstEq : nst' = mid := hn0.symm
+          have hsEq : s' = { s with t := t1, env := s.env } := by
+            simpa only using hs0.symm
+          subst nst'
+          have wfMid : NestedTermsWF mid ({ s with t := t1, env := s.env } : parse.Input).t := by
+            have := nestedTermsWF_grow wfMid0 ht phys1 pre1
+            simpa using this
+          subst s'
+          exact ⟨rfl, phys1, pre1, meta1, wfMid, midSome⟩
+        | Ok val2 =>
+          have val2In : val2.val < termLen t1.scope := r2Bound val2 rfl
+          have paramsIn : ∀ p ∈ params.val, p.val < termLen t1.scope :=
+            fun p hp => (hps p hp).trans_le termsLe1
+          obtain ⟨⟨r3, input1⟩, instCall, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨instShape, phys2, pre2, meta2, r3Bound⟩ :=
+            nested_instantiate_params_frame (s := { s with t := t1 }) phys1 val2In paramsIn instCall
+          have wf1 : NestedTermsWF mid ({ s with t := t1 } : parse.Input).t :=
+            nestedTermsWF_grow wfMid0 ht phys1 pre1
+          have wfInst : NestedTermsWF mid input1.t := nestedTermsWF_grow wf1 phys1 phys2 pre2
+          have shape1 : input1 = { s with t := input1.t } := by
+            rw [instShape]
+          cases r3 with
+          | Err err =>
+            obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+            have hnstEq : nst' = mid := hn0.symm
+            have hsEq : s' = input1 := hs0.symm
+            subst nst'
+            subst s'
+            exact ⟨shape1, phys2, pre1.trans pre2, meta1.trans meta2, wfInst, midSome⟩
+          | Ok val3 =>
+            have val3In : val3.val < termLen input1.t.scope := r3Bound val3 rfl
+            obtain ⟨⟨cty, input2⟩, bindCall, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨bindShape, phys3, pre3, meta3, ctyBound⟩ :=
+              nested_bind_terms_frame phys2 wfInst val3In bindCall
+            obtain ⟨arity, _, hcall⟩ := bind_eq_ok hcall
+            split at hcall
+            · obtain ⟨e1, _, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+              obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+              have hnstEq : nst' = mid := hn0.symm
+              have hsEq : s' = input2 := hs0.symm
+              subst nst'
+              subst s'
+              have wf3 : NestedTermsWF mid input2.t :=
+                nestedTermsWF_grow wfInst phys2 phys3 pre3
+              have shape2 : input2 = { s with t := input2.t } := by
+                rw [bindShape, shape1]
+              exact ⟨shape2, phys3, pre1.trans (pre2.trans pre3),
+                meta1.trans (meta2.trans meta3), wf3, midSome⟩
+            · obtain ⟨psCloned, cloneCall, hcall⟩ := bind_eq_ok hcall
+              rw [Layered.Check.vec_clone_ok (fun _ => rfl)] at cloneCall
+              cases Result.ok_injective cloneCall
+              obtain ⟨fields, _, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨ctorsPush, pushCtor, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨mapPush, pushMap, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨_, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+              obtain ⟨hn0, hs0⟩ := Prod.mk.inj hrest
+              have hnstEq : nst' = { mid with ctors := ctorsPush, ctor_mapping := mapPush } := hn0.symm
+              have hsEq : s' = input2 := hs0.symm
+              subst nst'
+              subst s'
+              have wf3 : NestedTermsWF mid input2.t := nestedTermsWF_grow wfInst phys2 phys3 pre3
+              have shape2 : input2 = { s with t := input2.t } := by
+                rw [bindShape, shape1]
+              refine ⟨shape2, phys3, pre1.trans (pre2.trans pre3),
+                meta1.trans (meta2.trans meta3), ?_, ?_⟩
+              · refine { wf3 with ctors := ?_ }
+                intro c hc
+                rw [Layered.Nbe.vec_push pushCtor, List.mem_append, List.mem_singleton] at hc
+                rcases hc with old | rfl
+                · exact wf3.ctors c old
+                · exact ⟨ctyBound, trivial⟩
+              · simpa using midSome
 
 /-- Name-blind `Nested.add_auxiliary` frame when `nst.local_names.isSome` (template run):
 never touches `s.env` and preserves `TermsPhysOK`, `TermsPrefix`, `TermsMetaKept`, and `NestedTermsWF`. -/
