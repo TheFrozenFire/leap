@@ -1274,10 +1274,10 @@ private theorem savedDeclsUndo_pred {before after out : Usize}
 original `hjour0` on the shared-`Arc` swap-back branch), and empty `decls_ledger.holders` /
 `saved_decls_undo`. -/
 theorem restore_decls_ok {s s₂ : parse.Input} {saved : env.SavedDecls}
-    {g : RepGhost} {rows₂ : U32 → Option env.Decl} {e' : env.Environment}
+    {g : RepGhost} {e' : env.Environment}
     (hrows0 : EnvRows s.env g.rows)
     (hjour0 : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
-    (hp₂ : RepPhysFailedDuringSave s saved s₂ rows₂)
+    (hmode : SavedDeclsMode s saved s₂.env)
     (hjour₂ : EnvJournaledDuringSave s saved g s₂.env)
     (hcall : env.Environment.restore_decls s₂.env saved = .ok e') :
     EnvRows e' g.rows ∧
@@ -1287,7 +1287,7 @@ theorem restore_decls_ok {s s₂ : parse.Input} {saved : env.SavedDecls}
     e'.names = s₂.env.names ∧ e'.name_keys = s₂.env.name_keys ∧
     e'.written = s₂.env.written ∧ e'.names_ledger = s₂.env.names_ledger ∧
     e'.compact_name_intern = s₂.env.compact_name_intern := by
-  have mode := hp₂.saveMode.2
+  have mode := hmode.2
   unfold env.Environment.restore_decls at hcall
   cases path : saved.map with
   | none =>
@@ -9863,6 +9863,39 @@ private theorem BlockStagePhys.open_save {s₀ s : parse.Input} {k : Model.K}
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · simpa only [entry, hn] using h.store
 
+/-- m3-inductive §1.8: a step that keeps the terms, the name arenas and maps, and the declaration map's flat base keeps
+the packed storage. -/
+private theorem BlockPackedFrame.of_env_reads {s s' : parse.Input} (wf : TermStoreWF s.t.scope)
+    (terms : s'.t = s.t) (names : s'.env.names = s.env.names) (keys : s'.env.name_keys = s.env.name_keys)
+    (nameMap : s'.env.name_map = s.env.name_map) (nameIntern : s'.env.name_intern = s.env.name_intern)
+    (decls : s'.env.decls.flat = s.env.decls.flat) : BlockPackedFrame s s' := by
+  have refl := BlockPackedFrame.refl s
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [terms]
+    exact refl.terms
+  · rw [terms]
+    exact refl.termBases
+  · rw [names, keys, nameMap, nameIntern, decls]
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · intro old
+    rw [terms]
+    exact old
+  · intro old
+    unfold DisplaysUtf8
+    rw [names]
+    exact old
+  · intro old
+    rw [terms, names]
+    exact old
+  · intro old
+    rw [terms]
+    exact old
+  · intro img old
+    exact extendingBase_of_arena_growth wf (by rw [terms]; exact wf)
+      (by rw [terms]; exact TermArenasExtend.refl _) (by rw [terms]; exact ArenaExtends.refl _)
+      (by rw [names]; exact ArenaExtends.refl _) (by rw [keys]; exact ArenaExtends.refl _)
+      (le_of_eq (by rw [terms])) (le_of_eq (by rw [names])) decls old
+
 /-- m3-inductive §1.5, §1.8: saving the declarations keeps the packed storage; only the declaration map's journal and
 lease bookkeeping change. -/
 private theorem BlockPackedFrame.of_save_decls {s : parse.Input} {ev : env.Environment} {reply : DeclMapReply}
@@ -9875,26 +9908,7 @@ private theorem BlockPackedFrame.of_save_decls {s : parse.Input} {ev : env.Envir
   have hm : ev.name_map = s.env.name_map := by rw [heq]
   have hi : ev.name_intern = s.env.name_intern := by rw [heq]
   have hd : ev.decls.flat = s.env.decls.flat := by rw [heq]; rfl
-  have refl := BlockPackedFrame.refl s
-  refine ⟨refl.terms, refl.termBases, ?_, id, ?_, ?_, id, ?_⟩
-  · show ev.names.base.flat = _ ∧ ev.name_keys.base.flat = _ ∧ ev.name_map.flat = _ ∧ ev.name_intern.flat = _ ∧
-      ev.decls.flat = _
-    rw [hn, hk, hm, hi, hd]
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · intro old
-    show DisplaysUtf8 ev
-    unfold DisplaysUtf8
-    rw [hn]
-    exact old
-  · intro old
-    show HintIndexOK s.t.scope.hints s.t.scope ev.names
-    rw [hn]
-    exact old
-  · intro img old
-    exact extendingBase_of_arena_growth wf wf (TermArenasExtend.refl _) (ArenaExtends.refl _)
-      (show ArenaExtends s.env.names ev.names by rw [hn]; exact ArenaExtends.refl _)
-      (show ArenaExtends s.env.name_keys ev.name_keys by rw [hk]; exact ArenaExtends.refl _)
-      le_rfl (show arenaLen s.env.names ≤ arenaLen ev.names by rw [hn]) hd old
+  exact BlockPackedFrame.of_env_reads wf rfl hn hk hm hi hd
 
 /-- m3-inductive §1.5, §1.8: saving the declarations over the ordinary common core gives the core in the saved mode of
 the pre-save input at the same rows, and the during-save declaration journal. -/
@@ -11274,7 +11288,7 @@ private theorem BlockStagePhys.restore_saved {s₀ s entry mid out : parse.Input
     ArenasExtend s out ∧ BlockStagePhys s₀ k g ctr ds out checks' := by
   obtain ⟨table, journal, noSaves, noHolders, names, keys, written, namesLedger, compact⟩ :=
     restore_decls_ok (g := { g with rows := rowsAfter g.rows ds })
-      hstage.phys.envRows hstage.marks.journaled hphys hjournal hrestore
+      hstage.phys.envRows hstage.marks.journaled hphys.saveMode hjournal hrestore
   obtain ⟨envShape, flatOr⟩ := restore_decls_environment hphys.saveMode hrestore
   have nameMap : restored.name_map = mid.env.name_map := by rw [envShape]
   have nameIntern : restored.name_intern = mid.env.name_intern := by rw [envShape]
@@ -11390,6 +11404,148 @@ private theorem BlockStagePhys.restore_saved {s₀ s entry mid out : parse.Input
     obtain ⟨n, raw, present, denotes⟩ := hstage.rowsForward row member
     exact ⟨n, raw, present, denotes.mono extend⟩
   · rwa [outTerms, outEnv, names]
+
+/-- m3-inductive §1.5: on a successful callback, restoring the declaration snapshot returns the row map of the stage
+before the save, whatever table the callback left, and the following refresh rebuilds the cached context: the physical
+stage holds again at the caller's rows. -/
+private theorem BlockStageCore.restore_saved {s₀ s entry mid out : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {ds : List env.Decl} {checks checks' : nbe.Store}
+    {saved : env.SavedDecls} {restored : env.Environment} {rowsMid : U32 → Option env.Decl}
+    (hstage : BlockStageCore s₀ g rows ds s checks)
+    (hact : SavedDeclsActive s saved entry)
+    (entryShape : entry = { s with env := entry.env, transaction_failed := true })
+    (entryWritten : entry.env.written = s.env.written)
+    (hmid : BlockStageCoreDuringSave s₀ s saved g entry rowsMid mid checks')
+    (hrestore : env.Environment.restore_decls mid.env saved = .ok restored)
+    (hrefresh : parse.views.Input.refresh_context
+      { mid with env := restored, transaction_failed := s.transaction_failed } false = .ok out) :
+    ArenasExtend s out ∧ BlockStageCore s₀ g rows ds out checks' := by
+  obtain ⟨mode, namesFree, termsFree⟩ :
+      SavedDeclsMode s saved mid.env ∧ NamesUnleased mid ∧ TermsUnleased mid := hmid.store.lease
+  have midReads := hmid.store.reads
+  obtain ⟨table, journal, noSaves, noHolders, names, keys, written, namesLedger, compact⟩ :=
+    restore_decls_ok (g := { g with rows := rowsAfter g.rows ds })
+      hstage.store.envRows hstage.marks.journaled mode hmid.journal hrestore
+  obtain ⟨envShape, flatOr⟩ := restore_decls_environment mode hrestore
+  have nameMap : restored.name_map = mid.env.name_map := by rw [envShape]
+  have nameIntern : restored.name_intern = mid.env.name_intern := by rw [envShape]
+  have outShape := (refresh_context_progress hrefresh).1
+  have outTerms : out.t = mid.t := by rw [outShape]
+  have outEnv : out.env = restored := by rw [outShape]
+  have extend : ArenasExtend s out := by
+    have grow := hmid.arenas₁
+    unfold ArenasExtend NamesPrefix at grow ⊢
+    rw [outTerms, outEnv, names, keys]
+    obtain ⟨_, _, ts, ns, ks, _⟩ := hact
+    simpa only [ts, ns, ks] using grow
+  have namesLe := arenaLen_le_of_extends hstage.store.keys.tables.1 midReads.keys.tables.1 (by
+    rw [← names, ← outEnv]
+    exact extend.2.2.2.2.1)
+  have outKeys : NameKeysOK out.env := by
+    rw [outEnv]
+    exact Layered.Session.NameKeysOK.congr_names midReads.keys names nameMap keys nameIntern
+  have termsLe := arenaLen_le_of_extends hstage.store.terms.store.terms.store.packed
+    midReads.terms.store.terms.store.packed (by rw [← outTerms]; exact extend.2.2.1.packed)
+  have levelsLe := arenaLen_le_of_extends hstage.store.terms.levels.mem midReads.terms.levels.mem
+    (by rw [← outTerms]; exact extend.2.2.2.1)
+  have declsFlat : out.env.decls.flat = mid.env.decls.flat := by
+    rw [outEnv]
+    rcases flatOr with eq | eq
+    · exact eq
+    · rw [eq]
+      exact hstage.packed.envBases.2.2.2.2.trans hmid.packed.envBases.2.2.2.2.symm
+  have reads : RepStoreReads out (rowsAfter g.rows ds) :=
+    { envRows := outEnv.symm ▸ table
+      keys := outKeys
+      terms := outTerms.symm ▸ midReads.terms
+      termNames := by rw [outTerms, outEnv, names]; exact midReads.termNames
+      envNames := by
+        rw [outEnv, names]
+        exact fun n d read => DeclNamesIn.grow_bound namesLe (hstage.store.envNames n d read)
+      envHandles := by
+        rw [outTerms]
+        exact fun n d read => DeclHandlesIn.grow_bounds termsLe levelsLe (hstage.store.envHandles n d read)
+      quotValid := hstage.store.quotValid
+      compactNone := by rw [outEnv, compact]; exact midReads.compactNone
+      depsTail := by rw [outShape]; exact midReads.depsTail
+      hintBasesUnpacked := by rw [outTerms]; exact midReads.hintBasesUnpacked
+      declMap := fun fm flat => midReads.declMap fm (by
+        change mid.env.decls.flat = some fm
+        rw [← declsFlat]
+        exact flat)
+      nameMap := fun fm flat => midReads.nameMap fm (by rw [outEnv, nameMap] at flat; exact flat)
+      nameIntern := fun fm flat => midReads.nameIntern fm (by rw [outEnv, nameIntern] at flat; exact flat)
+      levelMap := fun fm flat => midReads.levelMap fm (by rw [outTerms] at flat; exact flat) }
+  have namesFree' : mid.env.names_ledger.holders.val = [] ∧ mid.env.names.leases = 0#usize ∧
+      mid.env.name_keys.leases = 0#usize := namesFree
+  have unleased : Unleased out := by
+    unfold Unleased
+    rw [outTerms, outEnv, names, keys, namesLedger]
+    obtain ⟨packed, extra, args, mask, nats, strs, free, heads, prev, levels, fam⟩ := termsFree
+    exact ⟨noHolders, namesFree'.1, namesFree'.2.1, namesFree'.2.2,
+      packed, extra, args, mask, nats, strs, free, heads, prev, levels, fam,
+      noSaves.trans hstage.store.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+  have store : RepStoreCore out (rowsAfter g.rows ds) := RepStoreCore.of_reads reads unleased
+  have outer := hmid.outer
+  rw [entryShape] at outer
+  obtain ⟨transaction, dependencies, undo, views, nameIndex, levelIndex, exprIndex, base, _,
+    recording, root, threads, midWritten, _, _, _⟩ := outer
+  have outBase : out.base_verdicts = s.base_verdicts := by rw [outShape]; exact base
+  have keepRows : RowsKept s.env out.env := by
+    intro n d hit
+    exact ⟨d, ((store.envRows.map n).trans (hstage.store.envRows.map n).symm).trans hit, .refl _⟩
+  have nameGetEq (text : Str) : nameGet out.env text = nameGet mid.env text := by
+    rw [outEnv]
+    unfold nameGet
+    rw [nameMap]
+  refine ⟨extend, ?_⟩
+  exact
+    { unpoisoned := by rw [outShape]; exact hstage.unpoisoned
+      arenas := hstage.arenas.trans extend
+      store := store
+      packed := hmid.packed.trans (BlockPackedFrame.of_env_reads midReads.terms.store.terms.store outTerms
+        (by rw [outEnv, names]) (by rw [outEnv, keys]) (by rw [outEnv, nameMap]) (by rw [outEnv, nameIntern])
+        declsFlat)
+      forward := fun r hr => by
+        obtain ⟨n, raw, present, den⟩ := hstage.forward r hr
+        exact ⟨n, raw, present, den.mono extend⟩
+      caches := ⟨by
+          rw [outBase]
+          exact hstage.caches.baseHolder.grow extend.2.2.1 extend.2.2.2.1
+            (IndexExtends.of_extends extend.2.2.2.2.2) (IndexExtends.of_extends extend.2.2.2.2.1) keepRows,
+        by rw [outShape]; exact recording.trans hstage.caches.constant.1,
+        by rw [outEnv, written]; exact midWritten.trans (entryWritten.trans hstage.caches.constant.2)⟩
+      frame := by rw [outShape]; exact hmid.frame
+      kept := ⟨outBase.trans hstage.kept.1, by rw [outShape]; exact threads.trans hstage.kept.2⟩
+      marks :=
+        { holders := by rw [outEnv]; exact noHolders
+          savedUndo := by
+            rw [outEnv]
+            exact noSaves.trans hstage.store.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          journaled := outEnv.symm ▸ journal
+          readers := by
+            rw [outShape]
+            exact ⟨nameIndex.symm ▸ hstage.marks.readers.1, levelIndex.symm ▸ hstage.marks.readers.2.1,
+              exprIndex.symm ▸ hstage.marks.readers.2.2⟩
+          transaction := by rw [outShape]; exact transaction.trans hstage.marks.transaction
+          depUndo := by
+            intro mark mem
+            have atMark := hstage.marks.depUndo mark mem
+            have depEq : out.dependencies = s.dependencies := by rw [outShape]; exact dependencies
+            have undoEq : out.dependency_undo = s.dependency_undo := by rw [outShape]; exact undo
+            unfold DepUndoAt at *
+            rw [depEq, undoEq]
+            exact atMark
+          outermost := by rw [outShape]; exact undo.symm ▸ hstage.marks.outermost }
+      views := by rw [outShape]; exact ⟨hmid.views.localMap, hmid.views.closures, hmid.views.copyMapsUnpacked⟩
+      nameMapTotal := fun text => by
+        obtain ⟨o, found⟩ := hmid.nameMapTotal text
+        exact ⟨o, (nameGetEq text).trans found⟩
+      spellingRoute := hmid.spellingRoute.of_frame (by rw [outShape]) (fun text _ => nameGetEq text)
+      context := refresh_context_cached_of_wf
+        (inp := { mid with env := restored, transaction_failed := s.transaction_failed })
+        hmid.context.1 hmid.context.2.1 hmid.context.2.2 hrefresh
+      checksPhys := by rw [outTerms, outEnv, names]; exact hmid.checksPhys }
 
 private theorem FreshOfAccepted.extend {s s' : parse.Input} {k : Model.K} {n : U32}
     (h : FreshOfAccepted k s n) (keys : NameKeysOK s.env)
