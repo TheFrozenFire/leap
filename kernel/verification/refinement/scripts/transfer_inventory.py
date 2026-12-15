@@ -226,13 +226,7 @@ def reached_from(roots, bodies):
     return reached
 
 
-def report_exports(export_roots, bodies, indexed, canonical, in_scope, proved, recorded):
-    reached = {
-        export: reached_from({canonical(root) for root in roots}, bodies)
-        for export, roots in export_roots.items()
-    }
-    if set.union(*reached.values()) != bodies.keys():
-        raise ValueError("the export roots do not account for every walked body")
+def report_exports(reached, indexed, in_scope, proved, recorded):
     groups = {**reached, "shared": set.intersection(*reached.values())}
     for export, members in groups.items():
         required = in_scope & members
@@ -262,7 +256,7 @@ def report_exports(export_roots, bodies, indexed, canonical, in_scope, proved, r
             print("SUMMARY", f"export.{export}.{metric}", count, sep="\t")
 
 
-def write_report(roots, bodies, indexed, unmatched, canonical, export_roots):
+def write_report(roots, bodies, indexed, unmatched, canonical, reached):
     sites = transitive_sites(bodies)
     scoped, accessors, auxiliaries, transfers, proved = transfer_candidates(bodies, sites, indexed)
     levels = call_levels({name: bodies[name].calls & scoped for name in scoped}, accessors)
@@ -341,7 +335,7 @@ def write_report(roots, bodies, indexed, unmatched, canonical, export_roots):
     print("SUMMARY", "missing_mixed_sources", sum(len(v) == 2 for v in missing_source_shapes.values()), sep="\t")
     for site, instances in sorted(other_by_site.items()):
         print("SUMMARY", f"other_site.{site}", len(instances), sep="\t")
-    report_exports(export_roots, bodies, indexed, canonical, in_scope, proved, recorded)
+    report_exports(reached, indexed, in_scope, proved, recorded)
     return missing, unreached_proofs, invalid
 
 
@@ -364,8 +358,14 @@ def main():
         if line.startswith("EXPORT\t"):
             print(line)
     roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
+    reached = {
+        export: {instance(name) for name in reached_from(entries, raw_bodies)}
+        for export, entries in export_roots.items()
+    }
+    if set.union(*reached.values()) != bodies.keys():
+        raise ValueError("the export roots do not account for every walked body")
     indexed, unmatched = equation_index(equations, instance)
-    missing, unreached_proofs, invalid = write_report(roots, bodies, indexed, unmatched, instance, export_roots)
+    missing, unreached_proofs, invalid = write_report(roots, bodies, indexed, unmatched, instance, reached)
     return int(args.check and bool(missing or unreached_proofs or invalid))
 
 
