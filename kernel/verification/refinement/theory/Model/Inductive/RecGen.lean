@@ -6028,15 +6028,6 @@ private theorem option_mapM_map_getElem {γ α β : Type} (g : γ → α) (f : �
     | zero => exact hr
     | succ i' => exact ihz rs' hrs' i' (Nat.lt_of_succ_lt_succ h1) (Nat.lt_of_succ_lt_succ h2)
 
-private theorem expr_apps_eq_foldl {ζ : Sigs} {ℓ n : Nat} :
-    ∀ (k : Nat) (f : Expr ζ ℓ n) (xs : Fin k → Expr ζ ℓ n), f.apps xs = (List.ofFn xs).foldl Expr.app f := by
-  intro m; induction m with
-  | zero => intro f xs; rfl
-  | succ m ihm =>
-    intro f xs
-    rw [List.ofFn_succ', List.concat_eq_append, List.foldl_append, List.foldl_cons, List.foldl_nil, ← ihm]
-    exact Expr.apps_last f xs
-
 private theorem ctx_pi_append {ζ : Sigs} {ℓ a b c : Nat} (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ ℓ b c) :
     ∀ (B : Expr ζ ℓ c), (Δ₁ ++ Δ₂).pi B = Δ₁.pi (Δ₂.pi B) := by
   induction Δ₂ with
@@ -7240,14 +7231,13 @@ theorem restoreExpr_reads_conv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
     let rLs := recLs P b syn bev hlay
     let hnd_rec := recUniverses_nodup P b syn hlay
     let blockLs := syn.universes.map ULevel.param
-    ∀ (k : Nat) {t : OpenTerm} {g' : GenTerm} {n m₁ m₂ : Nat}
+    ∀ {t : OpenTerm} {g' : GenTerm} {n m₁ m₂ : Nat}
       {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
       {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
       {φ : Nat → Option (Var n)}
       {e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
       {T : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₂}
       {τ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₁ m₂},
-      t.treeSize ≤ k →
       restoreExprT syn.genP M.template M.recName (OpenTerm.toGen t) = some g' →
       privLevelsOk blockLs t →
       t.AvoidsPriv bev.priv →
@@ -7260,7 +7250,7 @@ theorem restoreExpr_reads_conv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
         GenTerm.toTerm? g' = some t' ∧
         Reads E₁ .all ρ₁ syn.recUniverses hnd_rec Ξ φ t' e' ∧
         (E₁[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst ≡ ((extMap P b syn bev (e.subst Ξ_exp.letSubst)){rLs}).subst τ : T) := by
-  intro _ _ _ _ _ _ _ _ _ t _ _ _ _ _ _ _ _ _ _ _ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
+  intro _ _ _ _ _ _ _ _ t _ _ _ _ _ _ _ _ _ _ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   exact restoreConvAt_all P b syn bev hlay ctorNames t hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
 
 end RestoreSound
