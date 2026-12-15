@@ -2483,6 +2483,37 @@ worker_member Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePa
     (capture, en, arg) ih legal ready run =>
   worker_after_instantiate ih legal ready run
 
+worker_member Engine.instantiate (en, p, a) ih legal ready run =>
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨v, _, run⟩ := bind_lift_ok run
+  cases v with
+  | Pi _ _ _ =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨cached, _, run⟩ := bind_lift_ok run
+    cases cached
+    case some => quiet_worker run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨ready.1, trivial, trivial, trivial⟩
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases r
+    case Err =>
+      cases Result.ok_injective ret
+      exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+        fun k h => post.2.2.2 k h⟩
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h => post.2.2.1 ctx ht hk h,
+      fun k h => post.2.2.2 k h⟩
+  | LamType _ _ _ =>
+    obtain ⟨⟨_, _⟩, grow, run⟩ := bind_lift_ok run
+    have fixed := (WF.nbe.Engine.extend.teuc_wf _ _ _ _ _ _ _ ready.1 grow).2
+    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => post.2.1 t ht (nbe.Engine.extend.phys_kept t _ _ _ _ grow ht h).2,
+      fun ctx ht hk h => post.2.2.1 ctx ht hk (nbe.Engine.extend.names_kept ctx _ _ _ _ grow ht hk h).2,
+      fun k h => post.2.2.2 k (nbe.Engine.extend.key_kept k _ _ _ _ grow h).2⟩
+  | _ => exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -2507,6 +2538,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index
   · subst i
     exact Worker.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once own t e c hst x
+  by_cases member : i = Engine.instantiate.index
+  · subst i
+    exact Worker.Engine.instantiate own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
