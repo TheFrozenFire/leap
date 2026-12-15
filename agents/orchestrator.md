@@ -96,3 +96,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Gregor (12-15) gives highest priority to fixing real workflows where the kernel team finds Leap much slower than stock. Judge progress by the time developers wait for the full command after an edit. Bring the speed advantage measured on project builds to that everyday workflow.
 
 - Gregor requires every release to come from main. Tag the exact commit on origin/main that passed CI and the nightly. Build and publish that commit.
+- Kernel project audits (Gregor, 12-15): ReleaseAudit may compare generated auxiliary declarations by content rather than by name; where Leap differs only in auxiliary names or numbering, the audit canonicalizes. Structurally different terms are Leap bugs.
