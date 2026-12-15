@@ -87,6 +87,15 @@ impl Stripe {
         }
     }
 
+    /// Release a claim on module `k`, if present, so a later attempt can claim it.
+    fn unclaim(&self, k: usize) {
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => panic!("unclaim module {k}: {err}"),
+        }
+    }
+
     fn claimed_by(&self, k: usize) -> Option<usize> {
         fs::read_to_string(self.dir.join(format!("claim-{k}"))).ok()?.trim().parse().ok()
     }
@@ -2151,8 +2160,31 @@ impl<'a> Zygote<'a> {
         self.lane_module.iter().flatten().any(|&k| self.lane.is_published(k))
     }
 
-    /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.
-    pub(super) fn claim(&mut self, lane: usize) -> bool {
+    /// Whether module `k` has been published, draining watch events and checking the checkpoint directory directly.
+    pub(super) fn is_published(&mut self, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if self.lane.is_published(k) { return true; }
+        if self.stripe.published(k) {
+            self.lane.set_published(k);
+            return true;
+        }
+        false
+    }
+
+    /// Release lane `lane`'s unpublished claim on its module so a later attempt can build it.
+    pub(super) fn unclaim(&mut self, lane: usize) -> usize {
+        let k = self.lane_module[lane].take().expect("a lane's module");
+        self.stripe.unclaim(k);
+        self.lane.claimed[k] = false;
+        if !self.lane.is_published(k) && self.lane.unpublished_imports[k] == 0 {
+            self.lane.newly_ready.push(k);
+        }
+        k
+    }
+
+    /// Claim for lane `lane` the ready module of highest priority whose imports are settled and not skipped: false when
+    /// there is none.
+    pub(super) fn claim(&mut self, lane: usize, skip: impl Fn(usize) -> bool) -> bool {
         let prefer_dep_end = if self.defer_workspace_kernel()
             && self.lane_module.iter().flatten().any(|&k| k >= self.layout.dep_end)
         {
@@ -2162,13 +2194,31 @@ impl<'a> Zygote<'a> {
         };
         loop {
             let settled = &self.settled;
-            let Some(k) = self.lane.best(&self.stripe, |j| settled[j], prefer_dep_end).0 else { return false };
+            let Some(k) = self.lane.best_filtered(&self.stripe, |j| settled[j], &skip, prefer_dep_end).0 else { return false };
             // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
             if self.stripe.claim_for(k, lane) {
                 self.lane_module[lane] = Some(k);
                 return true;
             }
+        }
+    }
+
+    /// Claim module `k` specifically for lane `lane` if it is still unpublished, unclaimed, and its imports are settled.
+    pub(super) fn claim_specific(&mut self, lane: usize, k: usize) -> bool {
+        self.lane.drain(&self.stripe);
+        if !self.lane.selected[k] || self.lane.local[k] || self.lane.is_published(k) || self.lane.is_claimed(k) {
+            return false;
+        }
+        if !self.lane.imports[k].iter().all(|&j| self.lane.is_published(j) && self.settled[j]) {
+            return false;
+        }
+        self.lane.claimed[k] = true;
+        if self.stripe.claim_for(k, lane) {
+            self.lane_module[lane] = Some(k);
+            true
+        } else {
+            false
         }
     }
 
@@ -2303,24 +2353,9 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
     }
 }
 
-/// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
-/// available, or when none is in flight, so that a build short of memory goes on one module at a time.
-pub(super) fn admits_another(running: usize) -> bool {
-    if running == 0 { return true; }
-    thread_local! {
-        static CACHED: std::cell::Cell<Option<(std::time::Instant, u64)>> = const { std::cell::Cell::new(None) };
-    }
-    let now = std::time::Instant::now();
-    if let Some((at, avail)) = CACHED.get()
-        && avail >= 2 * ADMISSION_MARGIN
-        && now.duration_since(at) < ADMISSION_POLL
-    {
-        return true;
-    }
-    let avail = available_memory();
-    CACHED.set(Some((now, avail)));
-    avail >= ADMISSION_MARGIN
-}
+/// The working-set memory budget assumed per lane when sizing initial lane count and reserving headroom for newly
+/// forked lanes before their private pages materialize in `memory.current`.
+pub(super) const LANE_MEMORY: u64 = 1536 << 20;
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
@@ -2352,7 +2387,7 @@ pub(super) fn publish_unbuilt(dir: &Path, names: &[String], selected: &[bool], r
 
 /// The memory a lane needs to start a module (see [`admits`]): a build near its memory limit holds lanes back rather than
 /// have the kernel kill one.
-const ADMISSION_MARGIN: u64 = 1 << 30;
+const ADMISSION_MARGIN: u64 = LANE_MEMORY;
 /// How often a lane held back for memory looks again.
 const ADMISSION_POLL: Duration = Duration::from_millis(250);
 /// How long a lane other than lane 0 stays held back, with at most one other lane building, before it retires and gives
@@ -2363,23 +2398,49 @@ const RETIRE_AFTER: Duration = Duration::from_secs(30);
 /// What a lane does about the next module it could start, by the build's memory.
 enum Admission { Start, Wait, Retire }
 
-/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
-/// headroom there counts the inactive file pages, which the kernel reclaims first).
-fn available_memory() -> u64 {
-    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
-    let mut available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
-        .expect("MemAvailable") * 1024;
-    let cgroup = fs::read_to_string("/proc/self/cgroup").expect("read /proc/self/cgroup");
-    let mut dir = Path::new("/sys/fs/cgroup").join(cgroup.trim().split_once("::").expect("a cgroup v2 path").1.trim_start_matches('/'));
+/// Parse the cgroup v2 relative path (`0::/...`) from `/proc/self/cgroup`.
+fn cgroup_v2_rel(proc_cgroup: &str) -> Option<&str> {
+    proc_cgroup.lines().find_map(|l| l.strip_prefix("0::"))
+}
+
+/// The calling process's cgroup v2 directory under `/sys/fs/cgroup`, if available.
+pub(super) fn self_cgroup_v2_dir() -> Option<PathBuf> {
+    let cgroup = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let rel = cgroup_v2_rel(&cgroup)?;
+    Some(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
+}
+
+/// Tighten `available` by every bounded cgroup v2 directory from `dir` up to and including `root` (which may itself
+/// carry `memory.max`/`memory.high` inside a cgroup namespace `0::/`), respecting both `memory.max` and `memory.high`
+/// and crediting reclaimable `inactive_file` pages bounded by `memory.current`.
+fn cgroup_available_in(mut dir: PathBuf, root: &Path, mut available: u64) -> u64 {
     loop {
         let read = |f: &str| fs::read_to_string(dir.join(f)).ok();
-        if let (Some(max), Some(current), Some(stat)) = (read("memory.max"), read("memory.current"), read("memory.stat"))
-            && let (Ok(max), Ok(current)) = (max.trim().parse::<u64>(), current.trim().parse::<u64>())
-        {
-            let inactive_file = stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()).unwrap_or(0);
-            available = available.min((max + inactive_file).saturating_sub(current));
+        let parse_limit = |f: &str| read(f).and_then(|s| s.trim().parse::<u64>().ok());
+        let limit = match (parse_limit("memory.max"), parse_limit("memory.high")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let (Some(limit), Some(current)) = (limit, parse_limit("memory.current")) {
+            let inactive_file = read("memory.stat")
+                .and_then(|stat| stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()))
+                .unwrap_or(0)
+                .min(current);
+            available = available.min(limit.saturating_add(inactive_file).saturating_sub(current));
         }
-        if !dir.pop() || dir == Path::new("/sys/fs") { return available; }
+        if dir == root || !dir.starts_with(root) || !dir.pop() { return available; }
+    }
+}
+
+/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
+/// headroom there counts the inactive file pages, which the kernel reclaims first).
+pub(super) fn available_memory() -> u64 {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+        .expect("MemAvailable") * 1024;
+    match self_cgroup_v2_dir() {
+        Some(dir) => cgroup_available_in(dir, Path::new("/sys/fs/cgroup"), available),
+        None => available,
     }
 }
 
@@ -2550,6 +2611,10 @@ impl Lane {
     /// `settled`; and whether any selected module this lane does not hold is unpublished. When `prefer_dep_end > 0`,
     /// ready modules `< prefer_dep_end` are preferred over `>= prefer_dep_end` without leaving lanes idle.
     fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
+        self.best_filtered(stripe, settled, |_| false, prefer_dep_end)
+    }
+
+    fn best_filtered(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool, skip: impl Fn(usize) -> bool, prefer_dep_end: usize) -> (Option<usize>, bool) {
         // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
         if self.released {
             self.released = false;
@@ -2562,7 +2627,7 @@ impl Lane {
         for k in self.deps..self.selected.len() {
             if !self.selected[k] || self.local[k] || self.is_published(k) { continue; }
             unfinished = true;
-            if self.is_claimed(k) || !(0..self.imports[k].len()).all(|i| {
+            if self.is_claimed(k) || skip(k) || !(0..self.imports[k].len()).all(|i| {
                 let j = self.imports[k][i];
                 self.is_published(j) && settled(j)
             }) { continue; }
@@ -3195,6 +3260,101 @@ mod tests {
         assert_eq!(fs::read(snap_dir.join("kernel.image")).unwrap(), b"fake-ws-kernel-image-bytes");
         assert_eq!(fs::read(snap_dir.join(super::super::driver::KERNEL_SECTIONS_FILE)).unwrap(), super::super::driver::encode_kernel_sections_pairs(&sections));
         let _ = fs::remove_dir_all(&ws_root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cgroup_v2_rel_parses_single_and_mixed_cgroup_files() {
+        assert_eq!(cgroup_v2_rel("0::/user.slice/user-1000.slice/session-1.scope\n"), Some("/user.slice/user-1000.slice/session-1.scope"));
+        assert_eq!(cgroup_v2_rel("1:name=systemd:/foo\n0::/app.slice/run.scope\n"), Some("/app.slice/run.scope"));
+        assert_eq!(cgroup_v2_rel("1:memory:/legacy\n"), None);
+    }
+
+    #[test]
+    fn cgroup_available_respects_tightest_ancestor_max_high_and_clamps_reclaimable() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-avail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let user_slice = root.join("user.slice/user-1000.slice");
+        let leaf = user_slice.join("session-1.scope");
+        fs::create_dir_all(&leaf).unwrap();
+
+        let gib = 1u64 << 30;
+        // Unbounded cgroup returns host MemAvailable unchanged.
+        fs::write(user_slice.join("memory.max"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 30 * gib);
+
+        // Ancestor memory.max tighter than host MemAvailable, crediting inactive_file.
+        fs::write(user_slice.join("memory.max"), format!("{}\n", 12 * gib)).unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", 5 * gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("anon {}\ninactive_file {}\n", 4 * gib, gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 8 * gib);
+
+        // memory.high tighter than memory.max also bounds available memory.
+        fs::write(user_slice.join("memory.high"), format!("{}\n", 10 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 6 * gib);
+
+        // Racy inactive_file > current is clamped so headroom never exceeds the cgroup limit.
+        fs::write(user_slice.join("memory.high"), "max\n").unwrap();
+        fs::write(user_slice.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(user_slice.join("memory.stat"), format!("inactive_file {}\n", 4 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 12 * gib);
+
+        // Tighter leaf limit wins over ancestor.
+        fs::write(leaf.join("memory.max"), format!("{}\n", 4 * gib)).unwrap();
+        fs::write(leaf.join("memory.current"), format!("{}\n", gib)).unwrap();
+        fs::write(leaf.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(leaf.clone(), &root, 30 * gib), 3 * gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgroup_available_inspects_bounded_root_for_nested_and_root_only_paths() {
+        let root = std::env::temp_dir().join(format!("leap-cgroup-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let nested = root.join("user.slice/session-1.scope");
+        fs::create_dir_all(&nested).unwrap();
+
+        let gib = 1u64 << 30;
+        // Root-only cgroup namespace path (`0::/` resolves to `root` itself).
+        assert_eq!(cgroup_v2_rel("0::/\n").map(|rel| root.join(rel.trim_start_matches('/'))), Some(root.clone()));
+        fs::write(root.join("memory.max"), format!("{}\n", 8 * gib)).unwrap();
+        fs::write(root.join("memory.high"), "max\n").unwrap();
+        fs::write(root.join("memory.current"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(root.join("memory.stat"), format!("inactive_file {}\n", gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 6 * gib);
+
+        // Tighter root memory.high bounds both root-only and nested paths when children are unbounded/looser.
+        fs::write(nested.join("memory.max"), "max\n").unwrap();
+        fs::write(nested.join("memory.current"), format!("{}\n", 2 * gib)).unwrap();
+        fs::write(root.join("memory.high"), format!("{}\n", 6 * gib)).unwrap();
+        assert_eq!(cgroup_available_in(root.clone(), &root, 30 * gib), 4 * gib);
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), 4 * gib);
+
+        // Tighter nested limit still overrides a looser bounded root.
+        fs::write(nested.join("memory.max"), format!("{}\n", 3 * gib)).unwrap();
+        fs::write(nested.join("memory.stat"), "inactive_file 0\n").unwrap();
+        assert_eq!(cgroup_available_in(nested.clone(), &root, 30 * gib), gib);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stripe_unclaim_releases_claim_for_reclaim_by_another_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-unclaim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe0 = Stripe::lane(dir.clone(), 0, 2);
+        let stripe1 = Stripe::lane(dir.clone(), 1, 2);
+        assert!(stripe0.claim_for(3, 0));
+        assert!(!stripe1.claim_for(3, 1));
+        assert_eq!(stripe0.claimed_by(3), Some(0));
+        stripe0.unclaim(3);
+        assert_eq!(stripe0.claimed_by(3), None);
+        assert!(stripe1.claim_for(3, 1));
+        assert_eq!(stripe1.claimed_by(3), Some(1));
         let _ = fs::remove_dir_all(&dir);
     }
 }
