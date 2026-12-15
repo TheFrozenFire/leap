@@ -665,17 +665,17 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
 theorem filter_pops {I T P : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
     (hit : NextPops it.next rest) {p : core.ops.function.FnMut P T Bool} {q : P → T → Bool}
     (hq : ∀ (c : P) x b c', p.call_mut c x = Result.ok (b, c') → b = q c x ∧ c' = c) :
-    NextPops (StdModel.filterNext it p) (fun f => (rest f.iter).filter (q f.predicate)) := by
+    NextPops (StdModel.filterNext it p) (fun f => (rest f.source).filter (q f.predicate)) := by
   suffices ∀ m out, StdModel.filterNext it p m = Result.ok out →
-      out.1 = ((rest m.iter).filter (q m.predicate)).head? ∧
-        (rest out.2.iter).filter (q out.2.predicate) = ((rest m.iter).filter (q m.predicate)).tail from
+      out.1 = ((rest m.source).filter (q m.predicate)).head? ∧
+        (rest out.2.source).filter (q out.2.predicate) = ((rest m.source).filter (q m.predicate)).tail from
     fun m m' o h => this m (o, m') h
   partial_induct StdModel.filterNext
   intro loop ih m out h
   obtain ⟨⟨item, it1⟩, hn, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := hit _ _ _ hn
   simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  cases hr : rest m.iter with
+  cases hr : rest m.source with
   | nil =>
     rw [hr] at ho hrest
     subst ho
