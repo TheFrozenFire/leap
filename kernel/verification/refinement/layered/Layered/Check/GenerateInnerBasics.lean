@@ -481,13 +481,11 @@ private theorem computationWhnfFields :
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at run
       peel run as ⟨node, read⟩
       cases node with
-      | Pi _ _ =>
-        unwind run
-        all_goals first
-          | exact False.elim (‹¬ True› trivial)
-          | obtain ⟨G', tail, outHandles, lastPresent⟩ :=
-              ih endCheck whnfBody fields' ev ctx _ run ck' fs last rfl G2 Δ post.inv post.outer present' handles
-            exact ⟨G', post.trans tail, outHandles, lastPresent⟩
+      | Pi domain codomain =>
+        simp only [bind_ok, ↓reduceIte] at run
+        obtain ⟨G', tail, outHandles, lastPresent⟩ :=
+          ih endCheck whnfBody fields' ev ctx _ run ck' fs last rfl G2 Δ post.inv post.outer present' handles
+        exact ⟨G', post.trans tail, outHandles, lastPresent⟩
       | _ =>
         all_goals
           unwind run
