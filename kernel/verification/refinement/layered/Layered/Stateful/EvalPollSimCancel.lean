@@ -450,8 +450,9 @@ private theorem l014_cancel_sort_step (own : Option InputId) (x : In Engine.sort
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.sort_level.member (en, v)).evalWith calls _ q =
-    .ok ((res, en'), rest) at run
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
+  rw [show members Engine.sort_level.index = Engine.sort_level.member from
+    member_eq% Engine.sort_level.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.sort_level.member at run
   obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
   have post := (ih Engine.whnf.index (en, v) q (r, en₁) mid step).2 legal ready
@@ -515,8 +516,9 @@ private theorem l014_cancel_source_sort_level_step (own : Option InputId) (x : I
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.source_sort_level.member (en, v, env₁, expr)).evalWith calls _ q =
-    .ok ((res, en'), rest) at run
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
+  rw [show members Engine.source_sort_level.index = Engine.source_sort_level.member from
+    member_eq% Engine.source_sort_level.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.source_sort_level.member at run
   obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
   have post := (ih Engine.sort_level.index (en, v) q (r, en₁) mid step).2 legal ready
@@ -550,8 +552,9 @@ private theorem l014_cancel_value_sort_level_step (own : Option InputId) (x : In
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.value_sort_level.member (en, v, expr)).evalWith calls _ q =
-    .ok ((res, en'), rest) at run
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
+  rw [show members Engine.value_sort_level.index = Engine.value_sort_level.member from
+    member_eq% Engine.value_sort_level.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.value_sort_level.member at run
   obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
   have post := (ih Engine.sort_level.index (en, v) q (r, en₁) mid step).2 legal ready
@@ -625,8 +628,9 @@ private theorem l014_cancel_signature_step (own : Option InputId) (x : In Engine
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.signature.member (en, n)).evalWith calls _ q =
-    .ok ((res, en'), rest) at run
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
+  rw [show members Engine.signature.index = Engine.signature.member from
+    member_eq% Engine.signature.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.signature.member at run
   obtain ⟨cached, _, run⟩ := bind_lift_ok run
   cases cached with
@@ -717,6 +721,7 @@ private theorem l014_cancel_ty_value_step (own : Option InputId) (x : In Engine.
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
   change (Twin.Body.Kernel.nbe.Engine.ty_value.member (en, ty)).evalWith calls _ q =
     .ok ((res, en'), rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.ty_value.member at run
@@ -726,7 +731,9 @@ private theorem l014_cancel_ty_value_step (own : Option InputId) (x : In Engine.
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
     exact .noReads (fun _ => ready) same.symm
   | Term env₁ e =>
-    exact (ih Engine.eval.index (en, env₁, e) q (res, en') rest (MBody.evalWith_call_ok run)).2 legal ready
+    have call := MBody.evalWith_call_ok (callCore := calls) (j := Engine.eval.index)
+      (x := (en, env₁, e)) run
+    exact (ih Engine.eval.index (en, env₁, e) q (res, en') rest call).2 legal ready
 
 private theorem l014_cancel_lam_domain_step (own : Option InputId) (x : In Engine.lam_domain.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.lam_domain.index x) (members Engine.lam_domain.index x) := by
@@ -737,6 +744,7 @@ private theorem l014_cancel_lam_domain_step (own : Option InputId) (x : In Engin
   rcases out with ⟨res, en'⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed res) en') q rest
   change (Twin.Body.Kernel.nbe.Engine.lam_domain.member (en, v)).evalWith calls _ q =
     .ok ((res, en'), rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.lam_domain.member at run
@@ -794,8 +802,8 @@ private theorem l014_cancel_probe_spines_loop_step (own : Option InputId) (x : I
   refine ⟨member_prefix consumed _ _ run, ?_⟩
   intro legal ready
   change x.2.1.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.probe_spines_loop.member x).evalWith calls _ q =
-    .ok (out, rest) at run
+  rw [show members Engine.probe_spines_loop.index = Engine.probe_spines_loop.member from
+    member_eq% Engine.probe_spines_loop.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.probe_spines_loop.member at run
   obtain ⟨⟨next, range⟩, _, run⟩ := bind_lift_ok run
   cases next with
@@ -841,7 +849,8 @@ private theorem l014_cancel_probe_spines_loop_step (own : Option InputId) (x : I
         exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
       · replace step := (evalWith_dite_neg equal).symm.trans step
         obtain ⟨⟨r, en₁⟩, after, comparison, step⟩ := bind_call_ok step
-        have post := (ih _ _ _ _ _ comparison).2 legal ready
+        have post : CancelMemberPost (cancelExit (resultFailed r) en₁) q after :=
+          (ih _ _ _ _ _ comparison).2 legal ready
         obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
         have readPrefix := consumed _ _ _ _ _ comparison
         rw [same] at run
@@ -866,6 +875,7 @@ private theorem l014_cancel_probe_spines_loop_step (own : Option InputId) (x : I
             obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
             rw [← Result.ok_injective finish]
             subst rest
+            change CancelMemberPost ⟨true, false, en₁.budget.reached, en₁.failure⟩ q after
             refine ⟨(fun h => by cases h), ?_⟩
             intro used cursor truePoll
             obtain ⟨done, _, _, reached, plain⟩ := post.2 used cursor truePoll
@@ -904,8 +914,9 @@ private theorem l014_cancel_probe_spines_step (own : Option InputId) (x : In Eng
   rcases x with ⟨en, a, b⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.probe_spines.member (en, a, b)).evalWith calls _ q =
-    .ok (out, rest) at run
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.probe_spines.index = Engine.probe_spines.member from
+    member_eq% Engine.probe_spines.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.probe_spines.member at run
   by_cases probing : core.option.Option.is_some en.probe = true
   · replace run := (evalWith_dite_pos probing).symm.trans run
@@ -998,8 +1009,9 @@ private theorem l014_cancel_conv_step (own : Option InputId) (x : In Engine.conv
   rcases x with ⟨en, a, b⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.conv.member (en, a, b)).evalWith calls _ q =
-    .ok (out, rest) at run
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.conv.index = Engine.conv.member from
+    member_eq% Engine.conv.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.conv.member at run
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨_, _, run⟩ := bind_lift_ok run
@@ -1040,6 +1052,7 @@ private theorem l014_cancel_native_operands_step (own : Option InputId) (x : In 
   rcases x with ⟨en, op, nativeName, lhs, rhs, whnf⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   change (Twin.Body.Kernel.nbe.Engine.native_operands.member (en, op, nativeName, lhs, rhs, whnf)).evalWith calls _ q =
     .ok (out, rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.native_operands.member at run
@@ -1290,6 +1303,7 @@ private theorem l014_cancel_as_nat_step (own : Option InputId) (x : In Engine.as
   rcases x with ⟨en, v⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   change (Twin.Body.Kernel.nbe.Engine.as_nat.member (en, v)).evalWith calls _ q =
     .ok (out, rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.as_nat.member at run
@@ -1316,6 +1330,7 @@ private theorem l014_cancel_pi_domain_step (own : Option InputId) (x : In Engine
   rcases x with ⟨en, pi⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   change (Twin.Body.Kernel.nbe.Engine.pi_domain.member (en, pi)).evalWith calls _ q =
     .ok (out, rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.pi_domain.member at run
@@ -1343,6 +1358,7 @@ private theorem l014_cancel_ty_pi_step (own : Option InputId) (x : In Engine.ty_
   rcases x with ⟨en, ty⟩
   intro legal ready
   change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   change (Twin.Body.Kernel.nbe.Engine.ty_pi.member (en, ty)).evalWith calls _ q =
     .ok (out, rest) at run
   unfold Twin.Body.Kernel.nbe.Engine.ty_pi.member at run
@@ -1414,8 +1430,9 @@ private theorem l014_cancel_type_level_step (own : Option InputId) (x : In Engin
   rcases x with ⟨en, v⟩
   intro legal ready
   change en.aborted = false at ready
-  change (Twin.Body.Kernel.nbe.Engine.type_level.member (en, v)).evalWith calls _ q =
-    .ok (out, rest) at run
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.type_level.index = Engine.type_level.member from
+    member_eq% Engine.type_level.index] at run
   unfold Twin.Body.Kernel.nbe.Engine.type_level.member at run
   obtain ⟨depth, _, run⟩ := bind_lift_ok run
   by_cases overflow : depth > en.depth_limit
@@ -1748,6 +1765,167 @@ private theorem l014_cancel_eval_step (own : Option InputId) (x : In Engine.eval
     have call := ih Engine.eval_leaf.index (en, env₁, e, packed) mid out rest (MBody.evalWith_call_ok run)
     exact cancel_compose_after_false cut falseBefore call.1 (eval_leaf_cancel_post call tailLegal ready)
 
+private theorem extra_eval_no_poll (view : nbe.View) (e : U32) :
+    (Twin.Body.Kernel.nbe.View.impl.extra view e).ReadsWithin
+      (fun site : PureSite => site ≠ .cancelPoll) := by
+  reads_within
+
+private theorem quiet_read_then_member {exit : CancelMemberExit}
+    {α : Type} {body : Body pureSignature α} {out : α} {q mid rest : Cursor pureSignature}
+    (quiet : body.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll))
+    (read : body.eval body.entry q = .ok (out, mid))
+    (suffix : ∃ used, mid = used ++ rest) (post : CancelMemberPost exit mid rest) :
+    CancelMemberPost exit q rest := by
+  obtain ⟨pre, cut, noPoll⟩ := quiet.eval_consumed read
+  exact cancel_compose_after_false cut ((allFalsePolls_iff_not_hasTruePoll _).mpr
+    (no_true_poll_of_no_poll noPoll)) suffix post
+
+private theorem eval_under_args_aborted (en : nbe.Engine) (env₁ : nbe.EnvId)
+    (args : Slice nbe.V) (body : U32) :
+    cancelInputAborted Engine.eval_under_args.index (en, env₁, args, body) = en.aborted := rfl
+
+private theorem eval_under_args_exit (res : core.result.Result nbe.V nbe.Fail) (en : nbe.Engine) :
+    cancelMemberExit Engine.eval_under_args.index (res, en) = cancelExit (resultFailed res) en := rfl
+
+private theorem eval_let_loop_exit (res : core.result.Result nbe.V nbe.Fail) (en : nbe.Engine) :
+    cancelMemberExit Engine.eval_let_loop.index (res, en) = cancelExit (resultFailed res) en := rfl
+
+private theorem eval_let_loop_under_args_post {own : Option InputId}
+    {en : nbe.Engine} {env₁ : nbe.EnvId} {args : Slice nbe.V} {body : U32}
+    {out : Out Engine.eval_let_loop.index} {q rest : Cursor pureSignature}
+    (post : L014CancelSpec own Engine.eval_under_args.index (en, env₁, args, body) q out rest)
+    (legal : AllReplies (LegalReply pureClosures own) q) (ready : en.aborted = false) :
+    CancelMemberPost (cancelMemberExit Engine.eval_let_loop.index out) q rest := by
+  rcases out with ⟨res, en'⟩
+  rw [eval_let_loop_exit]
+  have fields := post.2 legal ((eval_under_args_aborted en env₁ args body).trans ready)
+  rw [eval_under_args_exit] at fields
+  exact fields
+
+private theorem l014_cancel_eval_let_loop_step (own : Option InputId) (x : In Engine.eval_let_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_let_loop.index x)
+      (members Engine.eval_let_loop.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.eval_let_loop.index = Engine.eval_let_loop.member from
+    member_eq% Engine.eval_let_loop.index] at run
+  rcases x with ⟨e, en, env₁, body⟩
+  change en.aborted = false at ready
+  unfold Engine.eval_let_loop.member at run
+  obtain ⟨⟨res, en₁⟩, mid, step, run⟩ := bind_call_ok run
+  have post := ih Engine.eval.index (en, env₁, e) q (res, en₁) mid step
+  have fields : CancelMemberPost (cancelExit (resultFailed res) en₁) q mid := post.2 legal ready
+  cases res with
+  | Err err =>
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    subst mid
+    cases Result.ok_injective finish
+    exact fields
+  | Ok value =>
+    obtain ⟨pre, cut⟩ := post.1
+    have legal₁ := allReplies_suffix (cut ▸ legal)
+    have ready₁ := fields.1 rfl
+    refine cancel_compose_after_false cut (fields.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+    obtain ⟨view, _, run⟩ := bind_lift_ok run
+    obtain ⟨packed, next, read, run⟩ := bind_body_ok run
+    obtain ⟨_, readCut, _⟩ := (packed_eval_no_poll view body).eval_consumed read
+    have legal₂ := allReplies_suffix (readCut ▸ legal₁)
+    refine quiet_read_then_member (packed_eval_no_poll view body) read (member_prefix consumed _ _ run) ?_
+    obtain ⟨kind, _, run⟩ := bind_lift_ok run
+    obtain ⟨isLet, _, run⟩ := bind_lift_ok run
+    by_cases nested : isLet = true
+    · replace run := (evalWith_dite_pos nested).symm.trans run
+      obtain ⟨extraView, _, run⟩ := bind_lift_ok run
+      obtain ⟨index, _, run⟩ := bind_lift_ok run
+      obtain ⟨extra, after, read, run⟩ := bind_body_ok run
+      obtain ⟨_, readCut', _⟩ := (extra_eval_no_poll extraView index).eval_consumed read
+      have legal₃ := allReplies_suffix (readCut' ▸ legal₂)
+      refine quiet_read_then_member (extra_eval_no_poll extraView index) read (member_prefix consumed _ _ run) ?_
+      obtain ⟨nextValue, _, run⟩ := bind_lift_ok run
+      obtain ⟨nextBody, _, run⟩ := bind_lift_ok run
+      obtain ⟨⟨nextEnv, en₂⟩, extend, run⟩ := bind_lift_ok run
+      have mode := Rec.nbe.Engine.extend.rec_mode en₁.native en₁.wanted en₁.aborted en₁.probe
+        en₁ env₁ value (nextEnv, en₂) ⟨rfl, rfl, rfl, rfl⟩ extend
+      exact (ih Engine.eval_let_loop.index (nextValue, en₂, nextEnv, nextBody) after out rest
+        (MBody.evalWith_call_ok run)).2 legal₃ (mode.2.2.2.1.trans ready₁)
+    · replace run := (evalWith_dite_neg nested).symm.trans run
+      obtain ⟨args, _, run⟩ := bind_lift_ok run
+      have call := MBody.evalWith_call_ok run
+      exact eval_let_loop_under_args_post (ih Engine.eval_under_args.index (en₁, env₁, args, body)
+        next out rest call) legal₂ ready₁
+
+private theorem l014_cancel_eval_compound_step (own : Option InputId) (x : In Engine.eval_compound.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.eval_compound.index x)
+      (members Engine.eval_compound.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.eval_compound.index = Engine.eval_compound.member from
+    member_eq% Engine.eval_compound.index] at run
+  rcases x with ⟨en, env₁, packed⟩
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  unfold Engine.eval_compound.member at run
+  obtain ⟨kind, _, run⟩ := bind_lift_ok run
+  cases kind <;> dsimp only at run
+  case Bound | Free | «Sort» | Const | Nat | Str =>
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
+    change Result.fail Error.panic = Result.ok out at finish
+    simp at finish
+  case Lam | Pi =>
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨⟨dom, body⟩, _, finish⟩ := bind_eq_ok finish
+    obtain ⟨⟨value, en₁⟩, push, finish⟩ := bind_eq_ok finish
+    have mode := Rec.nbe.Engine.push.rec_mode en.native en.wanted en.aborted en.probe
+      en _ (value, en₁) ⟨rfl, rfl, rfl, rfl⟩ push
+    cases Result.ok_injective finish
+    exact cancel_no_reads same.symm (fun _ => mode.2.2.2.1.trans ready)
+  case App =>
+    obtain ⟨⟨fn, arg⟩, _, run⟩ := bind_lift_ok run
+    have call := MBody.evalWith_call_ok (callCore := calls) (j := Engine.eval_app.index) (x := (en, env₁, fn, arg)) run
+    exact (ih Engine.eval_app.index (en, env₁, fn, arg) q out rest call).2 legal ready
+  case Let =>
+    obtain ⟨view, _, run⟩ := bind_lift_ok run
+    obtain ⟨index, _, run⟩ := bind_lift_ok run
+    obtain ⟨extra, mid, read, run⟩ := bind_body_ok run
+    obtain ⟨_, cut, _⟩ := (extra_eval_no_poll view index).eval_consumed read
+    have legal₁ := allReplies_suffix (cut ▸ legal)
+    refine quiet_read_then_member (extra_eval_no_poll view index) read (member_prefix consumed _ _ run) ?_
+    obtain ⟨value, _, run⟩ := bind_lift_ok run
+    obtain ⟨body, _, run⟩ := bind_lift_ok run
+    have call := MBody.evalWith_call_ok (callCore := calls) (j := Engine.eval_let.index)
+      (x := (en, env₁, value, body)) run
+    exact (ih Engine.eval_let.index (en, env₁, value, body) mid out rest call).2 legal₁ ready
+  case Proj =>
+    obtain ⟨expr, _, run⟩ := bind_lift_ok run
+    obtain ⟨view, _, run⟩ := bind_lift_ok run
+    obtain ⟨index, _, run⟩ := bind_lift_ok run
+    obtain ⟨extra, mid, read, run⟩ := bind_body_ok run
+    obtain ⟨_, cut, _⟩ := (extra_eval_no_poll view index).eval_consumed read
+    have legal₁ := allReplies_suffix (cut ▸ legal)
+    refine quiet_read_then_member (extra_eval_no_poll view index) read (member_prefix consumed _ _ run) ?_
+    obtain ⟨projName, _, run⟩ := bind_lift_ok run
+    obtain ⟨field, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨res, en₁⟩, after, call, run⟩ := bind_call_ok run
+    have evaluated := ih Engine.eval.index (en, env₁, expr) mid (res, en₁) after call
+    have post : CancelMemberPost (cancelExit (resultFailed res) en₁) mid after := evaluated.2 legal₁ ready
+    cases res with
+    | Err _ =>
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+      subst after
+      cases Result.ok_injective finish
+      exact post
+    | Ok val =>
+      obtain ⟨pre, cut⟩ := evaluated.1
+      have projected := ih Engine.project.index (en₁, val, projName, field) after out rest
+        (MBody.evalWith_call_ok (callCore := calls) (j := Engine.project.index)
+          (x := (en₁, val, projName, field)) run)
+      exact cancel_compose_after_false cut (post.false_of_success cut rfl) projected.1
+        (projected.2 (allReplies_suffix (cut ▸ legal₁)) (post.1 rfl))
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.sort_level.index
@@ -1795,12 +1973,18 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.eval.index
   · subst i
     exact l014_cancel_eval_step own x
+  by_cases member : i = Engine.eval_compound.index
+  · subst i
+    exact l014_cancel_eval_compound_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
   by_cases member : i = Engine.conv_types.index
   · subst i
     exact l014_cancel_conv_types_step own x
+  by_cases member : i = Engine.eval_let_loop.index
+  · subst i
+    exact l014_cancel_eval_let_loop_step own x
   by_cases member : i = Engine.eval_let.index
   · subst i
     exact l014_cancel_eval_let_step own x
