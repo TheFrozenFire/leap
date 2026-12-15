@@ -4,6 +4,7 @@ public import LeapRefinement.Transfer.Twin.DeclarationM4
 public import LeapRefinement.Transfer.Twin.FixedInputReplay
 public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Transfer.Twin.ParseViewNames
+public import LeapRefinement.Transfer.Twin.ParseViews
 public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public meta import Lean
 meta import LeapRefinement.Transfer.Derive
@@ -1358,6 +1359,353 @@ theorem inductive.dependencies.check_loop8_loop0_src
         _ _ _ (MBody.evalWith_call_ok hrun) hw0 hq0
   · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
     rw [ite_eq_right hlt]
+    exact (MBody.evalWith_lift_ok hrun).1
+
+private theorem declaration_resolving_loop0_terms :
+    ∀ dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop0
+        dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop0
+  intro loop ih dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · split at hs
+    · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, _, _, _⟩, _, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have hrec := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+      exact hrec
+    · cases Result.ok_injective hs
+      cases Result.ok_injective h
+      rfl
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    rfl
+
+private theorem declaration_resolving_loop1_terms :
+    ∀ dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop1
+        dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop1
+  intro loop ih dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · split at hs
+    · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, _, _, _⟩, _, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have hrec := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+      exact hrec
+    · cases Result.ok_injective hs
+      cases Result.ok_injective h
+      rfl
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    rfl
+
+private theorem declaration_resolving_loop2_terms :
+    ∀ dw input d seen needed missing i i1 i2 i3 rules b induct i4 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop2
+        dw input d seen needed missing i i1 i2 i3 rules b induct i4 = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop2
+  intro loop ih dw input d seen needed missing i i1 i2 i3 rules b induct i4 out h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · split at hs
+    · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, _, _, _⟩, _, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have hrec := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+      exact hrec
+    · cases Result.ok_injective hs
+      cases Result.ok_injective h
+      rfl
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    rfl
+
+private theorem declaration_resolving_terms
+    {self : inductive.dependencies.DependencyWalk} {input : parse.Input} {d : env.Decl}
+    {seen needed : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {missing : Usize}
+    {out : inductive.dependencies.DependencyWalk ×
+      std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize}
+    (h : inductive.dependencies.DependencyWalk.declaration_resolving
+      self input d seen needed missing = ok out) :
+    out.1.terms = self.terms := by
+  unfold inductive.dependencies.DependencyWalk.declaration_resolving at h
+  obtain ⟨v, _, h⟩ := bind_eq_ok h
+  cases hk : d.kind with
+  | Axiom | Opaque =>
+    rw [hk] at h
+    cases Result.ok_injective h
+    rfl
+  | Definition _ _ =>
+    rw [hk] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  | Inductive _ _ _ _ _ _ _ _ _ =>
+    rw [hk] at h
+    obtain ⟨⟨_, _, _, _, _⟩, h0, h1⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h1
+    have ht1 := declaration_resolving_loop1_terms _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1
+    have ht0 := declaration_resolving_loop0_terms _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h0
+    exact ht1.trans ht0
+  | Constructor _ _ _ =>
+    rw [hk] at h
+    obtain ⟨⟨_, _, _, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases Result.ok_injective h
+    rfl
+  | Recursor _ _ _ _ _ _ _ =>
+    rw [hk] at h
+    obtain ⟨⟨_, _, _, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have ht2 := declaration_resolving_loop2_terms _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+    exact ht2
+  | Quot _ =>
+    rw [hk] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _, _, _⟩, _, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨o1, _, h⟩ := bind_eq_ok h
+        cases o1 with
+        | none =>
+          cases Result.ok_injective h
+          rfl
+        | some _ =>
+          obtain ⟨⟨_, _, _, _⟩, _, h⟩ := bind_eq_ok h
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          cases Result.ok_injective h
+          rfl
+      · cases Result.ok_injective h
+        rfl
+    · cases Result.ok_injective h
+      rfl
+
+private theorem expressions_resolving_loop_terms :
+    ∀ dw seen needed missing out,
+      inductive.dependencies.DependencyWalk.expressions_resolving_loop dw seen needed missing = ok out →
+      out.1.terms = dw.terms := by
+  partial_induct inductive.dependencies.DependencyWalk.expressions_resolving_loop
+  intro loop ih dw seen needed missing out h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · obtain ⟨⟨o, _⟩, _, hs⟩ := bind_eq_ok hs
+    simp only [Aeneas.Std.uncurry_apply_pair] at hs
+    cases o with
+    | none =>
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      rfl
+    | some _ =>
+      obtain ⟨⟨_, _⟩, _, hs⟩ := bind_eq_ok hs
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs
+      split at hs
+      · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨_, _, _, _, _, _⟩, _, hs⟩ := bind_eq_ok hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        have hrec := ih _ _ _ _ _ h
+        exact hrec
+      · cases Result.ok_injective hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        have hrec := ih _ _ _ _ _ h
+        exact hrec
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    rfl
+
+/-- `dependencies::check`'s outer resolution loop (`inductive/dependencies.rs:285-311`): while unresolved
+dependencies remain, it advances `next` through `dw.names`, looking up each declaration in `i.env.decls` and
+expanding it via `declaration_resolving` and `expressions_resolving` (both preserving `dw.terms`), and when the
+queue drains with unresolved dependencies left it reports the error via `check_loop8_loop0`. -/
+theorem inductive.dependencies.check_loop8_src
+    {inds : Slice inductive.Ind} {i : parse.Input} {known : nbe.Known}
+    {native_names : Array (Option U32) 5#usize} {string_names : Array (Option U32) 3#usize}
+    {character_names : Array (Option U32) 2#usize}
+    {dw : inductive.dependencies.DependencyWalk} {i1 : Usize}
+    {needed : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {missing : Usize} {names : alloc.vec.Vec U32}
+    {seen_names : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {next : Usize} {t t1 t2 : term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : _root_.Sum Unit (_root_.Sum (error_ast.Error error.Diagnostic) (error_ast.Error error.Diagnostic))}
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord i.env.names.base)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref i.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnm : ∀ fm, (alloc.sync.Arc.deref i.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ fm, i.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hpacked : FlatBaseOK PageRecordKind.PackedNode.record dw.terms.scope.packed.base)
+    (hextra : FlatBaseOK PageRecordKind.ArrayU322.record dw.terms.scope.extra.base)
+    (hstrs : FlatBaseOK PageRecordKind.ArcString.record dw.terms.scope.strs.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8 inds i known native_names
+        string_names character_names dw i1 needed missing names seen_names next t t1 t2).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8 inds i known native_names
+        string_names character_names dw i1 needed missing names seen_names next t t1 t2).entry q =
+        ok (r, rest)) :
+    inductive.dependencies.check_loop8 inds i known native_names string_names character_names
+      dw i1 needed missing names seen_names next t t1 t2 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8.eq_body] at h
+  let spec : (u : Unit) →
+      (Slice inductive.Ind × parse.Input × nbe.Known × Array (Option U32) 5#usize ×
+        Array (Option U32) 3#usize × Array (Option U32) 2#usize ×
+        inductive.dependencies.DependencyWalk × Usize ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize ×
+        alloc.vec.Vec U32 ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize ×
+        term.Terms × term.Terms × term.Terms) →
+      Cursor pureSignature →
+      _root_.Sum Unit (_root_.Sum (error_ast.Error error.Diagnostic) (error_ast.Error error.Diagnostic)) →
+      Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      p.2.1 = i → p.2.2.2.2.2.2.1.terms = dw.terms → AllReplies (LegalReply pureClosures own) q →
+      inductive.dependencies.check_loop8 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
+        p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_
+    () (inds, i, known, native_names, string_names, character_names, dw, i1, needed, missing, names,
+      seen_names, next, t, t1, t2) q r rest h rfl rfl hq
+  intro _ p callCore hcall q0 w0 mid0 hrun hinp hterms hq0
+  obtain ⟨ind, inp, kn, nn, sn, cn, dwl, idx, need, miss, nms, seen, nxt, t0, t0', t0''⟩ := p
+  dsimp only at hrun hinp hterms ⊢
+  subst inp
+  rw [inductive.dependencies.check_loop8]
+  obtain ⟨s, midS, sRun, hrun⟩ := MBody.evalWith_bind_ok hrun
+  obtain ⟨s1, midS1, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+  by_cases hmiss : (miss != 0#usize) = true
+  · replace sRun := (evalWith_dite_pos hmiss).symm.trans sRun
+    rw [ite_eq_left hmiss]
+    by_cases hlt : nxt < dwl.names.len
+    · replace sRun := (evalWith_dite_pos hlt).symm.trans sRun
+      rw [ite_eq_left hlt]
+      obtain ⟨nm, hnm', sRun⟩ := bind_lift_ok sRun
+      obtain ⟨next1, hnext1, sRun⟩ := bind_lift_ok sRun
+      obtain ⟨m, hm, sRun⟩ := bind_lift_ok sRun
+      have hmEq : m = alloc.sync.Arc.deref i.env.decls := (Result.ok_injective hm).symm
+      obtain ⟨o, midO, hget, sRun⟩ := bind_body_ok sRun
+      have hget' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+          PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m nm = ok o :=
+        Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl (hmEq ▸ hdecls) hq0 hget
+      obtain ⟨pO, hpO⟩ := body_prefix _ _ hget
+      have hqO : AllReplies (LegalReply pureClosures own) midO := allReplies_suffix (hpO ▸ hq0)
+      rw [hnm', bind_ok, hnext1, bind_ok, hm, bind_ok, hget', bind_ok]
+      cases o with
+      | none =>
+        obtain ⟨hsEq, hmidS⟩ := MBody.evalWith_lift_ok sRun
+        cases Result.ok_injective hsEq
+        obtain ⟨hs1Eq, hmidS1⟩ := MBody.evalWith_lift_ok s1Run
+        cases Result.ok_injective hs1Eq
+        rw [bind_ok, bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
+        exact hcall () (ind, i, kn, nn, sn, cn, dwl, idx, need, miss, nms, seen, next1, t0, t0', t0'')
+          _ _ _ (MBody.evalWith_call_ok hrun) rfl hterms (hmidS1 ▸ hmidS ▸ hqO)
+      | some d =>
+        dsimp only
+        obtain ⟨d1, hd1, sRun⟩ := bind_lift_ok sRun
+        obtain ⟨⟨walk, sn1, nd1, m1⟩, midD, hdecl, sRun⟩ := bind_body_ok sRun
+        have hdecl' := Leap.Host.Transfer.inductive.dependencies.DependencyWalk.declaration_resolving_src hnm hloc hqO hdecl
+        have hwalkT : walk.terms = dw.terms := (declaration_resolving_terms hdecl').trans hterms
+        obtain ⟨pD, hpD⟩ := body_prefix _ _ hdecl
+        have hqD : AllReplies (LegalReply pureClosures own) midD := allReplies_suffix (hpD ▸ hqO)
+        rw [hd1, bind_ok, hdecl', bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
+        by_cases hm1 : m1 = 0#usize
+        · replace sRun := (evalWith_dite_pos hm1).symm.trans sRun
+          rw [ite_eq_left hm1]
+          obtain ⟨hsEq, _⟩ := MBody.evalWith_lift_ok sRun
+          cases Result.ok_injective hsEq
+          obtain ⟨hs1Eq, _⟩ := MBody.evalWith_lift_ok s1Run
+          cases Result.ok_injective hs1Eq
+          rw [bind_ok, bind_ok]
+          exact (MBody.evalWith_lift_ok hrun).1
+        · replace sRun := (evalWith_dite_neg hm1).symm.trans sRun
+          rw [ite_eq_right hm1]
+          obtain ⟨⟨walk1, sn2, nd2, m2⟩, midE, hexpr, sRun⟩ := bind_body_ok sRun
+          have hexpr' : inductive.dependencies.DependencyWalk.expressions_resolving
+              walk sn1 nd1 m1 = ok (walk1, sn2, nd2, m2) :=
+            inductive.dependencies.DependencyWalk.expressions_resolving_src
+              (by simpa [hwalkT] using hpacked) (by simpa [hwalkT] using hextra)
+              (by simpa [hwalkT] using hstrs) hqD hexpr
+          have hwalk1T : walk1.terms = dw.terms :=
+            (expressions_resolving_loop_terms _ _ _ _ _ hexpr').trans hwalkT
+          obtain ⟨pE, hpE⟩ := body_prefix _ _ hexpr
+          have hqE : AllReplies (LegalReply pureClosures own) midE := allReplies_suffix (hpE ▸ hqD)
+          obtain ⟨hsEq, hmidS⟩ := MBody.evalWith_lift_ok sRun
+          simp only [Aeneas.Std.uncurry_apply_pair] at hsEq
+          cases Result.ok_injective hsEq
+          obtain ⟨hs1Eq, hmidS1⟩ := MBody.evalWith_lift_ok s1Run
+          cases Result.ok_injective hs1Eq
+          rw [hexpr', bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair]
+          rw [bind_ok, bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair]
+          exact hcall () (ind, i, kn, nn, sn, cn, walk1, idx, nd2, m2, nms, sn2, next1, t0, t0', t0'')
+            _ _ _ (MBody.evalWith_call_ok hrun) rfl hwalk1T (hmidS1 ▸ hmidS ▸ hqE)
+    · replace sRun := (evalWith_dite_neg hlt).symm.trans sRun
+      rw [ite_eq_right hlt]
+      obtain ⟨hsEq, hmidS⟩ := MBody.evalWith_lift_ok sRun
+      cases Result.ok_injective hsEq
+      rw [bind_ok]
+      have hmissNe : miss ≠ 0#usize := by simpa using hmiss
+      replace s1Run := (evalWith_dite_neg hmissNe).symm.trans s1Run
+      rw [ite_eq_right hmissNe]
+      obtain ⟨s2, _, hl0, s1Run⟩ := bind_body_ok s1Run
+      have hl0' := inductive.dependencies.check_loop8_loop0_src hnames (hmidS ▸ hq0) hl0
+      rw [hl0', bind_ok]
+      obtain ⟨hs1Eq, _⟩ := MBody.evalWith_lift_ok s1Run
+      cases s2 with
+      | inl e =>
+        cases Result.ok_injective hs1Eq
+        rw [bind_ok]
+        exact (MBody.evalWith_lift_ok hrun).1
+      | inr u =>
+        obtain ⟨e, he, hs1Eq⟩ := bind_eq_ok hs1Eq
+        cases Result.ok_injective hs1Eq
+        rw [he, bind_ok, bind_ok]
+        exact (MBody.evalWith_lift_ok hrun).1
+  · replace sRun := (evalWith_dite_neg hmiss).symm.trans sRun
+    rw [ite_eq_right hmiss]
+    obtain ⟨hsEq, _⟩ := MBody.evalWith_lift_ok sRun
+    cases Result.ok_injective hsEq
+    rw [bind_ok]
+    have hmissEq : miss = 0#usize := Classical.byContradiction fun hne => hmiss (bne_iff_ne.mpr hne)
+    replace s1Run := (evalWith_dite_pos hmissEq).symm.trans s1Run
+    rw [ite_eq_left hmissEq]
+    obtain ⟨hs1Eq, _⟩ := MBody.evalWith_lift_ok s1Run
+    cases Result.ok_injective hs1Eq
+    rw [bind_ok]
     exact (MBody.evalWith_lift_ok hrun).1
 
 end Leap.Host.Transfer
