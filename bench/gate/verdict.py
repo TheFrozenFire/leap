@@ -89,7 +89,7 @@ def cold(out, name, failures):
 
 
 STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-redarg', 'mix-io', 'mix-closure', 'mix-module', 'mix-specialised', 'mix-chain', 'mix-hygienic', 'mix-hygienic-extern', 'mix-aux-other', 'mix-undefined', 'mix-again', 'dep-set', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
-                     'fault-install', 'mathlib', 'lsp-never', 'lsp-always', 'path-olean', 'path-source',
+                     'fault-install', 'mathlib', 'lsp-never', 'lsp-always', 'path-olean', 'path-source', 'path-symlink',
                      'native-olean-only', 'lsp-native-never-always', 'concurrent-plans']
 
 
