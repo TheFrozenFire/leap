@@ -1094,25 +1094,6 @@ private theorem view_node_const_of_cell {sc : scope_backend.Storage} {e : U32}
     exact ⟨empty, rfl⟩
   | _ => simp_all
 
-private theorem match_nv_const_eq {nv : scope_backend.NodeView} {tau : U32} {empty : Bool}
-    {f : U32 → Result (Option U32)}
-    (h : nv = .Const tau empty) :
-    (match nv with
-      | .Const tau _ => f tau
-      | _ => Result.ok none) = f tau := by
-  subst h
-  rfl
-
-private theorem match_nv_none_of_not_const {nv : scope_backend.NodeView}
-    {f : U32 → Result (Option U32)}
-    (h : ∀ tau empty, nv ≠ .Const tau empty) :
-    (match nv with
-      | .Const tau _ => f tau
-      | _ => Result.ok none) = Result.ok none := by
-  cases nv with
-  | Const tau empty => exact (h tau empty rfl).elim
-  | _ => rfl
-
 private theorem option_match_const_none {nd : expr_ast.Node}
     (lookup : U32 → Option U32)
     (h : ∀ tau us, nd ≠ .Const tau us) :
@@ -1333,7 +1314,7 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
   peel hcall as ⟨pT, spineT⟩
   obtain ⟨th, tArgs⟩ := pT
   have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) := terms_spine_SpineOf spineT
-  obtain ⟨thBound, _, tArgsBound⟩ := terms_spine_bounds ht tTailBound spineT
+  obtain ⟨thBound, _, _⟩ := terms_spine_bounds ht tTailBound spineT
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
   peel hcall as ⟨nvTh, readTh⟩
   obtain ⟨expAux, expCall, hcall⟩ := bind_eq_ok hcall
@@ -1370,11 +1351,7 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
       rw [ite_eq_left hm] at htrue
       rw [ite_eq_left hm]
       exact scanTodo_true_spec bArgsOK htrue
-    · have hmf : matched = false := by
-        cases matched with
-        | false => rfl
-        | true => exact (hm rfl).elim
-      have hfalse := todoCall
+    · have hfalse := todoCall
       rw [ite_eq_right hm] at hfalse
       have hfalseEq := (Result.ok_injective hfalse).symm
       rw [ite_eq_right hm]
@@ -1396,11 +1373,7 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
       · have h1' : x ∈ extra := by rwa [hvExtra] at h1
         exact bExtraBound x h1'
       · exact bArgsBound x h2
-    · have hmf : matched = false := by
-        cases matched with
-        | false => rfl
-        | true => exact (hm rfl).elim
-      rw [ite_eq_right hm, List.mem_singleton] at hx
+    · rw [ite_eq_right hm, List.mem_singleton] at hx
       rw [hx]
       exact hbi
   have hwalk : WalkOK (termCell t.scope) (fun _ => True) seen todo.val :=
