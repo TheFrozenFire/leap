@@ -3581,15 +3581,17 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
     }
 }
 
-/// The files Lean code opened for reading since [`record_file_reads`], each once by canonical path, which ends the
-/// recording.
-pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
-    let Some(mut meta) = Meta::enter(e) else { return Vec::new() };
-    let observed = meta.rt.io.take_observed().unwrap_or_default();
-    let mut reads: Vec<_> = observed.read.into_iter().map(|file| std::fs::canonicalize(&file).unwrap_or(file)).collect();
-    reads.sort();
-    reads.dedup();
-    reads
+/// The files Lean code opened for reading since [`record_file_reads`], preserving raw vs cwd-anchored lexical
+/// paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None` (declining
+/// cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
+/// `symlinkMetadata` (`lstat`), which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
+    let mut meta = Meta::enter(e)?;
+    let observed = meta.rt.io.take_observed()?;
+    if !observed.lstat.is_empty() {
+        return None;
+    }
+    Some(observed.read_details.into_iter().collect())
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
@@ -7312,7 +7314,11 @@ impl<C: Core> Elab<C> {
             Some(err(e.clone()))
         } else {
             let prev_file_obs = is_builtin_include_str.then(|| meta.rt.file_name_observed());
+            let prev_src_rel = is_builtin_include_str.then(|| meta.rt.io.set_source_relative_read(true));
             let r = meta.lean_meta_term_go(&kind, stx, expected, &fs);
+            if let Some(prev) = prev_src_rel {
+                meta.rt.io.set_source_relative_read(prev);
+            }
             if let Some(prev) = prev_file_obs && r.is_ok() {
                 meta.rt.set_file_name_observed(prev);
             }

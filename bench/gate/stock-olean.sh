@@ -826,6 +826,685 @@ PY
 row path-source $(( $? == 0 )) "$ps_detail"
 rm -rf "$w/ps-A" "$w/ps-checkout-B" "$w/home-ps-shared"
 
+# path-symlink: stock Lake parity for symlinked workspaces and individual symlinked `.lean` files with unequal
+# adjacent `include_str` data, numeric-only observations, symlink retargeting while old targets remain on disk,
+# portable cross-checkout `include_str` hits, editor (`leap serve`) direct+imported views, and `leap cache pack`
+# transitive isolation.
+mkdir -p "$w/psym-shared" "$w/psym-targets"
+printf 'from-target-dir\n' > "$w/psym-shared/data.txt"
+cat > "$w/psym-shared/Embed.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_file!" : term => return mkStrLit (← getFileName)
+def theFile : String := sym_file!
+def theData : String := (include_str "data.txt").trimAscii.toString
+#eval IO.println s!"EMBED_FILE={theFile} EMBED_DATA={theData}"
+end SymPkg
+LEAN
+cat > "$w/psym-shared/EmbedLen.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_len!" : term => return mkNatLit (← getFileName).utf8ByteSize
+def theLen : Nat := sym_len!
+end SymPkg
+LEAN
+cat > "$w/psym-shared/IncludeOnly.lean" <<'LEAN'
+namespace SymPkg
+def inclData : String := (include_str "data.txt").trimAscii.toString
+end SymPkg
+LEAN
+cat > "$w/psym-targets/v1.lean" <<'LEAN'
+import Lean
+namespace SymPkg
+open Lean Elab Term
+elab "sym_real_len!" : term => do return mkNatLit (← IO.FS.realPath (← getFileName)).toString.utf8ByteSize
+def realLen : Nat := sym_real_len!
+end SymPkg
+LEAN
+cp "$w/psym-targets/v1.lean" "$w/psym-targets/longer-v2.lean"
+
+make_psym_ws() {
+  local d=$1 data_text=$2 use_links=$3
+  mkdir -p "$d/SymPkg"
+  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "SymPkg"
+defaultTargets = ["SymPkg"]
+
+[[lean_lib]]
+name = "SymPkg"
+TOML
+  cat > "$d/SymPkg.lean" <<'LEAN'
+import SymPkg.Pure
+import SymPkg.Embed
+import SymPkg.EmbedLen
+import SymPkg.IncludeOnly
+import SymPkg.Obs
+LEAN
+  cat > "$d/SymPkg/Pure.lean" <<'LEAN'
+namespace SymPkg
+def pureVal : Nat := 13
+end SymPkg
+LEAN
+  cat > "$d/SymPkg/Obs.lean" <<'LEAN'
+import SymPkg.Pure
+import SymPkg.Embed
+import SymPkg.EmbedLen
+import SymPkg.IncludeOnly
+import Lean
+namespace SymPkg
+open Lean Elab Command
+run_cmd logInfo m!"OBS|FILE={theFile}|LEN={theLen}|DATA={theData}|INCL={inclData}|PURE={pureVal}"
+end SymPkg
+LEAN
+  printf '%s\n' "$data_text" > "$d/SymPkg/data.txt"
+  if [ "$use_links" = 1 ]; then
+    ln -s "$w/psym-shared/Embed.lean" "$d/SymPkg/Embed.lean"
+    ln -s "$w/psym-shared/EmbedLen.lean" "$d/SymPkg/EmbedLen.lean"
+    ln -s "$w/psym-shared/IncludeOnly.lean" "$d/SymPkg/IncludeOnly.lean"
+  else
+    cp "$w/psym-shared/Embed.lean" "$d/SymPkg/Embed.lean"
+    cp "$w/psym-shared/EmbedLen.lean" "$d/SymPkg/EmbedLen.lean"
+    cp "$w/psym-shared/IncludeOnly.lean" "$d/SymPkg/IncludeOnly.lean"
+  fi
+}
+
+# 1. Symlinked workspace (psym-link -> psym-real): stock Lake vs clean Leap + warm hit across link/real.
+make_psym_ws "$w/psym-real" "from-real-ws" 0
+ln -s "$w/psym-real" "$w/psym-link"
+(cd "$w/psym-link" && "$TC/lake" build SymPkg) > "$out/psym-lake-linkws.log" 2>&1; c_sym_lkl=$?
+HOME_NAME=psym-linkws build psym-linkws "$w/psym-link" --no-olean; c_sym_lwl=$?
+rm -rf "$w/psym-real/.lake/leap"
+HOME_NAME=psym-linkws build psym-realws-warm "$w/psym-real" --no-olean; c_sym_lwr=$?
+
+# 2. Individual symlinked `.lean` files with unequal adjacent `data.txt`: stock Lake vs clean Leap + portable cross-checkout hit + warm hits.
+make_psym_ws "$w/psym-ws-1" "from-ws-1" 1
+make_psym_ws "$w/psym-ws-checkout-2" "from-ws-2" 1
+make_psym_ws "$w/psym-ws-3" "from-ws-1" 1
+(cd "$w/psym-ws-1" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws1.log" 2>&1; c_sym_lk1=$?
+(cd "$w/psym-ws-checkout-2" && "$TC/lake" build SymPkg) > "$out/psym-lake-ws2.log" 2>&1; c_sym_lk2=$?
+HOME_NAME=psym-shared build psym-ws1 "$w/psym-ws-1" --no-olean; c_sym_w1=$?
+HOME_NAME=psym-shared build psym-ws3 "$w/psym-ws-3" --no-olean; c_sym_w3=$?
+cp "$w/psym-ws-3/.lake/leap/build/status.jsonl" "$out/psym-ws3.status.jsonl" 2>/dev/null || true
+HOME_NAME=psym-shared build psym-ws2 "$w/psym-ws-checkout-2" --no-olean; c_sym_w2=$?
+cp "$w/psym-ws-checkout-2/.lake/leap/build/status.jsonl" "$out/psym-ws2.status.jsonl" 2>/dev/null || true
+rm -rf "$w/psym-ws-1/.lake/leap" "$w/psym-ws-checkout-2/.lake/leap"
+HOME_NAME=psym-shared build psym-ws2-warm "$w/psym-ws-checkout-2" --no-olean; c_sym_w2w=$?
+HOME_NAME=psym-shared build psym-ws1-warm "$w/psym-ws-1" --no-olean; c_sym_w1w=$?
+cp "$w/psym-ws-1/.lake/leap/build/status.jsonl" "$out/psym-ws1-warm.status.jsonl" 2>/dev/null || true
+
+# 3. Retargeting both `.lean` source symlink (identical bytes!) and adjacent `data.txt` symlink while old targets remain on disk.
+mkdir -p "$w/psym-ret/SymPkg"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-ret/lean-toolchain"
+cat > "$w/psym-ret/lakefile.toml" <<'TOML'
+name = "SymPkg"
+defaultTargets = ["SymPkg"]
+
+[[lean_lib]]
+name = "SymPkg"
+TOML
+printf 'ret-v1\n' > "$w/psym-ret/d1.txt"
+printf 'ret-v2\n' > "$w/psym-ret/d2.txt"
+ln -s "../d1.txt" "$w/psym-ret/SymPkg/data.txt"
+ln -s "$w/psym-shared/IncludeOnly.lean" "$w/psym-ret/SymPkg/IncludeOnly.lean"
+ln -s "$w/psym-targets/v1.lean" "$w/psym-ret/SymPkg/RealObs.lean"
+cat > "$w/psym-ret/SymPkg.lean" <<'LEAN'
+import SymPkg.IncludeOnly
+import SymPkg.RealObs
+import Lean
+namespace SymPkg
+open Lean Elab Command
+run_cmd logInfo m!"RET|INCL={inclData}|REALLEN={realLen}"
+end SymPkg
+LEAN
+HOME_NAME=psym-ret build psym-ret-1 "$w/psym-ret" --no-olean; c_sym_r1=$?
+ln -sfn "../d2.txt" "$w/psym-ret/SymPkg/data.txt"
+ln -sfn "$w/psym-targets/longer-v2.lean" "$w/psym-ret/SymPkg/RealObs.lean"
+HOME_NAME=psym-ret build psym-ret-2 "$w/psym-ret" --no-olean; c_sym_r2=$?
+cp "$w/psym-ret/.lake/leap/build/status.jsonl" "$out/psym-ret-2.status.jsonl" 2>/dev/null || true
+
+# 4. Editor (`leap serve`): direct open of symlinked `SymPkg/Embed.lean` + open of `SymPkg/Obs.lean` importing symlinked modules.
+HOME="$w/home-psym-shared" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  python3 - "$BIN" "$w/psym-ws-checkout-2" > "$out/psym-lsp.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+bin_path, ws_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+def open_and_collect(target_rel):
+    target = ws_dir / target_rel
+    uri = "file://" + str(target)
+    text = target.read_text()
+    proc = subprocess.Popen(
+        ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+        cwd=str(ws_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    def send(msg):
+        body = json.dumps(msg).encode("utf-8")
+        proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+        proc.stdin.flush()
+    rx = bytearray()
+    def recv(deadline):
+        while True:
+            sep = rx.find(b"\r\n\r\n")
+            if sep != -1:
+                hdrs = {}
+                for line in rx[:sep].decode("ascii", "replace").split("\r\n"):
+                    k, _, v = line.partition(":")
+                    hdrs[k.strip().lower()] = v.strip()
+                n = int(hdrs.get("content-length", "0"))
+                end = sep + 4 + n
+                if len(rx) >= end:
+                    body = bytes(rx[sep + 4:end]); del rx[:end]
+                    return json.loads(body.decode("utf-8"))
+            rem = deadline - time.time()
+            if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+                return None
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk: return None
+            rx.extend(chunk)
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "rootUri": "file://" + str(ws_dir), "capabilities": {}}})
+    deadline = time.time() + 90
+    while (m := recv(deadline)) is not None:
+        if m.get("id") == 1: break
+    send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+    send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": text},
+        "dependencyBuildMode": "always",
+    }})
+    diags, saw_progress, saw_empty, done = [], False, False, False
+    while time.time() < deadline:
+        m = recv(deadline)
+        if m is None: break
+        method = m.get("method")
+        if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == uri:
+            diags = m["params"].get("diagnostics", [])
+            if saw_empty:
+                done = True; break
+        elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == uri:
+            pl = m["params"].get("processing", [])
+            if any(p.get("kind", 1) == 1 for p in pl):
+                saw_progress = True; saw_empty = False
+            else:
+                saw_empty = True
+                if saw_progress or diags or any(p.get("kind") == 2 for p in pl):
+                    done = True; break
+    send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+    send({"jsonrpc": "2.0", "method": "exit", "params": None})
+    try: proc.wait(timeout=10)
+    except subprocess.TimeoutExpired: proc.kill()
+    return {"done": done, "messages": [d.get("message", "") for d in diags], "errors": [d.get("message", "") for d in diags if d.get("severity", 1) == 1]}
+direct = open_and_collect("SymPkg/Embed.lean")
+imported = open_and_collect("SymPkg/Obs.lean")
+print(json.dumps({"direct": direct, "imported": imported}))
+sys.exit(0 if direct["done"] and imported["done"] else 1)
+PY
+c_sym_lsp=$?
+
+# 5. Release dependency `leap cache pack` isolation on symlinked dependency modules (portable IncludeOnly kept,
+# path-dependent EmbedLen + transitive UsesEmbed omitted).
+mkdir -p "$w/psym-pack/dep-repo/SymDep" "$w/psym-pack/app/App" "$w/psym-pack/out"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/dep-repo/lean-toolchain"
+cat > "$w/psym-pack/dep-repo/lakefile.toml" <<'TOML'
+name = "SymDep"
+defaultTargets = ["SymDep"]
+
+[[lean_lib]]
+name = "SymDep"
+TOML
+cat > "$w/psym-pack/dep-repo/SymDep/Pure.lean" <<'LEAN'
+namespace SymDep
+def depPure : Nat := 5
+end SymDep
+LEAN
+printf 'from-dep-dir\n' > "$w/psym-pack/dep-repo/SymDep/data.txt"
+ln -s "$w/psym-shared/IncludeOnly.lean" "$w/psym-pack/dep-repo/SymDep/IncludeOnly.lean"
+ln -s "$w/psym-shared/EmbedLen.lean" "$w/psym-pack/dep-repo/SymDep/EmbedLen.lean"
+cat > "$w/psym-pack/dep-repo/SymDep/UsesEmbed.lean" <<'LEAN'
+import SymDep.EmbedLen
+namespace SymDep
+def usesLen : Nat := SymPkg.theLen + 1
+end SymDep
+LEAN
+cat > "$w/psym-pack/dep-repo/SymDep.lean" <<'LEAN'
+import SymDep.Pure
+import SymDep.IncludeOnly
+import SymDep.EmbedLen
+import SymDep.UsesEmbed
+LEAN
+(cd "$w/psym-pack/dep-repo" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init)
+dep_rev=$(git -C "$w/psym-pack/dep-repo" rev-parse HEAD)
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/app/lean-toolchain"
+cat > "$w/psym-pack/app/lakefile.toml" <<TOML
+name = "App"
+defaultTargets = ["App"]
+
+[[require]]
+name = "SymDep"
+git = "$w/psym-pack/dep-repo"
+rev = "$dep_rev"
+
+[[lean_lib]]
+name = "App"
+TOML
+cat > "$w/psym-pack/app/App.lean" <<'LEAN'
+import SymDep
+def appVal : Nat := SymDep.depPure + SymDep.usesLen
+LEAN
+HOME_NAME=psym-pack build psym-pack-build "$w/psym-pack/app" --no-olean; c_sym_pb=$?
+HOME="$w/home-psym-pack" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3"' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
+  > "$out/psym-pack.log" 2>&1; c_sym_pk=$?
+
+# 6. Symlinked package dir (`ws/Pkg -> external/Pkg`) reading workspace-relative `data.txt` (`IO.FS.readFile "data.txt"`)
+# both directly and as a dependency (verifying `dependency-set.json` stamps `ws/data.txt`, not `external/data.txt`),
+# plus portable reuse from a real directory into a symlinked directory.
+mkdir -p "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/ws-sym" "$w/psym-cwd/ws-real/CwdPkg"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-sym/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-real/lean-toolchain"
+cat > "$w/psym-cwd/ext/CwdPkg/ReadCwd.lean" <<'LEAN'
+import Lean
+namespace CwdPkg
+open Lean Elab Term
+elab "read_cwd_data!" : term => do
+  return mkStrLit (← IO.FS.readFile "data.txt").trimAscii.toString
+def cwdData : String := read_cwd_data!
+#eval IO.println s!"CWDDATA={cwdData}"
+end CwdPkg
+LEAN
+cp "$w/psym-cwd/ext/CwdPkg/ReadCwd.lean" "$w/psym-cwd/ws-real/CwdPkg/ReadCwd.lean"
+for d in "$w/psym-cwd/ws-sym" "$w/psym-cwd/ws-real"; do
+  cat > "$d/lakefile.toml" <<'TOML'
+name = "CwdPkg"
+defaultTargets = ["CwdPkg"]
+
+[[lean_lib]]
+name = "CwdPkg"
+TOML
+  cat > "$d/CwdPkg.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+LEAN
+done
+ln -s "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/ws-sym/CwdPkg"
+printf 'A\n' > "$w/psym-cwd/ext/data.txt"
+printf 'A\n' > "$w/psym-cwd/ws-sym/data.txt"
+printf 'A\n' > "$w/psym-cwd/ws-real/data.txt"
+# Record in ws-real (real dir), then build ws-sym (symlinked dir) with A -> portable hit; then change ONLY
+# ws-sym/data.txt to B while ext/data.txt stays A -> MUST MISS and observe B (never external/data.txt).
+HOME_NAME=psym-cwd build psym-cwd-real "$w/psym-cwd/ws-real" --no-olean; c_sym_cr=$?
+HOME_NAME=psym-cwd build psym-cwd-sym1 "$w/psym-cwd/ws-sym" --no-olean; c_sym_cs1=$?
+cp "$w/psym-cwd/ws-sym/.lake/leap/build/status.jsonl" "$out/psym-cwd-sym1.status.jsonl" 2>/dev/null || true
+printf 'B\n' > "$w/psym-cwd/ws-sym/data.txt"
+HOME_NAME=psym-cwd build psym-cwd-sym2 "$w/psym-cwd/ws-sym" --no-olean; c_sym_cs2=$?
+cp "$w/psym-cwd/ws-sym/.lake/leap/build/status.jsonl" "$out/psym-cwd-sym2.status.jsonl" 2>/dev/null || true
+# Also verify `dependency-set.json` memo stamps `ws/data.txt` (not `ext/data.txt`) for a dependency whose
+# package directory is a symlink (`ws-dep-app/dep-pkg/CwdPkg -> ext/CwdPkg`):
+mkdir -p "$w/psym-cwd/dep-pkg" "$w/psym-cwd/app"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/dep-pkg/lean-toolchain"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/app/lean-toolchain"
+cat > "$w/psym-cwd/dep-pkg/lakefile.toml" <<'TOML'
+name = "CwdPkg"
+defaultTargets = ["CwdPkg"]
+
+[[lean_lib]]
+name = "CwdPkg"
+TOML
+ln -s "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/dep-pkg/CwdPkg"
+cat > "$w/psym-cwd/dep-pkg/CwdPkg.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+LEAN
+cat > "$w/psym-cwd/app/lakefile.toml" <<'TOML'
+name = "CwdApp"
+defaultTargets = ["CwdApp"]
+
+[[require]]
+name = "CwdPkg"
+path = "../dep-pkg"
+
+[[lean_lib]]
+name = "CwdApp"
+TOML
+cat > "$w/psym-cwd/app/CwdApp.lean" <<'LEAN'
+import CwdPkg.ReadCwd
+import Lean
+open Lean Elab Command
+run_cmd logInfo m!"APPCWD={CwdPkg.cwdData}"
+LEAN
+printf 'A\n' > "$w/psym-cwd/app/data.txt"
+find "$w/psym-cwd" -type f -exec touch -d '10 seconds ago' {} +
+HOME_NAME=psym-cwd-dep build psym-cwd-app1 "$w/psym-cwd/app" --no-olean; c_sym_ca1=$?
+HOME_NAME=psym-cwd-dep build psym-cwd-app2 "$w/psym-cwd/app" --no-olean; c_sym_ca2=$?
+cp "$w/psym-cwd/app/.lake/leap/dependency-set.json" "$out/psym-cwd-app-memo.json" 2>/dev/null || true
+printf 'B\n' > "$w/psym-cwd/app/data.txt"
+HOME_NAME=psym-cwd-dep build psym-cwd-app3 "$w/psym-cwd/app" --no-olean; c_sym_ca3=$?
+
+# 7. Default library `LibA` (`srcDir = "srcA"`) and non-default library `LibB` (`srcDir = "srcB"`) symlinking to one
+# shared file with distinct adjacent data: cold vs warm-after-A `leap lean srcB/LibB/M.lean` and `leap serve` MUST
+# choose `LibB` (`from-B`), never hijacking to cached default `LibA` (`from-A`).
+mkdir -p "$w/psym-nd/shared" "$w/psym-nd/ws/srcA/LibA" "$w/psym-nd/ws/srcB/LibB"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-nd/ws/lean-toolchain"
+cat > "$w/psym-nd/ws/lakefile.toml" <<'TOML'
+name = "NonDef"
+defaultTargets = ["LibA"]
+
+[[lean_lib]]
+name = "LibA"
+srcDir = "srcA"
+
+[[lean_lib]]
+name = "LibB"
+srcDir = "srcB"
+TOML
+cat > "$w/psym-nd/shared/M.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+elab "nd_info!" : term => do
+  let f ← getFileName
+  let m := (← getEnv).mainModule
+  return mkStrLit s!"MOD={m}|FILE={f}"
+def info : String := nd_info!
+def adj : String := (include_str "data.txt").trimAscii.toString
+#eval IO.println s!"ND|{info}|ADJ={adj}"
+LEAN
+printf 'from-target\n' > "$w/psym-nd/shared/data.txt"
+printf 'from-A\n' > "$w/psym-nd/ws/srcA/LibA/data.txt"
+printf 'from-B\n' > "$w/psym-nd/ws/srcB/LibB/data.txt"
+ln -s "$w/psym-nd/shared/M.lean" "$w/psym-nd/ws/srcA/LibA/M.lean"
+ln -s "$w/psym-nd/shared/M.lean" "$w/psym-nd/ws/srcB/LibB/M.lean"
+cat > "$w/psym-nd/ws/srcA/LibA.lean" <<'LEAN'
+import LibA.M
+LEAN
+cat > "$w/psym-nd/ws/srcB/LibB.lean" <<'LEAN'
+import LibB.M
+LEAN
+# Cold `leap lean srcB/LibB/M.lean` (no cached default plan yet):
+mkdir -p "$w/home-psym-nd/.cache/leap/toolchains"
+ln -sfn "$set" "$w/home-psym-nd/.cache/leap/toolchains/$LEAN_ELAN"
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" lean srcB/LibB/M.lean' _ "$w/psym-nd/ws" "$BIN" \
+  > "$out/psym-nd-cold.log" 2>&1; c_sym_ndc=$?
+# Now warm default target `LibA` ONLY, then run warm `leap lean srcB/LibB/M.lean` AND open `srcB/LibB/M.lean` in LSP:
+rm -rf "$w/psym-nd/ws/.lake/leap"
+HOME_NAME=psym-nd build psym-nd-warmA "$w/psym-nd/ws" --no-olean; c_sym_nda=$?
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'cd "$1" && exec -a leap "$2" lean srcB/LibB/M.lean' _ "$w/psym-nd/ws" "$BIN" \
+  > "$out/psym-nd-warm.log" 2>&1; c_sym_ndw=$?
+HOME="$w/home-psym-nd" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  python3 - "$BIN" "$w/psym-nd/ws" > "$out/psym-nd-lsp.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+bin_path, ws_dir = sys.argv[1], pathlib.Path(sys.argv[2])
+target = ws_dir / "srcB/LibB/M.lean"
+uri = "file://" + str(target)
+proc = subprocess.Popen(
+    ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+    cwd=str(ws_dir), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+)
+def send(msg):
+    body = json.dumps(msg).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    proc.stdin.flush()
+rx = bytearray()
+def recv(deadline):
+    while True:
+        sep = rx.find(b"\r\n\r\n")
+        if sep != -1:
+            hdrs = {}
+            for line in rx[:sep].decode("ascii", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                hdrs[k.strip().lower()] = v.strip()
+            n = int(hdrs.get("content-length", "0"))
+            end = sep + 4 + n
+            if len(rx) >= end:
+                body = bytes(rx[sep + 4:end]); del rx[:end]
+                return json.loads(body.decode("utf-8"))
+        rem = deadline - time.time()
+        if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+            return None
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk: return None
+        rx.extend(chunk)
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": None, "rootUri": "file://" + str(ws_dir), "capabilities": {}}})
+deadline = time.time() + 90
+while (m := recv(deadline)) is not None:
+    if m.get("id") == 1: break
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+    "textDocument": {"uri": uri, "languageId": "lean4", "version": 1, "text": target.read_text()},
+    "dependencyBuildMode": "always",
+}})
+diags, saw_progress, saw_empty, done = [], False, False, False
+while time.time() < deadline:
+    m = recv(deadline)
+    if m is None: break
+    method = m.get("method")
+    if method == "textDocument/publishDiagnostics" and m["params"].get("uri") == uri:
+        diags = m["params"].get("diagnostics", [])
+        if saw_empty:
+            done = True; break
+    elif method == "$/lean/fileProgress" and m["params"].get("textDocument", {}).get("uri") == uri:
+        pl = m["params"].get("processing", [])
+        if any(p.get("kind", 1) == 1 for p in pl):
+            saw_progress = True; saw_empty = False
+        else:
+            saw_empty = True
+            if saw_progress or diags or any(p.get("kind") == 2 for p in pl):
+                done = True; break
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
+try: proc.wait(timeout=10)
+except subprocess.TimeoutExpired: proc.kill()
+print(json.dumps({"done": done, "messages": [d.get("message", "") for d in diags], "errors": [d.get("message", "") for d in diags if d.get("severity", 1) == 1]}))
+sys.exit(0 if done else 1)
+PY
+c_sym_ndl=$?
+
+# 8. Temporary `IO.Process.setCurrentDir` into `sub` before relative reads (positive AND absent) with decoy at
+# workspace root: must decline caching so editing/creating the actual `sub/...` file after warmup is never masked
+# by the decoy at `ws/...`.
+mkdir -p "$w/psym-cd/ws/CdPkg" "$w/psym-cd/ws/sub"
+cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cd/ws/lean-toolchain"
+cat > "$w/psym-cd/ws/lakefile.toml" <<'TOML'
+name = "CdPkg"
+defaultTargets = ["CdPkg"]
+
+[[lean_lib]]
+name = "CdPkg"
+TOML
+printf 'decoy\n' > "$w/psym-cd/ws/data.txt"
+printf 'sub-v1\n' > "$w/psym-cd/ws/sub/data.txt"
+cat > "$w/psym-cd/ws/CdPkg/Pos.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_pos!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try IO.FS.readFile "data.txt" finally IO.Process.setCurrentDir orig
+  return mkStrLit txt.trimAscii.toString
+def posVal : String := cd_pos!
+#eval IO.println s!"CDPOS={posVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/Absent.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_absent!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try
+      let s ← IO.FS.readFile "opt.txt"
+      pure s.trimAscii.toString
+    catch _ => pure "missing"
+    finally IO.Process.setCurrentDir orig
+  return mkStrLit txt
+def absentVal : String := cd_absent!
+#eval IO.println s!"CDABS={absentVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/AbsentHandle.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "cd_absent_handle!" : term => do
+  let orig ← IO.currentDir
+  IO.Process.setCurrentDir (orig / "sub")
+  let txt ← try
+      let h ← IO.FS.Handle.mk "opt2.txt" .read
+      let s ← h.readToEnd
+      pure s.trimAscii.toString
+    catch _ => pure "missing2"
+    finally IO.Process.setCurrentDir orig
+  return mkStrLit txt
+def absentHandleVal : String := cd_absent_handle!
+#eval IO.println s!"CDABSH={absentHandleVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg/SymlinkMeta.lean" <<'LEAN'
+import Lean
+namespace CdPkg
+open Lean Elab Term
+elab "lstat_probe!" : term => do
+  let txt ← try
+      let m ← System.FilePath.symlinkMetadata "dangling.txt"
+      pure (if m.type == .symlink then "dangling-link" else "other")
+    catch _ => pure "absent"
+  return mkStrLit txt
+def lstatVal : String := lstat_probe!
+#eval IO.println s!"LSTAT={lstatVal}"
+end CdPkg
+LEAN
+cat > "$w/psym-cd/ws/CdPkg.lean" <<'LEAN'
+import CdPkg.Pos
+import CdPkg.Absent
+import CdPkg.AbsentHandle
+import CdPkg.SymlinkMeta
+LEAN
+HOME_NAME=psym-cd build psym-cd-1 "$w/psym-cd/ws" --no-olean; c_sym_cd1=$?
+printf 'sub-v2\n' > "$w/psym-cd/ws/sub/data.txt"
+printf 'created\n' > "$w/psym-cd/ws/sub/opt.txt"
+printf 'created2\n' > "$w/psym-cd/ws/sub/opt2.txt"
+ln -s "does-not-exist-target" "$w/psym-cd/ws/dangling.txt"
+HOME_NAME=psym-cd build psym-cd-2 "$w/psym-cd/ws" --no-olean; c_sym_cd2=$?
+
+psym_detail=$(python3 - "$w" "$out" "$c_sym_lkl" "$c_sym_lwl" "$c_sym_lwr" \
+  "$c_sym_lk1" "$c_sym_lk2" "$c_sym_w1" "$c_sym_w2" "$c_sym_w3" "$c_sym_w1w" "$c_sym_w2w" \
+  "$c_sym_r1" "$c_sym_r2" "$c_sym_lsp" "$c_sym_pb" "$c_sym_pk" \
+  "$c_sym_cr" "$c_sym_cs1" "$c_sym_cs2" "$c_sym_ca1" "$c_sym_ca2" "$c_sym_ca3" \
+  "$c_sym_ndc" "$c_sym_nda" "$c_sym_ndw" "$c_sym_ndl" "$c_sym_cd1" "$c_sym_cd2" <<'PY'
+import json, re, sys
+from pathlib import Path
+w, out = Path(sys.argv[1]), Path(sys.argv[2])
+codes = [int(x) for x in sys.argv[3:]]
+if any(c != 0 for c in codes):
+    print(f"FAIL nonzero exit codes {codes}"); sys.exit(1)
+
+def extract_obs(log_name):
+    txt = (out / f"{log_name}.log").read_text()
+    m = re.search(r"OBS\|FILE=([^|\n]+)\|LEN=(\d+)\|DATA=([^|\n]+)\|INCL=([^|\n]+)\|PURE=(\d+)", txt)
+    assert m, f"missing OBS line in {log_name}.log"
+    return m.group(0), m.groups()
+
+def status(name):
+    return {r["module"]: r for r in (json.loads(l) for l in (out / f"{name}.status.jsonl").read_text().splitlines() if l.strip())}
+
+# 1. Symlinked workspace: exact parity with Stock Lake + warm reuse across link/real.
+lk_l, lk_lg = extract_obs("psym-lake-linkws")
+lp_l, _ = extract_obs("psym-linkws")
+lp_rw, _ = extract_obs("psym-realws-warm")
+assert lp_l == lk_l, f"link-ws mismatch: leap={lp_l} vs stock={lk_l}"
+assert lk_lg[0] == str(w / "psym-real/SymPkg/Embed.lean"), f"unexpected real-ws path: {lk_lg}"
+assert lp_rw == lk_l and "Workspace modules up to date" in (out / "psym-realws-warm.log").read_text()
+
+# 2. Individual symlinked `.lean` files with unequal adjacent `data.txt`: exact Stock Lake parity + portable cross-checkout hit + no thrash.
+lk1, lk1g = extract_obs("psym-lake-ws1")
+lk2, lk2g = extract_obs("psym-lake-ws2")
+lp1, _ = extract_obs("psym-ws1")
+lp2, _ = extract_obs("psym-ws2")
+lp3, lp3g = extract_obs("psym-ws3")
+lp1w, _ = extract_obs("psym-ws1-warm")
+lp2w, _ = extract_obs("psym-ws2-warm")
+assert lp1 == lk1, f"ws1 mismatch: leap={lp1} vs stock={lk1}"
+assert lp2 == lk2, f"ws2 mismatch: leap={lp2} vs stock={lk2}"
+assert lk1g[0] == str(w / "psym-ws-1/SymPkg/Embed.lean") and lk1g[2] == "from-ws-1" and lk1g[3] == "from-ws-1"
+assert lk2g[0] == str(w / "psym-ws-checkout-2/SymPkg/Embed.lean") and lk2g[2] == "from-ws-2" and lk2g[3] == "from-ws-2"
+assert lp3g[0] == str(w / "psym-ws-3/SymPkg/Embed.lean") and lp3g[2] == "from-ws-1" and lp3g[3] == "from-ws-1"
+assert "from-target-dir" not in (out / "psym-ws1.log").read_text() and "from-target-dir" not in (out / "psym-ws2.log").read_text()
+s2, s3 = status("psym-ws2"), status("psym-ws3")
+assert s2["SymPkg.Pure"].get("cached") is True, "ws2 Pure must portably hit"
+assert not s2["SymPkg.Embed"].get("cached") and not s2["SymPkg.EmbedLen"].get("cached") and not s2["SymPkg.IncludeOnly"].get("cached"), f"ws2 must rebuild Embed/EmbedLen/IncludeOnly: {s2}"
+assert s3["SymPkg.Pure"].get("cached") is True and s3["SymPkg.IncludeOnly"].get("cached") is True, f"ws3 Pure+IncludeOnly must portably hit from ws1: {s3}"
+assert not s3["SymPkg.Embed"].get("cached") and not s3["SymPkg.EmbedLen"].get("cached"), f"ws3 Embed/EmbedLen must rebuild: {s3}"
+assert lp1w == lk1 and lp2w == lk2
+assert "Workspace modules up to date" in (out / "psym-ws2-warm.log").read_text(), "ws2-warm did not hit all cached modules"
+s1w = status("psym-ws1-warm")
+assert s1w["SymPkg.Pure"].get("cached") is True and s1w["SymPkg.Embed"].get("cached") is True and s1w["SymPkg.EmbedLen"].get("cached") is True, f"ws1-warm thrashed path-dependent modules: {s1w}"
+
+# 3. Retargeting both `.lean` source symlink (identical bytes) and `data.txt` symlink while old targets remain on disk.
+r1_txt = (out / "psym-ret-1.log").read_text()
+r2_txt = (out / "psym-ret-2.log").read_text()
+v1_len = len(str(w / "psym-targets/v1.lean"))
+v2_len = len(str(w / "psym-targets/longer-v2.lean"))
+assert v1_len != v2_len
+assert f"RET|INCL=ret-v1|REALLEN={v1_len}" in r1_txt, f"ret-1 wrong: {r1_txt}"
+assert f"RET|INCL=ret-v2|REALLEN={v2_len}" in r2_txt, f"ret-2 stale after retarget: {r2_txt}"
+sr2 = status("psym-ret-2")
+assert not sr2["SymPkg.IncludeOnly"].get("cached") and not sr2["SymPkg.RealObs"].get("cached"), f"retarget hit stale cache: {sr2}"
+assert (w / "psym-ret/d1.txt").is_file() and (w / "psym-targets/v1.lean").is_file(), "old targets must still exist on disk"
+
+# 4. Editor (`leap serve`): direct symlinked file AND imported symlinked modules match Stock Lake / CLI.
+lsp = json.loads((out / "psym-lsp.log").read_text().splitlines()[-1])
+assert not lsp["direct"]["errors"] and not lsp["imported"]["errors"], f"lsp errors: {lsp}"
+direct_all = "\n".join(lsp["direct"]["messages"])
+imported_all = "\n".join(lsp["imported"]["messages"])
+assert f"EMBED_FILE={w / 'psym-ws-checkout-2/SymPkg/Embed.lean'} EMBED_DATA=from-ws-2" in direct_all, f"lsp direct wrong: {direct_all}"
+assert "from-target-dir" not in direct_all and "psym-shared" not in direct_all
+assert lk2 in imported_all, f"lsp imported mismatch: want {lk2}, got {imported_all}"
+
+# 5. Release dependency pack isolation: Pure + IncludeOnly (2 modules) packed, EmbedLen + UsesEmbed + SymDep (3 path-dependent) omitted.
+pack_txt = (out / "psym-pack.log").read_text()
+assert "2 modules, 3 path-dependent omitted" in pack_txt, f"unexpected pack output: {pack_txt}"
+
+# 6. Symlinked package dir (`ws/Pkg -> ext/Pkg`) workspace-relative read (`data.txt`): portable hit from real dir
+# with A, then changing ONLY ws-sym/data.txt -> B (while ext/data.txt stays A) MUST miss and observe B.
+assert "CWDDATA=A" in (out / "psym-cwd-real.log").read_text()
+assert "CWDDATA=A" in (out / "psym-cwd-sym1.log").read_text()
+assert status("psym-cwd-sym1")["CwdPkg.ReadCwd"].get("cached") is True, "portable cwd read from real dir into symlinked dir should hit when ws-sym/data.txt == A"
+assert "CWDDATA=B" in (out / "psym-cwd-sym2.log").read_text(), "ws-sym/data.txt change A->B missed (stale external/data.txt?)"
+assert not status("psym-cwd-sym2")["CwdPkg.ReadCwd"].get("cached"), "CwdPkg.ReadCwd must rebuild when ws-sym/data.txt changes to B"
+cwd_memo = json.loads((out / "psym-cwd-app-memo.json").read_text())
+cwd_memo_paths = [f for f, _ in cwd_memo["files"]]
+assert str(w / "psym-cwd/app/data.txt") in cwd_memo_paths, f"dependency-set memo missing app/data.txt: {cwd_memo_paths}"
+assert str(w / "psym-cwd/ext/data.txt") not in cwd_memo_paths, f"dependency-set memo stamped wrong ext/data.txt: {cwd_memo_paths}"
+assert "APPCWD=A" in (out / "psym-cwd-app2.log").read_text()
+assert "APPCWD=B" in (out / "psym-cwd-app3.log").read_text(), "settled dependency-set memo failed to invalidate on app/data.txt A->B"
+
+# 7. Default LibA (srcDir=srcA) vs non-default LibB (srcDir=srcB) symlinking to one file: cold/warm `leap lean`
+# and `leap serve` MUST choose LibB (from-B), never hijacking to warmed default LibA (from-A).
+want_a = f"ND|MOD=LibA.M|FILE={w / 'psym-nd/ws/srcA/LibA/M.lean'}|ADJ=from-A"
+want_b = f"ND|MOD=LibB.M|FILE={w / 'psym-nd/ws/srcB/LibB/M.lean'}|ADJ=from-B"
+assert want_b in (out / "psym-nd-cold.log").read_text(), f"cold leap lean LibB wrong: {(out / 'psym-nd-cold.log').read_text()}"
+assert want_a in (out / "psym-nd-warmA.log").read_text(), f"warm LibA wrong: {(out / 'psym-nd-warmA.log').read_text()}"
+assert want_b in (out / "psym-nd-warm.log").read_text(), f"warm-after-A leap lean LibB hijacked: {(out / 'psym-nd-warm.log').read_text()}"
+ndl = json.loads((out / "psym-nd-lsp.log").read_text().splitlines()[-1])
+assert not ndl["errors"], f"non-default LibB LSP errors: {ndl}"
+assert want_b in "\n".join(ndl["messages"]), f"non-default LibB LSP hijacked: {ndl}"
+
+# 8. Temporary `IO.Process.setCurrentDir` positive + absent (`readFile` and `Handle.mk`) reads with workspace-root decoy,
+# plus `symlinkMetadata` (`lstat`) absent -> dangling symlink:
+cd1 = (out / "psym-cd-1.log").read_text()
+cd2 = (out / "psym-cd-2.log").read_text()
+assert "CDPOS=sub-v1" in cd1 and "CDABS=missing" in cd1 and "CDABSH=missing2" in cd1 and "LSTAT=absent" in cd1, f"psym-cd-1 wrong: {cd1}"
+assert "CDPOS=sub-v2" in cd2, f"psym-cd-2 stale after sub/data.txt edit (decoy ws/data.txt masked?): {cd2}"
+assert "CDABS=created" in cd2, f"psym-cd-2 stale after sub/opt.txt creation (readFile/metadata ENOENT missed?): {cd2}"
+assert "CDABSH=created2" in cd2, f"psym-cd-2 stale after sub/opt2.txt creation (Handle.mk ENOENT missed?): {cd2}"
+assert "LSTAT=dangling-link" in cd2, f"psym-cd-2 stale after dangling symlink replaced absent path (lstat cached?): {cd2}"
+
+print(f"link-ws/ws1/ws2 exact Lake parity, ws3 portable include_str hit, retarget v1({v1_len})->v2({v2_len}) ok, LSP direct+import ok, pack 2+3 omitted ok, symdir cwd A->B ok, non-default srcDir cold+warm+LSP ok, setCurrentDir decoy ok")
+PY
+)
+row path-symlink $(( $? == 0 )) "$psym_detail"
+rm -rf "$w/psym-shared" "$w/psym-targets" "$w/psym-real" "$w/psym-link" "$w/psym-ws-1" "$w/psym-ws-checkout-2" "$w/psym-ws-3" "$w/psym-ret" "$w/psym-pack" "$w/psym-cwd" "$w/psym-nd" "$w/psym-cd" "$w/home-psym-linkws" "$w/home-psym-shared" "$w/home-psym-ret" "$w/home-psym-pack" "$w/home-psym-cwd" "$w/home-psym-cwd-dep" "$w/home-psym-nd" "$w/home-psym-cd"
+
 # native-olean-only & lsp-native-never-always: pure-C native fixtures (root + dependency package) prebuilt with stock `lake build`.
 make_native_fixture() {
   local dir=$1

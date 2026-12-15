@@ -900,6 +900,18 @@ fn line_col(input: &str, pos: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// Clean `.` components and anchor relative paths against `base` without resolving symlinks.
+fn clean_lexical_path(base: &Path, path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() { path.to_path_buf() } else { base.join(path) };
+    let mut out = PathBuf::new();
+    for comp in joined.components() {
+        if !matches!(comp, std::path::Component::CurDir) {
+            out.push(comp.as_os_str());
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy)]
 enum ModRef {
     Seed(usize),
@@ -908,7 +920,7 @@ enum ModRef {
 
 enum Scanned {
     Ok {
-        real_file: PathBuf,
+        file: PathBuf,
         is_module: bool,
         imports: Vec<Import>,
     },
@@ -954,8 +966,9 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         Vec::new()
     };
 
-    // Wave-parallel BFS over target modules (and root modules when `kept` is non-empty) to read, parse, and
-    // canonicalize every reachable `.lean` header across cores.
+    // Wave-parallel BFS over target modules (and root modules when `kept` is non-empty) to read and parse
+    // every reachable `.lean` header across cores, preserving Lake's lexical `mod.leanFile` paths (workspace
+    // and package roots are already resolved by Lake; individual file/directory symlinks are not resolved).
     let mut discovered: FxHashSet<String> = FxHashSet::default();
     let mut frontier: Vec<(String, PathBuf)> = Vec::new();
     let mut read_files: Vec<PathBuf> = Vec::new();
@@ -990,21 +1003,18 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
     while !frontier.is_empty() {
         let batch = std::mem::take(&mut frontier);
         for (_, file) in &batch {
-            let abs = if file.is_absolute() { file.clone() } else { cwd.join(file) };
-            read_files.push(abs);
+            read_files.push(clean_lexical_path(cwd, file));
         }
         let results: Vec<(String, Scanned)> = super::par::map(&batch, |(name, file)| {
-            let res = match std::fs::read_to_string(file) {
+            let abs = clean_lexical_path(cwd, file);
+            let res = match std::fs::read_to_string(&abs) {
                 Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
                 Ok(text) => match parse_imports(&text) {
                     Err((pos, msg)) => {
                         let (line, col) = line_col(&text, pos);
                         Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
                     }
-                    Ok((is_module, imports)) => match std::fs::canonicalize(file) {
-                        Ok(real_file) => Scanned::Ok { real_file, is_module, imports },
-                        Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
-                    },
+                    Ok((is_module, imports)) => Scanned::Ok { file: abs, is_module, imports },
                 },
             };
             (name.clone(), res)
@@ -1082,8 +1092,8 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             find_ws_lib(name).map(ModRef::Lib)
         }.ok_or_else(|| format!("unknown module {name}"))?;
 
-        let (real_file, is_module, imports) = match scanned.get(name) {
-            Some(Scanned::Ok { real_file, is_module, imports }) => (real_file.clone(), *is_module, imports.clone()),
+        let (file, is_module, imports) = match scanned.get(name) {
+            Some(Scanned::Ok { file, is_module, imports }) => (file.clone(), *is_module, imports.clone()),
             Some(Scanned::Err(e)) => return Err(e.clone()),
             None => return Err(format!("missing header scan for {name}")),
         };
@@ -1125,7 +1135,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         done.insert(name.to_owned());
         rows.push(Module {
             name: name.to_owned(),
-            file: real_file,
+            file,
             package: pkg_id,
             module: is_module,
             imports,
@@ -1360,6 +1370,82 @@ mod tests {
         })).unwrap();
         let err = resolve_from_meta(meta_cycle, &root.join("missing.txt"), &root).err().unwrap();
         assert_eq!(err, "import cycle at App.Main");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Individual symlinked `.lean` files and symlinked subdirectories keep Lake's lexical `mod.leanFile` path
+    /// (never canonicalizing to the symlink target), so `fileName`, relative `include_str`, and `lake_olean` match Lake.
+    #[test]
+    fn resolve_meta_preserves_file_and_subdir_symlinks() {
+        use super::{WorkspaceMeta, lake_olean, resolve_from_meta};
+        let root = std::env::temp_dir().join(format!("leap-resolve-meta-sym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let shared = root.join("shared");
+        let shared_sub = root.join("shared-sub");
+        std::fs::create_dir_all(ws.join("Pkg")).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&shared_sub).unwrap();
+        std::fs::write(ws.join("lakefile.toml"), "name = \"ws\"\n").unwrap();
+        std::fs::write(shared.join("Main.lean"), "import Sub.Helper\ndef main := helper\n").unwrap();
+        std::fs::write(shared_sub.join("Helper.lean"), "def helper : Nat := 1\n").unwrap();
+        std::os::unix::fs::symlink(shared.join("Main.lean"), ws.join("Pkg/Main.lean")).unwrap();
+        std::os::unix::fs::symlink(&shared_sub, ws.join("Sub")).unwrap();
+
+        let meta: WorkspaceMeta = serde_json::from_value(serde_json::json!({
+            "root": "ws",
+            "rootBaseName": "ws",
+            "targets": [{"target": "Pkg", "modules": ["Pkg.Main"], "exe": null}],
+            "seedModules": [{
+                "name": "Pkg.Main",
+                "file": ws.join("./Pkg/Main.lean"),
+                "relFile": "Pkg/Main.lean",
+                "pkgId": "ws",
+                "pkgBaseName": "ws",
+                "pkgKeyName": "ws",
+                "pkgPrettyName": "ws",
+                "libName": "Pkg",
+                "settings": [],
+                "precompile": false,
+                "allowNonModules": false,
+                "requiresModuleSystem": false,
+                "hasNatives": false
+            }],
+            "rootModules": [],
+            "libs": [
+                {
+                    "pkgId": "ws", "pkgBaseName": "ws", "pkgKeyName": "ws", "pkgPrettyName": "ws",
+                    "pkgDir": &ws, "name": "Pkg", "srcDir": &ws,
+                    "roots": ["Pkg"], "globs": [{"kind": "andSubmodules", "name": "Pkg"}],
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                },
+                {
+                    "pkgId": "ws", "pkgBaseName": "ws", "pkgKeyName": "ws", "pkgPrettyName": "ws",
+                    "pkgDir": &ws, "name": "Sub", "srcDir": &ws,
+                    "roots": ["Sub"], "globs": [{"kind": "andSubmodules", "name": "Sub"}],
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                }
+            ],
+            "env": [],
+            "customTargets": []
+        })).unwrap();
+
+        let (plan, read_files) = resolve_from_meta(meta, &ws.join("missing.txt"), &ws).unwrap();
+        let by_name: std::collections::HashMap<&str, &std::path::Path> =
+            plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+        assert_eq!(by_name["Pkg.Main"], ws.join("Pkg/Main.lean"));
+        assert_eq!(by_name["Sub.Helper"], ws.join("Sub/Helper.lean"));
+        assert!(read_files.contains(&ws.join("Pkg/Main.lean")));
+        assert!(read_files.contains(&ws.join("Sub/Helper.lean")));
+        assert_eq!(
+            lake_olean("Pkg.Main", by_name["Pkg.Main"]),
+            Some(ws.join(".lake/build/lib/lean/Pkg/Main.olean")),
+        );
+        assert_eq!(
+            lake_olean("Sub.Helper", by_name["Sub.Helper"]),
+            Some(ws.join(".lake/build/lib/lean/Sub/Helper.olean")),
+        );
 
         std::fs::remove_dir_all(&root).unwrap();
     }

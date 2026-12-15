@@ -150,10 +150,21 @@ def resolveSpec (ws : Workspace) (spec : String)
     | _ =>
       throw <| IO.userError s!"invalid target spec `{spec}`"
   -- Existing file path (e.g. `Main.lean`, `src/Foo/Bar.lean`, `/abs/path/Foo.lean`).
-  if let some path ← resolvePath? spec then
-    if !(← path.isDir) then
-      if let some mod := ws.findModuleBySrc? path then
-        return modRow mod
+  -- Try the lexical path under `ws.dir` first so individual symlinked `.lean` files and symlinked
+  -- subdirectories resolve to their own library/module (including non-default libraries and nontrivial `srcDir`)
+  -- rather than being canonicalized away by `resolvePath?`.
+  let rawPath := System.FilePath.mk spec
+  let lexPath := (if rawPath.isAbsolute then rawPath else ws.dir / rawPath).normalize
+  if (← lexPath.pathExists) && !(← lexPath.isDir) then
+    if let some mod := ws.findModuleBySrc? lexPath then
+      return modRow mod
+  -- Only fall back to canonical `resolvePath?` when the lexical path is outside `ws.dir` (e.g. via a symlinked
+  -- workspace root), so a symlinked file inside `ws.dir` that belongs to no library is not hijacked to another module.
+  if !lexPath.toString.startsWith (ws.dir.toString ++ "/") then
+    if let some path ← resolvePath? spec then
+      if !(← path.isDir) then
+        if let some mod := ws.findModuleBySrc? path then
+          return modRow mod
   -- `pkg/target` form when not a file path.
   match spec.splitOn "/" with
   | [pkgSpec, targetSpec] =>
