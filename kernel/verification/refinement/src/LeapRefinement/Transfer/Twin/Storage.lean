@@ -445,6 +445,44 @@ theorem storage.Map.remove.i3869475355_src
     · rw [ite_eq_right hb1]
       exact (body_lift_ok ((body_dite_neg hb1).symm.trans h)).1
 
+/-- A returning pure run of `storage.Map.remove` on `Map U32 U32` gives the source equation. -/
+theorem storage.Map.remove.i457470440_src
+    {m : storage.Map U32 U32} {key : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Bool × storage.Map U32 U32}
+    (hfm : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).entry q =
+        ok (r, rest)) :
+    storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at h
+  unfold storage.Map.remove
+  dsimp only
+  obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+  rw [hs, bind_ok]
+  cases s with
+  | inr val => exact (body_lift_ok h).1
+  | inl _ =>
+    dsimp only
+    obtain ⟨b1, mid1, hck, h⟩ := body_bind_ok h
+    rw [Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hck, bind_ok]
+    obtain ⟨p1, hp1⟩ := body_prefix _ _ hck
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hq)
+    by_cases hb1 : b1 = true
+    · rw [ite_eq_left hb1]
+      replace h := (body_dite_pos hb1).symm.trans h
+      obtain ⟨rem, hrem, h⟩ := body_bind_lift_ok h
+      rw [hrem, bind_ok]
+      obtain ⟨o, _, hgb, h⟩ := body_bind_ok h
+      rw [Leap.Host.Accessors.mapGetBase_U32_EqU32_Blanket_PairU32U32 hfm hq1 hgb, bind_ok]
+      exact (body_lift_ok h).1
+    · rw [ite_eq_right hb1]
+      exact (body_lift_ok ((body_dite_neg hb1).symm.trans h)).1
+
 end Leap.Host.Transfer
 
 end

@@ -563,6 +563,11 @@ pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value
 /// Look up cached JSON bytes at `entry` (`value.json`, `observed.json`, `snapshot.json`) when every recorded
 /// observation still holds. Safe under concurrent stores/eviction and refreshes unsettled snapshots under `.lock`.
 pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
+    lookup_value_with_observed(entry, given).map(|(v, _)| v)
+}
+
+/// Like [`lookup_value`], also returning the entry's recorded [`Observed`] set.
+pub fn lookup_value_with_observed(entry: &Path, given: &[(&str, String)]) -> Option<(Vec<u8>, Observed)> {
     let dir = entry.parent()?;
     if !dir.is_dir() {
         return None;
@@ -599,7 +604,7 @@ pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
     } else if let Ok(_guard) = lock_dir(dir, false) {
         let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    Some(value_bytes)
+    Some((value_bytes, observed))
 }
 
 /// Store cached JSON `value_bytes` alongside `observed` at `entry`, evicting entries beyond [`KEEP`].
