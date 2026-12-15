@@ -436,6 +436,99 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
         g' ≠ g ∧ (edges'.map.contents.lookup (g', g)).isSome) := by
   sorry
 
+private theorem scanCtorLoopTerms
+    (target_map : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (group_of : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (t : term.Terms) (g : Usize) (val val1 : alloc.vec.Vec U32) :
+    ∀ (iter : core.ops.range.Range Usize)
+      (edges : std.collections.hash.set.HashSet (Usize × Usize)
+        rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : Sum
+        (std.collections.hash.set.HashSet (Usize × Usize)
+          rustc_hash.FxBuildHasher alloc.alloc.Global)
+        ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+          std.collections.hash.set.HashSet (Usize × Usize)
+            rustc_hash.FxBuildHasher alloc.alloc.Global)),
+      inductive.zero_rank_scan_ctor_loop target_map group_of iter t g edges val val1 = .ok out →
+      TermsPhysOK t →
+      (∀ x ∈ val.val, x.val < termLen t.scope) →
+      (∀ x ∈ val1.val, x.val < termLen t.scope) →
+      match out with
+      | Sum.inl outEdges =>
+          (∀ e, (edges.map.contents.lookup e).isSome →
+            (outEdges.map.contents.lookup e).isSome) ∧
+          (∀ e, (outEdges.map.contents.lookup e).isSome →
+            (edges.map.contents.lookup e).isSome ∨
+              (e.2 = g ∧ e.1 ≠ g ∧ ∃ n, group_of.contents.lookup n = some e.1)) ∧
+          (∀ (fidx : Nat), iter.start.val ≤ fidx → fidx < iter.«end».val →
+            ∀ ti bi, val.val[fidx]? = some ti → val1.val[fidx]? = some bi →
+              ∀ roots, ZeroRankFieldScanRoots t.scope target_map.contents.lookup ti bi roots →
+                ∀ n g', ZeroRankMentionsConst t.scope roots n →
+                  group_of.contents.lookup n = some g' →
+                    g' ≠ g ∧ (outEdges.map.contents.lookup (g', g)).isSome)
+      | Sum.inr p => ∃ e, p.1 = .Err e := by
+  partial_induct inductive.zero_rank_scan_ctor_loop
+  intro loop ih iter edges out run ht hval hval1
+  dsimp only at run
+  obtain ⟨⟨step, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  rcases range_next_cases nextCall with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective run
+    refine ⟨?_, ?_, ?_⟩
+    · intro e he; exact he
+    · intro e he; exact Or.inl he
+    · intro fidx hle hlt
+      omega
+  · obtain ⟨ti, idxTi, run⟩ := bind_eq_ok run
+    obtain ⟨bi, idxBi, run⟩ := bind_eq_ok run
+    obtain ⟨⟨r, edges1⟩, scanCall, run⟩ := bind_eq_ok run
+    have tiEq : val.val[iter.start.val]? = some ti := Layered.Nbe.vec_index idxTi
+    have biEq : val1.val[iter.start.val]? = some bi := Layered.Nbe.vec_index idxBi
+    have tiBound : ti.val < termLen t.scope :=
+      hval ti (List.mem_of_getElem? tiEq)
+    have biBound : bi.val < termLen t.scope :=
+      hval1 bi (List.mem_of_getElem? biEq)
+    cases r with
+    | Err e =>
+      cases Result.ok_injective run
+      exact ⟨e, rfl⟩
+    | Ok u =>
+      cases u
+      have hscan := zero_rank_scan_field_spec ht tiBound biBound scanCall
+      have hrec := ih iter1 edges1 out run ht hval hval1
+      cases out with
+      | inr p => exact hrec
+      | inl outEdges =>
+        obtain ⟨hrecMono, hrecNew, hrecField⟩ := hrec
+        refine ⟨?_, ?_, ?_⟩
+        · intro e he
+          exact hrecMono e (hscan.1 e he)
+        · intro e he
+          rcases hrecNew e he with hOld | hQ
+          · rcases hscan.2.1 e hOld with hOrig | hQ2
+            · exact Or.inl hOrig
+            · exact Or.inr hQ2
+          · exact Or.inr hQ
+        · intro fidx hle hlt ti' bi' eqTi' eqBi' roots hroots n g' hmention hgroup
+          by_cases hEq : fidx = iter.start.val
+          · subst fidx
+            have htiEq : ti' = ti := by
+              rw [tiEq] at eqTi'
+              exact (Option.some.inj eqTi').symm
+            have hbiEq : bi' = bi := by
+              rw [biEq] at eqBi'
+              exact (Option.some.inj eqBi').symm
+            subst ti'
+            subst bi'
+            obtain ⟨hne, hedge1⟩ := hscan.2.2 roots hroots n g' hmention hgroup
+            exact ⟨hne, hrecMono (g', g) hedge1⟩
+          · have hle1 : iter1.start.val ≤ fidx := by
+              rw [bumped]
+              omega
+            have hlt1 : fidx < iter1.«end».val := by
+              rw [endEq]
+              exact hlt
+            exact hrecField fidx hle1 hlt1 ti' bi' eqTi' eqBi' roots hroots n g' hmention hgroup
+
 /-- `zero_rank_scan_ctor`: peels template and block constructor parameter/field domains via
 `zero_rank_peel_domains_spec` and runs `zero_rank_scan_field_spec` on every field index. -/
 theorem zero_rank_scan_ctor_spec {t : term.Terms} {np_tmpl block_np g : Usize}
@@ -459,7 +552,57 @@ theorem zero_rank_scan_ctor_spec {t : term.Terms} {np_tmpl block_np g : Usize}
         ∀ roots, ZeroRankFieldScanRoots t.scope target_map.contents.lookup ti bi roots →
           ∀ n g', ZeroRankMentionsConst t.scope roots n → group_of.contents.lookup n = some g' →
             g' ≠ g ∧ (edges'.map.contents.lookup (g', g)).isSome := by
-  sorry
+  unfold inductive.zero_rank_scan_ctor at hcall
+  obtain ⟨r1, peelT, hcall⟩ := bind_eq_ok hcall
+  cases r1 with
+  | Err e =>
+    dsimp only at hcall
+    have hp := Result.ok_injective hcall
+    have hErr := congrArg Prod.fst hp
+    cases hErr
+  | Ok tVec =>
+    dsimp only at hcall
+    obtain ⟨r2, peelB, hcall⟩ := bind_eq_ok hcall
+    cases r2 with
+    | Err e =>
+      dsimp only at hcall
+      have hp := Result.ok_injective hcall
+      have hErr := congrArg Prod.fst hp
+      cases hErr
+    | Ok bVec =>
+      dsimp only at hcall
+      obtain ⟨s, loopCall, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨tDomsLen, tDomsBound, tMid, tMidBound, peelsTmpl, peelsTDoms⟩ :=
+        zero_rank_peel_domains_spec ht htmpl peelT
+      obtain ⟨bDomsLen, bDomsBound, bMid, bMidBound, peelsBlock, peelsBDoms⟩ :=
+        zero_rank_peel_domains_spec ht hb.1 peelB
+      have hout := scanCtorLoopTerms target_map group_of t g tVec bVec
+        { start := 0#usize, «end» := alloc.vec.Vec.len tVec } edges s loopCall ht
+        tDomsBound bDomsBound
+      cases s with
+      | inl edgesLoop =>
+        dsimp only at hcall hout
+        have hEq : edgesLoop = edges' :=
+          (Prod.mk.inj (Result.ok_injective hcall)).2
+        subst edgesLoop
+        obtain ⟨mono, newEdge, field⟩ := hout
+        refine ⟨mono, newEdge, tVec.val, bVec.val, tMid, bMid,
+          tDomsLen, bDomsLen, peelsTmpl, peelsTDoms, peelsBlock, peelsBDoms, ?_⟩
+        intro fidx ti bi hti hbi roots hroots n g' hmention hgroup
+        have hfidx : fidx < (alloc.vec.Vec.len tVec).val := by
+          rw [alloc.vec.Vec.len_val]
+          exact (List.getElem?_eq_some_iff.mp hti).1
+        exact field fidx (by change 0 ≤ fidx; omega) hfidx ti bi hti hbi
+          roots hroots n g' hmention hgroup
+      | inr p =>
+        dsimp only at hcall hout
+        obtain ⟨e, he⟩ := hout
+        obtain ⟨rloop, edgesLoop⟩ := p
+        dsimp only at he
+        have hp := Result.ok_injective hcall
+        have hloopOk : rloop = core.result.Result.Ok () := (Prod.mk.inj hp).1
+        rw [he] at hloopOk
+        cases hloopOk
 
 /-- `zero_rank_scan_family`: iterates `zero_rank_scan_ctor_spec` across every family member
 `(np_tmpl, tmpl_tys, block_ctors)` in `family`. -/
