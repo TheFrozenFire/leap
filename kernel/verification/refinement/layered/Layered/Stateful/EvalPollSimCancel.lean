@@ -8314,6 +8314,83 @@ private theorem l014_cancel_static_proof_step (own : Option InputId)
     all_goals family_stop
   all_goals family_stop
 
+set_option hygiene false in
+local macro "cancel_stop_if_true" : tactic => `(tactic| (
+  obtain ⟨stop, _, run⟩ := bind_lift_ok run
+  by_cases yes : stop = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    family_stop
+  replace run := (evalWith_dite_neg yes).symm.trans run))
+
+private theorem l014_cancel_proof_irrelevant_step (own : Option InputId)
+    (x : In Engine.proof_irrelevant.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.proof_irrelevant.index x)
+      (members Engine.proof_irrelevant.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, x, y⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.proof_irrelevant.index = Engine.proof_irrelevant.member from
+    member_eq% Engine.proof_irrelevant.index] at run
+  unfold Engine.proof_irrelevant.member at run
+  iterate 2
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    cancel_stop_if_true
+  iterate 2
+    checked_child
+    cancel_stop_if_true
+  iterate 2 checked_child
+  rename_i isProp _
+  by_cases yes : isProp = true
+  case neg =>
+    replace run := (evalWith_dite_neg yes).symm.trans run
+    family_stop
+  replace run := (evalWith_dite_pos yes).symm.trans run
+  checked_child
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ready
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  obtain ⟨_, mapRun, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  unfold core.result.Result.map at mapRun
+  cases r
+  case Err =>
+    cases Result.ok_injective mapRun
+    exact post
+  obtain ⟨_, _, mapRun⟩ := bind_eq_ok mapRun
+  cases Result.ok_injective mapRun
+  exact post
+
+private theorem l014_cancel_conv_structure_eta_loop_step (own : Option InputId)
+    (x : In Engine.conv_structure_eta_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_eta_loop.index x)
+      (members Engine.conv_structure_eta_loop.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨iter, en, args⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (out.elim (cancelExit false) (fun p => cancelExit (resultFailed p.1) p.2.1)) q rest
+  rw [show members Engine.conv_structure_eta_loop.index = Engine.conv_structure_eta_loop.member from
+    member_eq% Engine.conv_structure_eta_loop.index] at run
+  unfold Engine.conv_structure_eta_loop.member at run
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none => family_stop
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  checked_child
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  checked_child
+  rename_i equal _
+  by_cases yes : equal = true
+  · exact (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans run))).2 legal ready
+  replace run := (evalWith_dite_neg yes).symm.trans run
+  family_stop
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -8559,6 +8636,12 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.static_proof.index
   · subst i
     exact l014_cancel_static_proof_step own x
+  by_cases member : i = Engine.proof_irrelevant.index
+  · subst i
+    exact l014_cancel_proof_irrelevant_step own x
+  by_cases member : i = Engine.conv_structure_eta_loop.index
+  · subst i
+    exact l014_cancel_conv_structure_eta_loop_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
