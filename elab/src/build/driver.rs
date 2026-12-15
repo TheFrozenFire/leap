@@ -1929,7 +1929,7 @@ fn find_base_kernel_image(
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
 /// In-flight (or cached) preparation of the dependencies' kernel image, started right after `Modules::load_cached`
 /// so cold `kernel.image` replay overlaps with parser/runtime loading on another core.
-struct KernelImagePrep {
+pub(super) struct KernelImagePrep {
     source: std::path::PathBuf,
     key: String,
     placed: Vec<crate::kernel::worker::SectionAt>,
@@ -1937,7 +1937,7 @@ struct KernelImagePrep {
 }
 
 impl KernelImagePrep {
-    fn finish(self) -> DependencyImage {
+    pub(super) fn finish(self) -> DependencyImage {
         if let Some(bg) = self.bg {
             return bg.join().expect("prepare the dependencies' kernel image");
         }
@@ -1949,7 +1949,7 @@ impl KernelImagePrep {
     }
 }
 
-fn start_prepare_dependencies(
+pub(super) fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,
     set: &super::deps::DependencySet,
