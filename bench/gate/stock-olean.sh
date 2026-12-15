@@ -938,6 +938,61 @@ E
   (cd "$root/app" && "$TC/lake" update && "$TC/lake" build DepNat App) > "$out/native-dep-lake.log" 2>&1
 }
 
+make_materialized_native_fixture() {
+  local dir=$1
+  rm -rf "$dir" && mkdir -p "$dir/c" "$dir/NatMat"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$dir/lean-toolchain"
+  cat > "$dir/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+E
+  cat > "$dir/lakefile.lean" <<'E'
+import Lake
+open Lake DSL
+
+package natmatproj
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib NatMat where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+
+lean_lib NatMid where
+  roots := #[`NatMid]
+
+@[default_target]
+lean_lib NatTop where
+  roots := #[`NatTop]
+E
+  cat > "$dir/NatMat/Basic.lean" <<'E'
+import Lean
+namespace NatMat
+@[extern "natmat_add"]
+opaque add (a b : UInt32) : UInt32
+open Lean Elab Term in
+elab "natmat_add% " a:num b:num : term => do
+  let v := add a.getNat.toUInt32 b.getNat.toUInt32
+  return mkRawNatLit v.toNat
+end NatMat
+E
+  cat > "$dir/NatMat.lean" <<'E'
+import NatMat.Basic
+E
+  cat > "$dir/NatMid.lean" <<'E'
+import NatMat.Basic
+def natMidVal : Nat := natmat_add% 2 3
+E
+  cat > "$dir/NatTop.lean" <<'E'
+import NatMid
+#eval natMidVal
+E
+  (cd "$dir" && "$TC/lake" build NatMat NatMid NatTop) > "$out/native-mat-lake.log" 2>&1
+}
+
 check_lsp_json() {
   python3 - "$@" <<'PY'
 import json, sys
@@ -951,6 +1006,16 @@ elif mode == "missing-prim":
     forbidden = sys.argv[3:]
     err = d.get("firstError") or ""
     assert d["errors"] >= 1 and "missing primitive" in err, f"expected missing primitive error: {d}"
+    for bad in forbidden:
+        assert bad not in d["infos"], f"stale info {bad!r} in {d}"
+elif mode == "reopen-ok":
+    expected = sys.argv[3]
+    assert not d["sawDepBuild"], f"unexpected dep build on reopen: {d}"
+    assert d["errors"] == 0 and d["infos"] == [expected], f"expected reopen infos=[{expected!r}]: {d}"
+elif mode == "stale-error":
+    forbidden = sys.argv[3:]
+    err = d.get("firstError") or ""
+    assert d["errors"] >= 1 and ("out of date" in err or "missing primitive" in err), f"expected stale/missing error: {d}"
     for bad in forbidden:
         assert bad not in d["infos"], f"stale info {bad!r} in {d}"
 elif mode == "reopen-missing-prim":
@@ -971,14 +1036,15 @@ import pathlib, sys
 state = pathlib.Path(sys.argv[1])
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
-nc = state / "natives-check"
-if nc.is_dir():
-    entries = [p for p in nc.iterdir() if p.name != ".lock"]
-    assert len(entries) <= 8, f"natives-check entries={len(entries)}"
-    for p in entries:
-        assert p.is_dir() and len(p.name) == 32 and all(c in "0123456789abcdef" for c in p.name), f"bad natives-check dir {p.name}"
+for sub in ("natives-check", "stock-check"):
+    nc = state / sub
+    if nc.is_dir():
+        entries = [p for p in nc.iterdir() if p.name != ".lock"]
+        assert len(entries) <= 8, f"{sub} entries={len(entries)}"
+        for p in entries:
+            assert p.is_dir() and len(p.name) == 32 and all(c in "0123456789abcdef" for c in p.name), f"bad {sub} dir {p.name}"
 PY
 }
 
@@ -1131,7 +1197,7 @@ E
   sed -i 's/moreLinkObjs := #\[add.o\]/moreLinkObjs := #[add2.o]/' "$w/nat-lsp/lakefile.lean"
   HOME_NAME=nat-lsp lsp_open nat-lsp-swap-never "$w/nat-lsp" never NatUse.lean; l6a=$?
   ok_swap_never=0
-  [ $l6a = 0 ] && [ ! -e "$nat_o2" ] && check_lsp_json "$out/nat-lsp-swap-never.log" missing-prim 15 25 2>/dev/null && ok_swap_never=1
+  [ $l6a = 0 ] && [ ! -e "$nat_o2" ] && check_lsp_json "$out/nat-lsp-swap-never.log" stale-error 15 25 2>/dev/null && ok_swap_never=1
   HOME_NAME=nat-lsp lsp_open nat-lsp-swap-always "$w/nat-lsp" always NatUse.lean; l6b=$?
   ok_swap_always=0
   [ $l6b = 0 ] && [ -f "$nat_o2" ] && check_lsp_json "$out/nat-lsp-swap-always.log" ok 35 2>/dev/null && ok_swap_always=1
@@ -1166,10 +1232,58 @@ E
       && check_state_clean "$w/nat-dep-lsp/app/.lake/leap" \
       && ok_dep_lsp=1
   fi
+  # Materialized native-derived Lean constant (`NatMid.natMidVal` computed via `NatMat.add` at elab time,
+  # imported by `NatTop` which never calls `NatMat.add` directly):
+  # Phase A: fresh stock stand-in under never (15, reopen skips child build) -> edit ONLY c/add.c (+10 -> +20)
+  #          -> never refuses stale 15 without building natives -> always recovers 25.
+  # Phase B: after always (25, warm .lake/leap/set + natives.json) -> edit ONLY c/add.c (+20 -> +30)
+  #          -> never refuses stale 25 without building natives -> always recovers 35.
+  ok_mat_lsp=0
+  if make_materialized_native_fixture "$w/nat-mat-lsp"; then
+    mat_o="$w/nat-mat-lsp/.lake/build/c/add.o"
+    mst0=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-never1 "$w/nat-mat-lsp" never NatTop.lean; ml1=$?
+    mst1=$(stat -c '%Y:%i' "$mat_o")
+    mino1=$(stat -c '%i' "$w/nat-mat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+    touch "$w/nat-mat-lsp/.lake/leap/build/.no-republish-sentinel"
+    HOME_NAME=nat-lsp lsp_open nat-mat-never2 "$w/nat-mat-lsp" never NatTop.lean; ml2=$?
+    mino2=$(stat -c '%i' "$w/nat-mat-lsp/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+    mat_reopen_ok=0
+    [ -f "$w/nat-mat-lsp/.lake/leap/build/.no-republish-sentinel" ] && [ "$mino1" != "0" ] && [ "$mino1" = "$mino2" ] \
+      && [ ! -e "$w/nat-mat-lsp/.lake/leap/natives.json" ] && mat_reopen_ok=1
+
+    cat > "$w/nat-mat-lsp/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 20; }
+E
+    mst2=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit1-never "$w/nat-mat-lsp" never NatTop.lean; ml3=$?
+    mst3=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit1-always "$w/nat-mat-lsp" always NatTop.lean; ml4=$?
+
+    cat > "$w/nat-mat-lsp/c/add.c" <<'E'
+#include <stdint.h>
+uint32_t natmat_add(uint32_t a, uint32_t b) { return a + b + 30; }
+E
+    mst4=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit2-never "$w/nat-mat-lsp" never NatTop.lean; ml5=$?
+    mst5=$(stat -c '%Y:%i' "$mat_o")
+    HOME_NAME=nat-lsp lsp_open nat-mat-cedit2-always "$w/nat-mat-lsp" always NatTop.lean; ml6=$?
+
+    [ $ml1 = 0 ] && [ $ml2 = 0 ] && [ "$mst0" = "$mst1" ] && [ "$mat_reopen_ok" = 1 ] \
+      && check_lsp_json "$out/nat-mat-never1.log" ok 15 2>/dev/null \
+      && check_lsp_json "$out/nat-mat-never2.log" reopen-ok 15 2>/dev/null \
+      && [ $ml3 = 0 ] && [ "$mst2" = "$mst3" ] && check_lsp_json "$out/nat-mat-cedit1-never.log" stale-error 15 2>/dev/null \
+      && [ $ml4 = 0 ] && check_lsp_json "$out/nat-mat-cedit1-always.log" ok 25 2>/dev/null \
+      && [ $ml5 = 0 ] && [ "$mst4" = "$mst5" ] && check_lsp_json "$out/nat-mat-cedit2-never.log" stale-error 15 25 2>/dev/null \
+      && [ $ml6 = 0 ] && check_lsp_json "$out/nat-mat-cedit2-always.log" ok 35 2>/dev/null \
+      && check_state_clean "$w/nat-mat-lsp/.lake/leap" \
+      && ok_mat_lsp=1
+  fi
   [ $ok_never = 1 ] && [ $ok_always = 1 ] && [ $ok_cedit_lsp = 1 ] && [ $ok_swap_never = 1 ] \
-    && [ $ok_swap_always = 1 ] && [ $ok_sn = 1 ] && [ $ok_sa = 1 ] && [ $clean_lsp = 1 ] && [ $ok_dep_lsp = 1 ]
-  row lsp-native-never-always $(( $? == 0 )) "never($ok_never) always($ok_always) cedit($ok_cedit_lsp) swap($ok_swap_never,$ok_swap_always) stale($ok_sn,$ok_sa) clean($clean_lsp) dep($ok_dep_lsp)"
-  rm -rf "$w/nat-lsp" "$w/nat-dep-lsp" "$w/home-nat-lsp"
+    && [ $ok_swap_always = 1 ] && [ $ok_sn = 1 ] && [ $ok_sa = 1 ] && [ $clean_lsp = 1 ] && [ $ok_dep_lsp = 1 ] && [ $ok_mat_lsp = 1 ]
+  row lsp-native-never-always $(( $? == 0 )) "never($ok_never) always($ok_always) cedit($ok_cedit_lsp) swap($ok_swap_never,$ok_swap_always) stale($ok_sn,$ok_sa) clean($clean_lsp) dep($ok_dep_lsp) mat($ok_mat_lsp)"
+  rm -rf "$w/nat-lsp" "$w/nat-dep-lsp" "$w/nat-mat-lsp" "$w/home-nat-lsp"
 fi
 rm -rf "$w/native-base"
 
@@ -1272,7 +1386,7 @@ for r in range(1, 5):
         assert len(d["infos"]) == 1 and d["infos"][0] in valid_vals, f"{name} unexpected infos: {d}"
     else:
         err = d.get("firstError") or ""
-        assert d["errors"] == 1 and "the dependency set changed while the file opened" in err, f"{name} unexpected error: {d}"
+        assert d["errors"] == 1 and ("the dependency set changed while the file opened" in err or "Dependencies are out of date" in err), f"{name} unexpected error: {d}"
 dfinal = json.loads((out / "conc-repl-lsp-final.log").read_text().splitlines()[-1])
 assert dfinal["done"] and not dfinal["panicked"] and dfinal["errors"] == 0 and dfinal["infos"] == ["105"], f"final: {dfinal}"
 plans = state / "plans"
@@ -1284,7 +1398,7 @@ for p in entries:
         json.loads((p / f).read_text())
 leaked = [p.name for p in state.iterdir()
           if ".tmp-" in p.name or p.name.startswith((
-              "plan-run-", "meta-", "stock-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
+              "plan-run-", "meta-", "stock-modules-", "stock-oleans-", "build-", "natives-check-", "natives-list-", "natives-built", "build-old-"))]
 assert not leaked, f"leaked temps: {leaked}"
 print(f"ok ({len(entries)} plan entries, wave2 replacement ok, 0 leaks)")
 PY

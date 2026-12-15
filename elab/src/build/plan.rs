@@ -212,68 +212,136 @@ impl Plan {
         rows: &[NativeFile],
         verified: &rustc_hash::FxHashSet<(String, String)>,
     ) -> std::collections::HashMap<String, String> {
-        if self.natives.is_empty() {
+        if self.natives.is_empty() || self.modules.is_empty() {
             return Default::default();
         }
-        let mut lib_state: rustc_hash::FxHashMap<(&str, &str), String> = Default::default();
-        let mut mod_libs: rustc_hash::FxHashMap<&str, Vec<(&str, &str)>> = Default::default();
+        let mut row_map: rustc_hash::FxHashMap<(&str, &str), &NativeFile> = Default::default();
+        for r in rows {
+            row_map.insert((r.package.as_str(), r.library.as_str()), r);
+        }
+        let mut unique_libs: Vec<(&str, &str)> = self
+            .natives
+            .iter()
+            .map(|n| (n.package.as_str(), n.library.as_str()))
+            .collect();
+        unique_libs.sort_unstable();
+        unique_libs.dedup();
+
+        let lib_index: rustc_hash::FxHashMap<(&str, &str), usize> = unique_libs
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| (k, i))
+            .collect();
+        let lib_states: Vec<(&str, &str, String, bool)> = unique_libs
+            .iter()
+            .map(|&(pkg, lib)| {
+                let is_verified = verified.contains(&(pkg.to_owned(), lib.to_owned()));
+                let (state, unverified) = if is_verified {
+                    match row_map.get(&(pkg, lib)) {
+                        Some(r) if r.file.is_some() => (format!("hash:{}", r.hash), false),
+                        Some(_) => (String::from("none"), false),
+                        None => (String::from("unverified"), true),
+                    }
+                } else {
+                    (String::from("unverified"), true)
+                };
+                (pkg, lib, state, unverified)
+            })
+            .collect();
+
+        let n_mods = self.modules.len();
+        let words = unique_libs.len().div_ceil(64);
+        let mod_idx: rustc_hash::FxHashMap<&str, usize> = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.name.as_str(), i))
+            .collect();
+        let mut bits = vec![0u64; n_mods * words];
         for n in &self.natives {
-            let key = (n.package.as_str(), n.library.as_str());
-            let state = if verified.contains(&(n.package.clone(), n.library.clone())) {
-                match rows.iter().find(|r| r.package == n.package && r.library == n.library) {
-                    Some(r) if r.file.is_some() => format!("hash:{}", r.hash),
-                    Some(_) => String::from("none"),
-                    None => String::from("unverified"),
-                }
-            } else {
-                String::from("unverified")
-            };
-            lib_state.insert(key, state);
+            let bit = lib_index[&(n.package.as_str(), n.library.as_str())];
+            let (w, mask) = (bit / 64, 1u64 << (bit % 64));
             for m in &n.modules {
-                mod_libs.entry(m.as_str()).or_default().push(key);
+                if let Some(&idx) = mod_idx.get(m.as_str()) {
+                    bits[idx * words + w] |= mask;
+                }
             }
         }
-        let mod_by_name: rustc_hash::FxHashMap<&str, &Module> =
-            self.modules.iter().map(|m| (m.name.as_str(), m)).collect();
-        let mut out = std::collections::HashMap::new();
-        for m in &self.modules {
-            let mut visited: rustc_hash::FxHashSet<&str> = Default::default();
-            let mut stack = vec![m.name.as_str()];
-            let mut libs: Vec<(&str, &str)> = Vec::new();
-            while let Some(cur) = stack.pop() {
-                if !visited.insert(cur) {
-                    continue;
-                }
-                if let Some(owned) = mod_libs.get(cur) {
-                    libs.extend(owned.iter().copied());
-                }
-                if let Some(pm) = mod_by_name.get(cur) {
-                    for imp in &pm.imports {
-                        if mod_by_name.contains_key(imp.module.as_str()) {
-                            stack.push(imp.module.as_str());
+
+        // Single iterative post-order DFS over the module graph: O(V + E * ceil(N/64)), handling diamonds,
+        // arbitrary module orders, and defensive cycles without quadratic per-module traversals.
+        let mut state = vec![0u8; n_mods]; // 0 = unvisited, 1 = on stack, 2 = done
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for start in 0..n_mods {
+            if state[start] != 0 {
+                continue;
+            }
+            state[start] = 1;
+            stack.push((start, 0));
+            while let Some((u, edge)) = stack.last_mut() {
+                let u_idx = *u;
+                let imports = &self.modules[u_idx].imports;
+                if *edge < imports.len() {
+                    let imp_name = imports[*edge].module.as_str();
+                    *edge += 1;
+                    if let Some(&v) = mod_idx.get(imp_name) {
+                        if state[v] == 0 {
+                            state[v] = 1;
+                            stack.push((v, 0));
+                        } else if state[v] == 2 {
+                            let (dst, src) = (u_idx * words, v * words);
+                            for w in 0..words {
+                                bits[dst + w] |= bits[src + w];
+                            }
+                        }
+                    }
+                } else {
+                    state[u_idx] = 2;
+                    stack.pop();
+                    if let Some(&(parent, _)) = stack.last() {
+                        let (dst, src) = (parent * words, u_idx * words);
+                        for w in 0..words {
+                            bits[dst + w] |= bits[src + w];
                         }
                     }
                 }
             }
-            if libs.is_empty() {
+        }
+
+        // Memoize hashes by exact bitset so long chains sharing the same native closure hash once.
+        let mut hash_cache: rustc_hash::FxHashMap<&[u64], String> = Default::default();
+        let mut out = std::collections::HashMap::new();
+        for (idx, m) in self.modules.iter().enumerate() {
+            let slice = &bits[idx * words..(idx + 1) * words];
+            if slice.iter().all(|&w| w == 0) {
                 continue;
             }
-            libs.sort_unstable();
-            libs.dedup();
-            let mut h = blake3::Hasher::new_derive_key("leap module natives v1");
-            let mut any_unverified = false;
-            for (pkg, lib) in libs {
-                let st = lib_state.get(&(pkg, lib)).map_or("unverified", String::as_str);
-                if st == "unverified" {
-                    any_unverified = true;
-                }
-                for part in [pkg.as_bytes(), lib.as_bytes(), st.as_bytes()] {
-                    h.update(&(part.len() as u64).to_le_bytes());
-                    h.update(part);
-                }
-            }
-            let prefix = if any_unverified { "u:" } else { "v:" };
-            out.insert(m.name.clone(), format!("{prefix}{}", h.finalize().to_hex()));
+            let fp = hash_cache
+                .entry(slice)
+                .or_insert_with(|| {
+                    let mut h = blake3::Hasher::new_derive_key("leap module natives v1");
+                    let mut any_unverified = false;
+                    for (w_idx, &word) in slice.iter().enumerate() {
+                        let mut rem = word;
+                        while rem != 0 {
+                            let tz = rem.trailing_zeros() as usize;
+                            let bit = w_idx * 64 + tz;
+                            let (pkg, lib, ref st, unv) = lib_states[bit];
+                            if unv {
+                                any_unverified = true;
+                            }
+                            for part in [pkg.as_bytes(), lib.as_bytes(), st.as_bytes()] {
+                                h.update(&(part.len() as u64).to_le_bytes());
+                                h.update(part);
+                            }
+                            rem &= rem - 1;
+                        }
+                    }
+                    let prefix = if any_unverified { "u:" } else { "v:" };
+                    format!("{prefix}{}", h.finalize().to_hex())
+                })
+                .clone();
+            out.insert(m.name.clone(), fp);
         }
         out
     }
@@ -1395,5 +1463,122 @@ mod tests {
         assert!(plan.resolve_natives_for_run(&plan_path).files.is_empty(), "deleted .so must invalidate mapping");
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn native_fingerprints_transitive_diamond_pure_and_linear_scale() {
+        use super::*;
+        let mk_mod = |name: &str, imports: &[&str]| Module {
+            name: name.into(),
+            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            package: Some("r".into()),
+            module: false,
+            imports: imports.iter().map(|i| Import {
+                module: (*i).into(),
+                is_exported: true,
+                import_all: false,
+                is_meta: false,
+            }).collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+        };
+        let mk_row = |lib: &str, hash: &str| NativeFile {
+            package: "r".into(),
+            library: lib.into(),
+            modules: vec![lib.into()],
+            file: Some(PathBuf::from(format!("/tmp/{lib}.so"))),
+            hash: hash.into(),
+            inputs: Vec::new(),
+        };
+
+        // Diamond: Top -> {Left, Right} -> Base, with Base + Left + Right owning native libs, plus an isolated pure branch.
+        // Deliberately placed out of topological order to verify order-independence.
+        let plan = Plan {
+            root: Some("r".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk_mod("Top", &["Left", "Right", "PureTop"]),
+                mk_mod("Left", &["Base"]),
+                mk_mod("Right", &["Base"]),
+                mk_mod("Base", &[]),
+                mk_mod("PureTop", &["PureLeaf"]),
+                mk_mod("PureLeaf", &[]),
+            ],
+            env: Vec::new(),
+            natives: vec![
+                Natives { package: "r".into(), library: "Right".into(), modules: vec!["Right".into()] },
+                Natives { package: "r".into(), library: "Base".into(), modules: vec!["Base".into()] },
+                Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()] },
+            ],
+            custom_targets: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            native_files: None,
+        };
+        let rows = vec![mk_row("Base", "h_base_1"), mk_row("Left", "h_left_1"), mk_row("Right", "h_right_1")];
+        let mut verified: rustc_hash::FxHashSet<(String, String)> = Default::default();
+        verified.insert(("r".into(), "Base".into()));
+        verified.insert(("r".into(), "Left".into()));
+        // Leave Right unverified: Base & Left stay verified ("v:"), Right & Top become unverified ("u:").
+        let fp_partial = plan.native_fingerprints(&rows, &verified);
+        assert!(!fp_partial.contains_key("PureLeaf"), "pure leaf must be excluded");
+        assert!(!fp_partial.contains_key("PureTop"), "pure branch must be excluded");
+        assert!(fp_partial["Base"].starts_with("v:"));
+        assert!(fp_partial["Left"].starts_with("v:"));
+        assert!(fp_partial["Right"].starts_with("u:"));
+        assert!(fp_partial["Top"].starts_with("u:"));
+        assert_ne!(fp_partial["Left"], fp_partial["Base"]);
+        assert_ne!(fp_partial["Top"], fp_partial["Right"]);
+
+        // Verifying Right transitions both Right and Top to "v:" without changing Base/Left.
+        verified.insert(("r".into(), "Right".into()));
+        let fp_all = plan.native_fingerprints(&rows, &verified);
+        assert_eq!(fp_all["Base"], fp_partial["Base"]);
+        assert_eq!(fp_all["Left"], fp_partial["Left"]);
+        assert!(fp_all["Right"].starts_with("v:"));
+        assert!(fp_all["Top"].starts_with("v:"));
+
+        // Changing Base's hash invalidates Base, Left, Right, and Top, while Pure stays absent.
+        let rows_v2 = vec![mk_row("Base", "h_base_2"), mk_row("Left", "h_left_1"), mk_row("Right", "h_right_1")];
+        let fp_v2 = plan.native_fingerprints(&rows_v2, &verified);
+        for m in ["Base", "Left", "Right", "Top"] {
+            assert_ne!(fp_v2[m], fp_all[m], "{m} must change when transitive native Base changes");
+        }
+
+        // Scale check: 2,000-module linear chain over 1 FFI library + 1,000-module pure chain must stay fast (non-quadratic).
+        let mut big_mods = Vec::with_capacity(3000);
+        big_mods.push(mk_mod("N0", &[]));
+        for i in 1..2000 {
+            let prev = format!("N{}", i - 1);
+            big_mods.push(mk_mod(&format!("N{i}"), &[&prev]));
+        }
+        big_mods.push(mk_mod("P0", &[]));
+        for i in 1..1000 {
+            let prev = format!("P{}", i - 1);
+            big_mods.push(mk_mod(&format!("P{i}"), &[&prev]));
+        }
+        let big_plan = Plan {
+            root: Some("r".into()),
+            targets: Vec::new(),
+            modules: big_mods,
+            env: Vec::new(),
+            natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()] }],
+            custom_targets: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            native_files: None,
+        };
+        let mut big_ver = rustc_hash::FxHashSet::default();
+        big_ver.insert(("r".into(), "N0".into()));
+        let big_rows = vec![mk_row("N0", "h_n0")];
+        let t0 = std::time::Instant::now();
+        let big_fp = big_plan.native_fingerprints(&big_rows, &big_ver);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2), "native_fingerprints must be linear, took {:?}", t0.elapsed());
+        assert_eq!(big_fp.len(), 2000);
+        assert_eq!(big_fp["N0"], big_fp["N1999"]);
+        assert!(!big_fp.contains_key("P0"));
+        assert!(!big_fp.contains_key("P999"));
     }
 }

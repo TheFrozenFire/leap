@@ -26,7 +26,7 @@ pub struct DependencySet {
     /// Shared advisory reader lease on `dir/.readers.lock` (None on read-only sets) preventing concurrent
     /// [`DependencySet::update`] calls from unlinking artifacts still referenced by this loaded manifest.
     #[allow(dead_code)]
-    reader_lease: Option<std::fs::File>,
+    pub(crate) reader_lease: Option<std::fs::File>,
 }
 
 const READERS_LOCK: &str = ".readers.lock";

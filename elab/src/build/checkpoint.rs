@@ -2288,7 +2288,7 @@ mod tests {
             sourceless: vec![false; n],
             oleans: vec![None; n],
         };
-        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, reader_lease: None };
         let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
         let base = empty_set.toolchain_key();
 

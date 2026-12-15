@@ -3045,6 +3045,76 @@ impl Workspace {
         serde_json::from_str(&text).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())))
     }
 
+    /// Read-only stock `.olean` freshness check for `modules`, cached under `.lake/leap/stock-check/` by
+    /// `plan_cache` observations (including C sources and lakefiles observed by `LakeOptions stock` under
+    /// `noBuild := true`). Used by LSP `never` to validate unverified-native `Origin::StandIn` artifacts
+    /// without running any compiler or polluting `.lake/leap/` with temporary files.
+    fn check_stock_oleans_cached(
+        &self,
+        modules: &[&crate::build::plan::Module],
+    ) -> Option<rustc_hash::FxHashMap<String, PathBuf>> {
+        if !self.has_lake_build() || modules.is_empty() {
+            return Some(Default::default());
+        }
+        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            return None;
+        }
+        let leap = std::env::current_exe().ok()?;
+        let on = ("LEAP_TOOLCHAIN", self.base.display().to_string());
+        let res = resolver(&self.base, std::slice::from_ref(&on));
+        let mut names: Vec<String> = modules.iter().map(|m| m.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        let mut given = resolver_given(&res).to_vec();
+        given.push(on);
+        given.push(("LAKE_NO_CACHE", "1".into()));
+        let mut key_parts = Vec::with_capacity(names.len() + 1);
+        key_parts.push(String::from(STOCK_GITHASH));
+        key_parts.extend(names.iter().cloned());
+        let entry = self
+            .state
+            .join("stock-check")
+            .join(plan_cache::key(&res, &leap, &self.dir, &self.prefix, &key_parts));
+        if let Some(bytes) = plan_cache::lookup_value(&entry, &given)
+            && let Ok(rows) = serde_json::from_slice::<rustc_hash::FxHashMap<String, PathBuf>>(&bytes)
+        {
+            return Some(rows);
+        }
+        let temp = TempDir::new("leap-stock-check");
+        let list = temp.path().join("modules.txt");
+        let out = temp.path().join("oleans.json");
+        let out_tmp = PathBuf::from(format!("{}.tmp", out.display()));
+        std::fs::write(&list, format!("{}\n", names.join("\n"))).ok()?;
+        let args = [
+            String::from("stock"),
+            list.display().to_string(),
+            out.display().to_string(),
+            self.prefix.display().to_string(),
+            String::from(STOCK_GITHASH),
+        ];
+        let (code, observed, _) = run_main(&res, "LakeOptions", &args, &leap, &self.dir, &given);
+        if code != 0 {
+            return None;
+        }
+        let bytes = std::fs::read(&out).ok()?;
+        let rows: rustc_hash::FxHashMap<String, PathBuf> = serde_json::from_slice(&bytes).ok()?;
+        if let Some(mut obs) = observed
+            && plan_cache::can_cache(&obs)
+        {
+            for p in [&list, &out, &out_tmp, temp.path()] {
+                let canon = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+                for q in [p, canon.as_path()] {
+                    obs.read.remove(q);
+                    obs.stat.remove(q);
+                    obs.lstat.remove(q);
+                    obs.real.remove(q);
+                }
+            }
+            let _ = plan_cache::store_value(&entry, &bytes, &obs, &given);
+        }
+        Some(rows)
+    }
+
     /// Read-only Lake check (`LakeOptions natives-check`, `noBuild := true`) of whether `plan.natives` are up to
     /// date with their sources, Lakefiles (`moreLinkObjs`/`moreLinkLibs`/`extern_lib`), and dependency packages,
     /// cached under `.lake/leap/natives-check/` by `plan_cache` observations so warm checks take <1ms without
@@ -4938,12 +5008,18 @@ fn link_natives_coherent(
         }
         let work = dest_dir.join(format!("link-work-{}", unique_suffix()));
         let _work_guard = TempPath::new(work.clone());
-        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        if !objects.is_empty() {
+            std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        }
 
-        let mut key = blake3::Hasher::new();
+        // Domain-separated v2 key so no broken cached v1 `.so` (which linked temporary staged shared paths)
+        // can ever be reused. Static objects are keyed by bytes and staged into a private work dir; shared
+        // libraries are linked at their real runtime path (preserving ELF DT_NEEDED / SONAME / rpath
+        // resolution) and keyed by both runtime path and bytes.
+        let mut key = blake3::Hasher::new_derive_key("leap native link v2");
         let mut file_hashes = Vec::with_capacity(pre_stamps.len());
         let mut staged_objects = Vec::with_capacity(objects.len());
-        let mut staged_libraries = Vec::with_capacity(libraries.len());
+        let mut runtime_libraries = Vec::with_capacity(libraries.len());
         let mut changed = false;
 
         for (idx, (orig, pre_st)) in pre_stamps.iter().enumerate() {
@@ -4957,17 +5033,25 @@ fn link_natives_coherent(
             }
             let h = blake3::hash(&bytes);
             file_hashes.push(h);
-            key.update(&bytes);
-            key.update(&[0]);
-            let slot = work.join(idx.to_string());
-            std::fs::create_dir_all(&slot).map_err(|e| format!("{}: {e}", slot.display()))?;
-            let fname = orig.file_name().unwrap_or_else(|| std::ffi::OsStr::new("input.o"));
-            let staged = slot.join(fname);
-            std::fs::write(&staged, &bytes).map_err(|e| format!("{}: {e}", staged.display()))?;
             if idx < objects.len() {
+                key.update(b"obj\0");
+                key.update(&(bytes.len() as u64).to_le_bytes());
+                key.update(&bytes);
+                let slot = work.join(idx.to_string());
+                std::fs::create_dir_all(&slot).map_err(|e| format!("{}: {e}", slot.display()))?;
+                let fname = orig.file_name().unwrap_or_else(|| std::ffi::OsStr::new("input.o"));
+                let staged = slot.join(fname);
+                std::fs::write(&staged, &bytes).map_err(|e| format!("{}: {e}", staged.display()))?;
                 staged_objects.push(staged);
             } else {
-                staged_libraries.push(staged);
+                let runtime_path = std::path::absolute(orig).unwrap_or_else(|_| orig.clone());
+                let path_bytes = runtime_path.as_os_str().as_encoded_bytes();
+                key.update(b"lib\0");
+                key.update(&(path_bytes.len() as u64).to_le_bytes());
+                key.update(path_bytes);
+                key.update(&(bytes.len() as u64).to_le_bytes());
+                key.update(&bytes);
+                runtime_libraries.push(runtime_path);
             }
         }
         if changed {
@@ -4975,19 +5059,25 @@ fn link_natives_coherent(
         }
         let hex = key.finalize().to_hex()[..32].to_owned();
         let lib = dest_dir.join(format!("{hex}.so"));
+        let mut pending_tmp: Option<(PathBuf, TempPath)> = None;
         if !lib.is_file() {
             let tmp = dest_dir.join(format!("{hex}.so.tmp-{}", unique_suffix()));
-            let mut tmp_guard = TempPath::new(tmp.clone());
-            link_fn(&staged_objects, &staged_libraries, &tmp)?;
-            std::fs::rename(&tmp, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
-            tmp_guard.disarm();
+            let tmp_guard = TempPath::new(tmp.clone());
+            link_fn(&staged_objects, &runtime_libraries, &tmp)?;
+            pending_tmp = Some((tmp, tmp_guard));
         }
+        // Verify all inputs (both staged objects and runtime-linked shared libraries) stayed identical
+        // across linking BEFORE publishing `tmp -> lib`, so a concurrent replacement never poisons the cache.
         let coherent = pre_stamps.iter().zip(&file_hashes).all(|((orig, pre_st), expected_h)| {
             plan_cache::stamp(orig) == Some(*pre_st)
                 && std::fs::read(orig).is_ok_and(|cur| blake3::hash(&cur) == *expected_h)
         });
         if !coherent {
             continue;
+        }
+        if let Some((tmp, mut tmp_guard)) = pending_tmp {
+            std::fs::rename(&tmp, &lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+            tmp_guard.disarm();
         }
         let inputs = pre_stamps
             .into_iter()
@@ -5004,28 +5094,54 @@ fn link_natives_coherent(
     ))
 }
 
-fn link_natives(
+fn link_natives_in(
     objects: &[PathBuf],
     libraries: &[PathBuf],
+    dest_dir: &Path,
 ) -> Result<(PathBuf, String, Vec<crate::build::plan::NativeInput>), String> {
-    let dest_dir = crate::elab::lean_meta::cache_dir().join("native/libraries");
-    link_natives_coherent(objects, libraries, &dest_dir, |staged_objs, staged_libs, tmp| {
-        let status = Command::new("cc")
-            .arg("-shared")
+    link_natives_coherent(objects, libraries, dest_dir, |staged_objs, runtime_libs, tmp| {
+        let mut rpaths: Vec<PathBuf> = Vec::new();
+        for lib in runtime_libs {
+            if let Some(parent) = lib.parent()
+                && !parent.as_os_str().is_empty()
+                && !rpaths.iter().any(|p| p == parent)
+            {
+                rpaths.push(parent.to_path_buf());
+            }
+        }
+        let mut cmd = Command::new("cc");
+        cmd.arg("-shared")
             .arg("-o")
             .arg(tmp)
             .arg("-Wl,--start-group")
             .args(staged_objs)
-            .args(staged_libs)
-            .arg("-Wl,--end-group")
-            .args(cxx_runtime(staged_objs))
-            .status()
-            .map_err(|e| format!("cc: {e}"))?;
+            .args(runtime_libs)
+            .arg("-Wl,--end-group");
+        // Preserve DT_RPATH (not just DT_RUNPATH) for shared library directories so both direct SONAME
+        // libraries and their relative sibling shared dependencies resolve cleanly in fresh processes.
+        if !rpaths.is_empty() {
+            cmd.arg("-Wl,--disable-new-dtags");
+            for dir in &rpaths {
+                let mut arg = std::ffi::OsString::from("-Wl,-rpath,");
+                arg.push(dir.as_os_str());
+                cmd.arg(arg);
+            }
+        }
+        cmd.args(cxx_runtime(staged_objs));
+        let status = cmd.status().map_err(|e| format!("cc: {e}"))?;
         if !status.success() {
             return Err(format!("cc exited with {status}"));
         }
         Ok(())
     })
+}
+
+fn link_natives(
+    objects: &[PathBuf],
+    libraries: &[PathBuf],
+) -> Result<(PathBuf, String, Vec<crate::build::plan::NativeInput>), String> {
+    let dest_dir = crate::elab::lean_meta::cache_dir().join("native/libraries");
+    link_natives_in(objects, libraries, &dest_dir)
 }
 
 /// The C++ runtime that the C++ among `objects` needs, as the link's arguments, from their undefined symbols: libc++'s
@@ -5539,16 +5655,51 @@ fn ws_imports_up_to_date(
         .iter()
         .filter(|m| visited.contains(&m.name) && !base_names.contains(m.name.as_str()))
         .collect();
-    if needed_own.is_empty() {
-        return true;
+    let mut unverified_stand_in_names: rustc_hash::FxHashSet<&str> = Default::default();
+    for bm in &base_set.modules {
+        if visited.contains(&bm.header.module)
+            && bm.header.origin == crate::artifact::Origin::StandIn
+            && native_keys.get(&bm.header.module).is_some_and(|k| k.starts_with("u:"))
+        {
+            unverified_stand_in_names.insert(bm.header.module.as_str());
+        }
     }
-    let cache = crate::build::user_cache::UserCache::open();
-    let settings = plan.settings();
-    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false) else {
-        return false;
-    };
-    hits.iter()
-        .all(|(name, entry)| ws_hashes.get(name.as_str()) == Some(&entry.artifact))
+    if !needed_own.is_empty() {
+        let cache = crate::build::user_cache::UserCache::open();
+        let settings = plan.settings();
+        let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false) else {
+            return false;
+        };
+        if !hits.iter().all(|(name, entry)| ws_hashes.get(name.as_str()) == Some(&entry.artifact)) {
+            return false;
+        }
+        for (name, entry) in &hits {
+            if native_keys.get(name).is_some_and(|k| k.starts_with("u:"))
+                && crate::build::user_cache::stand_in(&cache, entry)
+            {
+                if let Some(m) = needed_own.iter().find(|m| m.name == *name) {
+                    unverified_stand_in_names.insert(m.name.as_str());
+                }
+            }
+        }
+    }
+    if !unverified_stand_in_names.is_empty() {
+        // An unverified-native module served from a stock `.olean` stand-in (e.g. a Lean module that
+        // materialized constants via native code at elaboration time) is only current while stock Lake
+        // still reports its `.olean` as up to date under `noBuild := true`.
+        let to_check: Vec<&crate::build::plan::Module> = plan
+            .modules
+            .iter()
+            .filter(|m| unverified_stand_in_names.contains(m.name.as_str()))
+            .collect();
+        let Some(fresh_stock) = ws.check_stock_oleans_cached(&to_check) else {
+            return false;
+        };
+        if !to_check.iter().all(|m| fresh_stock.contains_key(&m.name)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn has_any_cached_artifact(
@@ -5834,11 +5985,19 @@ pub(crate) fn resolve_lsp_document_with_progress(
                     cmd.arg0("leap");
                 }
                 ran_dep_build = true;
-                if let Err(err) = run_lsp_dep_build(&mut cmd, on_progress, is_cancelled)
-                    && !run_olean_only
-                {
-                    dep_build_error = Some(err);
+                if let Err(err) = run_lsp_dep_build(&mut cmd, on_progress, is_cancelled) {
+                    dep_build_error = Some(if run_olean_only {
+                        format!(
+                            "Dependencies are out of date (`dependencyBuildMode = never`); run `leap build` or enable dependency building.\n{err}"
+                        )
+                    } else {
+                        err
+                    });
                 }
+            } else {
+                dep_build_error = Some(
+                    "Dependencies are out of date or not built (`dependencyBuildMode = never`); run `leap build` or enable dependency building.".into(),
+                );
             }
         }
         if ran_dep_build && !never {
@@ -5949,9 +6108,11 @@ mod tests {
             },
         ).expect("retry should succeed once input stabilizes");
         assert_eq!(calls, 2, "must retry after mid-link replacement");
-        let mut expected_hasher = blake3::Hasher::new();
-        expected_hasher.update(b"object-v2-replaced-mid-link");
-        expected_hasher.update(&[0]);
+        let mut expected_hasher = blake3::Hasher::new_derive_key("leap native link v2");
+        let b2 = b"object-v2-replaced-mid-link";
+        expected_hasher.update(b"obj\0");
+        expected_hasher.update(&(b2.len() as u64).to_le_bytes());
+        expected_hasher.update(b2);
         let expected_hex = expected_hasher.finalize().to_hex()[..32].to_owned();
         assert_eq!(hex, expected_hex);
         assert_eq!(std::fs::read(&lib).unwrap(), b"object-v2-replaced-mid-link");
@@ -5973,6 +6134,139 @@ mod tests {
         );
         assert!(err.is_err(), "unstable inputs across all retries must fail closed");
         assert_eq!(mut_calls, 4, "must exhaust all retry attempts before failing closed");
+
+        // Shared-library mid-link mutation must retry and NEVER publish the intermediate `tmp` output.
+        let sh = root.join("libmut.so");
+        std::fs::write(&sh, b"shared-v1").unwrap();
+        let mut sh_calls = 0usize;
+        let (sh_lib, sh_hex, sh_inputs) = super::link_natives_coherent(
+            &[],
+            std::slice::from_ref(&sh),
+            &dest,
+            |_, runtime_libs, tmp| {
+                sh_calls += 1;
+                // Shared libraries must be passed at their real runtime path, never under link-work-*.
+                assert!(!runtime_libs[0].to_string_lossy().contains("link-work-"));
+                assert_eq!(runtime_libs[0], std::path::absolute(&sh).unwrap());
+                if sh_calls == 1 {
+                    std::fs::write(tmp, b"polluted-v1").unwrap();
+                    std::fs::write(&sh, b"shared-v2-stable").unwrap();
+                } else {
+                    std::fs::write(tmp, b"clean-v2").unwrap();
+                }
+                Ok(())
+            },
+        ).expect("shared lib mid-link mutation must retry cleanly");
+        assert_eq!(sh_calls, 2);
+        assert_eq!(std::fs::read(&sh_lib).unwrap(), b"clean-v2");
+        assert_eq!(sh_inputs.len(), 1);
+        assert_eq!(sh_inputs[0].len, b"shared-v2-stable".len() as u64);
+        assert!(!sh_hex.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn link_natives_preserves_nosoname_shared_lib_dt_needed_and_distinct_path_cache_keys() {
+        let root = std::env::temp_dir().join(format!("leap-link-nosoname-{}", super::unique_suffix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir_a = root.join("dir_a");
+        let dir_b = root.join("dir_b");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let dep_c = root.join("dep.c");
+        let caller_c = root.join("caller.c");
+        std::fs::write(&dep_c, "#include <stdint.h>\nuint32_t nosoname_secret(uint32_t x) { return x + 77; }\n").unwrap();
+        std::fs::write(&caller_c, "#include <stdint.h>\nextern uint32_t nosoname_secret(uint32_t x);\nuint32_t call_secret(uint32_t x) { return nosoname_secret(x) + 1; }\n").unwrap();
+
+        // Build shared library WITHOUT -Wl,-soname so ELF records the linked pathname in DT_NEEDED.
+        let lib_a = dir_a.join("libnosoname.so");
+        assert!(std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&lib_a)
+            .arg(&dep_c)
+            .status()
+            .expect("cc shared")
+            .success());
+        let caller_o = root.join("caller.o");
+        assert!(std::process::Command::new("cc")
+            .args(["-fPIC", "-c", "-o"])
+            .arg(&caller_o)
+            .arg(&caller_c)
+            .status()
+            .expect("cc obj")
+            .success());
+
+        let (out_a, hex_a, inputs_a) = super::link_natives_in(
+            std::slice::from_ref(&caller_o),
+            std::slice::from_ref(&lib_a),
+            &cache,
+        ).expect("link_natives_in dir_a");
+        assert_eq!(inputs_a.len(), 2);
+
+        // Verify no link-work-* directories remain and DT_NEEDED references real lib_a (never link-work-*).
+        let leftovers: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("link-work-"))
+            .collect();
+        assert!(leftovers.is_empty(), "link-work-* must be cleaned up");
+        let readelf = std::process::Command::new("readelf")
+            .args(["-d"])
+            .arg(&out_a)
+            .output()
+            .expect("readelf -d");
+        assert!(readelf.status.success());
+        let dyn_str = String::from_utf8_lossy(&readelf.stdout);
+        assert!(!dyn_str.contains("link-work-"), "DT_NEEDED must never embed deleted link-work path:\n{dyn_str}");
+        assert!(dyn_str.contains("libnosoname.so"), "DT_NEEDED must record libnosoname.so:\n{dyn_str}");
+
+        // Load and call in a fresh process after cleanup.
+        let check_call = |so: &std::path::Path, expected: &str| {
+            let py = std::process::Command::new("python3")
+                .args(["-c", "import ctypes, sys; lib = ctypes.CDLL(sys.argv[1]); lib.call_secret.restype = ctypes.c_uint32; print(lib.call_secret(5))"])
+                .arg(so)
+                .output()
+                .expect("python3 ctypes dlopen");
+            assert!(py.status.success(), "fresh-process dlopen failed: {}", String::from_utf8_lossy(&py.stderr));
+            assert_eq!(String::from_utf8_lossy(&py.stdout).trim(), expected);
+        };
+        check_call(&out_a, "83");
+
+        // Warm cache hit must return the same `.so` and still load/call cleanly in a fresh process.
+        let (out_a_warm, hex_a_warm, _) = super::link_natives_in(
+            std::slice::from_ref(&caller_o),
+            std::slice::from_ref(&lib_a),
+            &cache,
+        ).expect("warm link_natives_in dir_a");
+        assert_eq!(hex_a_warm, hex_a);
+        assert_eq!(out_a_warm, out_a);
+        check_call(&out_a_warm, "83");
+
+        // Different path with byte-for-byte identical shared library MUST get a distinct cache key and DT_NEEDED.
+        let lib_b = dir_b.join("libnosoname.so");
+        std::fs::copy(&lib_a, &lib_b).unwrap();
+        let (out_b, hex_b, _) = super::link_natives_in(
+            std::slice::from_ref(&caller_o),
+            std::slice::from_ref(&lib_b),
+            &cache,
+        ).expect("link_natives_in dir_b");
+        assert_ne!(hex_b, hex_a, "distinct shared library paths with equal bytes must not collide in cache");
+        assert_ne!(out_b, out_a);
+        let readelf_b = std::process::Command::new("readelf")
+            .args(["-d"])
+            .arg(&out_b)
+            .output()
+            .expect("readelf -d dir_b");
+        let dyn_b = String::from_utf8_lossy(&readelf_b.stdout);
+        assert!(dyn_b.contains(&dir_b.display().to_string()), "DT_NEEDED/RPATH must reference dir_b:\n{dyn_b}");
+        assert!(!dyn_b.contains(&dir_a.display().to_string()), "must not reference dir_a:\n{dyn_b}");
+        // Removing dir_a must NOT break out_b!
+        std::fs::remove_dir_all(&dir_a).unwrap();
+        check_call(&out_b, "83");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
