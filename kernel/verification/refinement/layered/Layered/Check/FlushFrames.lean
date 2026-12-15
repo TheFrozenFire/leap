@@ -351,7 +351,7 @@ private theorem checking_tables_loop_ok (e : env.Environment) (n_names : Usize)
 
 /-- `env.Environment.checking_tables` produces a `CheckingCache` satisfying all `EnvRows` table
 invariants (`dense`, `metaAbsent`, `metaClass`, `metaNonrec`, `metaPresent`). -/
-private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
     {cc : alloc.sync.Arc env.CheckingCache}
     (hE : EnvRows ev rows) (hNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names)
     (hNWF : ArenaWF ev.names)
@@ -932,19 +932,6 @@ theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
     (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
     (hSub : ∀ n d, rows n = some d → rows' n = some d) :
     StoreInv W G s ev' := by
-  sorry
-
-/-- Two stores with equal term, level, name and name-key cells and live-free contexts read the same static world. -/
-theorem staticWorld_congr_env_cells
-    {t0 t1 : term.Terms} {ev0 ev1 : env.Environment} {ctx : synthetic.Context}
-    {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hlive : ctx.live = false)
-    (hE0 : EnvOK t0 ev0 ctx rows) (hE1 : EnvOK t1 ev1 ctx rows)
-    (hcn : ∀ k, termCell t1.scope k = termCell t0.scope k)
-    (hcl : ∀ k, arenaCell t1.u.levels k = arenaCell t0.u.levels k)
-    (hcnE : ∀ k, arenaCell ev1.names k = arenaCell ev0.names k)
-    (hckE : ∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) :
-    staticWorld t1 ev1 ctx kn = staticWorld t0 ev0 ctx kn := by
   sorry
 
 end Layered.Check

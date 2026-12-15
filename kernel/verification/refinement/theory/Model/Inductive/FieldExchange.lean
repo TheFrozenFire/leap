@@ -87,33 +87,17 @@ theorem totalCtorsT_eq_flatMap_length (b : BlockDecl) :
       rw [ih]; omega
   simpa [totalCtorsT] using hgen b.types 0
 
-/-- Helper: `rs.map (·.name) = blockRowNames b syn` under `BlockLayoutPos`. -/
-theorem blockRowNames_eq_rs_map {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
-    (hlay : BlockLayoutPos rows₀ b syn rs) :
-    rs.map (·.name) = blockRowNames b syn := by
+private theorem blockRowNames_restored_name {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) :
+    let hbtPos : 0 < b.types.length := List.length_pos_of_ne_nil hlay.1
+    ∃ hRestLen : syn.restored.length = memberCountT b syn.registry,
+      ∀ j : Fin (memberCountT b syn.registry),
+        (syn.restored[j.val]'(by rw [hRestLen]; exact j.isLt)).name =
+          if h : j.val < b.types.length then .str (b.types[j.val]'h).sig.name "rec"
+          else .str (b.types[0]'hbtPos).sig.name s!"rec_{j.val - b.types.length + 1}" := by
   have hbtNe := hlay.1
-  have hrsLen := hlay.2.2.2.2.2.2.2.2.2.1
-  have hformers := hlay.2.2.2.2.2.2.2.2.2.2.1
-  have hctors := hlay.2.2.2.2.2.2.2.2.2.2.2.1
   have hgen := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨ctorNames, _, hgenSorts, _, pkg, hrest, htoMem, hinst⟩ := hgen
-  have hctorsFlat : (b.types.flatMap fun i => i.ctors.map (i, ·)).map (fun ic => ic.2.sig.name) =
-      (List.finRange b.types.length).flatMap fun s =>
-        List.ofFn fun c : Fin (b.types[s]).ctors.length => ((b.types[s]).ctors[c]).sig.name := by
-    have hgenMap : ∀ (l : List IndDecl),
-        (l.flatMap fun i => i.ctors.map (i, ·)).map (fun ic => ic.2.sig.name) =
-          (List.finRange l.length).flatMap fun s =>
-            List.ofFn fun c : Fin (l[s]).ctors.length => ((l[s]).ctors[c]).sig.name := by
-      intro l; induction l with
-      | nil => simp
-      | cons x xs ih =>
-        simp only [List.flatMap_cons, List.map_append, List.map_map, List.finRange_succ,
-          List.length_cons]
-        congr 1
-        · apply List.ext_getElem (by simp; rfl)
-          intro i hi1 hi2; simp [List.getElem_ofFn]
-        · rw [ih, List.flatMap_map]; rfl
-    exact hgenMap b.types
+  obtain ⟨_, _, hgenSorts, _, pkg, hrest, htoMem, _⟩ := hgen
   have hbtPos : 0 < b.types.length := List.length_pos_of_ne_nil hbtNe
   have h0some : b.types[0]? = some (b.types[0]'hbtPos) := List.getElem?_eq_getElem hbtPos
   let G0 := GenerateViewsT syn.genP syn.genSorts (syn.universes.map ULevel.param)
@@ -158,25 +142,104 @@ theorem blockRowNames_eq_rs_map {rows₀ : List Row} {b : BlockDecl} {syn : Bloc
   obtain ⟨hPkgLen, hPkgName⟩ := hPkg
   obtain ⟨hRestLen0, hRestGet⟩ := list_mapM_getElem htoMem
   have hRestLen : syn.restored.length = memberCountT b syn.registry := hRestLen0.symm.trans hPkgLen
-  have hRestName : ∀ j : Fin (memberCountT b syn.registry),
-      (syn.restored[j.val]'(by rw [hRestLen]; exact j.isLt)).name =
-        if h : j.val < b.types.length then .str (b.types[j.val]'h).sig.name "rec"
-        else .str (b.types[0]'hbtPos).sig.name s!"rec_{j.val - b.types.length + 1}" := by
-    intro j
-    have hm := hRestGet j.val (by rw [hPkgLen]; exact j.isLt) (by rw [hRestLen]; exact j.isLt)
-    have hpn := hPkgName j
-    unfold GeneratedMemberG.toMemberT? at hm
-    rw [hpn] at hm
-    cases how : (pkg[j.val]'(by rw [hPkgLen]; exact j.isLt)).owner with
-    | name ow =>
-      by_cases hjlt : j.val < b.types.length
-      · simp only [hjlt, ↓reduceDIte, how, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hm
-        obtain ⟨_, _, _, _, hEq⟩ := hm; rw [← hEq]; simp [hjlt]
-      · simp only [hjlt, ↓reduceDIte, how, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hm
-        obtain ⟨_, _, _, _, hEq⟩ := hm; rw [← hEq]; simp [hjlt]
-    | _ =>
-      by_cases hjlt : j.val < b.types.length <;> simp [hjlt, how] at hm
-  -- Split `rs` into its three regions matching `blockRowNames`:
+  refine ⟨hRestLen, fun j => ?_⟩
+  have hm := hRestGet j.val (by rw [hPkgLen]; exact j.isLt) (by rw [hRestLen]; exact j.isLt)
+  have hpn := hPkgName j
+  unfold GeneratedMemberG.toMemberT? at hm
+  rw [hpn] at hm
+  cases how : (pkg[j.val]'(by rw [hPkgLen]; exact j.isLt)).owner with
+  | name ow =>
+    by_cases hjlt : j.val < b.types.length
+    · simp only [hjlt, ↓reduceDIte, how, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hm
+      obtain ⟨_, _, _, _, hEq⟩ := hm; rw [← hEq]; simp [hjlt]
+    · simp only [hjlt, ↓reduceDIte, how, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hm
+      obtain ⟨_, _, _, _, hEq⟩ := hm; rw [← hEq]; simp [hjlt]
+  | _ =>
+    by_cases hjlt : j.val < b.types.length <;> simp [hjlt, how] at hm
+
+private theorem blockRowNames_ctorsFlat (l : List IndDecl) :
+    (l.flatMap fun i => i.ctors.map (i, ·)).map (fun ic => ic.2.sig.name) =
+      (List.finRange l.length).flatMap fun s =>
+        List.ofFn fun c : Fin (l[s]).ctors.length => ((l[s]).ctors[c]).sig.name := by
+  induction l with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.flatMap_cons, List.map_append, List.map_map, List.finRange_succ,
+      List.length_cons]
+    congr 1
+    · apply List.ext_getElem (by simp; rfl)
+      intro i hi1 hi2; simp [List.getElem_ofFn]
+    · rw [ih, List.flatMap_map]; rfl
+
+private theorem blockRowNames_part1 {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) :
+    (rs.take b.types.length).map (·.name) =
+      List.ofFn fun s : Fin b.types.length => (b.types[s]).sig.name := by
+  have hrsLen := hlay.2.2.2.2.2.2.2.2.2.1
+  have hformers := hlay.2.2.2.2.2.2.2.2.2.2.1
+  apply List.ext_getElem
+  · simp only [List.length_map, List.length_take, List.length_ofFn, hrsLen]
+    exact Nat.min_eq_left (by omega)
+  · intro i h1 h2
+    have hi : i < b.types.length := by simp at h2; exact h2
+    obtain ⟨r, hr, hsig, _⟩ := hformers ⟨i, hi⟩
+    have hrEq : rs[i]'(by omega) = r := by
+      rw [List.getElem?_eq_getElem (by omega)] at hr; cases hr; rfl
+    simp [hrEq, hsig.1.symm]
+
+private theorem blockRowNames_part2 {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) :
+    ((rs.drop b.types.length).take (totalCtorsT b)).map (·.name) =
+      (List.finRange b.types.length).flatMap fun s =>
+        List.ofFn fun c : Fin (b.types[s]).ctors.length => ((b.types[s]).ctors[c]).sig.name := by
+  have hctors := hlay.2.2.2.2.2.2.2.2.2.2.2.1
+  rw [← blockRowNames_ctorsFlat b.types]
+  have hlen : ((rs.drop b.types.length).take (totalCtorsT b)).length =
+      (b.types.flatMap fun i => i.ctors.map (i, ·)).length := hctors.length_eq.symm
+  apply List.ext_getElem (by simp only [List.length_map]; exact hlen)
+  intro i h1 h2
+  simp only [List.getElem_map]
+  have hfi := List.forall₂_iff_get.mp hctors
+  exact (hfi.2 i (by simpa using h2) (by simpa using h1)).1.1.symm
+
+private theorem blockRowNames_part3 {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b}
+    {rs : List Row} (hlay : BlockLayoutPos rows₀ b syn rs) :
+    (rs.drop (b.types.length + totalCtorsT b)).map (·.name) =
+      (List.ofFn fun s : Fin b.types.length => Lean.Name.str (b.types[s]).sig.name "rec") ++
+      (match b.types[0]? with
+       | some t0 => List.ofFn fun a : Fin syn.registry.length => Lean.Name.str t0.sig.name s!"rec_{a.val + 1}"
+       | none => []) := by
+  have hbtNe := hlay.1
+  have hrsLen := hlay.2.2.2.2.2.2.2.2.2.1
+  have hgen := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨_, _, _, _, _, _, _, hinst⟩ := hgen
+  have hbtPos : 0 < b.types.length := List.length_pos_of_ne_nil hbtNe
+  have h0some : b.types[0]? = some (b.types[0]'hbtPos) := List.getElem?_eq_getElem hbtPos
+  obtain ⟨hRestLen, hRestName⟩ := blockRowNames_restored_name hlay
+  rw [h0some]
+  apply List.ext_getElem
+  · simp [hrsLen, memberCountT]
+  · intro i h1 h2
+    have hi : i < memberCountT b syn.registry := by simp [hrsLen] at h1; exact h1
+    obtain ⟨r, hr, hrnm, _⟩ := hinst.2 ⟨i, by rw [hRestLen]; exact hi⟩
+    have hrEq : rs[b.types.length + totalCtorsT b + i]'(by omega) = r := by
+      rw [List.getElem?_eq_getElem (by omega)] at hr; cases hr; rfl
+    simp only [List.getElem_map, List.getElem_drop, hrEq, hrnm]
+    have hrn : (syn.restored[i]'(by rw [hRestLen]; exact hi)).name =
+        if h : i < b.types.length then Lean.Name.str (b.types[i]'h).sig.name "rec"
+        else Lean.Name.str (b.types[0]'hbtPos).sig.name s!"rec_{i - b.types.length + 1}" := hRestName ⟨i, hi⟩
+    change (syn.restored[i]'(by rw [hRestLen]; exact hi)).name = _
+    rw [hrn]
+    by_cases hilt : i < b.types.length
+    · rw [dite_eq_left hilt, List.getElem_append_left (by simp [hilt])]
+      simp
+    · rw [dite_eq_right hilt, List.getElem_append_right (by simp; omega)]
+      simp
+
+/-- Helper: `rs.map (·.name) = blockRowNames b syn` under `BlockLayoutPos`. -/
+theorem blockRowNames_eq_rs_map {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos rows₀ b syn rs) :
+    rs.map (·.name) = blockRowNames b syn := by
   have hsplit : rs = rs.take b.types.length ++
       (rs.drop b.types.length).take (totalCtorsT b) ++
       rs.drop (b.types.length + totalCtorsT b) := by
@@ -184,54 +247,9 @@ theorem blockRowNames_eq_rs_map {rows₀ : List Row} {b : BlockDecl} {syn : Bloc
     have h2 := (List.take_append_drop (totalCtorsT b) (rs.drop b.types.length)).symm
     rw [List.drop_drop] at h2
     rw [List.append_assoc, ← h2, ← h1]
-  have hPart1 : (rs.take b.types.length).map (·.name) =
-      List.ofFn fun s : Fin b.types.length => (b.types[s]).sig.name := by
-    apply List.ext_getElem
-    · simp only [List.length_map, List.length_take, List.length_ofFn, hrsLen]
-      exact Nat.min_eq_left (by omega)
-    · intro i h1 h2
-      have hi : i < b.types.length := by simp at h2; exact h2
-      obtain ⟨r, hr, hsig, _⟩ := hformers ⟨i, hi⟩
-      have hrEq : rs[i]'(by omega) = r := by
-        rw [List.getElem?_eq_getElem (by omega)] at hr; cases hr; rfl
-      simp [hrEq, hsig.1.symm]
-  have hPart2 : ((rs.drop b.types.length).take (totalCtorsT b)).map (·.name) =
-      (List.finRange b.types.length).flatMap fun s =>
-        List.ofFn fun c : Fin (b.types[s]).ctors.length => ((b.types[s]).ctors[c]).sig.name := by
-    rw [← hctorsFlat]
-    have hlen : ((rs.drop b.types.length).take (totalCtorsT b)).length =
-        (b.types.flatMap fun i => i.ctors.map (i, ·)).length := hctors.length_eq.symm
-    apply List.ext_getElem (by simp only [List.length_map]; exact hlen)
-    intro i h1 h2
-    simp only [List.getElem_map]
-    have hfi := List.forall₂_iff_get.mp hctors
-    exact (hfi.2 i (by simpa using h2) (by simpa using h1)).1.1.symm
-  have hPart3 : (rs.drop (b.types.length + totalCtorsT b)).map (·.name) =
-      (List.ofFn fun s : Fin b.types.length => Lean.Name.str (b.types[s]).sig.name "rec") ++
-      (match b.types[0]? with
-       | some t0 => List.ofFn fun a : Fin syn.registry.length => Lean.Name.str t0.sig.name s!"rec_{a.val + 1}"
-       | none => []) := by
-    rw [h0some]
-    apply List.ext_getElem
-    · simp [hrsLen, memberCountT]
-    · intro i h1 h2
-      have hi : i < memberCountT b syn.registry := by simp [hrsLen] at h1; exact h1
-      obtain ⟨r, hr, hrnm, _⟩ := hinst.2 ⟨i, by rw [hRestLen]; exact hi⟩
-      have hrEq : rs[b.types.length + totalCtorsT b + i]'(by omega) = r := by
-        rw [List.getElem?_eq_getElem (by omega)] at hr; cases hr; rfl
-      simp only [List.getElem_map, List.getElem_drop, hrEq, hrnm]
-      have hrn : (syn.restored[i]'(by rw [hRestLen]; exact hi)).name =
-          if h : i < b.types.length then Lean.Name.str (b.types[i]'h).sig.name "rec"
-          else Lean.Name.str (b.types[0]'hbtPos).sig.name s!"rec_{i - b.types.length + 1}" := hRestName ⟨i, hi⟩
-      change (syn.restored[i]'(by rw [hRestLen]; exact hi)).name = _
-      rw [hrn]
-      by_cases hilt : i < b.types.length
-      · rw [dite_eq_left hilt, List.getElem_append_left (by simp [hilt])]
-        simp
-      · rw [dite_eq_right hilt, List.getElem_append_right (by simp; omega)]
-        simp
   conv_lhs => rw [hsplit]
-  simp only [List.map_append, hPart1, hPart2, hPart3, blockRowNames, List.append_assoc]
+  simp only [List.map_append, blockRowNames_part1 hlay, blockRowNames_part2 hlay,
+    blockRowNames_part3 hlay, blockRowNames, List.append_assoc]
   rfl
 
 theorem blockRowNames_nodup {rows₀ : List Row} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -281,6 +299,75 @@ theorem blockBind_auxRec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
 
 /-! ### 2. General substitution coherence (`reads_unique_defeq_subst`) and G5 (`reads_of_lvlMapEq`) -/
 
+private theorem reads_unique_defeq_subst_proj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
+    {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
+    {ps : List Name} {hnd : ps.Nodup}
+    {owner : Name} {idx : Nat} {s : Term}
+    {n₁ m₁ n₂ m₂ n : Nat}
+    {Γ : Ctx ζ ps.length 0 n}
+    {Ξ₁ : LocalTele ζ ps.length n₁ m₁}
+    {Ξ₂ : LocalTele ζ ps.length n₂ m₂}
+    {τ₂ : Subst ζ ps.length m₂ n}
+    {σ₁ : Subst ζ ps.length n₁ n} {σ₂ : Subst ζ ps.length n₂ n}
+    {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
+    {e₁ : Expr ζ ps.length n₁} {e₂ : Expr ζ ps.length n₂}
+    {T : Expr ζ ps.length n}
+    (hΓ : E[Γ] ⊢ ok)
+    (hτ₂ : E[Γ] ⊢ τ₂ ⊣ Ξ₂.toCtx)
+    (hc₂ : ∀ v : Var n₂, (Ξ₂.letSubst v).subst τ₂ = σ₂ v)
+    (ihs : ∀ {s₁ : Expr ζ ps.length n₁} {s₂ : Expr ζ ps.length n₂} {Ts : Expr ζ ps.length n},
+      Reads E .all ρ ps hnd Ξ₁ φ₁ s s₁ →
+      Reads E .all ρ ps hnd Ξ₂ φ₂ s s₂ →
+      (E[Γ] ⊢ s₁.subst σ₁ : Ts) →
+      E[Γ] ⊢ s₁.subst σ₁ ≡ s₂.subst σ₂ : Ts)
+    (h1 : Reads E .all ρ ps hnd Ξ₁ φ₁ (.proj owner idx s) e₁)
+    (h2 : Reads E .all ρ ps hnd Ξ₂ φ₂ (.proj owner idx s) e₂)
+    (hty : E[Γ] ⊢ e₁.subst σ₁ : T) :
+    E[Γ] ⊢ e₁.subst σ₁ ≡ e₂.subst σ₂ : T := by
+  cases h1 with
+  | @proj ι₁ η₁ _ _ _ _ _ _ _ s₁ sSort₁ c₁ hi₁ ls₁ v₁ ps₁ fieldIdx₁ d₁
+      hco₁ hdec₁ hc₁' hlt₁ hfi₁ hs₁Den _ _ hgp₁ =>
+    cases h2 with
+    | @proj ι₂ η₂ _ _ _ _ _ _ _ s₂ sSort₂ c₂ hi₂ ls₂ v₂ ps₂ fieldIdx₂ d₂
+        hco₂ hdec₂ hc₂' hlt₂ hfi₂ hs₂Den hs₂Let _ hgp₂ =>
+      rw [hco₁] at hco₂; cases hco₂
+      rw [hdec₁] at hdec₂; cases hdec₂
+      have hcEq : c₂ = c₁ := hc₁' c₂; subst hcEq
+      have hfiEq : fieldIdx₁ = fieldIdx₂ := hfi₁.trans hfi₂.symm; subst hfiEq
+      have hhiEq : hi₁ = hi₂ := Subsingleton.elim hi₁ hi₂; subst hhiEq
+      rw [canonicalProjTerm_subst] at hty ⊢
+      rw [canonicalProjTerm_subst]
+      obtain ⟨hps₁_sub, hs₁_sub⟩ := canonicalProjTerm_typing_inv hE hty
+      have hsEq := ihs hs₁Den hs₂Den hs₁_sub
+      have hs₂_sub : E[Γ] ⊢ s₂.subst σ₂ :
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim := by
+        have hsub := hs₂Let.substitution hτ₂
+        have hL : (s₂.subst Ξ₂.letSubst).subst τ₂ = s₂.subst σ₂ := by
+          rw [Expr.subst_subst]; exact congrArg (Expr.subst · s₂) (funext hc₂)
+        have hR : (Expr.ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst Ξ₂.letSubst) hi₁.elim).subst τ₂ =
+            .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim := by
+          rw [Expr.subst_ind]; congr 1
+          · funext p; rw [Expr.subst_subst]; exact congrArg (Expr.subst · (ps₂ p)) (funext hc₂)
+          · funext i; exact hi₁.elim i
+        rwa [hL, hR] at hsub
+      have hindTEq : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst σ₁) hi₁.elim ≡
+          .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim typ :=
+        Defeq.uniqTy hE hΓ hsEq.right hs₂_sub
+      obtain ⟨_, hindDefEq⟩ := hindTEq.sort_uniq hE hΓ
+      have hindSort₁ : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst σ₁) hi₁.elim :
+          .sort (E.get η₁).block.level{ls₁} :=
+        Defeq.indDF hps₁_sub (fun i => hi₁.elim i)
+      have hindDefEq' := Defeq.retype hE hΓ hindDefEq hindSort₁
+      obtain ⟨hlsEq, hpsRawEq, _⟩ := Defeq.ind_inj hE hΓ hindDefEq'
+      subst hlsEq
+      have hvEq : v₁ = v₂ := (hfi₁ ▸ hgp₁.1).level_unique hE (hfi₂ ▸ hgp₂.1)
+      subst hvEq
+      have hpsCongr : ∀ p, E[Γ] ⊢ (ps₁ p).subst σ₁ ≡ (ps₂ p).subst σ₂ :
+          (E.get η₁).block.paramType ls₁ (fun q => (ps₁ q).subst σ₁) p := fun p => by
+        obtain ⟨_, hpEq⟩ := hpsRawEq p
+        exact Defeq.retype hE hΓ hpEq (hps₁_sub p)
+      exact Defeq.retype hE hΓ ((hfi₁ ▸ hgp₁.1).congr hE hpsCongr hsEq) hty
+
 /-- General definitional coherence of `Reads` at `.all` across two `LocalTele` contexts of
 possibly different lengths mapped by `(τ₁, σ₁)` and `(τ₂, σ₂)` into one well-formed target
 context `E[Γ]`. -/
@@ -318,14 +405,14 @@ theorem reads_unique_defeq_subst {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     cases h1 with | bound hl1 =>
     cases h2 with | bound hl2 =>
       rcases hbd i hcl hl1 hl2 with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | free x =>
     intro d n₁ m₁ n₂ m₂ n Γ Ξ₁ Ξ₂ τ₁ τ₂ σ₁ σ₂ φ₁ φ₂ e₁ e₂ T hΓ _ _ _ _ _ _ hφ h1 h2 hty
     cases h1 with | free hf1 =>
     cases h2 with | free hf2 =>
       rcases hφ x _ _ hf1 hf2 with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · rw [Expr.subst_var] at hty; rw [Expr.subst_var, Expr.subst_var, ← heq]; exact hty
       · exact Defeq.retype hE hΓ hdv hty
   | sort l =>
     intro d n₁ m₁ n₂ m₂ n Γ Ξ₁ Ξ₂ τ₁ τ₂ σ₁ σ₂ φ₁ φ₂ e₁ e₂ T _ _ _ _ _ _ _ _ h1 h2 hty
@@ -568,49 +655,9 @@ theorem reads_unique_defeq_subst {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       exact hTEq.symm.conv ((hz1.trans hbInstEq).trans hz2.symm)
   | proj owner idx s ihs =>
     intro d n₁ m₁ n₂ m₂ n Γ Ξ₁ Ξ₂ τ₁ τ₂ σ₁ σ₂ φ₁ φ₂ e₁ e₂ T hΓ hτ₁ hτ₂ hc₁ hc₂ hcl hbd hφ h1 h2 hty
-    cases h1 with
-    | @proj ι₁ η₁ _ _ _ _ _ _ _ s₁ sSort₁ c₁ hi₁ ls₁ v₁ ps₁ fieldIdx₁ d₁
-        hco₁ hdec₁ hc₁' hlt₁ hfi₁ hs₁Den _ _ hgp₁ =>
-      cases h2 with
-      | @proj ι₂ η₂ _ _ _ _ _ _ _ s₂ sSort₂ c₂ hi₂ ls₂ v₂ ps₂ fieldIdx₂ d₂
-          hco₂ hdec₂ hc₂' hlt₂ hfi₂ hs₂Den hs₂Let _ hgp₂ =>
-        rw [hco₁] at hco₂; cases hco₂
-        rw [hdec₁] at hdec₂; cases hdec₂
-        have hcEq : c₂ = c₁ := hc₁' c₂; subst hcEq
-        have hfiEq : fieldIdx₁ = fieldIdx₂ := hfi₁.trans hfi₂.symm; subst hfiEq
-        have hhiEq : hi₁ = hi₂ := Subsingleton.elim hi₁ hi₂; subst hhiEq
-        rw [canonicalProjTerm_subst] at hty ⊢
-        rw [canonicalProjTerm_subst]
-        obtain ⟨hps₁_sub, hs₁_sub⟩ := canonicalProjTerm_typing_inv hE hty
-        have hsEq := ihs hΓ hτ₁ hτ₂ hc₁ hc₂ hcl hbd hφ hs₁Den hs₂Den hs₁_sub
-        have hs₂_sub : E[Γ] ⊢ s₂.subst σ₂ :
-            .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim := by
-          have hsub := hs₂Let.substitution hτ₂
-          have hL : (s₂.subst Ξ₂.letSubst).subst τ₂ = s₂.subst σ₂ := by
-            rw [Expr.subst_subst]; exact congrArg (Expr.subst · s₂) (funext hc₂)
-          have hR : (Expr.ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst Ξ₂.letSubst) hi₁.elim).subst τ₂ =
-              .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim := by
-            simp only [Expr.subst]; congr 1
-            · funext p; rw [Expr.subst_subst]; exact congrArg (Expr.subst · (ps₂ p)) (funext hc₂)
-            · funext i; exact hi₁.elim i
-          rwa [hL, hR] at hsub
-        have hindTEq : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst σ₁) hi₁.elim ≡
-            .ind η₁ sSort₁ ls₂ (fun p => (ps₂ p).subst σ₂) hi₁.elim typ :=
-          Defeq.uniqTy hE hΓ hsEq.right hs₂_sub
-        obtain ⟨_, hindDefEq⟩ := hindTEq.sort_uniq hE hΓ
-        have hindSort₁ : E[Γ] ⊢ .ind η₁ sSort₁ ls₁ (fun p => (ps₁ p).subst σ₁) hi₁.elim :
-            .sort (E.get η₁).block.level{ls₁} :=
-          Defeq.indDF hps₁_sub (fun i => hi₁.elim i)
-        have hindDefEq' := Defeq.retype hE hΓ hindDefEq hindSort₁
-        obtain ⟨hlsEq, hpsRawEq, _⟩ := Defeq.ind_inj hE hΓ hindDefEq'
-        subst hlsEq
-        have hvEq : v₁ = v₂ := (hfi₁ ▸ hgp₁.1).level_unique hE (hfi₂ ▸ hgp₂.1)
-        subst hvEq
-        have hpsCongr : ∀ p, E[Γ] ⊢ (ps₁ p).subst σ₁ ≡ (ps₂ p).subst σ₂ :
-            (E.get η₁).block.paramType ls₁ (fun q => (ps₁ q).subst σ₁) p := fun p => by
-          obtain ⟨_, hpEq⟩ := hpsRawEq p
-          exact Defeq.retype hE hΓ hpEq (hps₁_sub p)
-        exact Defeq.retype hE hΓ ((hfi₁ ▸ hgp₁.1).congr hE hpsCongr hsEq) hty
+    exact reads_unique_defeq_subst_proj hE hΓ hτ₂ hc₂
+      (fun hs₁Den hs₂Den hs₁_sub => ihs hΓ hτ₁ hτ₂ hc₁ hc₂ hcl hbd hφ hs₁Den hs₂Den hs₁_sub)
+      h1 h2 hty
 
 theorem ulevel_denotes_of_paramsIn {ps : List Name} :
     ∀ {l : ULevel}, l.ParamsIn ps → ∃ u : Level ps.length, ULevel.Denotes ps l u := by
@@ -781,7 +828,7 @@ theorem localTeleAxMap_letSubst {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ : Nat} (pre :
   | _, _, .nil, v => v.elim0
   | _, _, .snocVar Ξ A, v => by
     cases v using Fin.lastCases with
-    | last => simp [localTeleAxMap, LocalTele.letSubst, Subst.lift_last, axMap]
+    | last => simp only [localTeleAxMap, LocalTele.letSubst, Subst.lift_last]; rfl
     | cast v =>
       simp only [localTeleAxMap, LocalTele.letSubst, Subst.lift_castSucc,
         localTeleAxMap_letSubst pre target Ξ v, Expr.wk, Expr.wkFrom, axMap_rename]
@@ -1038,9 +1085,12 @@ theorem reads_primMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
               (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim) =
             .ind (.there η₁) sSort ls (fun p => (primMap P b syn bev (ps_raw p)).subst
               (localTeleAxMap (.step .refl) (primTerm P b syn bev) Ξ).letSubst) hi.elim := by
-          simp only [primMap, axMap, unstepFamAxHead_base, Head.map]
+          change Expr.ind ((unstepFamAxHead _ _).1.map _) sSort ls
+            (fun p => primMap P b syn bev ((ps_raw p).subst Ξ.letSubst))
+            (fun i => primMap P b syn bev (hi.elim i)) = _
+          simp only [unstepFamAxHead_base, Head.map]
           congr 1
-          · funext p; rw [← axMap_subst]; congr 1; funext w; exact (localTeleAxMap_letSubst _ _ Ξ w).symm
+          · funext p; rw [primMap, ← axMap_subst]; congr 1; funext w; exact (localTeleAxMap_letSubst _ _ Ξ w).symm
           · funext i; exact hi.elim i
         rwa [hL, hR] at h1
       have hcpEq : primMap P b syn bev (canonicalProjTerm bev.fe.pubEnv
@@ -1293,9 +1343,12 @@ theorem reads_extMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockE
               (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim) =
             .ind (.there η₁) sSort ls (fun p => (extMap P b syn bev (ps_raw p)).subst
               (localTeleAxMap (.step .refl) (extTerm P b syn bev) Ξ).letSubst) hi.elim := by
-          simp only [extMap, axMap, unstepFamAxHead_base, Head.map]
+          change Expr.ind ((unstepFamAxHead _ _).1.map _) sSort ls
+            (fun p => extMap P b syn bev ((ps_raw p).subst Ξ.letSubst))
+            (fun i => extMap P b syn bev (hi.elim i)) = _
+          simp only [unstepFamAxHead_base, Head.map]
           congr 1
-          · funext p; rw [← axMap_subst]; congr 1; funext w; exact (localTeleAxMap_letSubst _ _ Ξ w).symm
+          · funext p; rw [extMap, ← axMap_subst]; congr 1; funext w; exact (localTeleAxMap_letSubst _ _ Ξ w).symm
           · funext i; exact hi.elim i
         rwa [hL, hR] at h1
       have hcpEq : extMap P b syn bev (canonicalProjTerm bev.fe.expEnv

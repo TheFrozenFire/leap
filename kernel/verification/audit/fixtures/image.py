@@ -15,12 +15,13 @@ check = checker["check"]
 repo = audit.parents[2]
 digest = checker["generated_digest"](lambda path: (repo / path).read_bytes())
 translate = (repo / checker["TRANSLATE"]).read_bytes()
-commit = check(stamp, calls, digest, translate)
+selection = (repo / checker["SELECTION"]).read_bytes()
+commit = check(stamp, calls, digest, translate, selection)
 
 
-def reject(stamp_text, generated, reason, script=translate):
+def reject(stamp_text, generated, reason, script=translate, chosen=selection):
     try:
-        check(stamp_text, calls, generated, script)
+        check(stamp_text, calls, generated, script, chosen)
     except ValueError as error:
         if reason not in str(error):
             raise
@@ -35,7 +36,8 @@ for field, key in checker["FIELDS"].items():
 reject(stamp.replace("patches none", "patches patch:123"), digest, "expected patches none")
 reject(stamp.replace("mode whole", "mode slice"), digest, "expected mode whole")
 reject(stamp, digest, "translate.sh differs from the committed", translate + b"\n")
-for name in ("Types.lean", "Funs.lean"):
+reject(stamp, digest, "sources differ from the stamped kernel tree", chosen=selection + b"opaque x\n")
+for name in ("Types.lean", "Funs.lean", "Monotonicity.lean"):
     def changed(path):
         content = (repo / path).read_bytes()
         return content + b"\n" if path.endswith("/" + name) else content

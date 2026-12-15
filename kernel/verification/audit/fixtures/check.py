@@ -102,7 +102,7 @@ def statement_arm(name, defs, check_text, table, expected=()):
             raise SystemExit(f"statement-{name}: fixture module does not build: {built.stdout}")
         (root / "decls.tsv").write_text(table)
         (root / "Check.lean").write_text(check_text)
-        result = subprocess.run(["lean", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+        result = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (logs / f"statement-{name}.log").write_text(result.stdout)
         errors = [line for line in result.stdout.splitlines() if ": error:" in line]
@@ -139,4 +139,198 @@ for name, old, new, diagnostic in statement_mutations:
     if STATEMENT_DEFS.count(old) != 1:
         raise SystemExit(f"statement-{name}: expected one mutation site")
     statement_arm(name, STATEMENT_DEFS.replace(old, new), STATEMENT_CHECK, base, [diagnostic])
+
+# Exercise `#audit_reached_declarations`: declarations in listed `mods` plus every reached
+# project-root declaration outside `mods` (such as a theorem and predicate in a proof module).
+REACHED_HELPER = """import StatementFixture.Defs
+
+namespace Layered.ReachedFixture
+
+def predicate (p : StatementFixture.Pair) : Prop := p.left = p.right
+
+theorem exportThm (p : StatementFixture.Pair) : predicate p ∨ ¬ predicate p :=
+  Classical.em _
+
+end Layered.ReachedFixture
+"""
+
+REACHED_CHECK = """import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_reached_declarations "reached.tsv" Layered.ReachedFixture.exportThm StatementFixture.Defs
+"""
+
+
+def reached_arm(name, defs, helper, check_text, table, expected=()):
+    """Elaborate `#audit_reached_declarations` over two fixture modules against `table`."""
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        (root / "StatementFixture").mkdir()
+        (root / "Layered").mkdir()
+        (root / "StatementFixture/Defs.lean").write_text(defs)
+        (root / "Layered/ReachedFixture.lean").write_text(helper)
+        env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ.get("LEAN_PATH", ""))
+        for mod_path in ("StatementFixture/Defs", "Layered/ReachedFixture"):
+            built = subprocess.run(
+                ["lean", f"--root={root}", "-o", root / f"{mod_path}.olean", root / f"{mod_path}.lean"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+            if built.returncode != 0:
+                raise SystemExit(f"reached-{name}: fixture {mod_path} does not build: {built.stdout}")
+        (root / "reached.tsv").write_text(table)
+        (root / "Check.lean").write_text(check_text)
+        result = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        (logs / f"reached-{name}.log").write_text(result.stdout)
+        errors = [line for line in result.stdout.splitlines() if ": error:" in line]
+        if (result.returncode != 0) != bool(expected) or len(errors) != len(expected):
+            raise SystemExit(f"reached-{name}: unexpected exit {result.returncode} or errors {errors}")
+        for message in expected:
+            if not any(message in line for line in errors):
+                raise SystemExit(f"reached-{name}: missing expected diagnostic '{message}'")
+        written = root / ".lake/build/release-audit/reached.tsv"
+        return written.read_text() if written.exists() else ""
+
+
+reached_base = reached_arm("table", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, "", [statement_error])
+for row in ["StatementFixture.Defs\tfield\tStatementFixture.Pair.left\tpublic",
+            "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.predicate\tpublic",
+            "Layered.ReachedFixture\ttheorem\tLayered.ReachedFixture.exportThm\tpublic"]:
+    if row not in reached_base.splitlines():
+        raise SystemExit(f"reached-table: missing row {row!r} in {reached_base!r}")
+reached_arm("positive", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, reached_base)
+# Negative control 1: declaration removed from the reviewed table must fail.
+removed_table = "\n".join(
+    line for line in reached_base.splitlines() if "Layered.ReachedFixture.predicate" not in line
+) + "\n"
+reached_arm("removed-row", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, removed_table, [statement_error])
+# Negative control 2: reached declaration changed (kind/visibility/name) must fail.
+reached_arm(
+    "changed-kind",
+    STATEMENT_DEFS,
+    REACHED_HELPER.replace("def predicate", "@[reducible] def predicate"),
+    REACHED_CHECK,
+    reached_base,
+    [statement_error],
+)
+reached_arm(
+    "changed-visibility",
+    STATEMENT_DEFS,
+    REACHED_HELPER.replace("def predicate", "private def predicate"),
+    REACHED_CHECK,
+    reached_base,
+    [statement_error],
+)
+# Negative control 3: non-theorem root must fail.
+reached_arm(
+    "non-theorem-root",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    REACHED_CHECK.replace("Layered.ReachedFixture.exportThm", "Layered.ReachedFixture.predicate"),
+    reached_base,
+    ["expected a theorem"],
+)
+# Negative control 4: reached declaration in an unclassified library root must fail closed.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "StatementFixture").mkdir()
+    (root / "UnknownRoot").mkdir()
+    (root / "Layered").mkdir()
+    (root / "StatementFixture/Defs.lean").write_text(STATEMENT_DEFS)
+    (root / "UnknownRoot/Extra.lean").write_text("namespace UnknownRoot\ndef hidden : Nat := 1\nend UnknownRoot\n")
+    (root / "Layered/ReachedUnknown.lean").write_text(
+        "import StatementFixture.Defs\nimport UnknownRoot.Extra\n"
+        "namespace Layered.ReachedUnknown\n"
+        "theorem exportThm : UnknownRoot.hidden = 1 := rfl\n"
+        "end Layered.ReachedUnknown\n"
+    )
+    env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ.get("LEAN_PATH", ""))
+    for mod_path in ("StatementFixture/Defs", "UnknownRoot/Extra", "Layered/ReachedUnknown"):
+        built = subprocess.run(
+            ["lean", f"--root={root}", "-o", root / f"{mod_path}.olean", root / f"{mod_path}.lean"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        if built.returncode != 0:
+            raise SystemExit(f"reached-unknown-root: fixture {mod_path} does not build: {built.stdout}")
+    (root / "reached.tsv").write_text(reached_base)
+    (root / "Check.lean").write_text(
+        "import ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\nimport Layered.ReachedUnknown\n"
+        '#audit_reached_declarations "reached.tsv" Layered.ReachedUnknown.exportThm StatementFixture.Defs\n'
+    )
+    res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (logs / "reached-unknown-root.log").write_text(res.stdout)
+    errors = [line for line in res.stdout.splitlines() if ": error:" in line]
+    if res.returncode == 0 or not any("unclassified library root UnknownRoot" in line for line in errors):
+        raise SystemExit(f"reached-unknown-root: expected unclassified root error, got {res.returncode}, {errors}")
+
+# Negative control 5: reached constant in the current (unimported) module has no module index and must fail closed.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "StatementFixture").mkdir()
+    (root / "StatementFixture/Defs.lean").write_text(STATEMENT_DEFS)
+    env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ.get("LEAN_PATH", ""))
+    built = subprocess.run(
+        ["lean", f"--root={root}", "-o", root / "StatementFixture/Defs.olean", root / "StatementFixture/Defs.lean"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    if built.returncode != 0:
+        raise SystemExit(f"reached-local-mod: fixture does not build: {built.stdout}")
+    (root / "reached.tsv").write_text(reached_base)
+    (root / "Check.lean").write_text(
+        "import ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\n"
+        "theorem localThm : True := trivial\n"
+        '#audit_reached_declarations "reached.tsv" localThm StatementFixture.Defs\n'
+    )
+    res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (logs / "reached-local-mod.log").write_text(res.stdout)
+    errors = [line for line in res.stdout.splitlines() if ": error:" in line]
+    if res.returncode == 0 or not any("no imported module index" in line for line in errors):
+        raise SystemExit(f"reached-local-mod: expected missing module index error, got {res.returncode}, {errors}")
+
+# Negative control 6: non-internal, non-derived project declaration synthesized WITHOUT declaration ranges
+# must still be emitted (never silently skipped), and omitting it from the table must fail.
+REACHED_RANGELESS = """import Lean
+import StatementFixture.Defs
+
+open Lean Elab Command in
+run_cmd do
+  let decl := Declaration.defnDecl {
+    name := `Layered.ReachedFixture.synthNoRange
+    levelParams := []
+    type := mkConst ``Nat
+    value := mkNatLit 7
+    hints := .opaque
+    safety := .safe
+  }
+  liftCoreM (addDecl decl)
+
+namespace Layered.ReachedFixture
+theorem exportThm : synthNoRange = 7 := rfl
+end Layered.ReachedFixture
+"""
+rangeless_table = reached_arm("rangeless-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, "", [statement_error])
+if "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.synthNoRange\tpublic" not in rangeless_table.splitlines():
+    raise SystemExit(f"reached-rangeless: synthNoRange was silently omitted from {rangeless_table!r}")
+reached_arm("rangeless-positive", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, rangeless_table)
+rangeless_omitted = "\n".join(
+    line for line in rangeless_table.splitlines() if "synthNoRange" not in line
+) + "\n"
+reached_arm("rangeless-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, rangeless_omitted, [statement_error])
+# Negative control 6b: rangeless declaration inside an explicitly listed module must also be emitted.
+REACHED_CHECK_LISTED = REACHED_CHECK.replace(
+    "exportThm StatementFixture.Defs\n", "exportThm StatementFixture.Defs Layered.ReachedFixture\n"
+)
+rangeless_listed_table = reached_arm(
+    "rangeless-listed-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK_LISTED, "", [statement_error]
+)
+if "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.synthNoRange\tpublic" not in rangeless_listed_table.splitlines():
+    raise SystemExit(f"reached-rangeless-listed: synthNoRange was silently omitted from {rangeless_listed_table!r}")
+reached_arm("rangeless-listed-positive", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK_LISTED, rangeless_listed_table)
+rangeless_listed_omitted = "\n".join(
+    line for line in rangeless_listed_table.splitlines() if "synthNoRange" not in line
+) + "\n"
+reached_arm(
+    "rangeless-listed-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK_LISTED,
+    rangeless_listed_omitted, [statement_error],
+)
 

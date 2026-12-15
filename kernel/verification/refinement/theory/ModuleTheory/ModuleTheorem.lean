@@ -38,7 +38,7 @@ theorem module_arms (fullInd : Bool) (C : CaptureData Nat) (O : Origins Nat) (Ba
       O.home₀ (O.orgRec (.submitted q)) = h → O.homeItem (O.orgRec (.submitted q)) = .submitted q →
       ¬ D.inDom (h.push (.submitted q)) → OrgInj id O (h.push (.submitted q)) →
       CutWF C (h.push (.submitted q)) → QuotUniqueAt id C (h.push (.submitted q)) →
-      HomeRecordEvidence fullInd C O Base h q → HomeCaptures fullInd C D h q hh →
+      HomeRecordEvidence fullInd C h q → HomeCaptures fullInd C D h q hh →
       ∃ W₁ : TWorld,
         Inv fullInd C O Base (D.extend (h.push (.submitted q)) W₁ (TDiagramM.closes_push hh))) ∧
     -- an item away from home

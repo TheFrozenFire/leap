@@ -31,9 +31,11 @@ LeapRefinement.Statement.Host	constructor	Leap.Statement.Use.moved	public
 LeapRefinement.Statement.Host	constructor	Leap.Statement.Use.shared	public
 LeapRefinement.Statement.Host	def	Leap.Statement.Borrowing	public
 LeapRefinement.Statement.Host	def	Leap.Statement.Live	public
+LeapRefinement.Statement.Host	def	Leap.Statement.NoReuseAfterUnwind	public
 LeapRefinement.Statement.Host	def	Leap.Statement.OpenCalls	public
 LeapRefinement.Statement.Host	def	Leap.Statement.ReturnPairing	public
 LeapRefinement.Statement.Host	def	Leap.Statement.WellBehavedCaller	public
+LeapRefinement.Statement.Host	field	Leap.Statement.HandleDiscipline.retiredOnUnwind	public
 LeapRefinement.Statement.Host	field	Leap.Statement.HandleDiscipline.returned	public
 LeapRefinement.Statement.Host	field	Leap.Statement.HandleDiscipline.uses	public
 LeapRefinement.Statement.Host	import	Init	-
@@ -176,7 +178,7 @@ LeapRefinement.Statement.Realizes	import	LeapRefinement.Statement.Reads	-
 LeapRefinement.Statement.Realizes	inductive	Leap.Statement.Realizes	public
 LeapRefinement.Statement.Runs	def	Leap.Statement.Runs	public
 LeapRefinement.Statement.Runs	import	Init	-
-LeapRefinement.Statement.Runs	import	LeapRefinement.Host.Concurrent	-
+LeapRefinement.Statement.Runs	import	LeapRefinement.Host.WellBehaved	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.Host	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.KernelAPI	-
 LeapRefinement.Statement.Soundness	constructor	Leap.Statement.AcceptedState.mk	public

@@ -52,7 +52,7 @@ theorem level_allowed_usesOnly {en : nbe.Engine} {l : U32} {ps : alloc.vec.Vec U
     (h : term.Universes.level_allowed en.t.u l (alloc.vec.Vec.deref ps) = Result.ok true) :
     (engineWorld en).LevelUsesOnly l ps.val := by
   have hps : (alloc.vec.Vec.deref ps).val = ps.val := by simp only [alloc.vec.Vec.deref, Slice.from_val]
-  exact hps ▸ (verified_level_scope_allowed_sound (W := engineWorld en) hw.mem h).2 l (lvlMatchesSrc_self hw _ l rfl hl)
+  exact hps ▸ (verified_level_scope_allowed_sound (W := engineWorld en) h).2 l (lvlMatchesSrc_self hw _ l rfl hl)
 
 /-- A set of nodes closed under children whose levels use only `ps` holds terms whose levels use only `ps`. -/
 theorem closedClean_termLevelsIn {en : nbe.Engine} {ps : List U32} {F : U32 → Prop}
@@ -316,7 +316,8 @@ theorem check_levels_sound {ck : check.Checker} {root : U32}
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
     unwind hseen
-    all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hseen
+    simp [SetMem, KernelModel.FiniteMap.empty]
   obtain ⟨F, _, pending, closed⟩ := check_levels_loop_ok _ _ _ _ h rfl hok.terms
     (fun x hx => absurd hx (empty x))
   have hr := pending root (by change root ∈ [root]; simp)

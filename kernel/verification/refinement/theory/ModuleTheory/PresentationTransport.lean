@@ -307,6 +307,116 @@ private theorem closeDomains_mapHead (f : Hd → He) (nf g nM nm : Nat) (xs : Li
   rw [finRange_cast (List.length_map _).symm, List.map_map, List.map_map]
   simp only [Function.comp_def, Fin.getElem_fin, Fin.val_cast, List.getElem_map, closeToRule_mapHead]
 
+private theorem sourceFieldPresentations_mapHead_field {T : HeadTests Hd} {U : HeadTests He}
+    {f : Hd → He} {domain : Set Hd}
+    (tests : HeadTestsMatch T U f domain)
+    (defClosed : ∀ h ∈ domain, ∀ {ps body}, T.defs h = some (ps, body) → HeadsWithin domain body)
+    {np nfVal : Nat} {levels : List Leap.EndStatement.RawUniv} {arity : Nat → Nat}
+    {body : DExpr Hd} (bodyWithin : HeadsWithin domain body)
+    {doms : List (DExpr Hd)} {exits : List (SrcExit Hd)} {argss : List (List (DExpr Hd))}
+    (peeled : body.piDomains nfVal = some doms)
+    (fields : ∀ (g : Fin doms.length) (hx : g.val < exits.length) (ha : g.val < argss.length),
+      SrcFieldLoop T np g.val (fun i => decide (i < g.val) && recursiveSlot exits[g.val - 1 - i]?)
+        levels arity 0 doms[g] argss[g.val] exits[g.val])
+    (g : Fin (doms.map (DExpr.mapHead f)).length)
+    (hx : g.val < (exits.map (SrcExit.mapHead f)).length)
+    (ha : g.val < (argss.map (List.map (DExpr.mapHead f))).length) :
+    SrcFieldLoop U np g.val
+      (fun i => decide (i < g.val) && recursiveSlot ((exits.map (SrcExit.mapHead f))[g.val - 1 - i]?))
+      levels arity 0 (doms.map (DExpr.mapHead f))[g]
+      (argss.map (List.map (DExpr.mapHead f)))[g.val]
+      (exits.map (SrcExit.mapHead f))[g.val] := by
+  let g₀ : Fin doms.length := g.cast (List.length_map _)
+  have hx₀ : g₀.val < exits.length := by simpa only [g₀, Fin.val_cast, List.length_map] using hx
+  have ha₀ : g₀.val < argss.length := by simpa only [g₀, Fin.val_cast, List.length_map] using ha
+  have domainWithin := within_piDomains bodyWithin peeled doms[g₀.val] (List.getElem_mem g₀.isLt)
+  have mapped := srcFieldLoop_mapHead tests defClosed domainWithin (fields g₀ hx₀ ha₀)
+  let sourceRec (i : Nat) := decide (i < g.val) && recursiveSlot exits[g.val - 1 - i]?
+  let targetRec (i : Nat) := decide (i < g.val) &&
+    recursiveSlot ((exits.map (SrcExit.mapHead f))[g.val - 1 - i]?)
+  have recEq : targetRec = sourceRec := by
+    funext i
+    simp only [sourceRec, targetRec, List.getElem?_map, recursiveSlot_map]
+  change SrcFieldLoop U np g.val targetRec levels arity 0 (doms.map (DExpr.mapHead f))[g]
+    (argss.map (List.map (DExpr.mapHead f)))[g.val] (exits.map (SrcExit.mapHead f))[g.val]
+  rw [recEq]
+  change SrcFieldLoop U np g.val sourceRec levels arity 0 (doms[g₀].mapHead f)
+    (argss[g₀.val].map (DExpr.mapHead f)) (exits[g₀.val].mapHead f) at mapped
+  simpa only [Fin.getElem_fin, List.getElem_map, g₀, Fin.val_cast] using mapped
+
+private theorem getElem_val_of_eq_map {α β : Type} (g : α → β) (v : β → Nat)
+    {xs : List β} {ys : List α} (h : xs = ys.map g) (q : Fin xs.length)
+    (hq : q.val < ys.length) :
+    v xs[q] = v (g ys[q.val]) := by
+  subst h
+  simp only [Fin.getElem_fin, List.getElem_map]
+
+private theorem map_getElem?_getD {α β : Type} (g : α → β) (xs : List (List α)) (i : Nat) :
+    ((xs.map (List.map g))[i]?).getD [] = ((xs[i]?).getD []).map g := by
+  rw [List.getElem?_map]
+  cases xs[i]? <;> rfl
+
+private theorem sourceFieldPresentations_mapHead_presented (f : Hd → He)
+    {nf : Nat → Nat → Nat} {bodies : List (List (DExpr Hd))} {pres : SourcePresentation Hd}
+    (jVal cVal : Nat) {doms : List (DExpr Hd)} {exits : List (SrcExit Hd)}
+    {argss : List (List (DExpr Hd))}
+    (old : List (Fin doms.length))
+    (hold : old = (List.finRange doms.length).filter (fun g => recursiveSlot exits[g.val]?))
+    (new : List (Fin (doms.map (DExpr.mapHead f)).length))
+    (hnew : new = (List.finRange (doms.map (DExpr.mapHead f)).length).filter
+      (fun g => recursiveSlot ((exits.map (SrcExit.mapHead f))[g.val]?)))
+    (count : pres.nIhs jVal cVal = old.length)
+    (presented : ∀ q : Fin old.length,
+      ∃ is, exits[old[q].val]? = some (.recursive (pres.targets jVal cVal q.val) is) ∧
+        pres.domains jVal cVal q.val =
+          closeDomains (nf jVal cVal) old[q].val bodies.length (bodies.map List.length).sum
+            ((argss[old[q].val]?).getD []) ∧
+        pres.indices jVal cVal q.val =
+          is.map (closeToRule (nf jVal cVal) old[q].val bodies.length (bodies.map List.length).sum
+            (((argss[old[q].val]?).getD []).length))) :
+    pres.nIhs jVal cVal = new.length ∧
+      ∀ q : Fin new.length,
+        ∃ is, (exits.map (SrcExit.mapHead f))[new[q].val]? =
+            some (.recursive (pres.targets jVal cVal q.val) is) ∧
+          (pres.domains jVal cVal q.val).map (DExpr.mapHead f) =
+            closeDomains (nf jVal cVal) new[q].val (bodies.map (List.map (DExpr.mapHead f))).length
+              ((bodies.map (List.map (DExpr.mapHead f))).map List.length).sum
+              (((argss.map (List.map (DExpr.mapHead f)))[new[q].val]?).getD []) ∧
+          (pres.indices jVal cVal q.val).map (DExpr.mapHead f) =
+            is.map (closeToRule (nf jVal cVal) new[q].val (bodies.map (List.map (DExpr.mapHead f))).length
+              ((bodies.map (List.map (DExpr.mapHead f))).map List.length).sum
+              ((((argss.map (List.map (DExpr.mapHead f)))[new[q].val]?).getD []).length)) := by
+  let mapExpr := DExpr.mapHead f
+  let castField (g : Fin doms.length) : Fin (doms.map mapExpr).length := g.cast (List.length_map _).symm
+  have selected : new = old.map castField := by
+    rw [hnew, hold, finRange_cast (List.length_map _).symm, List.filter_map]
+    simp only [castField, Function.comp_def, Fin.val_cast, List.getElem?_map, recursiveSlot_map]
+  have hlen : new.length = old.length := by rw [selected, List.length_map]
+  refine ⟨hlen.symm ▸ count, ?_⟩
+  intro q
+  let q₀ : Fin old.length := ⟨q.val, hlen ▸ q.isLt⟩
+  have fieldAt : new[q].val = old[q₀].val := getElem_val_of_eq_map castField Fin.val selected q q₀.isLt
+  obtain ⟨is, exitAt, domEq, idxEq⟩ := presented q₀
+  have lengths : ((bodies.map (List.map (DExpr.mapHead f))).map List.length).sum =
+      (bodies.map List.length).sum := by
+    simp only [List.map_map, Function.comp_def, List.length_map]
+  have argAt := map_getElem?_getD (DExpr.mapHead f) argss (old[q₀].val)
+  refine ⟨is.map (DExpr.mapHead f), ?_, ?_, ?_⟩
+  · rw [fieldAt, List.getElem?_map, exitAt]
+    rfl
+  · rw [show pres.domains jVal cVal q.val = pres.domains jVal cVal q₀.val from rfl,
+      domEq, fieldAt, lengths, argAt, List.length_map (as := bodies)]
+    exact closeDomains_mapHead f _ _ _ _ _
+  · rw [show pres.indices jVal cVal q.val = pres.indices jVal cVal q₀.val from rfl,
+      idxEq, fieldAt, lengths, argAt]
+    simp only [List.length_map, List.map_map, Function.comp_def, closeToRule_mapHead]
+
+private theorem bodies_elem_within {domain : Set Hd} {bodies : List (List (DExpr Hd))}
+    (inDomain : ∀ xs ∈ bodies, ∀ e ∈ xs, HeadsWithin domain e)
+    (j₀ : Fin bodies.length) (c₀ : Fin bodies[j₀.val].length) :
+    HeadsWithin domain bodies[j₀.val][c₀.val] :=
+  inDomain bodies[j₀.val] (List.getElem_mem j₀.isLt) bodies[j₀.val][c₀.val] (List.getElem_mem c₀.isLt)
+
 /-- The presented lists are carried by the label placement once the expanded
 source bodies and their captured test tables have been placed. -/
 theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {f : Hd → He} {domain : Set Hd}
@@ -326,6 +436,7 @@ theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {
   let c₀ : Fin (bodies[j₀]).length := ⟨c.val, by simpa [selectedMember] using c.isLt⟩
   have selectedBody : ((bodies.map (List.map (DExpr.mapHead f)))[j])[c] = (bodies[j₀][c₀]).mapHead f := by
     simp only [Fin.getElem_fin, List.getElem_map, j₀, c₀, Fin.val_cast]
+  have bodyWithin : HeadsWithin domain bodies[j₀][c₀] := bodies_elem_within inDomain j₀ c₀
   obtain ⟨doms, exits, argss, peeled, exitLen, argsLen, fields, count, presented⟩ := source j₀ c₀
   let mapExpr := DExpr.mapHead f
   refine ⟨doms.map mapExpr, exits.map (SrcExit.mapHead f), argss.map (List.map mapExpr), ?_,
@@ -333,74 +444,7 @@ theorem sourceFieldPresentations_mapHead {T : HeadTests Hd} {U : HeadTests He} {
   · rw [selectedBody, DExpr.piDomains_mapHead]
     rw [show nf j.val c.val = nf j₀.val c₀.val from rfl, peeled]
     rfl
-  · intro g hx ha
-    let g₀ : Fin doms.length := g.cast (List.length_map _)
-    have hx₀ : g₀.val < exits.length := by simpa only [g₀, Fin.val_cast, List.length_map] using hx
-    have ha₀ : g₀.val < argss.length := by simpa only [g₀, Fin.val_cast, List.length_map] using ha
-    have bodyWithin : HeadsWithin domain (bodies[j₀])[c₀] :=
-      inDomain bodies[j₀] (List.getElem_mem j₀.isLt) bodies[j₀][c₀] (List.getElem_mem c₀.isLt)
-    have domainWithin := within_piDomains bodyWithin peeled doms[g₀] (List.getElem_mem g₀.isLt)
-    have mapped := srcFieldLoop_mapHead tests defClosed domainWithin (fields g₀ hx₀ ha₀)
-    let sourceRec (i : Nat) := decide (i < g.val) && recursiveSlot exits[g.val - 1 - i]?
-    let targetRec (i : Nat) := decide (i < g.val) &&
-      recursiveSlot ((exits.map (SrcExit.mapHead f))[g.val - 1 - i]?)
-    have recEq : targetRec = sourceRec := by
-      funext i
-      simp only [sourceRec, targetRec, List.getElem?_map, recursiveSlot_map]
-    change SrcFieldLoop U np g.val targetRec levels arity 0 (doms.map mapExpr)[g]
-      (argss.map (List.map mapExpr))[g.val] (exits.map (SrcExit.mapHead f))[g.val]
-    rw [recEq]
-    change SrcFieldLoop U np g.val sourceRec levels arity 0 (doms[g₀].mapHead f)
-      (argss[g₀.val].map mapExpr) (exits[g₀.val].mapHead f) at mapped
-    simpa only [Fin.getElem_fin, List.getElem_map, mapExpr, g₀, Fin.val_cast] using mapped
-  · let old := (List.finRange doms.length).filter (fun g => recursiveSlot exits[g.val]?)
-    let new := (List.finRange (doms.map mapExpr).length).filter
-      (fun g => recursiveSlot ((exits.map (SrcExit.mapHead f))[g.val]?))
-    let castField (g : Fin doms.length) : Fin (doms.map mapExpr).length := g.cast (List.length_map _).symm
-    have selected : new = old.map castField := by
-      dsimp only [new, old]
-      rw [finRange_cast (List.length_map _).symm, List.filter_map]
-      simp only [castField, Function.comp_def, Fin.val_cast, List.getElem?_map, recursiveSlot_map]
-    change pres.nIhs j₀.val c₀.val = new.length ∧ (∀ q : Fin new.length, _)
-    refine ⟨?_, ?_⟩
-    · change pres.nIhs j₀.val c₀.val = old.length at count
-      simpa only [selected, List.length_map] using count
-    intro q
-    let q₀ : Fin old.length := ⟨q.val, by simpa [selected] using q.isLt⟩
-    have fieldAt : new[q].val = old[q₀].val := by
-      simp only [selected, Fin.getElem_fin, List.getElem_map, castField, Fin.val_cast, q₀]
-    obtain ⟨is, exitAt, domEq, idxEq⟩ := presented q₀
-    let member := pres.targets j₀.val c₀.val q₀.val
-    have argAt : ((argss.map (List.map mapExpr))[new[q].val]?).getD [] =
-        ((argss[old[q₀].val]?).getD []).map mapExpr := by
-      rw [fieldAt, List.getElem?_map]
-      cases argss[old[q₀].val]? <;> rfl
-    have lengths : ((bodies.map (List.map mapExpr)).map List.length).sum = (bodies.map List.length).sum := by
-      simp [List.map_map, Function.comp_def]
-    let argsS := (argss[old[q₀].val]?).getD []
-    let argsT := ((argss.map (List.map mapExpr))[new[q].val]?).getD []
-    have argsSame : argsT = argsS.map mapExpr := argAt
-    change exits[old[q₀].val]? = some (.recursive member is) at exitAt
-    change pres.domains j₀.val c₀.val q₀.val =
-      closeDomains (nf j₀.val c₀.val) old[q₀].val bodies.length (bodies.map List.length).sum argsS at domEq
-    change pres.indices j₀.val c₀.val q₀.val =
-      is.map (closeToRule (nf j₀.val c₀.val) old[q₀].val bodies.length
-        (bodies.map List.length).sum argsS.length) at idxEq
-    refine ⟨is.map mapExpr, ?_, ?_, ?_⟩
-    · change (exits.map (SrcExit.mapHead f))[new[q].val]? = some (.recursive member (is.map mapExpr))
-      rw [fieldAt, List.getElem?_map, exitAt]
-      rfl
-    · change (pres.domains j₀.val c₀.val q₀.val).map mapExpr =
-        closeDomains (nf j.val c.val) new[q].val (bodies.map (List.map mapExpr)).length
-          ((bodies.map (List.map mapExpr)).map List.length).sum argsT
-      simp only [domEq, fieldAt, List.length_map, lengths, argsSame]
-      exact closeDomains_mapHead f _ _ _ _ _
-    · change (pres.indices j₀.val c₀.val q₀.val).map mapExpr = (is.map mapExpr).map
-        (closeToRule (nf j.val c.val) new[q].val (bodies.map (List.map mapExpr)).length
-          ((bodies.map (List.map mapExpr)).map List.length).sum argsT.length)
-      rw [lengths]
-      simp only [idxEq, fieldAt, List.length_map, argsSame, List.map_map,
-        Function.comp_def, mapExpr, closeToRule_mapHead]
-      rfl
+  · exact sourceFieldPresentations_mapHead_field tests defClosed bodyWithin peeled fields
+  · exact sourceFieldPresentations_mapHead_presented f j₀.val c₀.val _ rfl _ rfl count presented
 
 end Leap.ModuleTheory

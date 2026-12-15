@@ -11,15 +11,7 @@ public import KernelModel.HashExternal
 public import KernelModel.FlatCast
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
-set_option linter.dupNamespace false
-set_option linter.hashCommand false
-set_option linter.unusedVariables false
-set_option linter.style.whitespace false
-set_option linter.style.setOption false
-set_option linter.style.longLine false
-set_option linter.internalConstructors false
 
-set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 open Kernel
 
@@ -117,7 +109,7 @@ def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
     Name pattern: [core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp]
     Visibility: public -/
 @[rust_fun "core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp"]
-def core.cmp.Reverse.Insts.CoreCmpOrd.cmp
+def core.cmp.Reverse.Insts.CoreCmpOrd.cmp'
   {T : Type _} (OrdInst : core.cmp.Ord T)
   (x y : core.cmp.Reverse T) : Result Ordering := OrdInst.cmp y x
 
@@ -332,7 +324,7 @@ axiom core.result.Result.Insts.CoreFmtDebug.fmt
     Unit core.fmt.Error) × core.fmt.Formatter)
 
 /-- The value of the sealed stand-in `alloc.sync.Arc.get_mut`. -/
-def alloc.sync.Arc.get_mut.source {T : Type _} (A : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
+def alloc.sync.Arc.get_mut.source {T : Type _} (_ : Type _) (a : alloc.sync.Arc T) : Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   ok (some a, fun o => o.getD a)
 
 /-- The opaque carrier of `alloc.sync.Arc.get_mut`'s value: the kernel cannot unfold `alloc.sync.Arc.get_mut` past it. -/
@@ -365,7 +357,7 @@ theorem alloc.sync.Arc.get_mut.law {T : Type _} (A : Type _) (a : alloc.sync.Arc
   exact .inr ⟨rfl, fun _ => rfl⟩
 
 /-- The value of the sealed stand-in `alloc.vec.Vec.capacity`. -/
-def alloc.vec.Vec.capacity.source {T : Type _} (A : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
+def alloc.vec.Vec.capacity.source {T : Type _} (_ : Type _) (v : alloc.vec.Vec T) : Result Std.Usize :=
   ok (alloc.vec.Vec.len v)
 
 /-- The opaque carrier of `alloc.vec.Vec.capacity`'s value: the kernel cannot unfold `alloc.vec.Vec.capacity` past it. -/
@@ -450,10 +442,27 @@ def num_traits.cast.ToPrimitive.to_u32.default
 @[rust_fun "alloc::fmt::format"]
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
-/-- `AtomicBool::load`: the host's read of the flag's cell, which another thread or a signal handler may set between
-any two reads. -/
-axiom core.sync.atomic.AtomicBoolAlign1U8.load :
-  core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) → core.sync.atomic.Ordering → Result Bool
+/-- The value of the sealed stand-in `core.sync.atomic.AtomicBoolAlign1U8.load`. -/
+def core.sync.atomic.AtomicBoolAlign1U8.load.source (_ : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (_ : core.sync.atomic.Ordering) : Result Bool :=
+  ok false
+
+/-- The opaque carrier of `core.sync.atomic.AtomicBoolAlign1U8.load`'s value: the kernel cannot unfold `core.sync.atomic.AtomicBoolAlign1U8.load` past it. -/
+opaque core.sync.atomic.AtomicBoolAlign1U8.load.sealed (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : {r : Result Bool // r = @core.sync.atomic.AtomicBoolAlign1U8.load.source a o} := ⟨_, rfl⟩
+
+/-- `AtomicBool::load`: sealed proof device returning `ok false` for source-level proofs of uncancelled runs.
+`refuse_in_cores` (`gen-host-graph.py`) rejects `load`, `load.sealed`, and `load.source` in every generated
+body core (`Generated` and `Twin`), and `refuse_in_arms` (`Host/Boundary.lean`) checks every arm
+implementation (whole lifts must be device-free; gated cores have checked arguments and their matching
+recovery). Source indices and recovery statements may still reach `load`; every runtime poll goes through
+`.atomicBoolLoad` (governed by the live flag) on the fine host and `PureSite.cancelPoll` (arbitrary Boolean
+reply) on the simple host. -/
+def core.sync.atomic.AtomicBoolAlign1U8.load (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : Result Bool :=
+  (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).1
+
+/-- `core.sync.atomic.AtomicBoolAlign1U8.load` is its value, as functions. -/
+theorem core.sync.atomic.AtomicBoolAlign1U8.load.eq_source : @core.sync.atomic.AtomicBoolAlign1U8.load = @core.sync.atomic.AtomicBoolAlign1U8.load.source := by
+  funext a o
+  exact (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).2
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5
@@ -574,13 +583,6 @@ axiom alloc.string.ToString.Blanket.to_string
 axiom std.sync.mpsc.Sender.Insts.CoreCloneClone.clone
   {T : Type _} : std.sync.mpsc.Sender T → Result (std.sync.mpsc.Sender T)
 
-/-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 2449:0-2488:1 -/
-axiom parse.claim_range
-  :
-  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
-    Result (Option (Std.Usize × Std.Usize))
-
 /-- `LocalKey<Cell<T>>::get` (`T: Copy`): the calling thread's cell of the key. -/
 axiom std.thread.local.LocalKeyCell.get {T : Type} (CopyInst : core.marker.Copy T) :
   std.thread.local.LocalKey (core.cell.Cell T) → Result T
@@ -646,7 +648,7 @@ axiom
 @[rust_fun
   "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::map"]
 axiom
-  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map'
   {K : Type _} {V : Type _} {B : Type _} {F : Type _}
   (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBInst :
   core.ops.function.FnMut F (K × V) B) :
@@ -807,7 +809,7 @@ axiom Box.Insts.CoreFmtDebug.fmt
     Name pattern: [alloc::io::read::Read::read]
     Visibility: public -/
 @[trait_default, rust_fun "alloc::io::read::Read::read"]
-axiom alloc.io.read.Read.read.default
+axiom alloc.io.read.Read.read'.default
   {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
@@ -817,14 +819,14 @@ axiom alloc.io.read.Read.read.default
     Name pattern: [memchr::memchr::memchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memchr"]
-axiom memchr.memchr.memchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memchr'' : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [memchr::memchr::memrchr]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 59:0-59:60
     Name pattern: [memchr::memchr::memrchr]
     Visibility: public -/
 @[rust_fun "memchr::memchr::memrchr"]
-axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+axiom memchr.memchr'.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
 /-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 50:4-50:53
@@ -887,7 +889,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x70dad0db671ac2e2#u64
+def flat.fingerprint : Result Std.U64 := ok 0xc0f967d85e573c3f#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
@@ -1339,7 +1341,7 @@ theorem std.sync.once_lock.OnceLock.new.eq_source : @std.sync.once_lock.OnceLock
   exact (@std.sync.once_lock.OnceLock.new.sealed T).2
 
 /-- The value of the sealed stand-in `std.sync.once_lock.OnceLock.get_or_init`. -/
-def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (c : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
+def std.sync.once_lock.OnceLock.get_or_init.source {T F : Type} (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) (_ : std.sync.once_lock.OnceLock T) (f : F) : Result T :=
   coreopsfunctionFnOnceFTupleTInst.call_once f ()
 
 /-- The opaque carrier of `std.sync.once_lock.OnceLock.get_or_init`'s value: the kernel cannot unfold `std.sync.once_lock.OnceLock.get_or_init` past it. -/
@@ -1451,7 +1453,7 @@ axiom std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt
 axiom std.process.id : Result Std.U32
 
 /-- The value of the sealed stand-in `core.mem.size_of_val`. -/
-def core.mem.size_of_val.source {T : Type _} (x : T) : Result Std.Usize :=
+def core.mem.size_of_val.source {T : Type _} (_ : T) : Result Std.Usize :=
   ok 0#usize
 
 /-- The opaque carrier of `core.mem.size_of_val`'s value: the kernel cannot unfold `core.mem.size_of_val` past it. -/
@@ -1473,7 +1475,7 @@ theorem core.mem.size_of_val.eq_source : @core.mem.size_of_val = @core.mem.size_
   exact (@core.mem.size_of_val.sealed T x).2
 
 /-- The value of the sealed stand-in `alloc.string.String.capacity`. -/
-def alloc.string.String.capacity.source (s : String) : Result Std.Usize :=
+def alloc.string.String.capacity.source (_ : String) : Result Std.Usize :=
   ok 0#usize
 
 /-- The opaque carrier of `alloc.string.String.capacity`'s value: the kernel cannot unfold `alloc.string.String.capacity` past it. -/

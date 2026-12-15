@@ -159,6 +159,10 @@ inductive PureSite where
   | fsRename
   /-- `Staged::discard`'s `fs::remove_file`. -/
   | fsRemoveFile
+  /-- `STAGING_LOCK` mutex operations in `snapshot::write_bootstrap`. -/
+  | stagingLockNew
+  | stagingLock
+  | stagingUnlock
   -- Mapped image
   | mappedAligned
   -- Reference counting
@@ -198,6 +202,9 @@ def PureSite.Arg : PureSite → Type
   | .fileSyncAll => std.fs.File
   | .fsRename => std.path.PathBuf × std.path.Path
   | .fsRemoveFile => std.path.PathBuf
+  | .stagingLockNew => Unit
+  | .stagingLock => std.sync.poison.mutex.Mutex Unit
+  | .stagingUnlock => std.sync.poison.mutex.MutexGuard Unit
   | .mappedAligned => Slice U8
   | .arcGetMut k => alloc.sync.Arc k.Val
   | .arcStrongCount k => alloc.sync.Arc k.Val
@@ -233,6 +240,9 @@ def PureSite.Reply : PureSite → Type
   | .fileSyncAll => core.result.Result Unit core.io.error.Error
   | .fsRename => core.result.Result Unit core.io.error.Error
   | .fsRemoveFile => core.result.Result Unit core.io.error.Error
+  | .stagingLockNew => std.sync.poison.mutex.Mutex Unit
+  | .stagingLock => core.result.Result (std.sync.poison.mutex.MutexGuard Unit) (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard Unit))
+  | .stagingUnlock => Unit
   | .mappedAligned => Bool
   | .arcGetMut k => Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)
   | .arcStrongCount _ => Usize
@@ -278,6 +288,9 @@ def pureSourceCall : (k : PureSite) → PureSite.Arg k → Result (PureSite.Repl
   | .fileSyncAll, f => std.fs.File.sync_all f
   | .fsRename, (a, b) => std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b
   | .fsRemoveFile, p => std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
+  | .stagingLockNew, () => std.sync.poison.mutex.Mutex.new ()
+  | .stagingLock, m => std.sync.poison.mutex.Mutex.lock m
+  | .stagingUnlock, g => storage.page_cache.unlock g
   | .mappedAligned, s => flat.mapped.aligned s
   | .arcGetMut _, a => alloc.sync.Arc.get_mut alloc.alloc.Global a
   | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a
@@ -441,6 +454,12 @@ inductive ReplyOK (closures : PureClosures)
   | removeFileErr {σ σ' a e t} :
       FileStep σ σ' false (fun _ => none) →
       ReplyOK closures owner σ ⟨.fsRemoveFile, a, .Err e, t⟩ σ'
+  | stagingLockNew {σ a r t} :
+      ReplyOK closures owner σ ⟨.stagingLockNew, a, r, t⟩ σ
+  | stagingLock {σ a r t} :
+      ReplyOK closures owner σ ⟨.stagingLock, a, r, t⟩ σ
+  | stagingUnlock {σ a r t} :
+      ReplyOK closures owner σ ⟨.stagingUnlock, a, r, t⟩ σ
   -- 6. Mapped image (`aligned` observes an address, so any answer)
   | mappedAligned {σ a r t} :
       ReplyOK closures owner σ ⟨.mappedAligned, a, r, t⟩ σ
@@ -449,9 +468,9 @@ inductive ReplyOK (closures : PureClosures)
       (∀ x, r.1 = some x → x = a ∧ ∀ y, r.2 (some y) = y) →
       (r.1 = none → r.2 none = a) →
       ReplyOK closures owner σ ⟨.arcGetMut k, a, r, t⟩ σ
-  | arcStrongCount {σ k a r t} : 1 ≤ r.val →
+  | arcStrongCount {σ k a r t} :
       ReplyOK closures owner σ ⟨.arcStrongCount k, a, r, t⟩ σ
-  | arcPtrEqImage {σ a r t} : (r = true → a.1 = a.2) →
+  | arcPtrEqImage {σ a r t} :
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
   -- 8. Page cache
   | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK r.cache →

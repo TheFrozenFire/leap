@@ -19,13 +19,13 @@ theorem RegistryBinds.names_decode {before after : parse.Input} {cp : parse.tran
     {imports : parse.artifact.ResolvedImports} {rows : parse.artifact.arena.Rows}
     {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (call : RegistryBinds before after cp arg tag hash imports rows addresses)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (idleJobs : before.jobs.val = [])
     (inactive : before.views.current = none) (old : RegistryNamesDecode before)
     {text : String} (utf8 : strToUTF8? arg.name = some text) : RegistryNamesDecode after := by
-  have registry := (call.committed arc mapErr mapErrOk idleJobs inactive).1
+  have registry := (call.committed arc mapErrOk idleJobs inactive).1
   have nameAt : alloc.sync.Arc.as_ref call.moduleName = arg.name := by
     have read := call.ownName
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at read
@@ -60,7 +60,7 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
@@ -68,7 +68,7 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     ArtifactsReady after := by
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, rowAt⟩ := call.inner_rows arc mapErrOk table
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   have afterTable := final.2.2.2.2 closedRows closedTable
   have closedNames : RegistryNamesDecode call.closed := by
     intro index entry found
@@ -83,7 +83,7 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
   have frames := artifact_commit_inactive_views call.publish.close mapErrOk inactive
   have afterMask : after.views.partial_definitions.val = [] := by rw [frames.1]; exact mask
   have afterBlocks : after.views.installed_blocks.val = [] := by rw [frames.2]; exact blocks
-  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
+  refine ⟨call.publish.names_decode arc mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
   · intro key row native spelling found kind textAt
     have read := (env_get_rows closedTable key row).mpr ((env_get_rows afterTable key row).mp found)
     rcases rowAt key row read with original | ⟨saved, _⟩
@@ -286,7 +286,7 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -298,7 +298,7 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
   obtain ⟨installed, inactive, jobs, closedMask, closedBlocks, closedRegistry⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask active trace names
   obtain ⟨_, _, _, _, columns, _, _, _⟩ := call.directory_members
-  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
+  have final := call.publish.committed arc mapErrOk jobs inactive
   have afterTable := final.2.2.2.2 _ installed
   have closedNames : RegistryNamesDecode call.closed := by
     intro index entry found
@@ -307,7 +307,7 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
   have frames := artifact_commit_inactive_views call.publish.close mapErrOk inactive
   have afterMask : after.views.partial_definitions.val = [] := by rw [frames.1]; exact closedMask
   have afterBlocks : after.views.installed_blocks.val = [] := by rw [frames.2]; exact closedBlocks
-  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
+  refine ⟨call.publish.names_decode arc mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
   · intro key row tag spelling found kind textAt
     have read := (env_get_rows afterTable key row).mp found
     unfold installedByKey at read
@@ -327,13 +327,13 @@ theorem ReaderBinds.after_partial_definitions {H : Type} {inst : parse.artifact.
     {hasher : H} {before after : parse.Input} {arg : parse.artifact.Module}
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (definitions : SourcePartialDefinitions before) :
     SourcePartialDefinitions after := by
-  obtain ⟨blocks, trace, _, afterTable, _⟩ := call.committed_rows arc mapErr mapErrOk table unmasked
+  obtain ⟨blocks, trace, _, afterTable, _⟩ := call.committed_rows arc mapErrOk table unmasked
   intro key row found partialFlag
   have published := (env_get_rows afterTable key row).mp found
   unfold installedByKey at published
@@ -350,14 +350,14 @@ theorem WriterBinds.after_partial_definitions {H : Type} {inst : parse.artifact.
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (ready : ArtifactsReady before) (definitions : SourcePartialDefinitions before) : SourcePartialDefinitions after := by
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, rowAt⟩ := call.inner_rows arc mapErrOk table
-  have afterTable := (call.publish.committed arc mapErr mapErrOk jobs inactive).2.2.2.2 closedRows closedTable
+  have afterTable := (call.publish.committed arc mapErrOk jobs inactive).2.2.2.2 closedRows closedTable
   intro key row found partialFlag
   have read := (env_get_rows closedTable key row).mpr ((env_get_rows afterTable key row).mp found)
   rcases rowAt key row read with original | ⟨saved, _⟩

@@ -1,60 +1,57 @@
-# Reproducing the Aeneas Extraction and Unified Lean 4.36.0-rc2 Refinement Workspace
+# Reproducing the Aeneas Extraction and Unified Lean 4.36.0 Refinement Workspace
 
-`kernel/verification/refinement/` is the unified Lean `v4.36.0-rc2` Lake workspace that builds the Aeneas-extracted Rust kernel (`Kernel`), the verified metatheory and Lean value kernel (`Metalean`, required by relative path `../metalean`), and the handwritten proofs (`LeapRefinement` and `Layered`) together without modifying `kernel/verification/metalean/`.
+`kernel/verification/refinement/` is the unified Lean `v4.36.0` Lake workspace that builds the Aeneas-extracted Rust kernel (`Kernel`), the verified metatheory and Lean value kernel (`Metalean`, required by relative path `../metalean`), and the handwritten proofs (`LeapRefinement` and `Layered`) together without modifying `kernel/verification/metalean/`.
 
 - Generated output lives strictly under `kernel/verification/refinement/generated/` (marked `generated/** linguist-generated=true` in `kernel/verification/refinement/.gitattributes`).
 - The two proof libraries live under `kernel/verification/refinement/src/` and `kernel/verification/refinement/layered/`.
 
 ## 1. Toolchain pins
 
-- **Rust toolchain (for Charon):** `nightly-2026-09-17` (`rustc 1.100.0-nightly`) with components `rustc-dev`, `llvm-tools`, `rust-src`, and `miri`:
+- **Rust toolchain (for Charon):** `nightly-2026-09-17` (`rustc 1.100.0-nightly`) with components `rustc-dev`, `llvm-tools`, `rust-src`, and `miri`. Charon pins this toolchain and runs cargo with it through rustup:
   ```bash
   rustup toolchain install nightly-2026-09-17 -c rustc-dev -c llvm-tools -c rust-src -c miri
   ```
 - **Charon:** `zksecurity/charon-pp` branch `leap-kernel` (`charon 0.1.308`).
-- **Aeneas:** `zksecurity/aeneas-pp` at `2b744668` with `simplify_duplicate_calls` disabled to preserve individual allocation and host-call occurrences.
-- **Lean + Mathlib:** `leanprover/lean4:v4.36.0-rc2` with Mathlib `v4.36.0-rc2` (matching `kernel/verification/metalean/lean-toolchain`).
+- **Aeneas:** `zksecurity/aeneas-pp` at the revision `kernel/verification/refinement/lakefile.toml` pins for its Lean library (`subDir = "backends/lean"`). Build the `aeneas` binary from that same revision; `translate.sh` refuses any other.
+- **Lean + Mathlib:** `leanprover/lean4:v4.36.0` with Mathlib `v4.36.0` (matching `kernel/verification/metalean/lean-toolchain`).
+
+The Aeneas fork’s standalone Lake configuration defaults to Mathlib `v4.36.0-rc2`. When building from `kernel/verification/refinement`, Lake uses the root manifest’s direct Mathlib dependency (`inputRev` of `v4.36.0`, `inherited` set to `false`, commit `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`). Run `lake env printenv LEAN_PATH` there to locate the Mathlib library under `../metalean/.lake/packages/mathlib`, then check the resolved revision with `git -C ../metalean/.lake/packages/mathlib rev-parse HEAD`.
 
 ## 2. One-command extraction and build
 
 Run on a VM (never on the host; run at most one `aeneas` process at a time on a 15 GB VM):
 
 ```bash
-kernel/verification/aeneas/extract-refinement.sh --mode=whole
 cd kernel/verification/refinement
-lake build LeapRefinement Layered ReleaseAudit
+lake env true   # clones the manifest's pinned Aeneas checkout, whose charon-pin translate.sh checks Charon against
+cd -
+CHARON=<charon> AENEAS=<aeneas> kernel/verification/aeneas/extract-refinement.sh
+cd kernel/verification/refinement
+lake build
 ```
 
-The script extracts the pinned Rust commit with `-Coverflow-checks=no` and zero Rust patches. Use `--commit=<sha>` to select another revision.
+The script extracts the pinned Rust commit with `-Coverflow-checks=no` and no Rust patches.
 
 ## 3. What `extract-refinement.sh` produces
 
-1. Stages the Aeneas Lean backend into `kernel/verification/refinement/.lake/aeneas`, applies `patches/03-aeneas-pp-lean436.patch`, aligns its `lean-toolchain` and `lakefile.lean` Mathlib pin to `v4.36.0-rc2`, and removes its stale `lake-manifest.json` so Lake resolves one shared `v4.36.0-rc2` Mathlib across `Aeneas`, `Metalean`, `Kernel`, and `LeapRefinement`.
-2. Runs `translate.sh --mode=whole --fix-codegen --keep-templates` (Charon → Aeneas → `normalize-image.py` factoring the 178-definition `nbe` mutual block).
-3. Copies `Types.lean`, `Funs.lean`, both external declaration templates, and `Monotonicity.lean` into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
-4. Records the exact commit, patch digests, source digest, generated digest, Charon version, Aeneas revision, and Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`.
+1. Runs `translate.sh`: Charon on the whole crate with the item selection of `selection.txt`, the boundary checks on the drop-elaborated MIR and the opaque sources, then Aeneas. Aeneas's output is final: no script rewrites it.
+2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
+3. Records the commit, the sources digest (every file under the kernel's `src`, its Cargo files and `build.rs`, then `translate.sh` and `selection.txt`), the generated digest, the Charon version, the Aeneas revision and the Lean toolchain in `kernel/verification/refinement/generated/Kernel/Generated.stamp`. `audit/check-image.py` recomputes both digests.
 
-## 4. Patches in `patches/`
-
-| Patch | Target | Purpose |
-| --- | --- | --- |
-| `01-rust-unblocking-rewrites.patch` | `kernel/src` (disposable archive) | 15 local Rust rewrites eliminating Charon/Aeneas extraction errors on the M1–M3 slice. |
-| `02-parse-worker-factoring.patch` | `kernel/src` (disposable archive) | Factor `parse.rs` worker closure into `worker_entry`/`worker_loop`, `claim_range`, and `settle_worker_outcome`. |
-| `03-aeneas-pp-lean436.patch` | `aeneas-pp/backends/lean` | 5-line Lean `v4.36.0-rc2` + Mathlib `v4.36.0-rc2` port. |
-| `04`–`07` | `aeneas-pp` (optional upstream) | Equivalent to `--fix-codegen` in `normalize-image.py` (`DerefVec`, duplicate parent clause, `IntoIter.next_back`, `Dyn` universe). |
-
-## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 2b744668`)
+## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 9197b3f6`)
 
 Every extraction via `extract-refinement.sh` first runs `check-two-read-control.sh` against the pinned `CHARON` and `AENEAS` binaries, checking that two consecutive identical calls both directly to an opaque function (`two_opaque_reads`) and through a transparent wrapper (`two_wrapped_reads`) remain two distinct monadic binds in `Control/Funs.lean`.
 
-Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ 2b7446685e2406e4b67bd3b9d0e42f3e4ed345cd` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential`; Lean config in `src/Main.ml:532–542`, `src/Config.ml:217,278,293,307,321,336,347,363`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
+Two flags shape the image after the micro-passes, in the Lean printer (`src/extract`, `src/Translate.ml`), and leave the pure terms the audit below covers unchanged. With `-lean-factor-mutual Kernel.Monotonicity`, the 147-member evaluator group is emitted as one explicit fixpoint pack built from `Kernel.Monotonicity` (an open body per member, the pack via `aeneas_fix%`, per-member equations via `derive_fix_eq`); the seven other mutually recursive groups remain Lean `mutual` blocks; singleton recursive definitions keep `partial_fixpoint` and take their monotonicity proof from the prelude. `-lean-seal ITEM` (one per `seal` line of `selection.txt`) emits ITEM's body as `ITEM.source`, an opaque `ITEM.sealed` with its projection to the source, the definition `ITEM` through the sealed value, and the theorem `ITEM.eq_source`.
+
+Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and post-list stages lines 397–601) in `zksecurity/aeneas-pp @ 9197b3f6554f9e376013ce15a65cf3917d6ff401` under `translate.sh` flags (`-backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential -subdir Kernel -namespace Kernel -lean-factor-mutual Kernel.Monotonicity`, plus one `-lean-seal` per `seal` line of `selection.txt`; Lean config in `src/Main.ml:542–552`, `src/Config.ml:217,286,301,315,329,344,355,371`). Columns record whether each pass can **Add**, **Remove**, **Merge**, or **Reorder** monadic binds (`Let (true, ...)`) along an execution path:
 
 | # | Line | Pass / stage | Active | Add | Remove | Merge | Reorder | Mechanism & source lines |
 |---|---|---|---|---|---|---|---|---|
 | 1 | 17 | `compute_pretty_names` | yes | no | no | no | no | Renames `POpen` binder basenames only (`PureMicroPassesPrettyNames.ml:493–537`). |
 | 2 | 22 | `remove_meta_def` | yes | no | no | no | no | Strips `Meta` AST wrappers only (`PureMicroPassesGeneral.ml:7–8`). |
 | 3 | 24 | `inline_anon_const_initializers` | yes | no (inlines) | no | no | no | Inlines zero-arg promoted anonymous-const initializer bodies (`global_decl_is_anon_const`), flattening internal `Let`s in order (`PureMicroPassesGeneral.ml:4153–4198`). |
-| 4 | 28 | `intro_target_feature_asserts` | no (`feature_gates=false`) | (yes if on) | no | no | no | Disabled (`Config.ml:363`); if enabled, prepends `massert (target_feature_enabled ...)` (`PureMicroPassesGeneral.ml:3325–3365`). |
+| 4 | 28 | `intro_target_feature_asserts` | no (`feature_gates=false`) | (yes if on) | no | no | no | Disabled (`Config.ml:371`); if enabled, prepends `massert (target_feature_enabled ...)` (`PureMicroPassesGeneral.ml:3325–3365`). |
 | 5 | 32 | `unit_vars_to_unit` | yes | no | no* | no | no | Replaces `POpen` of `Unit` with `_` and any expression with `e.ty = mk_unit_ty` (pure `Unit`, not `Result Unit`) with `()` (`PureMicroPassesGeneral.ml:2329–2357`, L2345–2346). Never touches monadic binds (`Result Unit`), though would replace a pure `Unit`-typed call. |
 | 6 | 35 | `intro_massert` | yes | yes (`massert`) | no | no | yes (`massert` only) | Rewrites `if b then e else fail panic` / `if b then fail panic else e` to `let _ ← massert ...; e` (`PureMicroPassesGeneral.ml:91–106`); hoists a branch-leading `massert` above `if e0` as `massert (¬e0 \|\| e1)` / `massert (e0 \|\| e1)` (`L131–158`). `find_massert_let` (`L64–84`) only recurses through pure `Let (false, ...)` and returns `None` immediately (`L71`) at any non-`massert` monadic bind, so it never reorders past any call. |
 | 7 | 39 | `simplify_decompose_struct` | yes | no | no | no | no | Destructures single-variant structs via pure `Let (false, ...)` field projections (`PureMicroPassesGeneral.ml:195–299`, L241–295). |
@@ -67,7 +64,7 @@ Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and pos
 | 14 | 58 | `eliminate_box_functions` | yes | no | no (pure `Box::new`) | no | no | Eliminates `diagnostic_item = Some "box_new"` (`Box::new x ~~> x`, pure; `PureMicroPassesGeneral.ml:2367–2391`). |
 | 15 | 60 | `simplify_trait_calls` | yes | no | no | no | no | 1-to-1 rewrites `Clone<Box<T>>::clone`, `PartialEq<&A,&B>::eq`, `PartialEq<Box<T>,Box<T>>::eq` to direct inner impl calls, wrapping pure impls in `toResult` (`PureMicroPassesGeneral.ml:2412–2510`). |
 | — | *(was 62 in `03c159c3`)* | *`simplify_duplicate_calls`* | **removed** | no | no | *(was yes)* | no | Removed in `2b744668` (`PureMicroPasses.ml` 2-line deletion; implementation at `PureMicroPassesGeneral.ml:724–763` is unreferenced). |
-| 16 | 63 | `merge_let_app_then_decompose_tuple` | yes (`Main.ml:541`) | no | no | no | no | Absorbs immediately following pure `Let (false, tuple_pat, FVar v, ...)` into the preceding `Let`'s pattern (`PureMicroPassesGeneral.ml:3762–3837`, L3790). |
+| 16 | 63 | `merge_let_app_then_decompose_tuple` | yes (`Main.ml:551`) | no | no | no | no | Absorbs immediately following pure `Let (false, tuple_pat, FVar v, ...)` into the preceding `Let`'s pattern (`PureMicroPassesGeneral.ml:3762–3837`, L3790). |
 | 17 | 66 | `filter_useless` | yes | no | yes (narrow) | no | no | Drops unused monadic bind (`all_dummies`) only when `texpr_cannot_fail re` (syntactic `ok` chains, `PureUtils.ml:1560–1572`) or `texpr_failure_subsumed_by_cont re e` (built-in shared array/slice index immediately followed by same shared/mut index on identical args, `PureUtils.ml:1607–1627`), at `PureMicroPassesGeneral.ml:1247–1261`. `simplify_let_tuple` (`L1025–1136`) drops ignored tuple slots without dropping calls. Cannot drop opaque/user calls. |
 | 18 | 82 | `simplify_let_branching` | yes | no | no | no | no | Factors branch-invariant tuple outputs of `Switch` into pure `Let (false, ...)` after the switch; preserves all `Let`s inside branches (`PureMicroPassesGeneral.ml:1328–1634`, L1562,1596). |
 | 19 | 95 | `simplify_let_then_ok` (`ignore_loops=true`) | yes | no | yes (bind wrapper) | no | no | Right monad identity `let lv ← rv; ok lv ~~> rv` (`PureMicroPassesGeneral.ml:1650–1717`, L1697–1703). Keeps `rv` in tail position. |
@@ -100,10 +97,10 @@ Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and pos
 | 46 | 213 | `inline_useless_var_assignments (after index recovery)` | yes | no | no | no | no | Same as #11 (`inline_pure=false`; `PureMicroPassesGeneral.ml:848–1013`). |
 | 47 | 219 | `simplify_array_slice_update` | yes | no | yes (`index_mut`+`back`→`update`) | yes (`index_mut`+`back`→`update`) | yes (built-in `update`) | Matches built-in `let (_, back) ← index_mut a i` (ignored read `_`, single use of `back`) + `back v` (`PureMicroPassesGeneral.ml:2978–3184`, L3043–3121,3150–3180). Replaces them with `let a' ← update a i v` immediately after the last `let` defining a free variable of `v` (can reorder that built-in bounds check / update past intervening binds; restricted to built-in array/slice `index_mut` with ignored read; never drops/merges user/opaque calls). Instrumented census on the pinned `kernel-whole.llbc` (2,480 transparent functions): 26 total firings — 23 with 0 intervening monadic binds, and 3 with ≥1 intervening monadic bind (`flat::read_directory` ×2 over built-in `@arrayUpdate usize 17usize`, `nbe::Engine::collect_values_slice` ×1 over pure `Vec::index` on `EnvNode`); 0 sites reorder across any host/state-dependent external, allocation, or opaque call. |
 | 48 | 223 | `simplify_let_then_ok (pass 3)` | yes | no | yes (bind wrapper) | no | no | Same as #19 (`ignore_loops=false`; `PureMicroPassesGeneral.ml:1650–1717`). |
-| 49 | 227 | `decompose_monadic_let_bindings` | no (`Config.ml:278`) | no | no | no | no | Disabled for Lean (Coq only; `PureMicroPassesGeneral.ml:3258–3281,3306–3307`). |
-| 50 | 231 | `decompose_nested_let_patterns` | no (`Config.ml:293`) | no | no | no | no | Disabled for Lean (Coq only; `PureMicroPassesGeneral.ml:3225–3252,3282–3293,3312–3313`). |
-| 51 | 235 | `unfold_monadic_let_bindings` | no (`Config.ml:307`) | no | no | no | no | Disabled for Lean (`PureMicroPassesGeneral.ml:3368–3419`). |
-| 52 | 240 | `lift_pure_function_calls` | yes (`Main.ml:542`) | yes (`toResult` lift) | no | no | no | Promotes pure `let pat := op ...` (in monadic context, for `lift_unop`/`lift_binop`/`lift_fun`, `L766–807`, without `TDynTrait`) into `let pat ← toResult (op ...)` (`PureMicroPassesGeneral.ml:3434–3514`, L3495–3505). |
+| 49 | 227 | `decompose_monadic_let_bindings` | no (`Config.ml:286`) | no | no | no | no | Disabled for Lean (Coq only; `PureMicroPassesGeneral.ml:3258–3281,3306–3307`). |
+| 50 | 231 | `decompose_nested_let_patterns` | no (`Config.ml:301`) | no | no | no | no | Disabled for Lean (Coq only; `PureMicroPassesGeneral.ml:3225–3252,3282–3293,3312–3313`). |
+| 51 | 235 | `unfold_monadic_let_bindings` | no (`Config.ml:315`) | no | no | no | no | Disabled for Lean (`PureMicroPassesGeneral.ml:3368–3419`). |
+| 52 | 240 | `lift_pure_function_calls` | yes (`Main.ml:552`) | yes (`toResult` lift) | no | no | no | Promotes pure `let pat := op ...` (in monadic context, for `lift_unop`/`lift_binop`/`lift_fun`, `L766–807`, without `TDynTrait`) into `let pat ← toResult (op ...)` (`PureMicroPassesGeneral.ml:3434–3514`, L3495–3505). |
 | 53 | 243 | `update_match_over_isize_usize` | yes | no | no | no | no | Rewrites `match x` over `isize`/`usize` to `match x.val` over `Int`/`Nat` (`PureMicroPassesGeneral.ml:4087–4140`). |
 | 54 | 397 | `decompose_loops` *(post-list)* | yes | no | no | no | no | Extracts `Loop` nodes into auxiliary loop functions (`PureMicroPassesLoops.ml:2964–3281`). |
 | 55 | 413 | `filter_loop_useless_inputs` *(post-list)* | yes | no | no | no | no | Drops constant/unused loop parameters (`PureMicroPassesLoops.ml:3331–3445`). |
@@ -111,6 +108,6 @@ Complete audit of `src/pure/PureMicroPasses.ml` (`passes` lines 13–244 and pos
 | 57 | 444 | `loops_to_fixed_points` *(post-list)* | yes | no | no | no | no | Lowers non-recursive `Loop` nodes to `LoopOp` fixed-point calls (`PureMicroPassesLoops.ml:3283–3329`). |
 | 58 | 464 | `simplify_let_then_ok (final pass)` *(post-list)* | yes | no | yes (bind wrapper) | no | no | Same as #19 (`PureMicroPassesGeneral.ml:1650–1717`). |
 | 59 | 489 | `intro_massert (post-loop pass)` *(post-list)* | yes | yes (`massert`) | no | no | yes (`massert` only) | Same as #6 on post-loop `Result.Fail` branches (`PureMicroPassesGeneral.ml:30–163`). |
-| 60 | 518 | `add_fuel` *(post-list)* | no (`use_fuel=false`) | no | no | no | no | Disabled for Lean (`Config.ml:217`, `Main.ml:534`; `PureMicroPassesGeneral.ml:3521–3729`). |
+| 60 | 518 | `add_fuel` *(post-list)* | no (`use_fuel=false`) | no | no | no | no | Disabled for Lean (`Config.ml:217`, `Main.ml:544`; `PureMicroPassesGeneral.ml:3521–3729`). |
 | 61 | 597 | `add_type_annotations` *(post-list)* | yes | no | no | no | no | Wraps ambiguous expressions in `Meta (TypeAnnot, e)` (`PureMicroPassesAnnots.ml:11–457`). |
 | 62 | 601 | `compute_reducible` *(post-list)* | yes | no | no | no | no | Sets `backend_attributes.reducible = true` on thin loop-forwarding functions (`PureMicroPasses.ml:289–309`). |

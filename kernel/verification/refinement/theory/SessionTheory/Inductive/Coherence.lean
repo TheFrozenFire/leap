@@ -86,7 +86,7 @@ private theorem typeEqR_wk_snoc {n : Nat} {Γ : Ctx ζ ℓ 0 n} (D : Expr ζ ℓ
   induction h using Relation.TransGen.trans_induction_on with
   | single d =>
     obtain ⟨u, d⟩ := d
-    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk D)
+    exact .ofDefEq (d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 private theorem ctxEquivAt_get_eq {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquivAt E K Γ₁ Γ₂) :
@@ -115,8 +115,7 @@ private theorem ctxEquivAt_transport {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
-          have htwk : E[Γ₂.snoc t₂] ⊢[K] t₂.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+          have htwk : E[Γ₂.snoc t₂] ⊢[K] t₂.wk : .sort u := ht₂.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢[K] .var (Fin.last n) : t₂.wk := by
             simpa [Ctx.get] using DefeqR.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₂.snoc t₂] ⊢[K] .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
@@ -125,8 +124,7 @@ private theorem ctxEquivAt_transport {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h
           have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget2 : E[Γ₂] ⊢[K] Γ₁.get w ≡ Γ₂.get w typ := typeEqR_map_ctx h12 (ctxEquivAt_get_eq hprev w)
           have ⟨u, hw2⟩ := hget2.right
-          have hw2wk : E[Γ₂.snoc t₂] ⊢[K] (Γ₂.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+          have hw2wk : E[Γ₂.snoc t₂] ⊢[K] (Γ₂.get w).wk : .sort u := hw2.wk t₂
           have hvar : E[Γ₂.snoc t₂] ⊢[K] .var w.castSucc : (Γ₂.get w).wk := by
             simpa [Ctx.get, hne] using
               DefeqR.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
@@ -142,8 +140,7 @@ private theorem ctxEquivAt_transport {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₁⟩ := ht.left
-          have htwk : E[Γ₁.snoc t₁] ⊢[K] t₁.wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+          have htwk : E[Γ₁.snoc t₁] ⊢[K] t₁.wk : .sort u := ht₁.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢[K] .var (Fin.last n) : t₁.wk := by
             simpa [Ctx.get] using DefeqR.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
           change E[Γ₁.snoc t₁] ⊢[K] .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
@@ -152,8 +149,7 @@ private theorem ctxEquivAt_transport {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h
           have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget : E[Γ₁] ⊢[K] Γ₁.get w ≡ Γ₂.get w typ := ctxEquivAt_get_eq hprev w
           have ⟨u, hw1⟩ := hget.left
-          have hw1wk : E[Γ₁.snoc t₁] ⊢[K] (Γ₁.get w).wk : .sort u := by
-            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+          have hw1wk : E[Γ₁.snoc t₁] ⊢[K] (Γ₁.get w).wk : .sort u := hw1.wk t₁
           have hvar : E[Γ₁.snoc t₁] ⊢[K] .var w.castSucc : (Γ₁.get w).wk := by
             simpa [Ctx.get, hne] using
               DefeqR.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
@@ -305,7 +301,7 @@ theorem exprDenotes_coherent_at {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : puni
     | bound _ h' =>
       rw [h] at h'; cases h'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · change (E₀.snoc (.inductive I))[Γ] ⊢[K] sub₁ _ ≡ sub₂ _ : T; rw [← heq]; exact hty
       · exact retype_at hE₀ hI hK hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | free h hf =>
@@ -313,7 +309,7 @@ theorem exprDenotes_coherent_at {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : puni
     | free h' hf' =>
       rw [h] at h'; cases h'; rw [hf] at hf'; cases hf'
       rcases hsub₁₂ _ with heq | ⟨Tv, hdv⟩
-      · simp only [Expr.subst] at hty ⊢; rw [← heq]; exact hty
+      · change (E₀.snoc (.inductive I))[Γ] ⊢[K] sub₁ _ ≡ sub₂ _ : T; rw [← heq]; exact hty
       · exact retype_at hE₀ hI hK hΓ hdv hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | sort h hu =>

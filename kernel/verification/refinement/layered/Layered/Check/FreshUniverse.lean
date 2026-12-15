@@ -18,31 +18,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-/-- The native-arithmetic authorization of a name persists when the terms grow and the environment
-gains rows and names: the names and keys only grow, every lookup is the earlier one or a new name, each
-new answer names its own cell, and every earlier answer is kept. -/
-def AuthorizedMono : Prop :=
-  ∀ (ctx : synthetic.Context),
-  ∀ (t t' : term.Terms) (ev ev' : env.Environment) (rs rs' : U32 → Option env.Decl) (n : U32),
-    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rs →
-    EnvOK t' ev' ctx rs' →
-    TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
-    (∀ m d, rs m = some d → rs' m = some d) →
-    NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
-    (∀ q a, nameGet ev q = Result.ok (some a) → nameGet ev' q = Result.ok (some a)) →
-    NativeMatch t ev ctx n →
-    NativeMatch t' ev' ctx n
-
-/-- Equal name tables grow trivially. -/
-theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
-    (hk : ev'.name_keys = ev.name_keys) :
-    NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
-      ∀ q a, nameGet ev q = Result.ok (some a) → nameGet ev' q = Result.ok (some a) := by
-  have hg : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
-  exact ⟨⟨by rw [hn], fun _ q => .inl (hg q)⟩, fun hw => ⟨by rw [hn]; exact hw, by rw [hn]; exact ArenaExtends.refl _⟩,
-    fun _ q m hq hne => absurd ((hg q).symm.trans hq) hne, by rw [hk]; exact ArenaExtends.refl _,
-    fun q a h => (hg q).trans h⟩
-
 /-! ### ASCII texts as bytes -/
 
 private theorem byte_list_loop (bytes : ByteArray) (i : Nat) (acc : List UInt8) :
@@ -260,7 +235,16 @@ theorem digitText_append {D E : String} (hD : DigitText D) (hE : DigitText E) : 
 
 /-- The digit table `env::push_decimal` indexes (`env.rs:707-710`). -/
 theorem digit_table : (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57] := by
-  sorry
+  have hsz : "0123456789".toByteArray.size = 10 := rfl
+  have hfit : "0123456789".toByteArray.size ≤ U32.max := by rw [hsz, U32.max_eq]; omega
+  have hlist : "0123456789".toList = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] := rfl
+  have hascii : ∀ c ∈ "0123456789".toList, c.toNat < 128 := by
+    rw [hlist]
+    intro c hc
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  rw [toStr_ascii hfit hascii, hlist]
+  rfl
 
 /-- The decimal digit writer (`env.rs:707-710`) appends one decimal digit. -/
 theorem push_digit_digit {text out : String} {digit : Usize} (bound : digit.val < 10)
@@ -308,7 +292,7 @@ theorem push_decimal_digits : ∀ text n out, env.push_decimal text n = Result.o
   intro text
   partial_induct env.push_decimal
   intro decimal ih n out run
-  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
   have hcast : ∀ r : U64, r.val < 10 → (UScalar.cast .Usize r).val < 10 := fun r hr => by
     rw [UScalar.cast_val_mod_pow_of_inBounds_eq]
     · exact hr
@@ -357,7 +341,7 @@ theorem universeText_chars {s : String} (h : UniverseText s) :
 
 /-- `fresh_universe`'s loop (`inductive.rs:1396-1400`) returns a tried text that is none of the
 parameters' names. -/
-theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) (hwf : ArenaWF ev.names) :
+theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) :
     ∀ (s : String) (idx : U64) (out : String), inductive.fresh_universe_loop ps ev s idx = Result.ok out →
       UniverseText s → UniverseText out ∧
         ∀ p ∈ ps.val, ∃ a, arenaCell ev.names p.val = some a ∧ ∀ enc, StdModel.strOfString out = Result.ok enc → a ≠ enc := by
@@ -412,24 +396,17 @@ theorem knownTexts_head {K : String} (hK : K ∈ knownTexts) : ((toStr K).val.ma
   sorry
 
 /-- `inductive::fresh_universe` (`inductive.rs:1393-1402`) interns a name that is none of the parameters:
-the known constants are unchanged, the name tables stay well formed and native authorization persists. -/
-theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+the known constants are unchanged and the name tables stay well formed. -/
+theorem fresh_universe_ok {ctx : synthetic.Context} {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
     (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
-    nbe.Known.new ev' ctx = nbe.Known.new ev ctx ∧ n ∉ ps.val ∧
-    NameTablesOK ev' ∧ ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rs →
-      EnvOK t' ev' ctx rs' →
-      TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
-      (∀ m d, rs m = some d → rs' m = some d) →
-      NativeMatch t ev ctx m →
-      NativeMatch t' ev' ctx m := by
+    nbe.Known.new ev' ctx = nbe.Known.new ev ctx ∧ n ∉ ps.val ∧ NameTablesOK ev' := by
   unfold inductive.fresh_universe at h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
   subst hs0'
   obtain ⟨out, hout, h⟩ := bind_eq_ok h
-  obtain ⟨hU, hfree⟩ := fresh_universe_loop_ok ps ev hnt.1 _ _ _ hout (.inl rfl)
+  obtain ⟨hU, hfree⟩ := fresh_universe_loop_ok ps ev _ _ _ hout (.inl rfl)
   obtain ⟨enc, henc, h⟩ := bind_eq_ok h
   simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
   obtain ⟨hhead, hchars⟩ := universeText_chars hU
@@ -458,13 +435,11 @@ theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev
   cases o with
   | some n0 =>
     cases Result.ok_injective h
-    refine ⟨rfl, fun hn => ?_, hnt, fun t t' rs rs' m hok hlw hE hE' hxN hxL hrs ha => ?_⟩
-    · obtain ⟨a, ha, hae⟩ := hfree' n hn
-      have hc := hnt.2.2.2.2.2.1 enc n hget
-      rw [ha] at hc
-      exact hae (Option.some.inj hc)
-    · obtain ⟨h1, h2, h3, h4, h5⟩ := names_eq_steps (ev := ev) (ev' := ev) rfl rfl rfl
-      exact hauth ctx t t' ev ev rs rs' m hok hlw hE hE' hxN hxL hrs h1 h2 h3 h4 h5 ha
+    refine ⟨rfl, fun hn => ?_, hnt⟩
+    obtain ⟨a, ha, hae⟩ := hfree' n hn
+    have hc := hnt.2.2.2.2.2.1 enc n hget
+    rw [ha] at hc
+    exact hae (Option.some.inj hc)
   | none =>
     obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
     simp only [core.str.Str.as_bytes] at hbytes
@@ -472,7 +447,7 @@ theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev
     have hpos : 0 < enc.val.length := List.length_pos_iff.mpr hne
     have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl (fun x hx => (hb x hx).1)
       hpos).2 (Nat.zero_le _) rfl rfl
-    obtain ⟨hnt', hgets, hkey, hxk⟩ := str_name_tables hnt hc hstr
+    obtain ⟨hnt', hgets, hkey, -⟩ := str_name_tables hnt hc hstr
     have same : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
       cases ev
       cases hc
@@ -492,8 +467,7 @@ theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev
     obtain ⟨-, hxN', -⟩ := intern_name_facts hnt hin
     have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
       fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
-    refine ⟨known_new_of_texts (fun K hK => ?_) _, fun hn => ?_, hnt',
-      fun t t' rs rs' m hok hlw hE hE' hxN hxL hrs ha => ?_⟩
+    refine ⟨known_new_of_texts (fun K hK => ?_) _, fun hn => ?_, hnt'⟩
     · rcases hgets (toStr K) with h1 | ⟨d, hd, hq, -⟩
       · exact h1
       · rw [hdisp _ _ hd] at hq
@@ -506,14 +480,6 @@ theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev
       obtain ⟨d, hd, hcd⟩ := hnt'.2.2.2.2.2.2.2.2 n.val _ hpos' hkey
       rw [hdisp _ _ hd, hxN' _ _ ha] at hcd
       exact hae (Option.some.inj hcd)
-    · exact hauth ctx t t' ev ev' rs rs' m hok hlw hE hE' hxN hxL hrs (intern_name_grow hin) (intern_name_keep hin)
-        (intern_name_cells hin) hxk (fun q a hq => by
-          rcases hgets q with h1 | ⟨d, hd, hqd, -⟩
-          · rw [h1]; exact hq
-          · rw [hdisp _ _ hd] at hqd
-            subst hqd
-            rw [hget] at hq
-            simp at hq) ha
 
 #print axioms fresh_universe_ok
 

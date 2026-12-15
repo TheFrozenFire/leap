@@ -211,8 +211,16 @@ theorem add_module_loop_parents (imports : Slice U32) (views : parse.views.Modul
         have hMerge := union_closure_has hUnion word mask
         simp only [ClosureHas, alloc.vec.Vec.deref, Slice.from_val, alloc.vec.Vec.val] at hMerge ⊢
         rw [hMerge]
-        simp only [List.mem_cons]
-        aesop
+        constructor
+        · rintro ((hc | hb) | ⟨p, hp, hc⟩)
+          · exact .inl hc
+          · exact .inr ⟨(ord, bits), List.mem_cons_self, hb⟩
+          · exact .inr ⟨p, List.mem_cons_of_mem _ hp, hc⟩
+        · rintro (hc | ⟨p, hp, hc⟩)
+          · exact .inl (.inl hc)
+          · rcases List.mem_cons.mp hp with rfl | hp
+            · exact .inl (.inr hc)
+            · exact .inr ⟨p, hp, hc⟩
   · simp only [more, ↓reduceIte] at h
     obtain ⟨rfl, rfl, rfl⟩ := by simpa only [Prod.mk.injEq] using Sum.inr.inj (Result.ok_injective h)
     have done : imports.val.length ≤ i.val := by
@@ -370,8 +378,9 @@ theorem add_module_registration {before after : parse.views.ModuleViews} {module
           obtain ⟨hOrdinal, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           cases core.result.Result.Ok.inj hOrdinal
           have clonedEq : cloned = nativeIdentity := by
-            cases nativeIdentity <;> simp_all [core.option.OptionShared0T.cloned, core.clone.CloneArc,
-              alloc.sync.Arc.clone]
+            cases nativeIdentity <;>
+              simpa [core.option.OptionShared0T.cloned, core.clone.CloneArc, alloc.sync.Arc.clone]
+                using hCloned.symm
           subst cloned
           have wordAt : word.val = ordinal.val / 64 := by
             obtain ⟨value, hValue, valueAt⟩ := UScalar.div_spec (UScalar.cast .Usize ordinal)

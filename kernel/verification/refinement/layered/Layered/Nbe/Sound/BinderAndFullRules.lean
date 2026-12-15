@@ -267,9 +267,9 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
         have hlamTy : L.E[Γ] ⊢ .lam ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift) : .forallE D' B₀ :=
           Defeq.defeqDF hPiEq (hT₀Eq.conv hT₀)
         refine ⟨.lamType hdB (cEnvBelow_of_restricts hres hσB), .forallE D' B₀, hlamTyRep, ?_⟩
-        simpa [InstLevel.inst, Expr.subst] using hlamTy
-      | _ => simp_all
-    | _ => simp_all
+        exact hlamTy
+      | _ => simp only [hLnd, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hLnd, Option.some.injEq, reduceCtorEq] at *
   refine ⟨hIO, fun hu L hL hps hLu dep n len Γ ρ Ξ φ sub hΓ hctx hsubEq hρ hloc hσB hσid hfm hσ => ?_⟩
   have hLDomInf : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ dom dt)) L :=
     hL.of_sub (fun y hy => by
@@ -420,7 +420,7 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
           .forallE (d'.subst sub) B₀ :=
         Defeq.lamDF hd₁₂ hB₀Sort_d' (Defeq.snocConv hd₁₂ hB₀Sort_d') hb₁₂_d' (Defeq.snocConv hd₁₂ hb₁₂_d')
       exact Defeq.defeqDF hPiEq hlamEq_d'
-    | _ => simp_all
+    | _ => simp only [hLnd, Option.some.injEq, reduceCtorEq] at *
 
 /-! ### 4. `inferSort .full` (`Derives.inferSort` `.full` → `MotiveInferFull`, D1) -/
 

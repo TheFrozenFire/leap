@@ -34,6 +34,92 @@ namespace Layered.Stateful
 
 /-! ### Part 2: transactions and checkpoint tokens (`stateful-layer-rep.md` §2) -/
 
+/-- All ten `Model.strLitNames` resolve by spelling in `s`'s current view to safe declarations
+(`parse.rs:2509-2520`, `nbe/string_schema.rs:141-145`), certified when `s.string_package = true`. -/
+def StringPackageAdmitted (s : parse.Input) : Prop :=
+  ∀ nm ∈ Model.strLitNames, ∃ text h d,
+    SpellingText text ∧ arenaCell s.env.names h.val = some text ∧
+    parse.views.Input.spelling s text = Result.ok (some h) ∧
+    lookupDeclInMap s.env.decls h = Result.ok (some d) ∧
+    d.unsafe_ = false ∧ d.«partial» = false ∧
+    DenotesName s h nm
+
+/-- Cache invariant for `s.string_package`: when set, all ten `Model.strLitNames` are admitted safe
+in `s`'s current view; and any `.Str` node marked in `s`'s dependency memo implies `s.string_package = true`. -/
+def StringPackageOK (s : parse.Input) : Prop :=
+  (s.string_package = true → StringPackageAdmitted s) ∧
+  (∀ e x, DepMarked s e → termCell s.t.scope e.val = some (.Str x) → s.string_package = true)
+
+/-- Every dependency-marked `.Nat _` term cell has all three `Nat` literal declarations
+(`Nat`, `Nat.zero`, `Nat.succ`) present and visible in the current module view.
+This is a live-state representation invariant: a refused dependency walk can leave a marked
+`.Nat` cell whose literal check never succeeded, and that state is either poisoned or rolled
+back, which is why `RepCachesFailed` does not carry it. -/
+def NatLiteralVisibleOK (s : parse.Input) : Prop :=
+  ∀ e n, DepMarked s e → termCell s.t.scope e.val = some (.Nat n) →
+    ∀ nm ∈ Model.natLitNames,
+      ∃ h d, DenotesName s h nm ∧ lookupDeclInMap s.env.decls h = Result.ok (some d) ∧
+        s.views.visible h = Result.ok true
+
+theorem spelling_some_parts {s : parse.Input} {text : Str} {h : U32}
+    (hsp : parse.views.Input.spelling s text = .ok (some h)) :
+    nameGet s.env text = .ok (some h) ∧ s.views.visible h = .ok true := by
+  unfold parse.views.Input.spelling at hsp
+  simp only [env.Environment.impl.name_map, bind_ok] at hsp
+  obtain ⟨o, ho, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+  cases o with
+  | none => cases Result.ok_injective hsp
+  | some n =>
+    obtain ⟨vis, _, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+    by_cases heq : vis = n
+    · simp only [heq, ↓reduceIte, env.Environment.impl.decls, bind_ok] at hsp
+      obtain ⟨b1, _, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      cases b1
+      · simp [core.bool.Bool.then_some] at hsp
+      · simp only [↓reduceIte] at hsp
+        obtain ⟨b2, hb2, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+        cases b2
+        · simp [core.bool.Bool.then_some] at hsp
+        · simp only [core.bool.Bool.then_some, ↓reduceIte] at hsp
+          have hnh := Option.some.inj (Result.ok_injective hsp)
+          subst hnh
+          exact ⟨ho, hb2⟩
+    · simp [heq, core.bool.Bool.then_some] at hsp
+
+theorem NatLiteralVisibleOK.of_idle_literals {s : parse.Input}
+    (hcur : s.views.current = none) (hlit : LiteralAdmission s) :
+    NatLiteralVisibleOK s := by
+  intro e n hdm hcell nm hnm
+  have hnm' : nm ∈ Layered.Check.natLitNames := by
+    simp only [Model.natLitNames, Layered.Check.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
+    exact hnm
+  obtain ⟨h, d, _, hdn, hdecl⟩ := hlit.memo e nm hdm ⟨e, .root, .inl ⟨⟨n, hcell⟩, hnm'⟩⟩
+  refine ⟨h, d, hdn, hdecl, ?_⟩
+  unfold parse.views.ModuleViews.visible
+  rw [hcur]
+
+theorem NatLiteralVisibleOK.of_all_false {s : parse.Input}
+    (hrec : s.recording_deps = false) (hf : ∀ j, memoFlag s.dependencies j = false) :
+    NatLiteralVisibleOK s := by
+  intro e _ hdm _
+  simp only [DepMarked, hrec, Bool.false_eq_true, ↓reduceIte, MarkedB, hf] at hdm
+
+theorem NatLiteralVisibleOK.of_transport {s s' : parse.Input}
+    (h : NatLiteralVisibleOK s)
+    (hkeys : ArenaExtends s.env.name_keys s'.env.name_keys)
+    (hmark : ∀ e, DepMarked s' e → DepMarked s e)
+    (hcells : ∀ e n, DepMarked s' e → termCell s'.t.scope e.val = some (.Nat n) →
+      termCell s.t.scope e.val = some (.Nat n))
+    (hdecls : ∀ n d, lookupDeclInMap s.env.decls n = Result.ok (some d) →
+      ∃ d', lookupDeclInMap s'.env.decls n = Result.ok (some d'))
+    (hvis : ∀ n d, lookupDeclInMap s.env.decls n = Result.ok (some d) →
+      s.views.visible n = Result.ok true → s'.views.visible n = Result.ok true) :
+    NatLiteralVisibleOK s' := by
+  intro e n hdm hc nm hnm
+  obtain ⟨h0, d0, hdn, hdecl, hv⟩ := h e n (hmark e hdm) (hcells e n hdm hc) nm hnm
+  obtain ⟨d', hd'⟩ := hdecls h0 d0 hdecl
+  exact ⟨h0, d', NameKeyDenotes.mono hkeys hdn, hd', hvis h0 d0 hdecl hv⟩
+
 /-- What holds of the input a checkpoint returned, with `below` older marks beneath it. -/
 structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   phys : RepPhys m.inpC m.rowsC
@@ -43,6 +129,9 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
     m.inpC.transaction_failed = false ∧ m.inpC.env.checking_cache = none
   entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
+  stringPackageSafe : StringPackageOK m.inpC
+  natLitVisible : NatLiteralVisibleOK m.inpC
+  declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
   terms : term.Terms.checkpoint m.inpC.t = .ok m.cp.terms
@@ -116,8 +205,32 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
   entry : EntryPhys s
   literals : LiteralAdmission s
+  stringPackageSafe : StringPackageOK s
+  natLitVisible : NatLiteralVisibleOK s
+  declsClosed : DeclsClosed s.t s.env
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none
+
+/-- Transport `DeclsClosed` across identical term cells, agreeing declaration lookups, and
+preserved spellings. -/
+theorem declsClosed_of_agree {t t' : term.Terms} {e e' : env.Environment}
+    (h : DeclsClosed t e) (hcells : termCell t'.scope = termCell t.scope)
+    (hdecls : ∀ n, lookupDeclInMap e'.decls n = lookupDeclInMap e.decls n)
+    (hspell : ∀ nm, Spelled e nm → Spelled e' nm)
+    (hshape : PartialShape e') : DeclsClosed t' e' where
+  partialShape := hshape
+  consts := fun m d hd root hr n hc' => by
+    obtain ⟨d', hd'⟩ := h.consts m d ((hdecls m).symm.trans hd) root hr n (by rwa [hcells] at hc')
+    exact ⟨d', (hdecls n).trans hd'⟩
+  blockMeta := fun m d hd n hn => by
+    obtain ⟨d', hd'⟩ := h.blockMeta m d ((hdecls m).symm.trans hd) n hn
+    exact ⟨d', (hdecls n).trans hd'⟩
+  nat := fun m d hd root hr e₀ k hb hc' nm hnm =>
+    hspell nm (h.nat m d ((hdecls m).symm.trans hd) root hr e₀ k
+      (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+  str := fun m d hd root hr e₀ x hb hc' nm hnm =>
+    hspell nm (h.str m d ((hdecls m).symm.trans hd) root hr e₀ x
+      (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
 
 /-! ### Part 4: pending jobs (`stateful-layer-rep.md` §4) -/
 
