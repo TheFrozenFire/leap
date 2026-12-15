@@ -7,6 +7,9 @@
 - Workspace builds and the editor track changes to native libraries, symlinked sources and files read during elaboration. Cached stock modules are tied to the workspace and the artifacts used to build them.
 - `lean --run` distinguishes scripts by module name and Leap build, including when two scripts have identical contents.
 - A kernel query about a staged auxiliary declaration respects its local limits before publication. If the check exhausts its budget, the auxiliary declaration stays out of the checked kernel environment.
+- `leap build` honors `-D` options in Lake’s `weakLeanArgs` and `moreLeanArgs`. Like `lake lean`, `leap lean` skips `weakLeanArgs` for the requested file and applies the root package’s settings to scratch files outside declared libraries.
+- The editor honors Lake’s `moreServerOptions` and `-D` flags in `moreGlobalServerArgs`. Build-only flags stay out of the editor’s settings.
+- `leap env lean`, `lake env lean` and the `lean` command supplied by Leap use Lean’s defaults plus explicit flags for the requested file. They keep these results separate from builds that apply the lakefile’s settings.
 - A metaprogram that catches a declaration type mismatch can still encounter a difference from stock Lean. If the check used part of its heartbeat budget, Leap can give recovery a fresh budget and introduce a named axiom where stock Lean leaves the name unavailable. The rejected proof is discarded. Use `#print axioms` on a downstream theorem to see whether it depends on that axiom.
 
 ## 4.36-0.6
