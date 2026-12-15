@@ -45,7 +45,7 @@ theorem has_duplicates_loop1_unique :
   intro loop ih iter seen h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     have hnil : sliceRest iter = [] := by
@@ -60,7 +60,7 @@ theorem has_duplicates_loop1_unique :
       | nil => rw [hr] at ho1; simp at ho1
       | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
     obtain ⟨⟨b, seen1⟩, hins, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨hbt, -, hmem⟩ := hashset_insert_mem _ _ _ lawfulEq_u32 hins
     cases b with
     | false => cases Result.ok_injective h2
@@ -217,7 +217,7 @@ theorem into_decl_loop_ok (s : declaration.Signature) (inp : parse.Input) (u p :
   intro loop ih iter nm ty u' p' h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     have hnil : sliceRest iter = [] := by

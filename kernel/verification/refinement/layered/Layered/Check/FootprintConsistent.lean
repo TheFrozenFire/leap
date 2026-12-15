@@ -5261,17 +5261,17 @@ private theorem cleanNode_sound {W : World} {drop : U32 → Bool} {F : Nat → P
     (good : cleanNode drop fuel e = true) : CleanTerm W drop F e := by
   refine ⟨fun _ h => ?_, fun _ h => ?_, fun h => ?_⟩
   all_goals induction h generalizing fuel
-  all_goals
-    cases fuel with
-    | zero => cases good
-    | succ k =>
-      rw [cleanNode, ← hNode] at good
+  all_goals cases fuel
+  all_goals rw [cleanNode] at good
+  all_goals first
+    | contradiction
+    | rw [← hNode] at good
       clear hNode
       simp only [*, Bool.and_eq_true, Bool.not_eq_true', Bool.false_eq_true] at good
-      all_goals first
-        | exact good
-        | (apply_assumption; exact good.1)
-        | (apply_assumption; exact good.2)
+  all_goals first
+    | exact good
+    | (apply_assumption; exact good.1)
+    | (apply_assumption; exact good.2)
 
 private theorem emptyKnown_clean (W : World) (S_drop : U32 → Bool) (hk : W.known = emptyKnown) :
     KnownClean W S_drop := by

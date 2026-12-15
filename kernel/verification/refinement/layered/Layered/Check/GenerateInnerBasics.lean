@@ -319,7 +319,7 @@ private theorem computationTelescopeLoop {α : Type}
         obtain ⟨G', tail, hvs, hrest⟩ := ih middle _ values' b _ run vs rest ck' rfl
           G1 Δ post.inv post.outer ⟨rawB, denB.mono post.xN.cells⟩ hvalues' (mono post.xN ready)
         exact ⟨G', post.trans tail, hvs, hrest⟩
-  | _ => all_goals exact finish (QuotePost.refl inv outer) run
+  | _ => exact finish (QuotePost.refl inv outer) run
 
 private theorem computationTelescope {α : Type}
     {f : core.ops.function.FnMut α (check.Checker × Usize × U32 × U32)
@@ -487,14 +487,13 @@ private theorem computationWhnfFields :
           ih endCheck whnfBody fields' ev ctx _ run ck' fs last rfl G2 Δ post.inv post.outer present' handles
         exact ⟨G', post.trans tail, outHandles, lastPresent⟩
       | _ =>
-        all_goals
-          unwind run
-          all_goals first
-            | contradiction
-            | have eq := Result.ok_injective run
-              simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at eq
-              obtain ⟨⟨rfl, rfl⟩, rfl⟩ := eq
-              exact ⟨G2, post, handles, present'⟩
+        unwind run
+        all_goals first
+          | contradiction
+          | have eq := Result.ok_injective run
+            simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at eq
+            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := eq
+            exact ⟨G2, post, handles, present'⟩
 
 private theorem ruleAppsPost {en : nbe.Engine} {t : term.Terms} {fn result : U32}
     {args : Slice U32} {raw : RawTerm}
@@ -576,10 +575,9 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
       cases kind : decl.kind with
       | Constructor induct ctorParams fields => exact ⟨induct, ctorParams, fields, rfl⟩
       | _ =>
-        all_goals
-          simp only [kind] at run
-          obtain ⟨_, -, run⟩ := bind_eq_ok run
-          cases (Prod.mk.inj (Result.ok_injective run)).1
+        simp only [kind] at run
+        obtain ⟨_, -, run⟩ := bind_eq_ok run
+        cases (Prod.mk.inj (Result.ok_injective run)).1
     obtain ⟨induct, ctorParams, fields, kind⟩ := hctor
     simp only [kind] at run
     by_cases differs : (induct != app.induct) = true
@@ -795,9 +793,8 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
     | Recursor params indices motives minors rules k owner =>
       exact ⟨params, indices, motives, minors, rules, k, owner, rfl⟩
     | _ =>
-      all_goals
-        simp only [kind] at run
-        exact (vis_not_ok run).elim
+      simp only [kind] at run
+      exact (vis_not_ok run).elim
   obtain ⟨params, indices, motives, minors, rules, k, owner, kind⟩ := hrec
   simp only [kind] at run
   obtain ⟨⟨levelHandles, t⟩, paramLevels, run⟩ := bind_eq_ok run
