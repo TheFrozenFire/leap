@@ -9,7 +9,7 @@ This file is the second half of the Milestone 2 paper plan of the [stateful laye
 
 Existing Lean definitions and theorems are cited with their file and line on proof trunk `4a07cef17c` under `kernel/verification/refinement/`. Rust references are to the frozen `kernel/src` at `fd7185ea7f` (where `Store::for_context` at `nbe.rs:878-885` checks `generation.is_some_and(|g| g != context.generation)`).
 
-State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
+State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4. Sections 1 to 3 give the source proof design. Names such as `DenotesTerm.total_of_wf` and `engine_phys_frame` label obligations in that design. For the generated worker and query runs use the declarations and dependencies in §4.1.
 
 ---
 
@@ -603,7 +603,7 @@ For a successful submission, `dispatch_step_workReady` gives `WorkReady` for the
 
 ### 4.1 Checker runs and retries
 
-**The unit of proof.** Split each generated bind at the cursor it returns (`body_bind_ok`, `body_prefix`, `allReplies_suffix`). Keep the same owner, actual terms, store and unread replies for the continuation. Inside the pool use the legal segment supplied by `SimpleReplies`. Induct on the returning loop run, so a retry uses the induction hypothesis on its continuation without assuming that retries terminate. In `L/Stateful/FlushP.lean`, the successful worker checks depend on the receipt proof in [V10](host-native-refinement.md#stateful-receipt-interpretation). The physical job frame and query simulation remain open.
+**The unit of proof.** Split each generated bind at the cursor it returns (`body_bind_ok`, `body_prefix`, `allReplies_suffix`). Keep the same owner, actual terms, store and unread replies for the continuation. Inside the pool use the legal segment supplied by `SimpleReplies`. Induct on the returning loop run, so a retry uses the induction hypothesis on its continuation without assuming that retries terminate. In `L/Stateful/FlushP.lean`, the successful worker checks depend on the receipt proof in [V10](host-native-refinement.md#stateful-receipt-interpretation). The physical job frame and query simulation both depend on the open engine proofs in `EvalPollSimWorkerSpecs.lean`, including weak-head reduction for the telescope and the weak-head query.
 
 **One typed check.** On the final attempt, `workerDeclarationLoop_cert_coreP` uses the successful result of `finish` to recover a successful generated `check_typed` run. `workerCheckTyped_certP` gives the engine postcondition and declaration certificate for that run, including the telescope, theorem level test and optional value check. The loop converts the certificate with `declCertificate_to_derivesCert`. Each enclosing retry uses `DeclDerivesCert.restrict` to bring the certificate back to that attempt's input terms. `check_declaration_soundP` restricts it from the fork to the input terms. At calls of the evaluator use `evaluator_twin_spec` (`L/Nbe/Physical/Knot.lean`) under the world and engine invariant and its specializations such as `engine_infer_soundP`, `engine_eval_soundP`, `engine_sort_level_soundP` and `engine_conv_types_soundP`. Lift these results through the surrounding loops and `diagnostic::verdict`, then interpret the certificate at the queued entry's cut. For example, `eval_term_specP` in `L/Nbe/Physical/EvalApp.lean` takes the evaluator contract at every legal cursor and splits the generated wrapper at the call to `eval`. The wrapper proofs and the physical frames for both verdicts are separate obligations.
 

@@ -1054,4 +1054,153 @@ theorem inductive.check_ctor_params_src {input : parse.Input} {ctors : Slice ind
   rw [hsn, bind_ok, hit, bind_ok]
   exact inductive.check_ctor_params_loop_src packed extra levelArgs hnames hmap hq h
 
+/-- A returning pure run of `fresh_universe`'s `FnMut` closure on a cursor of legal replies gives the source
+equation. The closure is `(env, text)`: it looks the handle up in the names arena and compares the page's text
+against the captured one, returning the boolean and the closure unchanged. -/
+theorem
+    inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut_src
+    {c : inductive.fresh_universe.closure} {args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × inductive.fresh_universe.closure}
+    (hb : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut c args).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut c args).entry q =
+      ok (r, rest)) :
+    inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut c args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut.eq_body] at h
+  unfold inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+  change Std.bind (env.Environment.impl.names c.1) _ = Result.ok r
+  obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
+  have hnames : a = c.1.names := by
+    unfold env.Environment.impl.names at h1
+    exact (Result.ok_injective h1).symm
+  subst hnames
+  rw [h1]
+  rw [bind_ok]
+  obtain ⟨i, h2, h⟩ := body_bind_lift_ok h
+  rw [h2]
+  rw [bind_ok]
+  obtain ⟨a1, mid, hidx, h⟩ := body_bind_ok h
+  have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names i = ok a1 :=
+    arena_index_transfer .ArcStr hb hq hidx
+  rw [hidx']
+  rw [bind_ok]
+  exact (body_lift_ok h).1
+
+
+/-- `check_ctor`'s formatting closure (`inductive.rs:1602-1604`): the captured environment's names arena holds the
+constructor's name at the closure's captured index; the rest is pure formatting. -/
+theorem inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once_src
+    {c : inductive.check_ctor.closure_1} {u : error_ast.Error error.Diagnostic}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : String}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c.1.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+        c u).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+        c u).entry q = ok (r, rest)) :
+    inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once c u = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once.eq_body] at h
+  unfold inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
+  change Std.bind (env.Environment.impl.names c.1) _ = ok r
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  have haEq : a = c.1.names := (Result.ok_injective ha).symm
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨args, mid, hr, h⟩ := body_bind_ok h
+  have hr' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i = ok args :=
+    arena_index_transfer .ArcStr (haEq ▸ hw) hq hr
+  rw [ha, bind_ok, hi, bind_ok, hr', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- `dependencies::check`'s inner loop (`inductive/dependencies.rs:302-311`): on a needed name it reads the
+dependent inductive's name and the name itself from the names arena on successive cursors, formats the
+source error on a hit, and otherwise recurses with the wrapped index on the unchanged cursor; exhaustion
+returns `Sum.inr ()`. -/
+theorem inductive.dependencies.check_loop8_loop0_src
+    {inds : Slice inductive.Ind} {i : parse.Input} {known : nbe.Known}
+    {native_names : Array (Option U32) 5#usize} {string_names : Array (Option U32) 3#usize}
+    {character_names : Array (Option U32) 2#usize}
+    {dw : inductive.dependencies.DependencyWalk} {i1 : Usize}
+    {needed : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {missing : Usize} {names : alloc.vec.Vec U32}
+    {seen_names : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {next : Usize} {t t1 t2 : term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : _root_.Sum (error_ast.Error error.Diagnostic) Unit}
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord i.env.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8_loop0 inds i known native_names
+        string_names character_names dw i1 needed missing names seen_names next t t1 t2).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8_loop0 inds i known native_names
+        string_names character_names dw i1 needed missing names seen_names next t t1 t2).entry q =
+        ok (r, rest)) :
+    inductive.dependencies.check_loop8_loop0 inds i known native_names string_names character_names
+      dw i1 needed missing names seen_names next t t1 t2 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.dependencies.check_loop8_loop0.eq_body] at h
+  let spec : (i : Unit) →
+      (Slice inductive.Ind × parse.Input × nbe.Known × Array (Option U32) 5#usize ×
+        Array (Option U32) 3#usize × Array (Option U32) 2#usize ×
+        inductive.dependencies.DependencyWalk × Usize ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize ×
+        alloc.vec.Vec U32 ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize ×
+        term.Terms × term.Terms × term.Terms) →
+      Cursor pureSignature → _root_.Sum (error_ast.Error error.Diagnostic) Unit →
+      Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord p.2.1.env.names.base →
+      AllReplies (LegalReply pureClosures own) q →
+      inductive.dependencies.check_loop8_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
+        p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_
+    () (inds, i, known, native_names, string_names, character_names, dw, i1, needed, missing, names,
+      seen_names, next, t, t1, t2) q r rest h hw hq
+  intro _ p callCore hcall q0 w0 mid0 hrun hw0 hq0
+  obtain ⟨ind, inp, kn, nn, sn, cn, dwl, idx, need, miss, nms, seen, nxt, t0, t0', t0''⟩ := p
+  dsimp only at hrun hw0 ⊢
+  rw [inductive.dependencies.check_loop8_loop0]
+  by_cases hlt : idx < nms.len
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    rw [ite_eq_left hlt]
+    obtain ⟨«name», hname, hrun⟩ := bind_lift_ok hrun
+    rw [hname, bind_ok]
+    obtain ⟨b, hb, hrun⟩ := bind_lift_ok hrun
+    rw [hb, bind_ok]
+    by_cases hbt : b = true
+    · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+      rw [ite_eq_left hbt]
+      obtain ⟨a, ha, hrun⟩ := bind_lift_ok hrun
+      have haEq : a = inp.env.names := (Result.ok_injective ha).symm
+      obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a1, midA, hrA, hrun⟩ := bind_body_ok hrun
+      have hrA' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i4 = ok a1 :=
+        arena_index_transfer .ArcStr (haEq ▸ hw0) hq0 hrA
+      obtain ⟨pA, hpA⟩ := body_prefix _ _ hrA
+      have hqA : AllReplies (LegalReply pureClosures own) midA := allReplies_suffix (hpA ▸ hq0)
+      obtain ⟨a2, ha2, hrun⟩ := bind_lift_ok hrun
+      have ha2Eq : a2 = a := Result.ok_injective (ha2.symm.trans ha)
+      obtain ⟨i5, hi5, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a3, midB, hrB, hrun⟩ := bind_body_ok hrun
+      have hrB' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i5 = ok a3 :=
+        ha2Eq ▸ arena_index_transfer .ArcStr ((ha2Eq.trans haEq) ▸ hw0) hqA hrB
+      rw [ha, bind_ok, hi3, bind_ok, hi4, bind_ok, hrA', bind_ok, bind_ok, hi5, bind_ok, hrB', bind_ok]
+      exact (MBody.evalWith_lift_ok hrun).1
+    · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+      rw [ite_eq_right hbt]
+      obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
+      rw [hi3, bind_ok]
+      exact hcall () (ind, inp, kn, nn, sn, cn, dwl, i3, need, miss, nms, seen, nxt, t0, t0', t0'')
+        _ _ _ (MBody.evalWith_call_ok hrun) hw0 hq0
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    rw [ite_eq_right hlt]
+    exact (MBody.evalWith_lift_ok hrun).1
+
 end Leap.Host.Transfer

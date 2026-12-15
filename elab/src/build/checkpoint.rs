@@ -2153,16 +2153,17 @@ impl<'a> Zygote<'a> {
 
     /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
-    /// kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
+    /// kernel. An error when the kernel process could not open it (it ended while answering, after `with_live_kernel`
+    /// found it alive): no lane can check its module, and the build ends.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Result<Option<(String, crate::kernel::worker::EndpointId)>, String> {
         if self.pending_kernel_restage.is_some() && std::env::var_os("LEAP_KERNEL_RESTAGE_BYTES").is_some() {
             self.wait_pending_kernel_restage();
         }
         self.cx.e.m.kernel_lane_extra.clear();
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let (session, frozen_count) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name))?
-            .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        let Some(forked) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name)) else { return Ok(None) };
+        let (session, frozen_count) = forked.map_err(|e| format!("open a kernel session for lane {lane}: {e}"))?;
         let tail = &self.cx.e.m.kernel_replayed[frozen_count.min(self.cx.e.m.kernel_replayed.len())..];
         let deferred = &self.cx.e.m.kernel_deferred;
         if (!tail.is_empty() || !deferred.is_empty())
@@ -2194,7 +2195,7 @@ impl<'a> Zygote<'a> {
                 }
             }
         }
-        Some((name, session))
+        Ok(Some((name, session)))
     }
 
     pub(super) fn clear_kernel_lane_extra(&mut self) {
