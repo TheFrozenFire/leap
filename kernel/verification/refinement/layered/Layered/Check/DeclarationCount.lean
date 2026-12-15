@@ -29,6 +29,50 @@ theorem finiteMap_put_length_of_none {K V : Type} (m : KernelModel.FiniteMap K V
   have he := finiteMap_erase_length_of_none m k h
   simp only [KernelModel.FiniteMap.put, List.length_cons, he]
 
+theorem finiteMap_erase_length_of_some {K V : Type} (m : KernelModel.FiniteMap K V)
+    (k : K) (v : V) (h : m.lookup k = some v) :
+    (m.erase k).entries.length + 1 = m.entries.length := by
+  classical
+  have hmem : ∃ e ∈ m.entries, e.1 = k := by
+    unfold KernelModel.FiniteMap.lookup at h
+    rw [Option.map_eq_some_iff] at h
+    obtain ⟨e, hf, _⟩ := h
+    exact ⟨e, List.mem_of_find?_eq_some hf,
+      of_decide_eq_true (List.find?_some (p := fun p : K × V => decide (p.1 = k)) hf)⟩
+  have aux : ∀ (l : List (K × V)), (l.map Prod.fst).Nodup → (∃ e ∈ l, e.1 = k) →
+      (l.filter (fun p => decide (p.1 ≠ k))).length + 1 = l.length := by
+    intro l hnd hex
+    induction l with
+    | nil => rcases hex with ⟨_, hm, _⟩; cases hm
+    | cons hd tl ih =>
+      simp only [List.map_cons, List.nodup_cons] at hnd
+      by_cases heq : hd.1 = k
+      · simp only [List.filter_cons, heq, ne_eq, not_true_eq_false, decide_false, Bool.false_eq_true,
+          ↓reduceIte, List.length_cons]
+        have hkeep : tl.filter (fun p => decide (p.1 ≠ k)) = tl := by
+          apply List.filter_eq_self.mpr
+          intro p hp
+          simp only [decide_eq_true_eq, ne_eq]
+          intro hpk
+          exact hnd.1 (by rw [heq, ← hpk]; exact List.mem_map_of_mem hp)
+        rw [hkeep]
+      · simp only [List.filter_cons, heq, ne_eq, not_false_eq_true, decide_true, ↓reduceIte,
+          List.length_cons]
+        rcases hex with ⟨e, he, hek⟩
+        rcases List.mem_cons.mp he with rfl | htl
+        · exact absurd hek heq
+        · have hsub := ih hnd.2 ⟨e, htl, hek⟩
+          change (tl.filter (fun p => decide (p.1 ≠ k))).length + 1 + 1 = tl.length + 1
+          omega
+  exact aux m.entries m.unique hmem
+
+theorem finiteMap_put_length_of_some {K V : Type} (m : KernelModel.FiniteMap K V)
+    (k : K) (v0 v : V) (h : m.lookup k = some v0) :
+    (m.put k v).entries.length = m.entries.length := by
+  have he := finiteMap_erase_length_of_some m k v0 h
+  simp only [KernelModel.FiniteMap.put, List.length_cons]
+  omega
+
 private abbrev DeclMap := storage.Map U32 (alloc.sync.Arc env.Decl)
 
 private noncomputable abbrev declMapLen (map : DeclMap) : Result Usize :=
@@ -77,6 +121,98 @@ private theorem decl_map_local_count {before after : DeclMap} {key : U32} {row :
   rw [← Result.ok_injective oldSize]
   change after.local.contents.entries.length = before.local.contents.entries.length + 1
   rw [next, finiteMap_put_length_of_none before.local.contents key row absent]
+
+private theorem decl_map_contents_present {before : DeclMap} {key : U32} {old : env.Decl}
+    (present : lookupDeclInMap before key = .ok (some old)) (base : before.flat = none) :
+    ∃ value, before.local.contents.lookup key = some value := by
+  unfold lookupDeclInMap storage.Map.get at present
+  have read :
+      std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 before.local key =
+      .ok (before.local.contents.lookup key) :=
+    Leap.Refinement.Models.hashMap_get_spec _ _ _ Leap.Refinement.Models.eqSpec_u32 _ _
+  rw [read, bind_ok] at present
+  cases eq : before.local.contents.lookup key with
+  | some value => exact ⟨value, rfl⟩
+  | none =>
+    rw [eq] at present
+    simp only [base, core.option.Option.is_none, Option.isNone, ↓reduceIte] at present
+    cases Result.ok_injective present
+
+private theorem decl_map_local_same {before after : DeclMap} {key : U32} {row value : alloc.sync.Arc env.Decl}
+    {size : Usize} (oldSize : declMapLen before = .ok size)
+    (base : before.flat = none) (nextBase : after.flat = none)
+    (present : before.local.contents.lookup key = some value)
+    (next : after.local.contents = before.local.contents.put key row) :
+    declMapLen after = .ok size := by
+  unfold declMapLen storage.Map.impl.len at oldSize ⊢
+  simp only [base, nextBase, core.option.Option.is_none, Option.isNone, ↓reduceIte,
+    std.collections.hash.map.HashMap.len] at oldSize ⊢
+  rw [← oldSize]
+  congr 1
+  apply UScalar.eq_of_val_eq
+  change after.local.contents.entries.length = before.local.contents.entries.length
+  rw [next, finiteMap_put_length_of_some before.local.contents key value row present]
+
+/-- Writing a present key keeps the declaration count. -/
+private theorem declMap_insert_present_count {before after : DeclMap} {key : U32}
+    {row : alloc.sync.Arc env.Decl} {old : env.Decl} {size : Usize}
+    (present : lookupDeclInMap before key = .ok (some old))
+    (oldSize : declMapLen before = .ok size) (call : declMapInsert before key row = .ok after) :
+    declMapLen after = .ok size := by
+  have found : declMapContains before key = .ok true := by
+    unfold declMapContains storage.Map.contains_key
+    change (do let item ← lookupDeclInMap before key; .ok (core.option.Option.is_some item)) = _
+    rw [present]
+    simp only [bind_tc_ok]
+    rfl
+  unfold declMapInsert storage.Map.insert at call
+  obtain ⟨route, routed, call⟩ := bind_eq_ok call
+  cases route with
+  | inr out =>
+    simp only at call
+    cases Result.ok_injective call
+    split at routed
+    · rename_i flatNone
+      dsimp only at routed
+      split at routed
+      · obtain ⟨⟨_, updatedLocal⟩, wrote, routed⟩ := bind_eq_ok routed
+        cases Result.ok_injective routed
+        have plain : before.flat = none := by
+          cases hf : before.flat <;> simp_all [core.option.Option.is_none]
+        obtain ⟨value, hit⟩ := decl_map_contents_present present plain
+        exact decl_map_local_same oldSize plain plain hit
+          (Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
+      · cases Result.ok_injective routed
+    · cases Result.ok_injective routed
+  | inl _ =>
+    simp only at call
+    obtain ⟨len, lenRun, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨undo, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨_, updatedLocal⟩, wrote, call⟩ := bind_eq_ok call
+    have result : after.flat = before.flat ∧ after.len = len ∧ after.local = updatedLocal := by
+      cases undo with
+      | none => cases Result.ok_injective call; exact ⟨rfl, rfl, rfl⟩
+      | some _ =>
+        iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact ⟨rfl, rfl, rfl⟩
+    cases mapped : before.flat with
+    | none =>
+      obtain ⟨value, hit⟩ := decl_map_contents_present present mapped
+      exact decl_map_local_same oldSize mapped (result.1.trans mapped) hit (by
+        rw [result.2.2]
+        exact Layered.Check.hashmap_insert _ _ _ lawfulEq_u32 wrote)
+    | some fa =>
+      have sizeAt : before.len = size := by
+        simpa [declMapLen, storage.Map.impl.len, mapped, core.option.Option.is_none] using oldSize
+      have lenAt : len = before.len := by
+        simpa [mapped, found, declMapContains, core.option.Option.is_some, bind_ok] using lenRun.symm
+      simp [declMapLen, storage.Map.impl.len, result.1, mapped, result.2.1, core.option.Option.is_none, lenAt,
+        sizeAt]
 
 private theorem declMap_insert_absent_count {before after : DeclMap} {key : U32}
     {row : alloc.sync.Arc env.Decl} {size : Usize}
@@ -221,6 +357,40 @@ private theorem env_put_count {ev ev' : env.Environment} {d : env.Decl} {size : 
     cases Result.ok_injective put
     exact decls_mut_count (ev := { ev with written := some log' }) before fresh room opened written
 
+private theorem decls_mut_same {ev : env.Environment} {map out : DeclMap}
+    {back : DeclMap → env.Environment} {d : env.Decl} {old : env.Decl} {size : Usize}
+    (before : declMapLen ev.decls = .ok size)
+    (present : lookupDeclInMap ev.decls d.name = .ok (some old))
+    (opened : ev.decls_mut = .ok (map, back))
+    (written : declMapInsert map d.name d = .ok out) :
+    declMapLen (back out).decls = .ok size := by
+  obtain ⟨rfl, decls, _, _, _, _, _⟩ := decls_mut_back opened out
+  rw [decls]
+  exact declMap_insert_present_count present before written
+
+/-- `Environment::put` at a present name keeps the declaration count. -/
+theorem env_put_present_count {ev ev' : env.Environment} {d : env.Decl} {old : env.Decl} {size : Usize}
+    (before : declMapLen ev.decls = .ok size)
+    (present : lookupDeclInMap ev.decls d.name = .ok (some old))
+    (put : ev.put d = .ok ev') :
+    declMapLen ev'.decls = .ok size := by
+  unfold env.Environment.put at put
+  cases log : ev.written with
+  | none =>
+    simp only [log] at put
+    obtain ⟨⟨m, back⟩, opened, put⟩ := bind_eq_ok put
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at put
+    obtain ⟨next, written, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact decls_mut_same before present opened written
+  | some log =>
+    simp only [log, lift, alloc.sync.Arc.deref, bind_ok] at put
+    obtain ⟨log', _, put⟩ := bind_eq_ok put
+    obtain ⟨⟨m, back⟩, opened, put⟩ := bind_eq_ok put
+    obtain ⟨next, written, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact decls_mut_same (ev := { ev with written := some log' }) before present opened written
+
 theorem env_insert_count {ev ev' : env.Environment} {d : env.Decl}
     {size : Usize} (before : declMapLen ev.decls = .ok size)
     (fresh : lookupDeclInMap ev.decls d.name = .ok none) (room : size.val < Usize.max)
@@ -288,5 +458,41 @@ theorem env_insert_count {ev ev' : env.Environment} {d : env.Decl}
   | inr out =>
     cases Result.ok_injective call
     exact keep rfl
+
+/-- Each declaration admitted by the run adds one binding while the final count fits in a word. -/
+def DeclCountGrowth (before after : env.Environment) (added : Nat) : Prop :=
+  ∀ size, declMapLen before.decls = .ok size → size.val + added ≤ Usize.max →
+    ∃ size', declMapLen after.decls = .ok size' ∧ size'.val = size.val + added
+
+theorem DeclCountGrowth.empty (ev : env.Environment) : DeclCountGrowth ev ev 0 := by
+  intro size read _
+  exact ⟨size, read, (Nat.add_zero _).symm⟩
+
+theorem DeclCountGrowth.trans {before middle after : env.Environment} {a b : Nat}
+    (first : DeclCountGrowth before middle a) (rest : DeclCountGrowth middle after b) :
+    DeclCountGrowth before after (a + b) := by
+  intro size read bound
+  obtain ⟨mid, midRead, midCount⟩ := first size read (by omega)
+  obtain ⟨final, finalRead, finalCount⟩ := rest mid midRead (by omega)
+  exact ⟨final, finalRead, by omega⟩
+
+theorem DeclCountGrowth.insert {before after : env.Environment} {row : env.Decl}
+    {prior : U32 → Option env.Decl} (table : EnvRows before prior)
+    (fresh : prior row.name = none)
+    (inserted : before.insert row = .ok (.Ok (), after)) :
+    DeclCountGrowth before after 1 := by
+  intro size read bound
+  exact env_insert_count read ((table.map _).trans (congrArg Result.ok fresh)) (by omega) inserted
+
+theorem DeclCountGrowth.of_decls {before after : env.Environment} (same : after.decls = before.decls) :
+    DeclCountGrowth before after 0 := by
+  intro size read _
+  exact ⟨size, by rw [same]; exact read, (Nat.add_zero _).symm⟩
+
+theorem DeclCountGrowth.put_present {before after : env.Environment} {row old : env.Decl}
+    (present : lookupDeclInMap before.decls row.name = .ok (some old)) (put : before.put row = .ok after) :
+    DeclCountGrowth before after 0 := by
+  intro size read _
+  exact ⟨size, env_put_present_count read present put, (Nat.add_zero _).symm⟩
 
 end Layered.Check
