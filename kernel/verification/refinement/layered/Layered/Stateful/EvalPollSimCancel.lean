@@ -8828,6 +8828,66 @@ private theorem l014_cancel_type_level_closure_step (own : Option InputId)
     exact .quiet (by reads_within) succRun (fun _ => ready)
   all_goals reject_lifted_error
 
+private theorem l014_cancel_k_constructor_step (own : Option InputId)
+    (x : In Engine.k_constructor.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.k_constructor.index x)
+      (members Engine.k_constructor.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, induct, params, major⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.k_constructor.index = Engine.k_constructor.member from
+    member_eq% Engine.k_constructor.index] at run
+  unfold Engine.k_constructor.member at run
+  iterate 2 checked_child
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    cases h
+    case Const n ls cls =>
+      by_cases wrong : (n != induct) = true
+      · replace run := (evalWith_dite_pos wrong).symm.trans run
+        family_stop
+      replace run := (evalWith_dite_neg wrong).symm.trans run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨size, _, run⟩ := bind_lift_ok run
+      by_cases small : size < params
+      · replace run := (evalWith_dite_pos small).symm.trans run
+        family_stop
+      replace run := (evalWith_dite_neg small).symm.trans run
+      cancel_decl_read
+      dsimp only at run
+      cases kind : d.kind <;> rw [kind] at run
+      case Inductive =>
+        obtain ⟨ctor, _, run⟩ := bind_lift_ok run
+        cases ctor
+        case none => family_stop
+        obtain ⟨⟨_, _⟩, _, mk, run⟩ := bind_body_ok run
+        refine quiet_read_then_member ?_ mk (member_prefix consumed _ _ run) ?_
+        · reads_within
+        obtain ⟨_, cut⟩ := body_prefix _ _ mk
+        have legal := allReplies_suffix (cut ▸ legal)
+        have ready := (constant_abort_frame mk).trans ready
+        iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
+        iterate 2 checked_child
+        obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+        have post := (ih _ _ _ _ _ call).2 legal ready
+        obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+        cases r
+        case Err =>
+          cases Result.ok_injective ret
+          exact post
+        rename_i equal
+        cases equal <;> cases Result.ok_injective ret <;> exact post
+      all_goals family_stop
+    all_goals family_stop
+  all_goals family_stop
+
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
@@ -9109,6 +9169,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.index
   · subst i
     exact l014_cancel_type_level_closure_step own x
+  by_cases member : i = Engine.k_constructor.index
+  · subst i
+    exact l014_cancel_k_constructor_step own x
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact l014_cancel_eval_under_args_step own x
