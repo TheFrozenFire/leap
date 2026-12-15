@@ -7,7 +7,7 @@ public import Aeneas
 open Aeneas Aeneas.Std Result ControlFlow Error
 
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
-set_option maxRecDepth 2048
+set_option maxRecDepth 512
 
 /-- [core::mem::alignment::Alignment]
     Source: '/rustc/library/core/src/mem/alignment.rs', lines 17:0-17:20
