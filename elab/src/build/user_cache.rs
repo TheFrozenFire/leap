@@ -1522,7 +1522,7 @@ mod tests {
             index: root.join("index"),
             modules: root.join("modules"),
             stamps_dir: None,
-            file_stamps: OnceLock::new(),
+            file_stamps: std::sync::OnceLock::new(),
         };
         let build = root.join("build");
         let ws = root.join("ws");
