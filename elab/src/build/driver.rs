@@ -2408,6 +2408,10 @@ impl OleanError {
         Self::Retryable { kind: None, reason }
     }
 
+    fn adoption(reason: String) -> Self {
+        Self::Retryable { kind: Some("adoption"), reason }
+    }
+
     fn kernel(err: crate::kernel::worker::StandInCheckError) -> Self {
         Self::Retryable {
             kind: Some(err.kind),
@@ -3005,7 +3009,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
 /// artifact of its own (origin `StandIn`).
 fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::kernel::worker::Limits, stages: &mut Stages) -> Result<(), OleanError> {
     use crate::modules::Exported;
-    let StandIn { consts, wf, structural, visibility: v, records, parse, regions } = s;
+    let StandIn { consts, wf, structural, visibility: mut v, records, parse, regions } = s;
     let mut prev_wf: Vec<(Name, Option<crate::env::WfEqnInfo>)> = Vec::with_capacity(wf.len());
     let mut prev_structural: Vec<(Name, Option<crate::env::StructuralEqnInfo>)> = Vec::with_capacity(structural.len());
     let meta = &mut cx.e.m;
@@ -3059,17 +3063,27 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         for c in consts {
             let meta = &mut cx.e.m;
             let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-            // A realization the module's environment has can also belong to the stand-in, as Lean's import merges them.
-            if let Some(i) = meta.loaded_copy(c.name)
-                && let k = meta.env.at(&meta.st, i).clone()
-            {
-                let modules = meta.modules.as_mut().expect("the build's modules");
-                let m = modules.current.expect("the stand-in module");
-                modules.adopt(m, i, &k, f);
-                adopted.push(c);
+            let name = c.name;
+            // A realization or subsumed declaration from the module's import closure may be adopted only when
+            // correspondence and import/export view rules hold; serialize the already-installed `k`, never unchecked `c`.
+            if let Some(adoption) = meta.adopt_stand_in_const(&c, f, false).map_err(OleanError::adoption)? {
+                if adoption.export == Exported::Axiom && f != Exported::Axiom && v["module"] == true {
+                    let jname = crate::record::name_json(&meta.st.names, name);
+                    let axioms = v.as_object_mut().expect("visibility object")
+                        .entry("axioms")
+                        .or_insert_with(|| serde_json::json!([]));
+                    let arr = axioms.as_array_mut().expect("visibility axioms array");
+                    if !arr.contains(&jname) {
+                        arr.push(jname);
+                    }
+                }
+                adopted.push(adoption.installed);
+                if after_own.contains(&name) {
+                    let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
+                    cx.e.m.add_const(eq, Exported::AsIs);
+                }
                 continue;
             }
-            let name = c.name;
             meta.add_const(c, f);
             if after_own.contains(&name) {
                 let eq = cx.e.sparse_cases_on_eq_decl(name).map_err(|e| OleanError::retryable(format!("{e:?}")))?;
