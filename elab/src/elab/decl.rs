@@ -497,20 +497,21 @@ impl<C: Core> Elab<C> {
         {
             self.m.add_aux((**axiom).clone(), d.exported);
         } else {
-            self.add_preliminary_aux(c, d.exported);
+            let check = d.check_limit.map_or(crate::meta::aux::Check::Ordinary, crate::meta::aux::Check::Staged);
+            self.add_preliminary_aux(c, d.exported, check);
         }
         self.aux_decls.push(d);
     }
 
     /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
     /// declaration retains its original terms for `addDecl` and its diagnostic.
-    pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+    pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported, check: crate::meta::aux::Check) {
         let val = self.m.const_value(&c);
         let st = self.m.st_ref();
         if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
             c = self.provisional_malformed_const(&c).0;
         }
-        self.m.add_aux(c, exported);
+        self.m.add_staged_aux(c, exported, check);
     }
 
     /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it
@@ -767,17 +768,21 @@ impl<C: Core> Elab<C> {
     pub(crate) fn add_as_axiom(
         &mut self, names: &[Name], at_type: Option<crate::env::Const>, limits: &crate::kernel::worker::Limits,
     ) -> Option<crate::env::Const> {
-        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declaration_batch(&[a], false, limits).is_ok())
+        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declaration_batch(&[a], false, limits))
     }
 
     pub(super) fn add_as_axiom_with(
         &mut self,
         names: &[Name],
         at_type: Option<crate::env::Const>,
-        mut check: impl FnMut(&mut Self, &crate::env::Const) -> bool,
+        mut check: impl FnMut(&mut Self, &crate::env::Const) -> R<()>,
     ) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
-        if let Some(a) = at_type.filter(|a| check(self, a)) {
+        let mut try_axiom = |me: &mut Self, a: &Const| {
+            if check(me, a).is_ok() { return Some(true) }
+            (!me.m.take_kernel_report().is_some_and(|r| r.exhausted())).then_some(false)
+        };
+        if let Some(a) = at_type && try_axiom(self, &a)? {
             return Some(a);
         }
         let st = self.m.st();
@@ -788,8 +793,11 @@ impl<C: Core> Elab<C> {
         let tt = st.names.of("Bool.true");
         let tt = st.cnst(tt, &[]);
         let ty = st.apps(f, &[prop, tt]);
-        names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
-            .find(|a| check(self, a))
+        for &name in names {
+            let a = Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+            if try_axiom(self, &a)? { return Some(a) }
+        }
+        None
     }
 
     /// `addAsAxiom` for a rejected mutual declaration with no preliminary constant.
@@ -805,10 +813,12 @@ impl<C: Core> Elab<C> {
     /// constant stays for elaboration while the kernel holds its axiom.
     pub(super) fn publish_refused(
         &mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>, mutual: bool, limits: &crate::kernel::worker::Limits,
+        exhausted: bool,
     ) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
         if mutual && decls.len() != 1 {
+            if exhausted { return Ok(None) }
             return self.publish_refused_mutual(&names, limits);
         }
         let at_type = match &decls[..] {
@@ -816,7 +826,18 @@ impl<C: Core> Elab<C> {
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
-        let Some(axiom) = self.add_as_axiom(&names, at_type, limits) else { return Ok(None) };
+        let axiom = if exhausted { None } else { self.add_as_axiom(&names, at_type, limits) };
+        let Some(axiom) = axiom else {
+            // addConstAsync commits preliminary information before checking.
+            // Nothing from a failed recovery belongs in the module artifact.
+            let (c, export) = decls.into_iter().next().expect("singleton declaration");
+            let name = c.name;
+            if self.m.sees_name_in_view(name) { return Ok(None) }
+            self.install_const_with_limit(c, export, limits.check_limit())?;
+            self.m.kernel_omit(name);
+            self.register_name_prefixes(name)?;
+            return Ok(Some(name));
+        };
         let name = axiom.name;
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
