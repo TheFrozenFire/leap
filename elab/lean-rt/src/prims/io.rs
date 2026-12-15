@@ -73,7 +73,12 @@ pub struct Io {
     /// start recording subsequent observations into [`Self::observed_after`], so a post-build `noBuild`
     /// verification pass in the same process can seed its own cache cleanly without compiler-spawn noise.
     observed_after_rename: Option<std::path::PathBuf>,
+    /// If set, each `IO.FS.rename` atomically publishing this path flushes the current `observed_after`
+    /// bucket into `observed_after_segments` and opens a fresh bucket for the next item (e.g. per-library
+    /// `natives-check` runs inside a single Lake process).
+    observed_after_sep: Option<std::path::PathBuf>,
     pub observed_after: Option<Observed>,
+    observed_after_segments: Vec<Observed>,
     /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
     source_relative_read: bool,
     /// Optional directory prefix redirect `(from_prefixes, to_prefix)`: paths under any `from` prefix (after
@@ -183,16 +188,23 @@ impl Io {
     /// Begin recording observations into a fresh [`Observed`], optionally freezing them once `IO.FS.rename`
     /// atomically publishes `until`.
     pub fn start_observing(&mut self, until: Option<std::path::PathBuf>) {
-        self.start_observing_with_after(until, None);
+        self.start_observing_with_after(until, None, None);
     }
-    /// Like [`Self::start_observing`], additionally starting a second [`Observed`] bucket once `IO.FS.rename`
-    /// publishes `after_rename` (after `until` has frozen the first bucket).
-    pub fn start_observing_with_after(&mut self, until: Option<std::path::PathBuf>, after_rename: Option<std::path::PathBuf>) {
+    /// Like [`Self::start_observing`], additionally starting post-`after_rename` observation buckets
+    /// segmented on each `IO.FS.rename` that atomically publishes `after_sep`.
+    pub fn start_observing_with_after(
+        &mut self,
+        until: Option<std::path::PathBuf>,
+        after_rename: Option<std::path::PathBuf>,
+        after_sep: Option<std::path::PathBuf>,
+    ) {
         self.observed = Some(Default::default());
         self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.observed_frozen = false;
         self.observed_after_rename = after_rename.map(|p| std::path::absolute(&p).unwrap_or(p));
+        self.observed_after_sep = after_sep.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.observed_after = None;
+        self.observed_after_segments.clear();
         self.source_relative_read = false;
     }
     /// Finish recording and return the observations collected before `until`.
@@ -200,12 +212,14 @@ impl Io {
         self.observed_until = None;
         self.observed_frozen = false;
         self.observed_after_rename = None;
+        self.observed_after_sep = None;
         self.source_relative_read = false;
         self.observed.take()
     }
-    /// Return the post-`after_rename` observations collected in the second bucket, if any.
-    pub fn take_observed_after(&mut self) -> Option<Observed> {
-        self.observed_after.take()
+    /// Return the completed post-`after_rename` observation segments flushed by `after_sep`.
+    pub fn take_observed_after_segments(&mut self) -> Vec<Observed> {
+        self.observed_after = None;
+        std::mem::take(&mut self.observed_after_segments)
     }
     /// Mark whether subsequent `IO.FS.Handle.mk` reads originate from builtin static-relative `include_str`,
     /// returning the previous value.
@@ -230,6 +244,12 @@ impl Io {
             self.observed_frozen = true;
         }
         if self.observed_after_rename.as_ref().is_some_and(|after| abs == *after) {
+            self.observed_after = Some(Observed::default());
+            self.observed_after_segments.clear();
+        } else if self.observed_after_sep.as_ref().is_some_and(|sep| abs == *sep) {
+            if let Some(cur) = self.observed_after.take() {
+                self.observed_after_segments.push(cur);
+            }
             self.observed_after = Some(Observed::default());
         }
     }
@@ -1348,11 +1368,12 @@ mod tests {
     }
 
     #[test]
-    fn observed_after_rename_separates_post_build_observations() {
+    fn observed_after_rename_segments_per_library_observations() {
         let mut io = Io::default();
         let meta = std::path::PathBuf::from("/tmp/leap-meta.json");
         let natives = std::path::PathBuf::from("/tmp/leap-natives.json");
-        io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()));
+        let sep = std::path::PathBuf::from("/tmp/leap-natives.json.check.sep");
+        io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()), Some(sep.clone()));
         assert!(io.is_observing());
         io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/lakefile.lean")); });
         // Publishing meta freezes the first bucket; compiler spawns during buildNativesLines are ignored.
@@ -1367,15 +1388,31 @@ mod tests {
                 inherit_env: true,
             });
         });
-        // Publishing natives opens the second bucket for the read-only `nativesCheckLines` pass.
+        // Publishing natives opens per-library buckets separated by `sep`.
         io.note_rename(&natives);
         assert!(io.is_observing());
-        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/c/add.c")); });
+        io.record(|o| {
+            o.read.insert(std::path::PathBuf::from("/ws/c/shared.h"));
+            o.read.insert(std::path::PathBuf::from("/ws/c/a.c"));
+        });
+        io.note_rename(&sep);
+        io.record(|o| {
+            o.read.insert(std::path::PathBuf::from("/ws/c/shared.h"));
+            o.read.insert(std::path::PathBuf::from("/ws/c/b.c"));
+        });
+        io.note_rename(&sep);
+        // Trailing writes after the last separator stay outside the completed segments.
+        io.record(|o| { o.read.insert(std::path::PathBuf::from("/ws/trailing.json")); });
         let before = io.take_observed().expect("before observations");
-        let after = io.take_observed_after().expect("after observations");
+        let segs = io.take_observed_after_segments();
         assert!(before.read.contains(std::path::Path::new("/ws/lakefile.lean")));
         assert!(before.spawned.is_empty());
-        assert!(after.read.contains(std::path::Path::new("/ws/c/add.c")));
-        assert!(after.spawned.is_empty());
+        assert_eq!(segs.len(), 2);
+        assert!(segs[0].read.contains(std::path::Path::new("/ws/c/shared.h")));
+        assert!(segs[0].read.contains(std::path::Path::new("/ws/c/a.c")));
+        assert!(!segs[0].read.contains(std::path::Path::new("/ws/c/b.c")));
+        assert!(segs[1].read.contains(std::path::Path::new("/ws/c/shared.h")));
+        assert!(segs[1].read.contains(std::path::Path::new("/ws/c/b.c")));
+        assert!(!segs[1].read.contains(std::path::Path::new("/ws/c/a.c")));
     }
 }
