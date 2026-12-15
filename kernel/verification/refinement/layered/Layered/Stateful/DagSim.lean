@@ -14826,9 +14826,49 @@ private theorem owner_mem_of_nonInd_ref_m6 {es : List Model.Entry} {ds' : List M
   | «inductive» np types => exact absurd rfl (hnotInd np types)
   | mutualDefs defs sf => simp [Decl.safe] at hsafe₀
 
+private theorem coneStep_unpack_row_m6 {es : List Model.Entry} {n : Nat} {row : Model.Row}
+    (hrow : row ∈ Model.logical (es.take n)) :
+    ∃ (k : Nat) (hk : k < n ∧ k < es.length),
+      row ∈ (es[k]'hk.2).rows ∧
+      (row.unsafeFlag = false ∧ row.partialFlag = false) ∧
+      row ∈ Model.logical es := by
+  obtain ⟨hra, hrs⟩ := List.mem_filter.mp hrow
+  obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
+  have hk' : k < n ∧ k < es.length := by simp only [List.length_take] at hk; omega
+  rw [List.getElem_take] at hrowE
+  have hrsafe : row.unsafeFlag = false ∧ row.partialFlag = false := by
+    revert hrs; cases row.unsafeFlag <;> cases row.partialFlag <;> simp
+  have hrowL : row ∈ Model.logical es :=
+    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.getElem_mem hk'.2, hrowE⟩, hrs⟩
+  exact ⟨k, hk', hrowE, hrsafe, hrowL⟩
+
+private theorem coneStep_unpack_safe_m6 {es esSafe : List Model.Entry} {ds' : List Model.Decl}
+    {idx : Fin esSafe.length → Fin es.length}
+    (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
+    (hmap : esSafe.map (·.decl) = ds'.filter Decl.safe)
+    {r : Fin esSafe.length} {x : Model.Row}
+    (hxS : x ∈ Model.logical (esSafe.take r.val)) :
+    ∃ (R₀ : Fin esSafe.length),
+      R₀ < r ∧
+      x ∈ (es[(idx R₀).val]).rows ∧
+      (es[(idx R₀).val]).decl ∈ ds' ∧
+      Decl.safe (es[(idx R₀).val]).decl = true := by
+  obtain ⟨hxa, _⟩ := List.mem_filter.mp hxS
+  obtain ⟨E₀, hE₀, hxE₀⟩ := List.mem_flatMap.mp hxa
+  obtain ⟨r₀, hr₀, rfl⟩ := List.getElem_of_mem hE₀
+  have hr₀' : r₀ < r.val ∧ r₀ < esSafe.length := by simp only [List.length_take] at hr₀; omega
+  rw [List.getElem_take] at hxE₀
+  let R₀ : Fin esSafe.length := ⟨r₀, hr₀'.2⟩
+  have he₀ : esSafe[r₀] = es[(idx R₀).val] := heq R₀
+  have hxE : x ∈ (es[(idx R₀).val]).rows := he₀ ▸ hxE₀
+  have hdecl₀ : (es[(idx R₀).val]).decl ∈ ds'.filter Decl.safe := by
+    rw [← hmap, ← he₀]; exact List.mem_map_of_mem (List.getElem_mem _)
+  exact ⟨R₀, hr₀'.1, hxE, (List.mem_filter.mp hdecl₀).1, (List.mem_filter.mp hdecl₀).2⟩
+
 private theorem coneStep_ind_ref_in_safe_m6 {es esSafe : List Model.Entry} {ds' : List Model.Decl}
     (h : Model.Inv ⟨es, List.nil, false⟩)
-    (hdep : DepClosedM6 (es.map (·.decl)) ds')
+    (hdep : DepClosed (es.map (·.decl)) ds')
     (hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl))
     (idx : Fin esSafe.length → Fin es.length)
     (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
@@ -14850,8 +14890,8 @@ private theorem coneStep_ind_ref_in_safe_m6 {es esSafe : List Model.Entry} {ds' 
       x hxE row.name hn with h1 | h2 | h3 | ⟨row', hrow', hrn'⟩
   · have := Leap.Statement.entry_eq_of_shared_name h hk hi₀ (List.mem_map_of_mem hrowE) h1
     subst this; exact finish hds₀
-  · exact finish (Leap.Statement.owner_mem_of_mention h hdep.1 hsubm hds₀ hsafe₀ hk hrowE h2)
-  · exact finish (Leap.Statement.owner_mem_of_spelled h hdep.1 hk hrowE
+  · exact finish (Leap.Statement.owner_mem_of_mention h hdep hsubm hds₀ hsafe₀ hk hrowE h2)
+  · exact finish (Leap.Statement.owner_mem_of_spelled h hdep hk hrowE
       (h.spelled _ _ (List.getElem?_eq_getElem hi₀) h3))
   · have hcone := hprev R₀ hR₀ row' (by rw [heq R₀]; exact Leap.Statement.cone_nil_subset row' hrow')
     have hrow'a : row' ∈ Model.allRows es := by
@@ -14915,15 +14955,7 @@ private theorem coneStep_closed_in_safe_m6 {es esSafe : List Model.Entry} {ds' :
       row ∈ Model.logical (esSafe.take r.val) := by
   intro row hrow hstep
   have hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl) := fun d hd => hsub.subset hd
-  obtain ⟨hra, hrs⟩ := List.mem_filter.mp hrow
-  obtain ⟨E, hE, hrowE⟩ := List.mem_flatMap.mp hra
-  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hE
-  have hk' : k < (idx r).val ∧ k < es.length := by simp only [List.length_take] at hk; omega
-  rw [List.getElem_take] at hrowE
-  have hrsafe : row.unsafeFlag = false ∧ row.partialFlag = false := by
-    revert hrs; cases row.unsafeFlag <;> cases row.partialFlag <;> simp
-  have hrowL : row ∈ Model.logical es :=
-    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.getElem_mem hk'.2, hrowE⟩, hrs⟩
+  obtain ⟨k, hk', hrowE, hrsafe, hrowL⟩ := coneStep_unpack_row_m6 hrow
   have finish : (es[k]).decl ∈ ds' → row ∈ Model.logical (esSafe.take r.val) :=
     Leap.Statement.mem_logical_safe_of_owner h idx hmono heq hmap hk'.2 hk'.1 hrowE hrsafe
   simp only [Model.coneStep, List.mem_append, List.mem_flatMap] at hstep
@@ -14933,28 +14965,15 @@ private theorem coneStep_closed_in_safe_m6 {es esSafe : List Model.Entry} {ds' :
   swap
   · cases hxn
   rename_i hxc
-  have hxS := hcur x hx (List.contains_iff_mem.mp hxc)
-  obtain ⟨hxa, _⟩ := List.mem_filter.mp hxS
-  obtain ⟨E₀, hE₀, hxE₀⟩ := List.mem_flatMap.mp hxa
-  obtain ⟨r₀, hr₀, rfl⟩ := List.getElem_of_mem hE₀
-  have hr₀' : r₀ < r.val ∧ r₀ < esSafe.length := by simp only [List.length_take] at hr₀; omega
-  rw [List.getElem_take] at hxE₀
-  let R₀ : Fin esSafe.length := ⟨r₀, hr₀'.2⟩
-  have hR₀ : R₀ < r := hr₀'.1
-  have he₀ : esSafe[r₀] = es[(idx R₀).val] := heq R₀
-  have hi₀ : (idx R₀).val < es.length := (idx R₀).isLt
-  have hxE : x ∈ (es[(idx R₀).val]).rows := he₀ ▸ hxE₀
-  have hdecl₀ : (es[(idx R₀).val]).decl ∈ ds'.filter Decl.safe := by
-    rw [← hmap, ← he₀]; exact List.mem_map_of_mem (List.getElem_mem _)
-  have hds₀ := (List.mem_filter.mp hdecl₀).1
-  have hsafe₀ := (List.mem_filter.mp hdecl₀).2
+  obtain ⟨R₀, hR₀, hxE, hds₀, hsafe₀⟩ :=
+    coneStep_unpack_safe_m6 heq hmap (hcur x hx (List.contains_iff_mem.mp hxc))
   rcases List.mem_append.mp hxn with hn | hn
   · by_cases hind : ∃ np types, (es[(idx R₀).val]).decl = .inductive np types
     · obtain ⟨np, types, hd⟩ := hind
-      exact coneStep_ind_ref_in_safe_m6 h hdep hsubm idx heq r R₀ hR₀ hprev hk'.2 hrowE hxE hds₀ hsafe₀ finish hd hn
+      exact coneStep_ind_ref_in_safe_m6 h hdep.1 hsubm idx heq r R₀ hR₀ hprev hk'.2 hrowE hxE hds₀ hsafe₀ finish hd hn
     · have hnot : ∀ np types, (es[(idx R₀).val]).decl ≠ .inductive np types :=
         fun np types hd => hind ⟨np, types, hd⟩
-      exact finish (owner_mem_of_nonInd_ref_m6 h hquotEq hdep hsubm hP hR hi₀ hk'.2 hds₀ hsafe₀ hnot hxE hrowE hrowL hn)
+      exact finish (owner_mem_of_nonInd_ref_m6 h hquotEq hdep hsubm hP hR (idx R₀).isLt hk'.2 hds₀ hsafe₀ hnot hxE hrowE hrowL hn)
   · exact coneStep_indSiblings_in_safe_m6 h idx r R₀ hk'.2 hrowE hxE hds₀ finish hn
 
 private theorem depClosedSublist_of_depClosed_m6 {es : List Model.Entry}
