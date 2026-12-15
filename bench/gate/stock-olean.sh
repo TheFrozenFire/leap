@@ -3329,6 +3329,162 @@ dwr_rc=$?
 row dep-warning-replay $(( dwr_rc == 0 )) "$dwr_detail"
 rm -rf "$dwr_dir" "$dwr_home"
 
+# Single-file plan isolation (`leap lean FILE` reusing cached default or cross-target plans):
+# verifies that `restrict_plan_to_module` strips custom targets and unrelated native libraries,
+# and that an executable sharing a `.lean` file with a library under different Lean options never
+# hijacks `Workspace.findModuleBySrc?` on either default-plan or cross-target hits.
+sfpi_dir="$w/single-file-plan-isolation"
+sfpi_home="$w/home-single-file-plan-isolation"
+rm -rf "$sfpi_dir" "$sfpi_home"
+mkdir -p "$sfpi_dir/bin" "$sfpi_dir/ws" "$sfpi_dir/ws-defexe" "$sfpi_home/.cache/leap/toolchains"
+ln -sfn "$BIN" "$sfpi_dir/bin/leap"
+ln -sfn "$set" "$sfpi_home/.cache/leap/toolchains/$LEAN_ELAN"
+sfpi_detail=$(
+  set -euo pipefail
+  LEAP="$sfpi_dir/bin/leap"
+  run_in() {
+    local d=$1; shift
+    (cd "$d" && HOME="$sfpi_home" LEAP_DISABLE_DEPENDENCY_CACHE=1 PATH="$TC:$PATH" "$@" 2>&1)
+  }
+
+  # 1. Workspace with default custom action, cross-target custom action, unrelated native lib, and exe+lib sharing Shared.lean.
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$sfpi_dir/ws/lean-toolchain"
+  cat > "$sfpi_dir/ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package sfpi
+
+target auditAction pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".audit-ran") "ran\n"
+    return ()
+
+target natHook pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".native-ran") "ran\n"
+    return ()
+
+@[default_target]
+lean_lib A
+
+@[default_target]
+target defaultAudit pkg : Unit := do
+  Job.async do
+    IO.FS.writeFile (pkg.dir / ".audit-ran") "ran\n"
+    return ()
+
+lean_lib B
+
+lean_lib PureLib
+
+lean_lib NatLib where
+  extraDepTargets := #[`natHook]
+
+lean_lib SharedLib where
+  roots := #[`Shared]
+  leanOptions := #[⟨`pp.all, false⟩]
+
+lean_exe sharedexe where
+  root := `Shared
+  leanOptions := #[⟨`pp.all, true⟩]
+LEAN
+  cat > "$sfpi_dir/ws/A.lean" <<'LEAN'
+def aVal : Nat := 1
+LEAN
+  cat > "$sfpi_dir/ws/B.lean" <<'LEAN'
+def bVal : Nat := 2
+LEAN
+  cat > "$sfpi_dir/ws/PureLib.lean" <<'LEAN'
+def pureVal : Nat := 3
+LEAN
+  cat > "$sfpi_dir/ws/NatLib.lean" <<'LEAN'
+def natVal : Nat := 4
+LEAN
+  cat > "$sfpi_dir/ws/Shared.lean" <<'LEAN'
+import Lean
+open Lean
+run_meta do
+  logInfo m!"SHARED_PP:{Lean.pp.all.get (← getOptions)}"
+def main : IO Unit := pure ()
+LEAN
+
+  # 1a. Default-plan hit (`leap build` runs defaultAudit -> `leap lean A.lean` must hit plan and NOT run defaultAudit).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build) || { echo "default build failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.audit-ran" ] || { echo "expected .audit-ran from default build: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.audit-ran"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean A.lean) || { echo "leap lean A.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached plan hit for A.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "default-plan leap lean A.lean ran unrelated custom target"; exit 1; }
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" lean --reconfigure A.lean) || { echo "reconfigure A.lean failed: $out"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "fresh leap lean --reconfigure A.lean ran custom target"; exit 1; }
+
+  # 1b. Cross-target plan hit (`leap build B auditAction` -> `leap lean B.lean` must hit plan and NOT run auditAction).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build B auditAction) || { echo "build B auditAction failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.audit-ran" ] || { echo "expected .audit-ran from B auditAction: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.audit-ran"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean B.lean) || { echo "leap lean B.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached cross-target plan hit for B.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.audit-ran" ] || { echo "cross-target leap lean B.lean ran unrelated custom target"; exit 1; }
+
+  # 1c. Unrelated native library (`leap build NatLib PureLib` -> `leap lean PureLib.lean` must NOT trigger natHook).
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build NatLib PureLib) || { echo "build NatLib PureLib failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.native-ran" ] || { echo "expected .native-ran from NatLib PureLib: $out"; exit 1; }
+  rm -f "$sfpi_dir/ws/.native-ran"
+  rm -rf "$sfpi_dir/ws/.lake/leap/natives-check"
+  txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean PureLib.lean) || { echo "leap lean PureLib.lean failed: $txt"; exit 1; }
+  printf '%s\n' "$txt" | grep -qF "Using cached workspace plan." || { echo "expected cached plan hit for PureLib.lean: $txt"; exit 1; }
+  [ ! -e "$sfpi_dir/ws/.native-ran" ] || { echo "leap lean PureLib.lean triggered unrelated NatLib native hook"; exit 1; }
+  # Needed native library (`leap lean NatLib.lean`) STILL runs its own native hook when natives-check is absent.
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" lean NatLib.lean) || { echo "leap lean NatLib.lean failed: $out"; exit 1; }
+  [ -f "$sfpi_dir/ws/.native-ran" ] || { echo "expected .native-ran for NatLib.lean: $out"; exit 1; }
+
+  # 1d. Exe + library sharing Shared.lean with different options (cross-target plan from `leap build sharedexe`).
+  exe_txt=$(run_in "$sfpi_dir/ws" "$LEAP" build sharedexe) || { echo "build sharedexe failed: $exe_txt"; exit 1; }
+  printf '%s\n' "$exe_txt" | grep -qF "SHARED_PP:true" || { echo "expected SHARED_PP:true for sharedexe: $exe_txt"; exit 1; }
+  fresh_txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean --reconfigure Shared.lean) || { echo "fresh Shared.lean failed: $fresh_txt"; exit 1; }
+  printf '%s\n' "$fresh_txt" | grep -qF "SHARED_PP:false" || { echo "expected SHARED_PP:false on fresh Shared.lean: $fresh_txt"; exit 1; }
+  # Remove [file_spec] entry so only sharedexe's cross-target plan exists, then verify `leap lean Shared.lean` does NOT hijack sharedexe's options.
+  rm -rf "$sfpi_dir/ws/.lake/leap/plans"
+  out=$(run_in "$sfpi_dir/ws" "$LEAP" build sharedexe) || { echo "build sharedexe (2) failed: $out"; exit 1; }
+  lean_txt=$(run_in "$sfpi_dir/ws" "$LEAP" lean Shared.lean) || { echo "leap lean Shared.lean failed: $lean_txt"; exit 1; }
+  printf '%s\n' "$lean_txt" | grep -qF "SHARED_PP:false" || { echo "cross-target sharedexe hijacked leap lean Shared.lean: $lean_txt"; exit 1; }
+  # Second run hits the exact [file_spec] plan cache and preserves SHARED_PP:false.
+  lean_txt2=$(run_in "$sfpi_dir/ws" "$LEAP" lean Shared.lean) || { echo "repeat Shared.lean failed: $lean_txt2"; exit 1; }
+  printf '%s\n' "$lean_txt2" | grep -qF "Using cached workspace plan." || { echo "expected cached [file_spec] hit on repeat Shared.lean: $lean_txt2"; exit 1; }
+  printf '%s\n' "$lean_txt2" | grep -qF "SHARED_PP:false" || { echo "repeat leap lean Shared.lean lost SHARED_PP:false: $lean_txt2"; exit 1; }
+
+  # 2. Default-target executable sharing Shared.lean with a library under different options (default-plan hit path).
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$sfpi_dir/ws-defexe/lean-toolchain"
+  cat > "$sfpi_dir/ws-defexe/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package defexe
+
+lean_lib SharedLib where
+  roots := #[`Shared]
+  leanOptions := #[⟨`pp.all, false⟩]
+
+@[default_target]
+lean_exe sharedexe where
+  root := `Shared
+  leanOptions := #[⟨`pp.all, true⟩]
+LEAN
+  cp "$sfpi_dir/ws/Shared.lean" "$sfpi_dir/ws-defexe/Shared.lean"
+  def_txt=$(run_in "$sfpi_dir/ws-defexe" "$LEAP" build)
+  printf '%s\n' "$def_txt" | grep -qF "SHARED_PP:true" || { echo "expected SHARED_PP:true for default sharedexe: $def_txt"; exit 1; }
+  stock_txt=$(cd "$sfpi_dir/ws-defexe" && HOME="$sfpi_home" PATH="$TC:$PATH" "$TC/lake" lean Shared.lean 2>&1)
+  printf '%s\n' "$stock_txt" | grep -qF "SHARED_PP:false" || { echo "expected stock lake lean SHARED_PP:false: $stock_txt"; exit 1; }
+  def_lean_txt=$(run_in "$sfpi_dir/ws-defexe" "$LEAP" lean Shared.lean)
+  printf '%s\n' "$def_lean_txt" | grep -qF "SHARED_PP:false" || { echo "default-plan sharedexe hijacked leap lean Shared.lean: $def_lean_txt"; exit 1; }
+
+  echo "ok (default/cross-target custom action isolation, unrelated native drop, shared exe/lib option parity vs fresh and stock)"
+) 2>&1
+sfpi_rc=$?
+row single-file-plan-isolation $(( sfpi_rc == 0 )) "$sfpi_detail"
+rm -rf "$sfpi_dir" "$sfpi_home"
+
 # metadata-cache-invalidation: `System.FilePath.pathExists`/`metadata` on regular files must invalidate `UserCache`,
 # `dependency_set`, and warm importers on deletion/restoration/creation while preserving warm cache reuse when
 # unchanged; directory `metadata`/`isDir` and `readDir` observations fail closed so mutations never serve stale hits.
@@ -4225,3 +4381,168 @@ PY
 oa_rc=$?
 row olean-adoption $(( oa_rc == 0 )) "$oa_detail"
 rm -rf "$oa_dir" "$oa_home"
+
+# sibling-catalog-parity: primed WorkspaceCatalog hits on sibling `.lean` files and seeds `natives-check` inline
+# without spawning LakeOptions, and matches `--reconfigure` on relative, `..`, `.`, `//`, `:facet`, and symlink paths.
+scp_dir="$w/scp-ws"
+scp_home="$w/home-scp"
+mkdir -p "$scp_dir/ws/Lib" "$scp_dir/ws/real/deep" "$scp_dir/outside" "$scp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$scp_home/.cache/leap/toolchains/$LEAN_ELAN"
+scp_detail=$(
+  set -euo pipefail
+  SCP_BIN="$scp_dir/bin"
+  mkdir -p "$SCP_BIN"
+  ln -sf "$BIN" "$SCP_BIN/leap"
+  LEAP="$SCP_BIN/leap"
+  run_scp_in() {
+    local d=$1; shift
+    (cd "$d" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+      HOME="$scp_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  run_scp() { run_scp_in "$scp_dir/ws" "$@"; }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$scp_dir/ws/lean-toolchain"
+  cat > "$scp_dir/ws/lakefile.toml" <<'TOML'
+name = "scp"
+defaultTargets = ["Lib"]
+
+[[lean_lib]]
+name = "Lib"
+TOML
+  cat > "$scp_dir/ws/Lib/A.lean" <<'LEAN'
+namespace Lib
+def valA : Nat := 11
+end Lib
+LEAN
+  cat > "$scp_dir/ws/Lib/B.lean" <<'LEAN'
+import Lib.A
+namespace Lib
+def valB : Nat := valA + 22
+end Lib
+LEAN
+  cat > "$scp_dir/outside/Target.lean" <<'LEAN'
+namespace Lib
+def valSym : Nat := 33
+end Lib
+LEAN
+  ln -s "$scp_dir/ws/real/deep" "$scp_dir/ws/link_dir"
+  ln -s "$scp_dir/outside/Target.lean" "$scp_dir/ws/Lib/Sym.lean"
+  ln -s "$scp_dir/ws/Lib/A.lean" "$scp_dir/ws/stray_link.lean"
+  ln -s "$scp_dir/ws" "$scp_dir/ws_link"
+
+  # 1. Prime workspace catalog with Lib/A.lean, then build sibling Lib/B.lean from cached catalog.
+  out_a=$(run_scp "$LEAP" build --no-olean Lib/A.lean)
+  printf '%s\n' "$out_a" | grep -qF "Resolving workspace..."
+  out_b=$(run_scp "$LEAP" build --no-olean Lib/B.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  if printf '%s\n' "$out_b" | grep -qF "Resolving workspace..."; then
+    echo "sibling Lib/B.lean unexpectedly respawned LakeOptions: $out_b"
+    exit 1
+  fi
+
+  # 2. Symlinked file inside library resolves lexically to `Lib.Sym` (both catalog and --reconfigure).
+  out_sym=$(run_scp "$LEAP" build --no-olean Lib/Sym.lean)
+  printf '%s\n' "$out_sym" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean Lib/Sym.lean >/dev/null
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 3. External symlinked workspace root resolves to `Lib.B` and matches --reconfigure.
+  out_ext=$(run_scp "$LEAP" build --no-olean "$scp_dir/ws_link/Lib/B.lean")
+  printf '%s\n' "$out_ext" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean "$scp_dir/ws_link/Lib/B.lean" >/dev/null
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 4. Parity check: primed catalog vs --reconfigure must both reject invalid `..`, `.`, stray symlink, and bad facets.
+  for spec in \
+    "missing/../Lib/B.lean" \
+    "link_dir/../Lib/B.lean" \
+    "./Lib/./B.lean" \
+    "stray_link.lean" \
+    "Lib/B.lean:bogus"
+  do
+    set +e
+    c_out=$(run_scp "$LEAP" build --no-olean "$spec")
+    c_rc=$?
+    r_out=$(run_scp "$LEAP" build --reconfigure --no-olean "$spec")
+    r_rc=$?
+    set -e
+    if [ "$c_rc" -eq 0 ] || [ "$r_rc" -eq 0 ]; then
+      echo "expected failure for '$spec' (catalog rc=$c_rc, reconf rc=$r_rc)"
+      printf 'catalog:\n%s\nreconf:\n%s\n' "$c_out" "$r_out"
+      exit 1
+    fi
+  done
+
+  # 5. Double-slash path falls back to LakeOptions so primed catalog matches --reconfigure identically.
+  out_ds_cat=$(run_scp "$LEAP" build --no-olean "Lib//B.lean")
+  printf '%s\n' "$out_ds_cat" | grep -qF "Resolving workspace..."
+  plan_ds_cat=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  run_scp "$LEAP" build --reconfigure --no-olean "Lib//B.lean" >/dev/null
+  plan_ds_rec=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  if [ "$plan_ds_cat" != "$plan_ds_rec" ]; then
+    echo "Lib//B.lean plan mismatch between catalog fallback and --reconfigure"
+    exit 1
+  fi
+
+  # 6. Valid `:facet` target succeeds cleanly through catalog fallback.
+  run_scp "$LEAP" build --no-olean Lib/B.lean:olean >/dev/null
+
+  # 7. Native workspace: priming SibA seeds `natives-check` inline so sibling SibB hits both catalog and natives-check.
+  nat_ws="$scp_dir/nat-ws"
+  mkdir -p "$nat_ws/c" "$nat_ws/NatLib"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
+  cat > "$nat_ws/c/add.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+C
+  cat > "$nat_ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package scpnat
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+@[default_target]
+lean_lib NatLib where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+LEAN
+  cat > "$nat_ws/NatLib/Basic.lean" <<'LEAN'
+namespace NatLib
+@[extern "scp_nat_add"]
+opaque add (a b : UInt32) : UInt32
+end NatLib
+LEAN
+  cat > "$nat_ws/NatLib/SibA.lean" <<'LEAN'
+import NatLib.Basic
+#eval s!"SIBA={NatLib.add 1 2}"
+LEAN
+  cat > "$nat_ws/NatLib/SibB.lean" <<'LEAN'
+import NatLib.Basic
+#eval s!"SIBB={NatLib.add 2 3}"
+LEAN
+  out_na=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibA.lean)
+  printf '%s\n' "$out_na" | grep -qF "SIBA=13"
+  [ -d "$nat_ws/.lake/leap/natives-check" ] && [ -n "$(ls -A "$nat_ws/.lake/leap/natives-check")" ] || {
+    echo "expected inline natives-check cache entry after priming SibA"
+    exit 1
+  }
+  out_nb=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibB.lean)
+  printf '%s\n' "$out_nb" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_nb" | grep -qF "SIBB=15"
+  if printf '%s\n' "$out_nb" | grep -qF "Building native libraries..."; then
+    echo "sibling NatLib/SibB.lean unexpectedly rebuilt natives: $out_nb"
+    exit 1
+  fi
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, inline natives-check seeding)"
+) 2>&1
+scp_rc=$?
+row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
+rm -rf "$scp_dir" "$scp_home"
