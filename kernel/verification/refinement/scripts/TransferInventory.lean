@@ -23,9 +23,6 @@ private def isReplayNamespace (n : Name) : Bool :=
   let s := (privateToUserName n).toString
   s.startsWith "Leap.Host.Transfer." || s.startsWith "Layered."
 
-private def isTransfer (n : Name) : Bool :=
-  isReplayNamespace n && (privateToUserName n).toString.endsWith "_src"
-
 private partial def stripLets (e : Expr) : Expr :=
   match e.consumeMData with
   | .letE _ _ value body _ => stripLets (body.instantiate1 value)
@@ -239,7 +236,7 @@ private def proofShape (env : Environment) (type : Expr) :
 
 private def proofNames (env : Environment) : Array Name :=
   env.constants.toList.filterMap (fun (name, info) =>
-    if (isTransfer name || isAccessor name) && info.isTheorem then some name else none) |>.toArray
+    if (isReplayNamespace name || isAccessor name) && info.isTheorem then some name else none) |>.toArray
 
 private def emitProofBatch (env : Environment) (names : Array Name) : MetaM Unit := do
   for declName in names do
