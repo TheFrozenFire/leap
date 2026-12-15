@@ -32,7 +32,7 @@ private theorem baseIndex_L000_7_PairU32ArcStr {own : Option InputId}
     PureReplyAgreement own
       ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
         (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
-  prove_baseIndex_agree_panic
+  prove_baseIndex_agree_panic i
     Twin.Body.Kernel.storage.Base.get_packed.i239373526.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Base.get.i1577913806.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
@@ -42,7 +42,7 @@ private theorem baseIndex_L000_7_PairU32U32 {own : Option InputId}
     PureReplyAgreement own
       ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
         (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
-  prove_baseIndex_agree_panic
+  prove_baseIndex_agree_panic i
     Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
@@ -52,7 +52,7 @@ private theorem baseIndex_L000_5_PairU32ArcInstalled {own : Option InputId}
     PureReplyAgreement own
       ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i821467607.LeapRefinement.Host.Twin.Bodies.L000_5 b i).eval
         (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i821467607.LeapRefinement.Host.Twin.Bodies.L000_5 b i).entry) := by
-  prove_baseIndex_agree_panic
+  prove_baseIndex_agree_panic i
     Twin.Body.Kernel.storage.Base.get_packed.i2505431021.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body
     Twin.Body.Kernel.storage.Base.get.i2470926645.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body
     Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i821467607.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body

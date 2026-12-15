@@ -23,8 +23,6 @@ Bridges the generated Twin body `Leap.Host.Twin.Body.Kernel.snapshot.write_boots
 `Layered.Stateful.dag_step_local_simple`.
 -/
 
-set_option autoImplicit false
-
 namespace Layered.Stateful.WriteBootstrap
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint

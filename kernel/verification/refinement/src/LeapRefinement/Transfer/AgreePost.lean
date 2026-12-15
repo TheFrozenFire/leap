@@ -237,8 +237,7 @@ theorem baseGet_agree_of_panic (g : Leap.Host.Accessors.GetKind) {own : Option I
 
 -- Unconditional `PureReplyAgreement` for a layer-specialized `Base.index` whose `PageRecord`
 -- `decode` always panics.
-set_option hygiene false in
-macro "prove_baseIndex_agree_panic" packedEqFn:ident getEqFn:ident indexEqFn:ident : tactic =>
+macro "prove_baseIndex_agree_panic" idx:ident packedEqFn:ident getEqFn:ident indexEqFn:ident : tactic =>
   `(tactic| (
     rw [$indexEqFn:ident]
     refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
@@ -255,11 +254,11 @@ macro "prove_baseIndex_agree_panic" packedEqFn:ident getEqFn:ident indexEqFn:ide
       | none => exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
       | some fl =>
         dsimp only at h
-        by_cases hs : i ≥ fl.sealed_len
+        by_cases hs : $idx:ident ≥ fl.sealed_len
         · replace h := (body_dite_pos hs).symm.trans h
           exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩
         · replace h := (body_dite_neg hs).symm.trans h
-          by_cases hp : i < fl.prefix_len
+          by_cases hp : $idx:ident < fl.prefix_len
           · replace h := (body_dite_pos hp).symm.trans h
             obtain ⟨po, _, h⟩ := body_bind_lift_ok h
             cases po with
@@ -273,14 +272,13 @@ macro "prove_baseIndex_agree_panic" packedEqFn:ident getEqFn:ident indexEqFn:ide
           · replace h := (body_dite_neg hp).symm.trans h
             exact ⟨[], (body_lift_ok h).2.symm, by simp [Matches]⟩))
 
-set_option hygiene false in
 macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ident baseEqFn:ident getEqFn:ident : tactic =>
   `(tactic| (
-    have hloop : ∀ m key val slots hash s remaining b slots1,
+    have hloop : ∀ own m key val slots hash s remaining b slots1,
         PureReplyAgreement own
           (($loopFn m key val slots hash s remaining b slots1).eval
             ($loopFn m key val slots hash s remaining b slots1).entry) := by
-      intro m key val slots hash s remaining b slots1
+      intro own m key val slots hash s remaining b slots1
       rw [$loopEq:ident]
       refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
       intro i state; cases i; intro calls oracle
@@ -302,8 +300,8 @@ macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ide
       · cases step with
         | inl _ => exact PrefixAgreement.mlift
         | inr next => exact PrefixAgreement.mcall (oracle () next) trivial
-    have hbase : ∀ m key, PureReplyAgreement own (($baseFn m key).eval ($baseFn m key).entry) := by
-      intro m key
+    have hbase : ∀ own m key, PureReplyAgreement own (($baseFn m key).eval ($baseFn m key).entry) := by
+      intro own m key
       rw [$baseEqFn:ident]
       refine PrefixAgreement.bind PrefixAgreement.lift fun fo _ _ _ => ?_
       cases fo with
@@ -315,7 +313,7 @@ macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ide
           refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
           refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
           refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-          refine PrefixAgreement.bind (hloop _ _ _ _ _ _ _ _ _) fun _ _ _ _ => PrefixAgreement.lift
+          refine PrefixAgreement.bind (hloop _ _ _ _ _ _ _ _ _ _) fun _ _ _ _ => PrefixAgreement.lift
         | MappedDense index =>
           refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
           refine PrefixAgreement.bind PrefixAgreement.lift fun d _ _ _ => ?_
@@ -338,6 +336,6 @@ macro "prove_mapGet_agree_panic" hidx:ident loopFn:ident loopEq:ident baseFn:ide
     | none =>
       refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
       refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
-      exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _))
+      exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _ _))
 
 end Leap.Host.Transfer
