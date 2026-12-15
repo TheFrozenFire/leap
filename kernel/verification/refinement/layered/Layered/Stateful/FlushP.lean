@@ -2004,7 +2004,7 @@ private theorem workerDeclarationLoop_full_postP
       failureNames := fun _ hf => by rw [startFailureNone] at hf; cases hf }
   obtain ⟨hWPost, _, checkedStrings, checkedErrW⟩ :=
     check_typed_worker_phys_runP (rows := rows) startTransferWF startTermsPhys
-      (sameT.symm ▸ dTyBound) (fun v hv => sameT.symm ▸ dValBound v hv) legal typed
+      (fun v hv => sameT.symm ▸ dValBound v hv) legal typed
   have checkedWorkerNames := hWPost.2.1 startWorkerNames
   have checkedEnvEq : checked.env = ev := hWPost.1.2.2.1.trans sameEnv
   have checkedNames : TermNamesIn checked.t ev.names := checkedEnvEq ▸ checkedWorkerNames.tNames
