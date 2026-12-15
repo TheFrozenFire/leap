@@ -152,7 +152,6 @@ import Layered.Session.Bridge
 import Layered.Session.CheckerRun
 import Layered.Session.CoreCalls
 import Layered.Session.Declare
-import Layered.Session.DeclareInner
 import Layered.Session.FailureOK
 import Layered.Session.Flush
 import Layered.Session.FootIn
