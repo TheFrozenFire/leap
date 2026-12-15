@@ -4563,7 +4563,9 @@ LEAN
   out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
   printf '%s\n' "$out_both" | grep -qF "BOTH=11,22"
   nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
-  [ "$nc_count" -eq 2 ] || { echo "expected 2 per-library natives-check entries after priming Both, got $nc_count"; exit 1; }
+  [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
+  nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")
+  [ "$nc_rows" -eq 2 ] || { echo "expected 2 rows in natives-check table.json, got $nc_rows"; exit 1; }
   pre_count0=$(find "$scp_home/.cache/leap/native/precompiled" -name '*.so' | wc -l)
   [ "$pre_count0" -eq 2 ] || { echo "expected 2 precompiled .so files after priming Both, got $pre_count0"; exit 1; }
 
@@ -4577,7 +4579,7 @@ LEAN
   printf '%s\n' "$out_b" | grep -qF "B=25"
   ! printf '%s\n' "$out_b" | grep -qF "Building native libraries..." || { echo "OnlyB rebuilt natives: $out_b"; exit 1; }
   nc_count2=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
-  [ "$nc_count2" -eq 2 ] || { echo "subset switches unexpectedly created extra natives-check entries: $nc_count2"; exit 1; }
+  [ "$nc_count2" -eq 1 ] || { echo "subset switches unexpectedly created extra natives-check dirs: $nc_count2"; exit 1; }
 
   # `:facet` fallback skips inline native build when NatA is already verified.
   out_facet=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/OnlyA1.lean:olean)
@@ -4611,7 +4613,47 @@ LEAN
   [ "$pre_count1" -eq 2 ] || { echo "precompiled .so count duplicated ($pre_count0 -> $pre_count1)"; exit 1; }
   check_state_clean "$nat_ws/.lake/leap"
 
-  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + inline build_natives seeding + partial native rebuild)"
+  # Step 8: 9-library workspace (> plan_cache KEEP=8) must retain all 9 rows without self-eviction,
+  # hit warm with zero native rebuilds, and still invalidate when any C input changes.
+  nat9_ws="$scp_dir/nat9-ws"
+  mkdir -p "$nat9_ws/c" "$nat9_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat9_ws/lean-toolchain"
+  {
+    printf 'import Lake\nopen Lake DSL\npackage scp_nat9\n'
+    for i in 1 2 3 4 5 6 7 8 9; do
+      mkdir -p "$nat9_ws/Nat$i"
+      printf '#include <stdint.h>\nuint32_t scp9_%d(uint32_t x) { return x + %d; }\n' "$i" "$i" > "$nat9_ws/c/lib$i.c"
+      printf 'target lib%d.o pkg : System.FilePath := do\n  let oFile := pkg.buildDir / "c" / "lib%d.o"\n  let srcJob ← inputTextFile <| pkg.dir / "c" / "lib%d.c"\n  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"\n' "$i" "$i" "$i"
+      printf 'lean_lib Nat%d where\n  precompileModules := true\n  moreLinkObjs := #[lib%d.o]\n' "$i" "$i"
+      printf 'namespace Nat%d\n@[extern "scp9_%d"]\nopaque f (x : UInt32) : UInt32\nend Nat%d\n' "$i" "$i" "$i" > "$nat9_ws/Nat$i/Core.lean"
+    done
+    printf '@[default_target]\nlean_lib App\n'
+  } > "$nat9_ws/lakefile.lean"
+  {
+    for i in 1 2 3 4 5 6 7 8 9; do printf 'import Nat%d.Core\n' "$i"; done
+    printf '#eval s!"SUM9={Nat1.f 0 + Nat2.f 0 + Nat3.f 0 + Nat4.f 0 + Nat5.f 0 + Nat6.f 0 + Nat7.f 0 + Nat8.f 0 + Nat9.f 0}"\n'
+  } > "$nat9_ws/App/All9.lean"
+  printf 'import Nat1.Core\n#eval s!"ONE9={Nat1.f 0}"\n' > "$nat9_ws/App/Only1.lean"
+
+  out9_cold=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_cold" | grep -qF "SUM9=45"
+  nc9_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat9_ws/.lake/leap/natives-check")
+  [ "$nc9_rows" -eq 9 ] || { echo "expected 9 rows in 9-lib natives-check table.json, got $nc9_rows"; exit 1; }
+  out9_warm=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_warm" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_warm" | grep -qF "SUM9=45"
+  ! printf '%s\n' "$out9_warm" | grep -qF "Building native libraries..." || { echo "9-lib warm hit self-evicted: $out9_warm"; exit 1; }
+  out9_one=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/Only1.lean)
+  printf '%s\n' "$out9_one" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out9_one" | grep -qF "ONE9=1"
+  ! printf '%s\n' "$out9_one" | grep -qF "Building native libraries..." || { echo "9-lib Only1 rebuilt natives: $out9_one"; exit 1; }
+  sed -i 's/x + 1/x + 101/' "$nat9_ws/c/lib1.c"
+  out9_edit=$(run_scp_in "$nat9_ws" "$LEAP" build --no-olean App/All9.lean)
+  printf '%s\n' "$out9_edit" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out9_edit" | grep -qF "SUM9=145"
+  check_state_clean "$nat9_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + partial native rebuild)"
 ) 2>&1
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
