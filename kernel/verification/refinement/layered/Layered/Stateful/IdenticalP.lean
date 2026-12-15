@@ -109,14 +109,30 @@ private noncomputable abbrev mutualCountLoop :=
 private noncomputable abbrev mutualPredicateBody :=
   Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
 
-private abbrev MutualPredicateTransfer (o : Option InputId) (s : parse.Input) :=
-  ∀ {d q rest out}, AllReplies (LegalReply pureSessionProgram.closures o) q →
-    (mutualPredicateBody s d).eval (mutualPredicateBody s d).entry q = .ok (out, rest) →
-    mutualPredicate.call_mut s d = .ok out
+private theorem mutual_predicate_src {o : Option InputId} {s : parse.Input}
+    {d : declaration.MutualDefinition} {q rest : Cursor pureSignature} {out : Bool × parse.Input}
+    (hdecl : ∀ fm, s.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : (mutualPredicateBody s d).eval (mutualPredicateBody s d).entry q = .ok (out, rest)) :
+    mutualPredicate.call_mut s d = .ok out := by
+  dsimp only [mutualPredicateBody] at h
+  rw [Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut.eq_body] at h
+  obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok h
+  obtain ⟨_, _, found, finish⟩ := body_bind_ok afterMap
+  have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
+  have declMap : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+    sameMap.symm ▸ hdecl
+  change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s d = _
+  unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
+  rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl declMap hq found, bind_ok]
+  exact (body_lift_ok finish).1
 
 private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter}
     {q rest : Cursor pureSignature} {out : Option declaration.MutualDefinition × MutualFilter}
-    (pred : MutualPredicateTransfer o self.predicate)
+    (hdecl : ∀ fm, self.predicate.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (mutualFilterNext self).eval (mutualFilterNext self).entry q = .ok (out, rest)) :
     StdModel.filterNext (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate self = .ok out ∧
@@ -126,12 +142,13 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (self : MutualFilter) q
       (out : Option declaration.MutualDefinition × MutualFilter) (_ : Cursor pureSignature) =>
-        MutualPredicateTransfer o self.predicate →
+        (∀ fm, self.predicate.env.decls.flat = some fm →
+          FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
         AllReplies (LegalReply pureSessionProgram.closures o) q →
         StdModel.filterNext (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate self = .ok out ∧
           out.2.predicate = self.predicate)
-    _ ?_ () self q out rest h pred hq
-  intro _ f cc ih cursor out tail run pred legal
+    _ ?_ () self q out rest h hdecl hq
+  intro _ f cc ih cursor out tail run hdecl legal
   obtain ⟨⟨item, it⟩, iterRun, run⟩ := bind_lift_ok run
   rw [StdModel.filterNext.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -141,7 +158,7 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
     exact ⟨done, congrArg (·.2.predicate) (Result.ok_injective done).symm⟩
   | some d =>
     obtain ⟨⟨keep, p'⟩, mid, predRun, run⟩ := bind_body_ok run
-    have source := pred legal predRun
+    have source := mutual_predicate_src hdecl legal predRun
     change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut _ _ = _ at source
     have same : p' = f.predicate := by
       unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut at source
@@ -162,11 +179,12 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
       have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ predRun
         exact allReplies_suffix legal
-      exact ih () ⟨it, f.predicate⟩ _ _ _ (MBody.evalWith_call_ok run) pred legalMid
+      exact ih () ⟨it, f.predicate⟩ _ _ _ (MBody.evalWith_call_ok run) hdecl legalMid
 
 private theorem mutual_count_loop_src {o : Option InputId} {self : MutualFilter} {acc : Usize}
     {q rest : Cursor pureSignature} {out : Usize}
-    (pred : MutualPredicateTransfer o self.predicate)
+    (hdecl : ∀ fm, self.predicate.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (h : (mutualCountLoop self acc).eval (mutualCountLoop self acc).entry q = .ok (out, rest)) :
     StdModel.countLoop (StdModel.filterIterator (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate)
@@ -175,14 +193,15 @@ private theorem mutual_count_loop_src {o : Option InputId} {self : MutualFilter}
   rw [Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : MutualFilter × Usize) q (out : Usize) (_ : Cursor pureSignature) =>
-        MutualPredicateTransfer o p.1.predicate →
+        (∀ fm, p.1.predicate.env.decls.flat = some fm →
+          FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
         AllReplies (LegalReply pureSessionProgram.closures o) q →
         StdModel.countLoop (StdModel.filterIterator (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate)
           p.1 p.2 = .ok out)
-    _ ?_ () (self, acc) q out rest h pred hq
-  intro _ ⟨f, acc⟩ cc ih cursor out tail run pred legal
+    _ ?_ () (self, acc) q out rest h hdecl hq
+  intro _ ⟨f, acc⟩ cc ih cursor out tail run hdecl legal
   obtain ⟨⟨item, f'⟩, mid, nextRun, run⟩ := bind_body_ok run
-  obtain ⟨source, same⟩ := mutual_filter_next_src pred legal nextRun
+  obtain ⟨source, same⟩ := mutual_filter_next_src hdecl legal nextRun
   rw [StdModel.countLoop.eq_def]
   simp only [StdModel.filterIterator]
   erw [source, bind_ok]
@@ -194,7 +213,7 @@ private theorem mutual_count_loop_src {o : Option InputId} {self : MutualFilter}
       obtain ⟨_, rfl⟩ := body_prefix _ _ nextRun
       exact allReplies_suffix legal
     exact ih () (f', acc.wrapping_add 1#usize) _ _ _ (MBody.evalWith_call_ok run)
-      (same ▸ pred) legalMid
+      (same ▸ hdecl) legalMid
 
 private abbrev DuplicateIterator := core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)
 
@@ -277,7 +296,8 @@ private noncomputable abbrev identicalMutual :=
 private theorem identical_mutual_roundP {o : Option InputId} {s : parse.Input}
     {cc : ∀ i, IdenticalIn i → Core pureSignature (IdenticalOut i)}
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base)
-    (pred : MutualPredicateTransfer o s)
+    (hdecl : ∀ fm, s.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (loop : ∀ (iter : core.slice.iter.Iter declaration.MutualDefinition) (safety : declaration.Safety) q out rest,
       cc Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s, safety) q =
         .ok (out, rest) →
@@ -319,10 +339,11 @@ private theorem identical_mutual_roundP {o : Option InputId} {s : parse.Input}
         core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.count
             (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate ⟨initIter, s⟩ =
           .ok occupied := by
-      have predF : MutualPredicateTransfer o f.predicate := by
+      have hdeclF : ∀ fm, f.predicate.env.decls.flat = some fm →
+          FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
         rw [same]
-        exact pred
-      have source := mutual_count_loop_src predF legal countRun
+        exact hdecl
+      have source := mutual_count_loop_src hdeclF legal countRun
       rw [same] at source
       exact source
     have advance (legal : AllReplies (LegalReply pureSessionProgram.closures o) q) :
@@ -661,21 +682,7 @@ theorem identical_redeclaration_reads_src {s : parse.Input} {raw : declaration.D
             fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.index (s', defs, sf) q w rest run).2 legal reads⟩)
           prefixCall run).2 legal
       · rcases p with ⟨s', defs, sf⟩
-        have pred : MutualPredicateTransfer o s' := by
-          intro d q rest out legal run
-          dsimp only [mutualPredicateBody] at run
-          rw [Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut.eq_body]
-            at run
-          obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
-          obtain ⟨_, _, found, finish⟩ := body_bind_ok afterMap
-          have sameMap : m = s'.env.decls.deref := (Result.ok_injective mapRun).symm
-          have declMap : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ reads.declMap
-          change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut s' d = _
-          unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
-          rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-            declMap legal found, bind_ok]
-          exact (body_lift_ok finish).1
-        exact (identical_mutual_roundP reads.names.base pred
+        exact (identical_mutual_roundP reads.names.base reads.declMap
           (fun iter sf q w rest run => ⟨(ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).1,
              fun legal => (ih Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions_loop.index (iter, s', sf) q w rest run).2 legal reads⟩)
           run).2 legal
