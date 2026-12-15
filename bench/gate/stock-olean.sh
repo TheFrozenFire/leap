@@ -4225,3 +4225,168 @@ PY
 oa_rc=$?
 row olean-adoption $(( oa_rc == 0 )) "$oa_detail"
 rm -rf "$oa_dir" "$oa_home"
+
+# sibling-catalog-parity: primed WorkspaceCatalog hits on sibling `.lean` files and seeds `natives-check` inline
+# without spawning LakeOptions, and matches `--reconfigure` on relative, `..`, `.`, `//`, `:facet`, and symlink paths.
+scp_dir="$w/scp-ws"
+scp_home="$w/home-scp"
+mkdir -p "$scp_dir/ws/Lib" "$scp_dir/ws/real/deep" "$scp_dir/outside" "$scp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$scp_home/.cache/leap/toolchains/$LEAN_ELAN"
+scp_detail=$(
+  set -euo pipefail
+  SCP_BIN="$scp_dir/bin"
+  mkdir -p "$SCP_BIN"
+  ln -sf "$BIN" "$SCP_BIN/leap"
+  LEAP="$SCP_BIN/leap"
+  run_scp_in() {
+    local d=$1; shift
+    (cd "$d" && env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH -u LEAP_BUILD_CACHE -u LEAN_PATH \
+      HOME="$scp_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" "$@") 2>&1
+  }
+  run_scp() { run_scp_in "$scp_dir/ws" "$@"; }
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$scp_dir/ws/lean-toolchain"
+  cat > "$scp_dir/ws/lakefile.toml" <<'TOML'
+name = "scp"
+defaultTargets = ["Lib"]
+
+[[lean_lib]]
+name = "Lib"
+TOML
+  cat > "$scp_dir/ws/Lib/A.lean" <<'LEAN'
+namespace Lib
+def valA : Nat := 11
+end Lib
+LEAN
+  cat > "$scp_dir/ws/Lib/B.lean" <<'LEAN'
+import Lib.A
+namespace Lib
+def valB : Nat := valA + 22
+end Lib
+LEAN
+  cat > "$scp_dir/outside/Target.lean" <<'LEAN'
+namespace Lib
+def valSym : Nat := 33
+end Lib
+LEAN
+  ln -s "$scp_dir/ws/real/deep" "$scp_dir/ws/link_dir"
+  ln -s "$scp_dir/outside/Target.lean" "$scp_dir/ws/Lib/Sym.lean"
+  ln -s "$scp_dir/ws/Lib/A.lean" "$scp_dir/ws/stray_link.lean"
+  ln -s "$scp_dir/ws" "$scp_dir/ws_link"
+
+  # 1. Prime workspace catalog with Lib/A.lean, then build sibling Lib/B.lean from cached catalog.
+  out_a=$(run_scp "$LEAP" build --no-olean Lib/A.lean)
+  printf '%s\n' "$out_a" | grep -qF "Resolving workspace..."
+  out_b=$(run_scp "$LEAP" build --no-olean Lib/B.lean)
+  printf '%s\n' "$out_b" | grep -qF "Using cached workspace plan."
+  if printf '%s\n' "$out_b" | grep -qF "Resolving workspace..."; then
+    echo "sibling Lib/B.lean unexpectedly respawned LakeOptions: $out_b"
+    exit 1
+  fi
+
+  # 2. Symlinked file inside library resolves lexically to `Lib.Sym` (both catalog and --reconfigure).
+  out_sym=$(run_scp "$LEAP" build --no-olean Lib/Sym.lean)
+  printf '%s\n' "$out_sym" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean Lib/Sym.lean >/dev/null
+  grep -qF '"target":"Lib.Sym"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 3. External symlinked workspace root resolves to `Lib.B` and matches --reconfigure.
+  out_ext=$(run_scp "$LEAP" build --no-olean "$scp_dir/ws_link/Lib/B.lean")
+  printf '%s\n' "$out_ext" | grep -qF "Using cached workspace plan."
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+  run_scp "$LEAP" build --reconfigure --no-olean "$scp_dir/ws_link/Lib/B.lean" >/dev/null
+  grep -qF '"target":"Lib.B"' "$scp_dir/ws/.lake/leap/plan.json"
+
+  # 4. Parity check: primed catalog vs --reconfigure must both reject invalid `..`, `.`, stray symlink, and bad facets.
+  for spec in \
+    "missing/../Lib/B.lean" \
+    "link_dir/../Lib/B.lean" \
+    "./Lib/./B.lean" \
+    "stray_link.lean" \
+    "Lib/B.lean:bogus"
+  do
+    set +e
+    c_out=$(run_scp "$LEAP" build --no-olean "$spec")
+    c_rc=$?
+    r_out=$(run_scp "$LEAP" build --reconfigure --no-olean "$spec")
+    r_rc=$?
+    set -e
+    if [ "$c_rc" -eq 0 ] || [ "$r_rc" -eq 0 ]; then
+      echo "expected failure for '$spec' (catalog rc=$c_rc, reconf rc=$r_rc)"
+      printf 'catalog:\n%s\nreconf:\n%s\n' "$c_out" "$r_out"
+      exit 1
+    fi
+  done
+
+  # 5. Double-slash path falls back to LakeOptions so primed catalog matches --reconfigure identically.
+  out_ds_cat=$(run_scp "$LEAP" build --no-olean "Lib//B.lean")
+  printf '%s\n' "$out_ds_cat" | grep -qF "Resolving workspace..."
+  plan_ds_cat=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  run_scp "$LEAP" build --reconfigure --no-olean "Lib//B.lean" >/dev/null
+  plan_ds_rec=$(cat "$scp_dir/ws/.lake/leap/plan.json")
+  if [ "$plan_ds_cat" != "$plan_ds_rec" ]; then
+    echo "Lib//B.lean plan mismatch between catalog fallback and --reconfigure"
+    exit 1
+  fi
+
+  # 6. Valid `:facet` target succeeds cleanly through catalog fallback.
+  run_scp "$LEAP" build --no-olean Lib/B.lean:olean >/dev/null
+
+  # 7. Native workspace: priming SibA seeds `natives-check` inline so sibling SibB hits both catalog and natives-check.
+  nat_ws="$scp_dir/nat-ws"
+  mkdir -p "$nat_ws/c" "$nat_ws/NatLib"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_ws/lean-toolchain"
+  cat > "$nat_ws/c/add.c" <<'C'
+#include <stdint.h>
+uint32_t scp_nat_add(uint32_t a, uint32_t b) { return a + b + 10; }
+C
+  cat > "$nat_ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package scpnat
+
+target add.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "add.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "add.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+@[default_target]
+lean_lib NatLib where
+  precompileModules := true
+  moreLinkObjs := #[add.o]
+LEAN
+  cat > "$nat_ws/NatLib/Basic.lean" <<'LEAN'
+namespace NatLib
+@[extern "scp_nat_add"]
+opaque add (a b : UInt32) : UInt32
+end NatLib
+LEAN
+  cat > "$nat_ws/NatLib/SibA.lean" <<'LEAN'
+import NatLib.Basic
+#eval s!"SIBA={NatLib.add 1 2}"
+LEAN
+  cat > "$nat_ws/NatLib/SibB.lean" <<'LEAN'
+import NatLib.Basic
+#eval s!"SIBB={NatLib.add 2 3}"
+LEAN
+  out_na=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibA.lean)
+  printf '%s\n' "$out_na" | grep -qF "SIBA=13"
+  [ -d "$nat_ws/.lake/leap/natives-check" ] && [ -n "$(ls -A "$nat_ws/.lake/leap/natives-check")" ] || {
+    echo "expected inline natives-check cache entry after priming SibA"
+    exit 1
+  }
+  out_nb=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean NatLib/SibB.lean)
+  printf '%s\n' "$out_nb" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_nb" | grep -qF "SIBB=15"
+  if printf '%s\n' "$out_nb" | grep -qF "Building native libraries..."; then
+    echo "sibling NatLib/SibB.lean unexpectedly rebuilt natives: $out_nb"
+    exit 1
+  fi
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, inline natives-check seeding)"
+) 2>&1
+scp_rc=$?
+row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
+rm -rf "$scp_dir" "$scp_home"
