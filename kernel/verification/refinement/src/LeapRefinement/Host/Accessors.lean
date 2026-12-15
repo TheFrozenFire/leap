@@ -342,7 +342,7 @@ theorem get_packed_transfer_of_panic (k : PageRecordKind)
           obtain ⟨t, hqe⟩ := body_read_ok hr
           have hdec := pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self ..))
           rw [hpanic] at hdec
-          cases hdec
+          exact absurd hdec (by simp)
       · replace h := (body_dite_neg hp).symm.trans h
         simp only [hp, ↓reduceIte]
         cases hsp : pageKindSplitsElse k <;> rw [hsp] at h <;> dsimp only [twinGetPackedElse, ite_true, ite_false] at h
