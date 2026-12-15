@@ -751,7 +751,30 @@ theorem refuses_bind {α β : Type} {m : MBody pureSignature I In Out α} {g : �
   (MBodySpec.bind (S₁ := fun _ _ _ => True) (S₂ := fun _ _ y _ => ¬ accept y) (MBodySpec.true fun _ _ _ => trivial)
     h).mono fun _ _ _ ⟨_, _, _, h⟩ => h
 
+/-- A sequence whose first part reads no cancellation poll is accepted when its continuation is. -/
+theorem SuccessPolls.quiet_bind (hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid) {α β : Type}
+    {b : Body pureSignature α} {g : α → MBody pureSignature I In Out β} {accept ready : β → Prop}
+    (quiet : b.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll))
+    (hg : ∀ a, MBodySpec spec (SuccessPolls own accept ready) (g a)) :
+    MBodySpec spec (SuccessPolls own accept ready) ((MBody.ofBody b).bind g) :=
+  SuccessPolls.bind (accept₁ := fun _ => True) (ready₁ := fun _ => True) hpre
+    (SuccessPolls.quiet quiet fun _ _ _ _ _ _ => trivial) (fun a _ => hg a) fun _ h => absurd trivial h
+
+/-- A lifted step whose continuation refuses at its value refuses. -/
+theorem refuses_lift_bind {α β : Type} {v : Result α} {g : α → MBody pureSignature I In Out β} {accept : β → Prop}
+    (h : ∀ a, v = .ok a → MBodySpec spec (fun _ y _ => ¬ accept y) (g a)) :
+    MBodySpec spec (fun _ y _ => ¬ accept y) ((MBody.lift v).bind g) :=
+  MBodySpec.lift_bind h
+
 end Success
+
+/-- A sequence whose first part reads no cancellation poll is accepted when its continuation is, as a body. -/
+theorem BodySuccess.quiet_bind {own : Option InputId} {α β : Type} {b : Body pureSignature α}
+    {g : α → Body pureSignature β} {accept ready : β → Prop}
+    (quiet : b.ReadsWithin (fun site : PureSite => site ≠ .cancelPoll))
+    (hg : ∀ a, BodySuccess own (g a) accept ready) : BodySuccess own (b.bind g) accept ready :=
+  BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun _ => True)
+    (fun _ _ _ run _ _ => ⟨allFalsePolls_of_quiet quiet run, trivial⟩) (fun a _ => hg a) fun _ h => absurd trivial h
 
 /-- An accepted `type_former_telescope_loop` step ends the telescope or returns an `Ok` result. -/
 private def typeFormerAccept : TypeFormerOut → Prop := Sum.elim (fun _ => True) okResult
@@ -3320,5 +3343,363 @@ theorem inductive_recursor_declarations_false_poll_sim {own : Option InputId} (t
   · refine BodySim.lift fun x hx => ?_
     cases Result.ok_injective hx
     exact ⟨_, rfl, rfl, post2⟩
+
+/-! ### Success of the fourth section -/
+
+/-- `Checker::bind` keeps the checker's abort flag. -/
+theorem checker_bind_aborted {ck ck' : check.Checker} {xs : Slice U32} {body i : U32} {lam : Bool}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.check.Checker.bind ck xs body lam).eval
+      (Twin.Body.Kernel.check.Checker.bind ck xs body lam).entry q = .ok ((i, ck'), rest)) :
+    ck'.en.aborted = ck.en.aborted := by
+  rw [Twin.Body.Kernel.check.Checker.bind.eq_body] at run
+  obtain ⟨first, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨last, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨choice, _, select, run⟩ := body_bind_ok run
+  cases choice
+  case inl =>
+    iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨⟨_, _⟩, _, _, run⟩ := body_bind_ok run
+    cases Result.ok_injective (body_lift_ok run).1
+    rfl
+  cases Result.ok_injective (body_lift_ok run).1
+  cases first
+  case none => cases Result.ok_injective (body_lift_ok select).1
+  obtain ⟨fast, _, build, wrap⟩ := body_bind_ok select
+  cases fast <;> cases Result.ok_injective (body_lift_ok wrap).1
+  cases last
+  case none => cases Result.ok_injective (body_lift_ok build).1
+  obtain ⟨yes, _, _, build⟩ := body_bind_ok build
+  by_cases consecutive : yes = true
+  case neg => cases Result.ok_injective (body_lift_ok ((body_dite_neg consecutive).symm.trans build)).1
+  replace build := (body_dite_pos consecutive).symm.trans build
+  iterate 2 obtain ⟨_, _, _, build⟩ := body_bind_ok build
+  obtain ⟨⟨_, _⟩, _, _, build⟩ := body_bind_ok build
+  iterate 3 obtain ⟨_, _, build⟩ := body_bind_lift_ok build
+  obtain ⟨⟨_, _⟩, _, _, build⟩ := body_bind_ok build
+  cases Result.ok_injective (body_lift_ok build).1
+  rfl
+
+/-- `Checker::bind` reads no cancellation poll and keeps a ready checker ready. -/
+theorem checker_bind_success {own : Option InputId} {ck : check.Checker} {xs : Slice U32} {body : U32} {lam : Bool}
+    (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.check.Checker.bind ck xs body lam) (fun _ => True)
+      (fun r => r.2.en.aborted = false) := fun _ _ _ run _ _ =>
+  ⟨allFalsePolls_of_quiet (by reads_within) run, (checker_bind_aborted run).trans ready⟩
+
+/-- `inductive.unannotated` reads no cancellation poll and keeps a ready checker ready. -/
+theorem inductive_unannotated_success {own : Option InputId} {ck : check.Checker} {ty : U32}
+    (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.unannotated ck ty) (fun _ => True)
+      (fun r => r.2.en.aborted = false) := fun _ _ _ run _ _ =>
+  ⟨allFalsePolls_of_quiet (by reads_within) run, (congrArg nbe.Engine.aborted (inductive_unannotated_en run)).trans ready⟩
+
+private theorem inductive_instantiate_pis_loop_success {own : Option InputId}
+    {iter : core.slice.iter.Iter U32} {ck : check.Checker} {ty : U32} {q rest : Cursor pureSignature}
+    {w : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (ready : ck.en.aborted = false)
+    (run : (Twin.Body.Kernel.inductive.instantiate_pis_loop iter ck ty).eval
+      (Twin.Body.Kernel.inductive.instantiate_pis_loop iter ck ty).entry q = .ok (w, rest)) :
+    SuccessPolls own okResult (fun r => r.2.en.aborted = false) q w rest := by
+  rw [Twin.Body.Kernel.inductive.instantiate_pis_loop.eq_body] at run
+  let spec (_ : Unit) (p : core.slice.iter.Iter U32 × check.Checker × U32) (start : Cursor pureSignature)
+      (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (p.2.1.en.aborted = false → SuccessPolls own okResult (fun r => r.2.en.aborted = false) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, ck, ty) q w rest run).2 ready
+  intro _ ⟨it, c, tyA⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun readyC => ?_⟩
+  refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun r => r.2.en.aborted = false)) _)
+    callCore hcalls start value finish run
+  refine SuccessPolls.lift_bind fun x hx => ?_
+  rcases x with ⟨_ | p, it1⟩
+  · refine SuccessPolls.lift fun y hy _ => ?_
+    cases Result.ok_injective hy
+    exact readyC
+  · refine SuccessPolls.bind hpre
+      (SuccessPolls.ofBody (BodySuccess.checker fun q v ck' rest used piRun legal cut =>
+        checker_pi_success_control readyC legal piRun cut)) (fun r ready1 => ?_) fun r bad => ?_
+    · rcases r with ⟨⟨_, _, b⟩ | e, c1⟩
+      · refine SuccessPolls.bind (accept₁ := fun _ => True) (ready₁ := fun _ => True) hpre
+          (SuccessPolls.quiet (by reads_within) fun _ _ _ _ _ _ => trivial) (fun _ _ => ?_) fun _ h => absurd trivial h
+        exact SuccessPolls.call fun q w mid hspec => hspec.2 ready1
+      · refine SuccessPolls.lift fun y hy accepted => ?_
+        cases Result.ok_injective hy
+        obtain ⟨_, h⟩ := accepted
+        cases h
+    · rcases r with ⟨v | e, c1⟩
+      · exact absurd ⟨v, rfl⟩ bad
+      · refine refuses_lift fun y hy => ?_
+        cases Result.ok_injective hy
+        rintro ⟨x, hx⟩
+        cases hx
+
+theorem inductive_instantiate_pis_success {own : Option InputId} {ck : check.Checker} {ty : U32}
+    {values : Slice U32} (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.instantiate_pis ck ty values) okResult
+      (fun r => r.2.en.aborted = false) := by
+  rw [Twin.Body.Kernel.inductive.instantiate_pis.eq_body]
+  refine BodySuccess.lift_bind fun it _ => ?_
+  exact fun q w rest run => inductive_instantiate_pis_loop_success ready run
+
+private theorem inductive_binder_locals_loop_success {own : Option InputId}
+    {iter : core.ops.range.Range Usize} {ck : check.Checker} {ty : U32} {locals : alloc.vec.Vec U32}
+    {q rest : Cursor pureSignature}
+    {w : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (ready : ck.en.aborted = false)
+    (run : (Twin.Body.Kernel.inductive.binder_locals_loop iter ck ty locals).eval
+      (Twin.Body.Kernel.inductive.binder_locals_loop iter ck ty locals).entry q = .ok (w, rest)) :
+    SuccessPolls own okResult (fun r => r.2.en.aborted = false) q w rest := by
+  rw [Twin.Body.Kernel.inductive.binder_locals_loop.eq_body] at run
+  let spec (_ : Unit) (p : core.ops.range.Range Usize × check.Checker × U32 × alloc.vec.Vec U32)
+      (start : Cursor pureSignature)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (p.2.1.en.aborted = false → SuccessPolls own okResult (fun r => r.2.en.aborted = false) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, ck, ty, locals) q w rest run).2 ready
+  intro _ ⟨it, c, tyA, ls⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun readyC => ?_⟩
+  refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun r => r.2.en.aborted = false)) _)
+    callCore hcalls start value finish run
+  refine SuccessPolls.lift_bind fun x hx => ?_
+  rcases x with ⟨_ | _, it1⟩
+  · refine SuccessPolls.lift fun y hy _ => ?_
+    cases Result.ok_injective hy
+    exact readyC
+  · refine SuccessPolls.bind hpre (SuccessPolls.checker fun q v ck' rest used piRun legal cut =>
+      checker_pi_success_control readyC legal piRun cut) (fun r ready1 => ?_) fun r bad => ?_
+    · rcases r with ⟨⟨binder, a, b⟩ | e, c1⟩
+      · refine SuccessPolls.bind hpre (SuccessPolls.ofBody (inductive_unannotated_success ready1))
+          (fun r ready2 => ?_) fun _ h => absurd trivial h
+        rcases r with ⟨a1, c2⟩
+        refine SuccessPolls.bind hpre (SuccessPolls.checker fun q v ck' rest used clRun legal cut =>
+          checker_checked_local_success_control (by exact ready2) legal clRun cut) (fun r ready3 => ?_) fun r bad => ?_
+        · rcases r with ⟨val1 | e1, c3⟩
+          · refine SuccessPolls.lift_bind fun _ _ => ?_
+            refine SuccessPolls.quiet_bind hpre (by reads_within) fun _ => ?_
+            exact SuccessPolls.call fun q w mid hspec => hspec.2 ready3
+          · refine SuccessPolls.lift fun y hy accepted => ?_
+            cases Result.ok_injective hy
+            obtain ⟨_, h⟩ := accepted
+            cases h
+        · rcases r with ⟨v | e1, c3⟩
+          · exact absurd ⟨v, rfl⟩ bad
+          · refine refuses_lift fun y hy => ?_
+            cases Result.ok_injective hy
+            rintro ⟨x, hx⟩
+            cases hx
+      · refine SuccessPolls.lift fun y hy accepted => ?_
+        cases Result.ok_injective hy
+        obtain ⟨_, h⟩ := accepted
+        cases h
+    · rcases r with ⟨v | e, c1⟩
+      · exact absurd ⟨v, rfl⟩ bad
+      · refine refuses_lift fun y hy => ?_
+        cases Result.ok_injective hy
+        rintro ⟨x, hx⟩
+        cases hx
+
+theorem inductive_binder_locals_success {own : Option InputId} {ck : check.Checker} {ty : U32} {n : Usize}
+    (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.binder_locals ck ty n) okResult (fun r => r.2.en.aborted = false) := by
+  rw [Twin.Body.Kernel.inductive.binder_locals.eq_body]
+  exact fun q w rest run => inductive_binder_locals_loop_success ready run
+
+private def indexStepAccept : IndexStep → Prop := Sum.elim okResult fun _ => True
+
+private theorem inductive_index_locals_loop_success {own : Option InputId}
+    {ck : check.Checker} {ty : U32} {indices : alloc.vec.Vec U32} {ev : env.Environment} {cx : synthetic.Context}
+    {q rest : Cursor pureSignature}
+    {w : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (ready : ck.en.aborted = false)
+    (run : (Twin.Body.Kernel.inductive.index_locals_loop ck ty indices ev cx).eval
+      (Twin.Body.Kernel.inductive.index_locals_loop ck ty indices ev cx).entry q = .ok (w, rest)) :
+    SuccessPolls own okResult (fun r => r.2.en.aborted = false) q w rest := by
+  rw [Twin.Body.Kernel.inductive.index_locals_loop.eq_body] at run
+  let spec (_ : Unit) (p : check.Checker × U32 × alloc.vec.Vec U32 × env.Environment × synthetic.Context)
+      (start : Cursor pureSignature)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (p.1.en.aborted = false → SuccessPolls own okResult (fun r => r.2.en.aborted = false) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (ck, ty, indices, ev, cx) q w rest run).2 ready
+  intro _ ⟨c, tyA, is, evA, cxA⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun readyC => ?_⟩
+  refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun r => r.2.en.aborted = false)) _)
+    callCore hcalls start value finish run
+  refine SuccessPolls.bind hpre (SuccessPolls.checker fun q v ck' rest used wRun legal cut =>
+    checker_whnf_success_control readyC legal wRun cut) (fun r ready1 => ?_) fun r bad => ?_
+  · rcases r with ⟨val | e1, c1⟩
+    · refine SuccessPolls.bind (accept₁ := indexStepAccept)
+        (ready₁ := fun s => (indexStepChecker s).en.aborted = false) hpre ?_ (fun s ready2 => ?_) fun s bad => ?_
+      · refine SuccessPolls.lift_bind fun _ _ => ?_
+        refine SuccessPolls.quiet_bind hpre (by reads_within) fun nv => ?_
+        cases nv with
+        | Pi a b =>
+          refine SuccessPolls.bind hpre (SuccessPolls.ofBody (inductive_unannotated_success ready1))
+            (fun r ready2 => ?_) fun _ h => absurd trivial h
+          rcases r with ⟨a1, c2⟩
+          refine SuccessPolls.bind hpre (SuccessPolls.checker fun q v ck' rest used clRun legal cut =>
+            checker_checked_local_success_control (by exact ready2) legal clRun cut) (fun r ready3 => ?_) fun r bad => ?_
+          · rcases r with ⟨val1 | e2, c3⟩
+            · refine SuccessPolls.lift_bind fun _ _ => ?_
+              refine SuccessPolls.quiet_bind hpre (by reads_within) fun _ => ?_
+              exact SuccessPolls.lift fun y hy _ => by cases Result.ok_injective hy; exact ready3
+            · exact SuccessPolls.lift fun y hy _ => by cases Result.ok_injective hy; exact ready3
+          · rcases r with ⟨v | e2, c3⟩
+            · exact absurd ⟨v, rfl⟩ bad
+            · refine refuses_lift fun y hy => ?_
+              cases Result.ok_injective hy
+              rintro ⟨x, hx⟩
+              cases hx
+        | _ => exact SuccessPolls.lift fun y hy _ => by cases Result.ok_injective hy; exact ready1
+      · rcases s with p | ⟨c2, i, v, e2, c3⟩
+        · exact SuccessPolls.lift fun y hy _ => by cases Result.ok_injective hy; exact ready2
+        · exact SuccessPolls.call fun q w mid hspec => hspec.2 ready2
+      · rcases s with p | t
+        · exact refuses_lift fun y hy => by cases Result.ok_injective hy; exact bad
+        · exact absurd trivial bad
+    · refine SuccessPolls.lift_bind fun s hs => ?_
+      cases Result.ok_injective hs
+      refine SuccessPolls.lift fun y hy accepted => ?_
+      cases Result.ok_injective hy
+      obtain ⟨_, h⟩ := accepted
+      cases h
+  · rcases r with ⟨v | e1, c1⟩
+    · exact absurd ⟨v, rfl⟩ bad
+    · refine refuses_lift_bind fun s hs => ?_
+      cases Result.ok_injective hs
+      refine refuses_lift fun y hy => ?_
+      cases Result.ok_injective hy
+      rintro ⟨x, hx⟩
+      cases hx
+
+theorem inductive_index_locals_success {own : Option InputId} {ck : check.Checker} {ty : U32}
+    (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.index_locals ck ty) okResult (fun r => r.2.en.aborted = false) := by
+  rw [Twin.Body.Kernel.inductive.index_locals.eq_body]
+  exact fun q w rest run => inductive_index_locals_loop_success ready run
+
+theorem inductive_motive_info_success {own : Option InputId} {ck : check.Checker} {i : inductive.Ind}
+    {params levels : Slice U32} {elim : U32} (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.motive_info ck i params levels elim) okResult
+      (fun r => r.2.en.aborted = false) := by
+  rw [Twin.Body.Kernel.inductive.motive_info.eq_body]
+  refine BodySuccess.bind (inductive_instantiate_pis_success ready) (fun r ready1 => ?_) fun r bad => ?_
+  · rcases r with ⟨val | e, c1⟩
+    · refine BodySuccess.bind (inductive_index_locals_success ready1) (fun r ready2 => ?_) fun r bad => ?_
+      · rcases r with ⟨val1 | e1, c2⟩
+        · refine BodySuccess.dite (fun hne => ?_) (fun hne => ?_)
+          · refine BodySuccess.lift fun x hx accepted => ?_
+            obtain ⟨_, _, hx⟩ := bind_eq_ok hx
+            cases Result.ok_injective hx
+            obtain ⟨_, h⟩ := accepted
+            cases h
+          · refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+            refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+            refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+            refine BodySuccess.bind (BodySuccess.checker fun q v ck' rest used clRun legal cut =>
+              checker_checked_local_success_control (by exact ready2) legal clRun cut) (fun r ready3 => ?_) fun r bad => ?_
+            · rcases r with ⟨val2 | e2, c3⟩
+              · refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
+                refine BodySuccess.lift_bind fun _ _ => ?_
+                refine BodySuccess.bind (checker_bind_success (by exact ready3)) (fun r ready4 => ?_) fun _ h => absurd trivial h
+                refine BodySuccess.bind (checker_bind_success (by exact ready4)) (fun r ready5 => ?_) fun _ h => absurd trivial h
+                refine BodySuccess.bind (BodySuccess.checker fun q v ck' rest used clRun legal cut =>
+                  checker_checked_local_success_control (by exact ready5) legal clRun cut) (fun r ready6 => ?_) fun r bad => ?_
+                · rcases r with ⟨val3 | e3, c6⟩
+                  all_goals exact BodySuccess.lift fun x hx _ => by cases Result.ok_injective hx; exact ready6
+                · rcases r with ⟨v | e3, c6⟩
+                  · exact absurd ⟨v, rfl⟩ bad
+                  · refine BodyRefuses.lift fun y hy => ?_
+                    cases Result.ok_injective hy
+                    rintro ⟨x, hx⟩
+                    cases hx
+              · refine BodySuccess.lift fun x hx accepted => ?_
+                cases Result.ok_injective hx
+                obtain ⟨_, h⟩ := accepted
+                cases h
+            · rcases r with ⟨v | e2, c3⟩
+              · exact absurd ⟨v, rfl⟩ bad
+              · refine BodyRefuses.lift fun y hy => ?_
+                cases Result.ok_injective hy
+                rintro ⟨x, hx⟩
+                cases hx
+        · refine BodySuccess.lift fun x hx accepted => ?_
+          cases Result.ok_injective hx
+          obtain ⟨_, h⟩ := accepted
+          cases h
+      · rcases r with ⟨v | e1, c2⟩
+        · exact absurd ⟨v, rfl⟩ bad
+        · refine BodyRefuses.lift fun y hy => ?_
+          cases Result.ok_injective hy
+          rintro ⟨x, hx⟩
+          cases hx
+    · refine BodySuccess.lift fun x hx accepted => ?_
+      cases Result.ok_injective hx
+      obtain ⟨_, h⟩ := accepted
+      cases h
+  · rcases r with ⟨v | e, c1⟩
+    · exact absurd ⟨v, rfl⟩ bad
+    · refine BodyRefuses.lift fun y hy => ?_
+      cases Result.ok_injective hy
+      rintro ⟨x, hx⟩
+      cases hx
+
+private theorem inductive_motive_infos_loop_success {own : Option InputId}
+    {params levels : Slice U32} {iter : core.slice.iter.Iter inductive.Ind} {ck : check.Checker} {elim : U32}
+    {infos : alloc.vec.Vec inductive.Info} {q rest : Cursor pureSignature}
+    {w : core.result.Result (alloc.vec.Vec inductive.Info) (error_ast.Error error.Diagnostic) × check.Checker}
+    (ready : ck.en.aborted = false)
+    (run : (Twin.Body.Kernel.inductive.motive_infos_loop params levels iter ck elim infos).eval
+      (Twin.Body.Kernel.inductive.motive_infos_loop params levels iter ck elim infos).entry q = .ok (w, rest)) :
+    SuccessPolls own okResult (fun r => r.2.en.aborted = false) q w rest := by
+  rw [Twin.Body.Kernel.inductive.motive_infos_loop.eq_body] at run
+  let spec (_ : Unit) (p : Slice U32 × Slice U32 × core.slice.iter.Iter inductive.Ind × check.Checker × U32 ×
+        alloc.vec.Vec inductive.Info)
+      (start : Cursor pureSignature)
+      (out : core.result.Result (alloc.vec.Vec inductive.Info) (error_ast.Error error.Diagnostic) × check.Checker)
+      (finish : Cursor pureSignature) : Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (p.2.2.2.1.en.aborted = false → SuccessPolls own okResult (fun r => r.2.en.aborted = false) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (params, levels, iter, ck, elim, infos) q w rest run).2 ready
+  intro _ ⟨ps, ls, it, c, el, is⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun readyC => ?_⟩
+  refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun r => r.2.en.aborted = false)) _)
+    callCore hcalls start value finish run
+  refine SuccessPolls.lift_bind fun x hx => ?_
+  rcases x with ⟨_ | i, it1⟩
+  · refine SuccessPolls.lift fun y hy _ => ?_
+    cases Result.ok_injective hy
+    exact readyC
+  · refine SuccessPolls.bind hpre (SuccessPolls.ofBody (inductive_motive_info_success readyC)) (fun r ready1 => ?_)
+      fun r bad => ?_
+    · rcases r with ⟨val | e, c1⟩
+      · refine SuccessPolls.lift_bind fun _ _ => ?_
+        exact SuccessPolls.call fun q w mid hspec => hspec.2 ready1
+      · refine SuccessPolls.lift fun y hy accepted => ?_
+        cases Result.ok_injective hy
+        obtain ⟨_, h⟩ := accepted
+        cases h
+    · rcases r with ⟨v | e, c1⟩
+      · exact absurd ⟨v, rfl⟩ bad
+      · refine refuses_lift fun y hy => ?_
+        cases Result.ok_injective hy
+        rintro ⟨x, hx⟩
+        cases hx
+
+theorem inductive_motive_infos_success {own : Option InputId} {ck : check.Checker} {inds : Slice inductive.Ind}
+    {params levels : Slice U32} {elim : U32} (ready : ck.en.aborted = false) :
+    BodySuccess own (Twin.Body.Kernel.inductive.motive_infos ck inds params levels elim) okResult
+      (fun r => r.2.en.aborted = false) := by
+  rw [Twin.Body.Kernel.inductive.motive_infos.eq_body]
+  refine BodySuccess.lift_bind fun it _ => ?_
+  exact fun q w rest run => inductive_motive_infos_loop_success ready run
 
 end Layered.Stateful.EvalPollSim
