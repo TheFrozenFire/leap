@@ -15199,7 +15199,7 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
     {Q : Prop} (hsp : BlockStageSpells k sp)
     (hmid : BlockStageAt mode s k g List.nil cur checks) (hinv : Model.Inv k)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
-    (hentryRows : RepRows s k g) (habsent : BlockFormerAbsent g inds)
+    (habsent : BlockFormerAbsent g inds)
     (hclosed : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
     (hprimary : BlockPrimaryFormersDenote cur inds b)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
@@ -15305,7 +15305,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     (hinv : Model.Inv k) (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hclosed : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
-    (hentryRows : RepRows s k g) (habsent : BlockFormerAbsent g inds)
+    (habsent : BlockFormerAbsent g inds)
     (hcheckedFormers : reg ≠ List.nil → BlockCheckedFormerHeads roots priv)
     (hrootScope : reg ≠ List.nil → BlockExpandedRootScope roots cur inds priv)
     (hrootCone : Q → reg ≠ List.nil → BlockExpandedRootCone roots k sp rs)
@@ -17001,19 +17001,21 @@ private def CanonicalGadgetRow (r : Model.Row) (binary : Bool) : Prop :=
       r.kind = .definition (.lam (.sort (.param p)) (.lam A (.bound 1))) h
 
 private theorem gadget_row_read {s cur : parse.Input} {k : Model.K} {g : RepGhost}
-    {binary : Bool} {key : U32}
-    (rows : RepRows s k g) (grow : ArenasExtend s cur) (gadget : GadgetOK cur.t g.rows binary key) :
+    {rows : List Model.Row} {binary : Bool} {key : U32}
+    (envRows : EnvRows s.env g.rows) (backward : ∀ h raw, g.rows h = some raw → ∃ r ∈ rows, DenotesRow s raw r)
+    (rowsSafe : rows.filter Model.Row.safe = Model.logical k.entries) (grow : ArenasExtend s cur) (gadget : GadgetOK cur.t g.rows binary key) :
     ∃ n r, DenotesName cur key n ∧ r ∈ Model.logical k.entries ∧ r.name = n ∧
       r.unsafeFlag = false ∧ r.partialFlag = false ∧ CanonicalGadgetRow r binary := by
   obtain ⟨d, value, hints, sort, body, l, p, hit, kind, safe, total, params, atValue, atSort, atLevel,
     unary, binaryBody⟩ := gadget
-  obtain ⟨r, mem, den⟩ := rows.sound key d hit
+  obtain ⟨r, mem, den⟩ := backward key d hit
   have den := den.mono grow
   have safe' := den.unsafeEq.symm.trans safe
   have total' := den.partialEq.symm.trans total
-  have hmem : r ∈ Model.logical k.entries := List.mem_filter.mpr
-    ⟨mem, by simp only [safe', total', Bool.not_false, Bool.and_self]⟩
-  have keyDen : DenotesName cur key r.name := (rows.envRows.names key d hit) ▸ den.name
+  have hmem : r ∈ Model.logical k.entries := by
+    rw [← rowsSafe]
+    exact List.mem_filter.mpr ⟨mem, by simp only [Model.Row.safe, safe', total', Bool.not_false, Bool.and_self]⟩
+  have keyDen : DenotesName cur key r.name := (envRows.names key d hit) ▸ den.name
   refine ⟨r.name, r, keyDen, hmem, rfl, safe', total', ?_⟩
   have hparams := den.params
   rw [params] at hparams
@@ -17047,7 +17049,9 @@ private theorem gadget_row_read {s cur : parse.Input} {k : Model.K} {g : RepGhos
     exact ⟨p', A, hh, paramNames, by rw [kr, DenotesTerm.functional valueRead hresult]⟩
 
 private theorem front_gadget_names {s cur : parse.Input} {k : Model.K} {g : RepGhost}
-    (rows : RepRows s k g) (grow : ArenasExtend s cur) (phys : RepStoreCore cur g.rows)
+    {rows : List Model.Row} (envRows : EnvRows s.env g.rows)
+    (backward : ∀ h raw, g.rows h = some raw → ∃ r ∈ rows, DenotesRow s raw r)
+    (rowsSafe : rows.filter Model.Row.safe = Model.logical k.entries) (grow : ArenasExtend s cur) (phys : RepStoreCore cur g.rows)
     (cached : CachedContextOK cur) (total : NameMapTotal cur.env) (route : SpellingRouteTotal cur) :
     ∃ (gadgets : inductive.Gadgets) (unary binary : List Model.Name),
       inductive.Gadgets.find cur.t cur.env cur.context = .ok gadgets ∧
@@ -17083,7 +17087,7 @@ private theorem front_gadget_names {s cur : parse.Input} {k : Model.K} {g : RepG
     | cons key tail ih =>
       intro valid
       obtain ⟨n, r, hname, hrow, hkey, safe, total, shape⟩ :=
-        gadget_row_read rows grow (valid key List.mem_cons_self)
+        gadget_row_read envRows backward rowsSafe grow (valid key List.mem_cons_self)
       obtain ⟨ns, rel, sound⟩ := ih (fun key mem => valid key (List.mem_cons_of_mem _ mem))
       refine ⟨n :: ns, .cons hname rel, ?_⟩
       intro m hm
@@ -17104,11 +17108,12 @@ private theorem front_gadget_names {s cur : parse.Input} {k : Model.K} {g : RepG
 
 /-- S0's gadget observation supplies the layout of the canonical gadgets before generation. -/
 private theorem block_flat_front_gadgets {s₁ cur : parse.Input} {k : Model.K}
-    {g : RepGhost} {ctr : Nat} {checks : nbe.Store}
-    (hrep : Rep s₁ k g ctr) (h : BlockStageNeutral s₁ g (Model.allRows k.entries) List.nil cur checks) :
+    {g : RepGhost} {rows : List Model.Row} {checks : nbe.Store}
+    (hin : BlockInputNeutral s₁ k g rows) (h : BlockStageNeutral s₁ g rows List.nil cur checks) :
     ∃ unary binary, BlockStageGadgets cur unary binary ∧ GadgetsOK (logical k.entries) unary binary := by
   obtain ⟨gadgets, unary, binary, found, uNames, bNames, checked⟩ :=
-    front_gadget_names hrep.2.2.2.1 h.arenas h.store h.context h.nameMapTotal h.spellingRoute
+    front_gadget_names hin.store.envRows hin.backward hin.rowsSafe h.arenas h.store h.context h.nameMapTotal
+      h.spellingRoute
   exact ⟨unary, binary, ⟨gadgets, found, uNames, bNames⟩, checked⟩
 
 private theorem block_param_bounds {s : parse.Input} {params : alloc.vec.Vec U32}
@@ -18177,14 +18182,13 @@ private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.
   obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
   obtain ⟨r, hr, hname⟩ := List.mem_map.mp hrn
   have hrall : r ∈ Model.allRows k.entries := (List.mem_filter.mp hr).1
-  have hforward : RepRowsForward cur k g := by
-    simpa [rowsAfter, RepRowsForward] using hfront.stage.forward
-  obtain ⟨n, raw, hrow, hden⟩ := hforward r hrall
+  obtain ⟨n, raw, hrowAfter, hden⟩ := hfront.stage.forward r hrall
+  have hrow : g.rows n = some raw := by simpa [rowsAfter] using hrowAfter
   have hsig := hfront.denotes.2.2.2.2.2.2.2.2
   obtain ⟨j, rfl⟩ := List.mem_iff_get.mp hi
   have hj : j.val < inds.val.length := hfront.primaryCount.symm ▸ j.isLt
   have hd := (forall₂_getElem hsig j.val hj j.isLt).1.1
-  have hlookup := hfront.stage.store.envRows.names n raw (by simpa [rowsAfter] using hrow)
+  have hlookup := hfront.stage.store.envRows.names n raw hrowAfter
   have hk := DenotesName.inj hfront.stage.store.keys hd (hname ▸ hden.name)
   have hn : inds.val[j.val].d.name ∈
       (alloc.vec.Vec.deref inds).val.map (·.d.name) ++
@@ -19939,7 +19943,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   obtain ⟨roots, hOutss, hRoots, hRootsPrimary, hFlatInputs, hFlat⟩ :=
     block_flat_roots (inds := alloc.vec.Vec.deref inds) (ctors := alloc.vec.Vec.deref ctors)
       (by simpa only [vec_deref_val] using hfront.denotes) hSeeds
-  obtain ⟨unary, binary, hGadgets, hGadgetsOK⟩ := block_flat_front_gadgets hrep hfront.stage
+  obtain ⟨unary, binary, hGadgets, hGadgetsOK⟩ := block_flat_front_gadgets (BlockInputNeutral.of_rep hrep) hfront.stage
   let raw := blockFlatFinalRaw first inds ctors generated recursive reflexive result idx
   let rs := blockFlatRows out raw
   have hAbsent : BlockFormerAbsent g (alloc.vec.Vec.deref inds) := by
@@ -19949,7 +19953,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   obtain ⟨hS2, hLocals2, hEnv2, hCtx2, hTag2, hLv2, hGad2, _, hResBound, hIdxBound, ⟨G1, Δ1, hInv1⟩,
     res, indices, P, binders, hRes, hIndices, hIndicesLen, hIdxLen, hRootsFields, hPCount, hPOrder,
     hParams2, hFormersOpen, hReads2⟩ :=
-    block_stage_formers (mode := .outer) (rs := rs) (Q := True) hsp hfront.stage hinv hfront.inputs hrep.2.2.2.1 hAbsent
+    block_stage_formers (mode := .outer) (rs := rs) (Q := True) hsp hfront.stage hinv hfront.inputs hAbsent
       (by simpa only [vec_deref_val] using hfront.closed.1) hfront.primary
       hRoots hRootsPrimary (fun empty => (empty rfl).elim) (fun _ empty => (empty rfl).elim)
       hGadgets hfront.params hfront.universes hLevels hSel1 hStart1 hRun1
@@ -19986,7 +19990,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   obtain ⟨hS4, hEnv4, hCtx4, hTag4, ⟨G2, Δ2, hInv2, hRetained2⟩, hProgress4, hLv4, hGad4,
     hParams4, hLocals4, hRefs4, trees, hTreesIf, hOrdinary, hShapes, hCounts, hReads4, hPublic4⟩ :=
     block_stage_ctors (mode := .outer) (rs := rs) (Q := True) hsp hS3 hTag1 hInv1 hinv hInputs3 hClosedCtors3 hRoots3
-      hrep.2.2.2.1 hAbsent (fun empty => (empty rfl).elim)
+      hAbsent (fun empty => (empty rfl).elim)
       (fun empty => (empty rfl).elim) (fun _ empty => (empty rfl).elim) hDistinct
       hRetained1 hLv3 hGad3 hRecursive hDeclare2 (by simpa only [vec_deref_val] using hNames') (fun _ => hFlat3) (fun _ => hFlat)
       hParams3 hLocals3 ⟨hPCount, hPOrder⟩ hfront.params.1
@@ -20551,7 +20555,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
   let ns := alloc.vec.Vec.deref recnames
   change generateNestedReply reply cur checks is cs ns .Generated = _ at hrun
   obtain ⟨hden, hfresh, hsafeb, hps, hhdr⟩ := block_nested_front_facts hfront
-  obtain ⟨unary, binary, hGadgets, _⟩ := block_flat_front_gadgets hrep hfront.stage
+  obtain ⟨unary, binary, hGadgets, _⟩ := block_flat_front_gadgets (BlockInputNeutral.of_rep hrep) hfront.stage
   obtain ⟨calls⟩ := nested_public_calls hfront.inputs.2.1 hmay hrun
   obtain ⟨input1, input2, input3, input4, input5, input6, input7, input8, input9, checks1, checks4,
     freshChecks, store7, store8, start, nst, nst', order, aux, recmap, rec, refl, res, indexes, restored,

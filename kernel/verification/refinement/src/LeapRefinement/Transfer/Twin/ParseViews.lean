@@ -349,6 +349,367 @@ theorem parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOption
     (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord c.1 c.2 = ok r
   exact Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
 
+/-- A returning run of `quotient.prerequisite_of` gives the source equation: it reads the environment's
+name map, and on a hit, a root input resolves the name through `visible_constant`. -/
+theorem quotient.prerequisite_of_src {input : parse.Input} {text : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
+    (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of input text).eval
+      (Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of input text).entry q = ok (r, rest)) :
+    quotient.prerequisite_of input text = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.quotient.prerequisite_of.eq_body] at h
+  unfold quotient.prerequisite_of
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  rw [hm, bind_ok]
+  have hm' : m = alloc.sync.Arc.deref input.env.name_map := (Result.ok_injective hm).symm
+  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
+    (fun fm hfm => hnm fm (by rw [hm'] at hfm; exact hfm)) hq hg
+  rw [hg', bind_ok]
+  obtain ⟨u, hu⟩ := body_prefix _ _ hg
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+    rw [hb, bind_ok]
+    by_cases hbool : b = true
+    · replace h := (body_dite_pos hbool).symm.trans h
+      simp only [hbool, ↓reduceIte]
+      obtain ⟨v, mid2, hvis, h⟩ := body_bind_ok h
+      have hvis' : parse.views.Input.visible_constant input val = ok v :=
+        parse.views.Input.visible_constant_src hloc hq1 hvis
+      rw [hvis', bind_ok]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hbool).symm.trans h
+      simp only [hbool, ↓reduceIte, Bool.false_eq_true]
+      exact (body_lift_ok h).1
+
+/-- A returning run of `DependencyWalk.declaration_resolving` gives the source equation. Only the
+`env.Kind.Quot` arm reads the name map; every other arm and the three dependency loops are pure. -/
+theorem inductive.dependencies.DependencyWalk.declaration_resolving_src
+    {self : inductive.dependencies.DependencyWalk} {input : parse.Input} {d : env.Decl}
+    {seen_names needed : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {missing : Usize} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : inductive.dependencies.DependencyWalk ×
+      (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+      (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) × Usize}
+    (hnm : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hloc : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash input.views.local = ok len → len ≠ 0#usize →
+      ∀ fm, input.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+        self input d seen_names needed missing).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving
+        self input d seen_names needed missing).entry q = ok (r, rest)) :
+    inductive.dependencies.DependencyWalk.declaration_resolving
+      self input d seen_names needed missing = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.declaration_resolving.eq_body] at h
+  unfold inductive.dependencies.DependencyWalk.declaration_resolving
+  obtain ⟨v, hv, h⟩ := body_bind_lift_ok h
+  rw [hv, bind_ok]
+  dsimp only at h ⊢
+  cases hk : d.kind with
+  | Definition value _ =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Inductive _ _ _ _ _ _ _ _ _ =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Constructor _ _ _ =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Recursor _ _ _ _ _ _ _ =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Quot kind =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    obtain ⟨o, mid1, ho, h⟩ := body_bind_ok h
+    have ho' : quotient.prerequisite_of input (toStr "Eq") = ok o :=
+      quotient.prerequisite_of_src hnm hloc hq ho
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ ho
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := by
+      rw [hpre] at hq; exact allReplies_suffix hq
+    rw [ho', bind_ok]
+    cases o with
+    | none =>
+      dsimp only at h ⊢
+      obtain ⟨t, ht, h⟩ := body_bind_lift_ok h
+      rw [ht, bind_ok]
+      obtain ⟨v1, sn1, n1, m1⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      by_cases hm : (m1 != 0#usize) = true
+      · replace h := (body_dite_pos hm).symm.trans h
+        rw [ite_eq_left hm]
+        obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+        rw [hs, bind_ok]
+        obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+        rw [hb, bind_ok]
+        obtain ⟨b1, hb1, h⟩ := body_bind_lift_ok h
+        rw [hb1, bind_ok]
+        by_cases hb1' : b1 = true
+        · replace h := (body_dite_pos hb1').symm.trans h
+          rw [ite_eq_left hb1']
+          obtain ⟨o1, _, ho1, h⟩ := body_bind_ok h
+          have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
+            quotient.prerequisite_of_src hnm hloc hq1 ho1
+          rw [ho1', bind_ok]
+          cases o1 with
+          | none =>
+            dsimp only at h ⊢
+            exact (body_lift_ok h).1
+          | some nm2 =>
+            exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hb1').symm.trans h
+          rw [ite_eq_right hb1']
+          dsimp only at h ⊢
+          exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hm).symm.trans h
+        rw [ite_eq_right hm]
+        dsimp only at h ⊢
+        exact (body_lift_ok h).1
+    | some nm =>
+      dsimp only at h ⊢
+      obtain ⟨t, ht, h⟩ := body_bind_lift_ok h
+      rw [ht, bind_ok]
+      obtain ⟨v1, sn1, n1, m1⟩ := t
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      by_cases hm : (m1 != 0#usize) = true
+      · replace h := (body_dite_pos hm).symm.trans h
+        rw [ite_eq_left hm]
+        obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+        rw [hs, bind_ok]
+        obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+        rw [hb, bind_ok]
+        obtain ⟨b1, hb1, h⟩ := body_bind_lift_ok h
+        rw [hb1, bind_ok]
+        by_cases hb1' : b1 = true
+        · replace h := (body_dite_pos hb1').symm.trans h
+          rw [ite_eq_left hb1']
+          obtain ⟨o1, _, ho1, h⟩ := body_bind_ok h
+          have ho1' : quotient.prerequisite_of input (toStr "Quot.mk") = ok o1 :=
+            quotient.prerequisite_of_src hnm hloc hq1 ho1
+          rw [ho1', bind_ok]
+          cases o1 with
+          | none =>
+            dsimp only at h ⊢
+            exact (body_lift_ok h).1
+          | some nm2 =>
+            exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hb1').symm.trans h
+          rw [ite_eq_right hb1']
+          dsimp only at h ⊢
+          exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hm).symm.trans h
+        rw [ite_eq_right hm]
+        dsimp only at h ⊢
+        exact (body_lift_ok h).1
+  | Axiom =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Opaque =>
+    rw [hk] at h
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+/-- The `current_module_is` closure looks the captured module up in the captured view's module map. -/
+theorem parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {c : parse.views.Input.current_module_is.closure} {tupled_args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hmod : ∀ fm, c.1.views.modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        c tupled_args).entry q = ok (r, rest)) :
+    parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body]
+    at h
+  unfold parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+  change Std.bind
+    (storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord
+      c.1.views.modules c.2) _ = ok r
+  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hmod hq hg
+  rw [hg', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- `Input::current_module_is` tests whether the current ordinal equals the lookup of the supplied module in
+`views.modules`. -/
+theorem parse.views.Input.current_module_is_src {self : parse.Input} {module : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hmod : ∀ fm, self.views.modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is self module).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is self module).entry q = ok (r, rest)) :
+    parse.views.Input.current_module_is self module = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.current_module_is.eq_body] at h
+  unfold parse.views.Input.current_module_is core.option.Option.is_some_and
+  generalize hc : self.views.current = cur at h ⊢
+  cases cur with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    exact parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      hmod hq h
+
+/-- The `in_root_view` closure delegates to `current_module_is`. -/
+theorem parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {c : parse.Input.in_root_view.closure} {tupled_args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hmod : ∀ fm, c.views.modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        c tupled_args).entry q = ok (r, rest)) :
+    parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body]
+    at h
+  exact parse.views.Input.current_module_is_src hmod hq h
+
+/-- `Input::in_root_view` tests the root view's module index. -/
+theorem parse.Input.in_root_view_src {self : parse.Input} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hmod : ∀ fm, self.views.modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view self).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view self).entry q = ok (r, rest)) :
+    parse.Input.in_root_view self = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.in_root_view.eq_body] at h
+  unfold parse.Input.in_root_view core.option.Option.is_some_and
+  generalize hr : self.root_view = rv at h ⊢
+  cases rv with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    exact parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      hmod hq h
+
+/-- A returning pure run of `Input::name_native_module` gives the source equation. -/
+theorem parse.views.Input.name_native_module_src {self : parse.Input} {module : U32} {name_ : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
+    (hmod : ∀ fm, self.views.modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnm : ∀ fm, self.views.native_modules.flat = some fm →
+      FlatBaseOK Kernel.PairU32ArcStr.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hni : ∀ fm, self.views.native_indices.flat = some fm →
+      FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module self module name_).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module self module name_).entry q =
+        ok (r, rest)) :
+    parse.views.Input.name_native_module self module name_ = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module.eq_body] at h
+  unfold parse.views.Input.name_native_module
+  obtain ⟨r0, hr0, h⟩ := body_bind_lift_ok h
+  rw [hr0, bind_ok]
+  cases r0 with
+  | Err e => exact (body_lift_ok h).1
+  | Ok u =>
+    dsimp only at h ⊢
+    by_cases htx : core.option.Option.is_some self.transaction = true
+    · replace h := (body_dite_pos htx).symm.trans h
+      simp only [htx, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg htx).symm.trans h
+      simp only [htx, ↓reduceIte, Bool.false_eq_true]
+      obtain ⟨b1, hb1, h⟩ := body_bind_lift_ok h
+      rw [hb1, bind_ok]
+      by_cases hb1' : b1 = true
+      · replace h := (body_dite_pos hb1').symm.trans h
+        simp only [hb1', ↓reduceIte]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hb1').symm.trans h
+        simp only [hb1', ↓reduceIte, Bool.false_eq_true]
+        obtain ⟨b2, mid2, hg2, h⟩ := body_bind_ok h
+        have hg2' := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hmod hq hg2
+        obtain ⟨u2, hu2⟩ := body_prefix _ _ hg2
+        have hq1 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq)
+        rw [hg2', bind_ok]
+        by_cases hb2 : b2 = true
+        · replace h := (body_dite_pos hb2).symm.trans h
+          simp only [hb2, ↓reduceIte]
+          exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hb2).symm.trans h
+          simp only [hb2, ↓reduceIte, Bool.false_eq_true]
+          obtain ⟨b3, mid3, hg3, h⟩ := body_bind_ok h
+          have hg3' := Leap.Host.Accessors.mapContainsKey_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr
+            hnm hq1 hg3
+          obtain ⟨u3, hu3⟩ := body_prefix _ _ hg3
+          have hq2 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hu3 ▸ hq1)
+          rw [hg3', bind_ok]
+          by_cases hb3 : b3 = true
+          · replace h := (body_dite_pos hb3).symm.trans h
+            simp only [hb3, ↓reduceIte]
+            exact (body_lift_ok h).1
+          · replace h := (body_dite_neg hb3).symm.trans h
+            simp only [hb3, ↓reduceIte, Bool.false_eq_true]
+            obtain ⟨b4, mid4, hg4, h⟩ := body_bind_ok h
+            have hg4' :=
+              Leap.Host.Accessors.mapContainsKey_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
+                hni hq2 hg4
+            obtain ⟨u4, hu4⟩ := body_prefix _ _ hg4
+            have hq3 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hu4 ▸ hq2)
+            rw [hg4', bind_ok]
+            by_cases hb4 : b4 = true
+            · replace h := (body_dite_pos hb4).symm.trans h
+              simp only [hb4, ↓reduceIte]
+              exact (body_lift_ok h).1
+            · replace h := (body_dite_neg hb4).symm.trans h
+              simp only [hb4, ↓reduceIte, Bool.false_eq_true]
+              obtain ⟨name1, hname1, h⟩ := body_bind_lift_ok h
+              rw [hname1, bind_ok]
+              obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+              rw [ha, bind_ok]
+              obtain ⟨m, mid5, hins1, h⟩ := body_bind_ok h
+              have hins1' := Leap.Host.Accessors.mapInsert_U32_Arc_Str_EqU32_CloneU32_PairU32ArcStr
+                hnm hq3 hins1
+              obtain ⟨u5, hu5⟩ := body_prefix _ _ hins1
+              have hq4 : AllReplies (LegalReply pureClosures own) mid5 := allReplies_suffix (hu5 ▸ hq3)
+              rw [hins1', bind_ok]
+              obtain ⟨m1, mid6, hins2, h⟩ := body_bind_ok h
+              have hins2' :=
+                Leap.Host.Accessors.mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32
+                  hni hq4 hins2
+              rw [hins2', bind_ok]
+              exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
