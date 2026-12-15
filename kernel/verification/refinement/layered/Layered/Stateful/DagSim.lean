@@ -7192,6 +7192,79 @@ private theorem hostSim_commit_rollback
               exact hsim.tokens.openMarkModDisjoint x inpX pos m mId mc hx' hm
                 (hmodDrop mId mc htok) } }
 
+private theorem stepReadable_commit_rollback
+    {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {k i : Nat} {tr : TranscriptM6}
+    {j : InputId} {cp : ModuleTokenId} {arg : AbiModuleArg} {prov : Model.Provenance}
+    {e : error_ast.Error error.Diagnostic}
+    {gPre : InputId → RepGhost} {cpStackPre : InputId → List OpenCp}
+    {smIn smOut : SavedMark} {srest : List SavedMark} {cpRest : List OpenCp}
+    {s' : parse.Input}
+    (hevAt : tr[i]? = some ⟨.commitModuleArtifact j cp arg prov, .Err e⟩)
+    (howns : OwnsModule tr i j cp) (hisRoll : IsRollbackAtM6 tr i)
+    (hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x)
+    (hmsJ : ms k (i + 1) j = meaningOfInput s')
+    (hmeanEq : meaningOfInput s' = meaningOfInput smOut.inpC)
+    (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
+    (hgm : (gPre j).marks = smIn :: smOut :: srest)
+    (hcpList : cpStackPre j = .modInner cp :: .modOuter cp :: cpRest)
+    (huniqRoll : ∀ j₁ j₂ iid, (⟨.commitModuleArtifact j cp arg prov, .Err e⟩ : EventM6).input? = some iid →
+      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂) :
+    StepReadableM6 F W ms k i tr ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ := by
+  refine
+    { built := fun _ _ h => by cases h
+      inspected := fun _ _ h => by cases h
+      named := fun _ _ _ h => by cases h
+      kept := fun x hx => by
+        by_cases hxj : x = j
+        · subst x
+          rcases hx with hne | hnoR
+          · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
+          · exact absurd hisRoll hnoR
+        · rw [hmsOther x hxj]; exact Meaning.le_refl _
+      otherInput := fun x hx => by
+        have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+        exact hmsOther x hne
+      restored := fun j0 iid hinp hroll0 => by
+        have hxj : iid = j := Option.some.inj
+          (by simpa [EventM6.input?, CallM6.targetInput] using hinp.symm)
+        subst iid
+        obtain ⟨j1, hj1, hm1, hcp1⟩ := hmarks j 1 smOut (by rw [hgm]; rfl)
+        rw [hcpList] at hcp1
+        obtain ⟨M1, htr1⟩ := hcp1
+        have hroll1 : RollsBackToM6 tr i j1 :=
+          ⟨_, hevAt, Or.inr ⟨j, cp, M1, Or.inr ⟨arg, prov, e, rfl, howns⟩, htr1⟩⟩
+        have hjEq : j0 = j1 := huniqRoll j0 j1 j hinp hroll0 hroll1
+        subst hjEq
+        rw [hmsJ, hmeanEq, hm1]
+      declared := fun _ _ h => by cases h
+      thawInherits := fun _ _ _ _ _ h => by cases h
+      loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
+
+private theorem marksMatch_commit_rollback
+    {tr : TranscriptM6} {ms : Nat → InputId → Meaning} {i : Nat}
+    {j : InputId} {cp : ModuleTokenId} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List OpenCp} {g' : RepGhost} {cpRest : List OpenCp}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    (hmarks : MarksMatchTranscriptM6 tr ms gPre cpStackPre i)
+    (hgm : (gPre j).marks = smIn :: smOut :: srest)
+    (hcpList : cpStackPre j = .modInner cp :: .modOuter cp :: cpRest)
+    (hgMarkAt : ∀ (pos : Nat) (m : SavedMark), g'.marks[pos]? = some m →
+      ∃ m0 : SavedMark, srest[pos]? = some m0 ∧ meaningOfInput m.inpC = meaningOfInput m0.inpC) :
+    MarksMatchTranscriptM6 tr ms (Function.update gPre j g')
+      (Function.update cpStackPre j cpRest) (i + 1) := by
+  intro x pos m hm
+  by_cases hxj : x = j
+  · subst x
+    rw [Function.update_self] at hm ⊢
+    obtain ⟨m0, hm0, hmean0⟩ := hgMarkAt pos m hm
+    obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks j (pos + 2) m0 (by rw [hgm]; exact hm0)
+    rw [hcpList] at hcpj0
+    exact ⟨j0, Nat.lt_succ_of_lt hj0, hmean0.trans hmj0, hcpj0⟩
+  · rw [Function.update_of_ne hxj] at hm ⊢
+    obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks x pos m hm
+    exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
+
 /-- Simple-host single-step proof for `.commitModuleArtifact` (`Ok (bytes, hash)` publishing a
 certified `CertSection`, unowned `Err` leaving state untouched, and owned `Err` rolling back
 both `(modInner, modOuter)` checkpoints). -/
@@ -7961,46 +8034,12 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   · have hne' : ¬ (EventM6.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
                       simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
                     simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-                · refine
-                    { built := fun _ _ h => by cases h
-                      inspected := fun _ _ h => by cases h
-                      named := fun _ _ _ h => by cases h
-                      kept := fun x hx => by
-                        by_cases hxj : x = j
-                        · subst x
-                          rcases hx with hne | hnoR
-                          · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
-                          · exact absurd hisRoll hnoR
-                        · rw [hmsOther x hxj]; exact Meaning.le_refl _
-                      otherInput := fun x hx => by
-                        have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
-                        exact hmsOther x hne
-                      restored := fun j0 iid hinp hroll0 => by
-                        have hxj : iid = j := Option.some.inj
-                          (by simpa [EventM6.input?, CallM6.targetInput] using hinp.symm)
-                        subst iid
-                        obtain ⟨j1, hj1, hm1, hcp1⟩ := hmarks j 1 smOut0 (by rw [hgm]; rfl)
-                        rw [hcpList] at hcp1
-                        obtain ⟨M1, htr1⟩ := hcp1
-                        have hroll1 : RollsBackToM6 tr i j1 :=
-                          ⟨_, hevAt, Or.inr ⟨j, cp, M1, Or.inr ⟨arg, prov, e, rfl, howns⟩, htr1⟩⟩
-                        have hjEq : j0 = j1 := huniqRoll j0 j1 j hinp hroll0 hroll1
-                        subst hjEq
-                        rw [hmsJ, hmeanEq, hm1]
-                      declared := fun _ _ h => by cases h
-                      thawInherits := fun _ _ _ _ _ h => by cases h
-                      loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
-                · intro x pos m hm
-                  by_cases hxj : x = j
-                  · subst x
-                    rw [Function.update_self] at hm ⊢
-                    obtain ⟨m0, hm0, _, _, hmean0⟩ := hgMarkAt pos m hm
-                    obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks j (pos + 2) m0 (by rw [hgm]; exact hm0)
-                    rw [hcpList] at hcpj0
-                    exact ⟨j0, Nat.lt_succ_of_lt hj0, hmean0.trans hmj0, hcpj0⟩
-                  · rw [Function.update_of_ne hxj] at hm ⊢
-                    obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks x pos m hm
-                    exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
+                · exact stepReadable_commit_rollback hevAt howns hisRoll hmsOther hmsJ hmeanEq
+                    hmarks hgm hcpList huniqRoll
+                · apply marksMatch_commit_rollback hmarks hgm hcpList
+                  intro pos m hm
+                  obtain ⟨m0, hm0, _, _, hmean0⟩ := hgMarkAt pos m hm
+                  exact ⟨m0, hm0, hmean0⟩
                 · intro fid fr hfr
                   rw [hrenEq]
                   obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ :=
