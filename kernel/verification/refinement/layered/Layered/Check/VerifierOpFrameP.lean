@@ -15,13 +15,26 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Accessors Leap.S
 
 namespace Layered.Check.VFP
 
+begin_verifier_frameP bits_function_schemas 8 :
+    ∀ {rows Δ} {self out : native.Verifier} {b : native.Bits} {function : Std.U32} {values : Array Bool 4#usize} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature},
+      VS rows Δ self → AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (Twin.Body.Kernel.native.Verifier.bits_function_schemas self b function values).eval (Twin.Body.Kernel.native.Verifier.bits_function_schemas self b function values).entry q = Result.ok ((res, out), rest) →
+      Live self function →
+      Step self out ∧ (res = some () → VS rows Δ out) =>
+  intro rows Δ self out b function values res o q rest hv legal call h_function
+  vstartP Twin.Body.Kernel.native.Verifier.bits_function_schemas.eq_body
+
+split_verifier_frameP bits_function_schemas 8
+split_verifier_frameP bits_function_schemas 8
+split_verifier_frameP bits_function_schemas 8
+split_verifier_frameP bits_function_schemas 8
+
 theorem bits_function_schemas {rows Δ} {self out : native.Verifier} {b : native.Bits} {function : Std.U32} {values : Array Bool 4#usize} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.bits_function_schemas self b function values).eval (Twin.Body.Kernel.native.Verifier.bits_function_schemas self b function values).entry q = Result.ok ((res, out), rest))
     (h_function : Live self function := by vlive) :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.bits_function_schemas.eq_body
-  vrunP
+  finish_verifier_frameP bits_function_schemas
 
 theorem decides_bool {rows Δ} {self out : native.Verifier} {l : native.Logic} {eq : Std.U32} {dec_eq_bool : Std.U32} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
@@ -31,13 +44,25 @@ theorem decides_bool {rows Δ} {self out : native.Verifier} {l : native.Logic} {
   vstartP Twin.Body.Kernel.native.Verifier.decides_bool.eq_body
   vrunP
 
+begin_verifier_frameP dite_schemas 8 :
+    ∀ {rows Δ} {self out : native.Verifier} {l : native.Logic} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature},
+      VS rows Δ self → AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (Twin.Body.Kernel.native.Verifier.dite_schemas self l).eval (Twin.Body.Kernel.native.Verifier.dite_schemas self l).entry q = Result.ok ((res, out), rest) →
+      Step self out ∧ (res = some () → VS rows Δ out) =>
+  intro rows Δ self out l res o q rest hv legal call
+  vstartP Twin.Body.Kernel.native.Verifier.dite_schemas.eq_body
+
+split_verifier_frameP dite_schemas 8
+split_verifier_frameP dite_schemas 8
+split_verifier_frameP dite_schemas 8
+split_verifier_frameP dite_schemas 8
+
 theorem dite_schemas {rows Δ} {self out : native.Verifier} {l : native.Logic} {res : Option Unit} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
     (call : (Twin.Body.Kernel.native.Verifier.dite_schemas self l).eval (Twin.Body.Kernel.native.Verifier.dite_schemas self l).entry q = Result.ok ((res, out), rest))
     :
     Step self out ∧ (res = some () → VS rows Δ out) := by
-  vstartP Twin.Body.Kernel.native.Verifier.dite_schemas.eq_body
-  vrunP
+  finish_verifier_frameP dite_schemas
 
 theorem fix_common {rows Δ} {self out : native.Verifier} {c : native.Closure} {res : Option (native.Logic × native.Fuel × native.Fix)} {o : Option InputId} {q rest : Cursor pureSignature}
     (hv : VS rows Δ self) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q := by assumption)
