@@ -646,17 +646,9 @@ private theorem openTerm_closedAt_mono_cv {t : OpenTerm} {d₁ d₂ : Nat} (hle 
   | letE _ _ _ ih1 ih2 ih3 => exact ⟨ih1 hle h.1, ih2 hle h.2.1, ih3 (Nat.add_le_add_right hle 1) h.2.2⟩
   | proj _ _ _ ih => exact ih hle h
 
-private theorem openTerm_shift_apps_cv (n : Nat) (f : OpenTerm) (xs : List OpenTerm) :
-    (f.apps xs).shift n = (f.shift n).apps (xs.map (OpenTermH.shift · n)) :=
-  openTerm_mapVars_apps_cv _ _ 0 f xs
-
 private theorem openTerm_substOne_apps_cv (v : OpenTerm) (d : Nat) (f : OpenTerm) (xs : List OpenTerm) :
     (f.apps xs).substOne v d = (f.substOne v d).apps (xs.map (OpenTermH.substOne · v d)) :=
   openTerm_mapVars_apps_cv _ _ d f xs
-
-private theorem openTerm_shift_of_closedAt_cv {t : OpenTerm} (hcl : t.ClosedAt 0) (n : Nat) :
-    t.shift n = t :=
-  openTerm_mapVars_id_closed_cv (fun _ i hi => by simp [hi]) (fun _ _ => rfl) 0 hcl
 
 private theorem openTerm_substOne_of_closedAt_cv {t : OpenTerm} (hcl : t.ClosedAt 0) (v : OpenTerm) (d : Nat) :
     t.substOne v d = t :=
@@ -1369,26 +1361,6 @@ private theorem wr_strictMono {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
   have hm := inst.perm_ord_mono (bev.entryDecor_eq a) (bev.entry a).sort c f₁ f₂ h
   simpa only [wr, Fin.val_cast] using hm
 
-private theorem wr_ne_wrRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
-    (bev : BlockEv P b syn) (a : Fin syn.registry.length)
-    (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
-    (fd : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields)
-    (r_f : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nrecFields) :
-    (wr bev a c fd).val ≠ (wrRec bev a c r_f).val := by
-  intro heq
-  let perm := (bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c
-  let p1 : Fin ((bev.entry a).J.allCtorArity (.inl (bev.entry a).sort) c) :=
-    ⟨fd.val, by dsimp [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩
-  let p2 : Fin ((bev.entry a).J.allCtorArity (.inl (bev.entry a).sort) c) :=
-    ⟨((bev.entry a).J.ctors (bev.entry a).sort c).nfields + r_f.val,
-      by dsimp [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩
-  have hfin : perm.toLean p1 = perm.toLean p2 := Fin.ext (by simpa [wr, wrRec, perm, p1, p2] using heq)
-  have h1 := congrArg perm.toMeta hfin
-  rw [perm.right_inv, perm.right_inv] at h1
-  have hval := congrArg Fin.val h1
-  dsimp [p1, p2] at hval
-  omega
-
 private theorem wr_or_wrRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -1681,30 +1653,6 @@ private theorem ordBefore_wrRec_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSy
           Fin (bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))).nf) = g := Fin.ext hr'
       rw [hgEq] at hrecTrue; rw [hrecTrue] at his; cases his
 
-private theorem ren_liftN_castAdd_cv {m n : Nat} (r : Ren m n) :
-    ∀ (j : Nat) (v : Var m), (r.liftN j (Fin.castAdd j v)).val = (r v).val
-  | 0, _ => rfl
-  | j + 1, v => by
-    change (Ren.lift (r.liftN j) (Fin.castSucc (Fin.castAdd j v))).val = (r v).val
-    have hlt : v.val < m + j := by omega
-    simp only [Ren.lift, Fin.val_castSucc, Fin.val_castAdd, hlt, ↓reduceDIte]
-    exact ren_liftN_castAdd_cv r j v
-
-private theorem ren_liftN_natAdd_cv {m n : Nat} (r : Ren m n) :
-    ∀ (j : Nat) (i : Fin j), (r.liftN j (Fin.natAdd m i)).val = n + i.val
-  | 0, i => i.elim0
-  | j + 1, i => by
-    refine Fin.lastCases ?_ ?_ i
-    · change (Ren.lift (r.liftN j) (Fin.last (m + j))).val = n + j
-      simp [Ren.lift]
-    · intro i'
-      have h1 : Fin.natAdd m i'.castSucc = Fin.castSucc (Fin.natAdd m i') := Fin.ext (by simp)
-      rw [h1]
-      change (Ren.lift (r.liftN j) (Fin.castSucc (Fin.natAdd m i'))).val = n + i'.val
-      have hlt : m + i'.val < m + j := by omega
-      simp only [Ren.lift, Fin.val_castSucc, Fin.val_natAdd, hlt, ↓reduceDIte]
-      exact ren_liftN_natAdd_cv r j i'
-
 private theorem ordToDefAuxRen_avoids_of_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     (bev : BlockEv P b syn) (a : Fin syn.registry.length)
     (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -1721,7 +1669,7 @@ private theorem ordToDefAuxRen_avoids_of_rec {P : Pred} {b : BlockDecl} {syn : B
   cases v using Fin.addCases with
   | left v₀ =>
     have hlt : (ren.liftN j (Fin.castAdd j v₀)).val = (ren v₀).val :=
-      ren_liftN_castAdd_cv ren j v₀
+      congrArg Fin.val (ren_liftN_castAdd_apply ren j v₀)
     unfold childAvoidMask
     split
     · next h1 =>
@@ -1758,7 +1706,7 @@ private theorem ordToDefAuxRen_avoids_of_rec {P : Pred} {b : BlockDecl} {syn : B
     · rfl
   | right j₀ =>
     have hge : (ren.liftN j (Fin.natAdd _ j₀)).val = bev.fe.np + k + j₀.val :=
-      ren_liftN_natAdd_cv ren j j₀
+      congrArg Fin.val (ren_liftN_natAdd_rb ren j j₀)
     unfold childAvoidMask
     split
     · next h1 =>
@@ -2136,65 +2084,6 @@ private theorem replaceQueueAt_reg_prefix_cv {Hd Pl : Type} {containers primary 
   | done => exact List.prefix_refl _
   | step hc _ ih => exact (replaceCtorsAt_reg_prefix_cv hc).trans ih
 
-private theorem replaceBodyAt_pi_inv {Hd Pl : Type} {containers primary privAt litSupport np lsB}
-    {cb A B out σ τ}
-    (hrb : ReplaceBodyAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cb (.pi A B) σ out τ) :
-    ∃ A' B' μ, out = .pi A' B' ∧
-      ReplaceBodyAt containers primary privAt litSupport np lsB cb A σ A' μ ∧
-      ReplaceBodyAt containers primary privAt litSupport np lsB (cb + 1) B μ B' τ := by
-  cases hrb with
-  | existing hhit => cases hhit.1
-  | allocate hhit => cases hhit.1
-  | pi hA hB => exact ⟨_, _, _, rfl, hA, hB⟩
-  | leaf h => cases h
-
-private theorem replaceBodyAt_piDomainAt {Hd Pl : Type} {containers primary privAt litSupport np lsB} :
-    ∀ {cb e out dom_s σ τ} (g : Nat),
-      ReplaceBodyAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cb e σ out τ →
-      DExpr.piDomainAt e g = some dom_s →
-      ∃ dom_b σ₁ τ₁,
-        DExpr.piDomainAt out g = some dom_b ∧
-        σ.1 <+: σ₁.1 ∧ τ₁.1 <+: τ.1 ∧
-        ReplaceBodyAt containers primary privAt litSupport np lsB (cb + g) dom_s σ₁ dom_b τ₁
-  | cb, .pi A B, out, dom_s, σ, τ, 0, hrb, hdom => by
-    simp only [DExpr.piDomainAt, Option.some.injEq] at hdom; subst hdom
-    obtain ⟨A', B', μ, rfl, hA, hB⟩ := replaceBodyAt_pi_inv hrb
-    exact ⟨A', σ, μ, rfl, List.prefix_refl _, replaceBodyAt_reg_prefix_cv hB, hA⟩
-  | cb, .pi A B, out, dom_s, σ, τ, g + 1, hrb, hdom => by
-    simp only [DExpr.piDomainAt] at hdom
-    obtain ⟨A', B', μ, rfl, hA, hB⟩ := replaceBodyAt_pi_inv hrb
-    obtain ⟨dom_b, σ₁, τ₁, hdb, h1, h2, hrb'⟩ := replaceBodyAt_piDomainAt g hB hdom
-    refine ⟨dom_b, σ₁, τ₁, hdb, (replaceBodyAt_reg_prefix_cv hA).trans h1, h2, ?_⟩
-    simpa [Nat.add_assoc, Nat.add_comm 1 g] using hrb'
-  | _, .bound _, _, _, _, _, _, _, hdom | _, .sort _, _, _, _, _, _, _, hdom
-  | _, .const _ _, _, _, _, _, _, _, hdom | _, .app _ _, _, _, _, _, _, _, hdom
-  | _, .lam _ _, _, _, _, _, _, _, hdom | _, .letE _ _ _, _, _, _, _, _, _, hdom
-  | _, .proj _ _ _, _, _, _, _, _, _, hdom | _, .natLit _, _, _, _, _, _, _, hdom
-  | _, .strLit _, _, _, _, _, _, _, hdom => by simp [DExpr.piDomainAt] at hdom
-
-private theorem replaceBodyAt_peelPis {Hd Pl : Type} {containers primary privAt litSupport np lsB} :
-    ∀ (k : Nat) {cb e out ret_s σ τ},
-      ReplaceBodyAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cb e σ out τ →
-      DExpr.peelPis k e = some ret_s →
-      ∃ ret_b σ₁ τ₁,
-        DExpr.peelPis k out = some ret_b ∧
-        σ.1 <+: σ₁.1 ∧ τ₁.1 <+: τ.1 ∧
-        ReplaceBodyAt containers primary privAt litSupport np lsB (cb + k) ret_s σ₁ ret_b τ₁
-  | 0, cb, e, out, ret_s, σ, τ, hrb, hpeel => by
-    simp only [DExpr.peelPis, Option.some.injEq] at hpeel; subst hpeel
-    exact ⟨out, σ, τ, rfl, List.prefix_refl _, List.prefix_refl _, hrb⟩
-  | k + 1, cb, .pi A B, out, ret_s, σ, τ, hrb, hpeel => by
-    simp only [DExpr.peelPis] at hpeel
-    obtain ⟨A', B', μ, rfl, hA, hB⟩ := replaceBodyAt_pi_inv hrb
-    obtain ⟨ret_b, σ₁, τ₁, hrb_peel, h1, h2, hrb'⟩ := replaceBodyAt_peelPis k hB hpeel
-    refine ⟨ret_b, σ₁, τ₁, hrb_peel, (replaceBodyAt_reg_prefix_cv hA).trans h1, h2, ?_⟩
-    simpa [Nat.add_assoc, Nat.add_comm 1 k] using hrb'
-  | _ + 1, _, .bound _, _, _, _, _, _, hpeel | _ + 1, _, .sort _, _, _, _, _, _, hpeel
-  | _ + 1, _, .const _ _, _, _, _, _, _, hpeel | _ + 1, _, .app _ _, _, _, _, _, _, hpeel
-  | _ + 1, _, .lam _ _, _, _, _, _, _, hpeel | _ + 1, _, .letE _ _ _, _, _, _, _, _, hpeel
-  | _ + 1, _, .proj _ _ _, _, _, _, _, _, hpeel | _ + 1, _, .natLit _, _, _, _, _, _, hpeel
-  | _ + 1, _, .strLit _, _, _, _, _, _, hpeel => by simp [DExpr.peelPis] at hpeel
-
 private theorem partialRepl_openAtDepth_aux {P : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
     (hregClosed : ∀ a : Fin reg.length, ∀ p ∈ reg[a].key.abstractedParams, (dexprOpenAt P p).ClosedAt 0)
     (cb : Nat) (xs : List Nat) {s b : OpenTerm}
@@ -2564,20 +2453,6 @@ theorem replaceQueueAt_regAllocInv {Hd Pl : Type}
   induction hrq with
   | done => exact hinv
   | step hc _ ih => exact ih (replaceCtorsAt_regAllocInv hself huniq hc hinv)
-
-private theorem list_mem_of_lookup_eq_some_cv {α β : Type} [BEq α] [LawfulBEq α] :
-    ∀ {l : List (α × β)} {k : α} {v : β}, l.lookup k = some v → (k, v) ∈ l
-  | [], _, _, h => by simp [List.lookup] at h
-  | (a, b) :: rest, k, v, h => by
-    simp only [List.lookup] at h
-    cases hk : (k == a) with
-    | true =>
-      simp only [hk, Option.some.injEq] at h
-      have heq : k = a := beq_iff_eq.mp hk
-      subst heq; subst h; exact List.mem_cons_self ..
-    | false =>
-      simp only [hk] at h
-      exact List.mem_cons_of_mem _ (list_mem_of_lookup_eq_some_cv h)
 
 private theorem row_eq_of_name_eq_cv {rows : List Row} (hnd : (rows.map (·.name)).Nodup)
     {r₁ r₂ : Row} (h₁ : r₁ ∈ rows) (h₂ : r₂ ∈ rows) (hnm : r₁.name = r₂.name) :
@@ -3076,48 +2951,6 @@ theorem canonWalk_partialRepl_compare {P : List OpenBinderT} {lsB : List ULevel}
         ⟨bs_s1, bs_s2, s_j, hApp, hF2, hprZ, hrem, hnotStop⟩
       · exact Or.inl ⟨(i_s, A_b') :: bs_b1, bs_b2, b_m, by rw [hApp]; rfl, .cons hmatch hF2, hprZ, htail⟩
       · exact Or.inr ⟨(i_s, A_s') :: bs_s1, bs_s2, s_j, by rw [hApp]; rfl, .cons hmatch hF2, hprZ, hrem, hnotStop⟩
-
-private theorem gadgetArg_unique_lists {u₁ b₁ u₂ b₂ : List Name} {x y₁ y₂ : OpenTerm}
-    (h₁ : x.gadgetArg u₁ b₁ = some y₁) (h₂ : x.gadgetArg u₂ b₂ = some y₂) : y₁ = y₂ := by
-  unfold OpenTerm.gadgetArg at h₁ h₂
-  cases hsp : x.spine with
-  | mk hd args =>
-    rw [hsp] at h₁ h₂
-    cases hd with
-    | const sh ls =>
-      cases sh with
-      | name nm =>
-        cases ls with
-        | nil => cases h₁
-        | cons u ls' =>
-          cases ls' with
-          | cons _ _ => cases h₁
-          | nil =>
-            cases args with
-            | nil => cases h₁
-            | cons a rest =>
-              cases rest with
-              | nil =>
-                by_cases c1 : u₁.contains nm = true
-                · simp only [c1, ↓reduceIte, Option.some.injEq] at h₁
-                  by_cases c2 : u₂.contains nm = true
-                  · simp only [c2, ↓reduceIte, Option.some.injEq] at h₂
-                    exact h₁.symm.trans h₂
-                  · simp only [c2] at h₂; cases h₂
-                · simp only [c1] at h₁; cases h₁
-              | cons b rest' =>
-                cases rest' with
-                | nil =>
-                  by_cases c1 : b₁.contains nm = true
-                  · simp only [c1, ↓reduceIte, Option.some.injEq] at h₁
-                    by_cases c2 : b₂.contains nm = true
-                    · simp only [c2, ↓reduceIte, Option.some.injEq] at h₂
-                      exact h₁.symm.trans h₂
-                    · simp only [c2] at h₂; cases h₂
-                  · simp only [c1] at h₁; cases h₁
-                | cons _ _ => cases h₁
-      | priv _ => cases h₁
-    | _ => cases h₁
 
 private theorem openTermH_spine_apps_const_cv {Hd : Type} (hd : Hd) (ls : List ULevel)
     (args : List (OpenTermH Hd)) :
