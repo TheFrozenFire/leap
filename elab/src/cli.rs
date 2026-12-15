@@ -2861,28 +2861,29 @@ impl Workspace {
         leap: &Path,
         dir: &Path,
         prefix: &Path,
-        rows: &[CheckedNative],
-        obs: &lean_rt::prims::io::Observed,
+        base_obs: &lean_rt::prims::io::Observed,
+        rows: &[(CheckedNative, lean_rt::prims::io::Observed)],
         given: &[(&str, String)],
     ) {
-        if !plan_cache::can_cache(obs) {
+        if !plan_cache::can_cache(base_obs) {
             return;
         }
-        let encoded: Vec<(String, Vec<u8>)> = rows
+        let encoded: Vec<(String, Vec<u8>, &lean_rt::prims::io::Observed)> = rows
             .iter()
-            .filter(|r| r.up_to_date)
-            .filter_map(|r| {
+            .filter(|(r, obs)| r.up_to_date && plan_cache::can_cache(obs))
+            .filter_map(|(r, obs)| {
                 let spec = format!("{} {}", r.package, r.library);
                 let bytes = serde_json::to_vec(r).ok()?;
-                Some((spec, bytes))
+                Some((spec, bytes, obs))
             })
             .collect();
         if encoded.is_empty() {
             return;
         }
         let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix);
-        let pairs: Vec<(&str, &[u8])> = encoded.iter().map(|(k, b)| (k.as_str(), b.as_slice())).collect();
-        let _ = plan_cache::store_keyed_values(&entry, &pairs, obs, given);
+        let pairs: Vec<(&str, &[u8], &lean_rt::prims::io::Observed)> =
+            encoded.iter().map(|(k, b, o)| (k.as_str(), b.as_slice(), *o)).collect();
+        let _ = plan_cache::store_keyed_values(&entry, base_obs, &pairs, given);
     }
 
     /// Resolve `targets` in pure Rust from the cached target-independent [`WorkspaceCatalog`] when valid,
@@ -3016,6 +3017,7 @@ impl Workspace {
         };
         let natives_out_arg = natives_out_opt.as_ref().map_or_else(String::new, |p| p.display().to_string());
         let natives_check_out_opt = natives_out_opt.as_ref().map(|p| PathBuf::from(format!("{}.check", p.display())));
+        let natives_check_sep_opt = natives_check_out_opt.as_ref().map(|p| PathBuf::from(format!("{}.sep", p.display())));
         let natives_after_obs_opt = natives_out_opt.as_ref().map(|_| self.state.join(format!("natives-after-obs-{run_tag}.json")));
         let meta_out = self.state.join(format!("meta-{run_tag}.json"));
         let meta_out = std::path::absolute(&meta_out).unwrap_or(meta_out);
@@ -3025,15 +3027,21 @@ impl Workspace {
         let _natives_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_check_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_check_tmp_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
+        let _natives_check_sep_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(p.clone()));
+        let _natives_check_sep_tmp_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_after_obs_guard = natives_after_obs_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let mut run_env = given.to_vec();
         // Freeze resolver observations once `LakeOptions meta` atomically publishes `meta_out`, so inline native
         // builds that run afterwards on the same process do not taint the workspace plan's dependencies.
         run_env.push(("LEAP_OBSERVED_UNTIL", meta_out.display().to_string()));
-        if let (Some(natives_out), Some(after_obs)) = (&natives_out_opt, &natives_after_obs_opt) {
+        if let (Some(natives_out), Some(check_sep), Some(after_obs)) =
+            (&natives_out_opt, &natives_check_sep_opt, &natives_after_obs_opt)
+        {
             let natives_out_abs = std::path::absolute(natives_out).unwrap_or_else(|_| natives_out.clone());
+            let check_sep_abs = std::path::absolute(check_sep).unwrap_or_else(|_| check_sep.clone());
             let after_obs_abs = std::path::absolute(after_obs).unwrap_or_else(|_| after_obs.clone());
             run_env.push(("LEAP_OBSERVED_AFTER_RENAME", natives_out_abs.display().to_string()));
+            run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
         }
         let mut args = vec![
@@ -3050,7 +3058,7 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
-        let mut saved_natives_check: Option<(Vec<CheckedNative>, lean_rt::prims::io::Observed)> = None;
+        let mut saved_natives_check: Option<Vec<(CheckedNative, lean_rt::prims::io::Observed)>> = None;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
@@ -3177,6 +3185,10 @@ impl Workspace {
                 strip_list.push(check_out.clone());
                 strip_list.push(PathBuf::from(format!("{}.tmp", check_out.display())));
             }
+            if let Some(ref check_sep) = natives_check_sep_opt {
+                strip_list.push(check_sep.clone());
+                strip_list.push(PathBuf::from(format!("{}.tmp", check_sep.display())));
+            }
             if let Some(ref after_obs) = natives_after_obs_opt {
                 strip_list.push(after_obs.clone());
             }
@@ -3187,40 +3199,43 @@ impl Workspace {
                 && let Ok(nc_bytes) = std::fs::read(check_out)
                 && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
                 && let Ok(after_bytes) = std::fs::read(after_obs_path)
-                && let Ok(after_obs) = serde_json::from_slice::<lean_rt::prims::io::Observed>(&after_bytes)
+                && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
+                && nc_rows.len() == after_segs.len()
             {
-                let ok_rows: Vec<CheckedNative> = nc_rows.into_iter().filter(|r| r.up_to_date).collect();
-                if !ok_rows.is_empty() {
-                    saved_natives_check = Some((ok_rows, after_obs));
+                let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::new();
+                for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
+                    if row.up_to_date {
+                        Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                        if plan_cache::can_cache(&lib_obs) {
+                            ok_pairs.push((row, lib_obs));
+                        }
+                    }
+                }
+                if !ok_pairs.is_empty() {
+                    saved_natives_check = Some(ok_pairs);
                 }
             }
-            let natives_check_payload = if let (Some((ok_rows, after_obs)), Some(search)) =
+            let natives_check_payload = if let (Some(ok_pairs), Some(search)) =
                 (saved_natives_check.as_ref(), &natives_search_opt)
+                && plan_cache::can_cache(&catalog_obs)
             {
-                let mut nc_obs = catalog_obs.clone();
-                nc_obs.extend_from(after_obs.clone());
-                Self::strip_observed_paths(&mut nc_obs, &strip_refs);
-                if plan_cache::can_cache(&nc_obs) {
-                    let mut nc_given: Vec<(String, String)> = resolver_given(&resolver)
-                        .into_iter()
-                        .map(|(k, v)| (k.to_owned(), v))
-                        .collect();
-                    nc_given.push(("LEAP_TOOLCHAIN".to_owned(), self.base.display().to_string()));
-                    nc_given.push(("LAKE_NO_CACHE".to_owned(), "1".to_owned()));
-                    nc_given.push(("PATH".to_owned(), search.clone()));
-                    Some((
-                        self.state.clone(),
-                        resolver.clone(),
-                        leap.clone(),
-                        self.dir.clone(),
-                        self.prefix.clone(),
-                        ok_rows.clone(),
-                        nc_obs,
-                        nc_given,
-                    ))
-                } else {
-                    None
-                }
+                let mut nc_given: Vec<(String, String)> = resolver_given(&resolver)
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .collect();
+                nc_given.push(("LEAP_TOOLCHAIN".to_owned(), self.base.display().to_string()));
+                nc_given.push(("LAKE_NO_CACHE".to_owned(), "1".to_owned()));
+                nc_given.push(("PATH".to_owned(), search.clone()));
+                Some((
+                    self.state.clone(),
+                    resolver.clone(),
+                    leap.clone(),
+                    self.dir.clone(),
+                    self.prefix.clone(),
+                    catalog_obs.clone(),
+                    ok_pairs.clone(),
+                    nc_given,
+                ))
             } else {
                 None
             };
@@ -3244,9 +3259,9 @@ impl Workspace {
                     {
                         let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
                     }
-                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, ok_rows, nc_obs, nc_given)) = natives_check_payload {
+                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
                         let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &ok_rows, &nc_obs, &nc_given_ref);
+                        Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &base_obs, &ok_pairs, &nc_given_ref);
                     }
                 }));
                 *self.plan_entry.borrow_mut() = Some(entry);
@@ -3835,25 +3850,62 @@ impl Workspace {
         let list = self.state.join(format!("natives-check-list-{tag}.txt"));
         let out = self.state.join(format!("natives-check-out-{tag}.json"));
         let out_tmp = PathBuf::from(format!("{}.tmp", out.display()));
+        let ready = PathBuf::from(format!("{}.ready", out.display()));
+        let ready_tmp = PathBuf::from(format!("{}.ready.tmp", out.display()));
+        let sep = PathBuf::from(format!("{}.sep", out.display()));
+        let sep_tmp = PathBuf::from(format!("{}.sep.tmp", out.display()));
+        let after_obs_path = self.state.join(format!("natives-check-after-obs-{tag}.json"));
         let _list_guard = TempPath::new(list.clone());
         let _out_guard = TempPath::new(out.clone());
         let _out_tmp_guard = TempPath::new(out_tmp.clone());
+        let _ready_guard = TempPath::new(ready.clone());
+        let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
+        let _sep_guard = TempPath::new(sep.clone());
+        let _sep_tmp_guard = TempPath::new(sep_tmp.clone());
+        let _after_obs_guard = TempPath::new(after_obs_path.clone());
         std::fs::write(&list, format!("{}\n", missing.join("\n"))).ok()?;
+        let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
+        let sep_abs = std::path::absolute(&sep).unwrap_or_else(|_| sep.clone());
+        let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
+        let mut run_env = given.clone();
+        run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_RENAME", ready_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_SEP", sep_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
         let args = [
             String::from("natives-check"),
             list.display().to_string(),
             out.display().to_string(),
             self.state.display().to_string(),
         ];
-        let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &given);
+        let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
         if code != 0 {
             return (!found.is_empty()).then_some(found);
         }
         let bytes = std::fs::read(&out).ok()?;
         let fresh_rows: Vec<CheckedNative> = serde_json::from_slice(&bytes).ok()?;
-        if let Some(mut obs) = observed {
-            Self::strip_observed_paths(&mut obs, &[list.as_path(), out.as_path(), out_tmp.as_path()]);
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &fresh_rows, &obs, &given);
+        if let Some(mut ws_obs) = observed
+            && let Ok(after_bytes) = std::fs::read(&after_obs_path)
+            && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
+            && fresh_rows.len() == after_segs.len()
+        {
+            let strip_refs = [
+                list.as_path(),
+                out.as_path(),
+                out_tmp.as_path(),
+                ready.as_path(),
+                ready_tmp.as_path(),
+                sep.as_path(),
+                sep_tmp.as_path(),
+                after_obs_path.as_path(),
+            ];
+            Self::strip_observed_paths(&mut ws_obs, &strip_refs);
+            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(fresh_rows.len());
+            for (row, mut lib_obs) in fresh_rows.iter().cloned().zip(after_segs) {
+                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                pairs.push((row, lib_obs));
+            }
+            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &given);
         }
         found.extend(fresh_rows);
         Some(found)
@@ -4078,6 +4130,8 @@ impl Workspace {
         let ready_tmp = PathBuf::from(format!("{}.ready.tmp", built.display()));
         let check_out = PathBuf::from(format!("{}.check", built.display()));
         let check_tmp = PathBuf::from(format!("{}.check.tmp", built.display()));
+        let check_sep = PathBuf::from(format!("{}.sep", check_out.display()));
+        let check_sep_tmp = PathBuf::from(format!("{}.sep.tmp", check_out.display()));
         let after_obs_path = self.state.join(format!("natives-after-obs-{tag}.json"));
         let _list_guard = TempPath::new(list.clone());
         let _built_guard = TempPath::new(built.clone());
@@ -4086,6 +4140,8 @@ impl Workspace {
         let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
         let _check_guard = TempPath::new(check_out.clone());
         let _check_tmp_guard = TempPath::new(check_tmp.clone());
+        let _check_sep_guard = TempPath::new(check_sep.clone());
+        let _check_sep_tmp_guard = TempPath::new(check_sep_tmp.clone());
         let _after_obs_guard = TempPath::new(after_obs_path.clone());
         let lines: String = targets.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
         std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
@@ -4100,6 +4156,7 @@ impl Workspace {
         self.seed_lake_configs(&githash);
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
         let built_abs = std::path::absolute(&built).unwrap_or_else(|_| built.clone());
+        let check_sep_abs = std::path::absolute(&check_sep).unwrap_or_else(|_| check_sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
         let run_env = [
@@ -4108,6 +4165,7 @@ impl Workspace {
             ("LEAN_GITHASH", githash.clone()),
             ("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()),
             ("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()),
+            ("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()),
             ("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()),
         ];
         let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
@@ -4124,27 +4182,32 @@ impl Workspace {
             && let Ok(nc_bytes) = std::fs::read(&check_out)
             && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
             && let Ok(after_bytes) = std::fs::read(&after_obs_path)
-            && let Ok(after_obs) = serde_json::from_slice::<lean_rt::prims::io::Observed>(&after_bytes)
+            && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
+            && nc_rows.len() == after_segs.len()
         {
-            ws_obs.extend_from(after_obs);
-            Self::strip_observed_paths(
-                &mut ws_obs,
-                &[
-                    list.as_path(),
-                    built.as_path(),
-                    built_tmp.as_path(),
-                    ready.as_path(),
-                    ready_tmp.as_path(),
-                    check_out.as_path(),
-                    check_tmp.as_path(),
-                    after_obs_path.as_path(),
-                ],
-            );
+            let strip_refs = [
+                list.as_path(),
+                built.as_path(),
+                built_tmp.as_path(),
+                ready.as_path(),
+                ready_tmp.as_path(),
+                check_out.as_path(),
+                check_tmp.as_path(),
+                check_sep.as_path(),
+                check_sep_tmp.as_path(),
+                after_obs_path.as_path(),
+            ];
+            Self::strip_observed_paths(&mut ws_obs, &strip_refs);
+            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(nc_rows.len());
+            for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
+                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                pairs.push((row, lib_obs));
+            }
             let mut nc_given = resolver_given(&res).to_vec();
             nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
             nc_given.push(("LAKE_NO_CACHE", "1".into()));
             nc_given.push(("PATH", search));
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &nc_rows, &ws_obs, &nc_given);
+            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &nc_given);
         }
         serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())))
@@ -6156,6 +6219,7 @@ fn run_program_core(
         .env_remove("LEAP_LEAN_PATH")
         .env_remove("LEAP_OBSERVED_UNTIL")
         .env_remove("LEAP_OBSERVED_AFTER_RENAME")
+        .env_remove("LEAP_OBSERVED_AFTER_SEP")
         .env_remove("LEAP_OBSERVED_AFTER_OUT")
         .env_remove("LEAP_LAKE_CONFIG_FROM")
         .env_remove("LEAP_LAKE_CONFIG_TO");
