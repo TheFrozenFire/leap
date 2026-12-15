@@ -694,3 +694,8 @@ fn read_select_rebuilds_synth_cache_from_outer() {
 fn nested_projections_reduce_before_assigning_the_structure() {
     check_project(&[("Aeneas", include_str!("../fixtures/projection_dependent_width.lean"))]);
 }
+
+#[test]
+fn application_mismatches_keep_local_and_private_bindings() {
+    check_project(&[("Aeneas", include_str!("../fixtures/builder_mismatch.lean"))]);
+}
