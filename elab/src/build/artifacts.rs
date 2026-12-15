@@ -68,10 +68,12 @@ impl Artifacts {
     /// with the dependencies' environment and kernel entries these hold.
     pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {
         assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
+        let old_len = self.present.len();
+        assert!(layout.names.len() >= old_len, "an extended layout must not shrink");
         let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
-        a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
-        a.public_hashes[..self.deps].clone_from_slice(&self.public_hashes[..self.deps]);
-        a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
+        a.present[..old_len].clone_from_slice(&self.present[..old_len]);
+        a.public_hashes[..old_len].clone_from_slice(&self.public_hashes[..old_len]);
+        a.kernel[..old_len].clone_from_slice(&self.kernel[..old_len]);
         a
     }
 

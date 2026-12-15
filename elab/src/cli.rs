@@ -3593,7 +3593,7 @@ impl Workspace {
                     src_search_path: std::env::var("LEAN_SRC_PATH").ok(),
                     build_cache: std::env::var("LEAP_BUILD_CACHE").ok(),
                     elab_sync: std::env::var("LEAP_ELAB_SYNC").ok(),
-                    cgroup: std::fs::read_to_string("/proc/self/cgroup").ok().map(|s| s.trim().to_owned()),
+                    cgroup: crate::build::daemon::effective_resource_limits(),
                     natives: resolved.files.into_iter().collect(),
                     native_keys: resolved.fingerprints.into_iter().collect(),
                     precompiled,

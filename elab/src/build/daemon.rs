@@ -60,12 +60,156 @@ pub(crate) struct DaemonSpec {
     pub(crate) src_search_path: Option<String>,
     pub(crate) build_cache: Option<String>,
     pub(crate) elab_sync: Option<String>,
-    /// Invoking process's cgroup membership (`/proc/self/cgroup`), so callers running under distinct
-    /// systemd scopes or memory limits never share a resident daemon from another cgroup.
+    /// Canonical effective resource-limits fingerprint (effective cgroup memory/CPU limits and
+    /// allowed CPU mask; pinned to the leaf cgroup path when the leaf itself carries a finite cap),
+    /// so callers under distinct resource limits never share a daemon while callers in separate
+    /// uncapped scopes with identical limits reuse one warm daemon.
     pub(crate) cgroup: Option<String>,
     pub(crate) natives: BTreeMap<String, PathBuf>,
     pub(crate) native_keys: BTreeMap<String, String>,
     pub(crate) precompiled: Vec<String>,
+}
+
+fn parse_cgroup_v2_rel(proc_cgroup: &str) -> Option<&str> {
+    proc_cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(str::trim)
+}
+
+fn parse_u64_limit(text: &str) -> Option<u64> {
+    let s = text.trim();
+    if s == "max" || s.is_empty() {
+        None
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
+fn parse_cpu_max(text: &str) -> Option<(u64, u64)> {
+    let mut parts = text.split_whitespace();
+    let quota = parts.next()?;
+    let period = parts.next()?;
+    if quota == "max" {
+        return None;
+    }
+    Some((quota.parse::<u64>().ok()?, period.parse::<u64>().ok()?))
+}
+
+fn read_cpus_allowed(proc_status: &str) -> Option<String> {
+    proc_status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .map(|s| s.trim().to_owned())
+}
+
+fn effective_resource_limits_from(
+    proc_cgroup: Option<&str>,
+    cgroup_root: &Path,
+    proc_status: Option<&str>,
+) -> Option<String> {
+    let raw = proc_cgroup?.trim();
+    let Some(rel) = parse_cgroup_v2_rel(raw) else {
+        return Some(raw.to_owned());
+    };
+    let rel_trimmed = rel.trim_start_matches('/');
+    let leaf_dir = if rel_trimmed.is_empty() {
+        cgroup_root.to_path_buf()
+    } else {
+        cgroup_root.join(rel_trimmed)
+    };
+    if !leaf_dir.is_dir() {
+        return Some(raw.to_owned());
+    }
+
+    let mut mem_max: Option<u64> = None;
+    let mut mem_high: Option<u64> = None;
+    let mut swap_max: Option<u64> = None;
+    let mut cpu_caps: Vec<(u64, u64)> = Vec::new();
+    let mut leaf_capped = false;
+
+    let mut cur = leaf_dir.as_path();
+    let mut is_leaf = true;
+    loop {
+        if let Ok(s) = std::fs::read_to_string(cur.join("memory.max"))
+            && let Some(v) = parse_u64_limit(&s)
+        {
+            mem_max = Some(mem_max.map_or(v, |m| m.min(v)));
+            if is_leaf {
+                leaf_capped = true;
+            }
+        }
+        if let Ok(s) = std::fs::read_to_string(cur.join("memory.high"))
+            && let Some(v) = parse_u64_limit(&s)
+        {
+            mem_high = Some(mem_high.map_or(v, |m| m.min(v)));
+            if is_leaf {
+                leaf_capped = true;
+            }
+        }
+        if let Ok(s) = std::fs::read_to_string(cur.join("memory.swap.max"))
+            && let Some(v) = parse_u64_limit(&s)
+        {
+            swap_max = Some(swap_max.map_or(v, |m| m.min(v)));
+        }
+        if let Ok(s) = std::fs::read_to_string(cur.join("cpu.max"))
+            && let Some((q, p)) = parse_cpu_max(&s)
+        {
+            cpu_caps.push((q, p));
+            if is_leaf {
+                leaf_capped = true;
+            }
+        }
+        is_leaf = false;
+        if cur == cgroup_root {
+            break;
+        }
+        match cur.parent() {
+            Some(parent) if parent.starts_with(cgroup_root) => cur = parent,
+            _ => break,
+        }
+    }
+
+    let cpuset = std::fs::read_to_string(leaf_dir.join("cpuset.cpus.effective"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let cpus_allowed = proc_status.and_then(read_cpus_allowed).unwrap_or_default();
+    let fmt_opt = |v: Option<u64>| v.map_or_else(|| "max".to_owned(), |n| n.to_string());
+    let cpu_str: String = if cpu_caps.is_empty() {
+        "max".to_owned()
+    } else {
+        cpu_caps
+            .iter()
+            .map(|(q, p)| format!("{q}/{p}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut out = format!(
+        "mem_max={};mem_high={};swap_max={};cpu_max={};cpuset={};cpus_allowed={}",
+        fmt_opt(mem_max),
+        fmt_opt(mem_high),
+        fmt_opt(swap_max),
+        cpu_str,
+        cpuset,
+        cpus_allowed,
+    );
+    if leaf_capped {
+        out.push_str(";leaf=");
+        out.push_str(rel);
+    }
+    Some(out)
+}
+
+/// Compute the invoking process's effective resource-limits fingerprint for [`DaemonSpec::cgroup`].
+pub(crate) fn effective_resource_limits() -> Option<String> {
+    let proc_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok();
+    let proc_status = std::fs::read_to_string("/proc/self/status").ok();
+    effective_resource_limits_from(
+        proc_cgroup.as_deref(),
+        Path::new("/sys/fs/cgroup"),
+        proc_status.as_deref(),
+    )
 }
 
 /// Ensure `dir` exists as a real (non-symlink) directory owned by `uid` with mode `0o700` (no group/other access),
@@ -577,6 +721,16 @@ fn layout_fingerprint(layout: &Layout) -> Hash {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct RegisteredModule {
+    name: String,
+    /// Direct imports in the holder's index space (`(holder_idx, flags)`).
+    imports: Vec<(usize, String)>,
+    is_module: bool,
+    file: PathBuf,
+    olean: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct CachedModuleSpec {
     index: usize,
     artifact: Hash,
@@ -593,7 +747,10 @@ struct HolderInit {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 enum HolderCmd {
-    Extend(Vec<CachedModuleSpec>),
+    Extend {
+        new_modules: Vec<RegisteredModule>,
+        delta_prefix: Vec<CachedModuleSpec>,
+    },
     Run { req: BuildRequest, uncached_count: usize },
 }
 
@@ -610,11 +767,113 @@ struct PrefixHolderHandle {
     exited: std::cell::Cell<bool>,
     sock: UnixStream,
     cancel_tx: std::io::PipeWriter,
+    deps: usize,
+    extensible: bool,
     layout_key: Hash,
     cwd: PathBuf,
     leap_only: bool,
-    installed: Vec<(usize, Hash)>,
-    ever_uncached: FxHashSet<usize>,
+    /// Workspace modules registered in `PrefixHolder` at indices `deps .. deps + ws_modules.len()`.
+    ws_modules: Vec<RegisteredModule>,
+    /// Module name -> holder index (`0 .. deps + ws_modules.len()`).
+    name_to_idx: FxHashMap<String, usize>,
+    /// Modules currently installed in `PrefixHolder` (`holder_idx -> artifact_hash`).
+    installed: FxHashMap<usize, Hash>,
+    /// Modules rejected by `PrefixHolder`'s `restore_batch` (never retried via `Extend`).
+    rejected_prefix: FxHashSet<usize>,
+}
+
+struct ReusePlan {
+    new_modules: Vec<RegisteredModule>,
+    delta_prefix: Vec<CachedModuleSpec>,
+    needed_holder_indices: Vec<usize>,
+}
+
+/// Check whether `holder` can serve `layout` (either identically or by extending its workspace graph
+/// with newly-seen sibling/target modules), verifying that every overlapping module keeps its exact
+/// header/imports and every already-installed overlapping module still matches `analysis.exact_hits`.
+fn plan_holder_reuse(
+    holder: &PrefixHolderHandle,
+    layout: &Layout,
+    layout_key: Hash,
+    analysis: &CacheAnalysis,
+    cwd: &Path,
+    leap_only: bool,
+) -> Option<ReusePlan> {
+    if !holder.is_alive() || holder.cwd != cwd || holder.leap_only != leap_only {
+        return None;
+    }
+    if layout.deps != holder.deps {
+        return None;
+    }
+    if !holder.extensible || layout.dep_end != layout.deps {
+        if holder.layout_key != layout_key {
+            return None;
+        }
+    }
+    let mut req_to_holder = vec![0usize; layout.names.len()];
+    for j in 0..layout.deps {
+        req_to_holder[j] = j;
+    }
+    let mut next_idx = holder.deps + holder.ws_modules.len();
+    let mut new_modules = Vec::new();
+    for k_req in layout.deps..layout.names.len() {
+        let mapped_imports: Vec<(usize, String)> = layout.imports[k_req]
+            .iter()
+            .map(|(j_req, flags)| (req_to_holder[*j_req], flags.clone()))
+            .collect();
+        if let Some(&k_holder) = holder.name_to_idx.get(&layout.names[k_req]) {
+            if k_holder < holder.deps {
+                return None;
+            }
+            let existing = &holder.ws_modules[k_holder - holder.deps];
+            if existing.is_module != layout.module[k_req] || existing.imports != mapped_imports {
+                return None;
+            }
+            if let Some(&installed_hash) = holder.installed.get(&k_holder) {
+                let matches = analysis
+                    .exact_hits
+                    .get(k_req)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|(cur, _, _)| cur == installed_hash);
+                if !matches {
+                    return None;
+                }
+            }
+            req_to_holder[k_req] = k_holder;
+        } else {
+            let k_holder = next_idx;
+            next_idx += 1;
+            new_modules.push(RegisteredModule {
+                name: layout.names[k_req].clone(),
+                imports: mapped_imports,
+                is_module: layout.module[k_req],
+                file: layout.files[k_req].clone(),
+                olean: layout.oleans[k_req].clone(),
+            });
+            req_to_holder[k_req] = k_holder;
+        }
+    }
+
+    let mut delta_prefix = Vec::new();
+    let mut needed_holder_indices = Vec::with_capacity(analysis.needed_prefix.len());
+    for m in &analysis.needed_prefix {
+        let k_holder = req_to_holder[m.index];
+        needed_holder_indices.push(k_holder);
+        if !holder.installed.contains_key(&k_holder) && !holder.rejected_prefix.contains(&k_holder) {
+            delta_prefix.push(CachedModuleSpec {
+                index: k_holder,
+                artifact: m.artifact,
+                public_hash: m.public_hash,
+                is_stand_in: m.is_stand_in,
+            });
+        }
+    }
+    Some(ReusePlan {
+        new_modules,
+        delta_prefix,
+        needed_holder_indices,
+    })
 }
 
 impl PrefixHolderHandle {
@@ -922,13 +1181,7 @@ fn handle_request(
             // fork a one-shot `BuildRunner` directly from `BuildBase` so cold and full-rebuild runs
             // avoid spawning a throwaway holder and its extra kernel process.
             let holder_still_valid = holder_slot.as_ref().is_some_and(|h| {
-                h.is_alive()
-                    && h.layout_key == layout_key
-                    && h.cwd == req.cwd
-                    && h.leap_only == plan.leap_only
-                    && h.installed.iter().all(|&(k, installed_hash)| {
-                        analysis.exact_hits.get(k).copied().flatten().is_some_and(|(cur, _, _)| cur == installed_hash)
-                    })
+                plan_holder_reuse(h, &layout, layout_key, &analysis, &req.cwd, plan.leap_only).is_some()
             });
             if !holder_still_valid
                 && let Some(old) = holder_slot.take()
@@ -951,65 +1204,65 @@ fn handle_request(
             return resp;
         }
 
-        let reuse_holder = holder_slot.as_ref().is_some_and(|h| {
-            h.is_alive()
-                && h.layout_key == layout_key
-                && h.cwd == req.cwd
-                && h.leap_only == plan.leap_only
-                && h.installed.iter().all(|&(k, installed_hash)| {
-                    analysis.exact_hits.get(k).copied().flatten().is_some_and(|(cur, _, _)| cur == installed_hash)
-                })
-                && analysis.needed_prefix.iter().all(|m| {
-                    h.installed.iter().any(|&(k, _)| k == m.index) || !h.ever_uncached.contains(&m.index)
-                })
+        let reuse_plan = holder_slot.as_ref().and_then(|h| {
+            plan_holder_reuse(h, &layout, layout_key, &analysis, &req.cwd, plan.leap_only)
         });
 
-        if !reuse_holder {
-            if let Some(old) = holder_slot.take() {
-                old.kill_and_reap();
-            }
-            match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
-                Ok(h) => *holder_slot = Some(h),
-                Err(e) => return BuildResponse::Error(e),
-            }
-        } else if let Some(h) = holder_slot.as_mut() {
-            let installed_set: FxHashSet<usize> = h.installed.iter().map(|&(k, _)| k).collect();
-            let delta: Vec<CachedModuleSpec> = analysis
-                .needed_prefix
-                .iter()
-                .filter(|m| !installed_set.contains(&m.index))
-                .cloned()
-                .collect();
-            if !delta.is_empty() {
-                let reply = write_frame(&mut h.sock, &HolderCmd::Extend(delta.clone()))
+        let needed_holder_indices: Vec<usize> = if let Some(rp) = reuse_plan {
+            let h = holder_slot.as_mut().expect("active prefix holder");
+            if !rp.new_modules.is_empty() || !rp.delta_prefix.is_empty() {
+                let cmd = HolderCmd::Extend {
+                    new_modules: rp.new_modules.clone(),
+                    delta_prefix: rp.delta_prefix.clone(),
+                };
+                let reply = write_frame(&mut h.sock, &cmd)
                     .ok()
                     .and_then(|()| read_frame::<HolderReply>(&mut h.sock).ok());
                 if let Some(HolderReply::Extended(Some(added))) = reply {
+                    for m in rp.new_modules {
+                        let idx = h.deps + h.ws_modules.len();
+                        h.name_to_idx.insert(m.name.clone(), idx);
+                        h.ws_modules.push(m);
+                    }
                     let added_set: FxHashSet<usize> = added.iter().map(|&(k, _)| k).collect();
-                    h.installed.extend(added);
-                    for m in &delta {
+                    for (k, art) in added {
+                        h.installed.insert(k, art);
+                    }
+                    for m in &rp.delta_prefix {
                         if !added_set.contains(&m.index) {
-                            h.ever_uncached.insert(m.index);
+                            h.rejected_prefix.insert(m.index);
                         }
                     }
+                    rp.needed_holder_indices
                 } else {
                     if let Some(old) = holder_slot.take() {
                         old.kill_and_reap();
                     }
-                    match spawn_prefix_holder(base, req, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
+                    match spawn_prefix_holder(base, req, &layout, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
                         Ok(new_h) => *holder_slot = Some(new_h),
                         Err(e) => return BuildResponse::Error(e),
                     }
+                    analysis.needed_prefix.iter().map(|m| m.index).collect()
                 }
+            } else {
+                rp.needed_holder_indices
             }
-        }
+        } else {
+            if let Some(old) = holder_slot.take() {
+                old.kill_and_reap();
+            }
+            match spawn_prefix_holder(base, req, &layout, layout_key, plan.leap_only, analysis.needed_prefix.clone(), daemon_fds) {
+                Ok(h) => *holder_slot = Some(h),
+                Err(e) => return BuildResponse::Error(e),
+            }
+            analysis.needed_prefix.iter().map(|m| m.index).collect()
+        };
 
         let h = holder_slot.as_mut().expect("active prefix holder");
-        for &k in &analysis.uncached_modules {
-            h.ever_uncached.insert(k);
-        }
-        let installed_set: FxHashSet<usize> = h.installed.iter().map(|&(k, _)| k).collect();
-        let skipped_prefix = analysis.needed_prefix.iter().filter(|m| !installed_set.contains(&m.index)).count();
+        let skipped_prefix = needed_holder_indices
+            .iter()
+            .filter(|k| !h.installed.contains_key(k))
+            .count();
         let cmd = HolderCmd::Run {
             req: req.clone(),
             uncached_count: analysis.uncached_modules.len() + skipped_prefix,
@@ -1081,6 +1334,7 @@ fn handle_request(
 fn spawn_prefix_holder(
     base: &mut BuildBase,
     req: &BuildRequest,
+    layout: &Layout,
     layout_key: Hash,
     leap_only: bool,
     initial_cached: Vec<CachedModuleSpec>,
@@ -1113,11 +1367,25 @@ fn spawn_prefix_holder(
                 return Err(format!("send init to prefix holder: {e}"));
             }
             match read_frame::<HolderReply>(&mut parent_sock) {
-                Ok(HolderReply::Ready(installed)) => {
-                    let installed_set: FxHashSet<usize> = installed.iter().map(|&(k, _)| k).collect();
-                    let ever_uncached: FxHashSet<usize> = requested_indices
+                Ok(HolderReply::Ready(installed_vec)) => {
+                    let installed: FxHashMap<usize, Hash> = installed_vec.into_iter().collect();
+                    let rejected_prefix: FxHashSet<usize> = requested_indices
                         .into_iter()
-                        .filter(|k| !installed_set.contains(k))
+                        .filter(|k| !installed.contains_key(k))
+                        .collect();
+                    let mut name_to_idx: FxHashMap<String, usize> =
+                        FxHashMap::with_capacity_and_hasher(layout.names.len(), Default::default());
+                    for (k, name) in layout.names.iter().enumerate() {
+                        name_to_idx.insert(name.clone(), k);
+                    }
+                    let ws_modules: Vec<RegisteredModule> = (layout.deps..layout.names.len())
+                        .map(|k| RegisteredModule {
+                            name: layout.names[k].clone(),
+                            imports: layout.imports[k].clone(),
+                            is_module: layout.module[k],
+                            file: layout.files[k].clone(),
+                            olean: layout.oleans[k].clone(),
+                        })
                         .collect();
                     Ok(PrefixHolderHandle {
                         pid,
@@ -1125,11 +1393,15 @@ fn spawn_prefix_holder(
                         exited: std::cell::Cell::new(false),
                         sock: parent_sock,
                         cancel_tx,
+                        deps: layout.deps,
+                        extensible: layout.dep_end == layout.deps,
                         layout_key,
                         cwd: req.cwd.clone(),
                         leap_only,
+                        ws_modules,
+                        name_to_idx,
                         installed,
-                        ever_uncached,
+                        rejected_prefix,
                     })
                 }
                 Ok(_) => {
@@ -1384,13 +1656,71 @@ fn run_prefix_holder_child(
             Err(_) => leap_sys::process::exit_now(0),
         };
         match cmd {
-            HolderCmd::Extend(delta) => {
-                let added = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta);
-                let ok = added.is_some();
-                if ok {
-                    kernel_frozen = true;
-                    release_prefix_holder_memory(&mut base.cx);
+            HolderCmd::Extend { new_modules, delta_prefix } => {
+                let mut ok = true;
+                if !new_modules.is_empty() {
+                    let old_len = layout.names.len();
+                    for m in new_modules {
+                        layout.names.push(m.name);
+                        layout.imports.push(m.imports);
+                        layout.module.push(m.is_module);
+                        layout.files.push(m.file);
+                        layout.oleans.push(m.olean);
+                        layout.stock.push(usize::MAX);
+                        layout.sourceless.push(false);
+                    }
+                    let new_len = layout.names.len();
+                    for k in old_len..new_len {
+                        lean_meta::add_build_module(&layout.names[k]);
+                    }
+                    let extended = base.cx.artifacts.extended(&base.set, &layout);
+                    let old_artifacts = std::mem::replace(&mut base.cx.artifacts, extended);
+                    std::mem::forget(old_artifacts);
+                    {
+                        let modules = base.cx.e.m.modules.as_mut().expect("daemon modules");
+                        for k in old_len..new_len {
+                            let name = crate::meta::discr::parse_name(&mut base.cx.e.m.st.names, &layout.names[k]);
+                            let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
+                                .iter()
+                                .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
+                                .collect();
+                            modules.add_module(name, &imports, layout.module[k]);
+                        }
+                    }
+                    let new_u32: Vec<u32> = (old_len..new_len).map(|k| k as u32).collect();
+                    base.cx.e.m.info.plan_views(
+                        base.cx.e.m.modules.as_ref().expect("daemon modules"),
+                        new_u32.iter().copied(),
+                    );
+                    base.cx.e.m.modules.as_mut().expect("daemon modules").clear_closures();
+                    let new_mods: Vec<(u32, String)> = (old_len..new_len)
+                        .map(|k| (k as u32, layout.names[k].clone()))
+                        .collect();
+                    if let Some(kernel) = &mut base.cx.e.m.kernel {
+                        if kernel.register_modules(&new_mods).is_err() {
+                            ok = false;
+                        }
+                    }
+                    base.cx.e.m.root_kernels.sources.registered.extend(new_mods);
+                    held.present.resize(new_len, false);
+                    held.on_stand_ins.resize(new_len, false);
+                    held.stand_in.resize(new_len, false);
+                    kernel_frozen = false;
                 }
+                let added = if !ok {
+                    None
+                } else if !delta_prefix.is_empty() {
+                    let res = restore_batch(&mut base.cx, &layout, &mut held, cache.store(), &delta_prefix);
+                    if res.is_some() {
+                        kernel_frozen = true;
+                        release_prefix_holder_memory(&mut base.cx);
+                    }
+                    res
+                } else {
+                    base.cx.e.m.info.prepare_for_fork(&base.cx.e.m.st.names);
+                    Some(Vec::new())
+                };
+                let ok = added.is_some();
                 if write_frame(&mut sock, &HolderReply::Extended(added)).is_err() || !ok {
                     leap_sys::process::exit_now(if ok { 0 } else { 1 });
                 }
@@ -1699,8 +2029,20 @@ fn run_build_runner_child(
     let resolved = plan.resolve_natives_for_run(&req.plan_path);
     let settings = plan.settings();
     let fresh_layout = Layout::plan(&base.set, &plan);
-    layout.files = fresh_layout.files;
-    layout.oleans = fresh_layout.oleans;
+    let mut fresh_by_name: FxHashMap<&str, (PathBuf, Option<PathBuf>)> =
+        FxHashMap::with_capacity_and_hasher(fresh_layout.names.len(), Default::default());
+    for k in fresh_layout.deps..fresh_layout.names.len() {
+        fresh_by_name.insert(
+            fresh_layout.names[k].as_str(),
+            (fresh_layout.files[k].clone(), fresh_layout.oleans[k].clone()),
+        );
+    }
+    for k in layout.deps..layout.names.len() {
+        if let Some((file, olean)) = fresh_by_name.get(layout.names[k].as_str()) {
+            layout.files[k] = file.clone();
+            layout.oleans[k] = olean.clone();
+        }
+    }
     let selected = layout.closure(&req.targets);
 
     let lane_count = req
@@ -1871,5 +2213,210 @@ mod tests {
         let (mut cancel_rx2, _cancel_tx2) = std::io::pipe().unwrap();
         drop(exit_tx2);
         assert_eq!(wait_runner_fds(exit_rx2.as_raw_fd(), &mut cancel_rx2).unwrap(), WaitEvent::Exited);
+    }
+
+    #[test]
+    fn effective_resource_limits_shares_uncapped_scopes_and_isolates_caps() {
+        let root = std::env::temp_dir().join(format!("leap-daemon-limits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let slice = root.join("user.slice/app.slice");
+        let scope_a = slice.join("run-a.scope");
+        let scope_b = slice.join("run-b.scope");
+        let capped_a = slice.join("capped-a.scope");
+        let capped_b = slice.join("capped-b.scope");
+        for d in [&scope_a, &scope_b, &capped_a, &capped_b] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("memory.max"), "max\n").unwrap();
+            std::fs::write(d.join("memory.high"), "max\n").unwrap();
+            std::fs::write(d.join("cpu.max"), "max 100000\n").unwrap();
+            std::fs::write(d.join("cpuset.cpus.effective"), "0-15\n").unwrap();
+        }
+        std::fs::write(slice.join("memory.max"), "max\n").unwrap();
+        std::fs::write(capped_a.join("memory.max"), "4294967296\n").unwrap();
+        std::fs::write(capped_b.join("memory.max"), "4294967296\n").unwrap();
+
+        let status_16 = "Name:\tleap\nCpus_allowed_list:\t0-15\n";
+        let status_8 = "Name:\tleap\nCpus_allowed_list:\t0-7\n";
+        let a = super::effective_resource_limits_from(
+            Some("0::/user.slice/app.slice/run-a.scope\n"),
+            &root,
+            Some(status_16),
+        );
+        let b = super::effective_resource_limits_from(
+            Some("0::/user.slice/app.slice/run-b.scope\n"),
+            &root,
+            Some(status_16),
+        );
+        let b_8 = super::effective_resource_limits_from(
+            Some("0::/user.slice/app.slice/run-b.scope\n"),
+            &root,
+            Some(status_8),
+        );
+        let cap_a = super::effective_resource_limits_from(
+            Some("0::/user.slice/app.slice/capped-a.scope\n"),
+            &root,
+            Some(status_16),
+        );
+        let cap_b = super::effective_resource_limits_from(
+            Some("0::/user.slice/app.slice/capped-b.scope\n"),
+            &root,
+            Some(status_16),
+        );
+        assert_eq!(a, b, "uncapped transient scopes with identical limits must share one daemon");
+        assert_ne!(a, b_8, "different taskset CPU masks must not share a daemon");
+        assert_ne!(a, cap_a, "memory-capped scope must not share with uncapped scope");
+        assert_ne!(cap_a, cap_b, "separate leaf memory-capped scopes must stay isolated");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extensible_holder_reuses_prefix_across_sibling_targets() {
+        use super::{CacheAnalysis, CachedModuleSpec, Layout, PrefixHolderHandle, RegisteredModule, layout_fingerprint, plan_holder_reuse};
+        use rustc_hash::{FxHashMap, FxHashSet};
+        use std::os::unix::net::UnixStream;
+
+        let make_layout = |ws: &[(&str, Vec<(usize, &str)>, bool)]| -> Layout {
+            let mut names = vec!["Init".to_owned()];
+            let mut imports = vec![Vec::new()];
+            let mut module = vec![false];
+            let mut files = vec![PathBuf::new()];
+            let mut oleans = vec![None];
+            for (name, imps, is_mod) in ws {
+                names.push((*name).to_owned());
+                imports.push(imps.iter().map(|(j, f)| (*j, (*f).to_owned())).collect());
+                module.push(*is_mod);
+                files.push(PathBuf::from(format!("{name}.lean")));
+                oleans.push(None);
+            }
+            let n = names.len();
+            Layout {
+                names,
+                imports,
+                stock: vec![usize::MAX; n],
+                files,
+                module,
+                deps: 1,
+                dep_end: 1,
+                unbuildable: FxHashMap::default(),
+                sourceless: vec![false; n],
+                oleans,
+            }
+        };
+
+        // Target A (DagSim-like): Shared(1), OnlyA(2), TargetA(3)
+        let lay_a = make_layout(&[
+            ("Shared", vec![(0, "")], true),
+            ("OnlyA", vec![(1, "p")], true),
+            ("TargetA", vec![(2, "p")], false),
+        ]);
+        let (sock, _peer) = UnixStream::pair().unwrap();
+        let (_rx, cancel_tx) = std::io::pipe().unwrap();
+        let pid = std::process::id() as libc::pid_t;
+        let pidfd = leap_sys::process::pidfd_open(pid).unwrap();
+        let h_shared = [1u8; 32];
+        let h_only_a = [2u8; 32];
+        let h_only_b = [3u8; 32];
+        let mut name_to_idx = FxHashMap::default();
+        for (k, name) in lay_a.names.iter().enumerate() {
+            name_to_idx.insert(name.clone(), k);
+        }
+        let ws_modules: Vec<RegisteredModule> = (1..lay_a.names.len())
+            .map(|k| RegisteredModule {
+                name: lay_a.names[k].clone(),
+                imports: lay_a.imports[k].clone(),
+                is_module: lay_a.module[k],
+                file: lay_a.files[k].clone(),
+                olean: lay_a.oleans[k].clone(),
+            })
+            .collect();
+        let mut installed = FxHashMap::default();
+        installed.insert(1, h_shared);
+        installed.insert(2, h_only_a);
+        let mut holder = PrefixHolderHandle {
+            pid,
+            pidfd,
+            exited: std::cell::Cell::new(false),
+            sock,
+            cancel_tx,
+            deps: 1,
+            extensible: true,
+            layout_key: layout_fingerprint(&lay_a),
+            cwd: PathBuf::from("/ws"),
+            leap_only: false,
+            ws_modules,
+            name_to_idx,
+            installed,
+            rejected_prefix: FxHashSet::default(),
+        };
+
+        // Switch to sibling Target B (KernelSound-like): Shared(1), OnlyB(2), TargetB(3).
+        let lay_b = make_layout(&[
+            ("Shared", vec![(0, "")], true),
+            ("OnlyB", vec![(1, "p")], true),
+            ("TargetB", vec![(2, "p")], false),
+        ]);
+        let analysis_b = CacheAnalysis {
+            exact_hits: vec![None, Some((h_shared, h_shared, false)), Some((h_only_b, h_only_b, false)), None],
+            needed_prefix: vec![
+                CachedModuleSpec { index: 1, artifact: h_shared, public_hash: h_shared, is_stand_in: false },
+                CachedModuleSpec { index: 2, artifact: h_only_b, public_hash: h_only_b, is_stand_in: false },
+            ],
+            uncached_modules: vec![3],
+        };
+        let rp = plan_holder_reuse(&holder, &lay_b, layout_fingerprint(&lay_b), &analysis_b, Path::new("/ws"), false)
+            .expect("sibling target must reuse holder");
+        assert_eq!(rp.new_modules.len(), 2, "OnlyB and TargetB should be appended");
+        assert_eq!(rp.new_modules[0].name, "OnlyB");
+        assert_eq!(rp.new_modules[0].imports, vec![(1, "p".to_owned())]);
+        assert_eq!(rp.new_modules[1].name, "TargetB");
+        assert_eq!(rp.new_modules[1].imports, vec![(4, "p".to_owned())]);
+        assert_eq!(rp.delta_prefix.len(), 1, "Shared is already installed; only OnlyB needs restore");
+        assert_eq!(rp.delta_prefix[0].index, 4);
+
+        // Apply extension to holder state, then return to Target A -> zero new modules, zero restores.
+        for m in rp.new_modules {
+            let idx = holder.deps + holder.ws_modules.len();
+            holder.name_to_idx.insert(m.name.clone(), idx);
+            holder.ws_modules.push(m);
+        }
+        holder.installed.insert(4, h_only_b);
+
+        let analysis_a = CacheAnalysis {
+            exact_hits: vec![None, Some((h_shared, h_shared, false)), Some((h_only_a, h_only_a, false)), None],
+            needed_prefix: vec![
+                CachedModuleSpec { index: 1, artifact: h_shared, public_hash: h_shared, is_stand_in: false },
+                CachedModuleSpec { index: 2, artifact: h_only_a, public_hash: h_only_a, is_stand_in: false },
+            ],
+            uncached_modules: vec![3],
+        };
+        let rp_ret = plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), &analysis_a, Path::new("/ws"), false)
+            .expect("returning to Target A must reuse holder");
+        assert!(rp_ret.new_modules.is_empty());
+        assert!(rp_ret.delta_prefix.is_empty(), "returning to Target A must restore zero modules");
+
+        // Changing Shared's installed hash must invalidate the holder.
+        let analysis_stale = CacheAnalysis {
+            exact_hits: vec![None, Some(([9u8; 32], [9u8; 32], false)), Some((h_only_a, h_only_a, false)), None],
+            needed_prefix: vec![],
+            uncached_modules: vec![3],
+        };
+        assert!(
+            plan_holder_reuse(&holder, &lay_a, layout_fingerprint(&lay_a), &analysis_stale, Path::new("/ws"), false).is_none(),
+            "stale installed module must invalidate holder"
+        );
+
+        // Changing OnlyB's header/imports must invalidate the holder.
+        let lay_b_hdr = make_layout(&[
+            ("Shared", vec![(0, "")], true),
+            ("OnlyB", vec![(1, "p")], false),
+            ("TargetB", vec![(2, "p")], false),
+        ]);
+        assert!(
+            plan_holder_reuse(&holder, &lay_b_hdr, layout_fingerprint(&lay_b_hdr), &analysis_b, Path::new("/ws"), false).is_none(),
+            "changed is_module header must invalidate holder"
+        );
+
+        // Mark exited so Drop doesn't kill our own test PID.
+        holder.exited.set(true);
     }
 }
