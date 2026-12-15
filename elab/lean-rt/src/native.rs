@@ -241,6 +241,8 @@ impl State {
             cell_context: std::cell::Cell::new(&ESCAPED_CONTEXT),
             addr_uses: crate::obj::addr_uses_cell(),
             impure: crate::obj::impure_epoch_cell(),
+            file_name_ptr: std::cell::Cell::new(0),
+            file_name_observed: std::cell::Cell::new(0),
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default(), newly_resolved: Vec::new() })
     }
@@ -329,6 +331,8 @@ impl<H: Host> Rt<H> {
     pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let mut st = State::new::<H>();
+            st.ctx.file_name_ptr.set(self.file_name_ptr as u64);
+            st.ctx.file_name_observed.set(self.file_name_observed as u64);
             st.by_decl.reserve(self.fns.len());
             st.by_decl.extend(self.fns.iter().enumerate()
                 .filter(|(f, fun)| fun.native.is_none() && !self.fallback_native.contains_key(&(*f as u32))

@@ -297,6 +297,7 @@ pub(crate) fn user_fail(msg: &str) -> R<Obj> {
 
 /// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn c_str(s: Ref) -> Result<CString, R<Obj>> {
+    crate::interp::observe_str_capi(s.addr());
     CString::new(s.str()).map_err(|_| fail(embedded_nul_error(s)))
 }
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
@@ -316,6 +317,7 @@ macro_rules! c_str {
 
 /// `s` as a file-system path, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn fs_path(s: Ref<'_>) -> Result<&std::path::Path, R<Obj>> {
+    crate::interp::observe_str_capi(s.addr());
     let text = s.str();
     if text.as_bytes().contains(&0) { Err(fail(embedded_nul_error(s))) } else { Ok(std::path::Path::new(text)) }
 }
@@ -437,6 +439,7 @@ pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Res
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
     pub(crate) fn put_str(rt, h: Ref<HandleObj>, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
+        rt.observe_str(s.addr());
         write_bytes(rt, h, s.bytes())
     }
 }

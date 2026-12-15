@@ -18,6 +18,19 @@ pub(super) struct Stripe {
     restores: std::cell::Cell<[u64; 4]>,
 }
 
+/// Whether to cryptographically verify an artifact on restore, and optionally with which reusable scratch buffer.
+pub(super) enum Verify<'a> {
+    Skip,
+    Alloc,
+    WithBuf(&'a mut [u8]),
+}
+
+impl Verify<'_> {
+    fn from_flag(verify: bool) -> Self {
+        if verify { Self::Alloc } else { Self::Skip }
+    }
+}
+
 impl Stripe {
     /// Where a lane's process leaves what it learned about the runtime's functions for the zygote
     /// (`lean_rt::learned`): a file per module, under the checkpoints.
@@ -121,7 +134,7 @@ impl Stripe {
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
         let store = cache_store.map(Path::to_path_buf).unwrap_or_else(|| cx.artifacts.dir.clone());
         let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some(), defer_kernel) else { return false };
@@ -151,7 +164,7 @@ pub(super) fn restore_artifact_from(
     verify: bool,
     load_entries: bool,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, store, k, module, hash, verify, load_entries, false, false)
+    restore_artifact_with_trust(cx, store, k, module, hash, Verify::from_flag(verify), load_entries, false, false)
 }
 
 pub(super) fn restore_artifact_from_cache(
@@ -161,7 +174,7 @@ pub(super) fn restore_artifact_from_cache(
     module: &str,
     hash: &crate::artifact::Hash,
 ) -> Option<[u64; 3]> {
-    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, true, true, false)
+    restore_artifact_with_trust(cx, cache_store, k, module, hash, Verify::Alloc, true, true, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,17 +184,29 @@ fn restore_artifact_with_trust(
     k: usize,
     module: &str,
     hash: &crate::artifact::Hash,
-    verify: bool,
+    verify: Verify<'_>,
     load_entries: bool,
     from_user_cache: bool,
     defer_kernel: bool,
 ) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-    if verify {
-        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
-            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
+    let check_manifest = match verify {
+        Verify::Skip => false,
+        Verify::Alloc => {
+            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            true
+        }
+        Verify::WithBuf(buf) => {
+            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            true
+        }
+    };
+    if check_manifest
+        && (artifact.header != cx.artifacts.header(k, artifact.header.origin)
+            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k))
+    {
+        return None;
     }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
     let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
@@ -329,11 +354,11 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
-        self.install_checked(cx, layout, k, row, held, true, None, false)
+        self.install_checked(cx, layout, k, row, held, Verify::Alloc, None, false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: Verify<'_>, cache_store: Option<&Path>, defer_kernel: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
@@ -670,11 +695,12 @@ impl<'a> Zygote<'a> {
                 .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
             let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
             let module_keys = &self.module_keys;
+            let workspace = std::env::current_dir().unwrap_or_default();
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let module = module_keys[k].as_ref().expect("a selected module's module key");
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, module, c.set_hashes, k, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
-                    .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
+                super::driver::cache_key(layout, module, c.set_hashes, k, artifact)
+                    .and_then(|key| c.cache.lookup_in(&key, &layout.files[k], &workspace, c.leap_only))
                     .filter(|entry| {
                         !(c.native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
                             && layout.oleans[k].is_none()
@@ -724,6 +750,7 @@ impl<'a> Zygote<'a> {
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
+        let mut verify_buf: Option<Vec<u8>> = None;
         for k in self.layout.deps..n {
             if self.settled[k] || !self.lane.is_published(k) { continue; }
             let directly_needed = self.lane.importers[k].iter().any(|&d| {
@@ -748,7 +775,12 @@ impl<'a> Zygote<'a> {
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
             let cache_store = self.cached_from_user[k].then(|| self.cache.as_ref().expect("user cache").cache.store());
             let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
-            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], cache_store, defer_kernel);
+            let verify = if self.needs_verify[k] {
+                Verify::WithBuf(verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]).as_mut_slice())
+            } else {
+                Verify::Skip
+            };
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, verify, cache_store, defer_kernel);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);
@@ -1190,6 +1222,7 @@ impl<'a> Zygote<'a> {
             visibility: serde_json::Value,
         }
         let store = self.stripe.artifacts();
+        let mut verify_buf: Option<Vec<u8>> = None;
         for k in self.layout.deps..dep_end {
             if installed.contains(&(k as u32)) { continue; }
             let m = &self.layout.names[k];
@@ -1202,7 +1235,8 @@ impl<'a> Zygote<'a> {
             };
             let artifact = Artifact::open(&art_store, hash).map_err(|e| format!("{m}: {e}"))?;
             if self.needs_verify[k] && !self.settled[k] {
-                artifact.verify().map_err(|e| format!("{m}: {e}"))?;
+                let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
+                artifact.verify_with_buf(buf).map_err(|e| format!("{m}: {e}"))?;
                 if artifact.header != self.cx.artifacts.header(k, artifact.header.origin) {
                     return Err(format!("{m}: stale artifact header"));
                 }
@@ -1595,23 +1629,29 @@ impl<'a> Zygote<'a> {
 /// or that imports a module withdrawn. A checkpoint without an artifact (a module that failed) stays; so does one whose
 /// closure holds one, which nothing here can judge.
 fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) {
+    withdraw_stale_with(stripe, &cx.artifacts, layout, selected);
+}
+
+fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts, layout: &Layout, selected: &[bool]) {
     let n = layout.names.len();
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
     // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
     let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
+    let mut verify_buf: Option<Vec<u8>> = None;
     for k in layout.deps..n {
         if !selected[k] || !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
         let Some(hex) = row["artifact"].as_str() else { continue };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
-        let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
-        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+        let manifest = artifacts.manifest_of(k, |j| valid[j]);
+        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&artifacts.dir, &hash)) {
             (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
             (_, Err(_)) => Err("no artifact in the store"),
             (manifest, Ok(artifact)) => {
-                let expected = cx.artifacts.header(k, artifact.header.origin);
-                if artifact.verify().is_err() { Err("artifact does not verify") }
+                let expected = artifacts.header(k, artifact.header.origin);
+                let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
+                if artifact.verify_with_buf(buf).is_err() { Err("artifact does not verify") }
                 else if artifact.header.module != expected.module { Err("header: another module") }
                 else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
                 else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
@@ -2213,6 +2253,111 @@ mod tests {
         let mut lane = Lane::new(&other, &layout, &[true; 2], &[false; 2]);
         assert_eq!(lane.best(&other, |_| true, 0).0, Some(0));
         assert!(other.claim(0));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn withdraw_stale_rejects_corrupt_header_manifest_eager_lazy_truncated_and_cascades_to_importers() {
+        use crate::artifact::{DirectImport, Header, Import, Origin, Section, store};
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-verify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 1);
+        let store_dir = stripe.artifacts();
+        // Modules: 0=Good, 1=BadHeader, 2=BadManifest, 3=BadEager, 4=BadLazy, 5=ImportsBadLazy, 6=Truncated
+        let names = ["Good", "BadHeader", "BadManifest", "BadEager", "BadLazy", "ImportsBadLazy", "Truncated"].map(String::from).to_vec();
+        let imports = vec![
+            vec![],
+            vec![],
+            vec![(0, String::new())],
+            vec![],
+            vec![],
+            vec![(4, String::new())],
+            vec![],
+        ];
+        let n = names.len();
+        let layout = Layout {
+            names: names.clone(),
+            imports,
+            stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n],
+            module: vec![false; n],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; n],
+            oleans: vec![None; n],
+        };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None };
+        let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
+        let base = empty_set.toolchain_key();
+
+        let make_art = |module: &str, direct: Vec<DirectImport>, manifest: Vec<Import>| {
+            let h = Header { module: module.into(), origin: Origin::Built, base, direct };
+            let eager = b"{\"ok\":true}".to_vec();
+            let lazy = vec![0xABu8; 8192];
+            let sections: [(Section, &[u8]); 2] = [(Section::Module, &eager), (Section::Ir, &lazy)];
+            store(&store_dir, &h, &manifest, &sections).unwrap()
+        };
+
+        let h0 = make_art("Good", vec![], vec![]);
+        let h1 = make_art("BadHeader", vec![], vec![]);
+        let h2 = make_art("BadManifest",
+            vec![DirectImport { module: "Good".into(), public: false, all: false, meta: false }],
+            vec![Import { module: "Good".into(), hash: h0, stand_in: false }]);
+        let h3 = make_art("BadEager", vec![], vec![]);
+        let h4 = make_art("BadLazy", vec![], vec![]);
+        let h5 = make_art("ImportsBadLazy",
+            vec![DirectImport { module: "BadLazy".into(), public: false, all: false, meta: false }],
+            vec![Import { module: "BadLazy".into(), hash: h4, stand_in: false }]);
+        let h6 = make_art("Truncated", vec![], vec![]);
+
+        let corrupt_at = |hash: &crate::artifact::Hash, idx: usize| {
+            let p = crate::artifact::path(&store_dir, hash);
+            let mut b = fs::read(&p).unwrap();
+            b[idx] ^= 1;
+            fs::write(&p, &b).unwrap();
+        };
+        {
+            let b1 = fs::read(crate::artifact::path(&store_dir, &h1)).unwrap();
+            let pos = b1.windows(9).position(|w| w == b"BadHeader").unwrap();
+            corrupt_at(&h1, pos);
+        }
+        {
+            let b2 = fs::read(crate::artifact::path(&store_dir, &h2)).unwrap();
+            let pos = b2.windows(32).position(|w| w == h0).unwrap();
+            corrupt_at(&h2, pos);
+        }
+        {
+            let a3 = Artifact::open(&store_dir, &h3).unwrap();
+            let (off, _, _) = a3.place(Section::Module).unwrap();
+            corrupt_at(&h3, off);
+        }
+        {
+            let a4 = Artifact::open(&store_dir, &h4).unwrap();
+            let (off, len, _) = a4.place(Section::Ir).unwrap();
+            corrupt_at(&h4, off + len - 1);
+        }
+        {
+            let p6 = crate::artifact::path(&store_dir, &h6);
+            let b6 = fs::read(&p6).unwrap();
+            fs::write(&p6, &b6[..b6.len() - 32]).unwrap();
+        }
+
+        for (k, h) in [h0, h1, h2, h3, h4, h5, h6].into_iter().enumerate() {
+            stripe.publish(k, &serde_json::json!({"module": names[k], "status": "built", "artifact": crate::artifact::hex(&h)}));
+        }
+
+        withdraw_stale_with(&stripe, &artifacts, &layout, &vec![true; n]);
+
+        assert!(stripe.published(0), "Good stays published");
+        assert!(!stripe.published(1), "BadHeader must be withdrawn");
+        assert!(!stripe.published(2), "BadManifest must be withdrawn");
+        assert!(!stripe.published(3), "BadEager must be withdrawn");
+        assert!(!stripe.published(4), "BadLazy (never-read Ir) must be withdrawn");
+        assert!(!stripe.published(5), "ImportsBadLazy must cascade-withdraw");
+        assert!(!stripe.published(6), "Truncated must be withdrawn");
+
         fs::remove_dir_all(&dir).unwrap();
     }
 }
