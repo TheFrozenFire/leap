@@ -163,6 +163,9 @@ pub(crate) struct LspSession {
     work_dir: PathBuf,
     /// Where the template the session's worker was forked from takes what the worker learned.
     learned_dir: PathBuf,
+    /// Shared reader lease on the workspace dependency set keeping restored artifacts unpruned while open.
+    #[allow(dead_code)]
+    set_reader_lease: Option<std::fs::File>,
 }
 
 impl Drop for LspSession {
@@ -478,6 +481,9 @@ pub(crate) struct LspBase {
     work_dir: WorkDir,
     deps_lease: super::cache::Lease,
     kernel_lease: Option<driver::DependencyImage>,
+    /// Shared reader lease on `set_dir` keeping base artifacts unpruned while template and forked workers run.
+    #[allow(dead_code)]
+    set_reader_lease: Option<std::fs::File>,
 }
 
 /// What a template of file workers loads ([`LspBase::load`]): the base of a dependency set, the runtime's roots over
@@ -497,6 +503,7 @@ impl LspBase {
     /// Load the base `spec` specifies.
     pub(crate) fn load(spec: BaseSpec, on_progress: &mut dyn FnMut(&str)) -> Result<Self, (usize, String)> {
         let BaseSpec { set_dir, base: of, mut roots, build_modules, natives, precompiled } = spec;
+        let set_reader_lease = super::deps::acquire_reader_lease(&set_dir);
         let (base, _) = base_set(DependencySet::load(&set_dir), &of);
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-base-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
@@ -694,7 +701,7 @@ impl LspBase {
         lsp_phase("open: kernel dependencies");
         let base_key = base.key();
         drop(base);
-        Ok(LspBase { cx, base_key, of, work_dir: WorkDir(work_dir), deps_lease, kernel_lease })
+        Ok(LspBase { cx, base_key, of, work_dir: WorkDir(work_dir), deps_lease, kernel_lease, set_reader_lease })
     }
 }
 
@@ -900,11 +907,12 @@ impl LspSession {
         let (is_module, direct_imports) = plan::parse_imports(text)?;
         let header_key = ParsedHeaderKey::from_imports(is_module, &direct_imports);
         lsp_phase("open: begin");
+        let set_reader_lease = super::deps::acquire_reader_lease(&config.set_dir);
         let set = DependencySet::load(&config.set_dir);
         let (base_deps, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
         let learned_dir = base.learned_dir();
-        let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease } = base;
-        std::mem::forget((work_dir, deps_lease, kernel_lease));
+        let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
+        std::mem::forget((work_dir, deps_lease, kernel_lease, base_reader_lease));
         if of != base_of {
             return Err((0, format!("{}: the dependency set changed while the file opened", config.set_dir.display())));
         }
@@ -1109,6 +1117,7 @@ impl LspSession {
             cached_doc: None,
             work_dir,
             learned_dir,
+            set_reader_lease,
         })
     }
 

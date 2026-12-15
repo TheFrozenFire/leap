@@ -354,6 +354,48 @@ build's failure. -/
 def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
   x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
 
+/-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
+`noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
+"libraries"}]` atomically to `out`. -/
+unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+  let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
+  let libs ← lines.mapM fun line => do
+    let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"natives-check: a line is a package and a library: `{line}`"
+    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
+    let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
+    return l
+  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+    let jobs ← libs.mapM fun lib => unmonitored do
+      let job ← withCurrPackage lib.pkg do
+        let dep ← lib.extraDep.fetch
+        let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
+        let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
+        let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
+        let objs := Job.collectArray (objs ++ externs) "natives-check:objects"
+        let dynlibs := Job.collectArray dynlibs "natives-check:libraries"
+        dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
+          dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
+            pure (os.map (·.toString), ls.map (·.path.toString))
+      return job.mapResult (sync := true) fun
+        | .ok (os, ls) s =>
+          .ok (Json.mkObj [
+            ("package", toJson lib.pkg.baseName),
+            ("library", toJson lib.name),
+            ("upToDate", toJson true),
+            ("objects", toJson os),
+            ("libraries", toJson ls)]) { s with log := {} }
+        | .error _ s =>
+          .ok (Json.mkObj [
+            ("package", toJson lib.pkg.baseName),
+            ("library", toJson lib.name),
+            ("upToDate", toJson false),
+            ("objects", Json.arr #[]),
+            ("libraries", Json.arr #[])]) { s with log := {}, wantsRebuild := false }
+    return Job.collectArray jobs "natives-check"
+  let tmp := System.FilePath.mk (out.toString ++ ".tmp")
+  IO.FS.writeFile tmp (Json.arr rows).compress
+  IO.FS.rename tmp out
+
 /-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
 each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
 `githash` (stock Lean's, which the traces of stock's builds hold; the workspace is loaded under this program's, so that
@@ -418,6 +460,7 @@ unsafe def runMain : List String → IO Unit
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
       workspaceMeta (← loadWorkspaceHere installPath) out keep nativesSysroot nativesOut specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
+  | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
   | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out

@@ -176,7 +176,10 @@ impl FrozenContexts {
     }
 
     pub(super) fn forget_tactics(&mut self) {
-        self.owned.retain(|_, (_, storage)| matches!(storage, ContextStorage::Frozen));
+        // A large declaration can leave the insertion sweep threshold above the rest
+        // of the module's context count. Keep frozen contexts only for surviving readers.
+        self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.is_exclusive());
+        self.live_after_sweep = self.owned.len();
         self.inst_caches.clear();
         self.inst_entries = 0;
     }
@@ -2223,6 +2226,31 @@ mod tests {
             drop(node);
             assert!(child.is_exclusive());
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn frozen_contexts_follow_their_readers_across_declarations() {
+        use super::super::metam::testing::empty_map;
+        let context = || Obj::<MetavarContext>::new(
+            Obj::small(0), Obj::small(0), Obj::small(0), Obj::small(0),
+            empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), Obj::none(),
+        );
+        let mut contexts = FrozenContexts::default();
+        let saved = context();
+        contexts.insert(saved.borrow(), ContextStorage::Frozen);
+        let mut others = Vec::new();
+        for _ in 0..128 {
+            let m = context();
+            contexts.insert(m.borrow(), ContextStorage::Frozen);
+            others.push(m);
+        }
+        drop(others);
+        contexts.forget_tactics();
+        assert!(contexts.is_frozen(saved.borrow()));
+        assert_eq!(contexts.owned.len(), 1);
+        drop(saved);
+        contexts.forget_tactics();
+        assert!(contexts.owned.is_empty());
     }
 
     fn obj_eq(a: Ref, b: Ref) -> bool {

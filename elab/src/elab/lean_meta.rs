@@ -2186,7 +2186,7 @@ impl<C: Core> Meta<C> {
             for i in 0..im.modules().len() {
                 let mod_name = im.module_name(i);
                 let module = lean_rt::name::to_string(mod_name);
-                if !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
+                if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
                 if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
                     let content = image.hash;
@@ -3577,11 +3577,11 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 
 /// The files Lean code opened for reading since [`record_file_reads`], preserving raw vs cwd-anchored lexical
 /// paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None` (declining
-/// cache publication) if the meta runtime is unavailable or if elaboration observed `symlinkMetadata` (`lstat`),
-/// which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
+/// cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
+/// `symlinkMetadata` (`lstat`), which distinguishes dangling symlinks from absent paths and is not tracked by `UserCache`.
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
-    let observed = meta.rt.io.take_observed().unwrap_or_default();
+    let observed = meta.rt.io.take_observed()?;
     if !observed.lstat.is_empty() {
         return None;
     }
