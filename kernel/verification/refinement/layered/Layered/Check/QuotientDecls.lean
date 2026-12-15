@@ -306,9 +306,9 @@ theorem quotient_declsClosed {inp out : parse.Input} {d : env.Decl} {kind : Str}
 
 /-! ### The unpacked name map -/
 
-theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
-  exact (str_name_flat hnt h).2
+  exact (str_name_flat h).2
 
 theorem name_loop_flat (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
@@ -322,7 +322,7 @@ theorem name_loop_flat (s : Str) (bytes : Slice U8) :
     | exact ih _ _ _ _ _ hnt hc h
     | exact (ih _ _ _ _ _ (NameStep.of_str hnt hc ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1
           (str_name_compact hc ‹env.Environment.str_name _ _ _ = Result.ok _›) h).trans
-        (env_str_name_flat hnt ‹env.Environment.str_name _ _ _ = Result.ok _›)
+        (env_str_name_flat ‹env.Environment.str_name _ _ _ = Result.ok _›)
 
 theorem env_name_flat {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : NameTablesOK ev)
     (hc : ev.compact_name_intern = none)
@@ -334,7 +334,7 @@ theorem env_name_flat {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : Name
 
 /-- `quotient::declare` on a session input keeps the name map's flat table: the prerequisites' names are interned
 into the local table, and the checks and the insertion leave the map. -/
-theorem quotient_nameMapFlat {inp out : parse.Input} {d : env.Decl} {kind : Str} (hnt : NameTablesOK inp.env)
+theorem quotient_nameMapFlat {inp out : parse.Input} {d : env.Decl} {kind : Str}
     (hroot : inp.root = false) (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
     out.env.name_map.flat = inp.env.name_map.flat := by
   obtain ⟨_, _, _, _, _, eA, eB, eC, checked, t, _, _, _, pick, foundMk, foundEq, _, _, _, _, _,

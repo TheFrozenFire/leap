@@ -25,20 +25,9 @@ if [[ -n $previous ]]; then
   [[ -s $previous/contracts.tsv && -s $previous/premises.txt.gz ]] &&
     gzip -t -- "$previous/premises.txt.gz" || fail "Incomplete previous audit inventories" 2
 fi
-python3 -I ../audit/fixtures/imports.py >"$out/build/import-controls.log" 2>&1 ||
-  fail "Proof import control failed; see build/import-controls.log" 1
-python3 -I ../audit/check-imports.py HEAD >"$out/build/imports.log" 2>&1 ||
-  fail "Proof import coverage failed; see build/imports.log" 1
-python3 -I ../audit/fixtures/image.py >"$out/build/image-controls.log" 2>&1 ||
-  fail "End-statement identity control failed; see build/image-controls.log" 1
-python3 -I ../audit/check-image.py HEAD >"$out/build/image.log" 2>&1 ||
-  fail "End-statement kernel identity failed; see build/image.log" 1
-python3 -I ../audit/fixtures/statement-files.py >"$out/build/statement-controls.log" 2>&1 ||
-  fail "Statement-file control failed; see build/statement-controls.log" 1
-python3 -I ../audit/check-statement-files.py HEAD >"$out/build/statement-files.log" 2>&1 ||
-  fail "Statement files differ from the reviewed declarations; see build/statement-files.log" 1
-bash ../aeneas/extract-refinement.sh --setup-only >"$out/build/setup.log" 2>&1 ||
-  fail "Could not prepare the pinned Aeneas backend" 2
+message=$(bash ../audit/prebuild.sh "$out/build")
+status=$?
+[[ $status == 0 ]] || fail "$message" "$status"
 lake build >"$log" 2>&1
 build_status=$?
 fresh=.lake/build/release-audit/expected.tsv
@@ -73,6 +62,8 @@ python3 -I ../audit/check-imports.py HEAD --oleans .lake/build/lib/lean >>"$out/
 grep -Eq 'Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.' "$log" &&
   grep -Eq 'Checked the semantic contracts of [1-9][0-9]* registered exports\.' "$log" ||
   fail "Lake did not report both the library and export checks" 2
+grep -Eq '^info: audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: 0 refinement theorems reach sorryAx\.$' "$log" ||
+  fail "Refinement theorems reach sorryAx" 1
 python3 ../audit/premises.py "$log" "$out" "$previous" || fail "Incomplete premise report" 2
 if grep -Eq '^warning: (audit|layered|models|src|generated)/' "$log"; then
   fail "Refinement emitted a warning" 1

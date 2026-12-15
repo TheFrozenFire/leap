@@ -28,14 +28,14 @@ theorem verified_interner.Interner.get_src
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_11
+    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_12
         self key).eval
-      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_11
+      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_12
         self key).entry q = ok (r, rest)) :
     verified_interner.Interner.get level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
       level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
       PairUnivU32.Insts.Leap_kernelStoragePageRecord self key = ok r := by
-  unfold Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_11 at h
+  unfold Leap.Host.Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_12 at h
   unfold verified_interner.Interner.get
   obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
   rw [ho, bind_ok]
@@ -105,14 +105,14 @@ theorem verified_interner.Interner.insert_src
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.base).flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11
+    (h : (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
         self key value).eval
-      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11
+      (Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
         self key value).entry q = ok (r, rest)) :
     verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
       level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
       PairUnivU32.Insts.Leap_kernelStoragePageRecord self key value = ok r := by
-  unfold Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11 at h
+  unfold Leap.Host.Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 at h
   unfold verified_interner.Interner.insert
   by_cases hp : self.private = true
   · replace h := (body_dite_pos hp).symm.trans h
@@ -146,13 +146,13 @@ theorem verified_interner.Interner.insert_src
             e1.1 key value = ok e2 :=
           mapInsert_Univ_U32_PairUnivU32 hfm' hq1 hins
         rw [hex', bind_ok]
-        show Std.bind (Kernel.storage.Map.insert level_ast.Univ.Insts.CoreHashHash
+        change Std.bind (Kernel.storage.Map.insert level_ast.Univ.Insts.CoreHashHash
               level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
               level_ast.Univ.Insts.CoreCloneClone PairUnivU32.Insts.Leap_kernelStoragePageRecord
               e1.1 key value)
             (fun m1 => ok ({ base := e1.2 m1, tail := self.tail, «private» := false, leases := self.leases } : verified_interner.Interner level_ast.Univ U32)) = ok r
         rw [hins']
-        first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
+        rw [bind_ok]
         simpa only [hp] using (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
@@ -209,12 +209,12 @@ theorem verified_interner.Interner.insert_U32_src
             PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value = ok e2 :=
           mapInsert_U32_EqU32_CloneU32_PairU32U32 hfm' hq1 hins
         rw [hex', bind_ok]
-        show Std.bind (Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+        change Std.bind (Kernel.storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
               U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
               PairU32U32.Insts.Leap_kernelStoragePageRecord e1.1 key value)
             (fun m1 => ok ({ base := e1.2 m1, tail := self.tail, «private» := false, leases := self.leases } : verified_interner.Interner U32 U32)) = ok r
         rw [hins']
-        first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok] | simp only [Aeneas.Std.bind_tc_ok, bind_ok]
+        rw [bind_ok]
         simpa only [hp] using (body_lift_ok h).1
     · replace h := (body_dite_neg hb).symm.trans h
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
@@ -425,7 +425,7 @@ theorem verified_level_store.make_imax_src
           simp only [h4, ↓reduceIte]
           exact verified_level_store.make_max_src hw hfm hq1 h
         · replace h := (body_dite_neg h4).symm.trans h
-          simp only [h4, ↓reduceIte]
+          simp only [h4]
           exact verified_level_store.intern_src hw hfm hq1 h
 
 /-- A returning pure run of `term::Universes::imax` on a cursor of legal replies gives the source equation.

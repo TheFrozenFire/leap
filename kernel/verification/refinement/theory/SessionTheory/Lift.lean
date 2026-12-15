@@ -271,31 +271,31 @@ theorem rowFieldExchange_map {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {de
   refine ⟨CtxWFR.map ext hK h1, CtxWFR.map ext hK h2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h10⟩
   · intro v
     simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
-      apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK (h3 v)
+      apply_dite (Expr.map _), Expr.map.var] using DefeqR.map ext hK (h3 v)
   · intro v
     simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
-      apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK (h4 v)
+      apply_dite (Expr.map _), Expr.map.var] using DefeqR.map ext hK (h4 v)
   · intro v
-    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map]
+    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map.var]
       using congrArg (Expr.map ext.sigs) (h5 v)
   · intro v
-    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map]
+    simpa only [Expr.map_subst, subst_map_apply, apply_dite (Expr.map _), Expr.map.var]
       using congrArg (Expr.map ext.sigs) (h6 v)
   · intro f
     obtain ⟨a, b⟩ := h7 f
     exact ⟨by simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
-        apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK a,
+        apply_dite (Expr.map _), Expr.map.var] using TypeEqR.map ext hK a,
       by simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
-        apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK b⟩
+        apply_dite (Expr.map _), Expr.map.var] using TypeEqR.map ext hK b⟩
   · intro k
     obtain ⟨⟨t₁, a⟩, ⟨t₂, b⟩⟩ := h8 k
     exact ⟨⟨t₁.map ext.sigs, by simpa only [← Ctx.map_append, Env.allTargetIndex_map, Expr.map_subst,
-        subst_map_apply, apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK a⟩,
+        subst_map_apply, apply_dite (Expr.map _), Expr.map.var] using DefeqR.map ext hK a⟩,
       ⟨t₂.map ext.sigs, by simpa only [← Ctx.map_append, Env.allTargetIndex_map, Expr.map_subst,
-        subst_map_apply, apply_dite (Expr.map _), Expr.map] using DefeqR.map ext hK b⟩⟩
+        subst_map_apply, apply_dite (Expr.map _), Expr.map.var] using DefeqR.map ext hK b⟩⟩
   · intro q
     simpa only [← Ctx.map_append, Ctx.get_map, Expr.map_subst, subst_map_apply,
-      apply_dite (Expr.map _), Expr.map] using TypeEqR.map ext hK (h9 q)
+      apply_dite (Expr.map _), Expr.map.var] using TypeEqR.map ext hK (h9 q)
 
 end MapRow
 
@@ -357,7 +357,7 @@ theorem writtenCtorTele_lift (hext : TableExt B₀ B₁ ext) {nodes₀ nodes₁ 
   · rw [decor_map_srcFields, ← Ctx.map_append]; exact CtxWF.map ext hok₂
   · have := TypeEqR.map ext hK hw
     rw [decor_map_srcFields, ← Ctx.map_append]
-    simp only [Expr.map] at this
+    simp only [Expr.map.ind, Expr.map.var] at this
     convert this using 3
   · refine ⟨hd.map ext.sigs, ?_, ?_⟩
     · simpa [RoleCoord.map] using denoteCoord_map hext (rc := .ind η sSort) hhd

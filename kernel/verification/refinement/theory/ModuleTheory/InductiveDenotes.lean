@@ -113,8 +113,7 @@ private theorem quotSpec_map (hE : EnvMap E₁ E₂ r) (η : Head ζ₁ .quot) (
     subst H
     simp [mapSpec, Ctx.mapHead, Tele.map, Quot.relType, Quot.compatType, Quot.eqApp, Quot.motiveType,
       Quot.minorType, Quot.minorQuotMk, Expr.appList, Expr.mapHead, Expr.prop, hE.get_eqHead η]
-  all_goals
-    constructor <;> (funext i; fin_cases i <;> rfl)
+  constructor <;> (funext i; fin_cases i <;> rfl)
 
 private theorem kHead_denotes_renumber (hE : EnvMap E₁ E₂ r) {h : KHead} {H : HeadSpec ζ₁ ℓ}
     (hd : KHead.Denotes E₁ ℓ h H) :

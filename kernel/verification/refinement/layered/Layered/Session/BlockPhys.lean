@@ -63,7 +63,7 @@ theorem declare_closure_route {b : Bool} {v : alloc.vec.Vec U32} {inp : parse.In
     (h : declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
       (b, v, inp, d) () = Result.ok (r, (b', v', i', d'))) :
     (i' = inp ∧ ∃ e, r = .Err e) ∨ declaration.Input.declare_inner inp d = Result.ok (r, i') := by
-  unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  erw [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def]
     at h
   unwind h
   all_goals
@@ -85,7 +85,7 @@ theorem and_then_declare_route {r1 : core.result.Result Unit (error_ast.Error er
     (h : core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 r1 (b, v, inp, d) =
       Result.ok (result, (cb, cv, ci, cd))) :
     (ci = inp ∧ ∃ e, result = .Err e) ∨ declaration.Input.declare_inner inp d = Result.ok (result, ci) := by
-  unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at h
+  erw [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1.eq_def] at h
   unwind h
   all_goals first
     | exact absurd ‹false = true› Bool.false_ne_true
@@ -284,7 +284,7 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
-        TermsBackingKept inp.t t') :
+        TermsFlatBasesKept inp.t t') :
     StepFrame C C U { inp with t := t' } inp := fun rows k hc => by
   obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
   obtain ⟨hok, hlw, hinst, hxN, hxL, hbk⟩ := h hc.store hc.levels hc.inst u9
@@ -312,14 +312,14 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
         by rw [b5]; exact u5, by rw [b6]; exact u6, by rw [b7]; exact u7, by rw [b8]; exact u8,
         by rw [b9]; exact u9, u10, u11, u12, u13, u14⟩
       views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) }
 
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
-        TermsBackingKept inp.t t') :
+        TermsFlatBasesKept inp.t t') :
     TypedFrame { inp with t := t' } inp :=
   StepFrame.ofTerms cachedContextOK_congr h
 

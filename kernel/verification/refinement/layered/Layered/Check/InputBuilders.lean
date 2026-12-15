@@ -4,6 +4,7 @@ import Layered.Check.EnvOps
 import Layered.Check.Unwind
 import Layered.Terms.Abstract
 import LeapRefinement.Models.Host
+import Layered.Check.EnvNewLive
 
 /-! # Fresh inputs, arena builders and term storage -/
 
@@ -103,6 +104,8 @@ theorem envOK_of_cells_eq {t t' : term.Terms} {ev ev' : env.Environment}
         rw [hcnE']; exact hE.reservedNamed text n ht ((hResEq text).symm.trans hr)
       rowsNamed := fun n d hd => by rw [hln']; exact hE.rowsNamed n d hd
       namesWF := hwn'
+      declsFlat := by rw [hdecls]; exact hE.declsFlat
+      nameMapFlat := by rw [hnm]; exact hE.nameMapFlat
       quotKind := hE.quotKind }
 
 private theorem array_repeat_none_index {n idx : Usize} {res : Option U32}
@@ -290,7 +293,7 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
   have hfree : ∀ k, arenaCell s.free_bounds k = none :=
     fun k => hwf.free_bounds.past k (by rw [hlfb]; exact Nat.zero_le _)
   have hftv : s.free_tail.val = [] := hft
-  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro e he
     rw [hlen] at he
     exact absurd he (by omega)
@@ -332,6 +335,22 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
   · intro h hh
     rw [hval] at hh
     cases hh
+  · refine HintChainsOK.of_default hbl ?_
+    unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
+    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨th, hth, h⟩ := bind_eq_ok h
+    iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hpk : th.packed = none := by
+      unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at hth
+      obtain ⟨_, _, hth⟩ := bind_eq_ok hth
+      obtain ⟨_, _, hth⟩ := bind_eq_ok hth
+      cases Result.ok_injective hth
+      rfl
+    cases th
+    simp only at hpk
+    subst hpk
+    exact hth
 
 /-- Fresh terms instantiate nothing. Route: unfold `term.Terms.new` at `ht` and take it apart with `peel` (from
 `Layered.Check.Unwind`) before any `cases Result.ok_injective ht`, which would leave the components opaque. The hash map
@@ -347,11 +366,9 @@ theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : 
   peel ht as ⟨v, hv⟩
   peel ht as ⟨v1, hv1⟩
   unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv1
-  try peel hv1 as ⟨w0, hw0⟩
   cases Result.ok_injective hv1
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  try peel hhm as ⟨h1, hh1⟩
-  try peel hhm as ⟨h2, hh2⟩
+  peel hhm as ⟨h1, hh1⟩
   cases Result.ok_injective hhm
   cases Result.ok_injective ht
   unfold InstOK
@@ -469,8 +486,8 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
     rw [hEint, map_get_insert _ _ _ _ _ _ _ env.NameKey.Insts.CoreCloneClone lawfulEq_nameKey (f := id)
       (fun _ => rfl) lawfulEq_nameKey hm k]
     by_cases hk : k = .Root
-    · rw [if_pos hk, if_pos (show k = id env.NameKey.Root from hk)]
-    · rw [if_neg hk, if_neg (show ¬ k = id env.NameKey.Root from hk)]
+    · rw [ite_eq_left hk, ite_eq_left (show k = id env.NameKey.Root from hk)]
+    · rw [ite_eq_right hk, ite_eq_right (show ¬ k = id env.NameKey.Root from hk)]
       refine map_default_get (f := id) ?_ lawfulEq_nameKey hnint k
       intro _
       rfl
@@ -482,8 +499,8 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
     rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
       lawfulEq_str hm2 q]
     by_cases hq : q = toStr ""
-    · rw [if_pos hq, if_pos (show q = id (toStr "") from hq)]
-    · rw [if_neg hq, if_neg (show ¬ q = id (toStr "") from hq)]
+    · rw [ite_eq_left hq, ite_eq_left (show q = id (toStr "") from hq)]
+    · rw [ite_eq_right hq, ite_eq_right (show ¬ q = id (toStr "") from hq)]
       refine map_default_get (f := id) ?_ lawfulEq_str hnmap q
       intro _
       rfl
@@ -519,8 +536,7 @@ theorem env_new_invariants {e : env.Environment} {t : term.Terms}
     EnvOK t e synthetic.Context.LIVE (fun _ => none) ∧ NameTablesOK e ∧
     (∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32) := by
   obtain ⟨hnt, hget⟩ := env_new_tables he
-  refine ⟨?_, hnt, hget⟩
-  sorry
+  exact ⟨initLiveEnv he hnt, hnt, hget⟩
 
 /-- **§1 Headline Theorem (`parse.Input.new` Entry-Point Soundness):**
 `parse.Input.new threads = Result.ok inp` produces a drained `parse.Input` with full physical
@@ -568,11 +584,44 @@ private theorem storeInv_of_same_rows {W : World} {G : Ghost} {s : nbe.Store}
     StoreInv W G s ev' := by
   sorry
 
-/-- `parse.Input.str_name` frames all non-environment fields, keeps `DeclsKept`, preserves
-`NameTablesOK`, `EnvOK`, `StoreInv`, and extends `env.names`. -/
+theorem str_name_env {inp inp' : parse.Input} {pre n : U32} {part : Str}
+    (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
+    env.Environment.str_name inp.env pre part = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
+  unfold parse.Input.str_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨he, rfl⟩
+
+theorem num_name_env {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+    (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
+    env.Environment.num_name inp.env pre part = Result.ok (n, inp'.env) ∧ inp' = { inp with env := inp'.env } := by
+  unfold parse.Input.num_name at h
+  obtain ⟨⟨i, e⟩, he, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨he, rfl⟩
+
+private theorem input_name_intern_sound {t : term.Terms} {ev ev' : env.Environment}
+    {key : env.NameKey} {n : U32} {buf buf' : String} {rows : U32 → Option env.Decl}
+    {ctx : synthetic.Context} (hnt : NameTablesOK ev) (hE : EnvOK t ev ctx rows)
+    (run : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    DeclsKept ev ev' ∧ NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧
+    ArenaExtends ev.names ev'.names ∧ NameTablesOK ev' ∧ EnvOK t ev' ctx rows ∧
+    ArenaExtends ev.name_keys ev'.name_keys := by
+  have kept := intern_name_kept run
+  have grow := intern_name_grow run
+  have keep := intern_name_keep run
+  have cells := intern_name_cells run
+  obtain ⟨tables, _, _, keys⟩ := intern_name_tables hnt run
+  exact ⟨kept, grow, keep, cells, (keep hnt.1).2, tables,
+    hE.intern kept grow keep cells (intern_name_map_flat run), keys⟩
+
+/-- `parse.Input.str_name` with the compact interner disabled keeps declarations and
+non-environment fields, preserves the name-table and environment invariants, and extends
+both name arenas. -/
 theorem input_str_name_sound {inp inp' : parse.Input} {pre n : U32} {part : Str}
     {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
-    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (hE : EnvOK inp.t inp.env ctx rows)
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
     inp' = { inp with env := inp'.env } ∧
     DeclsKept inp.env inp'.env ∧
@@ -583,13 +632,20 @@ theorem input_str_name_sound {inp inp' : parse.Input} {pre n : U32} {part : Str}
     NameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
     ArenaExtends inp.env.name_keys inp'.env.name_keys := by
-  sorry
+  obtain ⟨call, frame⟩ := str_name_env h
+  obtain ⟨_, _, run⟩ := str_name_intern hc call
+  refine ⟨frame, ?_⟩
+  have terms : inp'.t = inp.t := by rw [frame]
+  rw [terms]
+  exact input_name_intern_sound hnt hE run
 
-/-- `parse.Input.num_name` frames all non-environment fields, keeps `DeclsKept`, preserves
-`NameTablesOK`, `EnvOK`, `StoreInv`, and extends `env.names`. -/
+/-- `parse.Input.num_name` with the compact interner disabled keeps declarations and
+non-environment fields, preserves the name-table and environment invariants, and extends
+both name arenas. -/
 theorem input_num_name_sound {inp inp' : parse.Input} {pre n : U32}
     {part : num_bigint.biguint.BigUint} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
-    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (hE : EnvOK inp.t inp.env ctx rows)
     (h : parse.Input.num_name inp pre part = Result.ok (n, inp')) :
     inp' = { inp with env := inp'.env } ∧
     DeclsKept inp.env inp'.env ∧
@@ -600,7 +656,12 @@ theorem input_num_name_sound {inp inp' : parse.Input} {pre n : U32}
     NameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
     ArenaExtends inp.env.name_keys inp'.env.name_keys := by
-  sorry
+  obtain ⟨call, frame⟩ := num_name_env h
+  obtain ⟨_, _, run⟩ := num_name_intern hc call
+  refine ⟨frame, ?_⟩
+  have terms : inp'.t = inp.t := by rw [frame]
+  rw [terms]
+  exact input_name_intern_sound hnt hE run
 
 /-- `parse.Input.level` frames all non-term fields, preserves `StoreOK`, `LevelArenaWF`,
 `InstOK`, `EnvOK`, extends `t.u.levels`, and installs `lv` at `idx`. -/

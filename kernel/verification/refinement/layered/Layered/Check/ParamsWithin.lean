@@ -19,7 +19,7 @@ namespace Layered.Check
 
 /-- `verified_level_scope::allowed`: an allowed level reads over the parameters. -/
 theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hnd : params.val.Nodup) (hw : ArenaWF source) :
+    (hnd : params.val.Nodup) :
     ∀ {idx : U32}, verified_level_scope.allowed source idx params = Result.ok true →
       ∃ r, RawUnivDenotes (arenaCell source) params.val hnd idx r := by
   partial_induct verified_level_scope.allowed
@@ -189,20 +189,20 @@ theorem scopeClosed_levelsOK {t : term.Terms} {P : U32 → Prop} {F : U32 → Pr
     · rw [hc] at hn; cases hn
       exact ih (hch _ (by simp [nodeChildren]))
 
-theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
+theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
     {l : U32} {b : Bool} (h : term.Universes.level_allowed t.u l ps = Result.ok b) (hb : b = true) :
     InScope (arenaCell t.u.levels) ps.val hnd l := by
   subst hb
   unfold term.Universes.level_allowed at h
-  obtain ⟨r, hr⟩ := level_scope_allowed_denotes hnd hlw.mem h
+  obtain ⟨r, hr⟩ := level_scope_allowed_denotes hnd h
   exact ⟨_, r, hr, rfl⟩
 
-theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
+theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
     {ls : Slice U32}
     (h : inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once (t, ps) ls =
       Result.ok false) :
     ∀ l ∈ ls.val, InScope (arenaCell t.u.levels) ps.val hnd l := by
-  unfold inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
+  erw [inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_def] at h
   obtain ⟨iter, hi, h⟩ := bind_eq_ok h
   obtain ⟨⟨b, _⟩, ha, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -210,10 +210,10 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hl
   cases Result.ok_injective hi
   have hall := any_false (Q := fun l => InScope (arenaCell t.u.levels) ps.val hnd l) (p0 := (t, ps)) slice_pops
     (fun x b p' hx => by
-      simp only [inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
+      simp only [inductive.params_within.closure.closure'.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
       obtain ⟨b0, hb0, hx⟩ := bind_eq_ok hx
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
-      exact ⟨rfl, fun hb => allowed_inScope hnd hlw hb0 (by simpa using hb)⟩) _ _ _ ha rfl
+      exact ⟨rfl, fun hb => allowed_inScope hnd hb0 (by simpa using hb)⟩) _ _ _ ha rfl
   intro l hl
   exact hall l (by simpa [sliceRest] using hl)
 
@@ -323,32 +323,32 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
           finish todo2 seen1 hl hsub1 (by rw [hv]; exact hwalk extra hcl hch)
             (fun x hx => by rw [hv]; exact List.mem_append_left _ hx) (.inl he1)
       cases view with
-      | App a b1 =>
+      | App a b1 | Lam a b1 | Pi a b1 =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
-      | Lam a b1 =>
-        subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
-      | Pi a b1 =>
-        subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        peel h as ⟨todo3, hpB⟩
+        exact key todo3 [a, b1] h (by
+          rw [Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA, List.append_assoc]
+          rfl) trivial (fun _ hc => hc)
       | Let a b1 c =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a, b1, c] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        peel h as ⟨todo3, hpB⟩
+        peel h as ⟨todo4, hpC⟩
+        exact key todo4 [a, b1, c] h (by
+          rw [Layered.Nbe.vec_push hpC, Layered.Nbe.vec_push hpB, Layered.Nbe.vec_push hpA]
+          simp only [List.append_assoc, List.singleton_append]
+          rfl) trivial (fun _ hc => hc)
       | Proj n1 i a =>
         subst n
-        unwind h using [Layered.Nbe.vec_push]
-        exact key _ [a] h (by clear_steps; simp_all) trivial (by simp [nodeChildren])
+        peel h as ⟨todo2, hpA⟩
+        exact key todo2 [a] h (Layered.Nbe.vec_push hpA) trivial (fun _ hc => hc)
       | «Sort» l =>
         subst n
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
-          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
+          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd (by assumption) (by assumption))
               (by simp [nodeChildren])
       | Const c empty =>
         obtain ⟨p, ls, us, hp, hls, hus, rfl, he⟩ := hView
@@ -358,8 +358,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         · simp only [hb, ↓reduceIte, bind_ok] at h
           exact key _ [] h (by simp) (by simp [NodeLevelsOK, hLvl, he hb]) (by simp [nodeChildren])
         · have hf : empty = false := Bool.eq_false_iff.mpr hb
-          simp only [hf, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
-            bind_ok, Aeneas.Std.bind_assoc] at h
+          simp only [hf, Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at h
           obtain ⟨bad, hArgs, h⟩ := bind_eq_ok h
           cases bad
           · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
@@ -367,7 +366,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
             refine key _ [] h (by simp) ?_ (by simp [nodeChildren])
             change ∀ l ∈ UniverseArgs.toList us, InScope (arenaCell t.u.levels) ps.val hnd l
             rw [hLvl, ← hArgsVal]
-            exact const_allowed hnd hlw hAllowed
+            exact const_allowed hnd hAllowed
           · simp only [↓reduceIte, bind_ok] at h
             cases Result.ok_injective h
             cases hr
@@ -403,7 +402,7 @@ theorem params_within_levelsOK {t : term.Terms} {e : U32} {ps : Slice U32} {raw 
     simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
       std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
     unwind hseen
-    all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty]
   obtain ⟨F, -, hF2, -, hF4⟩ :=
     params_within_loop_ok ps hnd _ _ _ _ h rfl hok hlw (fun x hx => absurd hx (hnone x))
   refine scopeClosed_levelsOK hok (fun l hl => ?_) hF4 hr (hF2 e ?_)

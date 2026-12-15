@@ -56,7 +56,7 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
   partial_induct inductive.install_inductive_metadata_loop
   intro loop ih iter inp res h rows hE hres hfs
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨i1, index, rfl, hfst, hsnd⟩
   · simp only at h1
     cases Result.ok_injective h1
@@ -128,12 +128,12 @@ theorem reserved_recursor_names_loop_ok :
       inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
       out.1.val.length = recnames.val.length + (sliceRest iter).length ∧ out.2 = { inp with env := out.2.env } ∧
       DeclsKept inp.env out.2.env ∧ NamesGrow inp.env out.2.env ∧ NamesKeep inp.env out.2.env ∧
-      NewCells inp.env out.2.env := by
+      NewCells inp.env out.2.env ∧ out.2.env.name_map.flat = inp.env.name_map.flat := by
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -143,7 +143,7 @@ theorem reserved_recursor_names_loop_ok :
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, rfl, DeclsKept.refl _, NamesGrow.refl _, NamesKeep.refl _, NewCells.refl _⟩
+    exact ⟨rfl, rfl, DeclsKept.refl _, NamesGrow.refl _, NamesKeep.refl _, NewCells.refl _, rfl⟩
   | some n =>
     simp only at h1
     have hcons : sliceRest iter = n :: sliceRest iter1 := by
@@ -151,11 +151,13 @@ theorem reserved_recursor_names_loop_ok :
       | nil => rw [hr] at ho1; simp at ho1
       | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hsn
-    obtain ⟨hlen, hout, hk2, hg2, hkeep2, hc2⟩ := ih iter1 { inp with env := e } recnames1 out h3
-    refine ⟨?_, by rw [hout], hk.trans hk2, hg.trans hg2, hkeep.trans hkeep2, hc.trans hkeep hc2 hkeep2⟩
+    have hmf1 : e.name_map.flat = inp.env.name_map.flat := str_name_map_flat hsn
+    obtain ⟨hlen, hout, hk2, hg2, hkeep2, hc2, hmf2⟩ := ih iter1 { inp with env := e } recnames1 out h3
+    refine ⟨?_, by rw [hout], hk.trans hk2, hg.trans hg2, hkeep.trans hkeep2, hc.trans hkeep hc2 hkeep2,
+      hmf2.trans hmf1⟩
     rw [hlen, Layered.Nbe.vec_push hpush, hcons]
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
@@ -171,9 +173,9 @@ theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {r
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨hlen, hout, hk, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  obtain ⟨hlen, hout, hk, hg, hkeep, hc, hmf⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
   exact ⟨by simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hlen, hout,
-    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc⟩
+    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc hmf⟩
 
 #print axioms reserved_recursor_names_ok
 
@@ -246,13 +248,13 @@ theorem check_block_literals_loop0_input :
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputFrame.refl _
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_input hcs
     cases r with
     | Ok _ => exact hf.trans (ih iter1 input1 s h2)
@@ -279,13 +281,13 @@ theorem check_block_literals_loop1_input :
   partial_induct inductive.check_block_literals_loop1
   intro loop ih iter input recs s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputFrame.refl _
   | some r =>
     simp only at h1
     obtain ⟨⟨r1, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_input hcs
     obtain ⟨s1, hs1, h3⟩ := bind_eq_ok h2
     cases r1 with
@@ -345,7 +347,7 @@ theorem generate_ok {inp out : parse.Input} {checks checksOut : nbe.Store} {inds
     inductive.generate_inner inp checks inds ctors recnames = Result.ok (.Ok x, out, checksOut) := by
   unfold inductive.generate at h
   obtain ⟨⟨r, inp1, ck1⟩, hgi, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   obtain ⟨r1, hme, h2⟩ := bind_eq_ok h1
   have h3 := Result.ok_injective h2
   simp only [Prod.mk.injEq] at h3
@@ -438,7 +440,6 @@ theorem generate_nested_flat {input out : parse.Input} {checks checksOut : nbe.S
                   cases rank with
                   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                   | Ok _ =>
-                    try dsimp only at h
                     unwind h
                     all_goals
                       have returned := (Prod.mk.inj (Result.ok_injective h)).1
@@ -522,7 +523,7 @@ theorem reserved_recursor_names_loop_spellings :
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h hnt hc text hsp
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -531,7 +532,7 @@ theorem reserved_recursor_names_loop_spellings :
   | some n =>
     simp only at h1
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hc hsn
     rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' (str_name_compact hc hsn) text hsp]
@@ -554,7 +555,7 @@ theorem reserved_recursor_names_loop_tables :
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -563,7 +564,7 @@ theorem reserved_recursor_names_loop_tables :
   | some n =>
     simp only at h1
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', hget, hcell, hxk⟩ := str_name_tables hnt hc hsn
     obtain ⟨-, -, hkeep, -⟩ := str_name_interns hsn
@@ -591,7 +592,7 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
-  have hflat := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hflat := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1
   have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt hcn
   obtain ⟨-, -, hxk, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hcn
   simp only at hout hflat hsp hxk
@@ -706,7 +707,7 @@ theorem reserved_recursor_names_loop_keys :
   intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -719,7 +720,7 @@ theorem reserved_recursor_names_loop_keys :
     have hcons : sliceRest iter = n :: sliceRest iter1 := by
       rw [hrest]; exact (List.cons_head?_tail ho1.symm).symm
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', -, hcell, hxk⟩ := str_name_tables hnt hc hsn
     obtain ⟨new, heq, hf, hx⟩ :=
@@ -756,7 +757,7 @@ theorem reserved_recursor_names_nodup {inp inp' : parse.Input} {names : Slice U3
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
-theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFrame := by
+theorem recursorNamesFrame : RecursorNamesFrame := by
   intro ctx inp inp' names recnames hnt hc h
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
@@ -769,13 +770,13 @@ theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFram
     unfold inductive.reserved_recursor_names
     simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok]
     exact h1
-  exact hRA ctx inp inp' names recnames hnt hc hfull
+  exact recursorNamesAuthFrame ctx inp inp' names recnames hnt hc hfull
 
-#print axioms recursorNamesFrame_of
+#print axioms recursorNamesFrame
 
 /-- The world of an engine over the environment with the recursor names interned extends the world of
 the same engine over the environment before. -/
-theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
+theorem recursor_names_world {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
@@ -784,9 +785,9 @@ theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame
     (hev : en.env = inp'.env) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with env := inp.env }) (engineWorld en) := by
   obtain ⟨-, -, hnx, hE'⟩ := reserved_recursor_names_ok h hE
-  obtain ⟨-, -, -, hauth⟩ := hRN _ _ _ _ _ hnt hc h
+  obtain ⟨-, -, -, hauth⟩ := recursorNamesFrame _ _ _ _ _ hnt hc h
   exact engineWorld_extends_grow (by rw [ht]; exact TermArenasExtend.refl _) (by rw [ht]; exact ArenaExtends.refl _)
-    hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h) hE.namesWF (by rw [hev]; exact hE'.namesWF)
+    hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h)
     (by rw [hev]; exact hnx) rfl
     (fun n ha => by
       change NativeMatch en.t inp.env en.context n at ha
@@ -795,7 +796,7 @@ theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame
       exact hauth _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) ha)
 
 /-- The store invariant carries across the interning of the recursor names. The store's own verdict map is checked at the environment, so the grown store invariant reads it at the new one. -/
-theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
+theorem StoreInvAt.recursor_names {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known} {s : nbe.Store}
     (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
@@ -805,7 +806,7 @@ theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNames
     VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 ∧
     StoreInvAt ctx inp.t inp'.env kn s := by
   obtain ⟨_, _, _, hE'⟩ := reserved_recursor_names_ok h hE
-  obtain ⟨_, _, _, ha⟩ := hRN _ _ _ _ _ hnt hc h
+  obtain ⟨_, _, _, ha⟩ := recursorNamesFrame _ _ _ _ _ hnt hc h
   have hvs' : VerdictsOK inp.t inp'.env ctx s.native := fun n hn =>
     ha _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) (hvs n hn)
   have hv' : VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 := fun n hn =>
@@ -814,7 +815,7 @@ theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNames
   intro en ht hev hctx hkn
   obtain ⟨G, hG⟩ := hst { en with env := inp.env } ht rfl hctx hkn
   exact ⟨G, (StoreInv.env_grow hG hE hE' (fun _ _ h => h)).mono_world_of_native
-    (recursor_names_world hRN hnt hc h hok hlw hE ht hev hctx)
+    (recursor_names_world hnt hc h hok hlw hE ht hev hctx)
     (VerdictsOK.nativeOK_for (by rw [ht, hev, hctx]; exact hvs'))⟩
 
 /-- `builtins::validate` (`builtins.rs:68-137`) grows the term store, keeping its invariants: it checks a
@@ -842,12 +843,6 @@ theorem TermsGrow.trans {a b c : term.Terms} (h1 : TermsGrow a b) (h2 : TermsGro
     let ⟨hok1, hlw1, hinst1, hn1, hl1⟩ := h1 hok hlw hinst
     let ⟨hok2, hlw2, hinst2, hn2, hl2⟩ := h2 hok1 hlw1 hinst1
     ⟨hok2, hlw2, hinst2, hn1.trans hn2, hl1.trans hl2⟩
-
-theorem ValidateChain.grow (hbv : BuiltinsValidateFrame) {t t' : term.Terms} (h : ValidateChain t t') :
-    TermsGrow t t' := by
-  induction h with
-  | refl => exact TermsGrow.refl _
-  | step hv _ ih => exact TermsGrow.trans (fun hok hlw hinst => hbv _ _ _ _ _ _ hv hok hlw hinst) ih
 
 /-- `inductive::check_block_with_store` loop (`inductive.rs`): the used names gain the generated ones. -/
 theorem check_block_with_store_loop_mem :
@@ -878,24 +873,24 @@ theorem check_block_with_store_loop_mem :
     tauto
 
 /-- The world of an engine over grown terms extends the world of the same engine over the terms before. -/
-theorem terms_grow_world {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
+theorem terms_grow_world {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
     (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev ctx rows)
     (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
     {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with t := t }) (engineWorld en) :=
   engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) (by rw [hev]; exact hE.table)
-    (by rw [hev]; exact hE'.table) (fun _ _ h => h) (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hE'.namesWF)
+    (by rw [hev]; exact hE'.table) (fun _ _ h => h)
     (ArenaExtends.refl _) rfl
     (fun n ha => by
       change NativeMatch t en.env en.context n at ha
       rw [ht, hev, hctx]
       rw [hev, hctx] at ha
-      rw [hF t t' ev ctx rows n hok hlw hE hxN hxL]
+      rw [nativeAuthorizedFrame t t' ev ctx rows n hok hlw hE hxN hxL]
       exact ha)
 
 /-- A store invariant at every live engine survives the growth of the terms. -/
-theorem StoreInvAt.terms_grow {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
+theorem StoreInvAt.terms_grow {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} {kn : nbe.Known} {s : nbe.Store} (hok : StoreOK t.u.levels t.scope)
     (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev ctx rows)
     (hE' : EnvOK t' ev ctx rows) (hxN : TermArenasExtend t.scope t'.scope)
@@ -904,7 +899,7 @@ theorem StoreInvAt.terms_grow {ctx : synthetic.Context} (hF : NativeAuthorizedFr
   obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
   have hfun : nbe.View.name (engineView en) = nbe.View.name (engineView { en with t := t }) := funext fun n => by
     simp only [nbe.View.name, engineView, env.Environment.impl.names]
-  exact ⟨G, hG.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx) fun n op _ h => by
+  exact ⟨G, hG.mono_world (terms_grow_world hok hlw hE hE' hxN hxL ht hev hctx) fun n op _ h => by
     simp only [engineWorld] at h ⊢
     rw [hfun] at h
     exact h⟩

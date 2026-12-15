@@ -133,7 +133,7 @@ private theorem terms_new_arenas_flat {t : term.Terms} (ht : term.Terms.new = Re
     (arena_default_inMemory ha4).2.2.2, (arena_default_inMemory ha5).2.2.2,
     (arena_default_inMemory ha6).2.2.2, by rw [hbase]; exact (arena_default_inMemory hal).2.2.2⟩
 
-theorem terms_new_map_flat (hArc : ArcGetMutLaw) {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
+theorem terms_new_map_flat {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
     t.u.map.base.flat = none := by
   unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at ht
   obtain ⟨_, _, ht⟩ := bind_eq_ok ht
@@ -145,7 +145,7 @@ theorem terms_new_map_flat (hArc : ArcGetMutLaw) {t : term.Terms} (ht : term.Ter
   obtain ⟨i, hi, hu⟩ := bind_eq_ok hu
   obtain ⟨⟨_, u'⟩, hlv, hu⟩ := bind_eq_ok hu
   cases Result.ok_injective hu
-  rw [universes_level_flat hArc hlv]
+  rw [universes_level_flat hlv]
   unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at hi
   obtain ⟨m, hm, hi⟩ := bind_eq_ok hi
   simp only [lift, alloc.sync.Arc.new, bind_ok] at hi
@@ -295,7 +295,7 @@ theorem anonymous_not_fixed : Lean.Name.anonymous ∉ fixedSpellings := by
   simp [fixedSpellings]
 
 /-- A fresh input satisfies the physical core with no rows and no open frames. -/
-theorem input_new_core (hArc : ArcGetMutLaw)
+theorem input_new_core
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
     (hnew : parse.Input.new threads = Result.ok inp) : InputCore inp (fun _ => none) 0 := by
   unfold parse.Input.new at hnew
@@ -326,7 +326,7 @@ theorem input_new_core (hArc : ArcGetMutLaw)
       store := hok
       levels := hlw
       inst := hinst
-      unpacked := ⟨hf1, hf2, hf3, hf4, hf5, hf6, hf7, hfl, terms_new_map_flat hArc ht,
+      unpacked := ⟨hf1, hf2, hf3, hf4, hf5, hf6, hf7, hfl, terms_new_map_flat ht,
         hnF, hkF, hnmF, hniF, hdF⟩
       views :=
         { root := rfl
@@ -341,7 +341,11 @@ theorem input_new_core (hArc : ArcGetMutLaw)
           ownerLen := owner_idle_len hob hol
           ownerGet := owner_idle_get hob hol
           partialDefs := views_default_partial hmv
-          ownerUndo := by simp only [hou] }
+          ownerUndo := by simp only [hou]
+          copyMapsUnpacked := ⟨hmin.1, hco.1⟩
+          localFlatNone := hloc.1
+          copiesFlatNone := hcp.1
+          closuresUnpacked := views_default_closures hmv }
       fingerprints := FingerprintsValidFor.empty hf }
   · have hm := (hELive.table.map n).symm.trans hd
     cases Result.ok_injective hm

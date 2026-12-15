@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.WellBehaved
+public import LeapRefinement.Statement.Runs
 
 /-!
 # Runs on the reference host from replayed runtimes
@@ -63,5 +64,16 @@ theorem ConcurrentRuntime.toRun_transcript (σ : ConcurrentRuntime) (b : BuildId
 /-- The run's caller is the runtime's caller. -/
 theorem ConcurrentRuntime.toRun_caller (σ : ConcurrentRuntime) (b : BuildIdentity) :
     (σ.toRun b).WellBehavedCaller := σ.caller
+
+/-- Every return-ordered projection of a concurrent pinned execution is a `Runs` transcript on the
+reference host (`stateful-layer-end.md` §1.3). -/
+theorem runs_of_execPinnedConcurrent {b : BuildIdentity} {pref : RustPrefix}
+    (h : ExecPinnedConcurrent b pref) :
+    Leap.Statement.Runs b (pref.map fun ev => (⟨ev.call, ev.ret⟩ : Leap.Statement.Event)) := by
+  obtain ⟨σ, hconc⟩ := h
+  refine ⟨refHost sessionABI, refHost_wellBehaved sessionABI, σ.toRun b,
+    hconc.1, σ.toRun_caller b, ?_⟩
+  rw [σ.toRun_transcript b, ← hconc.2.1, List.map_map]
+  rfl
 
 end Leap.EndStatement

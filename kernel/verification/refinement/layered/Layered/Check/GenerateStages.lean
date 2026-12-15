@@ -18,9 +18,8 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
+variable {rows : U32 → Option env.Decl}
 
-include hF in
 /-- The first phase of `generate_inner` (`inductive.rs:997-1020`): over the input with its universe
 parameters interned, a checker at the captured context `ctx` and the selected store `s` checks the type
 formers and the constructors' parameter domains, and the formers are declared. -/
@@ -105,24 +104,24 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   obtain ⟨htc, hevc, hctxc, hknc, hnc, hmc, hlc, hgn⟩ := checker_with_safety_fields hws
   have hknc' : ck.en.known = kn := Result.ok_injective (hknc.symm.trans hKI)
   have hWM : engineWorld { ck.en with t := inp.t } = W := hWI _ rfl hevc hctxc hknc'
-  have hdm : DeclMetaClassAgrees ck.en.decl_meta inp.env := by
+  have hdm : DeclMetaAgrees ck.en.decl_meta inp.env := by
     have hws' := hws
     unfold check.Checker.with_safety at hws'
     obtain ⟨store1, -, hws'⟩ := bind_eq_ok hws'
     obtain ⟨en, hnew, hws'⟩ := bind_eq_ok hws'
     cases Result.ok_injective hws'
-    simpa [(engine_new_fields hnew).2.1] using (engine_new_declMetaClass hEI.table hEI.quotKind hnew)
+    simpa [(engine_new_fields hnew).2.1] using (engine_new_declMetaAgrees hEI.table hEI.quotKind hnew)
   obtain ⟨hoM, -⟩ := fresh_engine_outer (rows := rows) (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc'
     hnc hmc hdm hokI hlwI hinstI hEI hKO hWI hNat
   have hauth0 : ∀ n, NativeMatch inp.t inp.env ctx n → NativeMatch t inp.env ctx n := fun n ha => by
-    rw [hF inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact ha
+    rw [nativeAuthorizedFrame inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact ha
   -- the checker's world authorizes what the input's does, so its `Nat` reservation is the input's
   have hXc : WorldExtends W (engineWorld ck.en) := by
     rw [← hWM]
     exact engineWorld_extends_grow (rows := rows) (rows' := rows) (by rw [htc]; exact hxNT) (by rw [htc]; exact hxLT)
       (by change EnvRows ck.en.env rows; rw [hevc]; exact hEI.table) (by rw [hevc]; exact hEI.table)
-      (fun _ _ h => h) (by change ArenaWF ck.en.env.names; rw [hevc]; exact hEI.namesWF)
-      (by rw [hevc]; exact hEI.namesWF) (ArenaExtends.refl _) rfl
+      (fun _ _ h => h)
+      (ArenaExtends.refl _) rfl
       (fun n ha => by rw [htc, hevc, hctxc]; exact hauth0 n (by simpa [hctxc, hevc] using ha))
   have hNat0 : ∀ n, (engineWorld ck.en).authorized n → NatReservedOK (engineWorld ck.en) := by
     intro n ⟨hop, hm⟩
@@ -133,7 +132,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       exact ⟨op, sn, (view_name_env rfl).trans hn, ho⟩
     · rw [htc, hevc, hctxc] at hm
       change NativeMatch inp.t ck.en.env ck.en.context n
-      rw [hevc, hctxc, ← hF inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact hm
+      rw [hevc, hctxc, ← nativeAuthorizedFrame inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact hm
   obtain ⟨G0, Δ0, hinv0, ho0, hX0, -, -, hev0, hctx0, hkn0, -, hpar0, huns0, hpart0, -⟩ :=
     checker_with_safety_extends (rows := rows) (rows' := rows) (M := { ck.en with t := inp.t })
       (by rw [hWM]; change StoreInv W G s ck.en.env; rw [hevc]; exact hstI) hoM hws hokT hlwT hinstT hET (fun _ _ h => h)
@@ -143,7 +142,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   rw [hWM] at hX0
   -- the type formers and the parameter domains
   obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, -, hlen, hils, hallC⟩ :=
-    check_formers_and_domains_ok hF hinv0 ho0
+    check_formers_and_domains_ok hinv0 ho0
       (fun i hi => lt_of_lt_of_le (htys i hi) (by rw [htc, hsc]))
       (fun c hc => lt_of_lt_of_le (hctys c hc) (by rw [htc, hsc]))
       (fun i hi => RawScoped.of_closed (hfs i hi).1 (by rw [htc, hsc]; exact TermArenasExtend.refl _))
@@ -330,7 +329,7 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
   have hX : WorldExtends (engineWorld ck.en) (engineWorld ck2.en) :=
     engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) ho.env.table
-      (by rw [hev]; exact hE'.table) hsub ho.env.namesWF (by rw [hev]; exact hE'.namesWF) (by rw [hev]; exact hnames)
+      (by rw [hev]; exact hE'.table) hsub (by rw [hev]; exact hnames)
       hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
   obtain ⟨G', hst, -⟩ :=
     stage_store_inv (ev := ev') hX (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub) hsel native nativeOld

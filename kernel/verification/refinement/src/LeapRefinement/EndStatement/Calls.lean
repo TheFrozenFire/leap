@@ -7,7 +7,7 @@ public import LeapRefinement.Statement.KernelAPI
 /-!
 # End Statement §1: Build Identity, Concrete M1–M3 Call Alphabet, Host State, `StepPinned`, `ExecPinned`, and `Live`
 
-Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
+Lean 4.36.0 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
 M1–M3 alphabets (`tier ≤ 3`). M4 calls (views, artifacts, snapshots, inspections, memory
 release) remain specified on the page and are omitted from Lean until M4 roots are extracted.
 
@@ -640,12 +640,12 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "fac5a916cbc6eb1ec7ff0446b45525c13a4952c7"
-  sourceDigest := "070359d7ea9921b13341f726028a4da22de4e1953448c9d208c5bffc53fd33ab"
-  generatedDigest := "d4601e15447c01ac7646c2b78a99bcbe603e2dcdb76987097bc166bed25592cd"
+  commit := "335557a6e23eac9b0edee62265ee8db932f4a9a9"
+  sourceDigest := "9f78fe3bbdb7fdf6a80aa81874cd909ef20061c0be91cbb88f903c131ee9e5d7"
+  generatedDigest := "8d096cd01e7da80d3ec29212a2c442dcd36e10425784cbab0587e7957c6efb67"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
-  aeneas := "2b744668"
-  lean := "leanprover/lean4:v4.36.0-rc2"
+  aeneas := "9197b3f6"
+  lean := "leanprover/lean4:v4.36.0"
   overflowChecks := false
 
 /-- Identity of a deployed executable and its build (§5): source pin, executable digest, Cargo

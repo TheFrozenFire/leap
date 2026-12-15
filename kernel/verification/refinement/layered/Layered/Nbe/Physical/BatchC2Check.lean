@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.IotaQuot
 /-!
 # Batch C2 Summary & Axiom Verification
 
-Verifies all 15 Batch C2 `Proof.Core` step theorems (completing Batch C, 121/178 components):
+Verifies the Batch C2 `Proof.Core` step theorems:
 - `IotaHelpers` (13): `k_constructor`, `structure_eta_loop`, `structure_eta`,
   `fields_are_proofs.closure`, `fields_are_proofs`, `proof_only_structure_loop`,
   `proof_only_structure`, `major_premise_loop`, `major_premise`, `constructor_of_family_loop`,

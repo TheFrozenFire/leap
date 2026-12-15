@@ -1,6 +1,6 @@
 import Layered.Session.CheckerRun
 import Layered.Check.QuoteInv
-import Layered.Check.IntoDecl
+import Layered.Check.TermArenasEq
 import Layered.Nbe.Physical.Failure
 
 /-!

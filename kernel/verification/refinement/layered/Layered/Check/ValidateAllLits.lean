@@ -20,12 +20,13 @@ namespace Layered.Check
 /-- `check_dependencies` (`parse.rs:1529-1545`) in either mode: the marks keep their literal support and every
 literal below the root has its support spelled. -/
 theorem dep_literals {self self' : parse.Input} {root : U32} (hnt : NameTablesOK self.env)
-    (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self) (hlit : LiteralAdmission self)
+    (hwf : TermStoreWF self.t.scope) (hcells : TermCellsDecode self.t.scope) (hdc : DepClosed self)
+    (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by
   cases hr : self.recording_deps with
   | false =>
-    obtain ⟨-, kept, rootLiterals⟩ := plain_dependencies_literals hr hnt hwf hdc hlit h
+    obtain ⟨-, kept, rootLiterals⟩ := plain_dependencies_literals hr hnt hwf hcells hdc hlit h
     exact ⟨kept, rootLiterals⟩
   | true =>
     unfold parse.Input.check_dependencies at h
@@ -46,16 +47,16 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → NameTablesOK input.env →
-        DepClosed input → LiteralAdmission input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → TermCellsDecode input.t.scope →
+        NameTablesOK input.env → DepClosed input → LiteralAdmission input →
         DepClosed inp' ∧ LiteralAdmission inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧
         inp'.views = input.views ∧
         ∀ r ∈ sliceRest iter, ∀ nm, LiteralAt (termCell input.t.scope) r.rhs nm → Spelled input.env nm := by
   partial_induct inductive.validate_all_loop0_loop0
-  intro loop ih iter input res h inp' hres hwf hnt hdc hlit
+  intro loop ih iter input res h inp' hres hwf hcells hnt hdc hlit
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o1 with
   | none =>
     cases Result.ok_injective h1
@@ -67,17 +68,18 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     have hcons : sliceRest iter = rule :: sliceRest iter2 := by
       rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
     obtain ⟨⟨r, input1⟩, hcd, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     cases r with
     | Err _ =>
       cases Result.ok_injective h2
       cases hres
     | Ok u =>
       cases u
-      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hdc hcd
-      obtain ⟨hlit1, hroot⟩ := dep_literals hnt hwf hdc hlit hcd
+      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hcells hdc hcd
+      obtain ⟨hlit1, hroot⟩ := dep_literals hnt hwf hcells hdc hlit hcd
       obtain ⟨hdc', hlit', ht', he', hv', hall⟩ :=
-        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1e]; exact hnt) hdc1 hlit1
+        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1t]; exact hcells) (by rw [h1e]; exact hnt)
+          hdc1 hlit1
       refine ⟨hdc', hlit', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, fun r hr nm hl => ?_⟩
       rw [hcons] at hr
       rcases List.mem_cons.mp hr with rfl | hr
@@ -88,7 +90,7 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
 /-- `inductive::validate_all`'s loop (`inductive.rs:981-1000`): the type of every name it revisits, and every rule
 right-hand side of a recursor among them, has the support of its literals spelled, and the marks keep their literal
 support. -/
-theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :
+theorem validate_all_loop_lits {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
@@ -119,7 +121,7 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | none =>
     simp only [hrx, core.option.Option.ok_or_else] at h
     unwind h
-    all_goals (cases Result.ok_injective h; cases hok)
+    cases Result.ok_injective h; cases hok
   | some val =>
   simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
   obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
@@ -128,9 +130,9 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hdc hdep
-  obtain ⟨hlit1, hroot1⟩ := dep_literals hnt hsok.terms.store hdc hlit hdep
-  try dsimp only at h
+  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
+  obtain ⟨hlit1, hroot1⟩ := dep_literals hnt hsok.terms.store hsok.cellsDecode hdc hlit hdep
+  dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
     intro q hq
@@ -159,7 +161,8 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
           at hit2
         cases Result.ok_injective hit2
         obtain ⟨hdc2, hlit2, ht2, he2, hv2, hall⟩ :=
-          validate_rules_lits _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store) (by rw [h1e]; exact hnt)
+          validate_rules_lits _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store)
+            (by rw [h1t]; exact hsok.cellsDecode) (by rw [h1e]; exact hnt)
             hdc1 hlit1
         refine ⟨hdc2, hlit2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, rfl,
           fun np ni nm nmin rules' k ind hk' r hr lnm hl => ?_⟩
@@ -183,12 +186,12 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
     cases r2 with
     | Err e => cases Result.ok_injective h; cases hok
     | Ok _ =>
-    try dsimp only at h
+    dsimp only at h
     obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
-      hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
+      builtinsValidateFrame _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hsok2 : StoreOK input2.t.u.levels input2.t.scope := by rw [ht2]; exact hsok
     have hdc3 : DepClosed { input2 with t := t2 } :=
-      DepClosed.grow hdc2 hsok2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
+      DepClosed.grow hdc2 hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
     obtain ⟨hlitR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3
         (by rw [he2]; exact hnt) hdc3
@@ -221,7 +224,7 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
 
 /-- `inductive::validate_all` (`inductive.rs:981-1000`): the type of every name of `used`, and every rule right-hand
 side of a recursor among them, has the support of its literals spelled, and the marks keep their literal support. -/
-theorem validate_all_lits (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+theorem validate_all_lits {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -233,7 +236,7 @@ theorem validate_all_lits (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨hlit', hall⟩ := validate_all_loop_lits hbv _ _ _ h rfl hrows hok hlw hinst hnt hdc hlit
+  obtain ⟨hlit', hall⟩ := validate_all_loop_lits _ _ _ h rfl hrows hok hlw hinst hnt hdc hlit
   exact ⟨hlit', fun n hn => hall n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
 
 end Layered.Check

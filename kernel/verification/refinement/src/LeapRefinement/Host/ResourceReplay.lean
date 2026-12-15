@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyPrefix
 public import LeapRefinement.Host.FileRows
+public import LeapRefinement.Host.Transfer.Exclusive
 
 /-! Replay of the checkpoint, channel, lane, scope, flag, thread-start, `OnceLock`, `Mutex` and file components of a
 common log. Every `Generated.Site` return carries an explicit contract (no wildcard arm). The synchronization edges
@@ -11,6 +12,8 @@ position. -/
 @[expose] public section
 
 namespace Leap.Host.Occurrence
+
+open Leap.Host.Transfer (ArcReplyOK)
 
 /-- The closures of the threads `spawn` started, by lane, until the thread enters it. -/
 structure ThreadStarts where
@@ -111,13 +114,6 @@ def Label.action {A p} (l : Label A p) : AtomicAction p :=
   | .returnSite r => siteAction r
   | _ => .other
 
-/-- Per-site reply contract for `.exclusive k` (`host-interface.md:211`):
-`o = some x → x = a ∧ ∀ y, back (some y) = y`, and `o = none → back none = a`. -/
-def ArcReplyOK {T : Type _} (a : Aeneas.Std.alloc.sync.Arc T)
-    (reply : Option T × (Option T → Aeneas.Std.alloc.sync.Arc T)) : Prop :=
-  (∀ x, reply.1 = some x → x = a ∧ ∀ y, reply.2 (some y) = y) ∧
-  (reply.1 = none → reply.2 none = a)
-
 open Aeneas.Std Kernel in
 /-- The cell an `AtomicBool::load` reads is a flag's, and an allocated flag's cell exists. -/
 def CellState.FlagLive {p : Nat} (s : CellState p) : Option (Flag p) → Prop
@@ -160,7 +156,9 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.atomicBoolLoad, arg, _, _⟩ =>
       -- The bit read is the atomic read `Label.action` records.
       s.FlagLive (Flag.ofCell arg.1.cell) ∧ t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.mappedAligned, _, _, _⟩ =>
+  | ⟨.mappedAligned, _, _, _⟩
+  | ⟨.arcStrongCount _, _, _, _⟩
+  | ⟨.arcPtrEqImage, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.exclusive _, arg, reply, _⟩ =>
       ArcReplyOK arg reply ∧ t = { s with draws := t.draws } ∧ preds = []
@@ -173,8 +171,6 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.storeSize, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.decodedBytes _, _, _, _⟩ =>
-      t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.catchWorker_parse_worker_entry_0, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
@@ -229,17 +225,26 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.mutexNew .handle, arg, reply, _⟩ =>
       reply = ⟨s.stdMutexes.nextId, arg⟩ ∧
         t = { s with draws := t.draws, stdMutexes := s.stdMutexes.alloc .handle arg } ∧ preds = []
+  | ⟨.mutexNew .staging, arg, reply, _⟩ =>
+      -- The process-wide `STAGING_LOCK` static (`snapshot.rs:119`), unique `Mutex<()>` by `check-staging-lock.py`:
+      -- one cell (id 0), initialized on first evaluation and preserved on every repeated evaluation.
+      reply = ⟨0, arg⟩ ∧
+        t = { s with
+          draws := t.draws
+          stdMutexes := if (s.stdMutexes.entries .staging 0).isSome then s.stdMutexes
+            else s.stdMutexes.set .staging 0 (some ⟨arg, none, false, none⟩) } ∧
+        preds = []
   | ⟨.mutexLock m, arg, reply, _⟩ =>
       ∃ cell poisoned val cell',
         s.stdMutexes.entries m arg.cell = some cell ∧
-        cell.acquire owner.lane false = some ((poisoned, val), cell') ∧
+        cell.acquire (owner.lane, owner.ticket) false = some ((poisoned, val), cell') ∧
         reply = (if poisoned then .Err ⟨⟨arg.cell, val⟩⟩ else .Ok ⟨arg.cell, val⟩) ∧
         t = { s with draws := t.draws, stdMutexes := s.stdMutexes.set m arg.cell (some cell') } ∧
         preds = cell.lastRelease.toList
   | ⟨.mutexUnlock m, arg, _, _⟩ =>
       ∃ cell cell',
         s.stdMutexes.entries m arg.cell = some cell ∧
-        cell.release owner.lane pos false arg.val = some cell' ∧
+        cell.release (owner.lane, owner.ticket) pos false arg.val = some cell' ∧
         t = { s with
           draws := t.draws
           stdMutexes := s.stdMutexes.set m arg.cell (some cell') } ∧
@@ -364,11 +369,16 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     | .unwindMutex m cellId val =>
         ∃ cell cell',
           s.stdMutexes.entries m cellId = some cell ∧
-          cell.release l.activation.lane pos true val = some cell' ∧
+          cell.release (l.activation.lane, l.activation.ticket) pos true val = some cell' ∧
           t = { s with
             draws := t.draws
             stdMutexes := s.stdMutexes.set m cellId (some cell') } ∧
           preds = []
+    | .dropBuffer buf handle =>
+        ∃ fs', FileState.dropBuffer s.files fs' buf handle ∧ fs'.Fresh ∧
+          t = { s with draws := t.draws, files := fs' } ∧ preds = []
+    | .beginStagedDrop _ _ | .endStagedDrop _ _ | .leaveUnwoundSite _ _ _ | .leaveUnwoundABI _ _ | .leaveUnwoundThread _ =>
+        t = { s with draws := t.draws } ∧ preds = []
     -- Matched above, before the lane's cell is read.
     | .envFile _ => False
 
@@ -384,7 +394,7 @@ example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : 
   dsimp only [FileState.Fresh, CellState.empty, FileState.empty]
   refine ⟨?_, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_⟩
   · intro i hi
-    exact if_neg (by omega)
+    exact ite_eq_right (by omega)
   · intro q i h
     split at h
     · cases h; omega

@@ -156,7 +156,7 @@ theorem OwnerRegistrations.artifact_cons {before middle : parse.Input} {after : 
     OwnerRegistrations (key :: rest) before.views after := by
   unfold parse.views.Input.register_artifact_declaration at write
   obtain ⟨⟨flag, views⟩, registered, write⟩ := bind_eq_ok write
-  try simp only [Aeneas.Std.uncurry_apply_pair] at write
+  simp only [Aeneas.Std.uncurry_apply_pair] at write
   have hviews : middle.views = views := by
     split at write
     · rw [(refresh_context_progress write).1]
@@ -297,7 +297,7 @@ private theorem registration_text {s : String} {text : Str}
         (fun b => b.val.toUInt8)) = s.toByteArray := by
       apply ByteArray.ext
       apply Array.ext'
-      simp only [Slice.from_val, Array.toList_map, List.toList_toArray, List.map_map]
+      simp only [Slice.from_val, Array.toList_map, List.map_map]
       rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
       simp [Function.comp_def]
     rw [bytes]
@@ -328,16 +328,29 @@ private theorem RegisterBlockRows.registrationFrame {keys : List U32} {before af
     obtain ⟨frame, _, terms⟩ := display_name_frame displayed
     exact ⟨frame.1.trans ih.1, frame.2.2.2.2.trans ih.2.1, ih.2.2.trans terms⟩
 
-/-- The writing vector is exactly the vector registered in the active native view. -/
-theorem register_installed_native {before after : parse.Input} {names types : Slice U32}
-    {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
-      (UScalar.cast .Usize current) = Result.ok (some identity))
+private theorem OwnerRegistrations.identityColumn {keys : List U32}
+    {before after : parse.views.ModuleViews} (trace : OwnerRegistrations keys before after) :
+    after.identities = before.identities := by
+  induction trace with
+  | nil => rfl
+  | cons write _ ih =>
+    apply ih.trans
+    unfold parse.views.ModuleViews.register at write
+    unwind write
+    all_goals cases Result.ok_injective write; rfl
+
+/-- Registration appends its collected handles precisely when the active identity slot is populated. -/
+theorem register_installed_blocks {before after : parse.Input} {names types : Slice U32}
     (call : parse.views.Input.register_installed before names types = Result.ok after) :
-    ∃ (installed : alloc.vec.Vec U32) (registered : parse.views.ModuleViews),
+    ∃ (installed : alloc.vec.Vec U32) (registered : parse.views.ModuleViews) (record : Bool),
       OwnerRegistrations installed.val before.views registered ∧
+      core.option.Option.is_some_and
+        parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+        before.views.current before.views.identities = Result.ok record ∧
       after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
-      after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed] ∧
+      after.views.installed_blocks.val =
+        (if record then before.views.installed_blocks.val ++ [installed]
+         else before.views.installed_blocks.val) ∧
       Layered.Check.DeclsKept before.env after.env ∧
       DecoderNameSteps before.env after.env ∧ after.t = before.t ∧
       (types.val = [] → installed.val = names.val) := by
@@ -347,7 +360,7 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
   obtain ⟨⟨registered, changed⟩, rows, call⟩ := bind_eq_ok call
-  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
   obtain ⟨self4, refreshed, call⟩ := bind_eq_ok call
   have hs4 : self4.views = registered.views ∧ self4.env = registered.env ∧ self4.t = registered.t := by
     split at refreshed
@@ -389,39 +402,52 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   have trace := owner_registrations_of_block writes
   simp only [show (0#usize).val = 0 from rfl, List.drop_zero, preparedAt.1] at trace
   have physical := preparedAt.2.trans (RegisterBlockRows.registrationFrame writes)
-  have nativeAt : ∀ {keys : List U32} {a b : parse.views.ModuleViews}, OwnerRegistrations keys a b →
-      a.current = some current →
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord a.identities
-        (UScalar.cast .Usize current) = Result.ok (some identity) →
-      b.current = some current ∧ storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord b.identities
-        (UScalar.cast .Usize current) = Result.ok (some identity) := by
-    intro keys a b trace
-    induction trace with
-    | nil => exact fun hc hi => ⟨hc, hi⟩
-    | cons write _ ih =>
-      intro hc hi
-      obtain ⟨hst, hid, _, _, _⟩ := register_view_owner hc hi write
-      exact ih (hst.trans hc) (hid.symm ▸ hi)
-  obtain ⟨reported, test, call⟩ := bind_eq_ok call
-  obtain ⟨regActive, regNative⟩ := nativeAt trace active native
-  have taker : reported = true := by
-    rw [hs4.1] at test
-    simp only [regActive, core.option.Option.is_some_and, lift, bind_ok,
-      parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once,
-      regNative, core.option.Option.is_some, Option.isSome] at test
-    exact (Result.ok_injective test).symm
-  subst reported
-  simp only [↓reduceIte] at call
-  obtain ⟨blocks, appended, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  refine ⟨installed, registered.views, trace, by rw [hs4.1], (vec_push_val appended).trans (by rw [hs4.1]), ?_, ?_, ?_,
-    nonInductive⟩
-  · show Layered.Check.DeclsKept before.env self4.env
-    rw [hs4.2.1]; exact physical.1
-  · show DecoderNameSteps before.env self4.env
-    rw [hs4.2.1]; exact physical.2.1
-  · show self4.t = before.t
-    rw [hs4.2.2]; exact physical.2.2
+  obtain ⟨record, test, call⟩ := bind_eq_ok call
+  have keptCurrent : registered.views.current = before.views.current := congrArg (·.2.1) trace.viewFields.1
+  have keptBlocks : registered.views.installed_blocks = before.views.installed_blocks := congrArg (·.2.2.2) trace.viewFields.1
+  simp only [hs4.1, keptCurrent, trace.identityColumn] at test
+  have finished : after.views = { registered.views with installed_blocks := after.views.installed_blocks } ∧
+      after.views.installed_blocks.val =
+        (if record then before.views.installed_blocks.val ++ [installed]
+         else before.views.installed_blocks.val) ∧
+      after.env = registered.env ∧ after.t = registered.t := by
+    cases record with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at call ⊢
+      cases Result.ok_injective call
+      exact ⟨by rw [hs4.1], by rw [hs4.1, keptBlocks], hs4.2⟩
+    | true =>
+      simp only [↓reduceIte] at call ⊢
+      obtain ⟨blocks, appended, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨by rw [hs4.1], (vec_push_val appended).trans (by rw [hs4.1, keptBlocks]), hs4.2⟩
+  exact ⟨installed, registered.views, record, trace, test, finished.1, finished.2.1,
+    finished.2.2.1.symm ▸ physical.1, finished.2.2.1.symm ▸ physical.2.1,
+    finished.2.2.2.trans physical.2.2, nonInductive⟩
+
+/-- The writing vector is exactly the vector registered in the active native view. -/
+theorem register_installed_native {before after : parse.Input} {names types : Slice U32}
+    {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
+      (UScalar.cast .Usize current) = Result.ok (some identity))
+    (call : parse.views.Input.register_installed before names types = Result.ok after) :
+    ∃ (installed : alloc.vec.Vec U32) (registered : parse.views.ModuleViews),
+      OwnerRegistrations installed.val before.views registered ∧
+      after.views = { registered with installed_blocks := after.views.installed_blocks } ∧
+      after.views.installed_blocks.val = registered.installed_blocks.val ++ [installed] ∧
+      Layered.Check.DeclsKept before.env after.env ∧
+      DecoderNameSteps before.env after.env ∧ after.t = before.t ∧
+      (types.val = [] → installed.val = names.val) := by
+  obtain ⟨installed, registered, record, trace, test, view, blocks, decls, names, terms, noTypes⟩ :=
+    register_installed_blocks call
+  simp only [active, core.option.Option.is_some_and, lift, bind_ok,
+    parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once,
+    native, core.option.Option.is_some, Option.isSome] at test
+  have reported := (Result.ok_injective test).symm
+  subst record
+  have kept : registered.installed_blocks = before.views.installed_blocks := congrArg (·.2.2.2) trace.viewFields.1
+  exact ⟨installed, registered, trace, view, by simpa only [↓reduceIte, kept] using blocks,
+    decls, names, terms, noTypes⟩
 
 /-- The active writer's flattened block vector determines its numbered rows. -/
 def PendingOwnerRows (views : parse.views.ModuleViews) : Prop :=
