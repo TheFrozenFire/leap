@@ -1072,6 +1072,7 @@ private theorem check_dependencies_fields {s s' : parse.Input} {e : U32}
     cases Result.ok_injective hcall
     exact hf
   | false =>
+    simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
     peel hcall as ⟨product, _ignored⟩
     obtain ⟨todo, rest⟩ := product
     peel hcall as ⟨cleared, _ignored⟩
