@@ -3515,15 +3515,7 @@ impl Workspace {
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
-            // Keep a resident `build-daemon` only for workspace builds large enough to amortize
-            // its resident snapshot and prefix holder (skipping one-time dependency-set builds and
-            // small CLI workspaces that build directly without retaining ~350 MiB across builds).
-            const DAEMON_MIN_DEP_MODULES: usize = 16;
-            const DAEMON_MIN_WORKSPACE_MODULES: usize = 8;
-            let plan_dep_modules = plan.dependencies().len();
-            let plan_ws_modules = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).count();
-            let use_daemon = !is_deps
-                && (plan_dep_modules >= DAEMON_MIN_DEP_MODULES || plan_ws_modules >= DAEMON_MIN_WORKSPACE_MODULES)
+            let use_daemon = daemon_eligible(plan, &present, is_deps)
                 && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
                 && std::env::var_os("LEAP_PROFILE_META").is_none()
                 && std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none();
@@ -5414,6 +5406,25 @@ fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
     })).collect()
 }
 
+/// Minimum external dependency modules or root workspace modules to justify keeping a resident
+/// `build-daemon` alive across builds (smaller one-off/CLI workspaces build directly without
+/// retaining a warm snapshot and prefix holder across builds).
+const DAEMON_MIN_DEP_MODULES: usize = 16;
+const DAEMON_MIN_WORKSPACE_MODULES: usize = 8;
+
+fn daemon_eligible(plan: &Plan, present: &rustc_hash::FxHashSet<&str>, is_deps: bool) -> bool {
+    if is_deps {
+        return false;
+    }
+    let dep_modules = plan.dependencies().len();
+    let ws_modules = plan
+        .modules
+        .iter()
+        .filter(|m| m.package == plan.root && !present.contains(m.name.as_str()))
+        .count();
+    dep_modules >= DAEMON_MIN_DEP_MODULES || ws_modules >= DAEMON_MIN_WORKSPACE_MODULES
+}
+
 /// The user cache's entries of `modules` (an import order of modules over the set `base`), each keyed by its source,
 /// settings (`settings`) and its imports' artifacts, the set's or the entries' before it: none unless the cache has
 /// every one; with `leap_only`, every one leap's own build ([`crate::build::user_cache::leap_built`]).
@@ -5505,7 +5516,6 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         .iter()
         .map(|m| (m.name.as_str(), m.module && root_pkg.is_some_and(|r| *r == m.package)))
         .collect();
-    let has_root_module = is_root_module.values().any(|&b| b);
     let mut artifact_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
     let mut public_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base_hashes.clone();
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry)>> =
@@ -5559,7 +5569,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         crate::build::par::map(&active_cands, |cand| {
             // Only treat `cand` as an exact-manifest no-op hit if its recorded import closure matches the
             // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-            if has_root_module && !manifest_matches(cache.store(), &cand.artifact, &artifact_hashes) {
+            if !manifest_matches(cache.store(), &cand.artifact, &artifact_hashes) {
                 return None;
             }
             // Validate using borrowed references without cloning `CandidateEntry`.
@@ -5624,7 +5634,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         }
         // Only treat `entry` as an exact-manifest no-op hit if its recorded import closure matches the
         // current artifact hashes (otherwise `Zygote` repacks or rechecks it cleanly).
-        if has_root_module && !manifest_matches(cache.store(), &entry.artifact, &final_artifact_hashes) {
+        if !manifest_matches(cache.store(), &entry.artifact, &final_artifact_hashes) {
             continue;
         }
         final_artifact_hashes.insert(&m.name, entry.artifact);
@@ -9067,5 +9077,95 @@ package dep
         assert_eq!(plan.natives.len(), 1, "unrelated native library must be dropped");
         assert_eq!(plan.natives[0].library, "UsedNatLib");
         assert_eq!(plan.natives[0].modules, vec!["UsedNat"]);
+    }
+
+    #[test]
+    fn daemon_eligibility_gates_small_and_cold_dep_runs() {
+        let mk_mod = |name: String, pkg: &str| crate::build::plan::Module {
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            name,
+            package: Some(pkg.into()),
+            module: false,
+            imports: Vec::new(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: true,
+        };
+        let mk_plan = |dep_count: usize, ws_count: usize| {
+            let mut modules = Vec::with_capacity(dep_count + ws_count);
+            for i in 0..dep_count {
+                modules.push(mk_mod(format!("Dep{i}"), "dep"));
+            }
+            for i in 0..ws_count {
+                modules.push(mk_mod(format!("Mod{i}"), "app"));
+            }
+            super::Plan {
+                root: Some("app".into()),
+                targets: Vec::new(),
+                modules,
+                env: Vec::new(),
+                natives: Vec::new(),
+                leap_only: false,
+                olean_only: false,
+                custom_targets: Vec::new(),
+                native_files: None,
+                root_lean_options: None,
+                root_lean_args: Vec::new(),
+                more_global_server_args: Vec::new(),
+                root_server_options: None,
+            }
+        };
+        fn packed_deps(plan: &super::Plan) -> rustc_hash::FxHashSet<&str> {
+            plan.modules
+                .iter()
+                .filter(|m| m.package != plan.root)
+                .map(|m| m.name.as_str())
+                .collect()
+        }
+        let empty: rustc_hash::FxHashSet<&str> = Default::default();
+
+        // 1. Cold combined run (`is_deps = true`) never spawns a daemon, even on large plans.
+        let large_both = mk_plan(32, 20);
+        assert!(!super::daemon_eligible(&large_both, &empty, true));
+
+        // 2. Small workspace (e.g. `bench/leap-build/root`: 1 dep + 2 root modules) stays off daemon
+        //    whether dependencies are cold/unpacked or packed.
+        let small = mk_plan(1, 2);
+        let small_packed = packed_deps(&small);
+        assert!(!super::daemon_eligible(&small, &empty, true));
+        assert!(!super::daemon_eligible(&small, &empty, false));
+        assert!(!super::daemon_eligible(&small, &small_packed, false));
+
+        // Unpacked sub-threshold dependencies must not count as workspace modules.
+        let small_unpacked_deps = mk_plan(10, 2);
+        assert!(!super::daemon_eligible(&small_unpacked_deps, &empty, false));
+
+        // 3. Pure-Lean workspaces enable daemon at `DAEMON_MIN_WORKSPACE_MODULES` unbuilt root modules.
+        let ws_below = mk_plan(0, super::DAEMON_MIN_WORKSPACE_MODULES - 1);
+        assert!(!super::daemon_eligible(&ws_below, &empty, false));
+        let ws_at = mk_plan(0, super::DAEMON_MIN_WORKSPACE_MODULES);
+        assert!(super::daemon_eligible(&ws_at, &empty, false));
+        let mut ws_one_present: rustc_hash::FxHashSet<&str> = Default::default();
+        ws_one_present.insert("Mod0");
+        assert!(!super::daemon_eligible(&ws_at, &ws_one_present, false));
+
+        // 4. Large dependency sets stay off during the cold combined run (`is_deps = true`),
+        //    and enable daemon for workspace runs (`is_deps = false`) with packed or unpacked deps.
+        let deps_below = mk_plan(super::DAEMON_MIN_DEP_MODULES - 1, 2);
+        let deps_below_packed = packed_deps(&deps_below);
+        assert!(!super::daemon_eligible(&deps_below, &deps_below_packed, false));
+        let deps_at = mk_plan(super::DAEMON_MIN_DEP_MODULES, 2);
+        let deps_at_packed = packed_deps(&deps_at);
+        assert!(!super::daemon_eligible(&deps_at, &empty, true));
+        assert!(super::daemon_eligible(&deps_at, &deps_at_packed, false));
+        assert!(super::daemon_eligible(&deps_at, &empty, false));
     }
 }
