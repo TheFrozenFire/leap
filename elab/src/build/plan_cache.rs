@@ -73,7 +73,7 @@ pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[St
 const RACY: i64 = 2_000_000_000;
 
 /// A file's size, modification time (nanoseconds since the epoch) and device and inode numbers.
-#[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Copy)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Copy)]
 pub(crate) struct Stamp {
     len: u64,
     modified: i64,
@@ -103,6 +103,27 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(path).ok()?;
     Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+}
+
+/// Like [`stamp`], but via `lstat` (does not follow a trailing symlink).
+pub(crate) fn lstat_stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(path).ok()?;
+    Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+}
+
+/// `(lstat, stat)` stamps for a regular file (following symlinks for `stat`, requiring `stat.is_file()`).
+/// Returns `None` if `path` is missing, a directory, or a dangling symlink.
+pub(crate) fn file_stamps(path: &Path) -> Option<(Stamp, Stamp)> {
+    use std::os::unix::fs::MetadataExt;
+    let lm = std::fs::symlink_metadata(path).ok()?;
+    let m = std::fs::metadata(path).ok()?;
+    if !m.is_file() {
+        return None;
+    }
+    let lstat = Stamp { len: lm.len(), modified: lm.mtime() * 1_000_000_000 + lm.mtime_nsec(), dev: lm.dev(), ino: lm.ino() };
+    let stat = Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() };
+    Some((lstat, stat))
 }
 
 /// The current time in nanoseconds since the epoch.

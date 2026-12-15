@@ -2769,7 +2769,11 @@ impl Workspace {
                     if let Ok((ref plan, ref json, _)) = res {
                         let _ = write_atomic(&diag_plan_path, json);
                         if let Some(mut pipe) = stdin.take() {
-                            if !cfg.olean_only && !plan.natives.is_empty() {
+                            let natives_already_fresh = !cfg.reconfigure && !plan.natives.is_empty() && {
+                                let (_, verified) = self.available_natives_inner(plan, true);
+                                plan.natives.iter().all(|n| verified.contains(&(n.package.clone(), n.library.clone())))
+                            };
+                            if !cfg.olean_only && !plan.natives.is_empty() && !natives_already_fresh {
                                 if !again {
                                     log_progress(cfg, "Building native libraries...");
                                 }
@@ -3186,10 +3190,17 @@ impl Workspace {
     /// the modules' whole import closure, so a build with none such skips it: a workspace's own modules over a Mathlib
     /// from leap's cache, or an edit over modules the cache has.
     fn stock_oleans(&self, modules: &[&crate::build::plan::Module], cached: &rustc_hash::FxHashSet<&str>) -> rustc_hash::FxHashMap<String, PathBuf> {
-        if !self.has_lake_build() { return Default::default(); }
-        let fresh = lake_fresh(modules);
-        let modules: Vec<&crate::build::plan::Module> = modules.iter().copied()
-            .filter(|m| fresh.contains(m.name.as_str()) && !cached.contains(m.name.as_str())).collect();
+        let uncached: Vec<&crate::build::plan::Module> = modules
+            .iter()
+            .copied()
+            .filter(|m| !cached.contains(m.name.as_str()))
+            .collect();
+        if uncached.is_empty() || !self.has_lake_build() { return Default::default(); }
+        let fresh = lake_fresh_for(modules, &uncached);
+        let modules: Vec<&crate::build::plan::Module> = uncached
+            .into_iter()
+            .filter(|m| fresh.contains(m.name.as_str()))
+            .collect();
         if modules.is_empty() { return Default::default(); }
         let tag = unique_suffix();
         let list = self.state.join(format!("stock-modules-{tag}.txt"));
@@ -3287,6 +3298,10 @@ impl Workspace {
     /// cached under `.lake/leap/natives-check/` by `plan_cache` observations so warm checks take <1ms without
     /// spawning Lake and any C source or lakefile edit immediately invalidates the cache without running any compiler.
     fn check_natives_up_to_date(&self, plan: &Plan) -> Option<Vec<CheckedNative>> {
+        self.check_natives_up_to_date_inner(plan, false)
+    }
+
+    fn check_natives_up_to_date_inner(&self, plan: &Plan, cached_only: bool) -> Option<Vec<CheckedNative>> {
         if plan.natives.is_empty() {
             return Some(Vec::new());
         }
@@ -3322,6 +3337,9 @@ impl Workspace {
             && let Ok(rows) = serde_json::from_slice::<Vec<CheckedNative>>(&bytes)
         {
             return Some(rows);
+        }
+        if cached_only {
+            return None;
         }
         let tag = unique_suffix();
         let list = self.state.join(format!("natives-check-list-{tag}.txt"));
@@ -3365,6 +3383,10 @@ impl Workspace {
     /// `.so` files, recorded input stamps, Lake `noBuild` freshness (`c/add.c`, `lakefile.lean`, dependency C sources),
     /// and exact resolved link input path lists all hold. Never builds natives and never panics when absent or stale.
     fn available_natives(&self, plan: &Plan) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
+        self.available_natives_inner(plan, false)
+    }
+
+    fn available_natives_inner(&self, plan: &Plan, cached_only: bool) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
         if plan.natives.is_empty() {
             return (Vec::new(), Default::default());
         }
@@ -3385,7 +3407,7 @@ impl Workspace {
         if candidates.is_empty() {
             return (Vec::new(), Default::default());
         }
-        let Some(checked) = self.check_natives_up_to_date(plan) else {
+        let Some(checked) = self.check_natives_up_to_date_inner(plan, cached_only) else {
             return (Vec::new(), Default::default());
         };
         let mut matched = Vec::new();
@@ -3704,23 +3726,65 @@ impl Workspace {
             taken: i64,
             files: Vec<(PathBuf, crate::build::plan_cache::Stamp)>,
             #[serde(default)]
+            lstats: Vec<crate::build::plan_cache::Stamp>,
+            #[serde(default)]
             missing: Vec<PathBuf>,
         }
-        let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
-            .filter(|m| m.inputs == inputs && crate::build::deps::DependencySet::is_complete(&m.set))
-            .filter(|m| m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)))
-            .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
-                s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
-            }).into_iter().all(|held| held));
-        if let Some(m) = remembered { return Some(m.set); }
+        let load_memo = |path: &Path| -> Option<PathBuf> {
+            let m = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())?;
+            if m.inputs != inputs || !crate::build::deps::DependencySet::is_complete(&m.set) {
+                return None;
+            }
+            if !m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)) {
+                return None;
+            }
+            let has_lstats = m.lstats.len() == m.files.len();
+            let indices: Vec<usize> = (0..m.files.len()).collect();
+            let ok = crate::build::par::map(&indices, |&i| {
+                let (ref file, s) = m.files[i];
+                if !s.settled(m.taken) {
+                    return false;
+                }
+                if has_lstats {
+                    let ls = m.lstats[i];
+                    ls.settled(m.taken) && crate::build::plan_cache::file_stamps(file) == Some((ls, s))
+                } else {
+                    crate::build::plan_cache::stamp(file) == Some(s)
+                }
+            })
+            .into_iter()
+            .all(|held| held);
+            ok.then_some(m.set)
+        };
+        let keyed_dir = self.state.join("dep-memos");
+        let keyed_memo = keyed_dir.join(format!("{}.json", &inputs[..32]));
+        if let Some(set) = load_memo(&memo).or_else(|| load_memo(&keyed_memo)) {
+            return Some(set);
+        }
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
         let entries = cached_entries(&cache, &base, &dependencies, &settings, native_keys, &self.dir, leap_only, check_stock_oleans)?;
-        let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
-            .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().chain(&e.stock_files).cloned())).collect();
-        let missing: Vec<PathBuf> = entries.iter().flat_map(|(_, _, e)| e.missing_reads.iter().cloned()).collect();
-        let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
+        let mut seen_files: rustc_hash::FxHashSet<PathBuf> = Default::default();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for p in dependencies
+            .iter()
+            .map(|m| m.file.clone())
+            .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().chain(&e.stock_files).cloned()))
+        {
+            if seen_files.insert(p.clone()) {
+                files.push(p);
+            }
+        }
+        let mut seen_missing: rustc_hash::FxHashSet<PathBuf> = Default::default();
+        let mut missing: Vec<PathBuf> = Vec::new();
+        for p in entries.iter().flat_map(|(_, _, e)| e.missing_reads.iter().cloned()) {
+            if seen_missing.insert(p.clone()) {
+                missing.push(p);
+            }
+        }
+        let stamp_pairs: Option<Vec<(crate::build::plan_cache::Stamp, crate::build::plan_cache::Stamp)>> =
+            crate::build::par::map(&files, |f| crate::build::plan_cache::file_stamps(f)).into_iter().collect();
         // In canonical order (`artifact::canonical_order`), whatever order the plan took them in: a set of the same
         // modules is the same set, with the same cache entries (its snapshot and kernel image), in every workspace.
         let index: rustc_hash::FxHashMap<&str, usize> = dependencies.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
@@ -3738,13 +3802,29 @@ impl Workspace {
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
                 Some(crate::build::deps::Layers::over(&base)));
         }
-        if plan.modules.iter().all(|m| m.cli_defines.is_empty())
-            && let Some(stamps) = stamps
+        let has_any_override = plan.modules.iter().any(|m| !m.cli_defines.is_empty());
+        let has_external_override = plan.modules.iter().any(|m| m.package != plan.root && !m.cli_defines.is_empty());
+        if !has_external_override
+            && let Some(stamp_pairs) = stamp_pairs
         {
-            let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect(), missing };
-            let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
-            std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
-            std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
+            let mut stat_files = Vec::with_capacity(files.len());
+            let mut lstats = Vec::with_capacity(files.len());
+            for (f, (ls, s)) in files.into_iter().zip(stamp_pairs) {
+                stat_files.push((f, s));
+                lstats.push(ls);
+            }
+            let m = Memo { inputs, set: dir.clone(), taken, files: stat_files, lstats, missing };
+            let bytes = serde_json::to_vec(&m).expect("the memo as JSON");
+            // Preserve default `.lake/leap/dependency-set.json` byte-for-byte under CLI `-D` overrides;
+            // still write the keyed memo under `.lake/leap/dep-memos/` when external inputs are unchanged.
+            if !has_any_override {
+                let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
+                std::fs::write(&staging, &bytes).expect("write the dependency set's memo");
+                std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
+            }
+            if write_atomic(&keyed_memo, &bytes).is_ok() {
+                prune_dep_memos(&keyed_dir, &keyed_memo);
+            }
         }
         Some(dir)
     }
@@ -4435,25 +4515,94 @@ fn olean_refusals(logs: &[PathBuf]) -> Vec<(String, Vec<String>)> {
     refused
 }
 
-/// Those of `modules` whose stock build Lake can take as it is as far as the sources tell, as Lake's check would find:
-/// each with its `.olean` in its package's build ([`crate::build::plan::lake_olean`]) beside a trace that records its
-/// source as it is now ([`crate::build::plan::source_traced`]), and so each of its imports among `modules`. A module
-/// whose `.olean` is not at Lake's default path is left to Lake's check.
-fn lake_fresh(modules: &[&crate::build::plan::Module]) -> rustc_hash::FxHashSet<String> {
-    let by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> = modules.iter().map(|m| (m.name.as_str(), *m)).collect();
-    fn fresh<'a>(name: &'a str, by_name: &rustc_hash::FxHashMap<&'a str, &'a crate::build::plan::Module>,
-        memo: &mut rustc_hash::FxHashMap<&'a str, bool>) -> bool
-    {
+fn prune_dep_memos(dir: &Path, keep: &Path) {
+    const KEEP_DEP_MEMOS: usize = 16;
+    let Ok(read_dir) = std::fs::read_dir(dir) else { return };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = read_dir
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p != keep && p.extension().is_some_and(|ext| ext == "json"))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH), p))
+        .collect();
+    if others.len() >= KEEP_DEP_MEMOS {
+        others.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, old) in others.into_iter().skip(KEEP_DEP_MEMOS.saturating_sub(1)) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+}
+
+fn module_own_lake_fresh(m: &crate::build::plan::Module) -> bool {
+    crate::build::plan::lake_olean(&m.name, &m.file)
+        .is_none_or(|olean| olean.is_file() && crate::build::plan::source_traced(&m.name, &m.file, &olean))
+}
+
+/// Those of `targets` (a subset of `modules`) whose stock build Lake can take as it is as far as the sources tell,
+/// as Lake's check would find: each with its `.olean` in its package's build ([`crate::build::plan::lake_olean`])
+/// beside a trace that records its source as it is now ([`crate::build::plan::source_traced`]), and so each of its
+/// imports among `modules`. Evaluates `targets`' own freshness in parallel first so an edited target whose own trace
+/// is stale never scans its cached imports, and parallelizes closure checks when fresh targets exist.
+fn lake_fresh_for(
+    modules: &[&crate::build::plan::Module],
+    targets: &[&crate::build::plan::Module],
+) -> rustc_hash::FxHashSet<String> {
+    if targets.is_empty() {
+        return Default::default();
+    }
+    let own_targets = crate::build::par::map(targets, |m| module_own_lake_fresh(m));
+    let live_targets: Vec<&crate::build::plan::Module> = targets
+        .iter()
+        .copied()
+        .zip(own_targets)
+        .filter_map(|(m, ok)| ok.then_some(m))
+        .collect();
+    if live_targets.is_empty() {
+        return Default::default();
+    }
+    let by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
+        modules.iter().map(|m| (m.name.as_str(), *m)).collect();
+    let mut own_map: rustc_hash::FxHashMap<&str, bool> = Default::default();
+    for m in &live_targets {
+        own_map.insert(m.name.as_str(), true);
+    }
+    let mut closure: Vec<&crate::build::plan::Module> = Vec::new();
+    let mut seen: rustc_hash::FxHashSet<&str> = live_targets.iter().map(|m| m.name.as_str()).collect();
+    let mut stack: Vec<&crate::build::plan::Module> = live_targets.clone();
+    while let Some(m) = stack.pop() {
+        for imp in &m.imports {
+            if let Some(&dep) = by_name.get(imp.module.as_str())
+                && seen.insert(dep.name.as_str())
+            {
+                closure.push(dep);
+                stack.push(dep);
+            }
+        }
+    }
+    if !closure.is_empty() {
+        let dep_own = crate::build::par::map(&closure, |m| module_own_lake_fresh(m));
+        for (m, ok) in closure.into_iter().zip(dep_own) {
+            own_map.insert(m.name.as_str(), ok);
+        }
+    }
+    fn fresh<'a>(
+        name: &'a str,
+        by_name: &rustc_hash::FxHashMap<&'a str, &'a crate::build::plan::Module>,
+        own_map: &rustc_hash::FxHashMap<&'a str, bool>,
+        memo: &mut rustc_hash::FxHashMap<&'a str, bool>,
+    ) -> bool {
         if let Some(&f) = memo.get(name) { return f; }
         let m = by_name[name];
-        let own = crate::build::plan::lake_olean(&m.name, &m.file)
-            .is_none_or(|olean| olean.is_file() && crate::build::plan::source_traced(&m.name, &m.file, &olean));
-        let f = own && m.imports.iter().all(|i| !by_name.contains_key(i.module.as_str()) || fresh(i.module.as_str(), by_name, memo));
+        let own = own_map.get(name).copied().unwrap_or(false);
+        let f = own && m.imports.iter().all(|i| !by_name.contains_key(i.module.as_str()) || fresh(i.module.as_str(), by_name, own_map, memo));
         memo.insert(name, f);
         f
     }
     let mut memo = rustc_hash::FxHashMap::default();
-    modules.iter().filter(|m| fresh(m.name.as_str(), &by_name, &mut memo)).map(|m| m.name.clone()).collect()
+    live_targets
+        .into_iter()
+        .filter(|m| fresh(m.name.as_str(), &by_name, &own_map, &mut memo))
+        .map(|m| m.name.clone())
+        .collect()
 }
 
 /// A module's messages (`LINE:COL[-LINE:COL]: SEVERITY[(KIND)]: TEXT` and its continuation lines) as Lake prints them for
@@ -4526,29 +4675,125 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 
 /// The user cache's entries of those of `modules` (an import order over the set `base`) it has with each import's
 /// artifact the set's or an entry's before it ([`cached_entries`] of each): a module whose import it lacks, it lacks.
+/// Hashes module sources in parallel, resolves candidate index entries in topological order, and validates all
+/// `stock_files`/`reads` in parallel (falling back sequentially only on any invalidated module and its dependents).
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path, leap_only: bool, check_stock_oleans: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
+    if modules.is_empty() {
+        return Vec::new();
+    }
     let key = base.toolchain_key();
+    let canon_ws = crate::build::user_cache::canonical_path(workspace);
+    cache.preload_stamps(&canon_ws);
+
+    // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
+    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = crate::build::par::map(modules, |m| {
+        let source = std::fs::read(&m.file).ok()?;
+        let mk = crate::build::user_cache::UserCache::module_key_with_natives(
+            &key,
+            &m.name,
+            &source,
+            settings[&m.name].get(),
+            native_keys.get(&m.name).map(String::as_str),
+        );
+        drop(source);
+        let norm_src = crate::build::user_cache::normalize_source(&m.file);
+        let real_src = crate::build::user_cache::canonical_path(&norm_src);
+        Some((mk, norm_src, real_src))
+    });
+
+    // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry)>> =
+        Vec::with_capacity(modules.len());
+    for (m, pre_m) in modules.iter().zip(&pre) {
+        let Some((mk, norm_src, real_src)) = pre_m else {
+            candidates.push(None);
+            continue;
+        };
+        let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else {
+            candidates.push(None);
+            continue;
+        };
+        let cache_key = crate::build::user_cache::UserCache::key(mk, &imports);
+        let Some(cand) = cache.read_candidate(&cache_key, norm_src, real_src, &canon_ws, leap_only) else {
+            candidates.push(None);
+            continue;
+        };
+        if check_stock_oleans
+            && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
+            && m.olean.is_none()
+            && (cand.from_stand_in || crate::build::user_cache::stand_in_artifact(cache, &cand.artifact))
+        {
+            candidates.push(None);
+            continue;
+        }
+        hashes.insert(&m.name, cand.artifact);
+        candidates.push(Some((cache_key, cand)));
+    }
+
+    // Phase 3: validate all candidate entries' `stock_files`, `reads`, and `missing_reads` in parallel.
+    let mut had_candidate = vec![false; modules.len()];
+    let mut active_indices = Vec::new();
+    let mut active_cands = Vec::new();
+    for (i, slot) in candidates.into_iter().enumerate() {
+        if let Some((ck, cand)) = slot {
+            had_candidate[i] = true;
+            active_indices.push((i, ck));
+            active_cands.push(cand);
+        }
+    }
+    let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
+        crate::build::par::map(&active_cands, |cand| {
+            // Validate using borrowed references without cloning `CandidateEntry`.
+            cache.validate_candidate_ref(cand, &canon_ws)
+        });
+    let mut validated: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::Entry)>> =
+        (0..modules.len()).map(|_| None).collect();
+    let mut any_failed = false;
+    for ((i, ck), entry) in active_indices.into_iter().zip(validated_active) {
+        if let Some(e) = entry {
+            validated[i] = Some((ck, e));
+        } else {
+            any_failed = true;
+        }
+    }
+    drop(active_cands);
+
+    if !any_failed {
+        return modules
+            .iter()
+            .zip(validated)
+            .filter_map(|(m, slot)| slot.map(|(ck, e)| (m.name.clone(), ck, e)))
+            .collect();
+    }
+
+    // Rare Phase 4: at least one candidate failed `stock_files`/`reads` validation (e.g. a stock `.olean` or
+    // `include_str` file changed while `.lean` source stayed unchanged). Re-check failed modules and their
+    // transitive dependents sequentially with exact `lookup_in_precomputed` (handling source->stand-in fallback).
+    let mut final_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut tainted: rustc_hash::FxHashSet<&str> = Default::default();
     let mut entries = Vec::with_capacity(modules.len());
-    for m in modules {
-        let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
-        let Ok(source) = std::fs::read(&m.file) else { continue };
-        let module_key = crate::build::user_cache::UserCache::key(
-            &crate::build::user_cache::UserCache::module_key_with_natives(
-                &key,
-                &m.name,
-                &source,
-                settings[&m.name].get(),
-                native_keys.get(&m.name).map(String::as_str),
-            ),
-            &imports,
-        );
-        let Some(entry) = cache.lookup_in(&module_key, &m.file, workspace, leap_only) else { continue };
+    for (i, ((m, pre_m), slot)) in modules.iter().zip(&pre).zip(validated).enumerate() {
+        let dep_tainted = m.imports.iter().any(|imp| tainted.contains(imp.module.as_str()));
+        if !dep_tainted && !had_candidate[i] {
+            continue;
+        }
+        if !dep_tainted && let Some((ck, e)) = slot {
+            final_hashes.insert(&m.name, e.artifact);
+            entries.push((m.name.clone(), ck, e));
+            continue;
+        }
+        tainted.insert(&m.name);
+        let Some((mk, norm_src, real_src)) = pre_m else { continue };
+        let Some(imports) = m.imports.iter().map(|imp| final_hashes.get(imp.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let ck = crate::build::user_cache::UserCache::key(mk, &imports);
+        let Some(entry) = cache.lookup_in_precomputed(&ck, norm_src, real_src, &canon_ws, leap_only) else { continue };
         if check_stock_oleans
             && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
             && m.olean.is_none()
@@ -4556,8 +4801,8 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         {
             continue;
         }
-        hashes.insert(&m.name, entry.artifact);
-        entries.push((m.name.clone(), module_key, entry));
+        final_hashes.insert(&m.name, entry.artifact);
+        entries.push((m.name.clone(), ck, entry));
     }
     entries
 }
@@ -7401,5 +7646,72 @@ mod tests {
         assert_ne!(s_def["Dep.Mid"].get(), s_ovr["Dep.Mid"].get());
         assert!(!s_def["Dep.Mid"].get().contains("cliDefines"));
         assert!(s_ovr["Dep.Mid"].get().contains("cliDefines"));
+    }
+
+    #[test]
+    fn lake_fresh_for_skips_cached_imports_when_target_is_stale_and_enforces_transitive_freshness() {
+        let dir = super::TempDir::new("leap-lake-fresh");
+        let ws = dir.path();
+        std::fs::create_dir_all(ws.join("Pkg")).unwrap();
+        std::fs::create_dir_all(ws.join(".lake/build/lib/lean/Pkg")).unwrap();
+        std::fs::write(ws.join("lakefile.toml"), "name = \"pkg\"\n").unwrap();
+
+        let write_traced = |mod_file: &str, source: &str, traced_source: &str| {
+            let src_path = ws.join(format!("Pkg/{mod_file}.lean"));
+            std::fs::write(&src_path, source).unwrap();
+            let olean_path = ws.join(format!(".lake/build/lib/lean/Pkg/{mod_file}.olean"));
+            std::fs::write(&olean_path, b"olean").unwrap();
+            let hash = format!("{:016x}", lean_rt::verified::lake_hash(traced_source.as_bytes()));
+            let trace = serde_json::json!({ "inputs": [[format!("Pkg/{mod_file}.lean"), hash]] });
+            std::fs::write(olean_path.with_extension("trace"), trace.to_string()).unwrap();
+            src_path
+        };
+
+        let dep_path = write_traced("Dep", "def dep := 1\n", "def dep := 1\n");
+        let target_path = write_traced("Target", "import Pkg.Dep\ndef t := 2 -- edited\n", "import Pkg.Dep\ndef t := 1\n");
+        let raw = serde_json::value::RawValue::from_string("[]".to_owned()).unwrap();
+        let dep_mod = crate::build::plan::Module {
+            name: "Pkg.Dep".into(),
+            file: dep_path,
+            package: Some("pkg".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: raw.clone(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            cli_defines: Vec::new(),
+        };
+        let target_mod = crate::build::plan::Module {
+            name: "Pkg.Target".into(),
+            file: target_path,
+            package: Some("pkg".into()),
+            module: false,
+            imports: vec![crate::build::plan::Import {
+                module: "Pkg.Dep".into(),
+                import_all: false,
+                is_exported: true,
+                is_meta: false,
+            }],
+            settings: raw,
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            cli_defines: Vec::new(),
+        };
+        let all = [&dep_mod, &target_mod];
+
+        // 1. All cached (`targets = []`): immediately empty.
+        assert!(super::lake_fresh_for(&all, &[]).is_empty());
+        // 2. Edited target (`source_traced` false): returns empty without requiring dep freshness.
+        assert!(super::lake_fresh_for(&all, &[&target_mod]).is_empty());
+        // 3. Target matches trace and dep matches trace: fresh.
+        write_traced("Target", "import Pkg.Dep\ndef t := 2 -- edited\n", "import Pkg.Dep\ndef t := 2 -- edited\n");
+        let fresh = super::lake_fresh_for(&all, &[&target_mod]);
+        assert!(fresh.contains("Pkg.Target"));
+        assert!(!fresh.contains("Pkg.Dep"));
+        // 4. Target matches trace but cached dep is stale: transitive check disqualifies target.
+        write_traced("Dep", "def dep := 999\n", "def dep := 1\n");
+        assert!(super::lake_fresh_for(&all, &[&target_mod]).is_empty());
     }
 }
