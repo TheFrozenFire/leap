@@ -419,7 +419,7 @@ namespace num_bigint.biguint.BigUint
 /-- Reading the canonical base-2^32 expansion recovers its mathematical value. -/
 @[simp] theorem digitsValue_digits (n : Nat) : digitsValue (digits n) = n := by
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     rw [digits]
     split
     · rename_i h

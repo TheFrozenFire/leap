@@ -881,7 +881,7 @@ private theorem read_terms_loop_prefix (imports : Imports)
   intro input reader rows needs literals i result
   generalize measured : count.val - i.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input reader rows needs literals i result with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.arena.read_terms_loop] at call
     by_cases more : i < count

@@ -13733,7 +13733,7 @@ private theorem recursor_family_loop_env_irrel {e₁ e₂ : env.Environment} {n 
     env.Environment.recursor_family_loop e₂ n family part bytes val bi i i1 i2 i3 i4 s = .ok res := by
   generalize hk : bytes.val.length - bi.val = k
   induction k using Nat.strong_induction_on generalizing val bi with
-  | h k ih =>
+  | ind k ih =>
     rw [env.Environment.recursor_family_loop] at h ⊢
     by_cases hlt : bi < Slice.len bytes
     · simp only [hlt, ↓reduceIte] at h ⊢
@@ -34289,7 +34289,7 @@ private theorem getBaseLoopEq {K V Q : Type} (H : core.hash.Hash K) (E : core.cm
       storage.Map.get_base_loop H E B P m2 key flat slots hash s remaining flat.entries sl := by
   intro n
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     intro s remaining hn m1 m2
     rw [storage.Map.get_base_loop.eq_1, storage.Map.get_base_loop.eq_1]
     by_cases positive : remaining > 0#usize
@@ -44036,7 +44036,7 @@ private theorem mixSliceReturns {T : Type} (word : T → U64)
       ∃ h, loop it acc = .ok h := by
     intro n
     induction n using Nat.strong_induction_on with
-    | h n ih =>
+    | ind n ih =>
       intro it acc count
       rw [step]
       unfold core.slice.iter.IteratorSliceIter.next
@@ -44056,7 +44056,7 @@ private theorem mixVecReturns : ∀ (it : alloc.vec.into_iter.IntoIter U32) acc,
       ∃ h, env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1 it acc = .ok h := by
     intro n
     induction n using Nat.strong_induction_on with
-    | h n ih =>
+    | ind n ih =>
       intro it acc count
       rw [env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1.eq_1]
       unfold alloc.vec.into_iter.IteratorIntoIter.next
@@ -48307,7 +48307,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
           (iter.slice.val.drop iter.i) (ids.map BootIdentity.provenance) seen.slice input reader out := by
   generalize counter : iter.slice.val.length - iter.i = fuel
   induction fuel using Nat.strong_induction_on generalizing iter input reader identities seen seenCount with
-  | h fuel ih =>
+  | ind fuel ih =>
     rw [parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0.eq_1] at call
     unfold core.slice.iter.IteratorSliceIter.next at call
     split at call
@@ -48574,7 +48574,7 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
       ∃ seenInit, BootstrapRestoreTrace image toolchain mappedOwners ownerRange count sections sections.val (ids.map BootIdentity.provenance) seenInit input reader out := by
   generalize counter : iter.iter.slice.val.length - iter.iter.i = fuel
   induction fuel using Nat.strong_induction_on generalizing iter records with
-  | h fuel ih =>
+  | ind fuel ih =>
     rw [parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0.eq_1] at call
     have initial := call
     unfold core.iter.adapters.enumerate.IteratorEnumerate.next core.iter.traits.iterator.IteratorSliceIter

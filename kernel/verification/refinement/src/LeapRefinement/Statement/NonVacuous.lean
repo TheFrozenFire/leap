@@ -1918,7 +1918,7 @@ theorem binarySearchAux_total {T : Type} (cmp : T → T → Aeneas.Std.Result Or
       (∃ idx, idx ≤ base + size ∧ StdModel.binarySearchAux cmp xs target base size bound = Result.ok (.Err idx)) := by
   intro size
   induction size using Nat.strong_induction_on with
-  | h size ih =>
+  | ind size ih =>
     intro base bound
     rw [StdModel.binarySearchAux.eq_1]
     split
@@ -3120,7 +3120,7 @@ theorem binarySearchAux_err_of_ne {T : Type} (cmp : T → T → Aeneas.Std.Resul
       ∃ idx, idx ≤ base + size ∧ StdModel.binarySearchAux cmp xs target base size bound = Result.ok (.Err idx) := by
   intro size
   induction size using Nat.strong_induction_on with
-  | h size ih =>
+  | ind size ih =>
     intro base bound
     rw [StdModel.binarySearchAux.eq_1]
     split
