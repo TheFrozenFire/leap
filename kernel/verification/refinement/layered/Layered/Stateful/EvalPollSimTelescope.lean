@@ -943,9 +943,9 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     have hfalse3 := allFalsePolls_split_right hfalse2 pre3
     rw [hexSrc, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    obtain ⟨s2, mid4, s2Run, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨s2, mid4, s2Run, tailRun⟩ := MBody.evalWith_bind_ok run
     obtain ⟨u4, pre4⟩ := member_prefix consumed _ _ s2Run
-    obtain ⟨uTail4, preTail4⟩ := member_prefix consumed _ _ run
+    obtain ⟨uTail4, preTail4⟩ := member_prefix consumed _ _ tailRun
     have hfalseS2 := allFalsePolls_split_left hfalse3 preTail4
     have hleg4 := allReplies_suffix (pre4 ▸ hleg3)
     have hfalse4 := allFalsePolls_split_right hfalse3 pre4
@@ -964,7 +964,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       | Ok _ =>
         cases Result.ok_injective fin
         obtain ⟨ihSrc, hwfEnd, hfrEnd, hrecEnd⟩ :=
-          (ih () _ mid4 (resV, ckV) finish (MBody.evalWith_call_ok run)).2 (evalTransferWF_withBudget hwf1) hleg4 hfalse4
+          (ih () _ mid4 (resV, ckV) finish (MBody.evalWith_call_ok tailRun)).2 (evalTransferWF_withBudget hwf1) hleg4 hfalse4
         have hB : EngineStepFrame ck1.en _ := EngineStepFrame.refl _
         exact ⟨by simp only [bind_ok]; exact ihSrc, hwfEnd, (hfr1.trans hB).trans hfrEnd,
           fun h => hrecEnd ((id) (hrec1 h))⟩
@@ -972,27 +972,27 @@ resume_proof inductive_positive_false_poll_sim_gen := by
         cases Result.ok_injective fin
         have hB : EngineStepFrame ck1.en _ := EngineStepFrame.refl _
         have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
-        have finT := (MBody.evalWith_lift_ok run).1
+        have finT := (MBody.evalWith_lift_ok tailRun).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
         exact ⟨by simp only [bind_ok]; rfl, evalTransferWF_withBudget hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     case' none =>
       dsimp only at s2Run ⊢
       obtain ⟨sc, hsc, s2Run⟩ := bind_lift_ok s2Run
       change Result.ok ck1.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
-      obtain ⟨nv, midA, vRun, s2Run⟩ := bind_body_ok s2Run
+      obtain ⟨nv, midA, vRun, nodeRun⟩ := bind_body_ok s2Run
       obtain ⟨uA, preA⟩ := body_prefix _ _ vRun
       have hv := scope_backend.Storage.view_node_src hwf1.storeWF.packed hwf1.storeWF.extra hleg3 vRun
       have hlegA := allReplies_suffix (preA ▸ hleg3)
       have hfalseA := allFalsePolls_split_right hfalseS2 preA
       rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t = Result.ok ck1.en.t.scope from rfl, bind_ok,
         hv, bind_ok]
-      revert s2Run hlegA hfalseA
+      revert nodeRun hlegA hfalseA
 
 resume_proof inductive_positive_false_poll_sim_gen := by
   cases nv
   case' Pi a b =>
-    dsimp only at s2Run ⊢
-    obtain ⟨b1, midB, ho2Run, s2Run⟩ := bind_body_ok s2Run
+    dsimp only at nodeRun ⊢
+    obtain ⟨b1, midB, ho2Run, s2Run⟩ := bind_body_ok nodeRun
     obtain ⟨uB, preB⟩ := body_prefix _ _ ho2Run
     have hho2 := inductive_has_occ_flat_src hwf1.storeWF hwf1.nameMapFlat hlegA ho2Run
     have hlegB := allReplies_suffix (preB ▸ hlegA)
@@ -1025,7 +1025,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he1, bind_ok]
       have hB : EngineStepFrame ck1.en _ := EngineStepFrame.refl _
       have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
-      have finT := (MBody.evalWith_lift_ok run).1
+      have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok], hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     · rw [ite_eq_right hb1]
@@ -1042,7 +1042,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
         cases Result.ok_injective fin
         have hB : EngineStepFrame ck1.en _ := EngineStepFrame.refl _
         have hC : RecordedModeOK ck1.en → RecordedModeOK _ := id
-        have finT := (MBody.evalWith_lift_ok run).1
+        have finT := (MBody.evalWith_lift_ok tailRun).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
         exact ⟨by simp only [bind_ok], hwf1, hfr1.trans hB, fun h => hC (hrec1 h)⟩
       | Ok _ =>
@@ -1070,7 +1070,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
           cases Result.ok_injective fin
           have hB : EngineStepFrame ck1.en _ := hck2en ▸ hfr3
           have hC : RecordedModeOK ck1.en → RecordedModeOK _ := hck2en ▸ hrec3
-          have finT := (MBody.evalWith_lift_ok run).1
+          have finT := (MBody.evalWith_lift_ok tailRun).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
           exact ⟨by simp only [bind_ok], hwf3, hfr1.trans hB, fun h => hC (hrec1 h)⟩
         | Ok val =>
@@ -1087,16 +1087,16 @@ resume_proof inductive_positive_false_poll_sim_gen := by
           have hfr3' : EngineStepFrame ck1.en ck3.en := hck2en ▸ hfr3
           have hrec3' : RecordedModeOK ck1.en → RecordedModeOK ck3.en := hck2en ▸ hrec3
           obtain ⟨ihSrc, hwfEnd, hfrEnd, hrecEnd⟩ :=
-            (ih () _ mid4 (resV, ckV) finish (MBody.evalWith_call_ok run)).2
+            (ih () _ mid4 (resV, ckV) finish (MBody.evalWith_call_ok tailRun)).2
               (evalTransferWF_withTerms_ck hwf3 ht2 hu2) hleg4 hfalse4
           exact ⟨by simp only [bind_ok]; exact ihSrc, hwfEnd,
             (hfr1.trans (hfr3'.trans (stepFrame_withTerms hpre2))).trans hfrEnd,
             fun h => hrecEnd (hrec3' (hrec1 h))⟩
 
   all_goals
-    dsimp only at s2Run ⊢
-    revert s2Run
-    clear * - tok₀ e0 arg0 run ck1 hwf1 hfr1 hrec1 hlegA
+    dsimp only at nodeRun ⊢
+    revert nodeRun
+    clear * - tok₀ e0 arg0 tailRun ck1 hwf1 hfr1 hrec1 hlegA
   -- Outside the Pi case, both generated matches reduce to the same loop body.
   run_tac
     let goal :: pending ← Lean.Elab.Tactic.getGoals | throwError "expected a non-Pi loop goal"
@@ -1111,7 +1111,7 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     Lean.Elab.Tactic.setGoals [goal]
 
 resume_proof inductive_positive_false_poll_sim_gen := by
-  obtain ⟨⟨o1, ck2⟩, midB, iaRun, s2Run⟩ := bind_body_ok s2Run
+  obtain ⟨⟨o1, ck2⟩, midB, iaRun, s2Run⟩ := bind_body_ok nodeRun
   obtain ⟨uB, preB⟩ := body_prefix _ _ iaRun
   obtain ⟨hiaSrc, hck2eq⟩ := inductive_ind_app_flat_src tok₀ hwf1 hlegA iaRun
   have hlegB := allReplies_suffix (preB ▸ hlegA)
@@ -1130,25 +1130,25 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     | Ok _ =>
       have hs2 := Result.ok_injective fin
       subst s2
-      dsimp only at run
+      dsimp only at tailRun
       have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-      have finT := (MBody.evalWith_lift_ok run).1
+      have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     | Err e1 =>
       have hs2 := Result.ok_injective fin
       subst s2
-      dsimp only at run
+      dsimp only at tailRun
       have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-      have finT := (MBody.evalWith_lift_ok run).1
+      have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
   case' neg =>
     rw [ite_eq_right his]
     replace s2Run := (evalWith_dite_neg his).symm.trans s2Run
-    obtain ⟨b1, midC, chRun, s2Run⟩ := bind_body_ok s2Run
+    obtain ⟨b1, midC, chRun, headRun⟩ := bind_body_ok s2Run
     obtain ⟨uC, preC⟩ := body_prefix _ _ chRun
     have hch := inductive_computed_head_flat_src hwf2 hlegB chRun
     have hlegC := allReplies_suffix (preC ▸ hlegB)
@@ -1159,8 +1159,8 @@ resume_proof inductive_positive_false_poll_sim_gen := by
     by_cases hb1 : b1 = true
     case' pos =>
       rw [ite_eq_left hb1]
-      replace s2Run := (evalWith_dite_pos hb1).symm.trans s2Run
-      obtain ⟨i2, hi2, s2Q1a⟩ := bind_lift_ok s2Run
+      have headDiagnostic := (evalWith_dite_pos hb1).symm.trans headRun
+      obtain ⟨i2, hi2, s2Q1a⟩ := bind_lift_ok headDiagnostic
       obtain ⟨a0, ha0, s2Q1b⟩ := bind_lift_ok s2Q1a
       obtain ⟨i3, hi3, s2Q1c⟩ := bind_lift_ok s2Q1b
       obtain ⟨a1, _, ixRun, s2Q1d⟩ := bind_body_ok s2Q1c
@@ -1183,21 +1183,22 @@ resume_proof inductive_positive_false_poll_sim_gen := by
       obtain ⟨d0, hd0, fin⟩ := bind_eq_ok fin
       have hs2 := Result.ok_injective fin
       subst s2
-      dsimp only at run
+      dsimp only at tailRun
       rw [ha2, bind_ok, ha3, bind_ok, ha4, bind_ok, hs4, bind_ok, hs5, bind_ok, hs6, bind_ok, hd0, bind_ok]
       have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
       have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-      have finT := (MBody.evalWith_lift_ok run).1
+      have finT := (MBody.evalWith_lift_ok tailRun).1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
       exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
     case' neg =>
       rw [ite_eq_right hb1]
-      replace s2Run := (evalWith_dite_neg hb1).symm.trans s2Run
+      have noHeadRun := (evalWith_dite_neg hb1).symm.trans headRun
+      revert noHeadRun
 
 finish_proof inductive_positive_false_poll_sim_gen := by
       by_cases hoc2 : occurs = true
       · rw [ite_eq_left hoc2]
-        replace s2Run := (evalWith_dite_pos hoc2).symm.trans s2Run
+        replace s2Run := (evalWith_dite_pos hoc2).symm.trans noHeadRun
         obtain ⟨i2, hi2, s2Q2a⟩ := bind_lift_ok s2Run
         obtain ⟨a0, ha0, s2Q2b⟩ := bind_lift_ok s2Q2a
         obtain ⟨i3, hi3, s2Q2c⟩ := bind_lift_ok s2Q2b
@@ -1220,15 +1221,15 @@ finish_proof inductive_positive_false_poll_sim_gen := by
         obtain ⟨e1, he1, fin⟩ := bind_eq_ok fin
         have hs2 := Result.ok_injective fin
         subst s2
-        dsimp only at run
+        dsimp only at tailRun
         rw [ha2, bind_ok, ha3, bind_ok, ha4, bind_ok, hs4, bind_ok, hs5, bind_ok, he1, bind_ok]
         have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
         have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-        have finT := (MBody.evalWith_lift_ok run).1
+        have finT := (MBody.evalWith_lift_ok tailRun).1
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
         exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
       · rw [ite_eq_right hoc2]
-        replace s2Run := (evalWith_dite_neg hoc2).symm.trans s2Run
+        replace s2Run := (evalWith_dite_neg hoc2).symm.trans noHeadRun
         obtain ⟨r0, midD, indRun, s2Run⟩ := bind_body_ok s2Run
         obtain ⟨uD, preD⟩ := body_prefix _ _ indRun
         have hind := inductive_independent_flat_src hwf2.storeWF hlegC indRun
@@ -1239,10 +1240,10 @@ finish_proof inductive_positive_false_poll_sim_gen := by
           have fin := (MBody.evalWith_lift_ok s2Run).1
           have hs2 := Result.ok_injective fin
           subst s2
-          dsimp only at run
+          dsimp only at tailRun
           have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
           have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-          have finT := (MBody.evalWith_lift_ok run).1
+          have finT := (MBody.evalWith_lift_ok tailRun).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
           exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
         | Ok _ =>
@@ -1269,11 +1270,11 @@ finish_proof inductive_positive_false_poll_sim_gen := by
           obtain ⟨e1, he1, fin⟩ := bind_eq_ok fin
           have hs2 := Result.ok_injective fin
           subst s2
-          dsimp only at run
+          dsimp only at tailRun
           rw [ha2, bind_ok, ha3, bind_ok, ha4, bind_ok, hs4, bind_ok, hs5, bind_ok, he1, bind_ok]
           have hB : EngineStepFrame ck1.en ck2.en := hck2eq ▸ EngineStepFrame.refl _
           have hC : RecordedModeOK ck1.en → RecordedModeOK ck2.en := hck2eq ▸ id
-          have finT := (MBody.evalWith_lift_ok run).1
+          have finT := (MBody.evalWith_lift_ok tailRun).1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finT)
           exact ⟨by simp only [bind_ok] <;> rfl, hwf2, hfr1.trans hB, fun h => hC (hrec1 h)⟩
 
@@ -1572,10 +1573,11 @@ resume_proof check_ctor_cb_false_poll_sim := by
       rw [hi2, bind_ok]
       erw [show env.Environment.impl.names (withTokenChecker tok₀ ck1).en.env = Result.ok ck1.en.env.names from rfl,
         bind_ok]
-      rw [hi3, bind_ok]
-      revert hix ha3 ha4 ha5 hs5 hs6 he2
+      revert hi3 hix ha3 ha4 ha5 hs5 hs6 he2
 
 resume_proof check_ctor_cb_false_poll_sim := by
+      conv => lhs; arg 1; rw [hi3]
+      rw [bind_ok]
       erw [hix, bind_ok]
       rw [ha3, bind_ok, ha4, bind_ok, ha5, bind_ok, hs5, bind_ok, hs6, bind_ok, he2, bind_ok]
       rfl
