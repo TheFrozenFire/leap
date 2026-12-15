@@ -951,48 +951,6 @@ private theorem hasPriv_exposeStepT {rows₀ : List Row} {a : Nat} {x y : OpenTe
       exact absurd hv (hasPriv_toOpen a v)
     · exact Or.inr ⟨z, hz, hzp⟩
 
-private theorem hasPriv_unannotatesT {unary binary : List Name} {a : Nat} {x y : OpenTerm}
-    (hu : UnannotatesT unary binary x y) (hy : y.HasPriv a) : x.HasPriv a := by
-  induction hu with
-  | done _ => exact hy
-  | @strip x₁ y₁ z₁ harg _ ih =>
-    have hy1 := ih hy
-    unfold OpenTerm.gadgetArg at harg
-    cases hsp : x₁.spine with
-    | mk hd args =>
-      rw [hsp] at harg
-      cases hd with
-      | const ch ls =>
-        cases ch with
-        | name nm =>
-          cases ls with
-          | nil => cases harg
-          | cons u us =>
-            cases us with
-            | cons _ _ => cases harg
-            | nil =>
-              cases args with
-              | nil => cases harg
-              | cons a1 rest =>
-                cases rest with
-                | nil =>
-                  dsimp only at harg
-                  split at harg
-                  · injection harg with hEq; subst hEq
-                    exact (hasPriv_spine a x₁).mpr (Or.inr ⟨a1, by rw [hsp]; exact List.mem_cons_self .., hy1⟩)
-                  · cases harg
-                | cons a2 rest2 =>
-                  cases rest2 with
-                  | nil =>
-                    dsimp only at harg
-                    split at harg
-                    · injection harg with hEq; subst hEq
-                      exact (hasPriv_spine a x₁).mpr (Or.inr ⟨a1, by rw [hsp]; exact List.mem_cons_self .., hy1⟩)
-                    · cases harg
-                  | cons _ _ => cases harg
-        | priv _ => cases harg
-      | _ => cases harg
-
 private theorem hasPriv_fieldWalkT {rows₀ : List Row} {Avoid Indep : OpenTerm → Prop}
     {unary binary : List Name} {a : Nat} {x z : OpenTerm} {bs : List OpenBinderT}
     (hw : FieldWalkT rows₀ Avoid Indep unary binary x bs z) (hz : z.HasPriv a) : x.HasPriv a := by
@@ -1541,8 +1499,10 @@ private theorem uniformOccs_primMap_occ_constTy
 
 private theorem uniformOccs_primMap_occ_body
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
-    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    (s : Fin b.types.length) :
+    (s : Fin b.types.length)
+    (hΓall : (P.E.snoc (.inductive (blockOf P b syn bev)))[
+      (blockOf P b syn bev).params.map (.step .refl) ++
+      ((blockOf P b syn bev).indices s).map (.step .refl)] ⊢[.noRec] ok) :
     let I := blockOf P b syn bev
     let ι := blockSig P b syn bev
     (P.E.snoc (.inductive I))[(I.params.map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive ι))) ++
@@ -1552,14 +1512,6 @@ private theorem uniformOccs_primMap_occ_body
           (fun i : Fin (ι.nindices s) => .var (Fin.natAdd ι.nparams i)) :
         .sort I.level := by
   intro I ι
-  have hIwf := blockOf_wf P b syn bev hlay
-  have hΔ₁ : TeleWFR (P.E.snoc (.inductive I)) .noRec (fun _ => True) .nil (I.params.map (.step .refl)) :=
-    TeleWFR.map (Env.Prefix.step .refl) (fun _ _ _ => trivial) hIwf.params
-  have hΔ₂ : TeleWFR (P.E.snoc (.inductive I)) .noRec (fun _ => True)
-      (I.params.map (.step .refl)) ((I.indices s).map (.step .refl)) :=
-    TeleWFR.map (Env.Prefix.step .refl) (fun _ _ _ => trivial) (hIwf.indices s)
-  have hΓall : (P.E.snoc (.inductive I))[I.params.map (.step .refl) ++ (I.indices s).map (.step .refl)] ⊢[.noRec] ok :=
-    hΔ₂.appendCtxWF (by simpa using hΔ₁.appendCtxWF .nil)
   have hblk : ((P.E.snoc (.inductive I)).get .here).block = I.map (.step .refl) :=
     Entry.block_map (.inductive I) (.step .refl)
   have hpsV : ∀ q : Fin ι.nparams,
@@ -1738,7 +1690,8 @@ private theorem uniformOccs_primMap_occ
     have hΔ₂ : TeleWFR (P.E.snoc (.inductive I)) .noRec (fun _ => True)
         (I.params.map (.step .refl)) ((I.indices s).map (.step .refl)) :=
       TeleWFR.map (Env.Prefix.step .refl) (fun _ _ _ => trivial) (hIwf.indices s)
-    have hBody := uniformOccs_primMap_occ_body (bev := bev) hlay s
+    have hBody := uniformOccs_primMap_occ_body (bev := bev) s
+      (hΔ₂.appendCtxWF (by simpa using hΔ₁.appendCtxWF .nil))
     have hRet : (P.E.snoc (.inductive I))[(I.params.map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive ι))) ++
           ((I.indices s).map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive ι)))] ⊢[.noRec]
         .sort I.level : .sort I.level.succ := DefeqR.sortDF

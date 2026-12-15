@@ -13,7 +13,7 @@ public import Model.Inductive.ReadsTheory
   `primMap_restoreMap_eq_extMap`).
 - Section 5: `restore_reads_noPriv`, `ReplaceQueueAt` extraction, and **S2**
   (`replaceBody_restore_defeq`, `replaceBody_extMap_defeqNoRec`).
-- Section 6: **S3** (`aux_ctxEquivNoRec`, `prim_ctxEquivNoRec`, `aux_toPos_substWF`).
+- Section 6: **S3** (`aux_ctxEquivNoRec`, `prim_ctxEquivNoRec`, `aux_field_exchange_noRec`).
 -/
 
 @[expose] public section
@@ -78,34 +78,9 @@ private theorem expr_rename_eq_subst {ζ : Sigs} {ℓ a b : Nat} (r : Ren a b) (
   rw [← Expr.subst_id (e := e.rename r), Expr.rename_subst]
   rfl
 
-private theorem subst_liftN_castAdd {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
-    ∀ (k : Nat) (v : Fin m), σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k)
-  | 0, v => by
-    change σ v = (σ v).rename Ren.id
-    exact (Expr.rename_id _).symm
-  | k + 1, v => by
-    change (σ.liftN k).lift (v.castAdd k).castSucc = _
-    rw [Subst.lift_castSucc, subst_liftN_castAdd σ k v]
-    simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-    congr 1; funext w; ext; simp [Ren.comp, Ren.wkFrom, show w.val < n + k by omega]
-
-private theorem subst_liftN_natAdd {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
-    ∀ (k : Nat) (j : Fin k), σ.liftN k (Fin.natAdd m j) = .var (Fin.natAdd n j)
-  | 0, j => Fin.elim0 j
-  | k + 1, j => by
-    cases j using Fin.lastCases with
-    | last =>
-      have h1 : Fin.natAdd m (Fin.last k) = Fin.last (m + k) := Fin.ext (by simp)
-      have h2 : Fin.natAdd n (Fin.last k) = Fin.last (n + k) := Fin.ext (by simp)
-      change (σ.liftN k).lift (Fin.natAdd m (Fin.last k)) = _
-      rw [h1, h2, Subst.lift_last]
-    | cast j =>
-      have h1 : Fin.natAdd m j.castSucc = (Fin.natAdd m j).castSucc := Fin.ext (by simp)
-      change (σ.liftN k).lift (Fin.natAdd m j.castSucc) = _
-      rw [h1, Subst.lift_castSucc, subst_liftN_natAdd σ k j]
-      change Expr.var (Ren.wkFrom (n + k) (Fin.natAdd n j)) = _
-      simp only [Ren.wkFrom, (Fin.natAdd n j).isLt, ↓reduceDIte]
-      exact congrArg Expr.var (Fin.ext (by simp))
+theorem subst_liftN_castAdd_rename {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n)
+    (k : Nat) (v : Fin m) : σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k) := by
+  rw [Subst.liftN_castAdd, Expr.wkN_eq_rename]; rfl
 
 private theorem ctxEquiv_left_ok {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
     ∀ {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → E[Γ₁] ⊢ ok
@@ -797,12 +772,12 @@ theorem auxIdxEq_pub (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockE
     | left q =>
       rw [Fin.append_left]
       dsimp only [Subst.rename]
-      rw [subst_liftN_castAdd, Expr.rename_rename, expr_rename_eq_subst]
+      rw [subst_liftN_castAdd_rename, Expr.rename_rename, expr_rename_eq_subst]
       rfl
     | right j =>
       rw [Fin.append_right]
       dsimp only [Subst.rename]
-      rw [subst_liftN_natAdd]
+      rw [Subst.liftN_var]
       rfl
   rwa [hrhsEq] at hget
 
