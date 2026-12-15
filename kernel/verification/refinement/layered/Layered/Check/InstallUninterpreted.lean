@@ -25,34 +25,6 @@ namespace Layered.Check
 private theorem err_ne_ok {α β : Type} {e : β} {x : α} : (core.result.Result.Err e : core.result.Result α β) ≠ .Ok x :=
   fun h => by cases h
 
-private theorem install_unsafe_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
-    {thm fp : Bool} (hU : d.unsafe_ = true)
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms),
-      inp' = { self3 with count := inp'.count } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = Result.ok ctx ∧
-      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
-      d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
-      d'.«partial» = d.«partial» ∧
-      parse.validate_signature self2.t self2.env ctx d' = Result.ok (.Ok (), t1) ∧
-      parse.Input.insert_decl { self2 with t := t1 } d' = Result.ok (.Ok (), self3) := by
-  sorry
-
-private theorem install_partial_eq {inp inp' : parse.Input} {d : env.Decl} {value : Option U32}
-    {thm fp : Bool} (hU : d.unsafe_ = false) (hP : d.«partial» = true)
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ (self2 self3 : parse.Input) (ctx : synthetic.Context) (d' : env.Decl) (t1 : term.Terms),
-      inp' = { self3 with count := inp'.count } ∧ InputInstallCoreEq self2 inp ∧
-      parse.views.Input.context self2 = Result.ok ctx ∧
-      parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
-      (∀ v, value = some v → parse.Input.check_closed inp d.name v = Result.ok (.Ok ())) ∧
-      d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
-      d'.«partial» = d.«partial» ∧
-      parse.validate_signature self2.t self2.env ctx d' = Result.ok (.Ok (), t1) ∧
-      parse.Input.insert_decl { self2 with t := t1 } d' = Result.ok (.Ok (), self3) := by
-  sorry
-
 /-- `install` on an unsafe or partial declaration (`parse.rs`): the type and value are closed in the input's
 store, and the row, the declaration with its kind and an identity, has its signature validated and is inserted
 after passes that keep the input's core fields. -/
