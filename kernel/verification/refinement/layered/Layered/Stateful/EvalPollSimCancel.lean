@@ -3067,4 +3067,58 @@ theorem checker_infer_sort_cancel_control :
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok finish).1)
         exact ⟨usedEq ▸ terminal.prepend_false inferFalse, ⟨err, rfl⟩, ready', reached, recorded'⟩
 
+/-- A successful sort check consumes only false polls. A failed evaluator
+verdict returns an error regardless of the diagnostic's own reads. -/
+theorem checker_infer_sort_success_false_polls
+    {own : Option InputId} {q rest used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e level : U32} {checked : Bool}
+    (ready : ck.en.aborted = false) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.check.Checker.infer_sort ck e checked).eval
+      (Twin.Body.Kernel.check.Checker.infer_sort ck e checked).entry q =
+        .ok ((.Ok level, ck'), rest))
+    (cut : q = used ++ rest) : AllFalsePolls used := by
+  rw [Twin.Body.Kernel.check.Checker.infer_sort.eq_body] at run
+  obtain ⟨⟨result, inferred⟩, middle, term, run⟩ := body_bind_ok run
+  cases result with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+  | Ok v =>
+    have infer := infer_term_success_infer term
+    obtain ⟨front, frontCut⟩ := body_prefix _ _ infer
+    have post := infer_cancel_post ready legal infer
+    have frontFalse := post.false_of_success frontCut rfl
+    obtain ⟨⟨status, sorted⟩, afterSort, sort, run⟩ := body_bind_ok run
+    obtain ⟨mapped, mapAt, run⟩ := body_bind_lift_ok run
+    unfold core.result.Result.map_err at mapAt
+    cases status with
+    | Err _ =>
+      obtain ⟨_, _, mapAt⟩ := bind_eq_ok mapAt
+      cases Result.ok_injective mapAt
+      cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).1
+    | Ok lv =>
+      cases Result.ok_injective mapAt
+      obtain ⟨_, mid, exportRun, run⟩ := body_bind_ok run
+      have same := (body_lift_ok run).2
+      rw [← same] at exportRun
+      obtain ⟨extra, extraCut, noPoll⟩ := (export_level_reads_no_poll sorted lv).eval_consumed exportRun
+      rw [Twin.Body.Kernel.nbe.Engine.level_of_sort.eq_body] at sort
+      obtain ⟨⟨reduced, stopped⟩, cursor, reduction, verdict⟩ := body_bind_ok sort
+      rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body]
+        at verdict
+      cases reduced with
+      | Err _ =>
+        obtain ⟨_, absurd⟩ := verdict_failure_returns_error verdict
+        cases absurd
+      | Ok _ =>
+        obtain ⟨_, rfl⟩ := body_lift_ok verdict
+        obtain ⟨segment, segmentCut⟩ := body_prefix _ _ reduction
+        have sortPost := sort_cancel_post (post.1 rfl) (allReplies_suffix (frontCut ▸ legal)) reduction
+        have full : q = (front ++ (segment ++ extra)) ++ rest := by
+          rw [frontCut, segmentCut, extraCut, List.append_assoc, List.append_assoc]
+        rw [List.append_cancel_right (cut.symm.trans full)]
+        refine allFalsePolls_append.mpr ⟨frontFalse, allFalsePolls_append.mpr
+          ⟨sortPost.false_of_success segmentCut rfl, ?_⟩⟩
+        apply (allFalsePolls_iff_not_hasTruePoll _).mpr
+        rintro ⟨_, _, _, mem⟩
+        exact noPoll _ mem rfl
+
 end Layered.Stateful.EvalPollSim

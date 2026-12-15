@@ -1740,9 +1740,7 @@ theorem checker_infer_sort_accepted_replay
     CheckerFalsePollPost ck ck' (.Ok level) (check.Checker.infer_sort source e checked) := by
   obtain ⟨consumed, _, legalConsumed, exactRun⟩ :=
     eval_to_consumed (Twin.Body.Kernel.check.Checker.infer_sort ck e checked) legal run
-  rcases allFalsePolls_or_hasTruePoll consumed with noCancellation | cancelled
-  · exact checker_infer_sort_false_poll_sim wf related legalConsumed exactRun noCancellation
-  · obtain ⟨_, refused⟩ := (checker_infer_sort_true_poll_refusal wf mode.1 legalConsumed exactRun cancelled).1
-    cases refused
+  exact checker_infer_sort_false_poll_sim wf related legalConsumed exactRun
+    (checker_infer_sort_success_false_polls mode.1 legalConsumed exactRun (List.append_nil _).symm)
 
 end Layered.Stateful.EvalPollSim
