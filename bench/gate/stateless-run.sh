@@ -14,8 +14,8 @@
 #   checks              deps/leap + fixture-stock + ml-check (+ lake exe cache get) for shard-checks.sh
 #   mathlib[:WORKSPACE] on-the-fly stream for shard-mathlib.sh (cold Mathlib/project build + stock compare)
 #   milestone[:REF]     deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh; with REF,
-#                       the matched reference revision bench/gate/shard-milestone.sh measures beside SHA, its toolchain
-#                       set too when it has one
+#                       the matched reference revision bench/gate/shard-milestone.sh measures beside SHA: a checkout of
+#                       it alone at /home/agent/milestone-reference, and its toolchain set when it has one
 #   snap-rebuild        verif-elab/comppoly-env/{modules,meta} only, for snap-rebuild.sh (`leap-elab build-env`)
 {
 set -euo pipefail
@@ -68,10 +68,11 @@ if [ ! -s "$src/deps/leap/$lmkey/format" ] && [ -s "$HOME/code/leap-scratch/deps
 fi
 # A milestone shard's matched reference (milestone:REF): its toolchain set, where the generation or the working copy has
 # it. Without one the reference's measurement fails and the verdict marks its comparison incomplete.
-ref_set=
+ref_set= ref_rev=
 case $profile in
   milestone:*)
-    ref_lmkey=$(python3 -B "$HERE/../remote/leapmeta-key.py" dir "${profile#milestone:}")
+    ref_rev=${profile#milestone:}
+    ref_lmkey=$(python3 -B "$HERE/../remote/leapmeta-key.py" dir "$ref_rev")
     for root in "$src" "$SHARED"; do
       [ "$ref_lmkey" = "$lmkey" ] || [ -n "$ref_set" ] || [ ! -s "$root/deps/leap/$ref_lmkey/format" ] || ref_set=$root/deps/leap/$ref_lmkey
     done
@@ -257,6 +258,16 @@ run_once() {
       vm_ssh "$vm" "cd /home/agent/land && xargs -0 -r touch --no-dereference" < "$changed"
     fi
     rm -f "$changed"
+  fi
+  # A milestone shard's matched reference: a checkout of that commit alone (the VM's clone is shallow at a newer one).
+  if [ -n "$ref_rev" ]; then
+    local ref_repo
+    ref_repo=$(mktemp -d)
+    git -C "$ref_repo" init -q
+    git -C "$ref_repo" fetch --quiet --depth=1 "file://$REPO" "$ref_rev"
+    git -C "$ref_repo" checkout --quiet --detach FETCH_HEAD
+    tar -C "$ref_repo" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'rm -rf /home/agent/milestone-reference && mkdir -p /home/agent/milestone-reference && zstd -d -T4 | tar -xf - -C /home/agent/milestone-reference'
+    rm -rf "$ref_repo"
   fi
   echo "TIMING $name repo_sync $(sec "$t0" "$(now_ms)")s"
 

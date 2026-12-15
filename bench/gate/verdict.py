@@ -323,7 +323,7 @@ def matched_reference(out, name, result):
     if planned == 'none':
         return None, 'no earlier successful run on the same pin and Lean version to measure beside it'
     if ref is None:
-        return None, f'the reference {planned[:12]} was not measured beside it (see {name}.reference-build.log)'
+        return None, f'the reference {planned[:12]} was not measured beside it (see {name}/reference-build.log)'
     if ref.get('exit') != 0:
         return None, f'the reference {planned[:12]}\'s measurement failed (exit {ref.get("exit")})'
     if ref.get('revision') != planned or result.get('revision') != head:
