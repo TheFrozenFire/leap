@@ -1007,8 +1007,9 @@ theorem arena_retire_ok {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : v
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, fun _ => rfl⟩
 
-/-- `term.Terms.retire` preserves `StoreOK`, `LevelArenaWF`, `InstOK`, `arenaLen`, and every
-`arenaCell` of `nodes`, `meta`, and `levels` (only decrementing lease counters). -/
+/-- Length-only universal `U32` witness (`arenaLen allNamesArena ≥ 2^32`) used solely to discharge
+`TermNamesIn` when invoking `Layered.Stateful.Phys` frame lemmas. It never supplies a backing or
+readable cells. -/
 private def allNamesArena : verified_arena.Arena (alloc.sync.Arc Str) :=
   { base := { values := alloc.vec.Vec.new _, len := UScalar.cast .Usize 4294967295#u32, flat := none }
     tail := alloc.slice.Slice.into_vec
@@ -1036,6 +1037,8 @@ private theorem termNamesIn_all (t : term.Terms) : Layered.Stateful.TermNamesIn 
     | Proj n _ _ => exact Nat.lt_of_lt_of_le n.hBounds hge
     | _ => trivial
 
+/-- `term.Terms.retire` preserves `StoreOK`, `LevelArenaWF`, `InstOK`, `arenaLen`, and every
+`arenaCell` of `nodes`, `meta`, and `levels` (only decrementing lease counters). -/
 theorem terms_retire_ok {t t' : term.Terms} {lease : term.TermsLease}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (h : term.Terms.retire t lease = Result.ok t') :
@@ -1121,30 +1124,6 @@ theorem arena_drain_from_private_at_base {α : Type} {a a' : verified_arena.Aren
     simp only [alloc.sync.Arc.deref] at hn
     exact (hlt (by simp only [GE.ge, UScalar.le_equiv]; omega)).elim
 
-private theorem cache_fork_lookup {c c' : verified_cache.Cache}
-    (h : verified_cache.Cache.fork c = Result.ok c') :
-    ∀ k, c'.data.contents.lookup k = c.data.contents.lookup k := by
-  unfold verified_cache.Cache.fork at h
-  obtain ⟨hm, hcl, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨m', hm', _, hlu⟩ := hashMap_clone_spec
-    core.clone.CloneU128 core.clone.CloneU32
-    rustc_hash.FxBuildHasher.Insts.CoreCloneClone
-    core.clone.CloneGlobal
-    (fun _ => rfl) (fun _ => rfl) c.data
-  rw [hcl] at hm'
-  cases Result.ok_injective hm'
-  exact hlu
-
-private theorem cache_has_congr_lookup {c c' : verified_cache.Cache}
-    (hlu : ∀ k, c'.data.contents.lookup k = c.data.contents.lookup k)
-    {a b d r : U32} : CacheHas c' a b d r ↔ CacheHas c a b d r := by
-  constructor
-  · rintro ⟨k, hk, hl⟩; exact ⟨k, hk, by rw [← hlu k]; exact hl⟩
-  · rintro ⟨k, hk, hl⟩; exact ⟨k, hk, by rw [hlu k]; exact hl⟩
-
-/-- `term.Terms.freeze` preserves `StoreOK`, `LevelArenaWF`, `InstOK`, every node/meta/level cell,
-and leaves `nodes`/`meta`/`levels` with empty `tail`. -/
 private theorem arena_freeze_tail_nil {α : Type} {a a' : verified_arena.Arena α}
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) : a'.tail.val = [] := by
   unfold verified_arena.Arena.freeze at h
@@ -1196,6 +1175,8 @@ private theorem arena_freeze_tail_nil {α : Type} {a a' : verified_arena.Arena �
           · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hva); rfl
           · simp at hva
 
+/-- `term.Terms.freeze` preserves `StoreOK`, `LevelArenaWF`, `InstOK`, every node/meta/level cell,
+and leaves `nodes`/`meta`/`levels` with empty `tail`. -/
 theorem terms_freeze_ok {t t' : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (h : term.Terms.freeze t = Result.ok t') :
@@ -1299,92 +1280,5 @@ theorem terms_freeze_ok {t t' : term.Terms}
     exact ⟨arena_freeze_tail_nil ha, ha1Eq ▸ arena_freeze_tail_nil ha7, hlt⟩
   exact ⟨hok', hlw', hinst', fun k => congrFun hcellN k, hcellL, hlenN, hlenL,
     htails.1, htails.2.1, htails.2.2⟩
-
-/-- `term.Terms.fork_leased` on a store whose free-bound tail is empty (as after `Terms::freeze`)
-produces a private worker `Terms` with identical `nodes`/`meta`/`levels` arenas, empty `tail`s,
-`StoreOK`, `LevelArenaWF`, and `InstOK`, while leaving the parent's `StoreOK`, `LevelArenaWF`,
-`InstOK`, and every cell unchanged. -/
-theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsLease}
-    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (htail : t.scope.free_tail.val = [])
-    (h : term.Terms.fork_leased t = Result.ok ((child, lease), parent')) :
-    StoreOK child.u.levels child.scope ∧ LevelArenaWF child.u.levels ∧ InstOK child ∧
-    StoreOK parent'.u.levels parent'.scope ∧ LevelArenaWF parent'.u.levels ∧ InstOK parent' ∧
-    (∀ k, termCell child.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell child.u.levels k = arenaCell t.u.levels k) ∧
-    (∀ k, termCell parent'.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell parent'.u.levels k = arenaCell t.u.levels k) ∧
-    child.scope.packed.private = true ∧ child.scope.extra.private = true ∧ child.u.levels.private = true ∧
-    child.scope.packed.tail.val = [] ∧ child.scope.extra.tail.val = [] ∧ child.u.levels.tail.val = [] ∧
-    termLen child.scope = termLen t.scope ∧
-    arenaLen child.u.levels = arenaLen t.u.levels ∧
-    child.scope.packed.base = t.scope.packed.base ∧ child.scope.extra.base = t.scope.extra.base ∧
-    child.u.levels.base = t.u.levels.base ∧
-    parent'.scope.packed.base = t.scope.packed.base ∧ parent'.scope.extra.base = t.scope.extra.base ∧
-    parent'.u.levels.base = t.u.levels.base := by
-  obtain ⟨⟨hokC, hlwC, hinstC⟩, -, haeqC, hlvalsC, -, ⟨hokP, hlwP, hinstP⟩, -, haeqP, hlvalsP, -⟩ :=
-    Layered.Stateful.terms_fork_leased_phys_frame ⟨hok, hlw, hinst⟩ (termNamesIn_all t) htail h
-  have hlenC : termLen child.scope = termLen t.scope := by
-    change arenaLen child.scope.packed = arenaLen t.scope.packed
-    rw [← arenaVals_length hokC.terms.store.packed, ← arenaVals_length hok.terms.store.packed, haeqC.packed]
-  have hlenLC : arenaLen child.u.levels = arenaLen t.u.levels := by
-    rw [← arenaVals_length hlwC.mem, ← arenaVals_length hlw.mem, hlvalsC]
-  have hcellNC := haeqC.cells_eq hokC.terms.store hok.terms.store
-  have hcellLC : ∀ k, arenaCell child.u.levels k = arenaCell t.u.levels k := fun k => by
-    rw [arenaCell_eq_vals hlwC.mem, arenaCell_eq_vals hlw.mem, hlvalsC]
-  have hcellNP := haeqP.cells_eq hokP.terms.store hok.terms.store
-  have hcellLP : ∀ k, arenaCell parent'.u.levels k = arenaCell t.u.levels k := fun k => by
-    rw [arenaCell_eq_vals hlwP.mem, arenaCell_eq_vals hlw.mem, hlvalsP]
-  have hstruct :
-      child.scope.packed.private = true ∧ child.scope.extra.private = true ∧ child.u.levels.private = true ∧
-      child.scope.packed.tail.val = [] ∧ child.scope.extra.tail.val = [] ∧ child.u.levels.tail.val = [] ∧
-      child.scope.packed.base = t.scope.packed.base ∧ child.scope.extra.base = t.scope.extra.base ∧
-      child.u.levels.base = t.u.levels.base ∧
-      parent'.scope.packed.base = t.scope.packed.base ∧ parent'.scope.extra.base = t.scope.extra.base ∧
-      parent'.u.levels.base = t.u.levels.base := by
-    have hfl : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] {a c p : verified_arena.Arena α} {l : verified_arena.ArenaLease},
-        verified_arena.Arena.fork_leased a = Result.ok ((c, l), p) →
-        c.private = true ∧ c.tail.val = [] ∧ c.base = a.base ∧ p.base = a.base := by
-      intro α _ a c p l hf
-      unfold verified_arena.Arena.fork_leased at hf
-      obtain ⟨_, -, hf⟩ := bind_eq_ok hf
-      obtain ⟨_, -, hf⟩ := bind_eq_ok hf
-      obtain ⟨_, -, hf⟩ := bind_eq_ok hf
-      obtain ⟨_, -, hf⟩ := bind_eq_ok hf
-      obtain ⟨_, -, hf⟩ := bind_eq_ok hf
-      simp only [lift, alloc.sync.Arc.clone, bind_ok] at hf
-      have hinj := Result.ok_injective hf
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨⟨rfl, -⟩, rfl⟩ := hinj
-      exact ⟨rfl, rfl, rfl, rfl⟩
-    unfold term.Terms.fork_leased at h
-    obtain ⟨⟨⟨scC, _⟩, scP⟩, hsc, h⟩ := bind_eq_ok h
-    obtain ⟨⟨⟨uC, _, _⟩, uP⟩, hu, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨rfl, -⟩, rfl⟩ := hinj
-    unfold scope_backend.Storage.fork_leased at hsc
-    obtain ⟨⟨⟨pC, _⟩, pP⟩, hp, hsc⟩ := bind_eq_ok hsc
-    obtain ⟨⟨⟨eC, _⟩, eP⟩, he, hsc⟩ := bind_eq_ok hsc
-    iterate 11 obtain ⟨_, -, hsc⟩ := bind_eq_ok hsc
-    have hscInj := Result.ok_injective hsc
-    simp only [Prod.mk.injEq] at hscInj
-    obtain ⟨⟨rfl, -⟩, rfl⟩ := hscInj
-    unfold term.Universes.fork_leased at hu
-    obtain ⟨⟨⟨lC, _⟩, lP⟩, hl, hu⟩ := bind_eq_ok hu
-    obtain ⟨_, -, hu⟩ := bind_eq_ok hu
-    have huInj := Result.ok_injective hu
-    simp only [Prod.mk.injEq] at huInj
-    obtain ⟨⟨rfl, -⟩, rfl⟩ := huInj
-    obtain ⟨hp1, hp2, hp3, hp4⟩ := hfl hp
-    obtain ⟨he1, he2, he3, he4⟩ := hfl he
-    obtain ⟨hl1, hl2, hl3, hl4⟩ := hfl hl
-    exact ⟨hp1, he1, hl1, hp2, he2, hl2, hp3, he3, hl3, hp4, he4, hl4⟩
-  exact ⟨hokC, hlwC, hinstC, hokP, hlwP, hinstP,
-    fun k => congrFun hcellNC k, hcellLC, fun k => congrFun hcellNP k, hcellLP,
-    hstruct.1, hstruct.2.1, hstruct.2.2.1, hstruct.2.2.2.1, hstruct.2.2.2.2.1, hstruct.2.2.2.2.2.1,
-    hlenC, hlenLC, hstruct.2.2.2.2.2.2.1, hstruct.2.2.2.2.2.2.2.1, hstruct.2.2.2.2.2.2.2.2.1,
-    hstruct.2.2.2.2.2.2.2.2.2.1, hstruct.2.2.2.2.2.2.2.2.2.2.1, hstruct.2.2.2.2.2.2.2.2.2.2.2⟩
 
 end Layered.Check
