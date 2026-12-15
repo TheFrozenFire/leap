@@ -2270,8 +2270,8 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     cases h <;>
     simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
       HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
-      HostStateM6.dropInput, HostStateM6.allocFrozen, setFnM6, Nat.le_succ, le_refl,
-      EventM6.frozen?, true_and, reduceCtorEq] <;>
+      HostStateM6.dropInput, HostStateM6.allocFrozen, HostStateM6.allocPool, HostStateM6.dropPool,
+      setFnM6, Nat.le_succ, le_refl, EventM6.frozen?, true_and, reduceCtorEq] <;>
     (try exact ⟨fun _ _ hfr => Or.inl hfr, fun _ h => h.elim⟩)
   case freeze.up.Ok.Ok.isTrue.refl =>
     rename_i iid0 down0 fid0 fr0 hidx
@@ -12678,11 +12678,58 @@ private theorem dag_step_local_pool_noInput {F : List TranscriptM6} {W : DagWiri
     exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
   · intro fid fr hfr
     rw [hrenEq]
-    obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr (by simpa only [hpost] using hfr)
+    obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr
+      (by simpa only [hpost, Layered.Host.SimpleStateM6.allocPool] using hfr)
     exact ⟨jF, Nat.lt_succ_of_lt hjF, iidF, hevF, hfmsF, hsyncF⟩
   · intro x _; rw [hrenEq, haccEq x]; exact ⟨le_rfl, rfl⟩
   · intro _ _ _ _ _ _ h; rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
   · intro _ _ _ _ _ h; rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
+
+/-- Updating `checkers` alone preserves `RepM` and `RepMFailed`. -/
+private theorem repM_with_checkers {s : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} (ch : parse.checkers.Checkers)
+    (h : if k.failed then RepMFailed s k g ctr else RepM s k g ctr) :
+    if k.failed then RepMFailed { s with checkers := ch } k g ctr
+    else RepM { s with checkers := ch } k g ctr := by
+  let s' : parse.Input := { s with checkers := ch }
+  have hfeq : RepFieldsEq s s' :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, rfl⟩
+  have hstep : RepStep s s' := ⟨hfeq, fun _ hl => ⟨hl.cached, hl.memo⟩, Or.inl, id⟩
+  have hgrow : ArenasExtend s s' := ArenasExtend.refl s
+  have hpack : ∀ {rows}, RepPacked s rows → RepPacked s' rows := by
+    intro rows hp
+    refine { hp with bounded := { hp.bounded with }, baseCoherence := ?_ }
+    obtain ⟨img, paired, base⟩ := hp.baseCoherence
+    refine ⟨img, paired, fun image equal => ?_⟩
+    obtain ⟨w⟩ := base image equal
+    exact ⟨{ w with }⟩
+  have hmarks : RepMarksM s k g ctr → RepMarksM s' k g ctr := fun hm => { hm with }
+  cases hf : k.failed <;> simp only [hf, Bool.false_eq_true, ↓reduceIte] at h ⊢
+  · exact
+      { notFailed := h.notFailed
+        packed := hpack h.packed
+        partialShape := h.partialShape
+        live := h.live
+        views := RepViews.tables_grow h.views hgrow rfl rfl rfl rfl (fun _ _ hg => hg)
+          h.packed.envRows.names le_rfl le_rfl
+        marks := hmarks h.marks
+        caches := h.caches.of_repStep hstep
+        jobs := h.jobs.of_repFields hfeq
+        identityOK := h.identityOK.of_arenasExtend hgrow
+        prefixSafeRowRefs := h.prefixSafeRowRefs }
+  · exact
+      { failed := h.failed
+        packed := hpack h.packed
+        effectiveForward := fun r hr => by
+          obtain ⟨hd, raw, hrow, hden⟩ := h.effectiveForward r hr
+          exact ⟨hd, raw, hrow, hden.mono hgrow⟩
+        routingBounds := h.routingBounds
+        marks := hmarks h.marks
+        caches := { h.caches with }
+        localFlatNone := h.localFlatNone
+        copyMapsUnpacked := h.copyMapsUnpacked
+        closuresFlatOK := h.closuresFlatOK }
 
 private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
@@ -12714,8 +12761,8 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
       simp only [Layered.Host.simpleArgsAtM6] at input
       have hlive : pre.inputs iid = some args.down.1 := input.1
       have hout : out = { args.down.1 with checkers := args.down.2 } := by
-        simp only [pureM6Program, pureM6Impl, Implementation.lift, liftCore, parse.Input.bind_checkers,
-          Layered.Host.simplePackM6, Std.bind_ok] at run
+        simp only [pureM6Program, pureM6Impl, Leap.Host.Implementation.lift, Leap.Host.liftCore,
+          parse.Input.bind_checkers, Layered.Host.simplePackM6] at run
         exact (congrArg Prod.fst (Result.ok_injective run)).symm
       simp only [Layered.Host.simpleLeaveStateM6] at leave
       have hpost : post = (pre.updateInput iid { args.down.1 with checkers := args.down.2 }).dropPool pid := by
@@ -12732,7 +12779,8 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
     by_cases hxi : x = iid
     · subst hxi
       simp only [↓reduceIte]
-      exact (hmsPre.1 x inp hlive).symm
+      exact (meaningOfInput_eq_of_mutual_arenasExtend (s₀ := inp') (s₁ := inp)
+        (ArenasExtend.refl _) (ArenasExtend.refl _)).trans (hmsPre.1 x inp hlive).symm
     · simp only [hxi, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
@@ -12752,7 +12800,7 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
     have hall := hsim.allModelInv iid
     exact hostSimM6_updateInput_markTokens hsim hlive hdrawsSub rfl
       (fun pos m hm => ⟨m, hm, rfl, rfl⟩)
-      (hsim.liveInv iid inp hlive) hall.1 hall.2.1 hall.2.2 (hsim.modOuterBound iid)
+      (repM_with_checkers ch (hsim.liveInv iid inp hlive)) hall.1 hall.2.1 hall.2.2 (hsim.modOuterBound iid)
   have hupdSim' : HostSimM6 (emittedSectionsM6 F) post draws'
       kPre gPre cpStackPre ctrPre fmPre fmsPre := by
     rw [Function.update_eq_self, Function.update_eq_self] at hupdSim
@@ -12763,7 +12811,19 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
         allModelInv := hupdSim.allModelInv
         modOuterBound := hupdSim.modOuterBound
         frozenCert := hupdSim.frozenCert
-        tokens := hupdSim.tokens }
+        tokens :=
+          { tokenOwnerInj := hupdSim.tokens.tokenOwnerInj
+            modOwnerInj := hupdSim.tokens.modOwnerInj
+            modDistinct := hupdSim.tokens.modDistinct
+            disjointOwners := hupdSim.tokens.disjointOwners
+            heldDrawn := hupdSim.tokens.heldDrawn
+            markDrawn := hupdSim.tokens.markDrawn
+            ctrDrawn := hupdSim.tokens.ctrDrawn
+            tokensLt := hupdSim.tokens.tokensLt
+            modTokensLt := hupdSim.tokens.modTokensLt
+            inputMarks := hupdSim.tokens.inputMarks
+            openMarkSessionDisjoint := hupdSim.tokens.openMarkSessionDisjoint
+            openMarkModDisjoint := hupdSim.tokens.openMarkModDisjoint } }
   refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
     hupdSim', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro x; unfold cpStep; split <;> rfl
@@ -12784,7 +12844,8 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
     exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
   · intro fid fr hfr
     rw [hrenEq]
-    obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr (by simpa only [hpost] using hfr)
+    obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ := hfrozens fid fr
+      (by simpa only [hpost, Layered.Host.SimpleStateM6.dropPool, Layered.Host.SimpleStateM6.updateInput] using hfr)
     exact ⟨jF, Nat.lt_succ_of_lt hjF, iidF, hevF, hfmsF, hsyncF⟩
   · intro x _; rw [hrenEq, haccEq x]; exact ⟨le_rfl, rfl⟩
   · intro _ _ _ _ _ _ h; cases h
