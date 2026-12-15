@@ -1,3 +1,6 @@
+import Model.ProofParts
+import Layered.Check.ModuleTermReads
+import Layered.Stateful.PackedNestedFrames
 import Layered.Stateful.EvalPollSimWorkerSpecs
 import Layered.Stateful.ErrorImportP
 import Layered.Stateful.WorkerSubstituteP
@@ -31,6 +34,8 @@ open Layered.Nbe.Physical Layered.Session
 open Layered.Stateful Layered.Stateful.EvalPollSim
 
 namespace Layered.Stateful
+
+open scoped Model.ProofParts
 
 /-! ### 1. Shared postcondition algebra (`WorkerVerdictPost`) -/
 
@@ -246,15 +251,9 @@ private theorem tryPushInline_strs_of_ne {s : scope_backend.Storage} {node : exp
     {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}
     (hne : ∀ str, node ≠ .Str str)
     (call : s.try_push_inline node leaf = .ok r) : r.2.strs = s.strs := by
-  cases node with
-  | Str str => exact (hne str rfl).elim
-  | _ =>
-    unfold scope_backend.Storage.try_push_inline at call
-    simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
-    wind_using call [recordFree_strs, storage_push_binary_inline_strs]
-    all_goals
-      cases Result.ok_injective call
-      first | rfl | assumption
+  rcases Layered.Check.ModuleCodec.tryPushInline_strs call with same | ⟨str, hstr, _⟩
+  · exact same
+  · exact (hne str hstr).elim
 
 private theorem storage_node_strs_eq {s : scope_backend.Storage} {node : expr_ast.Node}
     {leaf useHints : Bool} {r : Option U32 × scope_backend.Storage}
@@ -335,7 +334,8 @@ private theorem terms_subst_level_scope_eq {t t' : term.Terms} {l r : U32} {ps u
     (call : t.subst_level l ps us = .ok (r, t')) : t'.scope = t.scope := by
   unfold term.Terms.subst_level at call
   unwind call
-  all_goals (cases Result.ok_injective call; rfl)
+  cases Result.ok_injective call
+  rfl
 
 private theorem terms_subst_levels_loop_scope_eq (ps us : Slice U32) :
     ∀ it t keys out, term.Terms.instantiate_levels.subst_levels_loop ps us it t keys = .ok out →
@@ -471,7 +471,7 @@ private theorem terms_instantiate_levels_strs_eq {t t' : term.Terms} {e r : U32}
       out.2.1.scope.strs = t₀.scope.strs := instantiateGo_strs_eq ps us t₀ e' cache out h
   wind_using call [go']
   all_goals
-    try cases Result.ok_injective call
+    cases Result.ok_injective call
     first | rfl | assumption
 
 private theorem boundCandidates_strs (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
@@ -629,68 +629,6 @@ theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shap
     simp only [scope_backend.make_node, bind_ok] at call
     exact storage_node_strs_eq (fun _ h => by cases h) call
 
-private theorem saveBlock_strs {s s' : scope_backend.Storage} {e d r : U32}
-    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e d r = .ok s') :
-    s'.strs = s.strs := by
-  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at call
-  unwind call
-  all_goals (cases Result.ok_injective call; rfl)
-
-private theorem saveSubst_strs {s s' : scope_backend.Storage} {e v d r : U32}
-    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = .ok s') :
-    s'.strs = s.strs := by
-  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst at call
-  unwind call
-  all_goals (cases Result.ok_injective call; rfl)
-
-private theorem setArgs_strs {s s' : scope_backend.Storage} {vs : alloc.vec.Vec U32}
-    (call : s.set_arguments vs = .ok s') : s'.strs = s.strs := by
-  unfold scope_backend.Storage.set_arguments at call
-  unwind call
-  all_goals (cases Result.ok_injective call; rfl)
-
-private theorem shift_strs (amount : U32) :
-    ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
-      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount =
-        .ok out → out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.shift
-  intro shift ih s e cutoff out call
-  unwind call using [storageIntern_strs]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals
-    try cases Result.ok_injective call
-    first | rfl | (simp_all)
-
-private theorem shift_strs' {s : scope_backend.Storage} {e cutoff amount : U32}
-    {out : Option U32 × scope_backend.Storage}
-    (call : verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore
-      s e cutoff amount = .ok out) : out.2.strs = s.strs :=
-  shift_strs amount s e cutoff out call
-
-private theorem block_strs :
-    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
-      verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d =
-        .ok out → out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.block
-  intro block ih s e d out call
-  unwind call using [storageIntern_strs, shift_strs', saveBlock_strs]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals
-    try cases Result.ok_injective call
-    first | rfl | (simp_all)
-
-private theorem subst_strs (v : U32) :
-    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
-      verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d =
-        .ok out → out.2.strs = s.strs := by
-  partial_induct verified_scope_engine.subst
-  intro substOne ih s e d out call
-  unwind call using [storageIntern_strs, shift_strs', saveSubst_strs]
-  all_goals steps_with (ih _ _ _ _)
-  all_goals
-    try cases Result.ok_injective call
-    first | rfl | (simp_all)
-
 theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U32}
     (call : t.subst_many e vs = .ok (r, t')) :
     t'.scope.strs = t.scope.strs ∧ t'.u = t.u := by
@@ -702,19 +640,12 @@ theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U
     obtain ⟨⟨_, sc⟩, hstep, call⟩ := bind_eq_ok call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact ⟨subst_strs _ _ _ _ _ hstep, rfl⟩
+    exact ⟨scope_single_strs hstep, rfl⟩
   · obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨⟨_, sc⟩, hmany, call⟩ := bind_eq_ok call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    refine ⟨?_, rfl⟩
-    unfold scope_backend.Storage.many at hmany
-    wind_using hmany [setArgs_strs]
-    all_goals
-      try have := subst_strs _ _ _ _ _ hmany
-      try have := block_strs _ _ _ _ hmany
-      try cases Result.ok_injective hmany
-      first | rfl | (simp_all)
+    exact ⟨scope_many_strs hmany, rfl⟩
 
 /-! ### 3. Pure-lift engine frames for diagnostic operations -/
 
@@ -845,7 +776,7 @@ private theorem lookup_workerPost {rows : U32 → Option env.Decl}
               fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
-private theorem exactVarsLoop_arenas (self : nbe.Engine) (t : term.Terms) (ev : env.Environment)
+start_proof exactVarsLoop_arenas (self : nbe.Engine) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
@@ -858,10 +789,43 @@ private theorem exactVarsLoop_arenas (self : nbe.Engine) (t : term.Terms) (ev : 
       out.vals = store.vals ∧ out.u = store.u := by
   partial_induct nbe.Engine.exact_vars_loop0
   intro loop ih todo store out h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨rfl, rfl⟩)
-    | (have tail := ih _ _ _ h; exact tail)
+  obtain ⟨⟨entry, remaining⟩, popped, run⟩ := bind_eq_ok h
+  clear h popped
+  cases entry
+  case none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, rfl⟩
+  case' some entry =>
+    rcases entry with ⟨expr, ready⟩
+    obtain ⟨cached, _, run⟩ := bind_eq_ok run
+    by_cases hit : cached = true
+    · simp only [hit, ↓reduceIte, bind_ok] at run
+      exact ih _ _ _ run
+    case' neg =>
+      rw [ite_eq_right hit] at run
+      clear * - ih run
+
+finish_proof exactVarsLoop_arenas := by
+  obtain ⟨selected, select, run⟩ := bind_eq_ok run
+  obtain ⟨view, _, select⟩ := bind_eq_ok select
+  obtain ⟨bits, _, select⟩ := bind_eq_ok select
+  obtain ⟨varsOrTodo, _, select⟩ := bind_eq_ok select
+  cases varsOrTodo with
+  | inl payload =>
+    rcases payload with ⟨pending, vars⟩
+    simp only [lift, bind_ok] at select
+    obtain ⟨size, _, select⟩ := bind_eq_ok select
+    obtain ⟨entry, _, select⟩ := bind_eq_ok select
+    rcases entry with ⟨old, memo⟩
+    cases Result.ok_injective select
+    let updated : nbe.Store :=
+      { store with
+        exact_vars := memo
+        sparse_bytes := store.sparse_bytes.wrapping_add (vars.len.wrapping_mul size) }
+    exact ih pending updated out run
+  | inr pending =>
+    cases Result.ok_injective select
+    exact ih _ _ _ run
 
 private theorem exactVars_workerPost {rows : U32 → Option env.Decl}
     {en out : nbe.Engine} {e : U32}
@@ -911,10 +875,10 @@ private theorem binderFailure_workerPost {rows : U32 → Option env.Decl}
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
   · rw [hf] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases pending with
     | Error err =>
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Error err) }) hwf rfl rfl rfl
       have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Error err) } :=
@@ -955,10 +919,10 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
   · rw [hf] at h
     simp only [bind_ok] at h
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases pending with
     | Error err =>
-      try dsimp only at h
+      dsimp only at h
       cases Result.ok_injective h
       have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Error err) }) hwf rfl rfl rfl
       have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Error err) } :=
@@ -966,7 +930,7 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
       exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                hW, hwf', rfl⟩, rfl⟩, rfl⟩
     | Diagnostic d =>
-      try dsimp only at h
+      dsimp only at h
       split at h
       · simp only [lift, bind_ok] at h
         obtain ⟨⟨⟨ds, vv, oo⟩, back⟩, _, h⟩ := bind_eq_ok h
@@ -1258,7 +1222,7 @@ private theorem DiagnosticExprLoopPhysPost.prepend {rows : U32 → Option env.De
   | inl p => exact ⟨h1.trans h2.1, h2.2⟩
   | inr p => exact ⟨h1.trans h2.1, h2.2⟩
 
-private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+start_proof workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)}
     {en : nbe.Engine} {envId e len : U32} {vars : alloc.vec.Vec U32} {mentioned : Usize}
     {values : alloc.vec.Vec U32} {sn : Slice scope_backend.PackedNode}
@@ -1285,9 +1249,13 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
     _ ?_ () _ q out rest run hwf hp he hvals legal
   intro _ ⟨iter, en, envId, e, len, vars, mentioned, values, sn, sx, sm, ev, ctx⟩ calls ih q out rest run
     hwf hp he hvals legal
-  obtain ⟨⟨next, iter'⟩, _, run⟩ := bind_lift_ok run
-  cases next with
-  | none =>
+  obtain ⟨⟨next, iter'⟩, iterRead, run⟩ := bind_lift_ok run
+  clear iterRead
+  revert next run ih hwf hp he hvals legal
+
+resume_proof workerDiagnosticExprLoop_physP := by
+  cases next
+  case none =>
     obtain ⟨envIndex, _, run⟩ := bind_lift_ok run
     obtain ⟨envNode, _, run⟩ := bind_lift_ok run
     obtain ⟨⟨mid, e1⟩, afterInst, instRun, run⟩ := MBody.evalWith_bind_ok run
@@ -1352,89 +1320,92 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
       (fun hW => (terms_subst_many_phys_frame hp1.phys.terms hW.tNames he1 hvals1 hSubSrc).2.1)
     obtain ⟨_, cutSub⟩ := body_prefix _ _ substRun
     exact ⟨⟨hp1.trans hp2, hb2⟩, allReplies_suffix (cutSub ▸ legalAfterInst)⟩
-  | some index =>
+  case' some index =>
     obtain ⟨selected, mid, inspect, run⟩ := MBody.evalWith_bind_ok run
-    have hInsp : AllReplies (LegalReply pureClosures own) mid ∧
+    suffices hInsp : AllReplies (LegalReply pureClosures own) mid ∧
         (match selected with
         | .inl _ => True
         | .inr (.inl (out, _, _, value)) =>
           WorkerVerdictPost rows en out ∧ value.val < termLen out.t.scope
         | .inr (.inr (r, out, _, _)) =>
-          WorkerVerdictPost rows en out ∧ ∀ v, r = .Ok v → v.val < termLen out.t.scope) := by
-      by_cases any : mentioned > 0#usize
-      · replace inspect := (evalWith_dite_pos any).symm.trans inspect
-        obtain ⟨_, _, inspect⟩ := bind_lift_ok inspect
-        obtain ⟨found, _, inspect⟩ := bind_lift_ok inspect
-        by_cases hit : found = index
-        · replace inspect := (evalWith_dite_pos hit).symm.trans inspect
-          obtain ⟨_, _, inspect⟩ := bind_lift_ok inspect
-          obtain ⟨⟨r, lookedUp⟩, hlookup, inspect⟩ := bind_lift_ok inspect
-          obtain ⟨hpL, _⟩ := lookup_workerPost (rows := rows) hwf hp hlookup
-          cases r with
-          | Err _ =>
-            obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
-            cases Result.ok_injective finish
-            exact ⟨legal, hpL, fun _ h => by cases h⟩
-          | Ok val =>
-            obtain ⟨⟨quoted, en'⟩, afterQ, quoteRun, inspect⟩ := bind_body_ok inspect
-            obtain ⟨hpQ, hbQ, legalQ⟩ := workerQuote_physP (rows := rows) hpL.wf hpL.phys legal quoteRun
-            obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
-            cases quoted with
-            | Ok v =>
-              cases Result.ok_injective finish
-              exact ⟨legalQ, hpL.trans hpQ, hbQ v rfl⟩
-            | Err _ =>
-              cases Result.ok_injective finish
-              exact ⟨legalQ, hpL.trans hpQ, fun _ h => by cases h⟩
-        · replace inspect := (evalWith_dite_neg hit).symm.trans inspect
-          obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
+          WorkerVerdictPost rows en out ∧ ∀ v, r = .Ok v → v.val < termLen out.t.scope) by
+      obtain ⟨legalMid, hInspPost⟩ := hInsp
+      obtain ⟨next, after, process, run⟩ := MBody.evalWith_bind_ok run
+      have hProc : AllReplies (LegalReply pureClosures own) after ∧
+          (match next with
+          | .inl (out, _, _, value) =>
+            WorkerVerdictPost rows en out ∧ value.val < termLen out.t.scope
+          | .inr (r, out, _, _) =>
+            WorkerVerdictPost rows en out ∧ ∀ v, r = .Ok v → v.val < termLen out.t.scope) := by
+        cases selected with
+        | inr sel =>
+          cases sel <;>
+            obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok process <;>
+            cases Result.ok_injective finish <;>
+            exact ⟨legalMid, hInspPost⟩
+        | inl _ =>
+          obtain ⟨⟨value, outT⟩, afterNode, nodeRun, process⟩ := bind_body_ok process
+          obtain ⟨hpN, hbN, legalN⟩ := workerTerms_node_post (rows := rows) hwf hp
+            (fun _ h => by cases h) (fun _ => by simp [NodeNamesIn]) legalMid nodeRun
+          obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok process
           cases Result.ok_injective finish
-          exact ⟨legal, trivial⟩
-      · replace inspect := (evalWith_dite_neg any).symm.trans inspect
+          exact ⟨legalN, hpN, hbN⟩
+      obtain ⟨legalAfter, hProcPost⟩ := hProc
+      cases next with
+      | inr refusal =>
+        obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+        cases Result.ok_injective finish
+        exact ⟨hProcPost, legalAfter⟩
+      | inl state =>
+        obtain ⟨en1, _, _, value⟩ := state
+        obtain ⟨hp1, hb1⟩ := hProcPost
+        obtain ⟨values', push, run⟩ := bind_lift_ok run
+        have hvals' : ∀ v ∈ values'.val, v.val < termLen en1.t.scope := by
+          intro v hv
+          rw [Layered.Check.vec_push_val push, List.mem_append] at hv
+          rcases hv with old | new
+          · exact Nat.lt_of_lt_of_le (hvals v old) (hp1.termLenLe hp)
+          · obtain rfl := List.mem_singleton.mp new
+            exact hb1
+        obtain ⟨hNext, hRest⟩ := ih () _ after out rest (MBody.evalWith_call_ok run)
+          hp1.wf hp1.phys (Nat.lt_of_lt_of_le he (hp1.termLenLe hp)) hvals' legalAfter
+        exact ⟨hNext.prepend hp1, hRest⟩
+    clear * - inspect legal hwf hp index mentioned
+
+finish_proof workerDiagnosticExprLoop_physP := by
+  by_cases any : mentioned > 0#usize
+  · replace inspect := (evalWith_dite_pos any).symm.trans inspect
+    obtain ⟨_, _, inspect⟩ := bind_lift_ok inspect
+    obtain ⟨found, _, inspect⟩ := bind_lift_ok inspect
+    by_cases hit : found = index
+    · replace inspect := (evalWith_dite_pos hit).symm.trans inspect
+      obtain ⟨_, _, inspect⟩ := bind_lift_ok inspect
+      obtain ⟨⟨r, lookedUp⟩, hlookup, inspect⟩ := bind_lift_ok inspect
+      obtain ⟨hpL, _⟩ := lookup_workerPost (rows := rows) hwf hp hlookup
+      cases r with
+      | Err _ =>
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
         cases Result.ok_injective finish
-        exact ⟨legal, trivial⟩
-    obtain ⟨legalMid, hInspPost⟩ := hInsp
-    obtain ⟨next, after, process, run⟩ := MBody.evalWith_bind_ok run
-    have hProc : AllReplies (LegalReply pureClosures own) after ∧
-        (match next with
-        | .inl (out, _, _, value) =>
-          WorkerVerdictPost rows en out ∧ value.val < termLen out.t.scope
-        | .inr (r, out, _, _) =>
-          WorkerVerdictPost rows en out ∧ ∀ v, r = .Ok v → v.val < termLen out.t.scope) := by
-      cases selected with
-      | inr sel =>
-        cases sel <;>
-          obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok process <;>
-          cases Result.ok_injective finish <;>
-          exact ⟨legalMid, hInspPost⟩
-      | inl _ =>
-        obtain ⟨⟨value, outT⟩, afterNode, nodeRun, process⟩ := bind_body_ok process
-        obtain ⟨hpN, hbN, legalN⟩ := workerTerms_node_post (rows := rows) hwf hp
-          (fun _ h => by cases h) (fun _ => by simp [NodeNamesIn]) legalMid nodeRun
-        obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok process
-        cases Result.ok_injective finish
-        exact ⟨legalN, hpN, hbN⟩
-    obtain ⟨legalAfter, hProcPost⟩ := hProc
-    cases next with
-    | inr refusal =>
-      obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+        exact ⟨legal, hpL, fun _ h => by cases h⟩
+      | Ok val =>
+        obtain ⟨⟨quoted, en'⟩, afterQ, quoteRun, inspect⟩ := bind_body_ok inspect
+        obtain ⟨hpQ, hbQ, legalQ⟩ := workerQuote_physP (rows := rows) hpL.wf hpL.phys legal quoteRun
+        obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
+        cases quoted with
+        | Ok v =>
+          cases Result.ok_injective finish
+          exact ⟨legalQ, hpL.trans hpQ, hbQ v rfl⟩
+        | Err _ =>
+          cases Result.ok_injective finish
+          exact ⟨legalQ, hpL.trans hpQ, fun _ h => by cases h⟩
+    · replace inspect := (evalWith_dite_neg hit).symm.trans inspect
+      obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
       cases Result.ok_injective finish
-      exact ⟨hProcPost, legalAfter⟩
-    | inl state =>
-      obtain ⟨en1, _, _, value⟩ := state
-      obtain ⟨hp1, hb1⟩ := hProcPost
-      obtain ⟨values', push, run⟩ := bind_lift_ok run
-      have hvals' : ∀ v ∈ values'.val, v.val < termLen en1.t.scope := by
-        intro v hv
-        rw [Layered.Check.vec_push_val push, List.mem_append] at hv
-        rcases hv with old | new
-        · exact Nat.lt_of_lt_of_le (hvals v old) (hp1.termLenLe hp)
-        · obtain rfl := List.mem_singleton.mp new
-          exact hb1
-      obtain ⟨hNext, hRest⟩ := ih () _ after out rest (MBody.evalWith_call_ok run)
-        hp1.wf hp1.phys (Nat.lt_of_lt_of_le he (hp1.termLenLe hp)) hvals' legalAfter
-      exact ⟨hNext.prepend hp1, hRest⟩
+      exact ⟨legal, trivial⟩
+  · replace inspect := (evalWith_dite_neg any).symm.trans inspect
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
+    cases Result.ok_injective finish
+    exact ⟨legal, trivial⟩
 
 private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Fail}
