@@ -2530,4 +2530,323 @@ theorem inductive_motive_infos_false_poll_sim {own : Option InputId} (tok₀ : l
   rw [hit, bind_ok]
   exact fun q w rest run => inductive_motive_infos_loop_false_poll_sim tok₀ hwf run
 
+/-- The terms reached from `T₀` keep the flat invariants, its universes and extend it. -/
+def TermsAcc (T₀ T : term.Terms) : Prop :=
+  TermsFlatWF T ∧ T.u = T₀.u ∧ TermsPrefix T₀ T
+
+theorem TermsAcc.refl {T : term.Terms} (ht : TermsFlatWF T) : TermsAcc T T :=
+  ⟨ht, rfl, TermsPrefix.refl T⟩
+
+theorem TermsAcc.step {T₀ T : term.Terms} {r r' : U32 × term.Terms} (h : TermsAcc T₀ T) (hr : TermsRel T r r') :
+    TermsAcc T₀ r.2 :=
+  ⟨hr.2.1, hr.2.2.1.trans h.2.1, h.2.2.trans hr.2.2.2⟩
+
+theorem CheckerStepPost.ofAcc {c : check.Checker} {t' : term.Terms} (hwf : EvalTransferWF c.en)
+    (h : TermsAcc c.en.t t') : CheckerStepPost c { c with en := { c.en with t := t' } } :=
+  CheckerStepPost.withTerms hwf h.1 h.2.1 h.2.2
+
+private theorem inductive_recursors_rule_loop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {self : inductive.Recursors} {iter : core.slice.iter.Iter (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
+    {ck : check.Checker} {ihs : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
+    {w : check.Checker × alloc.vec.Vec U32}
+    (hwf : EvalTransferWF ck.en)
+    (run : (Twin.Body.Kernel.inductive.Recursors.rule_loop self iter ck ihs).eval
+      (Twin.Body.Kernel.inductive.Recursors.rule_loop self iter ck ihs).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.Recursors.rule_loop self iter (withTokenChecker tok₀ ck) ihs)
+      (TokRel tok₀ ck Prod.fst) q w rest := by
+  rw [Twin.Body.Kernel.inductive.Recursors.rule_loop.eq_body] at run
+  let spec (_ : Unit) (p : inductive.Recursors × core.slice.iter.Iter (U32 × Usize × alloc.vec.Vec U32 ×
+        alloc.vec.Vec U32) × check.Checker × alloc.vec.Vec U32)
+      (start : Cursor pureSignature) (out : check.Checker × alloc.vec.Vec U32) (finish : Cursor pureSignature) :
+      Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (EvalTransferWF p.2.2.1.en →
+        FalsePollSim own (inductive.Recursors.rule_loop p.1 p.2.1 (withTokenChecker tok₀ p.2.2.1) p.2.2.2)
+          (TokRel tok₀ p.2.2.1 Prod.fst) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (self, iter, ck, ihs) q w rest run).2 hwf
+  intro _ ⟨sf, it, c, hs⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun hwfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.Recursors.rule_loop sf it (withTokenChecker tok₀ c) hs)
+    (TokRel tok₀ c Prod.fst)) _) callCore hcalls start value finish run
+  rw [inductive.Recursors.rule_loop.eq_def]
+  refine FalsePollSim.lift_bind fun x hx => ?_
+  rw [hx, bind_ok]
+  rcases x with ⟨_ | ⟨f, j, is, xs⟩, it1⟩
+  · refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
+  · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF hwfC)
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun i i' hi => ?_
+    subst hi
+    refine FalsePollSim.bind (R := TermsRel c.en.t) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_constant_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
+    have acc1 := acc0.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel acc1.1 legal run) fun r r' hr => ?_
+    have acc2 := acc1.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel acc2.1 legal run) fun r r' hr => ?_
+    have acc3 := acc2.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel acc3.1 legal run) fun r r' hr => ?_
+    have acc4 := acc3.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel acc4.1 legal run) fun r r' hr => ?_
+    have acc5 := acc4.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel acc5.1 legal run) fun r r' hr => ?_
+    have acc6 := acc5.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_app_rel acc6.1 legal run) fun r r' hr => ?_
+    have acc7 := acc6.step hr
+    obtain ⟨rfl, -⟩ := hr
+    have post := CheckerStepPost.ofAcc hwfC acc7
+    refine FalsePollSim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post1⟩ := hr
+    have post2 := CheckerStepPost.trans post post1
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun is1 is1' his => ?_
+    subst his
+    refine FalsePollSim.call fun q w mid hspec => ?_
+    exact (hspec.2 post2.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post2 hw.2⟩
+
+theorem inductive_recursors_rule_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {self : inductive.Recursors} {ck : check.Checker} {ctor : U32} {fields : Slice U32}
+    {recursive : Slice (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)} {minor : U32}
+    (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.Recursors.rule self ck ctor fields recursive minor)
+      (inductive.Recursors.rule self (withTokenChecker tok₀ ck) ctor fields recursive minor)
+      (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.Recursors.rule.eq_body]
+  unfold inductive.Recursors.rule
+  refine BodySim.lift_bind fun it hit => ?_
+  rw [hit, bind_ok]
+  refine BodySim.bind (R := TokRel tok₀ ck Prod.fst) (fun q w rest run =>
+    inductive_recursors_rule_loop_false_poll_sim tok₀ hwf run) fun r r' hr => ?_
+  obtain ⟨rfl, post⟩ := hr
+  rcases r with ⟨c, ihs⟩
+  have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF post.1)
+  refine BodySim.bind (R := TermsRel c.en.t) (fun q r rest run legal _ =>
+    terms_apps_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
+  have acc1 := acc0.step hr
+  obtain ⟨rfl, -⟩ := hr
+  refine BodySim.bind (R := TermsRel r.2) (fun q r rest run legal _ => terms_apps_rel acc1.1 legal run)
+    fun r r' hr => ?_
+  have acc2 := acc1.step hr
+  obtain ⟨rfl, -⟩ := hr
+  have post1 := CheckerStepPost.trans post (CheckerStepPost.ofAcc post.1 acc2)
+  refine BodySim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd)
+    (BodySim.checker (fun q r rest bRun legal _ => checker_bind_flat_sim_gen tok₀ post1.1 legal bRun) fun _ => rfl)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post2⟩ := hr
+  have post3 := CheckerStepPost.trans post1 post2
+  rcases r with ⟨rhs2, c1⟩
+  refine BodySim.bind (R := TokRel tok₀ c1 Prod.snd)
+    (BodySim.checker (fun q r rest bRun legal _ => checker_bind_flat_sim_gen tok₀ post3.1 legal bRun) fun _ => rfl)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post4⟩ := hr
+  have post5 := CheckerStepPost.trans post3 post4
+  rcases r with ⟨rhs3, c2⟩
+  refine BodySim.bind (R := TokRel tok₀ c2 Prod.snd)
+    (BodySim.checker (fun q r rest bRun legal _ => checker_bind_flat_sim_gen tok₀ post5.1 legal bRun) fun _ => rfl)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post6⟩ := hr
+  have post7 := CheckerStepPost.trans post5 post6
+  rcases r with ⟨rhs4, c3⟩
+  refine BodySim.bind (R := TokRel tok₀ c3 Prod.snd)
+    (BodySim.checker (fun q r rest bRun legal _ => checker_bind_flat_sim_gen tok₀ post7.1 legal bRun) fun _ => rfl)
+    fun r r' hr => ?_
+  obtain ⟨rfl, post8⟩ := hr
+  have post9 := CheckerStepPost.trans post7 post8
+  refine BodySim.lift fun x hx => ?_
+  cases Result.ok_injective hx
+  exact ⟨_, rfl, rfl, post9⟩
+
+private theorem inductive_recursors_rules_loop_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {self : inductive.Recursors}
+    {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ctor)
+      (core.slice.iter.Iter (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)))}
+    {b : Bool} {ck : check.Checker} {induct : U32} {first : Usize} {rules : alloc.vec.Vec env.Rule}
+    {q rest : Cursor pureSignature} {w : alloc.vec.Vec env.Rule × check.Checker}
+    (hwf : EvalTransferWF ck.en)
+    (run : (Twin.Body.Kernel.inductive.Recursors.rules_loop self iter b ck induct first rules).eval
+      (Twin.Body.Kernel.inductive.Recursors.rules_loop self iter b ck induct first rules).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.Recursors.rules_loop self iter b (withTokenChecker tok₀ ck) induct first rules)
+      (TokRel tok₀ ck Prod.snd) q w rest := by
+  rw [Twin.Body.Kernel.inductive.Recursors.rules_loop.eq_body] at run
+  let spec (_ : Unit) (p : inductive.Recursors × core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ctor)
+        (core.slice.iter.Iter (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 ×
+          alloc.vec.Vec U32))) × Bool × check.Checker × U32 × Usize × alloc.vec.Vec env.Rule)
+      (start : Cursor pureSignature) (out : alloc.vec.Vec env.Rule × check.Checker) (finish : Cursor pureSignature) :
+      Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (EvalTransferWF p.2.2.2.1.en →
+        FalsePollSim own (inductive.Recursors.rules_loop p.1 p.2.1 p.2.2.1 (withTokenChecker tok₀ p.2.2.2.1)
+          p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2) (TokRel tok₀ p.2.2.2.1 Prod.snd) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (self, iter, b, ck, induct, first, rules) q w rest run).2 hwf
+  intro _ ⟨sf, it, bA, c, ind, fst, rs⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun hwfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.Recursors.rules_loop sf it bA (withTokenChecker tok₀ c)
+    ind fst rs) (TokRel tok₀ c Prod.snd)) _) callCore hcalls start value finish run
+  rw [inductive.Recursors.rules_loop.eq_def]
+  refine FalsePollSim.lift_bind fun x hx => ?_
+  rw [hx, bind_ok]
+  rcases x with ⟨_ | ⟨ctor, fields, recursive⟩, it1⟩
+  · refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
+  · refine FalsePollSim.ite (fun hne => ?_) (fun hne => ?_)
+    · exact FalsePollSim.call fun q w mid hspec => hspec.2 hwfC
+    · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun i1 i1' hi => ?_
+      subst hi
+      refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun mn mn' hmn => ?_
+      subst hmn
+      refine FalsePollSim.bind (R := TokRel tok₀ c Prod.snd) hpre
+        (FalsePollSim.ofBody (inductive_recursors_rule_false_poll_sim tok₀ hwfC)) fun r r' hr => ?_
+      obtain ⟨rfl, post⟩ := hr
+      refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun rs1 rs1' hrs => ?_
+      subst hrs
+      refine FalsePollSim.call fun q w mid hspec => ?_
+      exact (hspec.2 post.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post hw.2⟩
+
+theorem inductive_recursors_rules_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {self : inductive.Recursors} {ck : check.Checker} {induct : U32} {ctors : Slice inductive.Ctor}
+    {ctorArgs : Slice (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))}
+    {first : Usize} (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.Recursors.rules self ck induct ctors ctorArgs first)
+      (inductive.Recursors.rules self (withTokenChecker tok₀ ck) induct ctors ctorArgs first)
+      (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.Recursors.rules.eq_body]
+  unfold inductive.Recursors.rules
+  refine BodySim.lift_bind fun i hi => ?_
+  rw [hi, bind_ok]
+  refine BodySim.lift_bind fun it hit => ?_
+  rw [hit, bind_ok]
+  exact fun q w rest run => inductive_recursors_rules_loop_false_poll_sim tok₀ hwf run
+
+private theorem inductive_recursors_declarations_loop_false_poll_sim {own : Option InputId}
+    (tok₀ : limits.CancelToken) {self : inductive.Recursors} {inds : Slice inductive.Ind}
+    {infos : Slice inductive.Info} {ctors : Slice inductive.Ctor}
+    {ctorArgs : Slice (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))}
+    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind)} {b : Bool}
+    {ck : check.Checker} {generated : alloc.vec.Vec env.Decl} {minorIdx : Usize}
+    {q rest : Cursor pureSignature} {w : alloc.vec.Vec env.Decl × check.Checker}
+    (hwf : EvalTransferWF ck.en)
+    (run : (Twin.Body.Kernel.inductive.Recursors.declarations_loop self inds infos ctors ctorArgs iter b ck generated
+      minorIdx).eval (Twin.Body.Kernel.inductive.Recursors.declarations_loop self inds infos ctors ctorArgs iter b ck
+        generated minorIdx).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.Recursors.declarations_loop self inds infos ctors ctorArgs iter b
+      (withTokenChecker tok₀ ck) generated minorIdx) (TokRel tok₀ ck Prod.snd) q w rest := by
+  rw [Twin.Body.Kernel.inductive.Recursors.declarations_loop.eq_body] at run
+  let spec (_ : Unit) (p : inductive.Recursors × Slice inductive.Ind × Slice inductive.Info × Slice inductive.Ctor ×
+        Slice (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) ×
+        core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind) × Bool × check.Checker ×
+        alloc.vec.Vec env.Decl × Usize)
+      (start : Cursor pureSignature) (out : alloc.vec.Vec env.Decl × check.Checker) (finish : Cursor pureSignature) :
+      Prop :=
+    (∃ u, start = u ++ finish) ∧
+      (EvalTransferWF p.2.2.2.2.2.2.2.1.en →
+        FalsePollSim own (inductive.Recursors.declarations_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1
+          p.2.2.2.2.2.2.1 (withTokenChecker tok₀ p.2.2.2.2.2.2.2.1) p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2)
+          (TokRel tok₀ p.2.2.2.2.2.2.2.1 Prod.snd) start out finish)
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (self, inds, infos, ctors, ctorArgs, iter, b, ck, generated,
+    minorIdx) q w rest run).2 hwf
+  intro _ ⟨sf, is, ifs, cs, cas, it, bA, c, gen, mi⟩ callCore hcalls start value finish run
+  have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
+  refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun hwfC => ?_⟩
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.Recursors.declarations_loop sf is ifs cs cas it bA
+    (withTokenChecker tok₀ c) gen mi) (TokRel tok₀ c Prod.snd)) _) callCore hcalls start value finish run
+  rw [inductive.Recursors.declarations_loop.eq_def]
+  refine FalsePollSim.lift_bind fun x hx => ?_
+  rw [hx, bind_ok]
+  rcases x with ⟨_ | ⟨idx, i⟩, it1⟩
+  · refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
+  · have acc0 := TermsAcc.refl (TermsFlatWF.of_evalTransferWF hwfC)
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun info info' hi => ?_
+    subst hi
+    refine FalsePollSim.bind (R := TermsRel c.en.t) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_apps_rel (T := c.en.t) acc0.1 legal run) fun r r' hr => ?_
+    have acc1 := acc0.step hr
+    obtain ⟨rfl, -⟩ := hr
+    refine FalsePollSim.bind (R := TermsRel r.2) hpre (FalsePollSim.ofBody fun q r rest run legal _ =>
+      terms_app_rel acc1.1 legal run) fun r r' hr => ?_
+    have acc2 := acc1.step hr
+    obtain ⟨rfl, -⟩ := hr
+    have post := CheckerStepPost.ofAcc hwfC acc2
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun s1 s1' hs1 => ?_
+    subst hs1
+    refine FalsePollSim.bind (R := TokRel tok₀ { c with en := { c.en with t := r.2 } } Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post1⟩ := hr
+    have post2 := CheckerStepPost.trans post post1
+    rcases r with ⟨ty, c1⟩
+    refine FalsePollSim.bind (R := TokRel tok₀ c1 Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post2.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post3⟩ := hr
+    have post4 := CheckerStepPost.trans post2 post3
+    rcases r with ⟨ty1, c2⟩
+    refine FalsePollSim.bind (R := TokRel tok₀ c2 Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post4.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post5⟩ := hr
+    have post6 := CheckerStepPost.trans post4 post5
+    rcases r with ⟨ty2, c3⟩
+    refine FalsePollSim.bind (R := TokRel tok₀ c3 Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post6.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post7⟩ := hr
+    have post8 := CheckerStepPost.trans post6 post7
+    rcases r with ⟨ty3, c4⟩
+    refine FalsePollSim.bind (R := TokRel tok₀ c4 Prod.snd) hpre
+      (FalsePollSim.checker (fun q r rest bRun legal _ =>
+        checker_bind_flat_sim_gen tok₀ post8.1 legal bRun) fun _ => rfl) fun r r' hr => ?_
+    obtain ⟨rfl, post9⟩ := hr
+    have post10 := CheckerStepPost.trans post8 post9
+    rcases r with ⟨ty4, c5⟩
+    refine FalsePollSim.bind (R := TokRel tok₀ c5 Prod.snd) hpre
+      (FalsePollSim.ofBody (inductive_recursors_rules_false_poll_sim tok₀ post10.1)) fun r r' hr => ?_
+    obtain ⟨rfl, post11⟩ := hr
+    have post12 := CheckerStepPost.trans post10 post11
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun m m' hm => ?_
+    subst hm
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun n n' hn => ?_
+    subst hn
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun v v' hv => ?_
+    subst hv
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun i3 i3' hi3 => ?_
+    subst hi3
+    refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun x hx => ⟨x, hx, rfl⟩) fun g g' hg => ?_
+    subst hg
+    refine FalsePollSim.call fun q w mid hspec => ?_
+    exact (hspec.2 post12.1).mono fun w w' hw => ⟨hw.1, CheckerStepPost.trans post12 hw.2⟩
+
+theorem inductive_recursors_declarations_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
+    {self : inductive.Recursors} {ck : check.Checker} {inds : Slice inductive.Ind} {infos : Slice inductive.Info}
+    {ctors : Slice inductive.Ctor}
+    {ctorArgs : Slice (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))}
+    (hwf : EvalTransferWF ck.en) :
+    BodySim own (Twin.Body.Kernel.inductive.Recursors.declarations self ck inds infos ctors ctorArgs)
+      (inductive.Recursors.declarations self (withTokenChecker tok₀ ck) inds infos ctors ctorArgs)
+      (TokRel tok₀ ck Prod.snd) := by
+  rw [Twin.Body.Kernel.inductive.Recursors.declarations.eq_body]
+  unfold inductive.Recursors.declarations
+  refine BodySim.lift_bind fun i hi => ?_
+  rw [hi, bind_ok]
+  refine BodySim.lift_bind fun it hit => ?_
+  rw [hit, bind_ok]
+  exact fun q w rest run => inductive_recursors_declarations_loop_false_poll_sim tok₀ hwf run
+
 end Layered.Stateful.EvalPollSim
