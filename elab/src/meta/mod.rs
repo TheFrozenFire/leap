@@ -2298,6 +2298,19 @@ impl Meta {
         self.clear_aux_dependent_caches();
     }
 
+    /// Infer the type after a successful kernel check, under its checked
+    /// constants. Cached types and reductions belong to one installation.
+    pub(crate) fn infer_checked(&mut self, e: Expr, axioms: &[crate::env::Const]) -> R<Expr> {
+        if !axioms.is_empty() {
+            return self.with_provisional_consts(axioms, |m| m.infer(e));
+        }
+        if !self.branch_viewing { return self.infer(e); }
+        self.clear_aux_dependent_caches();
+        let result = self.infer(e);
+        self.clear_aux_dependent_caches();
+        result
+    }
+
     /// Make unpublished declarations visible for `run` without adding them to the module or the kernel.
     pub(crate) fn with_provisional_consts<T>(&mut self, consts: &[crate::env::Const], run: impl FnOnce(&mut Self) -> T) -> T {
         let len = self.aux.len();

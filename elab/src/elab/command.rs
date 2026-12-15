@@ -1569,7 +1569,9 @@ impl<C: Core> Elab<C> {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
             let report = self.m.take_kernel_report();
-            self.add_block_as_axiom(&block)?;
+            if !report.as_ref().is_some_and(crate::kernel::report::Report::exhausted) {
+                self.add_block_as_axiom(&block)?;
+            }
             return match report {
                 Some(rep) if super::lean_meta::in_file_build() => {
                     super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
