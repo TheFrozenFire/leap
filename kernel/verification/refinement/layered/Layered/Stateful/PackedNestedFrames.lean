@@ -1828,6 +1828,14 @@ theorem recursorDeclarationsPackedBacking {ck : check.Checker} {inds : Slice ind
   ⟨recursorDeclarationsFrame checkerPackedBases checkerBindPackedBases call,
     recursorDeclarationsFrame checkerUtf8Frame checkerBindUtf8 call⟩
 
+/-- Built-in signature validation preserves exact term bases and validity of all string cells on both verdicts. -/
+theorem builtins_validate_packed {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
+    (h : builtins.validate t ev ctx d = .ok out) :
+    Layered.Session.TermsFlatBasesKept t out.2 ∧ (StrsUtf8 t → StrsUtf8 out.2) :=
+  ⟨builtins_validate_frame checkerPackedBases checkerBindPackedBases h,
+    builtins_validate_frame checkerUtf8Frame checkerBindUtf8 h⟩
+
 /-- Allocating parameter levels keeps the exact packed term bases. -/
 theorem termsParamLevelsPackedBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
     (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsFlatBasesKept t out.2 :=

@@ -298,6 +298,8 @@ import Layered.Stateful.EvalPollSimTelescope
 import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.EvalPollSimCancel
 import Layered.Stateful.EvalPollSimRun
+import Layered.Stateful.EvalPollSimRel
+import Layered.Stateful.EvalPollSimInductive
 import Layered.Stateful.EvalPollSimArbitrary
 
 /-!
