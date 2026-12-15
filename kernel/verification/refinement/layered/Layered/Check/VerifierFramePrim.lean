@@ -509,10 +509,6 @@ set_option hygiene true
 
 namespace VF
 
-private theorem en_of {v w : native.Verifier} {t : term.Terms}
-    (h : w = { v with en := { v.en with t := t } }) : w.en = { v.en with t := w.en.t } := by
-  subst h; rfl
-
 private theorem built_finish {rows Δ} {v w : native.Verifier} {t : term.Terms} {i : U32} (hv : VS rows Δ v)
     (hw : w.en = { v.en with t := t }) (ext : TermsPrivExt v.en.t t) (hi : i.val < termLen t.scope)
     (u : t.u = v.en.t.u) : Step v w ∧ VS rows Δ w ∧ Live w i := by

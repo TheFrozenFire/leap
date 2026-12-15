@@ -92,7 +92,7 @@ split_verifier_frame bits_function_schemas_loop_ind 4
 
 split_verifier_frame bits_function_schemas_loop_ind 8
 
-theorem bits_function_schemas_loop_ind {rows Δ} (hF : HoldsRefusalFrame rows) :
+private theorem bits_function_schemas_loop_ind {rows Δ} (hF : HoldsRefusalFrame rows) :
     BitsFunctionLoopContract rows Δ native.Verifier.bits_function_schemas_loop := by
   revert rows Δ hF
   finish_verifier_frame bits_function_schemas_loop_ind
