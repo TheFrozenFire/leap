@@ -1069,7 +1069,7 @@ theorem
     inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut c args = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut.eq_body] at h
   unfold inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
-  show Std.bind (env.Environment.impl.names c.1) _ = Result.ok r
+  change Std.bind (env.Environment.impl.names c.1) _ = Result.ok r
   obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
   have hnames : a = c.1.names := by
     unfold env.Environment.impl.names at h1
