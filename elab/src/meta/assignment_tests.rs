@@ -426,3 +426,234 @@ fn undone_span_replaces_only_its_ids() {
     assert_eq!(u.0, vec![(2, 7), (10, 12), (14, 16)]);
     assert_eq!(u.span(4, 11).undone, vec![(4, 7), (10, 11)]);
 }
+
+#[test]
+fn two_pass_normalizes_direct_assignments_without_compressing_delayed() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let p_to_p = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let bin_ty = m.st.pi(Name::ANON, BI::Default, prop, p_to_p);
+    let f = m.push_local_raw(Name::ANON, bin_ty, None, BI::Default);
+    let a = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let b = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let x = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let E::FVar(x_id) = m.st.get(x) else { unreachable!() };
+    let u_name = m.st.names.of("u");
+    let u_let = m.push_local_raw(u_name, prop, Some(a), BI::Default);
+    let E::FVar(u_id) = m.st.get(u_let) else { unreachable!() };
+
+    let m_direct = m.new_mvar(prop, MKind::Natural);
+    let E::MVar(direct_id) = m.st.get(m_direct) else { unreachable!() };
+    m.assign(direct_id, a);
+
+    let d_inner = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_inner_id) = m.st.get(d_inner) else { unreachable!() };
+    let p_inner = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_inner_id) = m.st.get(p_inner) else { unreachable!() };
+    m.assign_delayed(d_inner_id, vec![x_id], p_inner_id);
+    m.assign(p_inner_id, x);
+
+    let d_app = m.st.app(d_inner, b);
+    let m_outer = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(outer_id) = m.st.get(m_outer) else { unreachable!() };
+    let raw_body = m.st.apps(f, &[d_app, m_direct]);
+    m.assign(outer_id, raw_body);
+
+    let saved = m.save();
+    let inst = m.instantiate_mvars(m_outer);
+    let exp_ba = m.st.apps(f, &[b, a]);
+    let exp_da = m.st.apps(f, &[d_app, a]);
+    assert_eq!(inst, exp_ba);
+    // Pass 1 wrote back the direct assignment `?m_direct -> a`, while Pass 2 suppressed write-back
+    // of the delayed application `?d_inner b` so `m_outer`'s stored assignment retains `?d_inner`.
+    assert_eq!(m.assignment(outer_id), Some(exp_da));
+
+    // `mk_binding_vars` (`used_let_only: true`) still sees the delayed syntheticOpaque MVar inside
+    // `m_outer`'s stored assignment and therefore preserves `let u := a`, matching stock Lean.
+    let kept = m
+        .mk_binding_vars(
+            &[crate::meta::binding::Bound::FVar(u_id)],
+            m_outer,
+            crate::meta::binding::BindingOpts {
+                lambda: false,
+                used_only: false,
+                used_let_only: true,
+                eta_reduce: false,
+                generalize_nondep: true,
+                mvar_bi: BI::Implicit,
+            },
+            &[],
+        )
+        .unwrap();
+    assert!(matches!(m.st.get(kept), E::Let(..)), "expected unused let to be preserved across delayed syntheticOpaque mvar");
+
+    // `restore` rolls back Pass 1 write-back and invalidates `imv_memo`.
+    m.restore(saved);
+    assert_eq!(m.assignment(outer_id), Some(raw_body));
+    m.set_assignment(direct_id, b);
+    let exp_bb = m.st.apps(f, &[b, b]);
+    let exp_db = m.st.apps(f, &[d_app, b]);
+    assert_eq!(m.instantiate_mvars(m_outer), exp_bb);
+    assert_eq!(m.assignment(outer_id), Some(exp_db));
+}
+
+#[test]
+fn pass2_outer_mode_writes_back_non_resolvable_delayed_pending_while_inner_suppresses() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let un_ty = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let bin_ty = m.st.pi(Name::ANON, BI::Default, prop, un_ty);
+    let f = m.push_local_raw(Name::ANON, bin_ty, None, BI::Default);
+    let g = m.push_local_raw(Name::ANON, un_ty, None, BI::Default);
+    let a = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let x = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let y = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let E::FVar(x_id) = m.st.get(x) else { unreachable!() };
+    let E::FVar(y_id) = m.st.get(y) else { unreachable!() };
+
+    // Resolvable inner delayed MVar: `?d_inner [y] := ?p_inner`, `?p_inner := g y`.
+    let d_inner = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_inner_id) = m.st.get(d_inner) else { unreachable!() };
+    let p_inner = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_inner_id) = m.st.get(p_inner) else { unreachable!() };
+    m.assign_delayed(d_inner_id, vec![y_id], p_inner_id);
+    let gy = m.st.app(g, y);
+    m.assign(p_inner_id, gy);
+
+    // 1. Non-resolvable outer delayed MVar (contains unassigned `?u`): Pass 2 runs in outer mode
+    // (`MutualDef.mkInitialUsedFVarsMap` pattern) and writes back resolved `?d_inner a -> g a` into `?p_outer`.
+    let unassigned = m.new_mvar(prop, MKind::Natural);
+    let d_outer = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_outer_id) = m.st.get(d_outer) else { unreachable!() };
+    let p_outer = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_outer_id) = m.st.get(p_outer) else { unreachable!() };
+    m.assign_delayed(d_outer_id, vec![x_id], p_outer_id);
+    let d_inner_a = m.st.app(d_inner, a);
+    let p_outer_orig = m.st.apps(f, &[d_inner_a, unassigned]);
+    m.assign(p_outer_id, p_outer_orig);
+
+    let saved = m.save();
+    let outer_app = m.st.app(d_outer, a);
+    assert_eq!(m.instantiate_mvars(outer_app), outer_app);
+    let ga = m.st.app(g, a);
+    let exp_outer_wb = m.st.apps(f, &[ga, unassigned]);
+    assert_eq!(
+        m.assignment(p_outer_id),
+        Some(exp_outer_wb),
+        "Pass 2 outer mode must write back resolved inner delayed MVar into non-resolvable pending goal"
+    );
+    m.restore(saved);
+    assert_eq!(m.assignment(p_outer_id), Some(p_outer_orig));
+
+    // 2. Resolvable outer delayed MVar: Pass 2 enters inner mode (`fvar_subst` non-empty) and
+    // suppresses write-back on both `?p_res` and `?p_inner`.
+    let d_res = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_res_id) = m.st.get(d_res) else { unreachable!() };
+    let p_res = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_res_id) = m.st.get(p_res) else { unreachable!() };
+    m.assign_delayed(d_res_id, vec![x_id], p_res_id);
+    let d_inner_x = m.st.app(d_inner, x);
+    let p_res_orig = m.st.apps(f, &[d_inner_x, x]);
+    m.assign(p_res_id, p_res_orig);
+
+    let res_app = m.st.app(d_res, a);
+    let exp_res = m.st.apps(f, &[ga, a]);
+    assert_eq!(m.instantiate_mvars(res_app), exp_res);
+    assert_eq!(m.assignment(p_res_id), Some(p_res_orig), "inner mode must not write back into resolvable pending goal");
+    assert_eq!(m.assignment(p_inner_id), Some(gy), "inner mode must not write back into nested pending goal");
+}
+
+#[test]
+fn pass2_shared_and_nested_delayed_under_two_substitutions_binders_and_memo_hits() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let un_ty = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let bin_ty = m.st.pi(Name::ANON, BI::Default, prop, un_ty);
+    let pair = m.push_local_raw(Name::ANON, bin_ty, None, BI::Default);
+    let g = m.push_local_raw(Name::ANON, un_ty, None, BI::Default);
+    let a = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let b = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let x = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let y = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let E::FVar(x_id) = m.st.get(x) else { unreachable!() };
+    let E::FVar(y_id) = m.st.get(y) else { unreachable!() };
+
+    // Shared inner delayed MVar `?d_mid [y] := ?p_mid`, `?p_mid := g y`.
+    let d_mid = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_mid_id) = m.st.get(d_mid) else { unreachable!() };
+    let p_mid = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_mid_id) = m.st.get(p_mid) else { unreachable!() };
+    m.assign_delayed(d_mid_id, vec![y_id], p_mid_id);
+    let gy = m.st.app(g, y);
+    m.assign(p_mid_id, gy);
+
+    // Outer delayed MVar `?d_outer [x] := ?p_outer`, `?p_outer := pair (?d_mid x) (fun (_ : Prop) => ?d_mid x)`.
+    let d_outer = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(d_outer_id) = m.st.get(d_outer) else { unreachable!() };
+    let p_outer = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(p_outer_id) = m.st.get(p_outer) else { unreachable!() };
+    m.assign_delayed(d_outer_id, vec![x_id], p_outer_id);
+    let d_mid_x = m.st.app(d_mid, x);
+    let under_lam = m.st.lam(Name::ANON, BI::Default, prop, d_mid_x);
+    let p_outer_val = m.st.apps(pair, &[d_mid_x, under_lam]);
+    m.assign(p_outer_id, p_outer_val);
+
+    // Evaluate `?d_outer` under TWO distinct substitutions (including a loose `BVar(0)` under a binder)
+    // in one shared expression so `ScopeCache` and `LiftCache` are both exercised.
+    let b0 = m.st.bvar(0);
+    let b1 = m.st.bvar(1);
+    let call_a = m.st.app(d_outer, a);
+    let call_b = m.st.app(d_outer, b);
+    let call_b0 = m.st.app(d_outer, b0);
+    let call_bvar = m.st.lam(Name::ANON, BI::Default, prop, call_b0);
+    let two_calls = m.st.apps(pair, &[call_a, call_b]);
+    let root = m.st.apps(pair, &[two_calls, call_bvar]);
+
+    let ga = m.st.app(g, a);
+    let gb = m.st.app(g, b);
+    let lam_ga = m.st.lam(Name::ANON, BI::Default, prop, ga);
+    let lam_gb = m.st.lam(Name::ANON, BI::Default, prop, gb);
+    let exp_a = m.st.apps(pair, &[ga, lam_ga]);
+    let exp_b = m.st.apps(pair, &[gb, lam_gb]);
+    let gb0 = m.st.app(g, b0);
+    let gb1 = m.st.app(g, b1);
+    let lam_gb1 = m.st.lam(Name::ANON, BI::Default, prop, gb1);
+    let pair_gb = m.st.apps(pair, &[gb0, lam_gb1]);
+    let exp_bvar = m.st.lam(Name::ANON, BI::Default, prop, pair_gb);
+    let exp_ab = m.st.apps(pair, &[exp_a, exp_b]);
+    let expected = m.st.apps(pair, &[exp_ab, exp_bvar]);
+
+    // First call computes Pass 1 + Pass 2 and populates `imv_memo` with `used_delayed = true`.
+    assert_eq!(m.instantiate_mvars(root), expected);
+    // Second call hits `imv_memo` directly.
+    assert_eq!(m.instantiate_mvars(root), expected);
+    assert_eq!(m.assignment(p_outer_id), Some(p_outer_val));
+    assert_eq!(m.assignment(p_mid_id), Some(gy));
+
+    // Verify `imv_memo` entry with `used_delayed = true` is NOT reused by Pass 1 when `m1` is
+    // referenced inside another direct MVar `m2`, and verify `TCache` hit on shared DAG subterm `shared`.
+    let m1 = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(m1_id) = m.st.get(m1) else { unreachable!() };
+    let d_mid_a = m.st.app(d_mid, a);
+    m.assign(m1_id, d_mid_a);
+    assert_eq!(m.instantiate_mvars(m1), ga);
+    assert_eq!(m.assignment(m1_id), Some(d_mid_a));
+
+    let m_dir = m.new_mvar(prop, MKind::Natural);
+    let E::MVar(m_dir_id) = m.st.get(m_dir) else { unreachable!() };
+    m.assign(m_dir_id, b);
+
+    let shared = m.st.apps(pair, &[m1, m_dir]);
+    let m2 = m.new_mvar(prop, MKind::SyntheticOpaque);
+    let E::MVar(m2_id) = m.st.get(m2) else { unreachable!() };
+    let m2_orig = m.st.apps(pair, &[shared, shared]);
+    m.assign(m2_id, m2_orig);
+
+    let shared_norm = m.st.apps(pair, &[d_mid_a, b]);
+    let shared_res = m.st.apps(pair, &[ga, b]);
+    let exp_m2_res = m.st.apps(pair, &[shared_res, shared_res]);
+    let exp_m2_wb = m.st.apps(pair, &[shared_norm, shared_norm]);
+    assert_eq!(m.instantiate_mvars(m2), exp_m2_res);
+    // Pass 1 normalized `?m_dir -> b` and expanded direct `?m1 -> ?d_mid a`, while preserving `?d_mid a`!
+    assert_eq!(m.assignment(m2_id), Some(exp_m2_wb));
+}

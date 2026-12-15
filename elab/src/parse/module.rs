@@ -140,12 +140,17 @@ fn start_of_file_leading(stx: &Stx) -> (Stx, bool) {
     }
 }
 
+/// Whether a parsed header opens a `module` file (`Lean.Parser.Module.header` arg 0).
+pub fn header_is_module(header: &Stx) -> bool {
+    header.args().first().is_some_and(|p| !p.args().is_empty())
+}
+
 /// The modules a parsed header imports, `Init` first unless it says `prelude` (Lean's
 /// `HeaderSyntax.imports`).
 pub fn header_imports(names: &Names, header: &Stx) -> Vec<Import> {
     let a = header.args();
     let prelude = a.get(1).is_some_and(|p| !p.args().is_empty());
-    let is_module = a.first().is_some_and(|p| !p.args().is_empty());
+    let is_module = header_is_module(header);
     let mut out = Vec::new();
     if !prelude { out.push(Import { module: "Init".into(), exported: true, all: false }); }
     for i in a.get(2).map(Stx::args).unwrap_or_default() {
@@ -179,6 +184,8 @@ pub struct Frontend {
     pub delimits_local: Vec<bool>,
     /// The modules the header imports.
     pub imports: Vec<Import>,
+    /// Whether the header declares `module` (`globalLevel != .private`).
+    pub is_module: bool,
 }
 
 /// A frontend's parser state (`Frontend::save`).
@@ -196,13 +203,14 @@ impl Frontend {
             let mut rt = Rt::new(src, &ps.k, file.src.clone(), &mut preds);
             file.header(ps, &mut rt)
         };
+        let is_module = header_is_module(&header);
         let imports = header_imports(src.names(), &header);
-        (Frontend { file, scopes: Vec::new(), delimits_local: Vec::new(), imports }, header)
+        (Frontend { file, scopes: Vec::new(), delimits_local: Vec::new(), imports, is_module }, header)
     }
 
     /// The parser state the file starts from: what its imports declare.
     pub fn start(&mut self, ps: &mut Parsers, src: &mut Src, export: &Export) {
-        self.scopes = vec![Rc::new(ps.scope(src, export, &self.imports))];
+        self.scopes = vec![Rc::new(ps.scope(src, export, &self.imports, self.is_module))];
         self.delimits_local = vec![true];
     }
 

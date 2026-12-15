@@ -2674,7 +2674,12 @@ impl<C: Core> Elab<C> {
         let (reverted, ng) = self.revert_clearing_aux(g, &all[at + 1..], true)?;
         let ng = self.assert_hyp(ng, xname, t_new, hv)?;
         let (inserted, ng) = self.intro_n(ng, 1, &[], false, true)?;
-        let (_, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
+        let (reintroduced, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
+        let ng_lctx = self.m.mdecl(ng).lctx;
+        for (&base, &id) in reverted.iter().zip(&reintroduced) {
+            let user_name = self.m.local_name(ng_lctx, id);
+            self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name, id, base });
+        }
         self.enter_goal(ng);
         let ng = self.try_clear(ng, x);
         let mut gs = vec![ng];

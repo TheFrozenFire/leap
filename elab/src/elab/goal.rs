@@ -73,11 +73,18 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
-    /// The goal's instantiated type, with the local context set to the goal's.
-    pub(super) fn goal_type(&mut self, g: u32) -> Expr {
+    /// The goal's raw type (`MVarId.getType`), with the local context set to the goal's, without
+    /// instantiating metavariables (preserving delayed metavariables across `revert`, `assert`, `subst`).
+    pub(super) fn raw_goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
         let (ty, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
+        ty
+    }
+
+    /// The goal's instantiated type, with the local context set to the goal's.
+    pub(super) fn goal_type(&mut self, g: u32) -> Expr {
+        let ty = self.raw_goal_type(g);
         self.m.instantiate_mvars(ty)
     }
 
@@ -188,7 +195,7 @@ impl<C: Core> Elab<C> {
             }
             to_revert.retain(|x| self.aux_rec_name(*x).is_none());
         }
-        let target = self.goal_type(g);
+        let target = self.raw_goal_type(g);
         let lctx = self.m.lctx();
         let ty = self.revert_type(&to_revert, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
@@ -399,7 +406,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.assert`: the new goal `(name : ty) → target`, applied to `val`.
     pub(super) fn assert_hyp(&mut self, g: u32, name: Name, ty: Expr, val: Expr) -> R<u32> {
-        let target = self.goal_type(g);
+        let target = self.raw_goal_type(g);
         let t = self.m.st().pi(name, BI::Default, ty, target);
         let ng = self.new_goal_of(g, t);
         let v = self.m.st().app(ng, val);
@@ -409,7 +416,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.assertExt`: introduce `name : ty` and its equality to `val`.
     pub(super) fn assert_ext(&mut self, g: u32, name: Name, ty: Expr, val: Expr) -> R<u32> {
-        let target = self.goal_type(g);
+        let target = self.raw_goal_type(g);
         let u = self.m.get_level(ty)?;
         let x = self.m.st().bvar(0);
         let heq = self.mk_const_app("Eq", &[u], &[ty, x, val]);
@@ -476,7 +483,7 @@ impl<C: Core> Elab<C> {
         let (a2, h2) = (two[0], two[1]);
         let a = self.m.st().fvar(a2);
         let he = self.m.st().fvar(h2);
-        let ty = self.goal_type(g);
+        let ty = self.raw_goal_type(g);
         let skip = try_to_skip && vars.len() == 2 && !self.depends_on(ty, a2) && !self.depends_on(ty, h2);
         if skip {
             let g = self.clear(g, h2)?;
@@ -619,7 +626,7 @@ impl<C: Core> Elab<C> {
     /// value in the target, and reintroduce the dependencies with their original aliases.
     pub(super) fn subst_let(&mut self, g: u32, x: u32) -> R<u32> {
         let (reverted, g) = self.revert(g, &[x], true)?;
-        let target = self.goal_type(g);
+        let target = self.raw_goal_type(g);
         let E::Let(_, _, value, body, _) = self.m.st_ref().get(target) else {
             unreachable!("reverting a let leaves it as the first binder");
         };
