@@ -3346,6 +3346,42 @@ worker_member Engine.pi_apply (en, pi, a) ih legal ready run =>
         (nbe.Engine.lookup.key_kept _ _ _ _ _ lookup rfl).2⟩
     cases r <;> cases Result.ok_injective ret <;> return_pi_frame kept
 
+set_option hygiene false in
+local macro "worker_string_apply" : tactic => `(tactic| (
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+  have step := ih _ _ _ _ _ call
+  have post := step.2 legal ⟨fixed, trivial, trivial⟩
+  have kept : WorkerKept en next := kept.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    return_worker_kept kept
+  obtain ⟨_, cut⟩ := step.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2))
+
+worker_member Engine.string_list_loop (en, chars, ofNat, list, cons, i) ih legal ready run =>
+  by_cases more : i > 0#usize
+  case neg =>
+    replace run := (evalWith_dite_neg more).symm.trans run
+    quiet_worker run
+  replace run := (evalWith_dite_pos more).symm.trans run
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨v, fresh⟩, mk, run⟩ := bind_lift_ok run
+  have fixed := (WF.nbe.Engine.nat.teuc_wf _ _ _ _ _ _ ready.1 mk).2
+  have kept : WorkerKept en fresh :=
+    ⟨fun t ht h => (nbe.Engine.nat.phys_kept t _ _ _ mk ht h).2,
+      fun ctx ht hk h => (nbe.Engine.nat.names_kept ctx _ _ _ mk ht hk h).2,
+      (nbe.Engine.nat.key_kept _ _ _ _ mk rfl).2⟩
+  iterate 3 worker_string_apply
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal
+    ⟨fixed, trivial, trivial, trivial, trivial, trivial⟩
+  exact ⟨fun t ht h => tail.2.1 t ht (kept.1 t ht h),
+    fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
+    fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -3430,6 +3466,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.pi_apply.index
   · subst i
     exact Worker.Engine.pi_apply own t e c hst x
+  by_cases member : i = Engine.string_list_loop.index
+  · subst i
+    exact Worker.Engine.string_list_loop own t e c hst x
   by_cases member : i = Engine.infer_compound.index
   · subst i
     exact Worker.Engine.infer_compound own t e c hst x
