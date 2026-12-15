@@ -2312,7 +2312,7 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     this (opToNatBinOp op).rank rfl hcall hphys hLsrc hsub hclean hkept hLagrees hsp hfoot hrootSafe hhead hPeano hBools hvs
   intro r
   induction r using Nat.strong_induction_on with
-  | h r ih =>
+  | ind r ih =>
     intro t t' vs vs' n op hOp owner used hrank hcall hphys hLsrc hsub hclean hkept hLagrees
       hsp hfoot hrootSafe hhead hPeano hBools hvs
     obtain ⟨rows, envOK⟩ := hphys.envOK

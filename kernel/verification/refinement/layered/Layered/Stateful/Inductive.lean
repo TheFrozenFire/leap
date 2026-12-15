@@ -17774,7 +17774,7 @@ private theorem block_flat_support_rename (ν : Renaming) (fs : List OpenBinderT
   have hSupport : ∀ i, supportOfT (fs.map (OpenBinderT.rename ν)) i = supportOfT fs i := by
     intro i
     induction i using Nat.strong_induction_on with
-    | h i ih =>
+    | ind i ih =>
       rw [supportOfT, supportOfT]
       congr 2
       have hAttach {xs ys : List Nat} (he : xs = ys)

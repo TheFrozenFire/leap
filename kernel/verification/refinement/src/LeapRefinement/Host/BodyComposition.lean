@@ -432,6 +432,13 @@ structure BodyImplementation (source : (k : σ.Site) → σ.Arg k → Result (σ
   body : Body σ α
   recovers : Recovers (σ := σ) source original (body.eval body.entry)
 
+/-- Transport recovery along an equality of the bodies, before evaluation. -/
+theorem BodyImplementation.recoversBody {α : Type} {original : Result α}
+    (self : BodyImplementation source original) (b : Body σ α) (h : self.body = b) :
+    Recovers (σ := σ) source original (b.eval b.entry) := by
+  cases h
+  exact self.recovers
+
 /-- The consuming equation of a body: its execution. -/
 noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation source original) :
     Implementation (σ := σ) source original :=
@@ -455,6 +462,13 @@ noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {ne
   ⟨f.body.bind (fun a => (g a).body),
     RecoversOn.of_matches (f.agrees.bind (fun a => (g a).agrees))
       (Recovers.bind f.recovers (fun a => (g a).recovers))⟩
+
+/-- Expose the composed body at a bind, keeping the implementation proof in the recovery field. -/
+noncomputable def BodyImplementation.bindBody {α β : Type} {first : Result α} {next : α → Result β}
+    (f : BodyImplementation source first) (g : ∀ a, BodyImplementation source (next a))
+    (left : Body σ α) (right : α → Body σ β)
+    (hl : f.body = left) (hr : ∀ a, (g a).body = right a) : BodyImplementation source (first >>= next) :=
+  ⟨left.bind right, (f.bind g).recoversBody _ (congrArg₂ Body.bind hl (funext hr))⟩
 
 noncomputable def BodyImplementation.of_eq {α : Type} {o₁ o₂ : Result α} (h : o₁ = o₂)
     (b : BodyImplementation source o₂) : BodyImplementation source o₁ :=
@@ -1311,6 +1325,23 @@ def MBodyImpl.bind {I : Type} {In Out : I → Type}
     (f : MBodyImpl source target first) (g : ∀ a, MBodyImpl source target (next a)) :
     MBodyImpl source target (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body), MBodyRecovers.bind f.recovers (fun a => (g a).recovers)⟩
+
+/-- Compare local bodies before instantiating the recursive call oracle. -/
+theorem MBodyImpl.recoversBody {I : Type} {In Out : I → Type}
+    {source : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)}
+    {target : ∀ i, In i → Result (Out i)} {α : Type} {original : Result α}
+    (self : MBodyImpl source target original) (b : MBody σ I In Out α) (h : self.body = b) :
+    MBodyRecovers (fun r => source r.site r.arg = ok r.val) target original b := by
+  cases h
+  exact self.recovers
+
+/-- Compose local recoveries using pointwise equality of the continuation bodies. -/
+def MBodyImpl.bindBody {I : Type} {In Out : I → Type}
+    {target : ∀ i, In i → Result (Out i)} {α β : Type} {first : Result α} {next : α → Result β}
+    (f : MBodyImpl source target first) (g : ∀ a, MBodyImpl source target (next a))
+    (left : MBody σ I In Out α) (right : α → MBody σ I In Out β)
+    (hl : f.body = left) (hr : ∀ a, (g a).body = right a) : MBodyImpl source target (first >>= next) :=
+  ⟨left.bind right, (f.bind g).recoversBody _ (congrArg₂ MBody.bind hl (funext hr))⟩
 
 theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt σ → Prop}
     {target : ∀ i, In i → Result (Out i)} {c : Prop} (inst : Decidable c) {α : Type} {original : Result α}

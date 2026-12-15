@@ -993,7 +993,7 @@ def WriteNatsFreshSpec : Prop :=
 theorem natOfBytesLE_littleEndianBytes (n : Nat) :
     natOfBytesLE (bytesN (_root_.num_bigint.biguint.BigUint.littleEndianBytes n)) = n := by
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     unfold _root_.num_bigint.biguint.BigUint.littleEndianBytes
     split
     · rename_i hlt
@@ -1839,7 +1839,7 @@ private theorem name_key_hash_loop1_eq :
 private theorem biguint_digits_eq_u32Digits (n : Nat) :
     (_root_.num_bigint.biguint.BigUint.digits n).map (·.val) = u32Digits n := by
   induction n using Nat.strong_induction_on with
-  | h n ih =>
+  | ind n ih =>
     unfold _root_.num_bigint.biguint.BigUint.digits u32Digits
     split
     · rfl
