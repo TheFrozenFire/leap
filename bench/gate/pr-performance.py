@@ -13,8 +13,7 @@ from performance import LIMITS
 
 MIB = 1024 * 1024
 ROUNDS = 4
-# Hosted runners have no stable hardware instruction counters. Use wall time
-# with a noise floor, and validation's relative and absolute memory limits.
+# Use a noise floor for elapsed time and validation’s limits for memory.
 BOUNDS = {"wall": (10, 50), "memory": LIMITS["memory"]}
 
 
@@ -76,12 +75,20 @@ def compare(pairs, metric):
     percent, floor = BOUNDS[metric]
     def exceeds(base, pr):
         return pr - base > floor and (pr - base) * 100 > percent * base
-    if len(pairs) != ROUNDS or any(min(a, b) <= 0 for a, b in pairs):
+    if len(pairs) != ROUNDS or any(not 0 < value < float("inf") for pair in pairs for value in pair):
         raise ValueError(f"Incomplete {metric} comparison")
     base, pr = (statistics.median(values) for values in zip(*pairs))
     # A single slow run or a change that only appears in one order is noise.
     hits = sum(exceeds(a, b) for a, b in pairs)
     return base, pr, hits, hits >= 3 and exceeds(base, pr)
+
+
+def metrics(samples):
+    for case in ("edit", "warm"):
+        for metric in BOUNDS:
+            pairs = [(r["base"][case][metric], r["merge"][case][metric]) for r in samples]
+            a, b, hits, failed = compare(pairs, metric)
+            yield case, metric, a, b, hits, failed
 
 
 def report(samples, base, merge):
@@ -90,17 +97,15 @@ def report(samples, base, merge):
              "", "Scenario | Metric | Base median | PR median | Change | Over limit | Result",
              "---|---|---:|---:|---:|---:|---"]
     errors = []
-    for case in ("edit", "warm"):
-        for metric, (percent, floor) in BOUNDS.items():
-            pairs = [(r["base"][case][metric], r["merge"][case][metric]) for r in samples]
-            a, b, hits, failed = compare(pairs, metric)
-            unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
-            delta = f"{(b / a - 1) * 100:+.1f}%"
-            lines.append(f"{case} | {metric} ({unit}) | {a/scale:.1f} | {b/scale:.1f} | {delta} | "
-                         f"{hits}/{ROUNDS} | {'Regression' if failed else 'Pass'}")
-            if failed:
-                errors.append(f"{case} {metric} grew from {a/scale:.1f} to {b/scale:.1f} {unit} ({delta}). "
-                              f"Exceeded both {percent}% and {floor/scale:g} {unit} in {hits} pairs.")
+    for case, metric, a, b, hits, failed in metrics(samples):
+        percent, floor = BOUNDS[metric]
+        unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
+        delta = f"{(b / a - 1) * 100:+.1f}%"
+        lines.append(f"{case} | {metric} ({unit}) | {a/scale:.1f} | {b/scale:.1f} | {delta} | "
+                     f"{hits}/{ROUNDS} | {'Regression' if failed else 'Pass'}")
+        if failed:
+            errors.append(f"{case} {metric} grew from {a/scale:.1f} to {b/scale:.1f} {unit} ({delta}). "
+                          f"Exceeded both {percent}% and {floor/scale:g} {unit} in {hits} pairs.")
     lines += ["", "An edit changes Root.lean and rebuilds the executable. Warm repeats the same command unchanged.",
               "", "Memory is peak anonymous and shared memory in the trial cgroup, sampled every 10 ms.",
               "", "A regression must exceed both limits in the medians and at least three pairs. "
@@ -111,8 +116,7 @@ def report(samples, base, merge):
     return "\n".join(lines), errors
 
 
-def run():
-    tmp = Path(os.environ["RUNNER_TEMP"])
+def run(tmp, out):
     trees = {"base": tmp / "base", "merge": Path.cwd()}
     results = []
     for arm in trees:
@@ -126,27 +130,23 @@ def run():
             print(f"Round {number + 1}, {arm}", flush=True)
             work = tmp / f"trial-{arm}"
             result = work / f"{number}.json"
-            # The system manager creates the cgroup. All test code runs as the runner user.
+            # Use a new cgroup for each trial, including any daemon it starts.
             subprocess.run([
-                "sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
-                f"--uid={os.getuid()}", "--property=MemoryAccounting=yes", f"--working-directory={work}/root",
+                "systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
+                "--property=MemoryAccounting=yes", f"--working-directory={work}/root",
                 "/usr/bin/env", f"HOME={work}/home", f"ELAN_HOME={Path.home()}/.elan",
                 f"RUSTUP_HOME={Path.home()}/.rustup", f"CARGO_HOME={Path.home()}/.cargo",
                 *(f"{k}={os.environ[k]}" for k in ("PATH", "RUSTUP_TOOLCHAIN", "LEAP_TOOLCHAIN")),
-                sys.executable, Path(__file__).resolve(), trees[arm] / "elab/target/release/leap", str(number), result,
+                sys.executable, Path(__file__).resolve(), "trial", trees[arm] / "elab/target/release/leap", str(number), result,
             ], check=True)
             row[arm] = json.loads(result.read_text())
         results.append(row)
-    summary, errors = report(results, os.environ["BASE"], os.environ["GITHUB_SHA"])
-    print(summary)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-        print(summary, file=out)
-    for error in errors:
-        print(f"::error title=CLI performance regression::{error}")
-    return int(bool(errors))
+    (out / "samples.json").write_text(json.dumps(results))
+    return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
-        sys.exit(run())
-    trial(Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]))
+    if sys.argv[1] == "trial":
+        trial(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
+    else:
+        sys.exit(run(Path(sys.argv[1]), Path(sys.argv[2])))

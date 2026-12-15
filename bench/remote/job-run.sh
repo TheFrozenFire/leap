@@ -19,11 +19,10 @@ cwd=$(cat "$J/cwd")
 kind=$(cat "$J/kind")
 source "$J/remote/lib.sh"
 status=0
-if [ "$kind" = land ]; then
-  # A landing runs main's land (the host's main checkout, which is origin/main's, as land requires) on the branch it
-  # names, whose scripts beside bench/remote it reads; its own remote-run calls are not this job's.
+if [ "$kind" = land ] || [ "$kind" = pr-check ]; then
+  # Host jobs run the trusted main checkout. Their remote-run calls are independent of this job.
   echo running > "$J/state"
-  (cd "$HOME/code/leap" && exec "$HOME/code/leap/bench/remote/land" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
+  (cd "$HOME/code/leap" && exec "$HOME/code/leap/bench/remote/$kind" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
 else
   export REMOTE_JOB=$J
   # The checkout, made again from the job's commit and snapshot when the caller removed it.
