@@ -400,7 +400,7 @@ private theorem names_loop_fields (block : parse.artifact.decls.BlockReader)
   intro reader names i output
   generalize measured : count.val - i.val = remaining
   induction remaining using Nat.strong_induction_on generalizing reader names i output with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.decls.BlockReader.names_loop] at call
     split at call

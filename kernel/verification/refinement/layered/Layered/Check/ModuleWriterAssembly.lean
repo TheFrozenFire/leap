@@ -445,7 +445,7 @@ private theorem encoded_directory_rows {H : Type} (inst : parse.artifact.Section
   generalize measured : blocks.val.length - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input moduleIndex toolchain
       provenance imports hasher known names index encoder directory payload addresses writerInput out with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.encode_loop0_loop0] at call
     split at call

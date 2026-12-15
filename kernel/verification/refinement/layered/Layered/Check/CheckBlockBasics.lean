@@ -440,7 +440,6 @@ theorem generate_nested_flat {input out : parse.Input} {checks checksOut : nbe.S
                   cases rank with
                   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                   | Ok _ =>
-                    try dsimp only at h
                     unwind h
                     all_goals
                       have returned := (Prod.mk.inj (Result.ok_injective h)).1

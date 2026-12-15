@@ -1157,7 +1157,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing directory input reader rows reserved block
       provenance group size address start index g s s1 returned with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.decls.Directory.read_block_loop] at call
     by_cases more : index < size
@@ -1406,7 +1406,7 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
   generalize measured : count.val - block.val = remaining
   induction remaining using Nat.strong_induction_on generalizing input reader rows provenance count
       directory reserved block returned with
-  | h remaining ih =>
+  | ind remaining ih =>
     intro call
     rw [parse.artifact.decls.read_directory_loop] at call
     split at call
