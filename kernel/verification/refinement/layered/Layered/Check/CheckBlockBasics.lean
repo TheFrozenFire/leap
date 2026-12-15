@@ -56,7 +56,7 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
   partial_induct inductive.install_inductive_metadata_loop
   intro loop ih iter inp res h rows hE hres hfs
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨i1, index, rfl, hfst, hsnd⟩
   · simp only at h1
     cases Result.ok_injective h1
@@ -133,7 +133,7 @@ theorem reserved_recursor_names_loop_ok :
   intro loop ih iter inp recnames out h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -151,7 +151,7 @@ theorem reserved_recursor_names_loop_ok :
       | nil => rw [hr] at ho1; simp at ho1
       | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hsn
     have hmf1 : e.name_map.flat = inp.env.name_map.flat := str_name_map_flat hsn
@@ -248,13 +248,13 @@ theorem check_block_literals_loop0_input :
   partial_induct inductive.check_block_literals_loop0
   intro loop ih iter input s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputFrame.refl _
   | some d =>
     simp only at h1
     obtain ⟨⟨r, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_input hcs
     cases r with
     | Ok _ => exact hf.trans (ih iter1 input1 s h2)
@@ -281,13 +281,13 @@ theorem check_block_literals_loop1_input :
   partial_induct inductive.check_block_literals_loop1
   intro loop ih iter input recs s h
   obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none => cases Result.ok_injective h1; exact InputFrame.refl _
   | some r =>
     simp only at h1
     obtain ⟨⟨r1, input1⟩, hcs, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     have hf := check_string_literals_input hcs
     obtain ⟨s1, hs1, h3⟩ := bind_eq_ok h2
     cases r1 with
@@ -347,7 +347,7 @@ theorem generate_ok {inp out : parse.Input} {checks checksOut : nbe.Store} {inds
     inductive.generate_inner inp checks inds ctors recnames = Result.ok (.Ok x, out, checksOut) := by
   unfold inductive.generate at h
   obtain ⟨⟨r, inp1, ck1⟩, hgi, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   obtain ⟨r1, hme, h2⟩ := bind_eq_ok h1
   have h3 := Result.ok_injective h2
   simp only [Prod.mk.injEq] at h3
@@ -523,7 +523,7 @@ theorem reserved_recursor_names_loop_spellings :
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h hnt hc text hsp
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -532,7 +532,7 @@ theorem reserved_recursor_names_loop_spellings :
   | some n =>
     simp only at h1
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hc hsn
     rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' (str_name_compact hc hsn) text hsp]
@@ -555,7 +555,7 @@ theorem reserved_recursor_names_loop_tables :
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -564,7 +564,7 @@ theorem reserved_recursor_names_loop_tables :
   | some n =>
     simp only at h1
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', hget, hcell, hxk⟩ := str_name_tables hnt hc hsn
     obtain ⟨-, -, hkeep, -⟩ := str_name_interns hsn
@@ -707,7 +707,7 @@ theorem reserved_recursor_names_loop_keys :
   intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
   | none =>
     simp only at h1
@@ -720,7 +720,7 @@ theorem reserved_recursor_names_loop_keys :
     have hcons : sliceRest iter = n :: sliceRest iter1 := by
       rw [hrest]; exact (List.cons_head?_tail ho1.symm).symm
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hnt', -, hcell, hxk⟩ := str_name_tables hnt hc hsn
     obtain ⟨new, heq, hf, hx⟩ :=

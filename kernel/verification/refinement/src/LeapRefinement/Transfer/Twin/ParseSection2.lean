@@ -153,7 +153,7 @@ theorem alloc.vec.FromIteratorVec.iterToList.ns_lex_order_src {it : NsLexIter}
   obtain ⟨opt, nextIter⟩ := aVal
   cases opt with
   | none =>
-    try dsimp only at runInner runOuter
+    dsimp only at runInner runOuter
     obtain ⟨haLift, _⟩ := MBody.evalWith_lift_ok runInner
     have ha : a = (none, { iter := nextIter, f := iter.f }) := (Result.ok_injective haLift).symm
     rw [ha] at runOuter
@@ -165,7 +165,7 @@ theorem alloc.vec.FromIteratorVec.iterToList.ns_lex_order_src {it : NsLexIter}
     simp only [uncurry_apply_pair]
     exact (MBody.evalWith_lift_ok runOuter).1
   | some item =>
-    try dsimp only at runInner runOuter
+    dsimp only at runInner runOuter
     obtain ⟨paid, afterCall, callRun, runInner⟩ := bind_body_ok runInner
     have hcall : NsLexClosureInst.call_mut iter.f item = ok paid :=
       parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut_src

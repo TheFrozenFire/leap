@@ -99,7 +99,7 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   case' neg.Let => cases rhs
   case' neg.Proj => cases rhs
   all_goals try nodes_equal_branch
-  all_goals try reduce_view_match
+  all_goals reduce_view_match
   case App.App | Lam.Lam | Pi.Pi =>
     have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
     subst step
@@ -216,7 +216,7 @@ private theorem builtins.ctors_match_loop_src {ev : env.Environment} {ctors : Sl
     rw [ite_eq_right different]
     replace run := (evalWith_dite_neg different).symm.trans run
     obtain ⟨next, nextRun, run⟩ := bind_lift_ok run
-    try dsimp only at nextRun
+    dsimp only at nextRun
     rw [nextRun, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ read
     exact ih () (ctors, ev, expected, next) mid out tail (MBody.evalWith_call_ok run)

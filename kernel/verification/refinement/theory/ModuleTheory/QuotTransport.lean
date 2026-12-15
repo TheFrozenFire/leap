@@ -28,7 +28,7 @@ theorem quotHeadSpec_mapHead {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env
     refine ⟨_, rfl, ?_⟩ <;>
     simp [HeadSpec.type, Expr.mapHead, Quot.relType, Quot.compatType, Quot.motiveType,
       Quot.minorType, hE.get_eqHead η]
-  all_goals constructor <;> (funext i; fin_cases i <;> rfl)
+  constructor <;> (funext i; fin_cases i <;> rfl)
 
 /-- The level-parameter instance of a quotient role's specification at a renamed arity. -/
 theorem quotSpec_arity {ζ : Sigs} {E : Env ζ} {η : Head ζ .quot} {k : KQuotKind} {n n' : Nat}

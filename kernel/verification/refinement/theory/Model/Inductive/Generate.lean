@@ -208,7 +208,9 @@ def restoreExprT (P : List (OpenBinderH GenHead)) (template : GenHead → Option
     | none, none => rebuild
   | _ => rebuild
 termination_by sizeOf e
-decreasing_by all_goals (first | assumption | (subst _he; simp_wf; try omega))
+decreasing_by
+  all_goals first | assumption | (subst _he; simp_wf)
+  all_goals omega
 
 /-- Open successive Π or λ bodies at the given locals. -/
 def openBindersT : GenTerm → List GenTerm → Option GenTerm
