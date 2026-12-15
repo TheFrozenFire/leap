@@ -245,7 +245,7 @@ fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
             lean::NameView::Anonymous => None,
             lean::NameView::Str(x) => {
                 if x.pre().is_scalar() {
-                    (x.str().as_str() == "weak").then(Obj::<lean::Name>::anonymous)
+                    (x.str().as_str() == "weak").then(Obj::<lean::Name>::anonymous_impl)
                 } else {
                     go(x.pre()).map(|p| lean_rt::name::str_node(p, x.str().to_owned()))
                 }
@@ -265,7 +265,7 @@ fn strip_weak_prefix(name: Ref<'_, lean::Name>) -> Obj<lean::Name> {
 ///   unregistered names (`weak.*`, imported library options, unknown) stay raw strings for Phase 2 (`reparseOptions`).
 /// - Phase 1.5 (`Lean/Elab/Frontend.lean:306`): merge Lake `setup.options` over CLI entries by exact `Name`
 ///   (preserving distinct `weak.X` vs `X` keys for `LeapMeta.moduleOptions` / `reparseOptions`).
-fn resolve_cli_defines<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<std::borrow::Cow<'_, str>> {
+fn resolve_cli_defines<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &'a str) -> R<std::borrow::Cow<'a, str>> {
     if !settings.contains("\"cliDefines\"") && !settings.contains("\"cliDefineError\"") {
         return Ok(std::borrow::Cow::Borrowed(settings));
     }
