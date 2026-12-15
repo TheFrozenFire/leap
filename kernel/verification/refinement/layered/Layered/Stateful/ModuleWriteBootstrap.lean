@@ -5810,18 +5810,8 @@ private theorem digestOfArray_abiDigest_wb (d : Model.Digest) :
     List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
   exact UInt8.ofNat_toNat
 
-private theorem toK_entries_eq_flushed_of_allChecked {k : Model.KM} (hc : Model.AllChecked k) :
-    k.toK.entries = k.flushed.toK.entries := by
-  simp only [Model.KM.toK, Model.KM.flushed, List.map_map]
-  symm
-  apply List.map_congr_left
-  intro e he
-  have hchk := hc e he
-  rcases e with ⟨⟨_, _, _, _⟩, _, _⟩
-  simp_all
-
 /-- Full M6 certification bundle for a returning `.Ok ()` run of `snapshot.write_bootstrap` under
-`SimpleReplies`: certifies quiescence (`k.failed = false`, `k.Quiescent`, `k.toK.entries = k.flushed.toK.entries`),
+`SimpleReplies`: certifies quiescence (`k.failed = false`, `k.Quiescent`),
 `Model.NoUnowned k`, `Model.SectionsMatch k`, `RepM inp k g ctr`, and `WriteBootstrapBytes` whenever
 the published bytes match `bytes.map u8OfUInt8`. -/
 theorem write_bootstrap_cert_ok {own : Option InputId}
@@ -5838,7 +5828,6 @@ theorem write_bootstrap_cert_ok {own : Option InputId}
       .ok (.Ok (), [])) :
     k.failed = false ∧
     k.Quiescent ∧
-    k.toK.entries = k.flushed.toK.entries ∧
     Model.NoUnowned k ∧
     Model.SectionsMatch k (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc ∧
     RepM inp k g ctr ∧
@@ -5876,7 +5865,7 @@ theorem write_bootstrap_cert_ok {own : Option InputId}
       simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
         digestOfArray_abiDigest_wb]
     rw [hsecsMap, digestOfArray_abiDigest_wb] at hsecsM
-    refine ⟨rfl, hquiet, toK_entries_eq_flushed_of_allChecked hchecked, hnoUn, hsecsM, hlive, ?_⟩
+    refine ⟨rfl, hquiet, hnoUn, hsecsM, hlive, ?_⟩
     intro bytes hσpub
     have hsBytes : s_end.bytes = bytes.map u8OfUInt8 := Option.some.inj (hpub.symm.trans hσpub)
     refine ⟨hsecs, reg, reg.property, rPtr, defaultIoErr, byteBufOfSink s_end, hq, hregEnc, ?_, ?_⟩

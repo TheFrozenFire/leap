@@ -12537,7 +12537,7 @@ private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWi
         simp only [Layered.Host.simpleLeaveStateM6, Option.some.injEq] at leave
         have hpost : post = pre := leave.symm
         subst hpost
-        obtain ⟨hkf, hquiet, _, hnoUn, hsecsM, hrep, hwb⟩ :=
+        obtain ⟨hkf, hquiet, hnoUn, hsecsM, hrep, hwb⟩ :=
           Layered.Stateful.WriteBootstrap.write_bootstrap_cert_ok
             (hsim.liveInv j s live) (hsim.allModelInv j).1 replies run
         refine dag_step_local_writeBootstrap_common hFk hevAt hsim hmsPre hmsPost hsync hmarks hfrozens ?_
