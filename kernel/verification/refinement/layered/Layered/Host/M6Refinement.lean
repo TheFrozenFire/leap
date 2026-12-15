@@ -153,7 +153,7 @@ private theorem m6SessionLeaveState_toSimple {st st' : HostStateM6} {c : Call} {
   | _ =>
     simp only [m6SessionLeaveState] at h
     repeat' split at h
-    all_goals try cases h
+    all_goals cases h
     all_goals simp_all [simpleLeaveState, HostStateM6.toSimple, HostStateM6.allocInput,
       HostStateM6.updateInput, HostStateM6.allocToken, HostStateM6.dropToken,
       SimpleStateM6.toSession, SimpleStateM6.withSession, SimpleState.allocInput,
@@ -291,9 +291,9 @@ theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
     (m6CoarseBody c args).ReadsWithin (fun (s : PureSite) => s ≠ .nextCheckpoint) := by
   cases c with
   | session sc =>
-    cases sc <;> simp only [CallM6.targetInput, Leap.Statement.Call.targetInput] at h <;>
-      try cases h
-    reads_within
+    cases sc with
+    | newInput _ => reads_within
+    | _ => simp only [CallM6.targetInput, Leap.Statement.Call.targetInput] at h; cases h
   | newRoot _ => reads_within
   | loadBootstrapMapped _ _ _ _ => reads_within
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
@@ -517,8 +517,10 @@ private theorem projectLeaveReturnsM6_length {p : Nat} (log : List (Label m6ABI 
       rw [List.getElem?_append_left (List.mem_range.mp hj)]
     rw [hcongr, List.length_append, ← ih, projectLeaveReturnsM6_append, List.length_append]
     congr 1
+    simp only [List.filter_cons, List.filter_nil]
+    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero]
     obtain ⟨act, obs⟩ := x
-    cases obs <;> simp [isLeaveM6, projectLeaveReturnsM6]
+    cases obs <;> rfl
 
 /-- If `σ.log = pre ++ [l] ++ post` with `isLeaveM6 (some l) = true` and `(projectLeaveReturnsM6 pre).length = k`,
 then `m6LeavePos σ k = pre.length`. -/
@@ -1760,7 +1762,7 @@ private theorem m6TargetInput_of_receiverAccess_exclusive {c : CallM6} {iid : In
     (h : receiverAccessM6 c = .exclusive iid) : CallM6.targetInput c = some iid := by
   cases c with
   | session sc => exact targetInput_of_receiverAccess_exclusive h
-  | _ => simp [receiverAccessM6, CallM6.targetInput] at h ⊢; try (cases h; rfl)
+  | _ => simp [receiverAccessM6, CallM6.targetInput] at h ⊢
 
 private theorem m6DrawEvent_returned_label {p : Nat} {l : Label m6ABI p} {rec : DrawRecord p}
     (h : l.drawEvent = some (.returned rec)) :
@@ -2016,8 +2018,7 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
     | _ =>
       simp only [directReply, callDrawOf, Label.drawEvent]
       split <;> rfl
-  | _ =>
-    simp [directReply, callDrawOf, Label.drawEvent]
+  | _ => rfl
 
 /-- M6 counterpart of `Run.callDraws_fresh` (`Host/SessionDraws.lean`): every draw in `m6CallDraws`
 at leave `k` is fresh against earlier draws of this call and all draws of calls returning before `k`. -/
