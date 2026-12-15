@@ -4207,3 +4207,177 @@ LEAN
 dml_rc=$?
 row delayed-mvar-let-preserve $(( dml_rc == 0 )) "$dml_detail"
 rm -rf "$dml_dir" "$dml_home"
+
+# olean-adoption: stock .olean adoption preserves legitimate duplicate realizations (including behind private
+# imports, warm cached replay, and downstream public views), declines mismatched/non-Prop adoptions cleanly
+# before commit with typed `--olean-only` refusal (`kind == "adoption"`), keeps sibling builds healthy,
+# and recovers cleanly via source retry.
+oa_dir=$w/olean-adoption
+oa_home=$w/home-olean-adoption
+rm -rf "$oa_dir" "$oa_home"
+mkdir -p "$oa_dir" "$oa_home"
+oa_detail=$(
+  set -euo pipefail
+  python3 - "$BIN" "$TC" "$set" "$LEAN_ELAN" "$LEAN_TOOLCHAIN" "$oa_dir" "$oa_home" <<'PY'
+import json, os, shutil, subprocess as sp, sys
+from pathlib import Path
+
+BIN = Path(sys.argv[1])
+TC_BIN = Path(sys.argv[2])
+TC_SET = Path(sys.argv[3])
+ELAN_NAME = sys.argv[4]
+TOOLCHAIN = sys.argv[5]
+tmp = Path(sys.argv[6])
+home = Path(sys.argv[7])
+
+bindir = tmp / "bin"
+bindir.mkdir(parents=True, exist_ok=True)
+(bindir / "leap").symlink_to(BIN)
+(home / ".cache/leap/toolchains").mkdir(parents=True, exist_ok=True)
+(home / ".cache/leap/toolchains" / ELAN_NAME).symlink_to(TC_SET)
+if (Path.home() / ".elan").exists() and not (home / ".elan").exists():
+    (home / ".elan").symlink_to(Path.home() / ".elan")
+for sub in ("native", "prepared", "image-hashes"):
+    src = Path.home() / ".cache/leap" / sub
+    dst = home / ".cache/leap" / sub
+    if src.exists() and not dst.exists():
+        dst.symlink_to(src)
+
+ws = tmp / "ws"
+for d in ("Adopt", "Mismatch"):
+    (ws / d).mkdir(parents=True, exist_ok=True)
+(ws / "lean-toolchain").write_text(TOOLCHAIN + "\n")
+(ws / "lakefile.lean").write_text("""import Lake
+open Lake DSL
+
+package oleanadopt
+
+lean_lib Adopt
+lean_lib Mismatch
+""")
+
+# Suite 1: legitimate duplicate realization behind a private import + replay + public view.
+(ws / "Adopt/Base.lean").write_text("""module
+@[expose] public def adoptF : Nat → Nat
+  | 0 => 1
+  | n + 1 => adoptF n + 2
+""")
+(ws / "Adopt/Origin.lean").write_text("""module
+public import Adopt.Base
+public theorem origin_uses : adoptF 1 = 3 := by simp [adoptF]
+""")
+(ws / "Adopt/Mid.lean").write_text("""module
+import Adopt.Origin
+public import Adopt.Base
+public def adoptMidVal : Nat := 7
+""")
+(ws / "Adopt/Right.lean").write_text("""module
+public import Adopt.Mid
+public import Adopt.Base
+public theorem right_uses : adoptF 2 = 5 := by simp [adoptF]
+""")
+(ws / "Adopt/Top.lean").write_text("""module
+public import Adopt.Right
+public theorem top_ok : adoptF 2 = 5 := right_uses
+""")
+
+# Suite 2: non-Prop (Axiom, Axiom) and mismatched Def body behind a private import.
+(ws / "Mismatch/Origin.lean").write_text("""module
+public axiom dupVal : Nat
+@[expose] public def secretDef : Nat := 11
+""")
+(ws / "Mismatch/Mid.lean").write_text("""module
+import Mismatch.Origin
+public def misMidVal : Nat := 1
+""")
+(ws / "Mismatch/BadAxiom.lean").write_text("""module
+public import Mismatch.Mid
+public axiom dupVal : Nat
+""")
+(ws / "Mismatch/BadDef.lean").write_text("""module
+public import Mismatch.Mid
+@[expose] public def secretDef : Nat := 22
+""")
+(ws / "Mismatch/Sibling.lean").write_text("""module
+public import Mismatch.Mid
+public def sibOk : Nat := misMidVal + 1
+""")
+
+env = os.environ.copy()
+env["HOME"] = str(home)
+env["PATH"] = f"{bindir}:{TC_BIN}:{env['PATH']}"
+if (Path.home() / ".rustup").exists():
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+
+def run(cmd, *, check=True):
+    p = sp.run(cmd, cwd=ws, env=env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    if check and p.returncode != 0:
+        raise AssertionError(f"cmd failed ({p.returncode}): {cmd}\n{p.stdout}")
+    return p
+
+def read_rows(path):
+    rows = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["module"]] = r
+    return rows
+
+# Stock Lake builds both suites.
+run(["lake", "build", "Adopt.Top", "Mismatch.BadAxiom", "Mismatch.BadDef", "Mismatch.Sibling"])
+
+# 1. Matching duplicate realization behind private import converts, stores k, and replays cleanly.
+run(["leap", "build", "--no-olean", "Adopt.Mid"])
+p_adopt = run(["leap", "build", "--olean-only", "Adopt.Top"])
+rows1 = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows1.get("Adopt.Right", {}).get("olean") is True, (rows1.get("Adopt.Right"), p_adopt.stdout)
+assert rows1.get("Adopt.Top", {}).get("olean") is True, (rows1.get("Adopt.Top"), p_adopt.stdout)
+# Warm replay from user cache must pass pre-validation with 0 reconversions.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_replay = run(["leap", "build", "--olean-only", "Adopt.Top"])
+assert "Converting Adopt.Right" not in p_replay.stdout and "Building Adopt.Right" not in p_replay.stdout, p_replay.stdout
+
+# 2. Mismatched non-Prop axiom pair & mismatched Def body refuse cleanly before commit with kind == "adoption".
+run(["leap", "build", "--no-olean", "Mismatch.Mid"])
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_ax = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom"], check=False)
+assert p_ax.returncode != 0, f"non-Prop axiom adoption should fail:\n{p_ax.stdout}"
+r_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_ax is not None and r_ax.get("stage") == "olean" and r_ax.get("kind") == "adoption", (r_ax, p_ax.stdout)
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_def = run(["leap", "build", "--olean-only", "Mismatch.BadDef"], check=False)
+assert p_def.returncode != 0, f"mismatched Def adoption should fail:\n{p_def.stdout}"
+r_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_def is not None and r_def.get("stage") == "olean" and r_def.get("kind") == "adoption", (r_def, p_def.stdout)
+
+# Sibling in the same build succeeds despite BadAxiom refusal (clean pre-commit rollback, zero poisoning).
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_sib = run(["leap", "build", "--olean-only", "Mismatch.BadAxiom", "Mismatch.Sibling"], check=False)
+assert p_sib.returncode != 0, p_sib.stdout
+rows_sib = read_rows(ws / ".lake/leap/build/status.jsonl")
+assert rows_sib.get("Mismatch.BadAxiom", {}).get("kind") == "adoption", rows_sib
+assert rows_sib.get("Mismatch.Sibling", {}).get("status") == "built" and rows_sib.get("Mismatch.Sibling", {}).get("olean") is True, (rows_sib, p_sib.stdout)
+
+# 3. Normal `leap build` rolls back the declined stand-in and retries cleanly from source:
+# BadAxiom builds cleanly from source, while BadDef fails in the kernel instead of silently adopting Origin's body.
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_ax = run(["leap", "build", "Mismatch.BadAxiom"])
+r_retry_ax = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadAxiom")
+assert r_retry_ax is not None and r_retry_ax.get("status") == "built" and not r_retry_ax.get("olean"), (r_retry_ax, p_retry_ax.stdout)
+assert "stand-in adoption mismatch for 'dupVal'" in p_retry_ax.stdout, p_retry_ax.stdout
+
+shutil.rmtree(ws / ".lake/leap/build", ignore_errors=True)
+p_retry_def = run(["leap", "build", "Mismatch.BadDef"], check=False)
+assert p_retry_def.returncode != 0, f"conflicting Def must not succeed from source:\n{p_retry_def.stdout}"
+r_retry_def = read_rows(ws / ".lake/leap/build/status.jsonl").get("Mismatch.BadDef")
+assert r_retry_def is not None and r_retry_def.get("status") == "failed" and not r_retry_def.get("olean"), (r_retry_def, p_retry_def.stdout)
+assert "stand-in adoption mismatch for 'secretDef'" in p_retry_def.stdout, p_retry_def.stdout
+
+print("ok (duplicate realization adopt+replay+view, non-Prop axiom & def mismatch typed refusal + sibling healthy + clean source retry)")
+PY
+) 2>&1
+oa_rc=$?
+row olean-adoption $(( oa_rc == 0 )) "$oa_detail"
+rm -rf "$oa_dir" "$oa_home"
